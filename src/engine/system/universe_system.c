@@ -384,10 +384,12 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
         Vector2d pan_delta = ZERO_VECTOR_2D;
         float current_speed = cam_ctrl.base_pan_speed / cam_ctrl.target_zoom;
 
+        // Pan in world space, which is y-up (unlike raylib's y-down screen space):
+        // W moves the view up (+y) and S moves it down (-y).
         if (IsKeyDown(KEY_W))
-            pan_delta.y -= current_speed;
-        if (IsKeyDown(KEY_S))
             pan_delta.y += current_speed;
+        if (IsKeyDown(KEY_S))
+            pan_delta.y -= current_speed;
         if (IsKeyDown(KEY_A))
             pan_delta.x -= current_speed;
         if (IsKeyDown(KEY_D))
