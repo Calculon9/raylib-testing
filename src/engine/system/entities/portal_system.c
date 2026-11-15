@@ -163,7 +163,8 @@ PortalTeleportResult PortalSystem_RequestTeleport(Universe *universe, EntityId p
                            destination_world_index,
                            destination_entity->parent_id,
                            destination_coordinates,
-                           entity->collision_role_mask))
+                           entity->collision_role_mask,
+                           false)) // Teleports must not alter the user's selection.
     {
         return PORTAL_TELEPORT_REJECTED;
     }

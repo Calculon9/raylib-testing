@@ -744,7 +744,8 @@ static void HandleInterWorldEntityDrag(Newtonoid2d *dragged,
                       destination_world_index,
                       destination_world->grid_space.object.id,
                       current_world_coords,
-                      dragged_role_mask);
+                      dragged_role_mask,
+                      true); // User drag: the moved entity stays selected.
 }
 
 // Process pointer drag updates for a captured world entity.

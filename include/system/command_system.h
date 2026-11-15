@@ -59,6 +59,7 @@ typedef struct
     EntityId destination_parent_id;
     Vector2d destination_coords;
     EntityRoleFlags original_collision_role_mask;
+    bool follow_selection; // True for user drags (re-select the moved entity); false for automatic moves such as portals.
 } MoveEntityCommand;
 
 typedef struct
@@ -122,7 +123,8 @@ bool EnqueueCreateWorld(void);
 bool EnqueueDeleteWorld(int world_index);
 bool EnqueueMoveEntity(EntityId entity_id, int source_world_index,
                        int destination_world_index, EntityId destination_parent_id,
-                       Vector2d destination_coords, EntityRoleFlags original_collision_role_mask);
+                       Vector2d destination_coords, EntityRoleFlags original_collision_role_mask,
+                       bool follow_selection);
 // Enqueue attaching a component to an existing entity.
 bool EnqueueAttachComponent(EntityId entity_id, const EntityComponent *component);
 // Enqueue detaching a component from an existing entity.

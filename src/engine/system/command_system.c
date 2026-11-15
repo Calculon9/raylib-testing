@@ -170,7 +170,8 @@ bool EnqueueDeleteWorld(int world_index)
 
 bool EnqueueMoveEntity(EntityId entity_id, int source_world_index,
                        int destination_world_index, EntityId destination_parent_id,
-                       Vector2d destination_coords, EntityRoleFlags original_collision_role_mask)
+                       Vector2d destination_coords, EntityRoleFlags original_collision_role_mask,
+                       bool follow_selection)
 {
     if (entity_id == INVALID_ENTITY_ID || q_count >= COMMAND_QUEUE_CAPACITY)
     {
@@ -183,7 +184,8 @@ bool EnqueueMoveEntity(EntityId entity_id, int source_world_index,
         .destination_world_index = destination_world_index,
         .destination_parent_id = destination_parent_id,
         .destination_coords = destination_coords,
-        .original_collision_role_mask = original_collision_role_mask};
+        .original_collision_role_mask = original_collision_role_mask,
+        .follow_selection = follow_selection};
     if (!EnqueueCommandWithQueueLog(CMD_MOVE_ENTITY, &move, sizeof(move), "CMD_MOVE_ENTITY"))
     {
         return false;
@@ -609,23 +611,36 @@ static void ExecuteCommandInternal(Command *c)
     {
         World2d *source_world = Universe_GetWorld(&G_Universe, c->data.move_entity.source_world_index);
         World2d *destination_world = Universe_GetWorld(&G_Universe, c->data.move_entity.destination_world_index);
+        // Note whether a world-entity drag has captured this entity. The captured pointer is only
+        // safe to read before the move, because the move may invalidate it.
+        DragInteractionState *game_drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
+        bool drag_follows_entity = game_drag_ctx && game_drag_ctx->has_capture &&
+                                   game_drag_ctx->target_kind == DRAG_TARGET_WORLD_ENTITY &&
+                                   game_drag_ctx->target &&
+                                   ((Newtonoid2d *)game_drag_ctx->target)->id == c->data.move_entity.entity_id;
         EntityId moved_id = MoveObjectBetweenWorlds(source_world, destination_world, c->data.move_entity.entity_id,
                                                     c->data.move_entity.destination_parent_id,
                                                     c->data.move_entity.destination_coords);
         if (moved_id != INVALID_ENTITY_ID)
         {
-            UIState_SetSelectedObjectById(moved_id);
-            Newtonoid2d *selected_object = UIState_GetSelectedObject();
-            if (selected_object)
+            // Only user drags re-select the moved entity. Automatic moves (e.g. portal teleports)
+            // must leave the selection alone, or a teleported projectile would replace the
+            // shooter (and collapse any multi-selection) until the projectile is destroyed.
+            if (c->data.move_entity.follow_selection)
             {
-                selected_object->collision_role_mask = c->data.move_entity.original_collision_role_mask;
+                UIState_SetSelectedObjectById(moved_id);
+            }
 
-                DragInteractionState *game_drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
-                if (game_drag_ctx && game_drag_ctx->has_capture &&
-                    game_drag_ctx->target_kind == DRAG_TARGET_WORLD_ENTITY)
+            // Resolve the moved entity by id so this never depends on the selection.
+            Newtonoid2d *moved_object = Universe_GetEntityByID(&G_Universe, moved_id, NULL);
+            if (moved_object)
+            {
+                moved_object->collision_role_mask = c->data.move_entity.original_collision_role_mask;
+
+                if (drag_follows_entity)
                 {
-                    game_drag_ctx->target = selected_object;
-                    game_drag_ctx->target_anchor = selected_object->anchor_position;
+                    game_drag_ctx->target = moved_object;
+                    game_drag_ctx->target_anchor = moved_object->anchor_position;
                     game_drag_ctx->pointer_state.initial_pos = game_drag_ctx->pointer_state.current_pos;
                     game_drag_ctx->pointer_state.previous_pos = game_drag_ctx->pointer_state.current_pos;
                 }
