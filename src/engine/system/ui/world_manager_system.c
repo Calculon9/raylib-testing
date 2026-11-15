@@ -82,6 +82,7 @@ typedef struct WorldManagerUI
     UIElement *kind_chip[2];        // WORLDS / CELLS chips (index matches s_wm_chip_kinds)
     UIElement *tab_container;       // the ViewSelector's container (hidden for a CELL kind)
     UIElement *delete_button;       // wm_delete_world (label reflects the shown worlds)
+    UIElement *new_in_selected;     // wm_new_in_selected (enabled only for exactly one shown world)
     UIElement *note[3];             // "values: primary only" notes: PROPS, GRID, CELL
     UIElement *world_fields[5];     // gravity, restitution, friction, basis u, basis v (lockable)
     UIElement *cell_fields[2];      // warp u, warp v (lockable)
@@ -220,6 +221,7 @@ typedef enum WMField
     WM_FIELD_HEADER_TITLE,
     WM_FIELD_HEADER_SUB,
     WM_FIELD_ORIGIN,
+    WM_FIELD_PARENT,
     WM_FIELD_RES,
     WM_FIELD_OBJECTS,
     WM_FIELD_GRAVITY,
@@ -240,6 +242,7 @@ typedef enum WMField
 static char s_wm_header_title_text[48];
 static char s_wm_header_sub_text[64];
 static char s_wm_res_text[24];
+static char s_wm_parent_text[40];
 
 // A neutral "no value" result; BIND_STRING (never BIND_NONE) so stale text is cleared.
 static BindingValue WorldManager_Text(const char *text)
@@ -351,7 +354,24 @@ static BindingValue WorldManager_QueryWorldField(const WMTargets *targets, WMFie
     switch (field)
     {
     case WM_FIELD_ORIGIN:
+        // Parent-local: the origin is in the HOSTING world's lattice units (universe units for a root-level world).
         return (BindingValue){ .type = BIND_VECTOR2D, .as.v = world->uni_coords_center };
+    case WM_FIELD_PARENT:
+    {
+        // Hosting world and nesting depth: "in ROOT (depth 1)" or "in WORLD #n (depth d)".
+        EntityId parent_id = Universe_GetWorldParentId(&G_Universe, targets->primary.as.world_id);
+        int depth = Universe_GetDepth(&G_Universe, targets->primary.as.world_id);
+        if (parent_id == INVALID_ENTITY_ID || Universe_IsRootWorldId(&G_Universe, parent_id))
+        {
+            snprintf(s_wm_parent_text, sizeof(s_wm_parent_text), "in ROOT (depth %d)", depth);
+        }
+        else
+        {
+            snprintf(s_wm_parent_text, sizeof(s_wm_parent_text), "in WORLD #%u (depth %d)",
+                     (unsigned)EntityId_GetSlotIndex(parent_id), depth);
+        }
+        return WorldManager_Text(s_wm_parent_text);
+    }
     case WM_FIELD_RES:
         snprintf(s_wm_res_text, sizeof(s_wm_res_text), "%dx%d",
                  (int)world->grid_space.space.columns, (int)world->grid_space.space.rows);
@@ -580,6 +600,7 @@ static UIBinding WorldManager_ResolveBinding(const char *binding_string, UILoade
         {"wm.header.title",       WM_FIELD_HEADER_TITLE,   BIND_STRING,   false},
         {"wm.header.sub",         WM_FIELD_HEADER_SUB,     BIND_STRING,   false},
         {"wm.world.origin",       WM_FIELD_ORIGIN,         BIND_VECTOR2D, false},
+        {"wm.world.parent",       WM_FIELD_PARENT,         BIND_STRING,   false},
         {"wm.world.res",          WM_FIELD_RES,            BIND_STRING,   false},
         {"wm.world.objects",      WM_FIELD_OBJECTS,        BIND_INT,      false},
         {"wm.world.gravity",      WM_FIELD_GRAVITY,        BIND_FLOAT,    true},
@@ -636,6 +657,17 @@ static void HandleDeleteWorldsClick(UIElement *button)
     if (count > 0)
     {
         EnqueueDeleteWorlds(world_ids, count);
+    }
+}
+
+// NEW IN SELECTED: queue creating a world hosted in the single shown world (the root behaves like NEW WORLD). The NEW
+// tab's fields apply; Spawn is the child's origin in the host's lattice. Refusals are logged by the create path.
+static void HandleNewInSelectedClick(UIElement *button)
+{
+    (void)button;
+    if (s_wm_targets.kind == TARGET_KIND_WORLD && s_wm_targets.count == 1)
+    {
+        EnqueueCreateWorldIn(s_wm_targets.primary.as.world_id);
     }
 }
 
@@ -731,6 +763,11 @@ static void WorldManager_RegisterElements(UIElement *root)
     {
         new_world->on_click = HandleBtnSubmitClick;
         new_world->interaction_user_data = &s_wm_action_create_world;
+    }
+    s_wm_ui.new_in_selected = WorldManager_Find(root, "wm_new_in_selected");
+    if (s_wm_ui.new_in_selected)
+    {
+        s_wm_ui.new_in_selected->on_click = HandleNewInSelectedClick;
     }
 
     // --- NEW view: bind the six next-world parameters once (fixed addresses) ---
@@ -838,6 +875,12 @@ static void WorldManager_ApplyLayout(const WMTargets *targets, int deletable)
         {
             SetEnabledState(s_wm_ui.note[i], multi);
         }
+    }
+
+    // NEW IN SELECTED: needs exactly one shown world (the root counts and behaves like NEW WORLD).
+    if (s_wm_ui.new_in_selected)
+    {
+        SetEnabledState(s_wm_ui.new_in_selected, world_kind && targets->count == 1);
     }
 
     // DELETE WORLD: says what it deletes; hidden for cells, the root world alone, or nothing deletable.
