@@ -154,7 +154,12 @@ bool EnqueueDeleteEntity(EntityId entity_id)
 
 bool EnqueueCreateWorld(void)
 {
-    return EnqueueCommandWithQueueLog(CMD_CREATE_WORLD, NULL, 0, "CMD_CREATE_WORLD");
+    return EnqueueCreateWorldIn(INVALID_ENTITY_ID);
+}
+// Enqueue creating a world hosted inside `parent_world_id`; the parent id travels in the command payload.
+bool EnqueueCreateWorldIn(EntityId parent_world_id)
+{
+    return EnqueueCommandWithQueueLog(CMD_CREATE_WORLD, &parent_world_id, sizeof(parent_world_id), "CMD_CREATE_WORLD");
 }
 
 // Enqueue deleting a nested world by id. The root world (and INVALID_ENTITY_ID) are refused before queueing.
@@ -383,6 +388,9 @@ void ExecuteCommand(CommandType type, const void *data)
         case CMD_DELETE_WORLD:
             if (data) cmd.data.world_delete_id = *(const EntityId *)data;
             break;
+        case CMD_CREATE_WORLD:
+            if (data) cmd.data.world_create_parent_id = *(const EntityId *)data;
+            break;
         case CMD_MOVE_ENTITY:
             if (data) cmd.data.move_entity = *(const MoveEntityCommand *)data;
             break;
@@ -472,6 +480,14 @@ static void ExecuteCommandInternal(Command *c)
             world = NULL;
         }
 
+        // N4(b): a cell under a hosted world's footprint cannot be painted or re-typed. Checked before any presence
+        // flip, tile re-type or growth so no path can turn a footprint cell present.
+        if (world && c->type == CMD_ADD_CELL && Universe_CellIsHosted(&G_Universe, world_id, lattice_x, lattice_y))
+        {
+            LOG_WARN("Refused CMD_ADD_CELL: cell (%d,%d) of world #%u is under a hosted world.\n",
+                     lattice_x, lattice_y, world_slot);
+            world = NULL;
+        }
         // Resolve the lattice coordinate to a dense index NOW, at drain time. An ADD outside the grid first
         // grows the world (drain is the only place growth may happen), then the index is looked up again
         // against the fresh buffer; nothing captured before the growth is reused.
@@ -608,7 +624,7 @@ static void ExecuteCommandInternal(Command *c)
     }
     else if (c->type == CMD_CREATE_WORLD)
     {
-        EntityId new_world_id = CreateNewWorld(true);
+        EntityId new_world_id = CreateNewWorldIn(true, c->data.world_create_parent_id);
         if (new_world_id != INVALID_ENTITY_ID)
         {
             LOG_INFO("Processed CMD_CREATE_WORLD -> world #%u\n", (unsigned)EntityId_GetSlotIndex(new_world_id));

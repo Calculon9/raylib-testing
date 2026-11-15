@@ -3,6 +3,8 @@
 UNIVERSE MODULE
 *
 **********************************************************************************************/
+#include <float.h>
+#include <math.h>
 #include "world/universe.h"
 #include "world/world.h"
 #include "world/world_internal.h"
@@ -200,7 +202,492 @@ void Universe_Init(Universe *u, Vector2d default_spawn, Vector2d default_new_wor
 }
 
 // ---------------------------------------------------------------------------
-EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba line_colour, ColourRgba camera_marker_colour, Vector2d world_center_in_universe)
+// Hosted-world footprint policy (N4, refined by the "every ancestor" rule)
+//
+// A world hosted below a non-root world must sit exactly on whole cells of EVERY non-root ancestor's lattice
+// (axis-aligned, scale k or 1/n, integer origin and edges) and lie over PRESENT cells of its direct parent that no
+// sibling already owns. The covered parent cells are carved ABSENT; absent cells act as solid walls in physics, so
+// parent entities cannot enter the area. The footprint is derived from the child's frame and grid, never stored.
+
+// Half-open rectangle of whole cells [x0,x1) x [y0,y1) in a parent's lattice.
+typedef struct LatticeRect
+{
+    int x0, y0, x1, y1;
+} LatticeRect;
+
+#define HOSTED_AXIS_EPS 1e-4f  // Absolute tolerance for "basis is axis-aligned".
+#define HOSTED_SCALE_EPS 1e-3f // Relative tolerance for "scale is k or 1/n" (accepts a typed 0.3333 as 1/3).
+
+// Behaviour bits owned by a tile type (same set the cell-paint command clears and re-applies).
+#define HOSTED_CELL_BEHAVIOUR_MASK (CELL_FLAG_SOLID | CELL_FLAG_WALKABLE | CELL_FLAG_HAZARDOUS)
+
+// Tolerance for "x is an integer": a fixed 1e-4 plus a few float ULPs scaled by the magnitude of x.
+static float HostedPositionTolerance(float x)
+{
+    return 1e-4f + 4.0f * FLT_EPSILON * fabsf(x);
+}
+
+// True when x is within tolerance of a whole number.
+static bool IsNearInteger(float x)
+{
+    return isfinite(x) && fabsf(x - roundf(x)) <= HostedPositionTolerance(x);
+}
+
+// Accept a scale only when it is an integer k >= 1 or a reciprocal 1/n (n >= 1) within HOSTED_SCALE_EPS, and return the
+// exact snapped value (k or 1.0f / n) so later arithmetic never sees the typed error.
+static bool SnapHostedScale(float scale, float *out_snapped)
+{
+    if (!isfinite(scale) || scale <= 0.0f)
+    {
+        return false;
+    }
+    float whole = roundf(scale);
+    if (whole >= 1.0f && fabsf(scale - whole) <= HOSTED_SCALE_EPS * whole)
+    {
+        *out_snapped = whole;
+        return true;
+    }
+    float reciprocal = roundf(1.0f / scale);
+    if (reciprocal >= 1.0f && fabsf(scale * reciprocal - 1.0f) <= HOSTED_SCALE_EPS)
+    {
+        *out_snapped = 1.0f / reciprocal;
+        return true;
+    }
+    return false;
+}
+
+// Rules A1 (axis-aligned, upright), A2 (scale k or 1/n) and A3 (integer origin) on raw placement numbers; on success
+// returns the snapped scales and the rounded origin.
+static bool SnapPlacementParts(Vector2d basis_u, Vector2d basis_v, Vector2d origin, Vector2d *out_scale,
+                               Vector2d *out_origin, FootprintFault *fault)
+{
+    if (fabsf(basis_u.y) > HOSTED_AXIS_EPS || fabsf(basis_v.x) > HOSTED_AXIS_EPS || basis_u.x <= 0.0f || basis_v.y <= 0.0f)
+    {
+        *fault = FOOTPRINT_NOT_AXIS_ALIGNED;
+        return false;
+    }
+    if (!SnapHostedScale(basis_u.x, &out_scale->x) || !SnapHostedScale(basis_v.y, &out_scale->y))
+    {
+        *fault = FOOTPRINT_BAD_SCALE;
+        return false;
+    }
+    if (!IsNearInteger(origin.x) || !IsNearInteger(origin.y))
+    {
+        *fault = FOOTPRINT_NOT_INTEGRAL_ORIGIN;
+        return false;
+    }
+    *out_origin = (Vector2d){roundf(origin.x), roundf(origin.y)};
+    return true;
+}
+
+// Snap a hosted world's own frame to its direct parent's lattice in place (A1-A3). Leaves it untouched on a fault.
+static bool SnapHostedFrame(Frame2d *frame, FootprintFault *fault)
+{
+    Vector2d scale, origin;
+    if (!SnapPlacementParts(frame->basis.u, frame->basis.v, frame->origin_in_parent, &scale, &origin, fault))
+    {
+        return false;
+    }
+    frame->basis.u = (Vector2d){scale.x, 0.0f};
+    frame->basis.v = (Vector2d){0.0f, scale.y};
+    frame->origin_in_parent = origin;
+    return true;
+}
+
+// Whole-cell rectangle a grid (gx0, gy0, cols, rows) covers in the parent's lattice, for a frame already snapped.
+static LatticeRect HostedRectFromFrame(const Frame2d *frame, int gx0, int gy0, int cols, int rows)
+{
+    return (LatticeRect){
+        (int)lroundf(frame->origin_in_parent.x + frame->basis.u.x * (float)gx0),
+        (int)lroundf(frame->origin_in_parent.y + frame->basis.v.y * (float)gy0),
+        (int)lroundf(frame->origin_in_parent.x + frame->basis.u.x * (float)(gx0 + cols)),
+        (int)lroundf(frame->origin_in_parent.y + frame->basis.v.y * (float)(gy0 + rows))};
+}
+
+// Footprint of an existing (already snapped) world in its parent's lattice.
+static LatticeRect HostedRectOfWorld(const World2d *world)
+{
+    const Space2d *space = &world->grid_space.space;
+    return HostedRectFromFrame(&space->frame, (int)space->grid_origin.x, (int)space->grid_origin.y, space->columns, space->rows);
+}
+
+static bool RectContainsCell(const LatticeRect *rect, int lx, int ly)
+{
+    return lx >= rect->x0 && lx < rect->x1 && ly >= rect->y0 && ly < rect->y1;
+}
+
+// Frame and parent of world `id` as a validation sees it: the proposal's (snapped) frame for the world being edited,
+// the stored frame for every other world.
+static bool ValidationFrameOf(const Universe *u, const HostedProposal *proposal, EntityId id, Frame2d *out_frame,
+                              EntityId *out_parent)
+{
+    if (proposal && proposal->world_id != INVALID_ENTITY_ID && id == proposal->world_id)
+    {
+        *out_frame = proposal->frame;
+        *out_parent = proposal->parent_id;
+        return true;
+    }
+    const World2d *world = LookupWorld(u, id);
+    if (!world)
+    {
+        return false;
+    }
+    *out_frame = world->grid_space.space.frame;
+    *out_parent = world->grid_space.object.parent_id;
+    return true;
+}
+
+// Placement of a subject (its local-to-parent frame and parent) in the lattice of `ancestor_id`: the product of the local-to-parent
+// matrices from the subject up to, but EXCLUDING, the ancestor's own frame (so the ancestor's basis never matters).
+static bool PlacementInAncestor(const Universe *u, const HostedProposal *proposal, Frame2d subject_frame,
+                                EntityId subject_parent, EntityId ancestor_id, Matrix3x3 *out_matrix)
+{
+    Matrix3x3 placement = MtxTransform_GetLocalToParent(subject_frame);
+    EntityId current = subject_parent;
+    for (int hop = 0; hop <= UNIVERSE_MAX_WORLD_DEPTH; hop++)
+    {
+        if (current == ancestor_id)
+        {
+            *out_matrix = placement;
+            return true;
+        }
+        Frame2d frame;
+        EntityId next_parent;
+        if (current == INVALID_ENTITY_ID || Universe_IsRootWorldId(u, current) ||
+            !ValidationFrameOf(u, proposal, current, &frame, &next_parent))
+        {
+            return false;
+        }
+        placement = MatrixMultiply_3x3_3x3(MtxTransform_GetLocalToParent(frame), placement);
+        current = next_parent;
+    }
+    return false;
+}
+
+// Rules A1-A4 for one placement matrix and grid rectangle: axis-aligned, scale k or 1/n, integer origin, and both grid
+// edges (near and far) on whole cells, all computed with the snapped scale and rounded origin.
+static bool CheckPlacementOnLattice(Matrix3x3 placement, int gx0, int gy0, int cols, int rows, FootprintFault *fault)
+{
+    Vector2d scale, origin;
+    if (!SnapPlacementParts((Vector2d){placement.col1.x, placement.col1.y}, (Vector2d){placement.col2.x, placement.col2.y},
+                            (Vector2d){placement.col3.x, placement.col3.y}, &scale, &origin, fault))
+    {
+        return false;
+    }
+    if (!IsNearInteger(origin.x + scale.x * (float)gx0) || !IsNearInteger(origin.y + scale.y * (float)gy0) ||
+        !IsNearInteger(origin.x + scale.x * (float)(gx0 + cols)) || !IsNearInteger(origin.y + scale.y * (float)(gy0 + rows)))
+    {
+        *fault = FOOTPRINT_EDGE_OFF_LATTICE;
+        return false;
+    }
+    return true;
+}
+
+// Check a world (frame, parent and grid) against every NON-ROOT ancestor's lattice, nearest first.
+static bool CheckAgainstAllAncestors(const Universe *u, const HostedProposal *proposal, Frame2d frame, EntityId parent_id,
+                                     int gx0, int gy0, int cols, int rows, FootprintFault *fault)
+{
+    EntityId ancestor = parent_id;
+    for (int hop = 0; hop <= UNIVERSE_MAX_WORLD_DEPTH; hop++)
+    {
+        if (ancestor == INVALID_ENTITY_ID || Universe_IsRootWorldId(u, ancestor))
+        {
+            return true;
+        }
+        Matrix3x3 placement;
+        Frame2d ancestor_frame;
+        EntityId next_ancestor;
+        if (!PlacementInAncestor(u, proposal, frame, parent_id, ancestor, &placement) ||
+            !ValidationFrameOf(u, proposal, ancestor, &ancestor_frame, &next_ancestor))
+        {
+            *fault = FOOTPRINT_OUTSIDE_PARENT; // Broken chain: treat as unplaceable.
+            return false;
+        }
+        if (!CheckPlacementOnLattice(placement, gx0, gy0, cols, rows, fault))
+        {
+            return false;
+        }
+        ancestor = next_ancestor;
+    }
+    return true;
+}
+
+// Validate every descendant of `parent_id` against all of its non-root ancestors with the proposal substituted in
+// (an edit to a world changes the composed placement of everything below it).
+static bool ValidateDescendants(const Universe *u, const HostedProposal *proposal, EntityId parent_id, int hops,
+                                FootprintFault *fault)
+{
+    if (hops > UNIVERSE_MAX_WORLD_DEPTH)
+    {
+        return true;
+    }
+    EntityId children[UNIVERSE_MAX_WORLDS];
+    int child_count = Universe_GetChildIds(u, parent_id, children, UNIVERSE_MAX_WORLDS);
+    for (int i = 0; i < child_count; i++)
+    {
+        const World2d *child = LookupWorld(u, children[i]);
+        if (!child)
+        {
+            continue;
+        }
+        const Space2d *space = &child->grid_space.space;
+        if (!CheckAgainstAllAncestors(u, proposal, space->frame, parent_id, (int)space->grid_origin.x,
+                                      (int)space->grid_origin.y, space->columns, space->rows, fault) ||
+            !ValidateDescendants(u, proposal, children[i], hops + 1, fault))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Rules F5-F8 for a new footprint rectangle in `parent`: inside its grid, clear of siblings, over present cells that the
+// world does not already own, and (optionally) with no parent entity inside.
+static bool ValidateFootprintInParent(const Universe *u, const World2d *parent, EntityId self_id, EntityId ignore_id,
+                                      const LatticeRect *old_rect, bool has_old, LatticeRect new_rect,
+                                      bool check_entities, FootprintFault *fault)
+{
+    const Space2d *space = &parent->grid_space.space;
+    int grid_x0 = (int)space->grid_origin.x;
+    int grid_y0 = (int)space->grid_origin.y;
+
+    // F5: inside the parent's grid.
+    if (new_rect.x0 < grid_x0 || new_rect.y0 < grid_y0 ||
+        new_rect.x1 > grid_x0 + space->columns || new_rect.y1 > grid_y0 + space->rows)
+    {
+        *fault = FOOTPRINT_OUTSIDE_PARENT;
+        return false;
+    }
+
+    // F6: no strict overlap with a sibling's footprint.
+    EntityId siblings[UNIVERSE_MAX_WORLDS];
+    int sibling_count = Universe_GetChildIds(u, parent->grid_space.object.id, siblings, UNIVERSE_MAX_WORLDS);
+    for (int i = 0; i < sibling_count; i++)
+    {
+        if (siblings[i] == self_id || siblings[i] == ignore_id)
+        {
+            continue;
+        }
+        const World2d *sibling = LookupWorld(u, siblings[i]);
+        if (!sibling)
+        {
+            continue;
+        }
+        LatticeRect other = HostedRectOfWorld(sibling);
+        if (new_rect.x0 < other.x1 && new_rect.x1 > other.x0 && new_rect.y0 < other.y1 && new_rect.y1 > other.y0)
+        {
+            *fault = FOOTPRINT_OVERLAPS_SIBLING;
+            return false;
+        }
+    }
+
+    // F7: every cell the world does not already own must be PRESENT.
+    for (int ly = new_rect.y0; ly < new_rect.y1; ly++)
+    {
+        for (int lx = new_rect.x0; lx < new_rect.x1; lx++)
+        {
+            if (has_old && RectContainsCell(old_rect, lx, ly))
+            {
+                continue;
+            }
+            int index = Space_IndexFromLattice(space, lx, ly);
+            if (index < 0 || !Cell_IsPresent(space, index))
+            {
+                *fault = FOOTPRINT_OVER_ABSENT;
+                return false;
+            }
+        }
+    }
+
+    // F8: no live, non-effect entity of the parent strictly inside the footprint (touching a wall is allowed).
+    if (check_entities)
+    {
+        const Newtonoid2d *objects = (const Newtonoid2d *)parent->objects.items;
+        for (size_t i = 0; objects && i < parent->objects.count; i++)
+        {
+            const Newtonoid2d *entity = &objects[i];
+            if (!(entity->status_flags & ENTITY_STATUS_FLAG_ALIVE) || (entity->roles & ENTITY_ROLE_EFFECT))
+            {
+                continue;
+            }
+            if (entity->bounds_origin.x < (float)new_rect.x1 && entity->bounds_origin.x + entity->bounds_size.x > (float)new_rect.x0 &&
+                entity->bounds_origin.y < (float)new_rect.y1 && entity->bounds_origin.y + entity->bounds_size.y > (float)new_rect.y0)
+            {
+                *fault = FOOTPRINT_ENTITY_INSIDE;
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// Shared validator for creating, moving, re-basing, trimming or promoting a hosted world. Const over the universe: it
+// changes nothing. See universe.h for the semantics of each argument.
+bool Universe_ValidateHostedPlacement(const Universe *u, const HostedProposal *proposal, bool check_entities,
+                                      EntityId ignore_sibling_id, FootprintFault *out_fault)
+{
+    FootprintFault fault = FOOTPRINT_OK;
+    bool valid = true;
+    const World2d *parent = u && proposal ? LookupWorld(u, proposal->parent_id) : NULL;
+    if (!parent)
+    {
+        fault = FOOTPRINT_OUTSIDE_PARENT;
+        valid = false;
+    }
+    else if (!Universe_IsRootWorldId(u, proposal->parent_id)) // Root-level worlds are exempt from the policy.
+    {
+        HostedProposal snapped = *proposal;
+        const World2d *existing = (proposal->world_id != INVALID_ENTITY_ID) ? LookupWorld(u, proposal->world_id) : NULL;
+        // The old rectangle exists only when the stored world already lives under the proposed parent.
+        bool has_old = existing && existing->grid_space.object.parent_id == proposal->parent_id;
+        LatticeRect old_rect = has_old ? HostedRectOfWorld(existing) : (LatticeRect){0, 0, 0, 0};
+
+        // "Snap first": the proposal's own frame is snapped to the direct parent's lattice before any later rule uses it.
+        valid = SnapHostedFrame(&snapped.frame, &fault) &&
+                CheckAgainstAllAncestors(u, &snapped, snapped.frame, snapped.parent_id, snapped.gx0, snapped.gy0,
+                                         snapped.cols, snapped.rows, &fault) &&
+                ValidateFootprintInParent(u, parent, proposal->world_id, ignore_sibling_id, &old_rect, has_old,
+                                          HostedRectFromFrame(&snapped.frame, snapped.gx0, snapped.gy0, snapped.cols, snapped.rows),
+                                          check_entities, &fault) &&
+                (proposal->world_id == INVALID_ENTITY_ID || ValidateDescendants(u, &snapped, proposal->world_id, 0, &fault));
+    }
+
+    if (out_fault)
+    {
+        *out_fault = valid ? FOOTPRINT_OK : fault;
+    }
+    return valid;
+}
+
+// Short reason text for a footprint fault (log lines only).
+static const char *FootprintFaultText(FootprintFault fault)
+{
+    switch (fault)
+    {
+    case FOOTPRINT_NOT_AXIS_ALIGNED: return "basis is not axis-aligned";
+    case FOOTPRINT_BAD_SCALE: return "cell size is not a whole number or 1/n of the parent cell";
+    case FOOTPRINT_NOT_INTEGRAL_ORIGIN: return "origin is not on a whole parent cell";
+    case FOOTPRINT_EDGE_OFF_LATTICE: return "an edge does not land on a whole parent cell";
+    case FOOTPRINT_OUTSIDE_PARENT: return "footprint leaves the parent grid";
+    case FOOTPRINT_OVERLAPS_SIBLING: return "footprint overlaps another hosted world";
+    case FOOTPRINT_OVER_ABSENT: return "footprint covers absent parent cells";
+    case FOOTPRINT_ENTITY_INSIDE: return "a parent entity is inside the footprint";
+    default: return "invalid placement";
+    }
+}
+
+// True when a world hosted directly in `world_id` covers lattice cell (lx, ly) of it. The root hosts no footprints.
+bool Universe_CellIsHosted(const Universe *u, EntityId world_id, int lx, int ly)
+{
+    if (!u || Universe_IsRootWorldId(u, world_id))
+    {
+        return false;
+    }
+    EntityId children[UNIVERSE_MAX_WORLDS];
+    int child_count = Universe_GetChildIds(u, world_id, children, UNIVERSE_MAX_WORLDS);
+    for (int i = 0; i < child_count; i++)
+    {
+        const World2d *child = LookupWorld(u, children[i]);
+        LatticeRect rect;
+        if (child)
+        {
+            rect = HostedRectOfWorld(child);
+            if (RectContainsCell(&rect, lx, ly))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Greatest common divisor (small positive ints), for the drag snap lattice.
+static int GreatestCommonDivisor(int a, int b)
+{
+    while (b != 0)
+    {
+        int t = a % b;
+        a = b;
+        b = t;
+    }
+    return a;
+}
+
+// Drag snap multiple per axis for a hosted world: a parent shown at 1/n scale in an ancestor forces the child's origin
+// (in the parent's lattice) to a multiple of n so every ancestor lattice rule keeps holding. 1 means no constraint.
+void Universe_HostedSnapStep(const Universe *u, EntityId world_id, int *out_step_x, int *out_step_y)
+{
+    int step_x = 1;
+    int step_y = 1;
+    const World2d *world = u ? LookupWorld(u, world_id) : NULL;
+    const World2d *parent = world ? ParentIfNested(world) : NULL;
+    EntityId ancestor = parent ? parent->grid_space.object.parent_id : INVALID_ENTITY_ID;
+    for (int hop = 0; parent && hop <= UNIVERSE_MAX_WORLD_DEPTH; hop++)
+    {
+        const World2d *ancestor_world = (ancestor != INVALID_ENTITY_ID && !Universe_IsRootWorldId(u, ancestor)) ? LookupWorld(u, ancestor) : NULL;
+        Matrix3x3 placement;
+        if (!ancestor_world ||
+            !PlacementInAncestor(u, NULL, parent->grid_space.space.frame, parent->grid_space.object.parent_id, ancestor, &placement))
+        {
+            break;
+        }
+        // A scale of 1/n (< 1) of the parent inside this ancestor forces multiples of n.
+        int n_x = (placement.col1.x > 0.0f && placement.col1.x < 1.0f - HOSTED_SCALE_EPS) ? (int)lroundf(1.0f / placement.col1.x) : 1;
+        int n_y = (placement.col2.y > 0.0f && placement.col2.y < 1.0f - HOSTED_SCALE_EPS) ? (int)lroundf(1.0f / placement.col2.y) : 1;
+        step_x = step_x / GreatestCommonDivisor(step_x, n_x) * n_x; // Least common multiple.
+        step_y = step_y / GreatestCommonDivisor(step_y, n_y) * n_y;
+        ancestor = ancestor_world->grid_space.object.parent_id;
+    }
+    *out_step_x = step_x;
+    *out_step_y = step_y;
+}
+
+// Carve and restore cells of `parent` for a footprint change old -> new. Cells only in the old rectangle are restored to
+// PRESENT (and, when reset_tiles, their tile type returns to 0); cells only in the new rectangle are carved ABSENT.
+// Cells in both are untouched, so moving a child by one cell never flickers the cells it still covers. Call only after
+// ValidateHostedPlacement succeeded (every cell is then inside the grid).
+static void ApplyFootprintChange(World2d *parent, const LatticeRect *old_rect, bool has_old, const LatticeRect *new_rect,
+                                 bool has_new, bool reset_tiles)
+{
+    Space2d *space = &parent->grid_space.space;
+    if (has_old)
+    {
+        for (int ly = old_rect->y0; ly < old_rect->y1; ly++)
+        {
+            for (int lx = old_rect->x0; lx < old_rect->x1; lx++)
+            {
+                Cell *cell = (has_new && RectContainsCell(new_rect, lx, ly)) ? NULL : Space_GetCellAtLattice(space, lx, ly);
+                if (cell)
+                {
+                    cell->flags |= CELL_FLAG_PRESENT;
+                    if (reset_tiles)
+                    {
+                        cell->tile_type = 0;
+                        cell->flags = (cell->flags & ~HOSTED_CELL_BEHAVIOUR_MASK) |
+                                      (TilePalette_BehaviourForType(0) & HOSTED_CELL_BEHAVIOUR_MASK);
+                    }
+                }
+            }
+        }
+    }
+    if (has_new)
+    {
+        for (int ly = new_rect->y0; ly < new_rect->y1; ly++)
+        {
+            for (int lx = new_rect->x0; lx < new_rect->x1; lx++)
+            {
+                Cell *cell = (has_old && RectContainsCell(old_rect, lx, ly)) ? NULL : Space_GetCellAtLattice(space, lx, ly);
+                if (cell)
+                {
+                    cell->flags &= ~CELL_FLAG_PRESENT;
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba line_colour, ColourRgba camera_marker_colour, EntityId parent_world_id, Vector2d origin_in_parent)
 {
     if (u->world_count >= UNIVERSE_MAX_WORLDS)
     {
@@ -208,13 +695,53 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
         return INVALID_ENTITY_ID;
     }
 
+    // Resolve the host. INVALID_ENTITY_ID means the root; an id that no longer resolves is refused.
+    EntityId host_id = (parent_world_id != INVALID_ENTITY_ID) ? parent_world_id : Universe_GetRootWorldId(u);
+    World2d *host = LookupWorld(u, host_id);
+    if (!host)
+    {
+        LOG_WARN("Cannot create world: the parent world no longer exists.\n");
+        return INVALID_ENTITY_ID;
+    }
+    bool hosted = (host != &u->root_world); // Hosted = parent is a non-root world (footprint policy applies).
+    if (Universe_GetDepth(u, host_id) + 1 > UNIVERSE_MAX_WORLD_DEPTH)
+    {
+        LOG_WARN("Cannot create world: maximum nesting depth (%d) reached.\n", UNIVERSE_MAX_WORLD_DEPTH);
+        return INVALID_ENTITY_ID;
+    }
+
     Vector2d requested_res = (u->next_resolution.x > 0.0f && u->next_resolution.y > 0.0f) ? u->next_resolution : (Vector2d){7.0f, 5.0f}; // sensible fallback
 
     Basis2d world_basis = ResolveFrameBasis_UserInput(u->next_basis_u, u->next_basis_v);
-    u->next_basis_u = world_basis.u;
-    u->next_basis_v = world_basis.v;
+    if (!hosted)
+    {
+        // Root-level creation writes the resolved basis back as it always has.
+        u->next_basis_u = world_basis.u;
+        u->next_basis_v = world_basis.v;
+    }
+    else
+    {
+        // Hosted creation validates the placement BEFORE touching any universe field, so a refusal changes nothing.
+        // The snapped basis and origin are the exact values the new world is built with.
+        HostedProposal proposal = {.world_id = INVALID_ENTITY_ID, .parent_id = host_id, .gx0 = 0, .gy0 = 0,
+                                   .cols = (int)fmaxf(1.0f, ceilf(requested_res.x)),
+                                   .rows = (int)fmaxf(1.0f, ceilf(requested_res.y))};
+        proposal.frame = CreateFrame2d(world_basis, origin_in_parent, requested_res);
+        FootprintFault fault = FOOTPRINT_OK;
+        if (!SnapHostedFrame(&proposal.frame, &fault) ||
+            !Universe_ValidateHostedPlacement(u, &proposal, true, INVALID_ENTITY_ID, &fault))
+        {
+            LOG_WARN("Cannot create hosted world in world #%u: %s.\n", (unsigned)EntityId_GetSlotIndex(host_id),
+                     FootprintFaultText(fault));
+            return INVALID_ENTITY_ID;
+        }
+        world_basis = proposal.frame.basis;
+        origin_in_parent = proposal.frame.origin_in_parent;
+        u->next_basis_u = world_basis.u;
+        u->next_basis_v = world_basis.v;
+    }
 
-    GridSpace2d space_g = NewGridSpace2d(world_center_in_universe, requested_res, world_basis, fill_colour, line_colour);
+    GridSpace2d space_g = NewGridSpace2d(origin_in_parent, requested_res, world_basis, fill_colour, line_colour);
     space_g.object.id = INVALID_ENTITY_ID;
     space_g.object.constraints = ENTITY_CONSTRAINT_NONE;
     space_g.object.status_flags = ENTITY_STATUS_FLAG_ALIVE;
@@ -223,20 +750,30 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
 
     int new_index = u->world_count;
     World2d *new_world = &u->worlds[new_index];
-    if (!CreateAndBindWorld(u, space_g, u->next_gravity, INVALID_ENTITY_ID, u->camera.tunnel.source_frame, new_world))
+    if (!CreateAndBindWorld(u, space_g, u->next_gravity, hosted ? host_id : INVALID_ENTITY_ID,
+                            u->camera.tunnel.source_frame, new_world))
     {
         LOG_ERROR("Cannot create world: world initialization failed.\n");
         return INVALID_ENTITY_ID;
     }
 
-    // Sync the world's frame origin to its anchored logical position in the universe
-    new_world->grid_space.space.frame.origin_in_parent = world_center_in_universe;
-    new_world->uni_coords_center = world_center_in_universe;
+    // The frame origin was set by NewGridSpace2d; mirror it (parent-local) and compute the root-space bounds. The
+    // tunnel was bound during creation with the parent already bound, so it already holds the composed matrix.
+    new_world->uni_coords_center = origin_in_parent;
 
     World_RefreshBoundsFromFrame(new_world);
 
-    // Advance the default spawn so the next world is offset by default.
-    u->next_spawn = VectorSum_2d(u->next_spawn, u->spawn_step);
+    if (hosted)
+    {
+        // Carve the covered parent cells absent; tiles painted under the footprint survive (presence only).
+        LatticeRect footprint = HostedRectOfWorld(new_world);
+        ApplyFootprintChange(host, NULL, false, &footprint, true, false);
+    }
+    else
+    {
+        // Advance the default spawn so the next world is offset by default (root-level creation only).
+        u->next_spawn = VectorSum_2d(u->next_spawn, u->spawn_step);
+    }
 
     // Place marker in world-local space; world placement is applied by world transforms.
     Vector2d cam_local_coords = {0.5f, 0.5f};
@@ -263,6 +800,77 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
 }
 
 // ---------------------------------------------------------------------------
+// Prepare world `world_id` for deletion (N3/N4(d)). Its footprint in a non-root parent is restored to PRESENT with
+// tile type 0. Each child is PROMOTED to the grandparent: its frame is composed with the deleted world's frame
+// (M = L2P(world) x L2P(child)), so the child's local-to-root matrix is unchanged (the same product re-associated) and it
+// stays exactly where it was on screen. Under a non-root grandparent the composed frame is snapped and the child's
+// footprint is carved there; the "every ancestor" rule guarantees it is valid, so a failed check is only logged.
+static void PromoteChildrenOfWorld(Universe *u, EntityId world_id)
+{
+    World2d *world = LookupWorld(u, world_id);
+    if (!world)
+    {
+        return;
+    }
+    EntityId grandparent_id = world->grid_space.object.parent_id;
+    World2d *grandparent = LookupWorld(u, grandparent_id);
+    bool grandparent_nested = grandparent && grandparent != &u->root_world;
+
+    if (grandparent_nested)
+    {
+        LatticeRect footprint = HostedRectOfWorld(world);
+        ApplyFootprintChange(grandparent, &footprint, true, NULL, false, true);
+    }
+
+    Matrix3x3 world_to_parent = MtxTransform_GetLocalToParent(world->grid_space.space.frame);
+    EntityId children[UNIVERSE_MAX_WORLDS];
+    int child_count = Universe_GetChildIds(u, world_id, children, UNIVERSE_MAX_WORLDS);
+    for (int i = 0; i < child_count; i++)
+    {
+        World2d *child = LookupWorld(u, children[i]);
+        if (!child)
+        {
+            continue;
+        }
+        Space2d *child_space = &child->grid_space.space;
+        Matrix3x3 composed = MatrixMultiply_3x3_3x3(world_to_parent, MtxTransform_GetLocalToParent(child_space->frame));
+        Frame2d promoted = child_space->frame;
+        promoted.basis.u = (Vector2d){composed.col1.x, composed.col1.y};
+        promoted.basis.v = (Vector2d){composed.col2.x, composed.col2.y};
+        promoted.origin_in_parent = (Vector2d){composed.col3.x, composed.col3.y};
+
+        if (grandparent_nested)
+        {
+            // Snap away float error, then assert (log only) that the placement is valid. The check runs before the
+            // child is changed, with the deleted world ignored as a sibling and entities not tested (the cells were walls).
+            FootprintFault fault = FOOTPRINT_OK;
+            HostedProposal proposal = {.world_id = children[i], .parent_id = grandparent_id, .frame = promoted,
+                                       .gx0 = (int)child_space->grid_origin.x, .gy0 = (int)child_space->grid_origin.y,
+                                       .cols = child_space->columns, .rows = child_space->rows};
+            if (!SnapHostedFrame(&proposal.frame, &fault) ||
+                !Universe_ValidateHostedPlacement(u, &proposal, false, world_id, &fault))
+            {
+                LOG_ERROR("Promotion of world #%u under world #%u unexpectedly invalid: %s.\n",
+                          (unsigned)EntityId_GetSlotIndex(children[i]), (unsigned)EntityId_GetSlotIndex(grandparent_id),
+                          FootprintFaultText(fault));
+            }
+            promoted = proposal.frame;
+        }
+
+        child_space->frame = promoted;
+        child->uni_coords_center = promoted.origin_in_parent;
+        child->grid_space.object.parent_id = grandparent_id;
+
+        if (grandparent_nested)
+        {
+            // Re-carve the child's footprint in the new parent (the cells were restored with tile 0 above).
+            LatticeRect footprint = HostedRectOfWorld(child);
+            ApplyFootprintChange(grandparent, NULL, false, &footprint, true, false);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Delete a nested world by id, compact the world array, and repair tunnel bindings. The id is resolved to an array
 // slot once, by scanning worlds[] only, so the root world (which lives outside the array) can never be deleted.
 bool Universe_DeleteWorld(Universe *u, EntityId world_id)
@@ -286,6 +894,11 @@ bool Universe_DeleteWorld(Universe *u, EntityId world_id)
         return false;
     }
 
+    // Hosting: restore the deleted world's footprint in a non-root parent (tiles reset to 0) and promote its children
+    // to that parent with their root-space placement unchanged (see PromoteChildrenOfWorld).
+    PromoteChildrenOfWorld(u, world_id);
+
+    // Promotion rewrites frames and parent links but never reorders worlds[], so `index` is still the world's slot.
     DestroyWorld(&u->worlds[index]);
 
     // Compact the world array by shifting all worlds after the deleted one down by one slot.
@@ -320,8 +933,36 @@ bool Universe_SetWorldBasis(Universe *u, EntityId world_id, Vector2d basis_u, Ve
         return false;
     }
 
+    World2d *host = ParentIfNested(world);
+    LatticeRect old_rect = {0, 0, 0, 0};
+    if (host)
+    {
+        // Hosted world: the new basis must still sit on every ancestor's lattice (and its footprint must stay valid),
+        // so it is snapped and validated as a whole-subtree edit; a refusal changes nothing.
+        const Space2d *space = &world->grid_space.space;
+        HostedProposal proposal = {.world_id = world_id, .parent_id = world->grid_space.object.parent_id,
+                                   .frame = space->frame, .gx0 = (int)space->grid_origin.x,
+                                   .gy0 = (int)space->grid_origin.y, .cols = space->columns, .rows = space->rows};
+        proposal.frame.basis = normalised_basis;
+        FootprintFault fault = FOOTPRINT_OK;
+        if (!SnapHostedFrame(&proposal.frame, &fault) ||
+            !Universe_ValidateHostedPlacement(u, &proposal, true, INVALID_ENTITY_ID, &fault))
+        {
+            LOG_WARN("Refused basis change of hosted world #%u: %s.\n", (unsigned)EntityId_GetSlotIndex(world_id),
+                     FootprintFaultText(fault));
+            return false;
+        }
+        normalised_basis = proposal.frame.basis;
+        old_rect = HostedRectOfWorld(world);
+    }
+
     world->grid_space.space.frame.basis = normalised_basis;
     RebuildSpaceCells(&world->grid_space.space);
+    if (host)
+    {
+        LatticeRect new_rect = HostedRectOfWorld(world);
+        ApplyFootprintChange(host, &old_rect, true, &new_rect, true, false);
+    }
 
     // A basis edit moves the world's composed matrix, so every descendant is rebound too.
     Universe_RebindSubtree(u, world_id);
@@ -399,6 +1040,14 @@ WorldGrowthStatus Universe_GrowWorldToInclude(Universe *u, EntityId world_id, in
     {
         LOG_WARN("World growth refused: invalid or root world #%u (the root world is never grown).\n", (unsigned)EntityId_GetSlotIndex(world_id));
         return WORLD_GROWTH_INVALID_WORLD;
+    }
+
+    // A world hosted inside another world never grows (its footprint in the parent is fixed); the paint scan skips
+    // hosted worlds, so this only guards other callers.
+    if (ParentIfNested(world))
+    {
+        LOG_WARN("Refused growth of world #%u: hosted worlds do not grow.\n", (unsigned)EntityId_GetSlotIndex(world_id));
+        return WORLD_GROWTH_REFUSED_FOOTPRINT;
     }
 
     Space2d *space = &world->grid_space.space;
@@ -509,6 +1158,21 @@ bool Universe_TrimWorldToPresentCells(Universe *u, EntityId world_id, int delete
         }
     }
 
+    // N4(c): keep every hosted child's footprint inside the grid. Footprint cells are ABSENT, so the tight present
+    // rectangle would otherwise cut them off, just like the entity-centre keep rule above.
+    EntityId hosted_ids[UNIVERSE_MAX_WORLDS];
+    int hosted_count = Universe_GetChildIds(u, world_id, hosted_ids, UNIVERSE_MAX_WORLDS);
+    for (int i = 0; i < hosted_count; i++)
+    {
+        const World2d *hosted_child = LookupWorld(u, hosted_ids[i]);
+        if (hosted_child)
+        {
+            LatticeRect footprint = HostedRectOfWorld(hosted_child);
+            WorldGrowth_RectInclude(&x0, &y0, &x1, &y1, footprint.x0, footprint.y0);
+            WorldGrowth_RectInclude(&x0, &y0, &x1, &y1, footprint.x1 - 1, footprint.y1 - 1);
+        }
+    }
+
     GridGrowthPlan plan;
     if (WorldGrowth_PlanToRect(space->columns, space->rows, origin_x, origin_y, x0, y0, x1, y1,
                                MAX_WORLD_GRID_DIMENSION, &plan) != GROWTH_OK)
@@ -516,9 +1180,33 @@ bool Universe_TrimWorldToPresentCells(Universe *u, EntityId world_id, int delete
         return false; // Entities pinned the box to the full grid, or the plan was invalid: nothing to do.
     }
 
+    // A hosted world's smaller grid must still land on whole ancestor cells (for example a half-scale world needs an
+    // even column count); otherwise the trim is skipped and the grid simply stays larger.
+    World2d *host = ParentIfNested(world);
+    LatticeRect old_rect = {0, 0, 0, 0};
+    if (host)
+    {
+        HostedProposal proposal = {.world_id = world_id, .parent_id = world->grid_space.object.parent_id,
+                                   .frame = space->frame, .gx0 = plan.new_origin_x, .gy0 = plan.new_origin_y,
+                                   .cols = plan.new_columns, .rows = plan.new_rows};
+        FootprintFault fault = FOOTPRINT_OK;
+        if (!Universe_ValidateHostedPlacement(u, &proposal, false, INVALID_ENTITY_ID, &fault))
+        {
+            return false;
+        }
+        old_rect = HostedRectOfWorld(world);
+    }
+
     if (!Space_ResizeCells(space, &plan))
     {
         return false; // Space_ResizeCells already logged; the world is untouched and simply stays larger.
+    }
+
+    if (host)
+    {
+        // The released strip is no longer under the hosted world: give it back to the parent (tiles are kept).
+        LatticeRect new_rect = HostedRectOfWorld(world);
+        ApplyFootprintChange(host, &old_rect, true, &new_rect, true, false);
     }
 
     // Same refresh sequence as growth: origin_in_parent and the basis are untouched, so the world does not move.
@@ -739,6 +1427,37 @@ bool Universe_SetWorldOrigin(Universe *u, EntityId world_id, Vector2d origin_in_
     if (!world || world == &u->root_world || !isfinite(origin_in_parent.x) || !isfinite(origin_in_parent.y))
     {
         return false;
+    }
+
+    World2d *host = ParentIfNested(world);
+    if (host)
+    {
+        // Hosted world: snap to the lattice step every ancestor allows, then validate the whole subtree and the new
+        // footprint. A refusal keeps the previous origin (the caller's drag simply continues).
+        int step_x, step_y;
+        Universe_HostedSnapStep(u, world_id, &step_x, &step_y);
+        origin_in_parent.x = roundf(origin_in_parent.x / (float)step_x) * (float)step_x;
+        origin_in_parent.y = roundf(origin_in_parent.y / (float)step_y) * (float)step_y;
+
+        const Space2d *space = &world->grid_space.space;
+        HostedProposal proposal = {.world_id = world_id, .parent_id = world->grid_space.object.parent_id,
+                                   .frame = space->frame, .gx0 = (int)space->grid_origin.x,
+                                   .gy0 = (int)space->grid_origin.y, .cols = space->columns, .rows = space->rows};
+        proposal.frame.origin_in_parent = origin_in_parent;
+        FootprintFault fault = FOOTPRINT_OK;
+        if (!SnapHostedFrame(&proposal.frame, &fault) ||
+            !Universe_ValidateHostedPlacement(u, &proposal, true, INVALID_ENTITY_ID, &fault))
+        {
+            return false;
+        }
+
+        LatticeRect old_rect = HostedRectOfWorld(world);
+        world->grid_space.space.frame.origin_in_parent = proposal.frame.origin_in_parent;
+        LatticeRect new_rect = HostedRectOfWorld(world);
+        ApplyFootprintChange(host, &old_rect, true, &new_rect, true, false);
+        world->uni_coords_center = proposal.frame.origin_in_parent;
+        Universe_RebindSubtree(u, world_id);
+        return true;
     }
 
     world->grid_space.space.frame.origin_in_parent = origin_in_parent;

@@ -69,9 +69,48 @@ extern Universe G_Universe;
 void Universe_Init(Universe *u, Vector2d default_spawn, Vector2d default_new_world_resolution,
                    float default_gravity);
 
+// Why a hosted placement was refused (rules A1-A4 against every non-root ancestor, F5-F8 against the direct parent).
+typedef enum FootprintFault
+{
+    FOOTPRINT_OK = 0,
+    FOOTPRINT_NOT_AXIS_ALIGNED,    // A1: basis is not axis-aligned and upright
+    FOOTPRINT_BAD_SCALE,           // A2: cell size is not a whole number or 1/n of the ancestor cell
+    FOOTPRINT_NOT_INTEGRAL_ORIGIN, // A3: origin is not on a whole ancestor cell
+    FOOTPRINT_EDGE_OFF_LATTICE,    // A4: a grid edge is not on a whole ancestor cell
+    FOOTPRINT_OUTSIDE_PARENT,      // F5: footprint leaves the parent's grid
+    FOOTPRINT_OVERLAPS_SIBLING,    // F6: footprint overlaps another hosted world
+    FOOTPRINT_OVER_ABSENT,         // F7: footprint covers absent parent cells
+    FOOTPRINT_ENTITY_INSIDE        // F8: a parent entity is inside the footprint
+} FootprintFault;
+
+// A proposed placement of a world below a (non-root) parent.
+typedef struct HostedProposal
+{
+    EntityId world_id;        // World being edited; INVALID_ENTITY_ID for a world that is being created.
+    EntityId parent_id;       // Proposed direct parent.
+    Frame2d frame;            // Proposed frame (origin and basis in the parent's lattice units).
+    int gx0, gy0, cols, rows; // Proposed grid: grid_origin and size (the footprint rectangle).
+} HostedProposal;
+
+// Validate a hosted placement without changing anything. The previous footprint (for F7) is derived from the stored
+// world when its stored parent equals the proposed parent. F6 also skips `ignore_sibling_id` (a world about to be
+// destroyed). `check_entities` enables F8 (off only for promotion). The proposal's frame is snapped to the parent's
+// lattice first; a world hosted directly in the root is exempt and always valid. Descendants of world_id are
+// validated too (their composed placement changes with this edit).
+bool Universe_ValidateHostedPlacement(const Universe *u, const HostedProposal *proposal, bool check_entities,
+                                      EntityId ignore_sibling_id, FootprintFault *out_fault);
+// True when a world hosted in `world_id` covers lattice cell (lx, ly) of it (that cell is under a hosted footprint).
+bool Universe_CellIsHosted(const Universe *u, EntityId world_id, int lx, int ly);
+// Drag snap multiple per axis for a hosted world (1 = no constraint; a 1/n-scale ancestor forces multiples of n).
+void Universe_HostedSnapStep(const Universe *u, EntityId world_id, int *out_step_x, int *out_step_y);
+
 // Create a new world using the universe creation params; returns its id or INVALID_ENTITY_ID on failure.
+// `parent_world_id` hosts the world (INVALID_ENTITY_ID or the root id = root-level). `origin_in_parent` is the world's
+// origin in the parent's local lattice units (universe units for a root-level world). A hosted world is refused (with a
+// warning, no state change) beyond UNIVERSE_MAX_WORLD_DEPTH or when its footprint is invalid; otherwise the parent's
+// covered cells are carved absent.
 EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba line_colour,
-                            ColourRgba camera_marker_colour, Vector2d world_center_in_universe);
+                            ColourRgba camera_marker_colour, EntityId parent_world_id, Vector2d origin_in_parent);
 
 // Delete a nested world by id (the root is never deleted) and return whether the deletion succeeded.
 bool Universe_DeleteWorld(Universe *u, EntityId world_id);
@@ -84,6 +123,7 @@ typedef enum WorldGrowthStatus
     WORLD_GROWTH_REFUSED_NOT_ADJACENT,
     WORLD_GROWTH_REFUSED_CAP,
     WORLD_GROWTH_REFUSED_OVERLAP,
+    WORLD_GROWTH_REFUSED_FOOTPRINT, // A world hosted inside another world never grows.
     WORLD_GROWTH_FAILED_ALLOC,
     WORLD_GROWTH_INVALID_WORLD
 } WorldGrowthStatus;

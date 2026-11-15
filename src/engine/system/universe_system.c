@@ -35,6 +35,8 @@ static CameraController cam_ctrl = {0};
 // capture points at this id rather than at a World2d (pointers into G_Universe.worlds[] are invalidated by delete
 // compaction). The drag update re-resolves it every frame. INVALID_ENTITY_ID whenever no world drag is armed.
 static EntityId g_world_drag_id = INVALID_ENTITY_ID;
+// True once the current press's world drag was refused (invalid hosted placement), so the log line is written once.
+static bool g_world_drag_refused = false;
 
 // Enqueue a delete for each world id. Ids resolve independently at drain time, so no ordering is needed. Shared by
 // the DELETE key and the World Manager DELETE WORLD button. Returns how many deletes were enqueued.
@@ -382,6 +384,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             .ever_dragged = false,
         };
         g_world_drag_id = INVALID_ENTITY_ID; // A new press starts with no world drag armed.
+        g_world_drag_refused = false;
 
         // Only a plain (unmodified) press arms a move; a modified press is always a toggle-click,
         // so it never begins a drag (dragging to toggle is not a gesture the model supports).
@@ -456,7 +459,14 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
                     Vector2d initial = Universe_ParentLocalFromRoot(&G_Universe, dragged_id, initial_root);
                     Vector2d current = Universe_ParentLocalFromRoot(&G_Universe, dragged_id, current_root);
                     Vector2d delta = VectorDiff_2d(current, initial);
-                    Universe_SetWorldOrigin(&G_Universe, dragged_id, VectorSum_2d(game_drag_ctx->target_anchor, delta));
+                    // A hosted world snaps to its parent's lattice and is refused (keeping its last valid origin) when
+                    // the new footprint is invalid; the refusal is logged once per press so a long drag does not spam.
+                    if (!Universe_SetWorldOrigin(&G_Universe, dragged_id, VectorSum_2d(game_drag_ctx->target_anchor, delta)) &&
+                        !g_world_drag_refused)
+                    {
+                        g_world_drag_refused = true;
+                        LOG_INFO("World drag: the new placement is invalid, keeping the last valid position.\n");
+                    }
                 }
             }
         }
@@ -590,10 +600,22 @@ void DrawUniverse(void)
 // world. Returns the new world's id; a failed creation (INVALID_ENTITY_ID) leaves the selection untouched.
 EntityId CreateNewWorld(bool select)
 {
+    return CreateNewWorldIn(select, INVALID_ENTITY_ID);
+}
+
+// Create a world hosted in `parent_world_id` (INVALID_ENTITY_ID or the root id = root-level, exactly as CreateNewWorld).
+// For a non-root host the Spawn field is the child's origin in the PARENT's local lattice, rounded to whole cells.
+// A refused creation (depth, footprint) changes nothing, logs, and leaves the selection untouched.
+EntityId CreateNewWorldIn(bool select, EntityId parent_world_id)
+{
+    bool root_level = (parent_world_id == INVALID_ENTITY_ID) || Universe_IsRootWorldId(&G_Universe, parent_world_id);
+    Vector2d origin = root_level ? G_Universe.next_spawn
+                                 : (Vector2d){roundf(G_Universe.next_spawn.x), roundf(G_Universe.next_spawn.y)};
+
     // The new world's default cell fill and line colours come from the palette's world colours.
     const UIWorldColours world_colours = UIPalette_GetWorldColours(NULL);
     EntityId new_world_id = Universe_CreateWorld(&G_Universe, world_colours.cell_fill, world_colours.cell_line,
-                                                 camera_marker_colour, G_Universe.next_spawn);
+                                                 camera_marker_colour, parent_world_id, origin);
     if (new_world_id != INVALID_ENTITY_ID && select)
     {
         SelectionSet_Clear();

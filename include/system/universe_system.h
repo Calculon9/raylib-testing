@@ -25,6 +25,9 @@ void DrawUniverse(void);
 // Create a world; when `select` is true the new world replaces the selection (becoming the context world).
 // Returns the new world's id, or INVALID_ENTITY_ID on failure.
 EntityId CreateNewWorld(bool select);
+// Create a world hosted in `parent_world_id` (INVALID_ENTITY_ID or the root id = root-level). For a non-root host the
+// Spawn field is the origin in the parent's local lattice (rounded to whole cells). Refusals change nothing.
+EntityId CreateNewWorldIn(bool select, EntityId parent_world_id);
 // Create a world with a coordinate-space preset for this call only; returns its id or INVALID_ENTITY_ID.
 EntityId CreateNewWorld_Preset(bool select, CoordinateSpacePreset preset);
 
