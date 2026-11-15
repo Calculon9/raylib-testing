@@ -1166,4 +1166,5 @@ void UnloadGameplayScreen(void)
     // Release the prefab catalogue populated in InitGameplayScreen (symmetry with the other
     // boot-time inits torn down here).
     DisposeEntityCatalogue();
+    Projectile_DisposeTemplates(); // After the catalogue: its launcher params hold template ids
 }

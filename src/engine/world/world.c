@@ -18,6 +18,7 @@
 #include "system/entities/gear_system.h"
 #include "system/entities/portal_system.h"
 #include "system/entities/launcher_system.h"
+#include "system/entities/projectile_system.h"
 #include "system/entities/damage_system.h"
 #include "system/job_system.h"
 #include "entities/entity_registry.h"
@@ -423,6 +424,7 @@ void UpdateWorld(World2d *world, float delta_time)
     GearSystem_Update(world);
     PortalSystem_Update(world);
     LauncherSystem_Update(world, delta_time); // Tick launcher cooldowns (seconds; frozen while the world is paused)
+    ProjectileSystem_Update(world, delta_time); // Age projectiles in seconds and consume expired ones (also frozen while paused)
 
     int obj_count = objects->count;
     if (obj_count < 1)

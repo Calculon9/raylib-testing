@@ -218,6 +218,8 @@
                 <Container id="comp_body_projectile" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
                     <TextField id="sm_projectile_owner" label="Owner" type="integer" io="readonly" />
                     <TextField id="sm_projectile_pierce" label="Pierce" type="integer" io="safe" />
+                    <TextField id="sm_projectile_lifetime" label="Lifetime" type="float" io="readonly" unit="s" />
+                    <TextField id="sm_projectile_template" label="Template" type="integer" io="readonly" />
                     <Textbox id="comp_note_projectile" io="readonly" surface="transparent" enabled="false" />
                 </Container>
             </Container>
@@ -237,7 +239,10 @@
                     <TextField id="sm_launcher_muzzle" label="Muzzle" type="float" io="safe" />
                     <TextField id="sm_launcher_cooldown" label="Cooldown" type="float" io="safe" unit="s" />
                     <TextField id="sm_launcher_recoil" label="Recoil" type="float" io="safe" />
+                    <TextField id="sm_launcher_energy" label="Energy" type="float" io="safe" unit="J" />
+                    <TextField id="sm_launcher_speed" label="Muzzle speed" type="float" io="readonly" />
                     <TextField id="sm_launcher_template" label="Template" type="integer" io="safe" />
+                    <TextField id="sm_launcher_template_name" label="Template name" type="integer" io="readonly" />
                     <TextField id="sm_launcher_target" label="Target" type="integer" io="safe" />
                     <Textbox id="comp_note_launcher" io="readonly" surface="transparent" enabled="false" />
                 </Container>

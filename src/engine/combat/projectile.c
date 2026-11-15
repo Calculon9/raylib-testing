@@ -3,33 +3,15 @@
  * PROJECTILE MODULE
  *
  **********************************************************************************************/
+#include <math.h>
+
 #include "combat/projectile.h"
 #include "common/common.h"
 #include "entities/entity_registry.h"
 #include "world/world.h"
 #include "world/world_internal.h"
 
-#define PROJECTILE_DEFAULT_RADIUS 0.12f
-#define PROJECTILE_DEFAULT_MASS 0.01f
-#define PROJECTILE_DEFAULT_LIFETIME_FRAMES 120
 #define PROJECTILE_MUZZLE_GAP 0.15f
-
-static const ProjectileDefinition projectile_definitions[PROJECTILE_TYPE_COUNT] = {
-    [PROJECTILE_TYPE_BOLT] = {
-        .shape_type = SHAPE_TRIANGLE_EQUILATERAL,
-        .primitive_params = {
-            .radius = PROJECTILE_DEFAULT_RADIUS,
-            .colour = COLOUR_GAME_TERRACOTTA_RGBA},
-        .mass = PROJECTILE_DEFAULT_MASS,
-        .speed = 8.0f,
-        .damage = {.amount = 1.0f, .type = DAMAGE_TYPE_PHYSICAL},
-        .projectile = {.owner_id = INVALID_ENTITY_ID, .pierce_count = 0},
-        .lifetime_frames = PROJECTILE_DEFAULT_LIFETIME_FRAMES,
-        .collision_role_mask = ENTITY_ROLE_WALL | ENTITY_ROLE_NEWTONOID,
-        .capabilities = ENTITY_CAPABILITY_NONE,
-        .constraints = ENTITY_CONSTRAINT_NONE,
-        .line_colour = COLOUR_GAME_INK_RGBA,
-        .fill_colour = COLOUR_GAME_TERRACOTTA_RGBA}};
 
 // Return whether an entity has the projectile type flag.
 bool IsProjectile(const Newtonoid2d *entity)
@@ -37,18 +19,19 @@ bool IsProjectile(const Newtonoid2d *entity)
     return entity && (entity->roles & ENTITY_ROLE_PROJECTILE) != 0;
 }
 
-// Return the immutable definition for a projectile type, or NULL when invalid.
-const ProjectileDefinition *Projectile_GetDefinition(ProjectileType type)
+// Return the launch speed sqrt(2E / m) of a template fired with muzzle_energy joules. From the kinetic
+// energy E = 1/2 m v^2 solved for v. Returns 0 for a NULL template, a mass <= 0 (division by zero) or an
+// energy that is not positive and finite (no real speed).
+float Projectile_LaunchSpeed(const ProjectileDefinition *definition, float muzzle_energy)
 {
-    if (type < 0 || type >= PROJECTILE_TYPE_COUNT)
+    if (!definition || !(definition->mass > 0.0f) || !isfinite(muzzle_energy) || muzzle_energy <= 0.0f)
     {
-        return NULL;
+        return 0.0f;
     }
-
-    return &projectile_definitions[type];
+    return sqrtf(2.0f * muzzle_energy / definition->mass);
 }
 
-// Create a projectile Newtonoid, register it with the world, and schedule its expiry.
+// Create a projectile Newtonoid and register it with the world. Its expiry is ticked by ProjectileSystem_Update.
 EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
 {
     if (!world || !params)
@@ -63,8 +46,8 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
         return INVALID_ENTITY_ID;
     }
 
-    // Normalise first so the configured speed is independent of the caller's
-    // input length: velocity = unit_direction * projectile_speed.
+    // Normalise first so the speed is independent of the caller's input length:
+    // velocity = unit_direction * launch_speed.
     Vector2d direction = VectorNormalize_2d(params->direction);
     if (VectorMagnitude_2d(direction) <= 0.0001f)
     {
@@ -75,7 +58,7 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
     Newtonoid2d projectile = CreateNewtonoid2d_Primitive(
         definition->shape_type, definition->primitive_params,
         definition->mass, params->position,
-        VectorSum_2d(params->inherited_velocity, VectorScale_2d(direction, definition->speed)), ZERO_VECTOR_2D);
+        VectorSum_2d(params->inherited_velocity, VectorScale_2d(direction, params->launch_speed)), ZERO_VECTOR_2D);
     if (!projectile.surface.surface_vectors.items || projectile.surface.surface_vectors.count < 3)
     {
         LOG_WARN("Cannot spawn projectile: projectile geometry could not be created.\n");
@@ -105,6 +88,7 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
     ProjectileComponent projectile_data = {0};
     ProjectileComponentParams projectile_params = definition->projectile;
     projectile_params.owner_id = params->owner_id;
+    projectile_params.template_id = params->type; // Remember the template so the projectile's kind is known after spawn
     if (!DamageComponent_Initialise(&damage, &definition->damage) ||
         !EntityRegistry_AttachDamage(projectile_id, &damage) ||
         !ProjectileComponent_Initialise(&projectile_data, &projectile_params) ||
@@ -115,8 +99,6 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
         return INVALID_ENTITY_ID;
     }
 
-    ScheduleEntityDeletion(&world->scheduled_world_cmds, projectile_id, 0,
-                           definition->lifetime_frames, 1, 1);
     LOG_INFO("Spawned projectile id=%d type=%d owner=%d world=%p\n",
              projectile_id, params->type, params->owner_id, (void *)world);
     return projectile_id;
@@ -135,9 +117,9 @@ float Projectile_DefaultMuzzleDistance(const Newtonoid2d *shooter)
 }
 
 // Spawn a projectile of the given type along a direction, muzzle_distance from the shooter's anchor.
-// inherited_velocity is added to the template's launch velocity (direction * speed).
+// The projectile leaves at launch_speed along direction, plus inherited_velocity (the muzzle-point velocity).
 EntityId Projectile_FireAlong(World2d *world, const Newtonoid2d *shooter, ProjectileType type,
-                              Vector2d direction, float muzzle_distance, Vector2d inherited_velocity)
+                              Vector2d direction, float launch_speed, float muzzle_distance, Vector2d inherited_velocity)
 {
     if (!world || !shooter)
     {
@@ -156,6 +138,7 @@ EntityId Projectile_FireAlong(World2d *world, const Newtonoid2d *shooter, Projec
         .owner_id = shooter->id,
         .position = VectorSum_2d(shooter->anchor_position, VectorScale_2d(direction, muzzle_distance)),
         .direction = direction,
+        .launch_speed = launch_speed,
         .inherited_velocity = inherited_velocity};
     return SpawnProjectile(world, &params);
 }

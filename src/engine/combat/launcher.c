@@ -155,7 +155,8 @@ static void Launcher_ApplyRecoil(EntityId shooter_id, float recoil_factor, float
     shooter->momentum = VectorScale_2d(shooter->velocity, shooter->mass);
 }
 
-// Fire the shooter's launcher once (see launcher.h).
+// Fire the shooter's launcher once (see launcher.h). Launch speed comes from the launcher's muzzle energy;
+// recoil uses the actual launch velocity, so momentum stays conserved at any energy.
 EntityId Launcher_Fire(World2d *world, Newtonoid2d *shooter, bool cursor_valid, Vector2d cursor_world)
 {
     if (!world || !shooter)
@@ -190,21 +191,31 @@ EntityId Launcher_Fire(World2d *world, Newtonoid2d *shooter, bool cursor_valid, 
     if (!definition)
     {
         LOG_WARN("Launcher on entity %d has an invalid template %d; firing a bolt.\n", shooter_id, type);
-        type = PROJECTILE_TYPE_BOLT;
+        type = PROJECTILE_TEMPLATE_BOLT;
         definition = Projectile_GetDefinition(type);
     }
 
-    // Real-world launch velocity: the shooter's velocity at the muzzle point plus the template's
-    // launch velocity. v_point = v_shooter + omega x r, with r the muzzle offset from the anchor (the
+    // Fixed-energy launch: speed = sqrt(2E / m) from E = 1/2 m v^2, so a heavier template leaves slower
+    // for the same energy. A template without a positive mass (or an invalid energy) cannot be fired.
+    const float launch_speed = Projectile_LaunchSpeed(definition, launcher->muzzle_energy);
+    if (launch_speed <= 0.0f)
+    {
+        LOG_WARN("Cannot fire from entity %d: template %d has no valid launch speed (mass %.4f, energy %.4f).\n",
+                 shooter_id, type, definition->mass, launcher->muzzle_energy);
+        return INVALID_ENTITY_ID;
+    }
+
+    // Real-world launch velocity: the shooter's velocity at the muzzle point plus the launch velocity
+    // (direction * launch_speed). v_point = v_shooter + omega x r, with r the muzzle offset from the anchor (the
     // centre the physics rotates about); CalcVelocityAtPoint evaluates (-omega * r.y, omega * r.x).
     float muzzle_distance = Launcher_MuzzleDistance(shooter, launcher);
     Vector2d muzzle_offset = VectorScale_2d(direction, muzzle_distance);
     Vector2d inherited_velocity = CalcVelocityAtPoint(shooter, muzzle_offset);
-    Vector2d launch_velocity = VectorScale_2d(direction, definition->speed);
+    Vector2d launch_velocity = VectorScale_2d(direction, launch_speed);
     // Copy now: `launcher` may be stale after the spawn.
     const float recoil_factor = launcher->recoil_factor;
 
-    EntityId projectile_id = Projectile_FireAlong(world, shooter, type, direction, muzzle_distance,
+    EntityId projectile_id = Projectile_FireAlong(world, shooter, type, direction, launch_speed, muzzle_distance,
                                                   inherited_velocity);
     if (projectile_id == INVALID_ENTITY_ID)
     {

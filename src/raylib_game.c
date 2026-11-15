@@ -20,6 +20,7 @@
 #include "system/universe_system.h"
 #include "system/viewport_system.h"
 #include "entities/entity_catalogue.h"
+#include "combat/projectile.h" // Projectile_InitTemplates
 #include "system/ui/world_manager_system.h"
 #include "system/debug_overlay_system.h"
 #include "editor/geometry_editor.h"
@@ -392,6 +393,9 @@ void InitGameplayScreen(void)
     SetViewportTargetLogicalHeight(viewport_target_game_logical_height);
     SetViewportUIScaleScalar(viewport_ui_scale_override);
     InitViewportLayout(screenWidth, screenHeight, screen_resolution_scalar);
+    // Load the projectile templates BEFORE the prefab catalogue: prefab "projectile" names resolve
+    // against this table while the prefabs are parsed.
+    Projectile_InitTemplates();
     // Populate the prefab catalogue before the UI mounts: the toolbar selecter and the detail
     // strip both read Catalogue_Count()/GetParams() as soon as InitUI builds them.
     InitEntityCatalogue();

@@ -143,13 +143,18 @@ typedef struct StateManagerUI
     UIElement *damage_tbox;
     UIElement *projectile_owner_tbox;   // Read-only owner id
     UIElement *projectile_pierce_tbox;  // Editable pierce count
+    UIElement *projectile_lifetime_tbox; // Read-only remaining lifetime (s)
+    UIElement *projectile_template_tbox; // Read-only name of the template the projectile was fired from
 
     // Launcher fields (LAUNCHER body of the COMP view); all binding-owned (dynamic query/write)
     UIElement *launcher_angle_tbox;     // Aim angle offset (rad)
     UIElement *launcher_muzzle_tbox;    // Muzzle distance (0 = automatic)
     UIElement *launcher_cooldown_tbox;  // Cooldown (s)
     UIElement *launcher_recoil_tbox;    // Recoil factor [0, 1]
+    UIElement *launcher_energy_tbox;    // Muzzle energy (J, > 0)
+    UIElement *launcher_speed_tbox;     // Muzzle speed sqrt(2E / m) (read-only, derived)
     UIElement *launcher_template_tbox;  // Projectile template index
+    UIElement *launcher_template_name_tbox; // Read-only name of the selected template
     UIElement *launcher_target_tbox;    // Target entity id (shown only in TARGET mode)
 
     // Component readouts (portal fields live in the PORTAL body; the relation line is in the TREE view)
@@ -602,6 +607,9 @@ enum
     LAUNCHER_FIELD_TEMPLATE = 3, // projectile_type
     LAUNCHER_FIELD_TARGET = 4,   // target_id
     LAUNCHER_FIELD_RECOIL = 5,   // recoil_factor [0, 1]
+    LAUNCHER_FIELD_ENERGY = 6,   // muzzle_energy (J, > 0)
+    LAUNCHER_FIELD_SPEED = 7,    // derived launch speed sqrt(2E / m) of the current template (read-only)
+    LAUNCHER_FIELD_TEMPLATE_NAME = 8, // name of the current template (read-only text)
 };
 
 // DYNAMIC read for one field of the selected object's launcher. Returns BIND_NONE when there is no
@@ -624,8 +632,18 @@ static BindingValue StateManager_QueryLauncherField(int key)
         return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->cooldown };
     case LAUNCHER_FIELD_RECOIL:
         return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->recoil_factor };
+    case LAUNCHER_FIELD_ENERGY:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->muzzle_energy };
+    case LAUNCHER_FIELD_SPEED:
+        // Derived every pull from the live energy and template, so editing either updates it at once.
+        return (BindingValue){ .type = BIND_FLOAT,
+                               .as.f = Projectile_LaunchSpeed(Projectile_GetDefinition(launcher->projectile_type),
+                                                              launcher->muzzle_energy) };
     case LAUNCHER_FIELD_TEMPLATE:
         return (BindingValue){ .type = BIND_INT, .as.i = (int)launcher->projectile_type };
+    case LAUNCHER_FIELD_TEMPLATE_NAME:
+        // Non-owning pointer into the template table, which stays valid for the whole run.
+        return (BindingValue){ .type = BIND_STRING, .as.s = Projectile_TemplateName(launcher->projectile_type) };
     case LAUNCHER_FIELD_TARGET:
         return (BindingValue){ .type = BIND_INT, .as.i = (int)launcher->target_id };
     default:
@@ -635,7 +653,8 @@ static BindingValue StateManager_QueryLauncherField(int key)
 
 // DYNAMIC write: validate and store a committed value into one field of the selected object's
 // launcher. Rejects (false, caller reverts) when there is no launcher, the value has the wrong type
-// or is not finite, or the muzzle or cooldown is negative. The template is clamped into the valid
+// or is not finite, the muzzle or cooldown is negative, or the energy is not positive. The speed field is read-only
+// (default case: reject). The template is clamped into the valid
 // range and the recoil factor into [0, 1]. A negative target means "none". Lowering the cooldown also caps the live countdown so a
 // shorter cooldown takes effect at once.
 static bool StateManager_WriteLauncherField(int key, BindingValue value)
@@ -678,6 +697,14 @@ static bool StateManager_WriteLauncherField(int key, BindingValue value)
         }
         launcher->recoil_factor = fminf(fmaxf(value.as.f, 0.0f), 1.0f);
         return true;
+    case LAUNCHER_FIELD_ENERGY:
+        // Launch speed is sqrt(2E / m), so zero, negative or non-finite energy has no valid speed: revert.
+        if (value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f <= 0.0f)
+        {
+            return false;
+        }
+        launcher->muzzle_energy = value.as.f;
+        return true;
     case LAUNCHER_FIELD_TEMPLATE:
         if (value.type != BIND_INT)
         {
@@ -685,7 +712,7 @@ static bool StateManager_WriteLauncherField(int key, BindingValue value)
         }
         int template_index = value.as.i;
         template_index = (template_index < 0) ? 0 : template_index;
-        template_index = (template_index > PROJECTILE_TYPE_COUNT - 1) ? PROJECTILE_TYPE_COUNT - 1 : template_index;
+        template_index = (template_index > Projectile_TemplateCount() - 1) ? Projectile_TemplateCount() - 1 : template_index;
         launcher->projectile_type = (ProjectileType)template_index;
         return true;
     case LAUNCHER_FIELD_TARGET:
@@ -698,6 +725,20 @@ static bool StateManager_WriteLauncherField(int key, BindingValue value)
     default:
         return false;
     }
+}
+
+// DYNAMIC read of the selected projectile's template name (key unused). Returns BIND_NONE when there is no
+// selection or no projectile component. The string points into the template table (valid for the run).
+static BindingValue StateManager_QueryProjectileTemplate(int key)
+{
+    (void)key;
+    Newtonoid2d *object = StateManager_SelectedObject();
+    const ProjectileComponent *projectile = object ? EntityRegistry_GetProjectile(object->id) : NULL;
+    if (!projectile)
+    {
+        return (BindingValue){ .type = BIND_NONE };
+    }
+    return (BindingValue){ .type = BIND_STRING, .as.s = Projectile_TemplateName(projectile->template_id) };
 }
 
 // DYNAMIC read for one aim-mode chip (key = LauncherAimMode): 1 when the primary entity's launcher
@@ -920,16 +961,8 @@ static bool StateManager_BuildDefaultComponent(EntityComponentType type, EntityC
     }
     case ENTITY_COMPONENT_LAUNCHER:
     {
-        // Default reproduces the pre-launcher firing rule: LOCAL aim, no offset, automatic muzzle,
-        // the bolt template, no cooldown, no target.
-        LauncherComponentParams launcher_params = {
-            .aim_mode = LAUNCHER_AIM_LOCAL,
-            .aim_angle = 0.0f,
-            .muzzle_distance = 0.0f,
-            .projectile_type = PROJECTILE_TYPE_BOLT,
-            .cooldown = 0.0f,
-            .recoil_factor = LAUNCHER_DEFAULT_RECOIL_FACTOR,
-            .target_id = INVALID_ENTITY_ID};
+        // Shared defaults (also used by the prefab loader) so the two paths cannot drift.
+        LauncherComponentParams launcher_params = LauncherComponent_DefaultParams();
         if (!LauncherComponent_Initialise(&comp.data.launcher, &launcher_params))
         {
             return false;
@@ -1164,6 +1197,10 @@ static void StateManager_RegisterElements(UIElement *root)
     s_sm_ui.damage_tbox = StateManager_Find(root, "sm_damage");
     s_sm_ui.projectile_owner_tbox = StateManager_Find(root, "sm_projectile_owner");
     s_sm_ui.projectile_pierce_tbox = StateManager_Find(root, "sm_projectile_pierce");
+    s_sm_ui.projectile_lifetime_tbox = StateManager_Find(root, "sm_projectile_lifetime");
+    // Read-only template name: a dynamic string query with no sink, so it cannot be edited.
+    s_sm_ui.projectile_template_tbox = StateManager_Find(root, "sm_projectile_template");
+    BindTextboxDynamic(s_sm_ui.projectile_template_tbox, BIND_STRING, 0, StateManager_QueryProjectileTemplate, NULL, 0);
 
     // Launcher fields: dynamic query/write pairs (the launcher is re-resolved from the selection on
     // every call, and the writes validate), so the binding owns the displayed value.
@@ -1179,7 +1216,10 @@ static void StateManager_RegisterElements(UIElement *root)
         {&s_sm_ui.launcher_muzzle_tbox, "sm_launcher_muzzle", BIND_FLOAT, 2, LAUNCHER_FIELD_MUZZLE},
         {&s_sm_ui.launcher_cooldown_tbox, "sm_launcher_cooldown", BIND_FLOAT, 2, LAUNCHER_FIELD_COOLDOWN},
         {&s_sm_ui.launcher_recoil_tbox, "sm_launcher_recoil", BIND_FLOAT, 2, LAUNCHER_FIELD_RECOIL},
+        {&s_sm_ui.launcher_energy_tbox, "sm_launcher_energy", BIND_FLOAT, 2, LAUNCHER_FIELD_ENERGY},
+        {&s_sm_ui.launcher_speed_tbox, "sm_launcher_speed", BIND_FLOAT, 2, LAUNCHER_FIELD_SPEED},
         {&s_sm_ui.launcher_template_tbox, "sm_launcher_template", BIND_INT, 0, LAUNCHER_FIELD_TEMPLATE},
+        {&s_sm_ui.launcher_template_name_tbox, "sm_launcher_template_name", BIND_STRING, 0, LAUNCHER_FIELD_TEMPLATE_NAME},
         {&s_sm_ui.launcher_target_tbox, "sm_launcher_target", BIND_INT, 0, LAUNCHER_FIELD_TARGET},
     };
     for (size_t i = 0; i < ARRAY_COUNT(s_launcher_fields); i++)
@@ -1375,6 +1415,7 @@ static void RefreshPhysView(Newtonoid2d *object)
         {s_sm_ui.damage_tbox, FLOAT, damage ? (void *)&damage->amount : NULL, 2, UI_NO_VALUE_TEXT},
         {s_sm_ui.projectile_owner_tbox, INT, projectile ? (void *)&projectile->owner_id : NULL, 0, UI_NO_VALUE_TEXT},
         {s_sm_ui.projectile_pierce_tbox, INT, projectile ? (void *)&projectile->pierce_remaining : NULL, 0, UI_NO_VALUE_TEXT},
+        {s_sm_ui.projectile_lifetime_tbox, FLOAT, projectile ? (void *)&projectile->lifetime_remaining : NULL, 2, UI_NO_VALUE_TEXT},
     };
     RefreshTextboxFields(state_fields, ARRAY_COUNT(state_fields));
 
@@ -1401,9 +1442,11 @@ static void RefreshPhysView(Newtonoid2d *object)
     {
         WriteTextboxText(s_sm_ui.comp_portal_cooldown_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.comp_portal_target_tbox, UI_NO_VALUE_TEXT);
+        WriteTextboxText(s_sm_ui.projectile_template_tbox, UI_NO_VALUE_TEXT);
         UIElement *launcher_fields[] = {
             s_sm_ui.launcher_angle_tbox, s_sm_ui.launcher_muzzle_tbox, s_sm_ui.launcher_cooldown_tbox,
-            s_sm_ui.launcher_recoil_tbox, s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_target_tbox};
+            s_sm_ui.launcher_recoil_tbox, s_sm_ui.launcher_energy_tbox, s_sm_ui.launcher_speed_tbox,
+            s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_template_name_tbox, s_sm_ui.launcher_target_tbox};
         for (size_t i = 0; i < ARRAY_COUNT(launcher_fields); i++)
         {
             WriteTextboxText(launcher_fields[i], UI_NO_VALUE_TEXT);
@@ -1679,11 +1722,13 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.vel_tbox, s_sm_ui.accel_tbox, s_sm_ui.moment_tbox, s_sm_ui.angular_velocity_tbox,
         s_sm_ui.rotation_tbox, s_sm_ui.basis_u_tbox, s_sm_ui.basis_v_tbox,
         s_sm_ui.health_tbox, s_sm_ui.max_health_tbox, s_sm_ui.damage_tbox,
-        s_sm_ui.projectile_owner_tbox, s_sm_ui.projectile_pierce_tbox,
+        s_sm_ui.projectile_owner_tbox, s_sm_ui.projectile_pierce_tbox, s_sm_ui.projectile_lifetime_tbox,
         s_sm_ui.comp_portal_cooldown_tbox, s_sm_ui.comp_portal_target_tbox,
         s_sm_ui.launcher_angle_tbox, s_sm_ui.launcher_muzzle_tbox, s_sm_ui.launcher_cooldown_tbox,
-        s_sm_ui.launcher_recoil_tbox, s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_target_tbox,
+        s_sm_ui.launcher_recoil_tbox, s_sm_ui.launcher_energy_tbox, s_sm_ui.launcher_speed_tbox,
+        s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_target_tbox,
     };
+    // (The template name fields are always read-only, so they are deliberately not in this list.)
     PanelShared_SetFieldsLocked(fields, ARRAY_COUNT(fields), &s_sm_fields_locked, multi || !has_target);
 
     // DELETE has nothing to act on without a target, so it is hidden (a disabled element takes no space).

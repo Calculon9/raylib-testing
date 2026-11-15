@@ -17,6 +17,7 @@ typedef enum EntityCreationComponentFlags
     CREATION_COMPONENT_GEAR = (1U << 2),
     CREATION_COMPONENT_HEALTH = (1U << 3),
     CREATION_COMPONENT_SPRITE = (1U << 4),
+    CREATION_COMPONENT_LAUNCHER = (1U << 5),
 } EntityCreationComponentFlags;
 
 // Entity creation parameters with optional component configuration.
@@ -29,6 +30,7 @@ typedef struct EntityCreateParams
     GearComponentParams gear_params;
     HealthComponentParams health_params;
     SpriteComponentParams sprite_params;
+    LauncherComponentParams launcher_params;
     // Bitmask indicating which components to attach (EntityCreationComponentFlags).
     unsigned int component_flags;
 } EntityCreateParams;

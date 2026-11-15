@@ -116,6 +116,15 @@ Newtonoid2d *EntityFactory_Create(const EntityCreateParams *params)
                              EntityRegistry_AttachToPendingEntity(entity, ENTITY_COMPONENT_HEALTH, &health);
     }
 
+    if (component_attached && (params->component_flags & CREATION_COMPONENT_LAUNCHER))
+    {
+        // Same attach helper as Health; a launcher has no lifecycle effect, so the hook is a no-op.
+        // Initialise validates the params (a failure unwinds below like every other component).
+        LauncherComponent launcher = {0};
+        component_attached = LauncherComponent_Initialise(&launcher, &params->launcher_params) &&
+                             EntityRegistry_AttachToPendingEntity(entity, ENTITY_COMPONENT_LAUNCHER, &launcher);
+    }
+
     if (component_attached && (params->component_flags & CREATION_COMPONENT_SPRITE))
     {
         // A sprite sets no physics capability flag, so there is no EntityLifecycle_Apply* call here

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "name": "bolt",
+  "shape": {
+    "type": "triangle_equilateral",
+    "radius": 0.12
+  },
+  "mass": 0.01,
+  "damage": {
+    "amount": 1.0,
+    "type": "physical"
+  },
+  "pierce": 0,
+  "lifetime_seconds": 2.0,
+  "collides_with": ["wall", "newtonoid"],
+  "capabilities": [],
+  "constraints": [],
+  "line_colour": "ink",
+  "fill_colour": "terracotta"
+}

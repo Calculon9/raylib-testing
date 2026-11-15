@@ -17,6 +17,10 @@ typedef enum LauncherAimMode
 // Default recoil factor: full physical recoil (momentum conserving).
 #define LAUNCHER_DEFAULT_RECOIL_FACTOR 1.0f
 
+// Default muzzle energy (joules). Chosen to reproduce the original fixed bolt speed exactly:
+// E = 1/2 * m_bolt * v^2 = 0.5 * 0.01 kg * (8 m/s)^2 = 0.32 J, so sqrt(2E / m_bolt) = 8 m/s.
+#define LAUNCHER_DEFAULT_MUZZLE_ENERGY 0.32f
+
 // Held by entities that can fire projectiles. A shooter without one fires nothing.
 typedef struct LauncherComponent
 {
@@ -27,6 +31,7 @@ typedef struct LauncherComponent
     float cooldown;                // Seconds between shots; 0 = none
     float cooldown_remaining;      // Runtime seconds until the next shot is allowed (ticked by LauncherSystem_Update)
     float recoil_factor;           // Fraction [0, 1] of the physical reaction impulse applied to the shooter (1 = full, 0 = recoilless)
+    float muzzle_energy;           // Joules (> 0, finite) given to each projectile: launch speed = sqrt(2 * muzzle_energy / projectile mass)
     EntityId target_id;            // TARGET mode: the entity aimed at (INVALID_ENTITY_ID = none)
 } LauncherComponent;
 
@@ -38,13 +43,18 @@ typedef struct LauncherComponentParams
     ProjectileType projectile_type;
     float cooldown;
     float recoil_factor; // [0, 1]; use LAUNCHER_DEFAULT_RECOIL_FACTOR for full recoil (0 removes recoil)
+    float muzzle_energy; // Joules, > 0 and finite; use LAUNCHER_DEFAULT_MUZZLE_ENERGY for the original bolt speed
     EntityId target_id;
 } LauncherComponentParams;
+
+// Return the single source of default launcher params (LOCAL aim, no offset, automatic muzzle, bolt,
+// no cooldown, full recoil, default muzzle energy, no target). Used by COMP ADD and the prefab loader so they cannot drift.
+LauncherComponentParams LauncherComponent_DefaultParams(void);
 
 // Initialise a launcher from params (runtime cooldown starts at zero). Returns false when the params are invalid.
 bool LauncherComponent_Initialise(LauncherComponent *component, const LauncherComponentParams *params);
 
-// Return whether the component holds finite values, non-negative muzzle and cooldowns, a recoil factor in [0, 1], and a known mode and template.
+// Return whether the component holds finite values, non-negative muzzle and cooldowns, a recoil factor in [0, 1], a positive muzzle energy, and a known mode and template.
 bool LauncherComponent_IsValid(const LauncherComponent *component);
 
 #endif

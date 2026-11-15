@@ -1,0 +1,489 @@
+/**********************************************************************************************
+ *
+ * PROJECTILE TEMPLATE TABLE
+ *
+ * Data-oriented projectile templates. projectiles/*.json is read ONCE at start-up into a
+ * fixed-size in-memory table of ProjectileDefinition, so firing is a bounds-checked array lookup
+ * with no file, string or allocation work. Index 0 is always the compiled-in bolt (so firing works
+ * when the folder is missing or broken; a bolt.json overrides its values). The other templates
+ * follow, sorted by name, so an index is stable within a run and the same across runs.
+ *
+ **********************************************************************************************/
+#include <float.h>
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>  // snprintf
+#include <stdlib.h> // qsort
+#include <string.h>
+
+#include "cJSON.h"
+#include "combat/projectile.h"
+#include "common/common.h"
+#include "entities/prefab_json.h"
+#include "filesystem/filesystem.h" // FS_ReadFileText / FS_ListDirectoryFiles
+
+#define PROJECTILE_DEFAULT_RADIUS 0.12f
+#define PROJECTILE_DEFAULT_MASS 0.01f
+#define PROJECTILE_DEFAULT_LIFETIME_SECONDS 2.0f // 120 frames at 60 fps, the original frame-count lifetime
+#define PROJECTILE_TEMPLATE_SCHEMA_VERSION 1
+#define PROJECTILE_COLOUR_CHANNEL_COUNT 4 // r, g, b, a
+#define PROJECTILE_COLOUR_CHANNEL_MAX 255.0
+
+// The compiled-in bolt, as an initialiser so the table can start out holding it (static storage
+// needs a constant initialiser) and so it can be restored on dispose.
+#define PROJECTILE_BUILTIN_BOLT_INIT                                                              \
+    {                                                                                             \
+        .name = "bolt",                                                                           \
+        .shape_type = SHAPE_TRIANGLE_EQUILATERAL,                                                 \
+        .primitive_params = {.radius = PROJECTILE_DEFAULT_RADIUS,                                 \
+                             .colour = COLOUR_GAME_TERRACOTTA_RGBA},                              \
+        .mass = PROJECTILE_DEFAULT_MASS,                                                          \
+        .damage = {.amount = 1.0f, .type = DAMAGE_TYPE_PHYSICAL},                                 \
+        .projectile = {.owner_id = INVALID_ENTITY_ID, .pierce_count = 0,                          \
+                       .lifetime_seconds = PROJECTILE_DEFAULT_LIFETIME_SECONDS},                  \
+        .collision_role_mask = ENTITY_ROLE_WALL | ENTITY_ROLE_NEWTONOID,                          \
+        .capabilities = ENTITY_CAPABILITY_NONE,                                                   \
+        .constraints = ENTITY_CONSTRAINT_NONE,                                                    \
+        .line_colour = COLOUR_GAME_INK_RGBA,                                                      \
+        .fill_colour = COLOUR_GAME_TERRACOTTA_RGBA                                                \
+    }
+
+static const ProjectileDefinition s_builtin_bolt = PROJECTILE_BUILTIN_BOLT_INIT;
+
+// The runtime table (contiguous, bounded, no per-fire allocation). Slot 0 holds the bolt from the start.
+static ProjectileDefinition s_templates[PROJECTILE_TEMPLATE_MAX] = {[PROJECTILE_TEMPLATE_BOLT] = PROJECTILE_BUILTIN_BOLT_INIT};
+static int s_template_count = 1;
+
+// ============================================================================
+// Name tables (JSON enum strings -> engine values)
+// ============================================================================
+
+typedef struct ShapeName
+{
+    const char *name;
+    ShapeType shape;
+} ShapeName;
+
+typedef struct FlagName
+{
+    const char *name;
+    int bit;
+} FlagName;
+
+typedef struct ColourName
+{
+    const char *name;
+    ColourRgba colour;
+} ColourName;
+
+// Shapes a template may use. Only shapes sized by "radius" are listed (the equilateral triangle);
+// add a row here and its parameters in ParseShape to support another.
+static const ShapeName s_shape_names[] = {
+    {"triangle_equilateral", SHAPE_TRIANGLE_EQUILATERAL}};
+
+static const FlagName s_capability_names[] = {
+    {"damageable", ENTITY_CAPABILITY_DAMAGEABLE},
+    {"velocity_aligned", ENTITY_CAPABILITY_VELOCITY_ALIGNED},
+    {"affect_owner", ENTITY_CAPABILITY_AFFECT_OWNER},
+    {"sensor", ENTITY_CAPABILITY_SENSOR}};
+
+static const FlagName s_constraint_names[] = {
+    {"position_locked", ENTITY_CONSTRAINT_POSITION_LOCKED},
+    {"no_contact_response", ENTITY_CONSTRAINT_NO_CONTACT_RESPONSE}};
+
+// Named game palette colours (the COLOUR_GAME_* set plus the two greys).
+static const ColourName s_colour_names[] = {
+    {"ink", COLOUR_GAME_INK_RGBA},
+    {"parchment", COLOUR_GAME_PARCHMENT_RGBA},
+    {"olive", COLOUR_GAME_OLIVE_RGBA},
+    {"terracotta", COLOUR_GAME_TERRACOTTA_RGBA},
+    {"teal", COLOUR_GAME_TEAL_RGBA},
+    {"axis_x", COLOUR_GAME_AXIS_X_RGBA},
+    {"axis_y", COLOUR_GAME_AXIS_Y_RGBA},
+    {"light_grey", LIGHTGRAY_RGBA},
+    {"grey", GRAY_RGBA}};
+
+// Known keys, used to warn about anything else (a typo would otherwise be silently ignored).
+static const char *const s_top_keys[] = {"schema_version", "name", "shape", "mass", "damage", "pierce",
+                                         "lifetime_seconds", "collides_with", "capabilities", "constraints",
+                                         "line_colour", "fill_colour"};
+static const char *const s_shape_keys[] = {"type", "radius"};
+static const char *const s_damage_keys[] = {"amount", "type"};
+
+// ============================================================================
+// JSON parsing
+// ============================================================================
+
+// Warn about every key of a JSON object that is not in the known list.
+static void WarnUnknownKeys(const cJSON *object, const char *const *known, size_t known_count,
+                            const char *scope, const char *file_path)
+{
+    for (const cJSON *item = object ? object->child : NULL; item; item = item->next)
+    {
+        bool is_known = false;
+        for (size_t i = 0; i < known_count && !is_known; i++)
+        {
+            is_known = item->string && strcmp(item->string, known[i]) == 0;
+        }
+        if (!is_known)
+        {
+            LOG_WARN("Projectile template '%s': unknown key '%s' in %s; ignored.\n",
+                     file_path, item->string ? item->string : "?", scope);
+        }
+    }
+}
+
+// Read a required whole-number member >= minimum. Returns false when absent, not a number or not integral.
+static bool ReadTemplateInt(const cJSON *object, const char *name, int minimum, int *out_value)
+{
+    const cJSON *value = cJSON_GetObjectItemCaseSensitive(object, name);
+    if (!cJSON_IsNumber(value) || !isfinite(value->valuedouble) ||
+        value->valuedouble < (double)minimum || value->valuedouble > (double)INT_MAX ||
+        value->valuedouble != (double)(int)value->valuedouble)
+    {
+        return false;
+    }
+    *out_value = (int)value->valuedouble;
+    return true;
+}
+
+// Return whether a template name is non-empty, fits the buffer and uses only lower-case letters, digits and '_'.
+static bool IsValidTemplateName(const char *name)
+{
+    if (!name || name[0] == '\0' || strlen(name) >= PROJECTILE_TEMPLATE_NAME_SIZE)
+    {
+        return false;
+    }
+    for (const char *c = name; *c; c++)
+    {
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_'))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Parse an optional colour member: a palette name string or an [r, g, b, a] array of 0-255 (the
+// form the prefab sprite tint uses). Absent keeps *colour (the built-in default). A present but
+// invalid colour warns and also keeps the default.
+static void ReadTemplateColour(const cJSON *root, const char *key, const char *file_path, ColourRgba *colour)
+{
+    const cJSON *value = cJSON_GetObjectItemCaseSensitive(root, key);
+    if (!value)
+    {
+        return;
+    }
+
+    if (cJSON_IsString(value))
+    {
+        char lower[PROJECTILE_TEMPLATE_NAME_SIZE];
+        if (CopyLowercase(value->valuestring, lower, sizeof lower))
+        {
+            for (size_t i = 0; i < sizeof s_colour_names / sizeof s_colour_names[0]; i++)
+            {
+                if (strcmp(lower, s_colour_names[i].name) == 0)
+                {
+                    *colour = s_colour_names[i].colour;
+                    return;
+                }
+            }
+        }
+    }
+    else if (cJSON_IsArray(value) && cJSON_GetArraySize(value) == PROJECTILE_COLOUR_CHANNEL_COUNT)
+    {
+        float channels[PROJECTILE_COLOUR_CHANNEL_COUNT];
+        bool is_valid = true;
+        for (int c = 0; c < PROJECTILE_COLOUR_CHANNEL_COUNT && is_valid; c++)
+        {
+            is_valid = ReadPrefabFloat(cJSON_GetArrayItem(value, c), 0.0, PROJECTILE_COLOUR_CHANNEL_MAX, &channels[c]);
+        }
+        if (is_valid)
+        {
+            *colour = (ColourRgba){.r = (unsigned char)channels[0], .g = (unsigned char)channels[1],
+                                   .b = (unsigned char)channels[2], .a = (unsigned char)channels[3]};
+            return;
+        }
+    }
+    LOG_WARN("Projectile template '%s': invalid %s; using the default colour.\n", file_path, key);
+}
+
+// Parse an optional array of flag names into a bit mask using a name table. Absent gives 0. An
+// unknown name, or a value that is not an array, warns and is ignored (the rest still apply).
+static int ReadTemplateFlags(const cJSON *root, const char *key, const FlagName *names, size_t name_count,
+                             const char *file_path)
+{
+    const cJSON *array = cJSON_GetObjectItemCaseSensitive(root, key);
+    if (!array)
+    {
+        return 0;
+    }
+    if (!cJSON_IsArray(array))
+    {
+        LOG_WARN("Projectile template '%s': %s must be an array of names; ignored.\n", file_path, key);
+        return 0;
+    }
+
+    int flags = 0;
+    const cJSON *entry = NULL;
+    cJSON_ArrayForEach(entry, array)
+    {
+        bool found = false;
+        char lower[PROJECTILE_TEMPLATE_NAME_SIZE];
+        if (cJSON_IsString(entry) && CopyLowercase(entry->valuestring, lower, sizeof lower))
+        {
+            for (size_t i = 0; i < name_count && !found; i++)
+            {
+                if (strcmp(lower, names[i].name) == 0)
+                {
+                    flags |= names[i].bit;
+                    found = true;
+                }
+            }
+        }
+        if (!found)
+        {
+            LOG_WARN("Projectile template '%s': unknown %s name; ignored.\n", file_path, key);
+        }
+    }
+    return flags;
+}
+
+// Parse the "shape" object (type + radius). Returns false (template skipped) when either is invalid.
+static bool ParseShape(const cJSON *shape, const char *file_path, ProjectileDefinition *out)
+{
+    if (!cJSON_IsObject(shape))
+    {
+        return false;
+    }
+    WarnUnknownKeys(shape, s_shape_keys, sizeof s_shape_keys / sizeof s_shape_keys[0], "shape", file_path);
+
+    char type_name[PROJECTILE_TEMPLATE_NAME_SIZE];
+    const cJSON *type = cJSON_GetObjectItemCaseSensitive(shape, "type");
+    bool found = false;
+    if (cJSON_IsString(type) && CopyLowercase(type->valuestring, type_name, sizeof type_name))
+    {
+        for (size_t i = 0; i < sizeof s_shape_names / sizeof s_shape_names[0] && !found; i++)
+        {
+            if (strcmp(type_name, s_shape_names[i].name) == 0)
+            {
+                out->shape_type = s_shape_names[i].shape;
+                found = true;
+            }
+        }
+    }
+
+    float radius = 0.0f;
+    if (!found || !ReadPrefabFloatMember(shape, "radius", 0.0, FLT_MAX, &radius) || radius <= 0.0f)
+    {
+        return false;
+    }
+    out->primitive_params.radius = radius;
+    return true;
+}
+
+// Decode one template document into a definition, starting from the built-in bolt for the optional
+// fields. Required fields (name, shape, mass, damage.amount, pierce, lifetime_seconds, collides_with)
+// that are missing or invalid make this return false, so the template is SKIPPED. Optional fields
+// (colours, flags, damage.type) that are invalid warn and use the built-in default.
+static bool DecodeTemplate(const cJSON *root, const char *file_path, ProjectileDefinition *out)
+{
+    if (!cJSON_IsObject(root))
+    {
+        return false;
+    }
+    WarnUnknownKeys(root, s_top_keys, sizeof s_top_keys / sizeof s_top_keys[0], "the template", file_path);
+
+    const cJSON *schema = cJSON_GetObjectItemCaseSensitive(root, "schema_version");
+    const cJSON *name = cJSON_GetObjectItemCaseSensitive(root, "name");
+    if (!cJSON_IsNumber(schema) || schema->valuedouble != (double)PROJECTILE_TEMPLATE_SCHEMA_VERSION ||
+        !cJSON_IsString(name) || !IsValidTemplateName(name->valuestring))
+    {
+        return false;
+    }
+
+    ProjectileDefinition result = s_builtin_bolt; // Defaults for the optional fields
+    snprintf(result.name, sizeof result.name, "%s", name->valuestring);
+
+    if (!ParseShape(cJSON_GetObjectItemCaseSensitive(root, "shape"), file_path, &result) ||
+        !ReadPrefabFloatMember(root, "mass", 0.0, FLT_MAX, &result.mass) || result.mass <= 0.0f ||
+        !ReadTemplateInt(root, "pierce", 0, &result.projectile.pierce_count) ||
+        !ReadPrefabFloatMember(root, "lifetime_seconds", 0.0, FLT_MAX, &result.projectile.lifetime_seconds) ||
+        result.projectile.lifetime_seconds <= 0.0f ||
+        !ReadEntityRoles(cJSON_GetObjectItemCaseSensitive(root, "collides_with"), &result.collision_role_mask))
+    {
+        return false;
+    }
+
+    // damage: amount must be > 0 (DamageComponent_Initialise rejects 0, so a 0 template could never spawn).
+    const cJSON *damage = cJSON_GetObjectItemCaseSensitive(root, "damage");
+    if (!cJSON_IsObject(damage) ||
+        !ReadPrefabFloatMember(damage, "amount", 0.0, FLT_MAX, &result.damage.amount) || result.damage.amount <= 0.0f)
+    {
+        return false;
+    }
+    WarnUnknownKeys(damage, s_damage_keys, sizeof s_damage_keys / sizeof s_damage_keys[0], "damage", file_path);
+    const cJSON *damage_type = cJSON_GetObjectItemCaseSensitive(damage, "type");
+    if (damage_type && !(cJSON_IsString(damage_type) && strcmp(damage_type->valuestring, "physical") == 0))
+    {
+        LOG_WARN("Projectile template '%s': unknown damage type; using physical.\n", file_path);
+    }
+    result.damage.type = DAMAGE_TYPE_PHYSICAL;
+
+    if (result.projectile.pierce_count > 0)
+    {
+        // Piercing (pierce_remaining decrement, recent_hits) is not implemented yet, so this value does nothing.
+        LOG_WARN("Projectile template '%s': pierce %d currently has no effect (piercing is not implemented).\n",
+                 file_path, result.projectile.pierce_count);
+    }
+
+    result.capabilities = (EntityCapabilityFlags)ReadTemplateFlags(
+        root, "capabilities", s_capability_names, sizeof s_capability_names / sizeof s_capability_names[0], file_path);
+    result.constraints = (EntityConstraintFlags)ReadTemplateFlags(
+        root, "constraints", s_constraint_names, sizeof s_constraint_names / sizeof s_constraint_names[0], file_path);
+    ReadTemplateColour(root, "line_colour", file_path, &result.line_colour);
+    ReadTemplateColour(root, "fill_colour", file_path, &result.fill_colour);
+    result.primitive_params.colour = result.fill_colour; // The primitive is drawn in the fill colour
+
+    result.projectile.owner_id = INVALID_ENTITY_ID; // Filled at spawn
+    *out = result;
+    return true;
+}
+
+// Read and decode one template file. Warns and returns false when it cannot be read, parsed or decoded.
+static bool LoadTemplateFile(const char *file_path, ProjectileDefinition *out)
+{
+    char *file_text = FS_ReadFileText(file_path);
+    if (!file_text)
+    {
+        LOG_WARN("Cannot read projectile template: %s\n", file_path);
+        return false;
+    }
+
+    cJSON *root = cJSON_Parse(file_text);
+    const bool is_valid = DecodeTemplate(root, file_path, out);
+    cJSON_Delete(root); // Safe on NULL
+    FS_FreeFileText(file_text);
+
+    if (!is_valid)
+    {
+        LOG_WARN("Invalid or unsupported projectile template, skipped: %s\n", file_path);
+    }
+    return is_valid;
+}
+
+// ============================================================================
+// Table lifecycle and lookups
+// ============================================================================
+
+// qsort comparator: order templates by name (strcmp, so the order is the same on every run).
+static int CompareTemplatesByName(const void *left, const void *right)
+{
+    return strcmp(((const ProjectileDefinition *)left)->name, ((const ProjectileDefinition *)right)->name);
+}
+
+// Reset the table to the built-in bolt only. Safe to call repeatedly.
+void Projectile_DisposeTemplates(void)
+{
+    memset(s_templates, 0, sizeof s_templates);
+    s_templates[PROJECTILE_TEMPLATE_BOLT] = s_builtin_bolt;
+    s_template_count = 1;
+}
+
+// Load projectiles/*.json into the table (see projectile.h). Invalid files are skipped with a warning.
+void Projectile_InitTemplates(void)
+{
+    Projectile_DisposeTemplates(); // Start from the built-in bolt so a repeat call reloads cleanly
+
+    bool bolt_overridden = false;
+    FS_FileList files = FS_ListDirectoryFiles(PROJECTILE_TEMPLATE_DIRECTORY, ".json");
+    for (int i = 0; i < files.count; i++)
+    {
+        ProjectileDefinition loaded;
+        if (!LoadTemplateFile(files.paths[i], &loaded))
+        {
+            continue;
+        }
+
+        if (strcmp(loaded.name, s_builtin_bolt.name) == 0)
+        {
+            // bolt.json overrides the built-in bolt in place (index 0 never moves).
+            if (bolt_overridden)
+            {
+                LOG_WARN("Projectile template '%s': a second 'bolt' template; skipped.\n", files.paths[i]);
+                continue;
+            }
+            s_templates[PROJECTILE_TEMPLATE_BOLT] = loaded;
+            bolt_overridden = true;
+            continue;
+        }
+
+        ProjectileType existing;
+        if (Projectile_TypeFromName(loaded.name, &existing))
+        {
+            LOG_WARN("Projectile template '%s': name '%s' is already loaded; skipped.\n", files.paths[i], loaded.name);
+            continue;
+        }
+        if (s_template_count >= PROJECTILE_TEMPLATE_MAX)
+        {
+            LOG_WARN("Projectile template '%s': table full (%d); skipped.\n", files.paths[i], PROJECTILE_TEMPLATE_MAX);
+            continue;
+        }
+        s_templates[s_template_count++] = loaded;
+    }
+    FS_FreeFileList(&files);
+
+    // Everything after the bolt is ordered by name, so indices do not depend on directory order.
+    qsort(&s_templates[PROJECTILE_TEMPLATE_BOLT + 1], (size_t)(s_template_count - 1), sizeof s_templates[0],
+          CompareTemplatesByName);
+
+    for (int i = 0; i < s_template_count; i++)
+    {
+        LOG_INFO("Projectile template %d: %s (mass %.3f, damage %.2f)\n", i, s_templates[i].name,
+                 (double)s_templates[i].mass, (double)s_templates[i].damage.amount);
+    }
+    LOG_INFO("Loaded %d projectile template(s)%s.\n", s_template_count,
+             bolt_overridden ? " (bolt overridden by bolt.json)" : " (built-in bolt)");
+}
+
+// Return the number of loaded templates (always >= 1).
+int Projectile_TemplateCount(void)
+{
+    return s_template_count;
+}
+
+// Return the immutable definition for a template id (an O(1) array lookup), or NULL when out of range.
+const ProjectileDefinition *Projectile_GetDefinition(ProjectileType type)
+{
+    if (type < 0 || type >= s_template_count)
+    {
+        return NULL;
+    }
+    return &s_templates[type];
+}
+
+// Return the name of a template id, or "" when out of range. The pointer stays valid for the run.
+const char *Projectile_TemplateName(ProjectileType type)
+{
+    const ProjectileDefinition *definition = Projectile_GetDefinition(type);
+    return definition ? definition->name : "";
+}
+
+// Map an authored template name (lower case, e.g. "bolt") to its id. Returns false for an unknown name.
+bool Projectile_TypeFromName(const char *name, ProjectileType *out_type)
+{
+    if (!name || !out_type)
+    {
+        return false;
+    }
+
+    for (int type = 0; type < s_template_count; type++)
+    {
+        if (strcmp(name, s_templates[type].name) == 0)
+        {
+            *out_type = type;
+            return true;
+        }
+    }
+    return false;
+}

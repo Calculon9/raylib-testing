@@ -35,7 +35,8 @@ float Launcher_MuzzleDistance(const Newtonoid2d *shooter, const LauncherComponen
 
 // Fire the shooter's launcher once. Returns the projectile id, or INVALID_ENTITY_ID when nothing was
 // fired (no launcher, cooling down, no direction, or the spawn failed). A shot starts the cooldown, adds
-// the shooter's muzzle-point velocity to the projectile and recoils the shooter (momentum conserved).
+// the shooter's muzzle-point velocity to the projectile, launches it at sqrt(2 * muzzle_energy / mass) and
+// recoils the shooter by the actual launch velocity (momentum conserved).
 // `shooter` may be invalidated by the call (the world's object array can reallocate).
 EntityId Launcher_Fire(World2d *world, Newtonoid2d *shooter, bool cursor_valid, Vector2d cursor_world);
 

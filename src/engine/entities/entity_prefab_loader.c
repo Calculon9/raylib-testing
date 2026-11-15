@@ -2,14 +2,20 @@
 #include <limits.h>
 #include <math.h>
 #include <stdio.h> // snprintf
+#include <ctype.h> // tolower
 #include <string.h>
 
 #include "cJSON.h"
+#include "combat/projectile.h" // Projectile_TypeFromName
 #include "entities/entity_prefab.h"
+#include "entities/prefab_json.h" // Shared JSON read helpers (defined below)
 #include "filesystem/filesystem.h" // FS_ReadFileText / FS_FreeFileText
 
+// Size of the buffer holding a lower-cased launcher name (aim mode or projectile template).
+#define PREFAB_NAME_BUFFER_SIZE 32
+
 // Read a finite JSON number in range and convert it to a float.
-static bool ReadPrefabFloat(const cJSON *value, double minimum, double maximum,
+bool ReadPrefabFloat(const cJSON *value, double minimum, double maximum,
 							float *out_value)
 {
 	if (!cJSON_IsNumber(value) || !out_value || !isfinite(value->valuedouble) ||
@@ -24,7 +30,7 @@ static bool ReadPrefabFloat(const cJSON *value, double minimum, double maximum,
 }
 
 // Read one named numeric member from a JSON object.
-static bool ReadPrefabFloatMember(const cJSON *object, const char *name,
+bool ReadPrefabFloatMember(const cJSON *object, const char *name,
 								  double minimum, double maximum, float *out_value)
 {
 	return cJSON_IsObject(object) &&
@@ -54,7 +60,7 @@ static bool ReadPrefabVector2(const cJSON *object, const char *name, Vector2d *o
 }
 
 // Map stable prefab role names to the engine's composable role bits.
-static bool ReadEntityRoles(const cJSON *array, EntityRoleFlags *out_roles)
+bool ReadEntityRoles(const cJSON *array, EntityRoleFlags *out_roles)
 {
 	if (!cJSON_IsArray(array) || !out_roles)
 	{
@@ -377,6 +383,153 @@ static bool ParseSpriteComponent(const cJSON *sprite, SpriteComponentParams *out
 	return true;
 }
 
+// Copy a string into a lower-case buffer so names can be matched case-insensitively with strcmp.
+// Returns false when the source does not fit (so an over-long name is treated as unknown).
+bool CopyLowercase(const char *source, char *out_buffer, size_t buffer_size)
+{
+	if (!source || !out_buffer || strlen(source) >= buffer_size)
+	{
+		return false;
+	}
+
+	size_t index = 0;
+	for (; source[index] != '\0'; index++)
+	{
+		out_buffer[index] = (char)tolower((unsigned char)source[index]);
+	}
+	out_buffer[index] = '\0';
+	return true;
+}
+
+// Parse the optional "launcher" block from prefab JSON. Every key is optional and defaults come
+// from LauncherComponent_DefaultParams (the same source COMP ADD uses). An unknown aim_mode or
+// projectile name warns and keeps the default; an out-of-range recoil_factor warns and is clamped;
+// a non-finite or non-positive muzzle_energy warns and keeps the default;
+// target_id is runtime-only so it warns and is ignored. Returns false (the caller logs and skips
+// the component) when a value has the wrong type or the final launcher is invalid.
+static bool ParseLauncherComponent(const cJSON *launcher, LauncherComponentParams *out_params)
+{
+	if (!cJSON_IsObject(launcher) || !out_params)
+	{
+		return false;
+	}
+
+	LauncherComponentParams result = LauncherComponent_DefaultParams();
+	char name_buffer[PREFAB_NAME_BUFFER_SIZE];
+
+	// aim_mode: "local" | "cursor" | "target", case-insensitive.
+	const cJSON *aim_mode = cJSON_GetObjectItemCaseSensitive(launcher, "aim_mode");
+	if (aim_mode)
+	{
+		// name_buffer is only read when the copy succeeded (short-circuit), so it is never uninitialised.
+		const bool has_name = cJSON_IsString(aim_mode) &&
+							  CopyLowercase(aim_mode->valuestring, name_buffer, sizeof name_buffer);
+		if (has_name && strcmp(name_buffer, "local") == 0)
+		{
+			result.aim_mode = LAUNCHER_AIM_LOCAL;
+		}
+		else if (has_name && strcmp(name_buffer, "cursor") == 0)
+		{
+			result.aim_mode = LAUNCHER_AIM_CURSOR;
+		}
+		else if (has_name && strcmp(name_buffer, "target") == 0)
+		{
+			result.aim_mode = LAUNCHER_AIM_TARGET;
+		}
+		else
+		{
+			LOG_WARN("Prefab launcher: unknown aim_mode; using LOCAL.\n");
+		}
+	}
+
+	// aim_angle (radians) and cooldown (seconds): optional numbers; a wrong type invalidates the block.
+	if (cJSON_GetObjectItemCaseSensitive(launcher, "aim_angle") &&
+		!ReadPrefabFloatMember(launcher, "aim_angle", -FLT_MAX, FLT_MAX, &result.aim_angle))
+	{
+		return false;
+	}
+	if (cJSON_GetObjectItemCaseSensitive(launcher, "cooldown") &&
+		!ReadPrefabFloatMember(launcher, "cooldown", 0.0, FLT_MAX, &result.cooldown))
+	{
+		return false;
+	}
+
+	// muzzle_distance: <= 0 means automatic, so a negative authored value is normalised to 0.
+	if (cJSON_GetObjectItemCaseSensitive(launcher, "muzzle_distance"))
+	{
+		if (!ReadPrefabFloatMember(launcher, "muzzle_distance", -FLT_MAX, FLT_MAX, &result.muzzle_distance))
+		{
+			return false;
+		}
+		if (result.muzzle_distance < 0.0f)
+		{
+			result.muzzle_distance = 0.0f;
+		}
+	}
+
+	// projectile: template name resolved through the table loaded at start-up from projectiles/*.json
+	// (Projectile_InitTemplates runs before the prefab catalogue so these names resolve).
+	const cJSON *projectile = cJSON_GetObjectItemCaseSensitive(launcher, "projectile");
+	if (projectile)
+	{
+		if (!cJSON_IsString(projectile) || !CopyLowercase(projectile->valuestring, name_buffer, sizeof name_buffer) ||
+			!Projectile_TypeFromName(name_buffer, &result.projectile_type))
+		{
+			LOG_WARN("Prefab launcher: unknown projectile name; using BOLT.\n");
+			result.projectile_type = PROJECTILE_TEMPLATE_BOLT;
+		}
+	}
+
+	// recoil_factor: clamp to [0, 1] with a warning.
+	if (cJSON_GetObjectItemCaseSensitive(launcher, "recoil_factor"))
+	{
+		if (!ReadPrefabFloatMember(launcher, "recoil_factor", -FLT_MAX, FLT_MAX, &result.recoil_factor))
+		{
+			return false;
+		}
+		if (result.recoil_factor < 0.0f || result.recoil_factor > 1.0f)
+		{
+			LOG_WARN("Prefab launcher: recoil_factor %.2f is outside [0, 1]; clamping.\n", result.recoil_factor);
+			result.recoil_factor = result.recoil_factor < 0.0f ? 0.0f : 1.0f;
+		}
+	}
+
+	// muzzle_energy (joules): a non-number invalidates the block; a non-finite, non-positive or
+	// float-overflowing number warns and keeps the default (launch speed is sqrt(2E / m), so E must be > 0).
+	const cJSON *muzzle_energy = cJSON_GetObjectItemCaseSensitive(launcher, "muzzle_energy");
+	if (muzzle_energy)
+	{
+		if (!cJSON_IsNumber(muzzle_energy))
+		{
+			return false;
+		}
+		if (!isfinite(muzzle_energy->valuedouble) || muzzle_energy->valuedouble <= 0.0 ||
+			muzzle_energy->valuedouble > FLT_MAX)
+		{
+			LOG_WARN("Prefab launcher: muzzle_energy must be finite and > 0; using the default.\n");
+		}
+		else
+		{
+			result.muzzle_energy = (float)muzzle_energy->valuedouble;
+		}
+	}
+	// target_id is a runtime entity id and cannot be authored.
+	if (cJSON_GetObjectItemCaseSensitive(launcher, "target_id"))
+	{
+		LOG_WARN("Prefab launcher: target_id is runtime-only and is ignored.\n");
+	}
+
+	// Validate the assembled launcher (mode, template, finite and non-negative values).
+	LauncherComponent candidate = {0};
+	if (!LauncherComponent_Initialise(&candidate, &result))
+	{
+		return false;
+	}
+
+	*out_params = result;
+	return true;
+}
+
 // Decode a generic prefab into entity creation parameters by dispatching component parsers.
 static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 {
@@ -454,6 +607,21 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 			return false;
 		}
 		params.component_flags |= CREATION_COMPONENT_HEALTH;
+	}
+
+	// Parse launcher only when the prefab declares it. An invalid block is logged and skipped (the
+	// entity is still created, just unable to fire) rather than rejecting the whole prefab.
+	const cJSON *launcher = cJSON_GetObjectItemCaseSensitive(components, "launcher");
+	if (launcher)
+	{
+		if (ParseLauncherComponent(launcher, &params.launcher_params))
+		{
+			params.component_flags |= CREATION_COMPONENT_LAUNCHER;
+		}
+		else
+		{
+			LOG_WARN("Invalid launcher block in prefab; launcher skipped.\n");
+		}
 	}
 
 	// Parse sprite only when the prefab declares the component.

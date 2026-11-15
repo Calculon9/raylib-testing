@@ -16,21 +16,28 @@
 
 typedef struct World2d World2d;
 
-typedef enum ProjectileType
-{
-    PROJECTILE_TYPE_BOLT,
-    PROJECTILE_TYPE_COUNT
-} ProjectileType;
+// Maximum number of projectile templates held in memory (the built-in bolt plus those loaded from projectiles/*.json).
+#define PROJECTILE_TEMPLATE_MAX 32
+// Size of a template name buffer, including the terminating NUL.
+#define PROJECTILE_TEMPLATE_NAME_SIZE 32
+// Directory (beside the executable, copied by CMake) holding one JSON file per template.
+#define PROJECTILE_TEMPLATE_DIRECTORY "projectiles"
+
+// Index of a template in the runtime table. Stable within a run and deterministic across runs:
+// the built-in bolt is always 0, then the loaded templates sorted by name.
+typedef int ProjectileType;
+
+// Index of the built-in bolt (always present; bolt.json overrides its values).
+#define PROJECTILE_TEMPLATE_BOLT 0
 
 typedef struct ProjectileDefinition
 {
+    char name[PROJECTILE_TEMPLATE_NAME_SIZE]; // Unique lower-case template name (e.g. "bolt")
     ShapeType shape_type;
     NewtonoidPrimitiveParams primitive_params;
     float mass;
-    float speed;
     DamageComponentParams damage;         // Damage component attached to each spawned projectile
-    ProjectileComponentParams projectile; // Projectile component params (owner_id is filled at spawn)
-    int lifetime_frames;
+    ProjectileComponentParams projectile; // Projectile component params (owner_id is filled at spawn; lifetime_seconds is the template lifetime, > 0)
     EntityRoleFlags collision_role_mask;
     EntityCapabilityFlags capabilities;
     EntityConstraintFlags constraints;
@@ -44,14 +51,36 @@ typedef struct ProjectileSpawnParams
     EntityId owner_id;
     Vector2d position;
     Vector2d direction;
-    Vector2d inherited_velocity; // Added to direction * template speed (the shooter's muzzle-point velocity)
+    float launch_speed;          // Speed along direction (m/s), from the launcher energy (Projectile_LaunchSpeed)
+    Vector2d inherited_velocity; // Added to launch_velocity (the shooter's muzzle-point velocity)
 } ProjectileSpawnParams;
 
 // Return whether an entity is configured as a projectile.
 bool IsProjectile(const Newtonoid2d *entity);
 
-// Return the immutable definition for a projectile type, or NULL when invalid.
+// Load the projectile template table once: the built-in bolt at index 0, then every valid
+// projectiles/*.json sorted by name (a bolt.json overrides the built-in bolt). A missing or broken
+// folder leaves the built-in bolt alone. Call before the prefab catalogue so prefab names resolve.
+void Projectile_InitTemplates(void);
+
+// Reset the table to the built-in bolt only (shutdown). Safe to call more than once.
+void Projectile_DisposeTemplates(void);
+
+// Return the number of loaded templates (always >= 1).
+int Projectile_TemplateCount(void);
+
+// Return the immutable definition for a template id (an O(1) array lookup), or NULL when out of range.
 const ProjectileDefinition *Projectile_GetDefinition(ProjectileType type);
+
+// Return the name of a template id, or "" when out of range. The pointer stays valid for the run.
+const char *Projectile_TemplateName(ProjectileType type);
+
+// Map an authored template name (lower case, e.g. "bolt") to its id. Returns false for an unknown name.
+bool Projectile_TypeFromName(const char *name, ProjectileType *out_type);
+
+// Return the launch speed sqrt(2E / m) of a template fired with muzzle_energy joules (from E = 1/2 m v^2),
+// or 0 when the template is NULL, its mass is not positive, or the energy is not positive and finite.
+float Projectile_LaunchSpeed(const ProjectileDefinition *definition, float muzzle_energy);
 
 // Create and register a projectile in the supplied world.
 EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params);
@@ -60,8 +89,9 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params);
 float Projectile_DefaultMuzzleDistance(const Newtonoid2d *shooter);
 
 // Spawn a projectile along a direction, muzzle_distance from the shooter's anchor, adding inherited_velocity.
+// The projectile leaves at launch_speed (m/s) along direction, plus the shooter's muzzle-point velocity.
 // The aim, cooldown and recoil rules live in combat/launcher.h (Launcher_Fire).
 EntityId Projectile_FireAlong(World2d *world, const Newtonoid2d *shooter, ProjectileType type,
-                              Vector2d direction, float muzzle_distance, Vector2d inherited_velocity);
+                              Vector2d direction, float launch_speed, float muzzle_distance, Vector2d inherited_velocity);
 
 #endif
