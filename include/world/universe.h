@@ -21,6 +21,8 @@ and all creation parameters for new worlds.
 // Macros and Defines
 //----------------------------------------------------------------------------------
 #define UNIVERSE_MAX_WORLDS 16
+// Deepest allowed world nesting: the root is depth 0, a world hosted directly in the root is depth 1.
+#define UNIVERSE_MAX_WORLD_DEPTH 4
 
 //----------------------------------------------------------------------------------
 // View / display settings
@@ -105,11 +107,36 @@ bool Universe_StripOverlapsOtherWorld(const Universe *u, EntityId world_id, int 
 // Update a world's basis and dependent transforms; returns false for invalid bases.
 bool Universe_SetWorldBasis(Universe *u, EntityId world_id, Vector2d basis_u, Vector2d basis_v);
 
-// Draw all worlds at their universe positions.
+// Draw all worlds at their universe positions (depth-first: a parent, then each of its hosted worlds).
 void Universe_Draw(Universe *u);
 
-// Find the nested world id at a universe-space point; INVALID_ENTITY_ID when none (never the root id).
+// Find the DEEPEST nested world id at a universe-space point; INVALID_ENTITY_ID when none (never the root id).
 EntityId Universe_FindWorldAt(const Universe *u, Vector2d universe_point);
+
+// True when the root-space point lies inside the world's grid rectangle. The point is carried into the world's own
+// local space with the true inverse of its composed local-to-root matrix, then tested half-open against the grid.
+// Optionally returns the world-local point.
+bool Universe_WorldContainsRootPoint(const World2d *world, Vector2d root_point, Vector2d *out_local);
+
+// --- World hierarchy (the parent link is the world body's parent_id; the root is depth 0) ---
+// Parent of a nested world (the root id for a root-level world); INVALID_ENTITY_ID for the root or an unknown id.
+EntityId Universe_GetWorldParentId(const Universe *u, EntityId world_id);
+// 0 for the root, 1..UNIVERSE_MAX_WORLD_DEPTH for nested worlds, -1 for an unknown id or a broken parent chain.
+int Universe_GetDepth(const Universe *u, EntityId world_id);
+// Copy the ids of the worlds hosted directly in `parent_id` (array = draw order) into out_ids; returns the count written.
+int Universe_GetChildIds(const Universe *u, EntityId parent_id, EntityId *out_ids, int capacity);
+// True when any world is hosted directly in `world_id`.
+bool Universe_HasChildren(const Universe *u, EntityId world_id);
+// Copy every nested world id in draw order (pre-order depth-first) into out_ids; returns the count written.
+int Universe_GetDrawOrder(const Universe *u, EntityId *out_ids, int capacity);
+// Rebind the tunnel and bounds of a world and all its descendants, parents first. The root id rebinds everything.
+void Universe_RebindSubtree(Universe *u, EntityId world_id);
+// Convert a root-space point into the local space of the PARENT of `world_id` (unchanged for a root-level world).
+Vector2d Universe_ParentLocalFromRoot(const Universe *u, EntityId world_id, Vector2d root_point);
+// True when the world or any non-root ancestor is paused (the root's own mode is ignored).
+bool Universe_IsWorldPaused(const Universe *u, const World2d *world);
+// Set a nested world's origin in its parent's local lattice units (drag/edit entry point); false when refused.
+bool Universe_SetWorldOrigin(Universe *u, EntityId world_id, Vector2d origin_in_parent);
 
 // Find an entity by universal ID and optionally return its owning world id.
 Newtonoid2d *Universe_GetEntityByID(const Universe *u, EntityId entity_id, EntityId *world_id_out);

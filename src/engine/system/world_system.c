@@ -464,7 +464,8 @@ static void UpdateWorldSimulation(bool step_requested)
     for (int world_index = 0; world_index < G_Universe.world_count; world_index++)
     {
         World2d *world = &G_Universe.worlds[world_index];
-        if (world->mode != PAUSED || step_requested)
+        // N5: a world is simulated only while it and every non-root ancestor are unpaused.
+        if (!Universe_IsWorldPaused(&G_Universe, world) || step_requested)
         {
             // Clamp the step so a slow frame cannot launch entities through one-cell walls.
             UpdateWorld(world, fminf(frame_counter.delta_time, MAX_PHYSICS_DELTA_TIME));
@@ -840,15 +841,25 @@ static void HandleCapturedEntityDrag(DragInteractionState *game_drag_ctx)
         // takes the same cross-world path as dragging out of the world's rectangle. The cell is
         // sampled with the same pointer-to-world-frame conversion the transfer itself uses.
         // (Universe_FindWorldAt is left untouched so picking and painting still reach holes.)
-        World2d *candidate_world = Universe_GetWorldById(&G_Universe, destination_world_id);
-        if (candidate_world)
+        // With nesting the walk climbs one ancestor at a time: a hole in a hosted world hands the drop to
+        // its parent, and so on until a world with a present cell under the pointer (or the root) is found.
+        while (!Universe_IsRootWorldId(&G_Universe, destination_world_id))
         {
-            Vector2d candidate_local = ResolvePixelToWorldFrame(
-                candidate_world, game_drag_ctx->pointer_state.current_pos);
-            if (!Space_IsPointInPresentCell(&candidate_world->grid_space.space, candidate_local))
+            World2d *candidate_world = Universe_GetWorldById(&G_Universe, destination_world_id);
+            if (!candidate_world)
             {
                 destination_world_id = Universe_GetRootWorldId(&G_Universe);
+                break;
             }
+            Vector2d candidate_local = ResolvePixelToWorldFrame(
+                candidate_world, game_drag_ctx->pointer_state.current_pos);
+            if (Space_IsPointInPresentCell(&candidate_world->grid_space.space, candidate_local))
+            {
+                break;
+            }
+            EntityId parent_world_id = Universe_GetWorldParentId(&G_Universe, destination_world_id);
+            destination_world_id = (parent_world_id != INVALID_ENTITY_ID) ? parent_world_id
+                                                                          : Universe_GetRootWorldId(&G_Universe);
         }
     }
 

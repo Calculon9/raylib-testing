@@ -50,20 +50,6 @@ int EnqueueDeleteWorlds(const EntityId *world_ids, int count)
     }
     return enqueued;
 }
-static void ApplyWorldDragTransform(World2d *world, Vector2d new_universe_origin)
-{
-    if (!world)
-    {
-        return;
-    }
-
-    world->grid_space.space.frame.origin_in_parent = new_universe_origin;
-    world->uni_coords_center = new_universe_origin;
-    BindWorldTunnel(world, &G_Universe.camera);
-
-    World_RefreshBoundsFromFrame(world);
-}
-
 static bool World_IsDraggable(const World2d *world)
 {
     return world && (world->flags & WORLD_FLAG_DRAGGABLE) != 0;
@@ -112,9 +98,11 @@ static bool RefIsMovable(TargetRef ref)
 // Target_ResolveAtPoint again. Precedence (first match wins):
 //   1. A selected ENTITY the resolver hit directly (entities are unconditionally movable, so
 //      membership is tested directly rather than via RefIsMovable).
-//   2. Else the owning nested world under the point (Universe_FindWorldAt), if it is movable
-//      (valid + draggable) AND already selected -> that WORLD. This is what lets a press on a CELL
-//      inside a selected draggable world escalate to dragging the WORLD.
+//   2. Else the deepest world under the point (Universe_FindWorldAt) and then its ancestors, nearest
+//      first: the first one that is already selected decides. If it is movable (valid + draggable) it
+//      is the drag target, so a press on a CELL inside a selected world (or on a hosted world whose
+//      parent is selected) drags that selected WORLD. A selected but non-draggable world yields NONE
+//      rather than silently handing the drag to its ancestor.
 //   3. Else NONE (a subsequent drag becomes a marquee; a release commits the select_ref).
 static TargetRef EscalateDragTarget(TargetRef select_ref, Vector2d pointer_universe)
 {
@@ -126,14 +114,16 @@ static TargetRef EscalateDragTarget(TargetRef select_ref, Vector2d pointer_unive
 
     // Step 2: the owning nested world, if movable and selected.
     // INVALID_ENTITY_ID means no nested world is under the point (the root is never returned).
-    EntityId owning = Universe_FindWorldAt(&G_Universe, pointer_universe);
-    if (owning != INVALID_ENTITY_ID)
+    // Walk from the deepest world up through its ancestors (the loop ends at the root, which is never selectable here).
+    EntityId candidate = Universe_FindWorldAt(&G_Universe, pointer_universe);
+    while (candidate != INVALID_ENTITY_ID && !Universe_IsRootWorldId(&G_Universe, candidate))
     {
-        TargetRef world_ref = { .kind = TARGET_KIND_WORLD, .as.world_id = owning };
-        if (RefIsMovable(world_ref) && SelectionSet_Contains(world_ref))
+        TargetRef world_ref = { .kind = TARGET_KIND_WORLD, .as.world_id = candidate };
+        if (SelectionSet_Contains(world_ref))
         {
-            return world_ref;
+            return RefIsMovable(world_ref) ? world_ref : (TargetRef){ .kind = TARGET_KIND_NONE };
         }
+        candidate = Universe_GetWorldParentId(&G_Universe, candidate);
     }
 
     // Step 3: nothing movable and selected under the press.
@@ -458,10 +448,15 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
                 }
                 else
                 {
-                    Vector2d initial = TransformCoordinates(pixel_to_universe, game_drag_ctx->pointer_state.initial_pos);
-                    Vector2d current = TransformCoordinates(pixel_to_universe, game_drag_ctx->pointer_state.current_pos);
+                    // The pointer delta is converted into the PARENT's local space (the space origin_in_parent is
+                    // expressed in); for a root-level world that is universe space and the conversion is the identity.
+                    EntityId dragged_id = world->grid_space.object.id;
+                    Vector2d initial_root = TransformCoordinates(pixel_to_universe, game_drag_ctx->pointer_state.initial_pos);
+                    Vector2d current_root = TransformCoordinates(pixel_to_universe, game_drag_ctx->pointer_state.current_pos);
+                    Vector2d initial = Universe_ParentLocalFromRoot(&G_Universe, dragged_id, initial_root);
+                    Vector2d current = Universe_ParentLocalFromRoot(&G_Universe, dragged_id, current_root);
                     Vector2d delta = VectorDiff_2d(current, initial);
-                    ApplyWorldDragTransform(world, VectorSum_2d(game_drag_ctx->target_anchor, delta));
+                    Universe_SetWorldOrigin(&G_Universe, dragged_id, VectorSum_2d(game_drag_ctx->target_anchor, delta));
                 }
             }
         }
