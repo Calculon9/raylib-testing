@@ -11,6 +11,8 @@ DRAW PRIMITIVES MODULE
 #include "camera/camera.h"
 #include "math/geometry.h"
 #include "system/texture_registry.h" // TextureRegistry_Get
+#include "system/post_process.h"    // PostFX_LineWidth (keeps thin lines visible in the low-res scene)
+#include "system/gfx2d.h"           // Gfx_* world drawing API (no direct raylib draw calls here)
 
 Color ToRaylibColor(ColourRgba colour)
 {
@@ -37,9 +39,7 @@ void DrawTransformedLineEx(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, flo
     Vector2d line_pixel_end = {0};
     TransformLineEndpoints(start, end, tfrm_mtx, &line_pixel_origin, &line_pixel_end);
 
-    DrawLineEx((Vector2){line_pixel_origin.x, line_pixel_origin.y},
-               (Vector2){line_pixel_end.x, line_pixel_end.y},line_width,
-               ToRaylibColor(line_colour));
+    Gfx_DrawLine(line_pixel_origin, line_pixel_end, PostFX_LineWidth(line_width), line_colour);
 }
 
 void DrawTransformedLineV(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, ColourRgba line_colour)
@@ -67,9 +67,7 @@ void DrawTransformedLineClippedEx(Vector2d start, Vector2d end, Matrix3x3 tfrm_m
         return; // Segment lies entirely outside the viewport; nothing to draw.
     }
 
-    DrawLineEx((Vector2){line_pixel_origin.x, line_pixel_origin.y},
-               (Vector2){line_pixel_end.x, line_pixel_end.y}, line_width,
-               ToRaylibColor(line_colour));
+    Gfx_DrawLine(line_pixel_origin, line_pixel_end, PostFX_LineWidth(line_width), line_colour);
 }
 
 // Thin wrapper over DrawTransformedLineClippedEx with a 1.0f line width, mirroring
@@ -93,9 +91,7 @@ void DrawTransformedArrowV(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, Col
     float delta_length = VectorMagnitude_2d(delta);
     if (delta_length < 0.0001f)
     {
-        DrawLineV((Vector2){line_pixel_origin.x, line_pixel_origin.y},
-                  (Vector2){line_pixel_end.x, line_pixel_end.y},
-                  ToRaylibColor(line_colour));
+        Gfx_DrawLine(line_pixel_origin, line_pixel_end, PostFX_LineWidth(1.0f), line_colour);
         return;
     }
 
@@ -118,37 +114,20 @@ void DrawTransformedArrowV(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, Col
     Vector2d arrow_left_pixel = VectorSum_2d(arrow_base_pixel, VectorScale_2d(perp_delta, arrow_head_width));
     Vector2d arrow_right_pixel = VectorSum_2d(arrow_base_pixel, VectorScale_2d(perp_delta, -arrow_head_width));
 
-    Color color = ToRaylibColor(line_colour);
-    DrawLineEx((Vector2){line_pixel_origin.x, line_pixel_origin.y},
-               (Vector2){arrow_base_pixel.x, arrow_base_pixel.y},
-               2.0f,
-               color);
-    DrawLineEx((Vector2){line_pixel_end.x, line_pixel_end.y},
-               (Vector2){arrow_left_pixel.x, arrow_left_pixel.y},
-               2.0f,
-               color);
-    DrawLineEx((Vector2){line_pixel_end.x, line_pixel_end.y},
-               (Vector2){arrow_right_pixel.x, arrow_right_pixel.y},
-               2.0f,
-              color);
+    // Shaft and the two head strokes, each 2 px (widened to one retro pixel in a low-res scene).
+    float stroke_width = PostFX_LineWidth(2.0f);
+    Gfx_DrawLine(line_pixel_origin, arrow_base_pixel, stroke_width, line_colour);
+    Gfx_DrawLine(line_pixel_end, arrow_left_pixel, stroke_width, line_colour);
+    Gfx_DrawLine(line_pixel_end, arrow_right_pixel, stroke_width, line_colour);
 }
 
 // Draw a whole texture as a world-space quad (see the A3-limitation note on the declaration in
 // draw_primitives.h). Decomposes the affine world->pixel matrix into the position + per-axis size +
-// single-rotation model DrawTexturePro understands, then issues one DrawTexturePro call. raylib is
-// the floor here, exactly as DrawTriangle / DrawLineEx are for the vector primitives above.
+// single-rotation model Gfx_DrawTexture understands, then issues one Gfx_DrawTexture call. The gfx2d
+// layer is the floor here, exactly as Gfx_DrawLine is for the vector primitives above.
 void DrawTextureInWorld(TextureId texture_id, Vector2d world_centre, Vector2d world_size,
                         Matrix3x3 space_to_pixel_mtx, ColourRgba tint, float world_rotation_radians)
 {
-    // Resolve the borrowed texture; skip the draw entirely if the handle is unset/unknown. The load
-    // failure (if any) was already logged once at LoadOrGet time, so the draw stays silent to avoid
-    // per-frame log spam.
-    const Texture2D *texture = TextureRegistry_Get(texture_id);
-    if (texture == NULL)
-    {
-        return; // Nothing to draw (INVALID_TEXTURE_ID or not found) — silent, non-fatal.
-    }
-
     // Map the world centre into pixel space with the SAME matrix the geometry uses.
     Vector2d pixel_centre = TransformCoordinates(space_to_pixel_mtx, world_centre);
 
@@ -168,11 +147,7 @@ void DrawTextureInWorld(TextureId texture_id, Vector2d world_centre, Vector2d wo
     // entity rotation spins the texture the SAME way its vertices spin. DrawTexturePro wants degrees.
     float angle_deg = (atan2f(basis_u.y, basis_u.x) + world_rotation_radians) * (180.0f / PI);
 
-    // Whole texture as the source rectangle (no atlas/sub-rect in this foundation).
-    Rectangle src = {0.0f, 0.0f, (float)texture->width, (float)texture->height};
-    // Destination centred on the pixel centre; origin at half-size so rotation pivots on centre.
-    Rectangle dst = {(float)pixel_centre.x, (float)pixel_centre.y, pixel_w, pixel_h};
-    Vector2 origin = {pixel_w * 0.5f, pixel_h * 0.5f};
-
-    DrawTexturePro(*texture, src, dst, origin, angle_deg, ToRaylibColor(tint));
+    // Whole texture, centred on the pixel centre and rotating about it. The gfx2d layer resolves the
+    // handle and silently skips an unset/unknown texture (its load failure was logged once already).
+    Gfx_DrawTexture(texture_id, pixel_centre, (Vector2d){pixel_w, pixel_h}, angle_deg, tint);
 }

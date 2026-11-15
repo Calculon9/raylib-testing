@@ -8,6 +8,7 @@ UNIVERSE RENDERER MODULE
 #include "math/cvectors.h"
 #include "system/debug_overlay_system.h"
 #include "system/draw_primitives.h"
+#include "system/gfx2d.h"
 #include "system/ui_palette.h"
 #include "system/viewport_system.h"
 #include "ui/cfont.h"
@@ -38,13 +39,10 @@ static void DrawUniverseCameraMarker(const Universe *universe, Matrix3x3 camera_
     float marker_pixel_size = 24.0f * (float)universe->camera.zoom;
     float half_size = marker_pixel_size * 0.5f;
 
-    Vector2 position = {
-        (float)(pixel_origin.x - half_size),
-        (float)(pixel_origin.y - half_size)};
-    Vector2 size = {(float)marker_pixel_size, (float)marker_pixel_size};
-    Color color = ToRaylibColor(camera_marker_colour);
+    Vector2d position = {pixel_origin.x - half_size, pixel_origin.y - half_size};
+    Vector2d size = {marker_pixel_size, marker_pixel_size};
 
-    DrawRectangleV(position, size, color);
+    Gfx_DrawRect(position, size, camera_marker_colour);
 }
 
 // Fill the world viewport rectangle with the palette's world background (the root world's empty
@@ -52,10 +50,10 @@ static void DrawUniverseCameraMarker(const Universe *universe, Matrix3x3 camera_
 // by DrawGameplayScreen, and UI panels draw over this afterwards.
 static void DrawWorldBackground(const UIWorldColours *world_colours)
 {
-    Vector2 origin = {(float)game_viewport.pixel_origin.x, (float)game_viewport.pixel_origin.y};
-    Vector2 size = {(float)(game_viewport.pixel_end.x - game_viewport.pixel_origin.x),
-                    (float)(game_viewport.pixel_end.y - game_viewport.pixel_origin.y)};
-    DrawRectangleV(origin, size, ToRaylibColor(world_colours->background));
+    Vector2d origin = game_viewport.pixel_origin;
+    Vector2d size = {game_viewport.pixel_end.x - game_viewport.pixel_origin.x,
+                     game_viewport.pixel_end.y - game_viewport.pixel_origin.y};
+    Gfx_DrawRect(origin, size, world_colours->background);
 }
 
 // Draw the universe grid lines, axes and optional cell labels, all in palette world colours.
@@ -118,7 +116,7 @@ static void DrawUniverseGrid(const Universe *universe, CameraViewBox camera_view
     }
 
     // Debug label ink: the default cell fill colour (light on the dark world background).
-    Color text_colour = {
+    ColourRgba text_colour = {
         world_colours.cell_fill.r,
         world_colours.cell_fill.g,
         world_colours.cell_fill.b,
@@ -139,9 +137,7 @@ static void DrawUniverseGrid(const Universe *universe, CameraViewBox camera_view
 
             int cell_index = (iy * universe_grid_cells_x) + ix;
             const char *display_text = TextFormat("%d\n(%.0f,%.0f)", cell_index, cell_origin.x, cell_origin.y);
-            DrawTextEx(font, display_text,
-                       (Vector2){(float)cell_pixel.x + 2, (float)cell_pixel.y + 2},
-                       18, 1, text_colour);
+            Gfx_DrawText(display_text, (Vector2d){cell_pixel.x + 2, cell_pixel.y + 2}, 18, 1, text_colour);
         }
     }
 }

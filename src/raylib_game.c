@@ -28,6 +28,7 @@
 #include "input/drag_interaction.h"
 #include "input/input_system.h"
 #include "system/frame_profiler.h" // PROFILER
+#include "system/post_process.h"   // PostFX_* world-layer render styles
 #include <stddef.h>
 #if defined(PLATFORM_WEB)
 #include <emscripten/emscripten.h>
@@ -235,6 +236,7 @@ int main(void)
     InitWindow(screenWidth, screenHeight, "raylib game template");
 
     InitAudioDevice(); // Initialize audio device
+    PostFX_Init();     // Load the render-style shader (needs the GL context from InitWindow)
 
     // Load global data (assets that must be available in all screens, i.e. font)
     font = LoadFont("resources/mecha.png");
@@ -273,6 +275,7 @@ int main(void)
     UnloadScreenData(currentScreen);
 
     // Unload global data loaded
+    PostFX_Shutdown();
     UnloadFont(font);
     UnloadMusicStream(music);
     UnloadSound(fxCoin);
@@ -415,7 +418,11 @@ void DrawGameplayScreen(void)
 {
     const ColourRgba panel_background = UIPalette_GetActive()->panel_background;
     ClearBackground((Color){panel_background.r, panel_background.g, panel_background.b, panel_background.a});
+    // World layer goes through the optional retro post-process (pass-through when the style is
+    // NONE). Only the game viewport is composited; the UI then draws on top at native resolution.
+    PostFX_BeginScene(game_viewport.pixel_origin, game_viewport.pixel_end);
     DrawUniverse();
+    PostFX_EndScene();
     DrawUI();
     DrawGlobalDebugOverlays();
 }
@@ -425,6 +432,12 @@ void UpdateGameplayScreen(void)
     UpdateDebugOverlayHotkeys(screenWidth, screenHeight, screen_resolution_scalar,
                               &viewport_target_game_logical_height,
                               &viewport_ui_scale_override);
+
+    // Backtick cycles the world render style: none -> 16-bit -> 8-bit -> none.
+    if (IsKeyPressed(KEY_GRAVE))
+    {
+        PostFX_CycleStyle();
+    }
 
     int mouse_x = GetMouseX();
     int mouse_y = GetMouseY();

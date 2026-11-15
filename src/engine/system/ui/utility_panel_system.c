@@ -13,12 +13,14 @@ UTILITY_STATS_REFRESH_FRAMES frames and returns the cached text in between.
 #include <stdio.h>
 #include <string.h>
 
+#include "system/post_process.h"
 #include "system/ui/panel_shared.h"
 #include "system/ui/ui_loader.h"
 #include "system/view_host_system.h"
 #include "system/systems.h"
 #include "system/ui_system.h"
 #include "system/viewport_system.h"
+#include "ui/ui_constructors.h"
 
 // The telemetry text is reformatted once per this many frames, to avoid per-frame formatting churn.
 #define UTILITY_STATS_REFRESH_FRAMES 20
@@ -30,6 +32,22 @@ static ViewHostSystem *utility_panel = NULL;
 static char utility_mem_text[32];
 static char utility_fps_text[32];
 static char utility_ftime_text[32];
+
+// STYLE tab state: the preset chips (one per preset below), the preset each one applies, and the
+// style whose chip colours were last applied (so roles are only re-applied on change).
+#define UTILITY_STYLE_CHIP_COUNT 3
+static UIElement *utility_style_chip[UTILITY_STYLE_CHIP_COUNT] = {NULL};
+static const PostFxStyle utility_style_chip_style[UTILITY_STYLE_CHIP_COUNT] = {
+    POSTFX_STYLE_NONE, POSTFX_STYLE_16BIT, POSTFX_STYLE_8BIT};
+static int utility_shown_style = -1; // -1 = chip colours never applied yet
+
+// Keys carried by the postfx.* bindings.
+typedef enum UtilityPostFxField
+{
+    UTILITY_POSTFX_PIXEL_SIZE,
+    UTILITY_POSTFX_LEVELS,
+    UTILITY_POSTFX_DITHER,
+} UtilityPostFxField;
 
 // True on frames where the telemetry text should be reformatted: every UTILITY_STATS_REFRESH_FRAMES
 // frames, or whenever the buffer has never been filled (so a fresh panel never shows a blank value).
@@ -71,8 +89,42 @@ static BindingValue Utility_QueryFtime(int key)
     return (BindingValue){ .type = BIND_STRING, .as.s = utility_ftime_text };
 }
 
-// Resolve the panel's binding names ("utility.mem", "utility.fps", "utility.ftime") to the query
-// shims above; anything else is unresolved.
+// Query for a post-process parameter (shown in the STYLE tab).
+static BindingValue Utility_QueryPostFx(int key)
+{
+    PostFxParams params = PostFX_GetParams();
+    float value = 0.0f;
+    switch ((UtilityPostFxField)key)
+    {
+    case UTILITY_POSTFX_PIXEL_SIZE: value = params.pixel_size; break;
+    case UTILITY_POSTFX_LEVELS: value = params.colour_levels; break;
+    case UTILITY_POSTFX_DITHER: value = params.dither_strength; break;
+    }
+    return (BindingValue){ .type = BIND_FLOAT, .as.f = value };
+}
+
+// Commit path for the editable post-process fields. The setters clamp to a valid range and the
+// field re-reads the clamped value through the query. Typing a value also enables the effect, so an
+// edit is visible straight away.
+static bool Utility_WritePostFx(int key, BindingValue value)
+{
+    if (value.type != BIND_FLOAT)
+    {
+        return false; // Reject: the field reverts.
+    }
+    switch ((UtilityPostFxField)key)
+    {
+    case UTILITY_POSTFX_PIXEL_SIZE: PostFX_SetPixelSize(value.as.f); break;
+    case UTILITY_POSTFX_LEVELS: PostFX_SetColourLevels(value.as.f); break;
+    case UTILITY_POSTFX_DITHER: PostFX_SetDitherStrength(value.as.f); break;
+    default: return false;
+    }
+    PostFX_SetEnabled(true);
+    return true;
+}
+
+// Resolve the panel's binding names ("utility.*" telemetry and "postfx.*" style parameters) to the
+// query shims above; anything else is unresolved.
 static UIBinding Utility_ResolveBinding(const char *binding_string, UILoaderContext *ctx)
 {
     (void)ctx;
@@ -95,6 +147,27 @@ static UIBinding Utility_ResolveBinding(const char *binding_string, UILoaderCont
                 };
             }
         }
+
+        // Editable float parameters: one query + one write sink, told apart by the key.
+        static const struct { const char *name; UtilityPostFxField key; } postfx_sources[] = {
+            {"postfx.pixel_size", UTILITY_POSTFX_PIXEL_SIZE},
+            {"postfx.levels", UTILITY_POSTFX_LEVELS},
+            {"postfx.dither", UTILITY_POSTFX_DITHER},
+        };
+        for (size_t i = 0; i < ARRAY_COUNT(postfx_sources); i++)
+        {
+            if (!strcmp(binding_string, postfx_sources[i].name))
+            {
+                return (UIBinding){
+                    .kind = UI_BIND_SRC_QUERY,
+                    .query = Utility_QueryPostFx,
+                    .query_key = (int)postfx_sources[i].key,
+                    .value_type = BIND_FLOAT,
+                    .write = Utility_WritePostFx,
+                    .write_key = (int)postfx_sources[i].key,
+                };
+            }
+        }
     }
     return (UIBinding){ .kind = UI_BIND_SRC_NONE };
 }
@@ -107,7 +180,63 @@ static int Utility_ResolveCommand(const char *cmd_string, UILoaderContext *ctx)
     return 0;
 }
 
-// Build the Performance panel: load utility_panel.xml and mount it on the utility viewport through
+// A preset chip was clicked: apply the preset it carries (OFF turns the pass off).
+static void Utility_HandleStyleChipClick(UIElement *chip)
+{
+    if (chip && chip->interaction_user_data)
+    {
+        PostFX_SetStyle(*(const PostFxStyle *)chip->interaction_user_data);
+    }
+}
+
+// Acquire the STYLE tab's elements by id, wire the chip clicks and set the float display precision
+// (the loader attaches bindings with precision 0, which would show 0.5 as a whole number).
+static void Utility_RegisterStyleElements(UIElement *root)
+{
+    static const char *chip_ids[UTILITY_STYLE_CHIP_COUNT] = {"style_none", "style_16bit", "style_8bit"};
+    for (int i = 0; i < UTILITY_STYLE_CHIP_COUNT; i++)
+    {
+        utility_style_chip[i] = PanelShared_Find(root, "UtilityPanel", chip_ids[i]);
+        if (utility_style_chip[i])
+        {
+            utility_style_chip[i]->on_click = Utility_HandleStyleChipClick;
+            utility_style_chip[i]->interaction_user_data = (void *)&utility_style_chip_style[i];
+        }
+    }
+
+    static const char *field_ids[3] = {"style_pixel", "style_levels", "style_dither"};
+    for (int i = 0; i < 3; i++)
+    {
+        UIElement *field = PanelShared_Find(root, "UtilityPanel", field_ids[i]);
+        if (field && field->data.textbox.binding)
+        {
+            field->data.textbox.binding->precision = (i == 2) ? 2 : 1;
+        }
+    }
+    utility_shown_style = -1; // Force the chip colours to be applied on the next draw.
+}
+
+// Highlight the chip for the active style (ACTIVE amber) and dim the rest (INACTIVE teal). Custom
+// values highlight no chip. Only re-applied when the style changes.
+static void Utility_RefreshStyleChips(void)
+{
+    int style = (int)PostFX_GetStyle();
+    if (style == utility_shown_style || !utility_panel)
+    {
+        return;
+    }
+    utility_shown_style = style;
+    for (int i = 0; i < UTILITY_STYLE_CHIP_COUNT; i++)
+    {
+        if (utility_style_chip[i])
+        {
+            UIElement_ApplyRoleColours(utility_style_chip[i], utility_panel->palette,
+                                       (int)utility_style_chip_style[i] == style ? UI_ROLE_ACTIVE : UI_ROLE_INACTIVE);
+        }
+    }
+}
+
+// Build the Utility panel: load utility_panel.xml and mount it on the utility viewport through
 // the shared panel builder (no tab selector), then lay it out over the valid viewport space.
 void InitUtilityPanel(void)
 {
@@ -117,14 +246,16 @@ void InitUtilityPanel(void)
         .host_padding = {5.0f, 5.0f},
         .resolve_binding = Utility_ResolveBinding,
         .resolve_command = Utility_ResolveCommand,
+        .on_view_selected = ViewHostSystem_HandleViewSelected, // PERF | STYLE tab clicks
     };
-    ViewSelector *selector = NULL; // The markup declares no tabs, so the builder leaves this NULL.
+    ViewSelector *selector = NULL;
     UIElement *root = NULL;
     utility_panel = PanelShared_BuildFromMarkup(&desc, &selector, &root);
     if (!utility_panel)
     {
         return;
     }
+    Utility_RegisterStyleElements(root);
     UpdateUISpace(utility_panel->root, utility_panel->seed_box);
 }
 
@@ -138,12 +269,17 @@ void DestroyUtilityPanel(void)
     utility_mem_text[0] = '\0';
     utility_fps_text[0] = '\0';
     utility_ftime_text[0] = '\0';
+    for (int i = 0; i < UTILITY_STYLE_CHIP_COUNT; i++)
+    {
+        utility_style_chip[i] = NULL;
+    }
 }
 
 void DrawUtilityPanel(void)
 {
     if (utility_panel)
     {
+        Utility_RefreshStyleChips();
         ViewHostSystem_Draw(utility_panel);
     }
 }

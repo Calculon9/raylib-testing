@@ -2,6 +2,7 @@
 
 #include "input/drag_interaction.h"
 #include "raylib.h"
+#include "system/gfx2d.h"
 #include "system/systems.h"
 #include "system/ui_system.h"
 #include "system/viewport_system.h"
@@ -233,11 +234,12 @@ void GeometryEditor_DrawHandles(const World2d *world, Camera2d *universe_camera)
     {
         Vector2d world_vertex = VectorSum_2d(vertices[index], object->anchor_position);
         Vector2d pixel_vertex = TransformCoordinates(world_to_pixel, world_vertex);
-        Color colour = (index == (size_t)vertex_handle_target.vertex_index &&
-                        vertex_handle_target.object == object)
-                           ? YELLOW
-                           : WHITE;
-        DrawCircleV((Vector2){pixel_vertex.x, pixel_vertex.y}, 5.0f, colour);
-        DrawCircleLines((int)pixel_vertex.x, (int)pixel_vertex.y, 5.0f, BLACK);
+        // The grabbed vertex is yellow, the others white; every handle has a black rim.
+        ColourRgba colour = (index == (size_t)vertex_handle_target.vertex_index &&
+                             vertex_handle_target.object == object)
+                                ? (ColourRgba){253, 249, 0, 255}
+                                : (ColourRgba){255, 255, 255, 255};
+        Gfx_DrawCircle(pixel_vertex, 5.0f, colour);
+        Gfx_DrawCircleOutline(pixel_vertex, 5.0f, (ColourRgba){0, 0, 0, 255});
     }
 }

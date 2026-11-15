@@ -1,0 +1,77 @@
+/**********************************************************************************************
+*
+*   GFX2D (raylib implementation)
+*
+*   Implements gfx2d.h with raylib. Each function is a thin translation from engine types
+*   (Vector2d, ColourRgba, TextureId) to the library's own, so this is the only world-drawing file
+*   that needs to change when the graphics library does.
+*
+**********************************************************************************************/
+#include "raylib.h"
+#include "system/gfx2d.h"
+#include "system/systems.h" // font (the default debug font)
+
+// Convert engine types to raylib's. Kept local: nothing outside this file should need them.
+static Color ToColor(ColourRgba colour)
+{
+    return (Color){colour.r, colour.g, colour.b, colour.a};
+}
+
+static Vector2 ToVector2(Vector2d v)
+{
+    return (Vector2){(float)v.x, (float)v.y};
+}
+
+void Gfx_DrawLine(Vector2d start, Vector2d end, float width, ColourRgba colour)
+{
+    DrawLineEx(ToVector2(start), ToVector2(end), width, ToColor(colour));
+}
+
+void Gfx_DrawTriangle(Vector2d a, Vector2d b, Vector2d c, ColourRgba colour)
+{
+    DrawTriangle(ToVector2(a), ToVector2(b), ToVector2(c), ToColor(colour));
+}
+
+void Gfx_DrawRect(Vector2d origin, Vector2d size, ColourRgba colour)
+{
+    DrawRectangleV(ToVector2(origin), ToVector2(size), ToColor(colour));
+}
+
+void Gfx_DrawRectOutline(Vector2d origin, Vector2d size, float thickness, ColourRgba colour)
+{
+    DrawRectangleLinesEx((Rectangle){(float)origin.x, (float)origin.y, (float)size.x, (float)size.y},
+                         thickness, ToColor(colour));
+}
+
+void Gfx_DrawCircle(Vector2d centre, float radius, ColourRgba colour)
+{
+    DrawCircleV(ToVector2(centre), radius, ToColor(colour));
+}
+
+void Gfx_DrawCircleOutline(Vector2d centre, float radius, ColourRgba colour)
+{
+    DrawCircleLines((int)centre.x, (int)centre.y, radius, ToColor(colour));
+}
+
+void Gfx_DrawTexture(TextureId texture_id, Vector2d centre, Vector2d size, float rotation_degrees, ColourRgba tint)
+{
+    // Resolve the borrowed texture; skip silently if the handle is unset/unknown (a load failure was
+    // already logged once at LoadOrGet time, so the draw stays quiet to avoid per-frame log spam).
+    const Texture2D *texture = TextureRegistry_Get(texture_id);
+    if (texture == NULL)
+    {
+        return;
+    }
+
+    // Whole texture as the source; destination centred on `centre` with the rotation origin at
+    // half-size so the texture pivots about its centre.
+    Rectangle source = {0.0f, 0.0f, (float)texture->width, (float)texture->height};
+    Rectangle dest = {(float)centre.x, (float)centre.y, (float)size.x, (float)size.y};
+    Vector2 origin = {(float)size.x * 0.5f, (float)size.y * 0.5f};
+    DrawTexturePro(*texture, source, dest, origin, rotation_degrees, ToColor(tint));
+}
+
+void Gfx_DrawText(const char *text, Vector2d position, float size, float spacing, ColourRgba colour)
+{
+    DrawTextEx(font, text, ToVector2(position), size, spacing, ToColor(colour));
+}

@@ -26,6 +26,8 @@
 #include "system/ui/ui_state.h"
 #include "input/drag_interaction.h"
 #include "system/frame_profiler.h" // PROFILER
+#include "system/post_process.h"   // PostFX_LineWidth
+#include "system/gfx2d.h"          // Gfx_* world drawing API
 
 //----------------------------------------------------------------------------------
 // Module Variables Definition (local)
@@ -331,14 +333,14 @@ void WorldRenderer_DrawMarquee(void)
     float w = fabsf(a.x - b.x);
     float h = fabsf(a.y - b.y);
 
-    DrawRectangleV((Vector2){x, y}, (Vector2){w, h}, ToRaylibColor(marquee_fill_colour));
-    DrawRectangleLinesEx((Rectangle){x, y, w, h}, 1.0f, ToRaylibColor(marquee_line_colour));
+    Gfx_DrawRect((Vector2d){x, y}, (Vector2d){w, h}, marquee_fill_colour);
+    Gfx_DrawRectOutline((Vector2d){x, y}, (Vector2d){w, h}, PostFX_LineWidth(1.0f), marquee_line_colour);
 }
 
 // Fill a simple polygon with ear-clipped triangles so concave outlines remain
 // inside their authored boundary instead of relying on a crossing fan.
 static void DrawPolygonFill(Vector2d *vertices, int vertices_count, Vector2d offset,
-                            Matrix3x3 space_to_pixel_mtx, Color fill)
+                            Matrix3x3 space_to_pixel_mtx, ColourRgba fill)
 {
     const float epsilon = 0.000001f;
     if (!vertices || vertices_count < 3)
@@ -422,9 +424,7 @@ static void DrawPolygonFill(Vector2d *vertices, int vertices_count, Vector2d off
             Vector2d pixel_previous = TransformCoordinates(space_to_pixel_mtx, world_previous);
             Vector2d pixel_current = TransformCoordinates(space_to_pixel_mtx, world_current);
             Vector2d pixel_next = TransformCoordinates(space_to_pixel_mtx, world_next);
-            DrawTriangle((Vector2){pixel_previous.x, pixel_previous.y},
-                         (Vector2){pixel_next.x, pixel_next.y},
-                         (Vector2){pixel_current.x, pixel_current.y}, fill);
+            Gfx_DrawTriangle(pixel_previous, pixel_next, pixel_current, fill);
 
             for (int shift_position = current_position; shift_position < remaining_count - 1; shift_position++)
             {
@@ -452,9 +452,7 @@ static void DrawPolygonFill(Vector2d *vertices, int vertices_count, Vector2d off
         Vector2d pixel_a = TransformCoordinates(space_to_pixel_mtx, point_a);
         Vector2d pixel_b = TransformCoordinates(space_to_pixel_mtx, point_b);
         Vector2d pixel_c = TransformCoordinates(space_to_pixel_mtx, point_c);
-        DrawTriangle((Vector2){pixel_a.x, pixel_a.y},
-                 (Vector2){pixel_c.x, pixel_c.y},
-                 (Vector2){pixel_b.x, pixel_b.y}, fill);
+        Gfx_DrawTriangle(pixel_a, pixel_c, pixel_b, fill);
     }
 }
 
@@ -469,11 +467,8 @@ void DrawObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d o
 
     Vector2d vertice_start = VectorSum_2d(local_vertices[0], offset);
     Vector2d vertice_start_cache = vertice_start;
-    Color colour = ToRaylibColor(line_colour);
-    Color fill = ToRaylibColor(fill_colour);
-
     DrawPolygonFill(local_vertices, vertices_count, offset,
-                    space_to_pixel_mtx, fill);
+                    space_to_pixel_mtx, fill_colour);
 
     for (int i = 1; i < vertices_count; i++)
     {
@@ -867,7 +862,7 @@ void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
             // tile_type 0 resolves to the grid's own colour_fill, so existing worlds are unchanged.
             int run_length = GridFillRunLength(GridCellFillQuery, &grid_query, i, j, col_max + 1,
                                                tile_type);
-            Color fill = ToRaylibColor(CellFillColour(tile_type, colour_fill));
+            ColourRgba fill = CellFillColour(tile_type, colour_fill);
 
             // The run's four local corners, transformed to pixels through the world basis/placement.
             Vector2d cp0 = TransformCoordinates(world_to_pixel_mtx, (Vector2d){(float)j + gox, (float)i + goy});
@@ -875,9 +870,9 @@ void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
             Vector2d cp2 = TransformCoordinates(world_to_pixel_mtx, (Vector2d){(float)(j + run_length) + gox, (float)(i + 1) + goy});
             Vector2d cp3 = TransformCoordinates(world_to_pixel_mtx, (Vector2d){(float)j + gox, (float)(i + 1) + goy});
 
-            // Vertex order/winding is unchanged from the per-cell version (raylib culls reversed quads).
-            DrawTriangle((Vector2){cp2.x, cp2.y}, (Vector2){cp1.x, cp1.y}, (Vector2){cp0.x, cp0.y}, fill);
-            DrawTriangle((Vector2){cp3.x, cp3.y}, (Vector2){cp2.x, cp2.y}, (Vector2){cp0.x, cp0.y}, fill);
+            // Vertex order/winding is unchanged from the per-cell version (the rasteriser culls reversed quads).
+            Gfx_DrawTriangle(cp2, cp1, cp0, fill);
+            Gfx_DrawTriangle(cp3, cp2, cp0, fill);
             j += run_length;
         }
     }
@@ -951,7 +946,7 @@ void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
     }
 
     // Debug label ink: the palette's default cell fill (light ink, as the parchment was before).
-    Color text_colour = ToRaylibColor(UIPalette_GetWorldColours(NULL).cell_fill);
+    ColourRgba text_colour = UIPalette_GetWorldColours(NULL).cell_fill;
 
     if (!world_grid_debug_labels_enabled)
     {
@@ -983,7 +978,7 @@ void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
         const char *displayText = TextFormat("%d(%d,%d)\nL(%d,%d)\n(%.0f,%.0f)\n", k, i, j,
                                              j + (int)gox, i + (int)goy, cell_pixel_coords.x, cell_pixel_coords.y);
 
-        DrawTextEx(font, displayText, (Vector2){cell_pixel_coords.x + 2, cell_pixel_coords.y + 2}, 16, 1, text_colour);
+        Gfx_DrawText(displayText, (Vector2d){cell_pixel_coords.x + 2, cell_pixel_coords.y + 2}, 16, 1, text_colour);
     }
     PROFILE_END(PROF_GRIDLABELS); // PROFILER
 }

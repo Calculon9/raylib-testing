@@ -1,0 +1,37 @@
+/**********************************************************************************************
+*
+*   POST PROCESS BACKEND
+*
+*   The only layer of the post-process pass that talks to the graphics library. post_process.c owns
+*   the policy (presets, live parameters, scale maths, line widths) and calls these functions to do
+*   the drawing. Swapping graphics libraries means re-implementing this one small file
+*   (post_process_raylib.c is the current implementation); nothing else in the pass changes.
+*
+**********************************************************************************************/
+#ifndef POST_PROCESS_BACKEND_H
+#define POST_PROCESS_BACKEND_H
+
+#include <stdbool.h>
+#include "math/cvectors.h"
+#include "system/post_process.h" // PostFxParams
+
+// Compile the fragment shader from its source `body` (the platform header is added here).
+// Returns false when the shader cannot be built; the pass then stays disabled.
+bool PostFXBackend_Init(const char *shader_body);
+
+// Release the shader and the render target. Safe to call when nothing was created.
+void PostFXBackend_Shutdown(void);
+
+// Start drawing into an off-screen target of `width` x `height` (recreated if the size changed) and
+// clear it to transparent. Subsequent drawing keeps using window-pixel coordinates: they are mapped
+// onto the target by translating by -region_origin and dividing by `scale`.
+void PostFXBackend_BeginTarget(int width, int height, int scale, Vector2d region_origin);
+
+// Stop drawing into the target and restore normal drawing.
+void PostFXBackend_EndTarget(void);
+
+// Draw the finished target enlarged `scale` times from `region_origin`, through the shader with
+// `params`, cropped to the region of `region_size` (window pixels).
+void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, int scale, const PostFxParams *params);
+
+#endif // POST_PROCESS_BACKEND_H
