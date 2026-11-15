@@ -55,8 +55,11 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
         return INVALID_ENTITY_ID;
     }
 
+    // Lend the template's inline polygon to the builder (a local copy, so the table is never pointed into).
+    NewtonoidPrimitiveParams primitive_params = definition->primitive_params;
+    primitive_params.polygon = &definition->hitbox;
     Newtonoid2d projectile = CreateNewtonoid2d_Primitive(
-        definition->shape_type, definition->primitive_params,
+        definition->shape_type, primitive_params,
         definition->mass, params->position,
         VectorSum_2d(params->inherited_velocity, VectorScale_2d(direction, params->launch_speed)), ZERO_VECTOR_2D);
     if (!projectile.surface.surface_vectors.items || projectile.surface.surface_vectors.count < 3)
@@ -92,7 +95,9 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
     if (!DamageComponent_Initialise(&damage, &definition->damage) ||
         !EntityRegistry_AttachDamage(projectile_id, &damage) ||
         !ProjectileComponent_Initialise(&projectile_data, &projectile_params) ||
-        !EntityRegistry_AttachProjectile(projectile_id, &projectile_data))
+        !EntityRegistry_AttachProjectile(projectile_id, &projectile_data) ||
+        // Optional visual: copy the sprite resolved at load (a handle copy, no texture load here).
+        (definition->has_sprite && !EntityRegistry_AttachSprite(projectile_id, &definition->sprite)))
     {
         LOG_WARN("Cannot spawn projectile: components could not be attached.\n");
         ScheduleEntityDeletion(&world->scheduled_world_cmds, projectile_id, 0, 0, 1, 1);

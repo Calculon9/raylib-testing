@@ -86,6 +86,7 @@ typedef struct Newtonoid2dParams
     float radius;
     float width;
     float height;
+    PolygonShape hitbox; // Authored local-space polygon (count 0 = none). Inline, so params stay copyable by value
     int vertice_count;
     ShapeType shape_type;
     ColourRgba line_colour;
@@ -98,6 +99,7 @@ typedef struct NewtonoidPrimitiveParams
     Vector2d dimensions; // Rectangle uses width/height; triangle and arrow use length/width
     float radius;        // Circumradius used by the equilateral triangle
     float head_length;   // Optional arrow head length; zero selects the default proportion
+    const PolygonShape *polygon; // SHAPE_POLYGON only: borrowed authored vertices, read during creation and never stored
     ColourRgba colour;
 } NewtonoidPrimitiveParams;
 

@@ -348,7 +348,7 @@ A projectile template is one JSON file in `src/engine/projectiles/` (a separate 
 | Key | Meaning |
 | --- | --- |
 | `name` | Required. Unique, lower case letters, digits and `_`, under 32 characters |
-| `shape` | Required. `{"type": "triangle_equilateral", "radius": > 0}` (only radius-sized shapes are supported so far) |
+| `shape` | Required. `{"type": "triangle_equilateral", "radius": > 0}` or an authored polygon `{"type": "polygon", "vertices": [[x, y], ...]}` (see "Polygon hit-boxes") |
 | `mass` | Required, `> 0` |
 | `damage` | Required. `{"amount": > 0, "type": "physical"}` (a zero amount is rejected because `DamageComponent_Initialise` rejects it; `type` is optional) |
 | `pierce` | Required whole number `>= 0`. **Piercing is not implemented** (no `pierce_remaining` decrement, no `recent_hits`), so a value above 0 logs a warning and has no effect. Do not ship a piercing template yet |
@@ -357,6 +357,7 @@ A projectile template is one JSON file in `src/engine/projectiles/` (a separate 
 | `capabilities` | Optional array: `damageable`, `velocity_aligned`, `affect_owner`, `sensor` (`velocity_aligned` is always added at spawn) |
 | `constraints` | Optional array: `position_locked`, `no_contact_response` |
 | `line_colour`, `fill_colour` | Optional. A palette name (`ink`, `parchment`, `olive`, `terracotta`, `teal`, `axis_x`, `axis_y`, `light_grey`, `grey`) or an `[r, g, b, a]` array of 0 to 255, as the sprite tint does. Defaults: ink line, terracotta fill |
+| `sprite` | Optional. Same keys and parser as the prefab `sprite` block (`ParsePrefabSprite`): `texture_path` (required), `size` (world units), `offset`, `tint`. Unlike a prefab, `size` may be omitted and then defaults to the visual diameter, `2 * shape.radius` on both axes, so the texture matches the collider |
 
 ```json
 { "schema_version": 1, "name": "slug",
@@ -368,11 +369,29 @@ A projectile template is one JSON file in `src/engine/projectiles/` (a separate 
 
 **Invalid data.** A required field that is missing or invalid (or a wrong `schema_version`, an unreadable file or bad JSON) logs a warning and SKIPS that template; the rest still load. An optional field that is invalid (an unknown colour, flag name or damage type) logs a warning and uses the built-in default for that field. An unknown key logs a warning and is ignored. A duplicate name, or a full table, skips the later template with a warning. An unknown prefab `"projectile"` name warns and uses the bolt.
 
+**Sprites.** `texture_path` is resolved ONCE inside `Projectile_InitTemplates` (`TextureRegistry_LoadOrGet`, through `SpriteComponent_Initialise`) and the `TextureId`, size, offset and tint are stored in `ProjectileDefinition.sprite` with a `has_sprite` flag. `InitGameplayScreen` calls the idempotent `TextureRegistry_Init()` just before `Projectile_InitTemplates()` (the window already exists). `SpawnProjectile` only copies that handle into a `SpriteComponent` with `EntityRegistry_AttachSprite` (an attach failure unwinds the entity like the damage and projectile attaches), so firing does no file, texture or string work. The texture registry stays the sole owner: templates hold a handle and never call `UnloadTexture`. The sprite is visual only: the collider, mass and hits come from `shape`. If the block is invalid or the texture cannot be loaded, a warning is logged and `has_sprite` is false, so the projectile draws its coloured triangle (never invisible). The renderer rotates a sprite with the entity's rotation, and projectiles are velocity aligned, so author projectile textures pointing along +x (basis u): the texture's forward then matches the flight direction. The path is relative to the working directory like prefab textures (`resources/` is copied beside the exe by CMake). The COMP view has no SPRITE card, so a textured projectile shows the same cards as before (no new UI was added).
+### Polygon hit-boxes (authored vertices)
+
+One schema and one parser (`ParsePrefabPolygon` in `entity_prefab_loader.c`, declared in `prefab_json.h`) serve both prefabs and projectile templates:
+
+```json
+"shape": { "type": "polygon", "vertices": [[0.25, 0.0], [0.0, 0.06], [-0.25, 0.03], [-0.25, -0.03], [0.0, -0.06]] }
+```
+
+- **Where.** Projectile template: the top-level `"shape"` (beside `triangle_equilateral`; `radius` is not used). Prefab: an optional `"shape"` object INSIDE `components.physics`. When it is present, `width` and `height` are optional and ignored (they are set from the vertex bounds, which the detail strip shows). When it is absent the prefab is read exactly as before, so every existing prefab is unchanged. Only the plain `standard` entity path honours it: a polygon prefab that also has a `portal`, `rotor` or `gear` block is rejected with a warning (those build their own geometry).
+- **Local space.** Vertices are world units relative to the entity anchor and unrotated. `+x` is basis u (the entity's forward, the same direction as a sprite texture's forward), `+y` is basis v. The entity's transform and rotation place them in the world, so nothing is baked in world space. Examples: `src/engine/projectiles/dart.json`, `src/engine/prefabs/hex_wedge_0.json`.
+- **Clean-up at load** (`Polygon_BuildHitbox` in `math/geometry.c`). The points are checked for finite values, then replaced by their convex hull (Andrew's monotone chain), which also winds them counter-clockwise (the engine's box and primitive convention) and removes duplicate and collinear points. SAT collision needs convex shapes, so a CONCAVE (or self-crossing) input logs a warning and is replaced by its convex hull. Between 3 and `MAX_SHAPE_VERTICES` (64) points are accepted as input, so the result has 3 to 64.
+- **Re-centring.** The vertices are then shifted so the polygon's AREA centroid is the anchor. The anchor is therefore the centre of mass, so the body rotates about its centre and the moment of inertia (computed from the vertices by `CalcMomentOfInertia`, exact for a uniform-density convex polygon about the origin) is correct. A `sprite` offset is shifted by the same amount (`offset - centroid_shift`, prefab and template alike) so the art stays aligned with the shape. A sprite at offset `[0, 0]` on an off-centre polygon therefore moves with the shape, and an authored offset is relative to the AUTHORED origin.
+- **Derived values.** The spatial-map bounds and `Projectile_DefaultMuzzleDistance` come from the vertices through the normal bounds update. A template sprite with no `size` defaults to the vertex bounds (`PolygonShape_Size`) instead of `2 * radius`. Mass is authored (not derived from the area).
+- **Invalid data.** Fewer than 3 or more than 64 points, a vertex that is not a finite `[x, y]` pair, fewer than 3 distinct points after clean-up or zero area (all collinear) log a warning and the shape is rejected. A template is then SKIPPED and a prefab is REJECTED (its file does not load), matching each loader's rule for other invalid required data; neither falls back to a default shape. A concave shape is not an error (hull plus a warning).
+- **Storage.** The cleaned polygon is a fixed inline `PolygonShape` (`count`, `vertices[64]`, `centroid_shift`) in `Newtonoid2dParams.hitbox` (so `EntityCreateParams` stays copyable by value, with no heap) and `ProjectileDefinition.hitbox` (about 520 bytes per template). `SpawnProjectile` and `StandardEntity_Create` copy it into the entity's own `surface_vectors` array with `CreateSurface_FromPolygon`; the entity owns that array like any other shape. Firing does no JSON or hull work.
+- **Hull helper.** `ConvexHull_2d` (`math/geometry.c`) is the single monotone-chain implementation; the SAT rotor hull (`world_physics.c`) and the hull gizmo (`world_renderer.c`) call it instead of private copies.
+- **Editor note.** The geometry editor can still drag a vertex of a polygon into a concave shape (and re-centres to the bounds centre, not the centroid); SAT assumes convexity, so such an edit is unsupported.
 **Spawned projectiles** store `template_id` in `ProjectileComponent`, shown read-only as "Template" (its name) on the COMP PROJECTILE card. The COMP LAUNCHER card keeps the editable integer "Template" and adds a read-only "Template name".
 
 **Behaviour still needs code.** Data only describes stats, shape, colours and flags. Explosive, homing and piercing projectiles are future components (not implemented); a template cannot invent them. A hot-reload hotkey that re-reads the folder is a possible later addition (NOT implemented); it would have to keep ids stable for projectiles already in flight.
 
-The JSON helpers (`ReadPrefabFloat`, `ReadPrefabFloatMember`, `ReadEntityRoles`, `CopyLowercase`) are shared with the prefab loader through `entities/prefab_json.h`.
+The JSON helpers (`ReadPrefabFloat`, `ReadPrefabFloatMember`, `ReadEntityRoles`, `CopyLowercase`, `ParsePrefabSprite`) are shared with the prefab loader through `entities/prefab_json.h`.
 
 ## State and Ownership
 

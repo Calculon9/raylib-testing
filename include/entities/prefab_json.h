@@ -6,6 +6,8 @@
 
 #include "cJSON.h"
 #include "entities/entity_flags.h"
+#include "entities/sprite.h" // SpriteComponentParams
+#include "math/geometry.h"   // PolygonShape
 
 // JSON reading helpers shared by the prefab loader (entities/entity_prefab_loader.c) and the projectile
 // template loader (combat/projectile_templates.c), so both follow the same number, role and name rules.
@@ -24,4 +26,12 @@ bool ReadEntityRoles(const cJSON *array, EntityRoleFlags *out_roles);
 // Returns false when the source is NULL or does not fit.
 bool CopyLowercase(const char *source, char *out_buffer, size_t buffer_size);
 
+// Parse a polygon hit-box block {"type": "polygon", "vertices": [[x, y], ...]} (local space, +x forward) into a clean,
+// convex, CCW polygon centred on its area centroid (out_shape->centroid_shift records the move). Concave input warns
+// and becomes its convex hull. Returns false (with a warning naming 'label') when invalid. Shared by prefabs and templates.
+bool ParsePrefabPolygon(const cJSON *shape, const char *label, PolygonShape *out_shape);
+// Parse a "sprite" block: texture_path (required), size, offset (default {0,0}) and tint (default white).
+// "size" is required when default_size is NULL; otherwise an absent size takes *default_size. A present
+// but malformed value is an error. Only reads JSON: the texture is NOT loaded here. Returns false on any error.
+bool ParsePrefabSprite(const cJSON *sprite, const Vector2d *default_size, SpriteComponentParams *out_params);
 #endif

@@ -38,10 +38,9 @@ bool ReadPrefabFloatMember(const cJSON *object, const char *name,
 						   minimum, maximum, out_value);
 }
 
-// Read a two-element numeric array as a vector.
-static bool ReadPrefabVector2(const cJSON *object, const char *name, Vector2d *out_vector)
+// Read a two-element numeric JSON array value as a vector.
+static bool ReadPrefabVector2Value(const cJSON *array, Vector2d *out_vector)
 {
-	const cJSON *array = cJSON_GetObjectItemCaseSensitive(object, name);
 	if (!cJSON_IsArray(array) || cJSON_GetArraySize(array) != 2 || !out_vector)
 	{
 		return false;
@@ -56,6 +55,59 @@ static bool ReadPrefabVector2(const cJSON *object, const char *name, Vector2d *o
 	}
 
 	*out_vector = (Vector2d){x, y};
+	return true;
+}
+// Read a named two-element numeric array member as a vector.
+static bool ReadPrefabVector2(const cJSON *object, const char *name, Vector2d *out_vector)
+{
+	return ReadPrefabVector2Value(cJSON_GetObjectItemCaseSensitive(object, name), out_vector);
+}
+// Parse an authored polygon hit-box {"type": "polygon", "vertices": [[x, y], ...]} (shared by prefabs and
+// projectile templates). Vertices are LOCAL (relative to the anchor, +x forward). Raw input may hold 3 to
+// MAX_SHAPE_VERTICES points; Polygon_BuildHitbox hulls, winds, cleans and centres it. A concave outline warns
+// and is replaced by its convex hull. Any other problem warns and returns false (the caller rejects the
+// prefab or skips the template). *out_shape is only written on success. 'label' names the source in logs.
+bool ParsePrefabPolygon(const cJSON *shape, const char *label, PolygonShape *out_shape)
+{
+	if (!cJSON_IsObject(shape) || !out_shape)
+	{
+		return false;
+	}
+	const cJSON *type = cJSON_GetObjectItemCaseSensitive(shape, "type");
+	const cJSON *vertices = cJSON_GetObjectItemCaseSensitive(shape, "vertices");
+	if (!cJSON_IsString(type) || strcmp(type->valuestring, "polygon") != 0 || !cJSON_IsArray(vertices))
+	{
+		LOG_WARN("%s: polygon shape needs type 'polygon' and a 'vertices' array.\n", label);
+		return false;
+	}
+	// Cap the raw count up front so the stack array below is bounded.
+	const int raw_count = cJSON_GetArraySize(vertices);
+	if (raw_count < 3 || raw_count > MAX_SHAPE_VERTICES)
+	{
+		LOG_WARN("%s: polygon has %d vertices; it needs 3 to %d.\n", label, raw_count, MAX_SHAPE_VERTICES);
+		return false;
+	}
+	Vector2d raw[MAX_SHAPE_VERTICES];
+	for (int i = 0; i < raw_count; i++)
+	{
+		if (!ReadPrefabVector2Value(cJSON_GetArrayItem(vertices, i), &raw[i]))
+		{
+			LOG_WARN("%s: polygon vertex %d is not a finite [x, y] pair.\n", label, i);
+			return false;
+		}
+	}
+	bool was_concave = false;
+	PolygonShape result = {0};
+	if (!Polygon_BuildHitbox(raw, raw_count, &result, &was_concave))
+	{
+		LOG_WARN("%s: polygon is degenerate (fewer than 3 distinct points or zero area).\n", label);
+		return false;
+	}
+	if (was_concave)
+	{
+		LOG_WARN("%s: polygon is concave or self-crossing; using its convex hull (%d vertices).\n", label, result.count);
+	}
+	*out_shape = result;
 	return true;
 }
 
@@ -168,10 +220,26 @@ static bool ParsePhysicsComponent(const cJSON *physics, Newtonoid2dParams *out_p
 	result.vertice_count = 4;
 	result.anchor_position = ZERO_VECTOR_2D;
 
-	if (!ReadPrefabFloatMember(physics, "width", 0.0, FLT_MAX, &result.width) ||
-		!ReadPrefabFloatMember(physics, "height", 0.0, FLT_MAX, &result.height) ||
-		result.width <= 0.0f || result.height <= 0.0f ||
-		!ReadPrefabFloatMember(physics, "mass", 0.0, FLT_MAX, &result.mass) ||
+	// Optional authored polygon: replaces width/height (which become derived from its bounds). Absent keeps the box path.
+	const cJSON *shape = cJSON_GetObjectItemCaseSensitive(physics, "shape");
+	if (shape)
+	{
+		if (!ParsePrefabPolygon(shape, "Prefab physics", &result.hitbox))
+		{
+			return false;
+		}
+		const Vector2d size = PolygonShape_Size(&result.hitbox);
+		result.width = size.x;
+		result.height = size.y;
+		result.shape_type = SHAPE_POLYGON;
+	}
+	else if (!ReadPrefabFloatMember(physics, "width", 0.0, FLT_MAX, &result.width) ||
+			 !ReadPrefabFloatMember(physics, "height", 0.0, FLT_MAX, &result.height) ||
+			 result.width <= 0.0f || result.height <= 0.0f)
+	{
+		return false;
+	}
+	if (!ReadPrefabFloatMember(physics, "mass", 0.0, FLT_MAX, &result.mass) ||
 		!ReadPrefabFloatMember(physics, "restitution", 0.0, 1.0, &result.restitution) ||
 		!ReadPrefabFloatMember(physics, "friction", 0.0, FLT_MAX, &result.friction) ||
 		!ReadPrefabVector2(physics, "velocity", &result.velocity) ||
@@ -308,12 +376,14 @@ static bool ParseHealthComponent(const cJSON *health, HealthComponentParams *out
 	return true;
 }
 
-// Parse sprite configuration from prefab JSON (mirrors ParseHealthComponent). Reads a required
-// non-empty "texture_path" string, a required positive two-element "size" array, an optional
+// Parse a "sprite" block (shared with the projectile templates through prefab_json.h). Reads a
+// required non-empty "texture_path" string, a positive two-element "size" array, an optional
 // two-element "offset" array (default {0,0}), and an optional four-element RGBA "tint" array
-// (0-255 ints, default white). The path is copied into the inline buffer so the resulting params
-// retain no pointer into the parsed cJSON document (which is freed before the catalogue uses them).
-static bool ParseSpriteComponent(const cJSON *sprite, SpriteComponentParams *out_params)
+// (0-255 ints, default white). "size" is required when default_size is NULL; otherwise an absent
+// "size" takes *default_size (a present but malformed size is still an error). The path is copied
+// into the inline buffer so the resulting params retain no pointer into the parsed cJSON document
+// (which is freed before the catalogue uses them).
+bool ParsePrefabSprite(const cJSON *sprite, const Vector2d *default_size, SpriteComponentParams *out_params)
 {
 	if (!cJSON_IsObject(sprite) || !out_params)
 	{
@@ -331,9 +401,17 @@ static bool ParseSpriteComponent(const cJSON *sprite, SpriteComponentParams *out
 	}
 	snprintf(result.texture_path, sizeof result.texture_path, "%s", path_text);
 
-	// size: required two-element array, both components strictly positive.
-	if (!ReadPrefabVector2(sprite, "size", &result.size) ||
-		result.size.x <= 0.0f || result.size.y <= 0.0f)
+	// size: two-element array, both components strictly positive. Absent is allowed only when the
+	// caller supplied a default.
+	if (default_size && !cJSON_GetObjectItemCaseSensitive(sprite, "size"))
+	{
+		result.size = *default_size;
+	}
+	else if (!ReadPrefabVector2(sprite, "size", &result.size))
+	{
+		return false;
+	}
+	if (result.size.x <= 0.0f || result.size.y <= 0.0f)
 	{
 		return false;
 	}
@@ -598,6 +676,14 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 		params.component_flags |= CREATION_COMPONENT_GEAR;
 	}
 
+	// Portal, rotor and gear build their own geometry and would ignore an authored polygon, so reject the mix.
+	if (params.physics.hitbox.count > 0 &&
+		(params.component_flags & (CREATION_COMPONENT_PORTAL | CREATION_COMPONENT_ROTOR | CREATION_COMPONENT_GEAR)))
+	{
+		LOG_WARN("Prefab '%s': a polygon shape cannot be combined with portal, rotor or gear; prefab rejected.\n",
+				 prefab_id->valuestring);
+		return false;
+	}
 	// Parse health only when the prefab declares the component.
 	const cJSON *health = cJSON_GetObjectItemCaseSensitive(components, "health");
 	if (health)
@@ -628,10 +714,13 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 	const cJSON *sprite = cJSON_GetObjectItemCaseSensitive(components, "sprite");
 	if (sprite)
 	{
-		if (!ParseSpriteComponent(sprite, &params.sprite_params))
+		if (!ParsePrefabSprite(sprite, NULL, &params.sprite_params))
 		{
 			return false;
 		}
+		// The polygon was re-centred on its centroid, so move the sprite by the same amount to keep the art aligned.
+		params.sprite_params.offset.x -= params.physics.hitbox.centroid_shift.x;
+		params.sprite_params.offset.y -= params.physics.hitbox.centroid_shift.y;
 		params.component_flags |= CREATION_COMPONENT_SPRITE;
 	}
 

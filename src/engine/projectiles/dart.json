@@ -1,0 +1,20 @@
+﻿{
+  "schema_version": 1,
+  "name": "dart",
+  "shape": {
+    "type": "polygon",
+    "vertices": [[0.25, 0.0], [0.0, 0.06], [-0.25, 0.03], [-0.25, -0.03], [0.0, -0.06]]
+  },
+  "mass": 0.01,
+  "damage": {
+    "amount": 1.0,
+    "type": "physical"
+  },
+  "pierce": 0,
+  "lifetime_seconds": 2.0,
+  "collides_with": ["wall", "newtonoid"],
+  "capabilities": [],
+  "constraints": [],
+  "line_colour": "ink",
+  "fill_colour": "olive"
+}

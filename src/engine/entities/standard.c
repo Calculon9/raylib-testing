@@ -63,15 +63,23 @@ Newtonoid2d *StandardEntity_Create(const Newtonoid2dParams *params)
         return NULL;
     }
 
+    // Authored polygon hit-box: build from the local vertices instead of a box/ellipse. Inertia, bounds and the other
+    // derived fields come from the same BuildNewtonoid2d path (inertia is the polygon's own, see CalcMomentOfInertia).
+    const bool has_hitbox = params->hitbox.count >= 3;
     ShapeType shape_type = SHAPE_AUTO;
     int vertex_count = 0;
-    if (!ResolveStandardShape(params, &shape_type, &vertex_count))
+    if (!has_hitbox && !ResolveStandardShape(params, &shape_type, &vertex_count))
     {
         return NULL;
     }
 
     Surface2d surface = {0};
-    if (shape_type == SHAPE_SQUARE || shape_type == SHAPE_RECTANGLE)
+    if (has_hitbox)
+    {
+        shape_type = SHAPE_POLYGON;
+        surface = CreateSurface_FromPolygon(&params->hitbox);
+    }
+    else if (shape_type == SHAPE_SQUARE || shape_type == SHAPE_RECTANGLE)
     {
         surface = CreateSurface_Rectangular(
             (Vector2d){params->width, params->height});

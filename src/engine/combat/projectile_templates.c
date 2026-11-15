@@ -28,6 +28,8 @@
 #define PROJECTILE_TEMPLATE_SCHEMA_VERSION 1
 #define PROJECTILE_COLOUR_CHANNEL_COUNT 4 // r, g, b, a
 #define PROJECTILE_COLOUR_CHANNEL_MAX 255.0
+#define PROJECTILE_SPRITE_DIAMETER_FACTOR 2.0f // Default sprite size = 2 * radius (the visual diameter)
+#define PROJECTILE_POLYGON_SHAPE_NAME "polygon" // shape.type value selecting authored vertices
 
 // The compiled-in bolt, as an initialiser so the table can start out holding it (static storage
 // needs a constant initialiser) and so it can be restored on dispose.
@@ -76,8 +78,8 @@ typedef struct ColourName
     ColourRgba colour;
 } ColourName;
 
-// Shapes a template may use. Only shapes sized by "radius" are listed (the equilateral triangle);
-// add a row here and its parameters in ParseShape to support another.
+// Shapes a template may use that are sized by "radius" (the equilateral triangle); add a row here and its
+// parameters in ParseShape to support another. "polygon" (authored vertices) is handled separately in ParseShape.
 static const ShapeName s_shape_names[] = {
     {"triangle_equilateral", SHAPE_TRIANGLE_EQUILATERAL}};
 
@@ -106,8 +108,8 @@ static const ColourName s_colour_names[] = {
 // Known keys, used to warn about anything else (a typo would otherwise be silently ignored).
 static const char *const s_top_keys[] = {"schema_version", "name", "shape", "mass", "damage", "pierce",
                                          "lifetime_seconds", "collides_with", "capabilities", "constraints",
-                                         "line_colour", "fill_colour"};
-static const char *const s_shape_keys[] = {"type", "radius"};
+                                         "line_colour", "fill_colour", "sprite"};
+static const char *const s_shape_keys[] = {"type", "radius", "vertices"};
 static const char *const s_damage_keys[] = {"amount", "type"};
 
 // ============================================================================
@@ -249,7 +251,9 @@ static int ReadTemplateFlags(const cJSON *root, const char *key, const FlagName 
     return flags;
 }
 
-// Parse the "shape" object (type + radius). Returns false (template skipped) when either is invalid.
+// Parse the "shape" object: "triangle_equilateral" with a radius, or "polygon" with authored local vertices (shared
+// parser, see ParsePrefabPolygon: concave input becomes its convex hull and the vertices are re-centred on the
+// centroid). Returns false (template skipped) when the type, radius or vertices are invalid.
 static bool ParseShape(const cJSON *shape, const char *file_path, ProjectileDefinition *out)
 {
     if (!cJSON_IsObject(shape))
@@ -263,6 +267,17 @@ static bool ParseShape(const cJSON *shape, const char *file_path, ProjectileDefi
     bool found = false;
     if (cJSON_IsString(type) && CopyLowercase(type->valuestring, type_name, sizeof type_name))
     {
+        if (strcmp(type_name, PROJECTILE_POLYGON_SHAPE_NAME) == 0)
+        {
+            // Authored hit-box: the radius is not used; derived values come from the vertices.
+            if (!ParsePrefabPolygon(shape, file_path, &out->hitbox))
+            {
+                return false;
+            }
+            out->shape_type = SHAPE_POLYGON;
+            out->primitive_params.radius = 0.0f;
+            return true;
+        }
         for (size_t i = 0; i < sizeof s_shape_names / sizeof s_shape_names[0] && !found; i++)
         {
             if (strcmp(type_name, s_shape_names[i].name) == 0)
@@ -282,6 +297,46 @@ static bool ParseShape(const cJSON *shape, const char *file_path, ProjectileDefi
     return true;
 }
 
+// Parse and resolve the optional "sprite" block into out->sprite, once at load. The block uses the
+// prefab sprite parser; an absent "size" defaults to the visual diameter (2 * radius on both axes) so the
+// texture matches the collider. The texture path is converted to a TextureId here (load-once via the
+// texture registry, which stays the sole owner), so nothing is loaded at fire time. Any failure (bad
+// block or missing texture) warns and leaves has_sprite false, so the template draws its coloured
+// triangle rather than nothing. Must run after the shape is parsed (the default size needs the radius).
+static void ReadTemplateSprite(const cJSON *root, const char *file_path, ProjectileDefinition *out)
+{
+    out->has_sprite = false;
+    const cJSON *sprite_json = cJSON_GetObjectItemCaseSensitive(root, "sprite");
+    if (!sprite_json)
+    {
+        return;
+    }
+    // Default size: the vertex bounds for a polygon, otherwise the visual diameter (2 * radius) on both axes.
+    Vector2d default_size = PolygonShape_Size(&out->hitbox);
+    if (out->shape_type != SHAPE_POLYGON)
+    {
+        const float diameter = PROJECTILE_SPRITE_DIAMETER_FACTOR * out->primitive_params.radius;
+        default_size = (Vector2d){diameter, diameter};
+    }
+    SpriteComponentParams params = {0};
+    if (!ParsePrefabSprite(sprite_json, &default_size, &params))
+    {
+        LOG_WARN("Projectile template '%s': invalid sprite block; using the coloured triangle.\n", file_path);
+        return;
+    }
+    // The polygon was re-centred on its centroid at load, so shift the sprite offset by the same amount (the art
+    // stays aligned with the shape). The shift is zero for non-polygon shapes.
+    params.offset.x -= out->hitbox.centroid_shift.x;
+    params.offset.y -= out->hitbox.centroid_shift.y;
+    // SpriteComponent_Initialise calls TextureRegistry_LoadOrGet (which logs the failure) and stores the handle.
+    if (!SpriteComponent_Initialise(&out->sprite, &params) || !SpriteComponent_IsValid(&out->sprite))
+    {
+        LOG_WARN("Projectile template '%s': sprite texture '%s' could not be loaded; using the coloured triangle.\n",
+                 file_path, params.texture_path);
+        return;
+    }
+    out->has_sprite = true;
+}
 // Decode one template document into a definition, starting from the built-in bolt for the optional
 // fields. Required fields (name, shape, mass, damage.amount, pierce, lifetime_seconds, collides_with)
 // that are missing or invalid make this return false, so the template is SKIPPED. Optional fields
@@ -344,6 +399,7 @@ static bool DecodeTemplate(const cJSON *root, const char *file_path, ProjectileD
     ReadTemplateColour(root, "line_colour", file_path, &result.line_colour);
     ReadTemplateColour(root, "fill_colour", file_path, &result.fill_colour);
     result.primitive_params.colour = result.fill_colour; // The primitive is drawn in the fill colour
+    ReadTemplateSprite(root, file_path, &result);
 
     result.projectile.owner_id = INVALID_ENTITY_ID; // Filled at spawn
     *out = result;

@@ -36,6 +36,15 @@ typedef struct Surface2d {
     LArray surface_vectors; // Sorted vectors (vector[i] connects to vector[i+1]) defining the points & shape of the object's surface
 } Surface2d;
 
+// An authored hit-box polygon held inline (no heap), so it can be copied by value through
+// EntityCreateParams and the projectile template table without ownership concerns. Vertices are LOCAL
+// (relative to the anchor), counter-clockwise, convex and centred on the area centroid once built by
+// Polygon_BuildHitbox. count == 0 means "no authored polygon".
+typedef struct PolygonShape {
+    int count;
+    Vector2d vertices[MAX_SHAPE_VERTICES];
+    Vector2d centroid_shift; // Authored origin -> centroid (what was subtracted); sprite offsets shift by -this
+} PolygonShape;
 typedef enum {
     SHAPE_LAYOUT_REGULAR,   // Mathematically perfect, balanced shapes (even vertex distributions)
     SHAPE_LAYOUT_COMPLEX,   // Hand-crafted, asymmetric, or irregular vertex layouts
@@ -69,6 +78,8 @@ typedef enum {
 // Module Functions Declaration
 //----------------------------------------------------------------------------------
 Surface2d CreateSurface_Rectangular(Vector2d dimensions);
+// Copy an authored hit-box polygon into a newly allocated surface (caller owns it). Empty surface when invalid.
+Surface2d CreateSurface_FromPolygon(const PolygonShape *polygon);
 Matrix2x2 AABB2d_FromPoints(const Vector2d *points, int point_count);
 Matrix2x2 AABB2d_FromOriginDimensions(Vector2d origin, Vector2d dimensions);
 bool AABB2d_Overlaps(Matrix2x2 box1, Matrix2x2 box2);
@@ -83,6 +94,20 @@ Vector2d CalcGeometricCentre_FromBox(Matrix2x2 box_coords);
 void CenterVerticesToExtents(LArray *points);
 void NormaliseVerticesToLocal(LArray *points);
 bool IsPointInPolygon(Vector2d point, Vector2d *polygon_vertices, Vector2d vertice_offset, int vertice_count);
+// Signed area of a polygon (shoelace formula): positive for counter-clockwise winding, negative for clockwise.
+float Polygon_SignedArea(const Vector2d *vertices, int vertex_count);
+// Area centroid (centre of mass of a uniform-density polygon). Returns the zero vector for a degenerate polygon.
+Vector2d Polygon_AreaCentroid(const Vector2d *vertices, int vertex_count);
+// Convex hull of a point set (Andrew's monotone chain). Writes counter-clockwise vertices with duplicate and
+// collinear points removed to out_hull (capacity >= point_count) and returns the count. Returns 0 on invalid input.
+int ConvexHull_2d(const Vector2d *points, int point_count, Vector2d *out_hull);
+// Clean an authored polygon into a hit-box: validates it, replaces a concave outline with its convex hull
+// (*out_was_concave reports this), winds it counter-clockwise, removes duplicate and collinear points and
+// re-centres it on its area centroid. Returns false (out untouched) for non-finite values, fewer than 3 distinct
+// points, more than MAX_SHAPE_VERTICES points or zero area.
+bool Polygon_BuildHitbox(const Vector2d *points, int point_count, PolygonShape *out_shape, bool *out_was_concave);
+// Local-space size (max - min on each axis) of a hit-box polygon, or zero when it is empty.
+Vector2d PolygonShape_Size(const PolygonShape *shape);
 void CalcBoxVertices(Vector2d dimensions, Vector2d anchor_position, Vector2d out_vertices[4]);
 LArray ShapeAVerticesInShapeB(LArray *shape1_vertices, LArray *shape2_vertices, Vector2d shape1_vertice_offset, Vector2d shape2_vertice_offset);
 LArray CreateVertices_Symmetric (int vertice_count, float radius_x, float radius_y);

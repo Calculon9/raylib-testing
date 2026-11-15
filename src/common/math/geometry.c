@@ -1,5 +1,8 @@
 #include "math/geometry.h"
 #include "math/helpers.h"
+#include <math.h>
+#include <stdlib.h> // qsort
+#include <string.h> // memcpy
 
 LArray CreateVertices_Symmetric(int vertice_count, float radius_x, float radius_y)
 {
@@ -203,6 +206,23 @@ Surface2d CreateSurface_Rectangular(Vector2d dimensions)
     return surf;
 }
 
+// Copy an authored hit-box polygon into a freshly allocated surface (the caller owns the returned array).
+// An empty or invalid polygon returns an empty surface, which the Newtonoid builders reject.
+Surface2d CreateSurface_FromPolygon(const PolygonShape *polygon)
+{
+    Surface2d surf = {0};
+    if (!polygon || polygon->count < 3 || polygon->count > MAX_SHAPE_VERTICES)
+    {
+        return surf;
+    }
+    surf.surface_vectors = MakeLArray(polygon->count, sizeof(Vector2d));
+    for (int i = 0; i < polygon->count; i++)
+    {
+        Vector2d vertex = polygon->vertices[i]; // LArray_Push takes a non-const pointer, so push a copy
+        LArray_Push(&surf.surface_vectors, &vertex);
+    }
+    return surf;
+}
 void CalcBoxVertices(Vector2d dimensions, Vector2d anchor_position, Vector2d *out_vertices)
 {
     // A centred box has corners at centre +/- half of each dimension.
@@ -538,3 +558,194 @@ Vector2d CalcGeometricCentre_FromBox(Matrix2x2 box_coords)
 //     // {
 //     // }
 // }
+
+//----------------------------------------------------------------------------------
+// Authored polygon hit-boxes (area, centroid, convex hull, clean-up)
+//----------------------------------------------------------------------------------
+#define POLYGON_CROSS_EPSILON 1e-6f          // Cross products at or below this count as collinear (hull and clean-up)
+#define POLYGON_DUPLICATE_EPSILON 1e-5f      // Points closer than this on both axes are the same point
+#define POLYGON_MIN_AREA 1e-6f               // Smaller areas are treated as zero (degenerate polygon)
+#define POLYGON_CONCAVE_AREA_TOLERANCE 1e-4f // Relative input/hull area gap above which the input is not convex
+#define POLYGON_HULL_CHAIN_CAPACITY (2 * MAX_SHAPE_VERTICES) // Monotone chain builds lower + upper halves in one array
+
+// Cross product of (b - a) x (c - a): positive when a -> b -> c turns left (counter-clockwise).
+static float CrossOfThree(Vector2d a, Vector2d b, Vector2d c)
+{
+    return ((b.x - a.x) * (c.y - a.y)) - ((b.y - a.y) * (c.x - a.x));
+}
+
+// qsort comparator ordering points by x then y (the order the monotone chain needs).
+static int CompareLexicographic(const void *left, const void *right)
+{
+    const Vector2d *a = (const Vector2d *)left;
+    const Vector2d *b = (const Vector2d *)right;
+    if (a->x != b->x)
+    {
+        return (a->x < b->x) ? -1 : 1;
+    }
+    if (a->y != b->y)
+    {
+        return (a->y < b->y) ? -1 : 1;
+    }
+    return 0;
+}
+
+// Signed area by the shoelace formula: half the sum of cross(v[i], v[i+1]). The sum is taken relative to
+// vertex 0 (translation does not change area) and accumulated in double to limit cancellation error.
+float Polygon_SignedArea(const Vector2d *vertices, int vertex_count)
+{
+    if (!vertices || vertex_count < 3)
+    {
+        return 0.0f;
+    }
+    double twice_area = 0.0;
+    for (int i = 1; i + 1 < vertex_count; i++)
+    {
+        // Triangle fan (v0, v[i], v[i+1]): each term is twice that triangle's signed area.
+        twice_area += (double)CrossOfThree(vertices[0], vertices[i], vertices[i + 1]);
+    }
+    return (float)(twice_area * 0.5);
+}
+
+// Area centroid: each fan triangle (v0, v[i], v[i+1]) has centroid (v0 + v[i] + v[i+1]) / 3 and weight equal to its
+// signed area, so the polygon centroid is the area-weighted mean (exact for any simple polygon, convex or not).
+Vector2d Polygon_AreaCentroid(const Vector2d *vertices, int vertex_count)
+{
+    Vector2d centroid = {0.0f, 0.0f};
+    if (!vertices || vertex_count < 3)
+    {
+        return centroid;
+    }
+    double weighted_x = 0.0;
+    double weighted_y = 0.0;
+    double twice_area = 0.0;
+    for (int i = 1; i + 1 < vertex_count; i++)
+    {
+        const double triangle_twice_area = (double)CrossOfThree(vertices[0], vertices[i], vertices[i + 1]);
+        weighted_x += triangle_twice_area * ((double)vertices[0].x + vertices[i].x + vertices[i + 1].x);
+        weighted_y += triangle_twice_area * ((double)vertices[0].y + vertices[i].y + vertices[i + 1].y);
+        twice_area += triangle_twice_area;
+    }
+    if (fabs(twice_area) <= (double)POLYGON_MIN_AREA)
+    {
+        return centroid;
+    }
+    // Sum(2A_i * (sum of 3 vertices)) / (3 * Sum(2A_i)) is the weighted mean of the triangle centroids.
+    centroid.x = (float)(weighted_x / (3.0 * twice_area));
+    centroid.y = (float)(weighted_y / (3.0 * twice_area));
+    return centroid;
+}
+
+// Convex hull by Andrew's monotone chain: sort the points by x then y, sweep left to right building the lower
+// hull and right to left building the upper hull, popping the last point whenever it would make a clockwise
+// or collinear turn. The result winds counter-clockwise and contains no duplicate or collinear points.
+int ConvexHull_2d(const Vector2d *points, int point_count, Vector2d *out_hull)
+{
+    if (!points || !out_hull || point_count < 1 || point_count > MAX_SHAPE_VERTICES)
+    {
+        return 0;
+    }
+    Vector2d sorted[MAX_SHAPE_VERTICES];
+    memcpy(sorted, points, (size_t)point_count * sizeof(Vector2d));
+    qsort(sorted, (size_t)point_count, sizeof(Vector2d), CompareLexicographic);
+    // Drop duplicates (equal points are adjacent after sorting). Compacts in place.
+    int unique_count = 0;
+    for (int i = 0; i < point_count; i++)
+    {
+        if (unique_count == 0 ||
+            fabsf(sorted[i].x - sorted[unique_count - 1].x) > POLYGON_DUPLICATE_EPSILON ||
+            fabsf(sorted[i].y - sorted[unique_count - 1].y) > POLYGON_DUPLICATE_EPSILON)
+        {
+            sorted[unique_count++] = sorted[i];
+        }
+    }
+    if (unique_count < 3)
+    {
+        // One or two distinct points are their own hull.
+        memcpy(out_hull, sorted, (size_t)unique_count * sizeof(Vector2d));
+        return unique_count;
+    }
+    Vector2d chain[POLYGON_HULL_CHAIN_CAPACITY];
+    int chain_count = 0;
+    // Lower hull, left to right.
+    for (int i = 0; i < unique_count; i++)
+    {
+        while (chain_count >= 2 &&
+               CrossOfThree(chain[chain_count - 2], chain[chain_count - 1], sorted[i]) <= POLYGON_CROSS_EPSILON)
+        {
+            chain_count--;
+        }
+        chain[chain_count++] = sorted[i];
+    }
+    // Upper hull, right to left. The lower hull's points are protected by the lower bound on the pop loop.
+    const int lower_count = chain_count + 1;
+    for (int i = unique_count - 2; i >= 0; i--)
+    {
+        while (chain_count >= lower_count &&
+               CrossOfThree(chain[chain_count - 2], chain[chain_count - 1], sorted[i]) <= POLYGON_CROSS_EPSILON)
+        {
+            chain_count--;
+        }
+        chain[chain_count++] = sorted[i];
+    }
+    chain_count--; // The last point repeats the first
+    memcpy(out_hull, chain, (size_t)chain_count * sizeof(Vector2d));
+    return chain_count;
+}
+
+// Build a clean, centred, convex, counter-clockwise hit-box from authored points (see geometry.h).
+bool Polygon_BuildHitbox(const Vector2d *points, int point_count, PolygonShape *out_shape, bool *out_was_concave)
+{
+    if (!points || !out_shape || point_count < 3 || point_count > MAX_SHAPE_VERTICES)
+    {
+        return false;
+    }
+    for (int i = 0; i < point_count; i++)
+    {
+        if (!isfinite(points[i].x) || !isfinite(points[i].y))
+        {
+            return false;
+        }
+    }
+    // SAT needs convex shapes, so always take the hull. It also winds CCW and removes duplicates/collinear points.
+    Vector2d hull[MAX_SHAPE_VERTICES];
+    const int hull_count = ConvexHull_2d(points, point_count, hull);
+    const float hull_area = Polygon_SignedArea(hull, hull_count);
+    if (hull_count < 3 || !(hull_area > POLYGON_MIN_AREA))
+    {
+        return false; // Fewer than 3 distinct points, or all collinear (zero area)
+    }
+    // The input was already convex only if the hull encloses the same area (a concave or self-crossing
+    // outline has a smaller signed area than its hull).
+    const float input_area = fabsf(Polygon_SignedArea(points, point_count));
+    if (out_was_concave)
+    {
+        *out_was_concave = fabsf(hull_area - input_area) > (POLYGON_CONCAVE_AREA_TOLERANCE * hull_area);
+    }
+    // Re-centre on the area centroid so the anchor is the centre of mass (rotation and inertia are then correct).
+    const Vector2d centroid = Polygon_AreaCentroid(hull, hull_count);
+    if (!isfinite(centroid.x) || !isfinite(centroid.y))
+    {
+        return false;
+    }
+    PolygonShape shape = {0};
+    shape.count = hull_count;
+    for (int i = 0; i < hull_count; i++)
+    {
+        shape.vertices[i] = (Vector2d){hull[i].x - centroid.x, hull[i].y - centroid.y};
+    }
+    shape.centroid_shift = centroid;
+    *out_shape = shape;
+    return true;
+}
+
+// Size of the polygon's local bounding box (max - min per axis), or zero for an empty polygon.
+Vector2d PolygonShape_Size(const PolygonShape *shape)
+{
+    if (!shape || shape->count < 2)
+    {
+        return (Vector2d){0.0f, 0.0f};
+    }
+    const Matrix2x2 bounds = AABB2d_FromPoints(shape->vertices, shape->count);
+    return (Vector2d){bounds.col2.x - bounds.col1.x, bounds.col2.y - bounds.col1.y};
+}

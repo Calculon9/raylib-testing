@@ -74,95 +74,12 @@ Vector2d FindDeepestVertex(Vector2d *vertices, size_t count, Vector2d axis, bool
     return deepest;
 }
 
-static float CalculateHullCross(Vector2d point_a, Vector2d point_b, Vector2d point_c)
-{
-    Vector2d edge_ab = VectorDiff_2d(point_b, point_a);
-    Vector2d edge_ac = VectorDiff_2d(point_c, point_a);
-    return (edge_ab.x * edge_ac.y) - (edge_ab.y * edge_ac.x);
-}
-
+// Convex hull of world-space vertices for the SAT narrow phase. Delegates to the shared monotone-chain hull in
+// the geometry module (the same routine that cleans authored hit-boxes), so there is one implementation.
 static size_t BuildConvexHull(Vector2d *vertices, size_t vertex_count,
                               Vector2d *out_hull)
 {
-    const float epsilon = 0.000001f;
-    if (!vertices || !out_hull || vertex_count == 0 || vertex_count > MAX_SHAPE_VERTICES)
-    {
-        return 0;
-    }
-
-    Vector2d sorted_vertices[MAX_SHAPE_VERTICES];
-    for (size_t vertex_index = 0; vertex_index < vertex_count; vertex_index++)
-    {
-        sorted_vertices[vertex_index] = vertices[vertex_index];
-    }
-
-    // Insertion sort is sufficient for the small, fixed maximum vertex count.
-    for (size_t sort_index = 1; sort_index < vertex_count; sort_index++)
-    {
-        Vector2d candidate = sorted_vertices[sort_index];
-        size_t insert_index = sort_index;
-        while (insert_index > 0)
-        {
-            Vector2d previous = sorted_vertices[insert_index - 1];
-            bool comes_before = candidate.x < previous.x ||
-                                (candidate.x == previous.x && candidate.y < previous.y);
-            if (!comes_before)
-            {
-                break;
-            }
-
-            sorted_vertices[insert_index] = previous;
-            insert_index--;
-        }
-        sorted_vertices[insert_index] = candidate;
-    }
-
-    size_t unique_count = 0;
-    for (size_t vertex_index = 0; vertex_index < vertex_count; vertex_index++)
-    {
-        if (unique_count == 0 ||
-            fabsf(sorted_vertices[vertex_index].x - sorted_vertices[unique_count - 1].x) > epsilon ||
-            fabsf(sorted_vertices[vertex_index].y - sorted_vertices[unique_count - 1].y) > epsilon)
-        {
-            sorted_vertices[unique_count++] = sorted_vertices[vertex_index];
-        }
-    }
-
-    if (unique_count <= 2)
-    {
-        for (size_t vertex_index = 0; vertex_index < unique_count; vertex_index++)
-        {
-            out_hull[vertex_index] = sorted_vertices[vertex_index];
-        }
-        return unique_count;
-    }
-
-    size_t hull_count = 0;
-    for (size_t vertex_index = 0; vertex_index < unique_count; vertex_index++)
-    {
-        while (hull_count >= 2 &&
-               CalculateHullCross(out_hull[hull_count - 2], out_hull[hull_count - 1],
-                                  sorted_vertices[vertex_index]) <= epsilon)
-        {
-            hull_count--;
-        }
-        out_hull[hull_count++] = sorted_vertices[vertex_index];
-    }
-
-    size_t lower_hull_count = hull_count;
-    for (int vertex_index = (int)unique_count - 2; vertex_index >= 0; vertex_index--)
-    {
-        while (hull_count > lower_hull_count &&
-               CalculateHullCross(out_hull[hull_count - 2], out_hull[hull_count - 1],
-                                  sorted_vertices[vertex_index]) <= epsilon)
-        {
-            hull_count--;
-        }
-        out_hull[hull_count++] = sorted_vertices[vertex_index];
-    }
-
-    // The first point is repeated at the end while building the two hull halves.
-    return hull_count > 1 ? hull_count - 1 : hull_count;
+    return (size_t)ConvexHull_2d(vertices, (int)vertex_count, out_hull);
 }
 
 // Combine two material coefficients using the geometric mean:

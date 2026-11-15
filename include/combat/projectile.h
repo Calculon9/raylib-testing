@@ -12,6 +12,7 @@
 #include "entities/damage.h"
 #include "entities/entity_flags.h"
 #include "entities/projectile_component.h"
+#include "entities/sprite.h"
 #include "physics/newtonoid.h"
 
 typedef struct World2d World2d;
@@ -35,6 +36,7 @@ typedef struct ProjectileDefinition
     char name[PROJECTILE_TEMPLATE_NAME_SIZE]; // Unique lower-case template name (e.g. "bolt")
     ShapeType shape_type;
     NewtonoidPrimitiveParams primitive_params;
+    PolygonShape hitbox;    // Authored polygon for shape_type SHAPE_POLYGON (inline; count 0 otherwise). SpawnProjectile lends it to the builder
     float mass;
     DamageComponentParams damage;         // Damage component attached to each spawned projectile
     ProjectileComponentParams projectile; // Projectile component params (owner_id is filled at spawn; lifetime_seconds is the template lifetime, > 0)
@@ -43,6 +45,8 @@ typedef struct ProjectileDefinition
     EntityConstraintFlags constraints;
     ColourRgba line_colour;
     ColourRgba fill_colour;
+    bool has_sprite;        // True when the template has a usable texture (otherwise the coloured triangle is drawn)
+    SpriteComponent sprite; // Resolved at load: TextureId handle plus size, offset and tint. Visual only (the collider stays the shape). Valid only when has_sprite
 } ProjectileDefinition;
 
 typedef struct ProjectileSpawnParams
@@ -61,6 +65,8 @@ bool IsProjectile(const Newtonoid2d *entity);
 // Load the projectile template table once: the built-in bolt at index 0, then every valid
 // projectiles/*.json sorted by name (a bolt.json overrides the built-in bolt). A missing or broken
 // folder leaves the built-in bolt alone. Call before the prefab catalogue so prefab names resolve.
+// Also resolves each template's optional sprite texture (once, via the texture registry), so it MUST
+// run after InitWindow and TextureRegistry_Init. The registry stays the sole texture owner.
 void Projectile_InitTemplates(void);
 
 // Reset the table to the built-in bolt only (shutdown). Safe to call more than once.

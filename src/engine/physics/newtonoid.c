@@ -368,6 +368,10 @@ static Surface2d CreatePrimitiveSurface(ShapeType shape_type,
    case SHAPE_ARROW:
       surface = CreateArrowSurface(primitive_params.dimensions, primitive_params.head_length);
       break;
+   case SHAPE_POLYGON:
+      // Authored hit-box (already hulled and centred on its centroid by Polygon_BuildHitbox).
+      surface = CreateSurface_FromPolygon(primitive_params.polygon);
+      break;
    default:
       break;
    }

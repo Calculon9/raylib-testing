@@ -138,80 +138,14 @@ static float CalculatePolygonSignedArea(Vector2d *vertices, int vertices_count)
     return signed_area * 0.5f;
 }
 
-static int CompareVector2dLexicographically(const void *left, const void *right)
-{
-    const Vector2d *a = (const Vector2d *)left;
-    const Vector2d *b = (const Vector2d *)right;
-
-    if (a->x < b->x)
-    {
-        return -1;
-    }
-    if (a->x > b->x)
-    {
-        return 1;
-    }
-    if (a->y < b->y)
-    {
-        return -1;
-    }
-    if (a->y > b->y)
-    {
-        return 1;
-    }
-    return 0;
-}
-
+// Convex hull of world-space vertices for the hull gizmo. Delegates to the shared geometry-module hull.
 static int BuildConvexHull(Vector2d *vertices, int vertices_count, Vector2d *out_hull)
 {
-    if (!vertices || !out_hull || vertices_count < 3)
+    if (vertices_count < 3)
     {
         return 0;
     }
-
-    Vector2d sorted_vertices[MAX_SHAPE_VERTICES];
-    if (vertices_count > MAX_SHAPE_VERTICES)
-    {
-        vertices_count = MAX_SHAPE_VERTICES;
-    }
-
-    for (int vertex_index = 0; vertex_index < vertices_count; vertex_index++)
-    {
-        sorted_vertices[vertex_index] = vertices[vertex_index];
-    }
-
-    qsort(sorted_vertices, (size_t)vertices_count, sizeof(Vector2d), CompareVector2dLexicographically);
-
-    int hull_count = 0;
-    for (int vertex_index = 0; vertex_index < vertices_count; vertex_index++)
-    {
-        while (hull_count >= 2 &&
-               CalculatePolygonCross(out_hull[hull_count - 2], out_hull[hull_count - 1],
-                                     sorted_vertices[vertex_index]) <= 0.0f)
-        {
-            hull_count--;
-        }
-        out_hull[hull_count++] = sorted_vertices[vertex_index];
-    }
-
-    int lower_hull_count = hull_count;
-    for (int vertex_index = vertices_count - 2; vertex_index >= 0; vertex_index--)
-    {
-        while (hull_count > lower_hull_count &&
-               CalculatePolygonCross(out_hull[hull_count - 2], out_hull[hull_count - 1],
-                                     sorted_vertices[vertex_index]) <= 0.0f)
-        {
-            hull_count--;
-        }
-        out_hull[hull_count++] = sorted_vertices[vertex_index];
-    }
-
-    if (hull_count > 1)
-    {
-        hull_count--;
-    }
-
-    return hull_count;
+    return ConvexHull_2d(vertices, vertices_count > MAX_SHAPE_VERTICES ? MAX_SHAPE_VERTICES : vertices_count, out_hull);
 }
 
 // Draw the convex collision hull around an object's transformed world vertices.
