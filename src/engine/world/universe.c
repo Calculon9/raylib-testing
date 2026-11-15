@@ -668,6 +668,28 @@ World2d *Universe_GetWorldById(Universe *u, EntityId world_id)
     return NULL;
 }
 
+// Id of the universe's root world; stable for the process lifetime once Universe_Init has run.
+EntityId Universe_GetRootWorldId(const Universe *u)
+{
+    return u ? u->root_world.grid_space.object.id : INVALID_ENTITY_ID;
+}
+
+// True only for a valid id that names the root world (INVALID_ENTITY_ID is never root).
+bool Universe_IsRootWorldId(const Universe *u, EntityId id)
+{
+    return u && id != INVALID_ENTITY_ID && id == u->root_world.grid_space.object.id;
+}
+
+// Turn a loop index over the nested worlds into that world's stable id (INVALID_ENTITY_ID when out of range).
+EntityId Universe_GetWorldIdByIndex(const Universe *u, int index)
+{
+    if (!u || index < 0 || index >= u->world_count)
+    {
+        return INVALID_ENTITY_ID;
+    }
+    return u->worlds[index].grid_space.object.id;
+}
+
 // Resolve a stable world root ID to the command-queue index expected by movement APIs.
 int Universe_GetWorldIndexById(const Universe *u, EntityId world_id)
 {

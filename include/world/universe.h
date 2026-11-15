@@ -119,6 +119,12 @@ Newtonoid2d *Universe_GetEntityByID(const Universe *u, EntityId entity_id, int *
 bool Universe_IsEntityOwnedByWorld(const Universe *u, const World2d *world,
                                    const Newtonoid2d *entity);
 World2d *Universe_GetWorldById(Universe *u, EntityId world_id);
+// Id of the universe's root world (INVALID_ENTITY_ID only for a NULL universe or before Universe_Init).
+EntityId Universe_GetRootWorldId(const Universe *u);
+// True only when `id` is valid and names the root world; INVALID_ENTITY_ID is never root.
+bool Universe_IsRootWorldId(const Universe *u, EntityId id);
+// Id of nested world `index` (0..world_count-1), else INVALID_ENTITY_ID. For internal loops only.
+EntityId Universe_GetWorldIdByIndex(const Universe *u, int index);
 int Universe_GetWorldIndexById(const Universe *u, EntityId world_id);
 
 // --- Camera control ---
