@@ -21,8 +21,6 @@ and all creation parameters for new worlds.
 // Macros and Defines
 //----------------------------------------------------------------------------------
 #define UNIVERSE_MAX_WORLDS 16
-// Sentinel world index identifying the universe's own root world (objects not owned by a nested world).
-#define UNIVERSE_ROOT_WORLD_INDEX (-2)
 
 //----------------------------------------------------------------------------------
 // View / display settings
@@ -69,12 +67,12 @@ extern Universe G_Universe;
 void Universe_Init(Universe *u, Vector2d default_spawn, Vector2d default_new_world_resolution,
                    float default_gravity);
 
-// Create a new world using the universe creation params; returns its index or -1 on failure.
-int Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba line_colour,
-                         ColourRgba camera_marker_colour, Vector2d world_center_in_universe);
+// Create a new world using the universe creation params; returns its id or INVALID_ENTITY_ID on failure.
+EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba line_colour,
+                            ColourRgba camera_marker_colour, Vector2d world_center_in_universe);
 
-// Delete a world by index and return whether the deletion succeeded.
-bool Universe_DeleteWorld(Universe *u, int index);
+// Delete a nested world by id (the root is never deleted) and return whether the deletion succeeded.
+bool Universe_DeleteWorld(Universe *u, EntityId world_id);
 
 // Outcome of an attempt to grow a world's grid (see Universe_GrowWorldToInclude).
 typedef enum WorldGrowthStatus
@@ -88,37 +86,44 @@ typedef enum WorldGrowthStatus
     WORLD_GROWTH_INVALID_WORLD
 } WorldGrowthStatus;
 
-// Grow nested world `world_index` so absolute lattice cell (lattice_x, lattice_y) is inside its grid.
+// Grow nested world `world_id` so absolute lattice cell (lattice_x, lattice_y) is inside its grid.
 // Validates root/invalid world, edge adjacency to a PRESENT cell, the 512 cap and overlap with other
 // worlds (in that order), logs every refusal, and changes nothing on refusal or failure.
 // NEVER CALL OUTSIDE THE COMMAND DRAIN (ProcessCommandQueue): growth reallocates the cell buffer.
-WorldGrowthStatus Universe_GrowWorldToInclude(Universe *u, int world_index, int lattice_x, int lattice_y);
+WorldGrowthStatus Universe_GrowWorldToInclude(Universe *u, EntityId world_id, int lattice_x, int lattice_y);
 
-// Shrink nested world `world_index` to the tight bounding box of its PRESENT cells after the cell at lattice
+// Shrink nested world `world_id` to the tight bounding box of its PRESENT cells after the cell at lattice
 // (deleted_lx, deleted_ly) was cleared (no-op unless that cell was on an outer row/column). The box also keeps the
 // cell holding each world-owned entity's centre, so no entity is stranded. Returns true when the grid was resized;
 // a failed allocation leaves the world untouched. The root world is never trimmed.
 // NEVER CALL OUTSIDE THE COMMAND DRAIN (ProcessCommandQueue): a trim reallocates the cell buffer.
-bool Universe_TrimWorldToPresentCells(Universe *u, int world_index, int deleted_lx, int deleted_ly);
+bool Universe_TrimWorldToPresentCells(Universe *u, EntityId world_id, int deleted_lx, int deleted_ly);
 
-// True when the lattice rectangle [x0,x1)x[y0,y1) of world `world_index`, mapped through its frame, strictly
+// True when the lattice rectangle [x0,x1)x[y0,y1) of world `world_id`, mapped through its frame, strictly
 // overlaps (deeper than eps universe units) the full grid parallelogram of any OTHER nested world.
-bool Universe_StripOverlapsOtherWorld(const Universe *u, int world_index, int x0, int y0, int x1, int y1, float eps);
+bool Universe_StripOverlapsOtherWorld(const Universe *u, EntityId world_id, int x0, int y0, int x1, int y1, float eps);
 // Update a world's basis and dependent transforms; returns false for invalid bases.
-bool Universe_SetWorldBasis(Universe *u, int index, Vector2d basis_u, Vector2d basis_v);
+bool Universe_SetWorldBasis(Universe *u, EntityId world_id, Vector2d basis_u, Vector2d basis_v);
 
 // Draw all worlds at their universe positions.
 void Universe_Draw(Universe *u);
 
-// Find the world index at a universe-space point, or -1 if none.
-int Universe_FindWorldAt(const Universe *u, Vector2d universe_point);
+// Find the nested world id at a universe-space point; INVALID_ENTITY_ID when none (never the root id).
+EntityId Universe_FindWorldAt(const Universe *u, Vector2d universe_point);
 
-// Find an entity by universal ID and optionally return its owning world index.
-Newtonoid2d *Universe_GetEntityByID(const Universe *u, EntityId entity_id, int *world_index_out);
+// Find an entity by universal ID and optionally return its owning world id.
+Newtonoid2d *Universe_GetEntityByID(const Universe *u, EntityId entity_id, EntityId *world_id_out);
 // Check whether an entity pointer resolves to and is owned by the supplied world.
 bool Universe_IsEntityOwnedByWorld(const Universe *u, const World2d *world,
                                    const Newtonoid2d *entity);
 World2d *Universe_GetWorldById(Universe *u, EntityId world_id);
+// Id of the universe's root world (INVALID_ENTITY_ID only for a NULL universe or before Universe_Init).
+EntityId Universe_GetRootWorldId(const Universe *u);
+// True only when `id` is valid and names the root world; INVALID_ENTITY_ID is never root.
+bool Universe_IsRootWorldId(const Universe *u, EntityId id);
+// Id of nested world `index` (0..world_count-1), else INVALID_ENTITY_ID. For internal loops only.
+EntityId Universe_GetWorldIdByIndex(const Universe *u, int index);
+// Display ordinal only: nested array index of `world_id`, or -1 for the root, unknown or invalid ids. Never use as identity.
 int Universe_GetWorldIndexById(const Universe *u, EntityId world_id);
 
 // --- Camera control ---
@@ -129,7 +134,8 @@ Camera2d *Universe_GetCamera(Universe *u);
 
 // --- Accessors ---
 int Universe_GetWorldCount(const Universe *u);
-// Resolves nested world indices (0..world_count-1) and UNIVERSE_ROOT_WORLD_INDEX.
+// Resolves a nested world loop index (0..world_count-1), else NULL. Use only for loops inside one function;
+// never store or pass the result across a deferral (compaction on delete invalidates it). Use ids otherwise.
 World2d *Universe_GetWorld(Universe *u, int index);
 
 #endif

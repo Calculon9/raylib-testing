@@ -54,8 +54,8 @@ typedef enum
 typedef struct
 {
     EntityId entity_id;
-    int source_world_index;
-    int destination_world_index;
+    EntityId source_world_id;      // Stable world ids, resolved at drain time (a deleted world drops the move).
+    EntityId destination_world_id;
     EntityId destination_parent_id;
     Vector2d destination_coords;
     EntityRoleFlags original_collision_role_mask;
@@ -79,7 +79,7 @@ typedef struct
 // grows the world (growth can renumber every cell), so the index is resolved at drain time instead.
 typedef struct
 {
-    int world_index;   // Nested world index (the root sentinel is refused before queueing).
+    EntityId world_id; // Owning nested world's id (root is refused before queueing); resolved at drain time.
     int lattice_x;     // Absolute local-space cell column (stable under growth; may be negative).
     int lattice_y;     // Absolute local-space cell row (stable under growth; may be negative).
     int tile_type;     // Tile type to stamp on ADD (paint). Ignored by DELETE. 0 = grid default.
@@ -92,7 +92,7 @@ typedef struct
     {
         EntityCreateParams create_entity;
         EntityId delete_entity;
-        int world_delete_index;
+        EntityId world_delete_id;
         MoveEntityCommand move_entity;
         AttachComponentCommand attach_component;
         RemoveComponentCommand remove_component;
@@ -120,9 +120,11 @@ void ExecuteCommand(CommandType type, const void *data);
 bool EnqueueCreateEntity(const EntityCreateParams *params);
 bool EnqueueDeleteEntity(EntityId entity_id);
 bool EnqueueCreateWorld(void);
-bool EnqueueDeleteWorld(int world_index);
-bool EnqueueMoveEntity(EntityId entity_id, int source_world_index,
-                       int destination_world_index, EntityId destination_parent_id,
+// Enqueue deleting a nested world by id. Refuses INVALID_ENTITY_ID and the root world's id.
+bool EnqueueDeleteWorld(EntityId world_id);
+// Enqueue moving an entity between worlds identified by id. A world that no longer exists at drain time drops the move.
+bool EnqueueMoveEntity(EntityId entity_id, EntityId source_world_id,
+                       EntityId destination_world_id, EntityId destination_parent_id,
                        Vector2d destination_coords, EntityRoleFlags original_collision_role_mask,
                        bool follow_selection);
 // Enqueue attaching a component to an existing entity.
@@ -133,8 +135,9 @@ bool EnqueueRemoveComponent(EntityId entity_id, EntityComponentType component_ty
 // An ADD outside the world's grid grows the world at drain time (see Universe_GrowWorldToInclude).
 // EnqueueAddCell also carries the tile_type to stamp on the cell when it is marked present (paint);
 // DELETE never reads or resets tile_type.
-bool EnqueueAddCell(int world_index, int lattice_x, int lattice_y, int tile_type);
-bool EnqueueDeleteCell(int world_index, int lattice_x, int lattice_y);
+// The world is identified by id; a world deleted before the drain drops the command (never applied elsewhere).
+bool EnqueueAddCell(EntityId world_id, int lattice_x, int lattice_y, int tile_type);
+bool EnqueueDeleteCell(EntityId world_id, int lattice_x, int lattice_y);
 void ProcessCommandQueue(void);
 
 #endif

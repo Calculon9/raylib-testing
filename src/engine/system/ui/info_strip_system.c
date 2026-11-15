@@ -167,9 +167,9 @@ static BindingValue InfoStrip_QueryRootCoords(int key)
 // Compose the CHILD cursor-coordinate label. Shown only when the pointer hovers a nested/child
 // world (same detection the hover field uses via Universe_FindWorldAt): over a nested world the
 // pointer is converted into THAT world's local frame and reported as "Child: (x, y)". Over the
-// root world or empty space it shows "Child: -". Sentinel normalisation matches the resolver:
-// Universe_FindWorldAt returns a nested index in 0..world_count-1, or -1 for the none/root case;
-// only a valid nested index populates the coordinates, so -1 (and the root) both render the dash.
+// root world or empty space it shows "Child: -". Universe_FindWorldAt returns a nested world's id,
+// or INVALID_ENTITY_ID for the none/root case (it never returns the root id); only a nested world
+// that resolves populates the coordinates, so the none/root case renders the dash.
 // The current/selected world is deliberately NOT used as a fallback. Returns a BIND_STRING value
 // pointing at the panel-owned buffer; the key is unused.
 static BindingValue InfoStrip_QueryChildCoords(int key)
@@ -186,13 +186,12 @@ static BindingValue InfoStrip_QueryChildCoords(int key)
     // Resolve which world sits under the pointer, using the SAME detection the hover field uses:
     // pixel -> root frame, then Universe_FindWorldAt to find any nested world at that point.
     Vector2d uni = ResolvePixelToWorldFrame(&G_Universe.root_world, info_strip_pointer_pixel);
-    int idx = Universe_FindWorldAt(&G_Universe, uni);
+    EntityId child_world_id = Universe_FindWorldAt(&G_Universe, uni);
+    World2d *child_world = Universe_GetWorldById(&G_Universe, child_world_id);
 
-    // Only a confirmed nested index (0..world_count-1) yields a child-frame coordinate; the -1
-    // none case and the root fall through to the dash.
-    if (idx >= 0 && idx < Universe_GetWorldCount(&G_Universe))
+    // Only a resolved nested world yields a child-frame coordinate; the none/root case falls through to the dash.
+    if (child_world)
     {
-        World2d *child_world = Universe_GetWorld(&G_Universe, idx);
         // Convert the SAME pointer pixel into the nested world's local frame.
         Vector2d child = ResolvePixelToWorldFrame(child_world, info_strip_pointer_pixel);
         snprintf(info_strip_childcoords_text, sizeof(info_strip_childcoords_text),

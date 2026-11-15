@@ -157,19 +157,21 @@ bool EnqueueCreateWorld(void)
     return EnqueueCommandWithQueueLog(CMD_CREATE_WORLD, NULL, 0, "CMD_CREATE_WORLD");
 }
 
-bool EnqueueDeleteWorld(int world_index)
+// Enqueue deleting a nested world by id. The root world (and INVALID_ENTITY_ID) are refused before queueing.
+bool EnqueueDeleteWorld(EntityId world_id)
 {
-    if (world_index < 0)
+    if (world_id == INVALID_ENTITY_ID || Universe_IsRootWorldId(&G_Universe, world_id))
     {
         return false;
     }
 
-    return EnqueueCommandWithQueueLog(CMD_DELETE_WORLD, &world_index,
-                                      sizeof(world_index), "CMD_DELETE_WORLD");
+    return EnqueueCommandWithQueueLog(CMD_DELETE_WORLD, &world_id,
+                                      sizeof(world_id), "CMD_DELETE_WORLD");
 }
 
-bool EnqueueMoveEntity(EntityId entity_id, int source_world_index,
-                       int destination_world_index, EntityId destination_parent_id,
+// Enqueue moving an entity from one world to another (both by id); the handler resolves the ids at drain time.
+bool EnqueueMoveEntity(EntityId entity_id, EntityId source_world_id,
+                       EntityId destination_world_id, EntityId destination_parent_id,
                        Vector2d destination_coords, EntityRoleFlags original_collision_role_mask,
                        bool follow_selection)
 {
@@ -180,8 +182,8 @@ bool EnqueueMoveEntity(EntityId entity_id, int source_world_index,
 
     MoveEntityCommand move = {
         .entity_id = entity_id,
-        .source_world_index = source_world_index,
-        .destination_world_index = destination_world_index,
+        .source_world_id = source_world_id,
+        .destination_world_id = destination_world_id,
         .destination_parent_id = destination_parent_id,
         .destination_coords = destination_coords,
         .original_collision_role_mask = original_collision_role_mask,
@@ -235,19 +237,19 @@ static bool CellCommandLatticeInRange(int value)
     return v >= -(long long)CELL_COMMAND_MAX_LATTICE && v <= (long long)CELL_COMMAND_MAX_LATTICE;
 }
 
-// Enqueue marking a cell PRESENT (add). Validates the world index (nested or root sentinel) and the lattice
-// magnitude; lattice coordinates may legitimately be negative. The handler resolves the dense index at
-// drain time, after any growth.
-bool EnqueueAddCell(int world_index, int lattice_x, int lattice_y, int tile_type)
+// Enqueue marking a cell PRESENT (add). Validates the world id (refusing the root and INVALID_ENTITY_ID) and the
+// lattice magnitude; lattice coordinates may legitimately be negative. The handler resolves the world and the
+// dense index at drain time, after any growth.
+bool EnqueueAddCell(EntityId world_id, int lattice_x, int lattice_y, int tile_type)
 {
     // Root world cells are not modifiable, so do not even queue the command (the handler also
     // refuses authoritatively at drain time).
-    if (world_index == UNIVERSE_ROOT_WORLD_INDEX)
+    if (Universe_IsRootWorldId(&G_Universe, world_id))
     {
         LOG_WARN("Cannot add cell: root world cells cannot be modified.\n");
         return false;
     }
-    if (world_index < 0)
+    if (world_id == INVALID_ENTITY_ID)
     {
         return false;
     }
@@ -260,20 +262,20 @@ bool EnqueueAddCell(int world_index, int lattice_x, int lattice_y, int tile_type
 
     // Carry the tile type to stamp on the cell when it is marked present (paint). tile_type is already
     // clamped to a valid palette index by the active-type owner.
-    CellPresenceCommand payload = {.world_index = world_index, .lattice_x = lattice_x, .lattice_y = lattice_y, .tile_type = tile_type};
+    CellPresenceCommand payload = {.world_id = world_id, .lattice_x = lattice_x, .lattice_y = lattice_y, .tile_type = tile_type};
     return EnqueueCommandWithQueueLog(CMD_ADD_CELL, &payload, sizeof(payload), "CMD_ADD_CELL");
 }
 
 // Enqueue marking a cell ABSENT (delete). Same validation contract as EnqueueAddCell.
-bool EnqueueDeleteCell(int world_index, int lattice_x, int lattice_y)
+bool EnqueueDeleteCell(EntityId world_id, int lattice_x, int lattice_y)
 {
     // Root world cells are not modifiable (see EnqueueAddCell); refuse before queueing.
-    if (world_index == UNIVERSE_ROOT_WORLD_INDEX)
+    if (Universe_IsRootWorldId(&G_Universe, world_id))
     {
         LOG_WARN("Cannot delete cell: root world cells cannot be modified.\n");
         return false;
     }
-    if (world_index < 0)
+    if (world_id == INVALID_ENTITY_ID)
     {
         return false;
     }
@@ -283,7 +285,7 @@ bool EnqueueDeleteCell(int world_index, int lattice_x, int lattice_y)
         return false;
     }
 
-    CellPresenceCommand payload = {.world_index = world_index, .lattice_x = lattice_x, .lattice_y = lattice_y};
+    CellPresenceCommand payload = {.world_id = world_id, .lattice_x = lattice_x, .lattice_y = lattice_y};
     return EnqueueCommandWithQueueLog(CMD_DELETE_CELL, &payload, sizeof(payload), "CMD_DELETE_CELL");
 }
 
@@ -379,7 +381,7 @@ void ExecuteCommand(CommandType type, const void *data)
             if (data) cmd.data.delete_entity = *(const EntityId *)data;
             break;
         case CMD_DELETE_WORLD:
-            if (data) cmd.data.world_delete_index = *(const int *)data;
+            if (data) cmd.data.world_delete_id = *(const EntityId *)data;
             break;
         case CMD_MOVE_ENTITY:
             if (data) cmd.data.move_entity = *(const MoveEntityCommand *)data;
@@ -422,9 +424,16 @@ static void ExecuteCommandInternal(Command *c)
     else if (c->type == CMD_DELETE_ENTITY)
     {
         EntityId entity_id = c->data.delete_entity;
-        int world_index = -1;
-        Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, entity_id, &world_index);
-        World2d *owner_world = Universe_GetWorld(&G_Universe, world_index);
+        // World ids and entity ids share one id space. A world id reaching this path would let
+        // DeregisterEntity wipe the world's location record, so refuse it outright.
+        if (Universe_GetWorldById(&G_Universe, entity_id) != NULL)
+        {
+            LOG_WARN("CMD_DELETE_ENTITY dropped: id=%d names a world, not an entity.\n", entity_id);
+            return;
+        }
+        EntityId owner_world_id = INVALID_ENTITY_ID;
+        Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, entity_id, &owner_world_id);
+        World2d *owner_world = Universe_GetWorldById(&G_Universe, owner_world_id);
         if (entity && owner_world)
         {
             DeregisterEntity(owner_world, entity_id);
@@ -440,14 +449,20 @@ static void ExecuteCommandInternal(Command *c)
     }
     else if (c->type == CMD_ADD_CELL || c->type == CMD_DELETE_CELL)
     {
-        int world_index = c->data.cell_presence.world_index;
+        EntityId world_id = c->data.cell_presence.world_id;
+        unsigned world_slot = (unsigned)EntityId_GetSlotIndex(world_id); // For log lines (matches the UI's world number).
         int lattice_x = c->data.cell_presence.lattice_x;
         int lattice_y = c->data.cell_presence.lattice_y;
         int cell_index = -1; // Resolved from the lattice coordinate below, AFTER any growth.
 
-        // Universe_GetWorld resolves both nested indices and the UNIVERSE_ROOT_WORLD_INDEX sentinel,
-        // so a single call covers root and nested, matching the sibling entity/move handlers.
-        World2d *world = Universe_GetWorld(&G_Universe, world_index);
+        // Resolve the id NOW: a world deleted earlier in this queue resolves to NULL and the command is dropped,
+        // so it can never be applied to whichever world compaction moved into the old array slot.
+        World2d *world = Universe_GetWorldById(&G_Universe, world_id);
+        if (!world)
+        {
+            LOG_WARN("%s dropped: world #%u no longer exists (lattice=%d,%d).\n",
+                     c->type == CMD_ADD_CELL ? "CMD_ADD_CELL" : "CMD_DELETE_CELL", world_slot, lattice_x, lattice_y);
+        }
         // The root world's cells are not modifiable: refuse both add and delete authoritatively here,
         // whatever tool enqueued the command.
         if (world == &G_Universe.root_world)
@@ -466,14 +481,14 @@ static void ExecuteCommandInternal(Command *c)
             cell_index = Space_IndexFromLattice(resolve_space, lattice_x, lattice_y);
             if (cell_index < 0 && c->type == CMD_ADD_CELL)
             {
-                WorldGrowthStatus growth = Universe_GrowWorldToInclude(&G_Universe, world_index, lattice_x, lattice_y);
+                WorldGrowthStatus growth = Universe_GrowWorldToInclude(&G_Universe, world_id, lattice_x, lattice_y);
                 if (growth == WORLD_GROWTH_OK)
                 {
                     cell_index = Space_IndexFromLattice(resolve_space, lattice_x, lattice_y);
                     if (cell_index < 0)
                     {
-                        LOG_ERROR("CMD_ADD_CELL: cell (%d,%d) still outside world %d after growth.\n",
-                                  lattice_x, lattice_y, world_index);
+                        LOG_ERROR("CMD_ADD_CELL: cell (%d,%d) still outside world #%u after growth.\n",
+                                  lattice_x, lattice_y, world_slot);
                     }
                 }
             }
@@ -482,7 +497,7 @@ static void ExecuteCommandInternal(Command *c)
                 // Refused growth (already logged), failed growth, or a delete outside the grid: do not stamp.
                 if (c->type == CMD_DELETE_CELL)
                 {
-                    LOG_INFO("Refused CMD_DELETE_CELL: lattice (%d,%d) is outside world %d.\n", lattice_x, lattice_y, world_index);
+                    LOG_INFO("Refused CMD_DELETE_CELL: lattice (%d,%d) is outside world #%u.\n", lattice_x, lattice_y, world_slot);
                 }
                 world = NULL;
             }
@@ -511,8 +526,8 @@ static void ExecuteCommandInternal(Command *c)
                 if (occupant_entity &&
                     GetIndexFromCoords(check_space, occupant_entity->anchor_position) == cell_index)
                 {
-                    LOG_INFO("Refused CMD_DELETE_CELL: world_index=%d lattice=(%d,%d) contains entity id=%d.\n",
-                             world_index, lattice_x, lattice_y, occupant_id);
+                    LOG_INFO("Refused CMD_DELETE_CELL: world #%u lattice=(%d,%d) contains entity id=%d.\n",
+                             world_slot, lattice_x, lattice_y, occupant_id);
                     world = NULL;
                     break;
                 }
@@ -532,8 +547,8 @@ static void ExecuteCommandInternal(Command *c)
                                               (int)last_space->grid_origin.y, lattice_x, lattice_y,
                                               &tx0, &ty0, &tx1, &ty1))
             {
-                LOG_INFO("Refused CMD_DELETE_CELL: lattice (%d,%d) is the last present cell of world %d.\n",
-                         lattice_x, lattice_y, world_index);
+                LOG_INFO("Refused CMD_DELETE_CELL: lattice (%d,%d) is the last present cell of world #%u.\n",
+                         lattice_x, lattice_y, world_slot);
                 world = NULL;
             }
         }
@@ -578,42 +593,54 @@ static void ExecuteCommandInternal(Command *c)
                 // Bounds stay rectangular this round, but refresh anyway so a structural cell change
                 // has a single bounds-refresh hook (cheap; mirrors create/basis-edit/drag).
                 World_RefreshBoundsFromFrame(world);
-                LOG_INFO("Processed %s -> world_index=%d lattice=(%d,%d)\n",
-                         present ? "CMD_ADD_CELL" : "CMD_DELETE_CELL", world_index, lattice_x, lattice_y);
+                LOG_INFO("Processed %s -> world #%u lattice=(%d,%d)\n",
+                         present ? "CMD_ADD_CELL" : "CMD_DELETE_CELL", world_slot, lattice_x, lattice_y);
 
                 // B1/B2: a delete may leave empty outer rows/columns; shrink the grid to hug the present cells.
                 // Done here, inside the drain, after the presence bit has flipped. `space`/`cell` pointers taken
                 // above are invalid after this call, so nothing below may use them.
                 if (!present)
                 {
-                    Universe_TrimWorldToPresentCells(&G_Universe, world_index, lattice_x, lattice_y);
+                    Universe_TrimWorldToPresentCells(&G_Universe, world_id, lattice_x, lattice_y);
                 }
             }
         }
     }
     else if (c->type == CMD_CREATE_WORLD)
     {
-        int world_index = CreateNewWorld(true);
-        if (world_index >= 0)
+        EntityId new_world_id = CreateNewWorld(true);
+        if (new_world_id != INVALID_ENTITY_ID)
         {
-            LOG_INFO("Processed CMD_CREATE_WORLD -> world_index=%d\n", world_index);
+            LOG_INFO("Processed CMD_CREATE_WORLD -> world #%u\n", (unsigned)EntityId_GetSlotIndex(new_world_id));
         }
     }
     else if (c->type == CMD_DELETE_WORLD)
     {
-        int world_index = c->data.world_delete_index;
-        if (Universe_DeleteWorld(&G_Universe, world_index))
+        EntityId world_id = c->data.world_delete_id;
+        unsigned world_slot = (unsigned)EntityId_GetSlotIndex(world_id);
+        if (Universe_DeleteWorld(&G_Universe, world_id))
         {
             // World compaction can invalidate selected entity and cell pointers.
             UIState_SetSelection(NULL, NULL, -1);
             DragInteraction_ClearCapture(DragInteraction_GetContext(DRAG_CONTEXT_GAME));
-            LOG_INFO("Processed CMD_DELETE_WORLD -> world_index=%d\n", world_index);
+            LOG_INFO("Processed CMD_DELETE_WORLD -> world #%u\n", world_slot);
+        }
+        else
+        {
+            // Already deleted (e.g. a duplicate in the same batch) or never a nested world.
+            LOG_WARN("CMD_DELETE_WORLD dropped: world #%u no longer exists.\n", world_slot);
         }
     }
     else if (c->type == CMD_MOVE_ENTITY)
     {
-        World2d *source_world = Universe_GetWorld(&G_Universe, c->data.move_entity.source_world_index);
-        World2d *destination_world = Universe_GetWorld(&G_Universe, c->data.move_entity.destination_world_index);
+        // Resolve both world ids at drain time. A NULL world makes MoveObjectBetweenWorlds fail, so flow falls
+        // into the failure branch below, which still restores the entity's collision role mask.
+        World2d *source_world = Universe_GetWorldById(&G_Universe, c->data.move_entity.source_world_id);
+        World2d *destination_world = Universe_GetWorldById(&G_Universe, c->data.move_entity.destination_world_id);
+        if (!source_world || !destination_world)
+        {
+            LOG_WARN("CMD_MOVE_ENTITY dropped for id=%d: a world no longer exists.\n", c->data.move_entity.entity_id);
+        }
         // Note whether a world-entity drag has captured this entity. The captured pointer is only
         // safe to read before the move, because the move may invalidate it.
         DragInteractionState *game_drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);

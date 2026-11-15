@@ -121,16 +121,17 @@ PortalTeleportResult PortalSystem_RequestTeleport(Universe *universe, EntityId p
         return PORTAL_TELEPORT_REJECTED;
     }
 
-    int source_world_index = -1;
-    Newtonoid2d *entity = Universe_GetEntityByID(universe, entity_id, &source_world_index);
+    // Owning worlds are tracked by stable id and resolved to a World2d only where needed.
+    EntityId source_world_id = INVALID_ENTITY_ID;
+    Newtonoid2d *entity = Universe_GetEntityByID(universe, entity_id, &source_world_id);
     if (!PortalSystem_IsEntityEligible(&portal, portal_id, entity))
     {
         return PORTAL_TELEPORT_REJECTED;
     }
 
-    int portal_world_index = -1;
-    Newtonoid2d *portal_body = Universe_GetEntityByID(universe, portal_id, &portal_world_index);
-    if (!portal_body || portal_world_index != source_world_index)
+    EntityId portal_world_id = INVALID_ENTITY_ID;
+    Newtonoid2d *portal_body = Universe_GetEntityByID(universe, portal_id, &portal_world_id);
+    if (!portal_body || portal_world_id != source_world_id)
     {
         return PORTAL_TELEPORT_REJECTED;
     }
@@ -142,15 +143,15 @@ PortalTeleportResult PortalSystem_RequestTeleport(Universe *universe, EntityId p
     }
 
     PortalEntity destination_portal = PortalEntity_GetView(destination_portal_id);
-    int destination_world_index = -1;
+    EntityId destination_world_id = INVALID_ENTITY_ID;
     Newtonoid2d *destination_entity = Universe_GetEntityByID(
-        universe, destination_portal_id, &destination_world_index);
+        universe, destination_portal_id, &destination_world_id);
     if (!destination_entity || !PortalEntity_IsValid(&destination_portal) || PortalSystem_IsOnCooldown(destination_portal.portal_component, entity_id))
     {
         return PORTAL_TELEPORT_REJECTED;
     }
 
-    World2d *destination_world = Universe_GetWorld(universe, destination_world_index);
+    World2d *destination_world = Universe_GetWorldById(universe, destination_world_id);
     Vector2d destination_coordinates = destination_entity->anchor_position;
     // Reject a destination outside the grid or inside an absent cell (a wall).
     if (!destination_world || !Space_IsPointInPresentCell(&destination_world->grid_space.space,
@@ -159,8 +160,8 @@ PortalTeleportResult PortalSystem_RequestTeleport(Universe *universe, EntityId p
         return PORTAL_TELEPORT_REJECTED;
     }
 
-    if (!EnqueueMoveEntity(entity->id, source_world_index,
-                           destination_world_index,
+    if (!EnqueueMoveEntity(entity->id, source_world_id,
+                           destination_world_id,
                            destination_entity->parent_id,
                            destination_coordinates,
                            entity->collision_role_mask,

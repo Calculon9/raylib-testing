@@ -31,36 +31,19 @@ static bool camera_diagnostic_printed = false;
 ColourRgba camera_marker_colour = {86, 139, 127, 230};
 static CameraController cam_ctrl = {0};
 
-// Order world indices high-to-low in place. Used before enqueuing world deletes so that
-// Universe_DeleteWorld's array compaction (which shifts every index above the deleted one down by
-// one) can never invalidate a still-pending smaller index. A simple insertion sort over at most
-// UNIVERSE_MAX_WORLDS ints; no allocation, and the input set is tiny.
-static void SortWorldIndicesDescending(int *indices, int count)
-{
-    for (int i = 1; i < count; i++)
-    {
-        int key = indices[i];
-        int j = i - 1;
-        // Shift elements smaller than key up so larger indices settle towards the front.
-        while (j >= 0 && indices[j] < key)
-        {
-            indices[j + 1] = indices[j];
-            j--;
-        }
-        indices[j + 1] = key;
-    }
-}
+// World id captured by a world-container drag. DragInteraction_BeginCapture needs a non-NULL target token, so the
+// capture points at this id rather than at a World2d (pointers into G_Universe.worlds[] are invalidated by delete
+// compaction). The drag update re-resolves it every frame. INVALID_ENTITY_ID whenever no world drag is armed.
+static EntityId g_world_drag_id = INVALID_ENTITY_ID;
 
-// Enqueue deletes for the given world indices in descending order (sorts `indices` in place), so the
-// array compaction in Universe_DeleteWorld can never invalidate a still-pending smaller index. Shared by
+// Enqueue a delete for each world id. Ids resolve independently at drain time, so no ordering is needed. Shared by
 // the DELETE key and the World Manager DELETE WORLD button. Returns how many deletes were enqueued.
-int EnqueueDeleteWorldsDescending(int *indices, int count)
+int EnqueueDeleteWorlds(const EntityId *world_ids, int count)
 {
-    SortWorldIndicesDescending(indices, count);
     int enqueued = 0;
-    for (int i = 0; i < count; i++)
+    for (int i = 0; world_ids && i < count; i++)
     {
-        if (EnqueueDeleteWorld(indices[i])) // reuse the existing world-delete path
+        if (EnqueueDeleteWorld(world_ids[i])) // reuse the existing world-delete path
         {
             enqueued++;
         }
@@ -103,10 +86,9 @@ typedef struct GamePress
 static GamePress g_game_press = {0};
 
 // Report whether a target ref denotes a thing that can be dragged. ENTITY is always movable; a
-// WORLD is movable only when it is a valid, draggable NESTED world (the universe root world is a
-// navigation sentinel and is never draggable); CELL and NONE are never movable. The WORLD branch
-// bounds-checks the index before dereferencing G_Universe.worlds so a stale/compacted index (e.g.
-// after a mid-press delete) can never index out of range.
+// WORLD is movable only when its id resolves to a live, draggable NESTED world (the universe root
+// world is a navigation container and is never draggable); CELL and NONE are never movable. A
+// stale id (e.g. after a mid-press delete) resolves to NULL and is therefore not movable.
 static bool RefIsMovable(TargetRef ref)
 {
     switch (ref.kind)
@@ -114,12 +96,10 @@ static bool RefIsMovable(TargetRef ref)
         case TARGET_KIND_ENTITY:
             return true;
         case TARGET_KIND_WORLD:
-            // Reject the root sentinel and any out-of-range index BEFORE indexing the world array.
-            if (ref.as.world_index < 0 || ref.as.world_index >= G_Universe.world_count)
-            {
-                return false; // covers UNIVERSE_ROOT_WORLD_INDEX (-2) and stale indices
-            }
-            return World_IsDraggable(&G_Universe.worlds[ref.as.world_index]);
+        {
+            World2d *world = Universe_GetWorldById(&G_Universe, ref.as.world_id);
+            return world && world != &G_Universe.root_world && World_IsDraggable(world);
+        }
         case TARGET_KIND_CELL:
         case TARGET_KIND_NONE:
         default:
@@ -145,10 +125,11 @@ static TargetRef EscalateDragTarget(TargetRef select_ref, Vector2d pointer_unive
     }
 
     // Step 2: the owning nested world, if movable and selected.
-    int owning = Universe_FindWorldAt(&G_Universe, pointer_universe);
-    if (owning >= 0)
+    // INVALID_ENTITY_ID means no nested world is under the point (the root is never returned).
+    EntityId owning = Universe_FindWorldAt(&G_Universe, pointer_universe);
+    if (owning != INVALID_ENTITY_ID)
     {
-        TargetRef world_ref = { .kind = TARGET_KIND_WORLD, .as.world_index = owning };
+        TargetRef world_ref = { .kind = TARGET_KIND_WORLD, .as.world_id = owning };
         if (RefIsMovable(world_ref) && SelectionSet_Contains(world_ref))
         {
             return world_ref;
@@ -274,13 +255,11 @@ InputRouteResult UpdateUniverseSystem(const InputFrame *input, InputRouteResult 
     // selected world is deleted, whichever one is the primary (context) world.
     if (input->delete_pressed && !G_UIState.focused_element && SelectionSet_Count() > 0)
     {
-        // World indices must be enqueued high-to-low: Universe_DeleteWorld compacts the array,
-        // shifting every index above the deleted one down by one, so deleting the largest index
-        // first leaves the still-pending (smaller) indices valid. Entities carry stable ids and
-        // are order-independent, so enqueue them directly while scanning.
-        int world_indices[UNIVERSE_MAX_WORLDS]; // bounded by the universe's world cap (stack, no alloc)
+        // Every member carries a stable id (entity id, or world id for WORLD/CELL refs), so all
+        // deletes are order-independent and enqueue in one scan. A cell whose world is deleted
+        // earlier in the same batch is dropped at drain time (its world id no longer resolves).
+        EntityId world_ids[UNIVERSE_MAX_WORLDS]; // bounded by the universe's world cap (stack, no alloc)
         int world_count = 0;
-        int cell_ref_count = 0; // count of selected CELL members (drives the ordering rule below)
 
         TargetRef *member = NULL;
         LArray_ForEach(&G_UIState.selection_set, TargetRef *, member)
@@ -293,11 +272,13 @@ InputRouteResult UpdateUniverseSystem(const InputFrame *input, InputRouteResult 
                 case TARGET_KIND_WORLD:
                     if (world_count < UNIVERSE_MAX_WORLDS)
                     {
-                        world_indices[world_count++] = member->as.world_index; // defer, sort later
+                        world_ids[world_count++] = member->as.world_id;
                     }
                     break;
                 case TARGET_KIND_CELL:
-                    cell_ref_count++; // defer: enqueued after the world deletes, gated by the rule below
+                    // Mark absent; the handler resolves the world and lattice coordinate at drain time.
+                    EnqueueDeleteCell(member->as.cell.world_id, member->as.cell.lattice_x,
+                                      member->as.cell.lattice_y);
                     break;
                 default:
                     // NONE members have no delete action in this stage; skip.
@@ -305,37 +286,11 @@ InputRouteResult UpdateUniverseSystem(const InputFrame *input, InputRouteResult 
             }
         }
 
-        // Enqueue world deletes in descending index order so compaction never invalidates a
-        // pending index (see ordering-hazard note above).
-        EnqueueDeleteWorldsDescending(world_indices, world_count);
-
-        // Cell deletes carry a POSITIONAL world_index. If any world is deleted in this same batch,
-        // Universe_DeleteWorld compacts the world array and those positional indices can no longer be
-        // trusted, so skip all cell deletes to avoid editing the wrong (shifted) world. Deleting a
-        // world already removes its cells, so nothing is lost. The common case (cells only, or cells
-        // plus entities) enqueues normally in a second pass over the still-intact set.
-        if (world_count > 0 && cell_ref_count > 0)
-        {
-            LOG_INFO("DELETE batch also removes %d world(s); skipping %d cell delete(s) to avoid wrong-world edits.\n",
-                     world_count, cell_ref_count);
-        }
-        else if (cell_ref_count > 0)
-        {
-            TargetRef *cell_member = NULL;
-            LArray_ForEach(&G_UIState.selection_set, TargetRef *, cell_member)
-            {
-                if (cell_member->kind == TARGET_KIND_CELL)
-                {
-                    // Mark absent; the handler resolves the lattice coordinate to an index at drain time.
-                    EnqueueDeleteCell(cell_member->as.cell.world_index, cell_member->as.cell.lattice_x,
-                                      cell_member->as.cell.lattice_y);
-                }
-            }
-        }
+        EnqueueDeleteWorlds(world_ids, world_count);
 
         // Clear the set now that every member has been enqueued: enqueue-all-then-clear keeps the
-        // ForEach loop reading a stable set, and dropping all refs avoids any stale/aliased world
-        // TargetRef surviving the index compaction. Keep the back-compat primary fields in step.
+        // ForEach loop reading a stable set, and no ref to a world about to be deleted survives.
+        // Keep the back-compat primary fields in step.
         SelectionSet_Clear();
         UIState_SyncPrimaryFieldsFromSet();
 
@@ -436,6 +391,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             .armed_move   = false,
             .ever_dragged = false,
         };
+        g_world_drag_id = INVALID_ENTITY_ID; // A new press starts with no world drag armed.
 
         // Only a plain (unmodified) press arms a move; a modified press is always a toggle-click,
         // so it never begins a drag (dragging to toggle is not a gesture the model supports).
@@ -462,9 +418,16 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
                 // spawn commit live) is skipped — which is exactly why cell paint failed on a
                 // selected world. Leaving the press unarmed keeps it on the no-capture click path so
                 // the tool commit fires.
-                World2d *world = &G_Universe.worlds[drag_target.as.world_index];
-                DragInteraction_BeginCapture(game_drag_ctx, DRAG_TARGET_WORLD_CONTAINER, world,
-                                             world->grid_space.space.frame.origin_in_parent);
+                //
+                // The capture's target token is &g_world_drag_id (an id, never a World2d *), so a
+                // world deleted or compacted mid-drag is simply not found on the next frame.
+                World2d *world = Universe_GetWorldById(&G_Universe, drag_target.as.world_id);
+                if (world)
+                {
+                    g_world_drag_id = drag_target.as.world_id;
+                    DragInteraction_BeginCapture(game_drag_ctx, DRAG_TARGET_WORLD_CONTAINER, &g_world_drag_id,
+                                                 world->grid_space.space.frame.origin_in_parent);
+                }
                 g_game_press.armed_move = game_drag_ctx->has_capture;
             }
         }
@@ -485,10 +448,13 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             if (game_drag_ctx->target_kind == DRAG_TARGET_WORLD_CONTAINER &&
                 DragInteraction_IsDragActive(game_drag_ctx, INPUT_DRAG_THRESHOLD_PIXELS))
             {
-                World2d *world = (World2d *)game_drag_ctx->target;
-                if (!World_IsDraggable(world))
+                // Re-resolve the dragged world from its id every frame; a deleted world, the root or a
+                // world that stopped being draggable ends the drag.
+                World2d *world = Universe_GetWorldById(&G_Universe, *(const EntityId *)game_drag_ctx->target);
+                if (!world || world == &G_Universe.root_world || !World_IsDraggable(world))
                 {
                     DragInteraction_ClearCapture(game_drag_ctx);
+                    g_world_drag_id = INVALID_ENTITY_ID;
                 }
                 else
                 {
@@ -579,7 +545,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
                 // Stamp the active paint tile type on commit; EnqueueAddCell marks the cell present
                 // AND carries the type to the handler. Re-painting a present cell is allowed (it
                 // just changes the cell's colour).
-                EnqueueAddCell(paint_target.world_index, paint_target.lattice_x, paint_target.lattice_y,
+                EnqueueAddCell(paint_target.world_id, paint_target.lattice_x, paint_target.lattice_y,
                                UIState_GetActiveTileType());
             }
             else
@@ -626,24 +592,25 @@ void DrawUniverse(void)
 
 // Create a world from the universe's creation params. When `select` is true and creation succeeds,
 // the new world REPLACES the selection (same sequence as a plain click) and so becomes the context
-// world. A failed creation (-1) leaves the selection untouched.
-int CreateNewWorld(bool select)
+// world. Returns the new world's id; a failed creation (INVALID_ENTITY_ID) leaves the selection untouched.
+EntityId CreateNewWorld(bool select)
 {
     // The new world's default cell fill and line colours come from the palette's world colours.
     const UIWorldColours world_colours = UIPalette_GetWorldColours(NULL);
-    int index = Universe_CreateWorld(&G_Universe, world_colours.cell_fill, world_colours.cell_line,
-                                     camera_marker_colour, G_Universe.next_spawn);
-    if (index >= 0 && select)
+    EntityId new_world_id = Universe_CreateWorld(&G_Universe, world_colours.cell_fill, world_colours.cell_line,
+                                                 camera_marker_colour, G_Universe.next_spawn);
+    if (new_world_id != INVALID_ENTITY_ID && select)
     {
         SelectionSet_Clear();
-        SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_WORLD, .as.world_index = index });
+        SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_WORLD, .as.world_id = new_world_id });
         UIState_SyncPrimaryFieldsFromSet(); // clears single-entity fields and fires selection-changed
     }
-    return index;
+    return new_world_id;
 }
 
 // Create a world using a coordinate-space preset for this call only; see CreateNewWorld for `select`.
-int CreateNewWorld_Preset(bool select, CoordinateSpacePreset preset)
+// Returns the new world's id, or INVALID_ENTITY_ID on failure.
+EntityId CreateNewWorld_Preset(bool select, CoordinateSpacePreset preset)
 {
     Vector2d previous_resolution = G_Universe.next_resolution;
     Vector2d previous_basis_u = G_Universe.next_basis_u;
@@ -653,17 +620,16 @@ int CreateNewWorld_Preset(bool select, CoordinateSpacePreset preset)
     G_Universe.next_basis_u = preset.basis.u;
     G_Universe.next_basis_v = preset.basis.v;
 
-    int index = CreateNewWorld(select);
+    EntityId new_world_id = CreateNewWorld(select);
 
     G_Universe.next_resolution = previous_resolution;
     G_Universe.next_basis_u = previous_basis_u;
     G_Universe.next_basis_v = previous_basis_v;
 
-    return index;
+    return new_world_id;
 }
 
 int GetWorldCount(void) { return Universe_GetWorldCount(&G_Universe); }
-World2d *GetWorldByIndex(int index) { return Universe_GetWorld(&G_Universe, index); }
 
 Vector2d *GetNextWorldSpawnOriginPtr(void) { return &G_Universe.next_spawn; }
 Vector2d *GetNextWorldResolutionPtr(void) { return &G_Universe.next_resolution; }
