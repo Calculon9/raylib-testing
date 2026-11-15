@@ -25,6 +25,7 @@
 #include "system/viewport_system.h"
 #include "input/drag_interaction.h"
 #include "combat/projectile.h"
+#include "combat/launcher.h"
 #include "entities/entity_registry.h"
 #include "entities/entity_catalogue.h"
 #include "system/texture_registry.h"
@@ -508,29 +509,86 @@ static void HandleWorldDebugHotkeys(World2d *active_world, Vector2d click_world_
     }
 }
 
-// Fire from the selected entity when input routing has not already been claimed.
-static InputRouteResult TryHandleFireProjectile(World2d *active_world, InputRouteResult prior_result)
+// Upper bound on selected entities considered per F press. The selection set is a growable array
+// with no fixed capacity, so the snapshot uses a fixed stack bound instead of a heap allocation.
+#define FIRE_SNAPSHOT_MAX 256
+
+// Fire every selected entity that holds a Launcher, once per F press, when input routing has not
+// already been claimed. Shooters fire in selection-set order, each in its own world (any world, not
+// just the active one) and with its own aim, template, cooldown and recoil. Selected entities
+// without a Launcher are skipped; the hint is logged only when none of the selection has one.
+//
+// Friendly fire: the damage rules are unchanged, so a bolt from one co-firing shooter may hit
+// another. A team/faction component is the intended future fix.
+static InputRouteResult TryHandleFireProjectile(const InputFrame *input, InputRouteResult prior_result)
 {
-    if (!active_world || prior_result != INPUT_ROUTE_IGNORED || !IsKeyPressed(KEY_F))
+    // Kept gates: valid input, input not already claimed by another handler, and one shot per press.
+    // The old active-world-only gate is gone: it filtered by world, which firing no longer does.
+    if (!input || prior_result != INPUT_ROUTE_IGNORED || !IsKeyPressed(KEY_F))
     {
         return prior_result;
     }
 
-    Newtonoid2d *shooter = UIState_GetSelectedObject();
-    int shooter_world_index = -1;
-    Universe_GetEntityByID(&G_Universe, shooter ? shooter->id : INVALID_ENTITY_ID, &shooter_world_index);
-
-    World2d *shooter_world = Universe_GetWorld(&G_Universe, shooter_world_index);
-    if (shooter && shooter_world == active_world && shooter_world_index >= 0 &&
-        !IsProjectile(shooter))
+    // Snapshot the selected entity ids first. Firing spawns projectiles, which can reallocate
+    // world->objects (invalidating any Newtonoid2d*) and must never be added to the selection, so
+    // nothing live is held across a Launcher_Fire call.
+    EntityId shooter_ids[FIRE_SNAPSHOT_MAX];
+    int shooter_count = 0;
+    const int selected_count = SelectionSet_Count();
+    for (int index = 0; index < selected_count; index++)
     {
-        if (FireProjectile(shooter_world, shooter, PROJECTILE_TYPE_BOLT) != INVALID_ENTITY_ID)
+        TargetRef ref;
+        if (!SelectionSet_Get(index, &ref) || ref.kind != TARGET_KIND_ENTITY)
         {
-            return INPUT_ROUTE_HANDLED;
+            continue;
+        }
+        if (shooter_count >= FIRE_SNAPSHOT_MAX)
+        {
+            LOG_WARN("Fire: more than %d entities selected; the rest do not fire.\n", FIRE_SNAPSHOT_MAX);
+            break;
+        }
+        shooter_ids[shooter_count++] = ref.as.entity;
+    }
+
+    bool any_launcher = false;
+    bool any_fired = false;
+    for (int index = 0; index < shooter_count; index++)
+    {
+        // Re-resolve through the generation-checked registry immediately before firing: an earlier
+        // shot in this loop may have changed the world (reallocation, or a deletion).
+        int shooter_world_index = -1;
+        Newtonoid2d *shooter = Universe_GetEntityByID(&G_Universe, shooter_ids[index], &shooter_world_index);
+        if (!shooter || !(shooter->status_flags & ENTITY_STATUS_FLAG_ALIVE) || IsProjectile(shooter))
+        {
+            continue;
+        }
+        World2d *shooter_world = Universe_GetWorld(&G_Universe, shooter_world_index);
+        if (!shooter_world || !EntityRegistry_GetLauncher(shooter->id))
+        {
+            continue;
+        }
+        any_launcher = true;
+
+        // The cursor in this shooter's own world frame; only CURSOR aim mode uses it (outside the
+        // viewport it is flagged invalid and the launcher falls back to LOCAL).
+        bool cursor_valid = false;
+        Vector2d cursor_world = ZERO_VECTOR_2D;
+        Launcher_ResolveCursor(shooter_world, input->pointer_position, &cursor_valid, &cursor_world);
+
+        // Launcher_Fire refuses during cooldown; `shooter` is stale after it returns.
+        if (Launcher_Fire(shooter_world, shooter, cursor_valid, cursor_world) != INVALID_ENTITY_ID)
+        {
+            any_fired = true;
         }
     }
 
-    return prior_result;
+    // A non-empty selection with no Launcher anywhere: tell the user why nothing happened.
+    if (shooter_count > 0 && !any_launcher)
+    {
+        LOG_INFO("Selected entities have no Launcher; add one in COMP to fire.\n");
+    }
+
+    return any_fired ? INPUT_ROUTE_HANDLED : prior_result;
 }
 
 // Arm an entity drag by universal id, beginning a DRAG_CONTEXT_GAME capture on that entity. This
@@ -1015,7 +1073,7 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
     if (active_world)
     {
         HandleWorldDebugHotkeys(active_world, click_world_coords);
-        prior_result = TryHandleFireProjectile(active_world, prior_result);
+        prior_result = TryHandleFireProjectile(input, prior_result);
 
         if (input->left_down)
         {

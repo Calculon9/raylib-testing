@@ -686,6 +686,9 @@ static void ExecuteCommandInternal(Command *c)
         case ENTITY_COMPONENT_PROJECTILE:
             comp_data = &c->data.attach_component.component.data.projectile;
             break;
+        case ENTITY_COMPONENT_LAUNCHER:
+            comp_data = &c->data.attach_component.component.data.launcher;
+            break;
         case ENTITY_COMPONENT_NONE:
         default:
             break;

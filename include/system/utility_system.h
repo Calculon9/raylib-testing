@@ -31,7 +31,7 @@ typedef struct {
 
 typedef struct {
     float fps;
-    float delta_time; // Time elapsed since last frame in milliseconds
+    float delta_time; // Time elapsed since last frame in seconds
     double last_time;
     int frame_count_this_second;
     uint64_t total_frames;

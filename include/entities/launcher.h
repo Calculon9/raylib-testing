@@ -1,0 +1,50 @@
+#ifndef LAUNCHER_COMPONENT_H
+#define LAUNCHER_COMPONENT_H
+
+#include <stdbool.h>
+#include "combat/projectile.h"
+#include "entities/entity_id.h"
+
+// How a launcher chooses the direction of the next shot.
+typedef enum LauncherAimMode
+{
+    LAUNCHER_AIM_LOCAL = 0, // Fixed angle from the shooter's local x axis (rotates with the body)
+    LAUNCHER_AIM_CURSOR,    // From the shooter's anchor towards the mouse cursor, in the shooter's world
+    LAUNCHER_AIM_TARGET,    // From the shooter's anchor towards the target entity's anchor
+    LAUNCHER_AIM_MODE_COUNT
+} LauncherAimMode;
+
+// Default recoil factor: full physical recoil (momentum conserving).
+#define LAUNCHER_DEFAULT_RECOIL_FACTOR 1.0f
+
+// Held by entities that can fire projectiles. A shooter without one fires nothing.
+typedef struct LauncherComponent
+{
+    LauncherAimMode aim_mode;      // Direction rule (default LOCAL)
+    float aim_angle;               // Radians, counter-clockwise. LOCAL: angle from the local x axis. CURSOR/TARGET: offset from the aim line
+    float muzzle_distance;         // World units from the anchor along the fire direction. <= 0 selects the automatic distance
+    ProjectileType projectile_type; // Template fired (default BOLT)
+    float cooldown;                // Seconds between shots; 0 = none
+    float cooldown_remaining;      // Runtime seconds until the next shot is allowed (ticked by LauncherSystem_Update)
+    float recoil_factor;           // Fraction [0, 1] of the physical reaction impulse applied to the shooter (1 = full, 0 = recoilless)
+    EntityId target_id;            // TARGET mode: the entity aimed at (INVALID_ENTITY_ID = none)
+} LauncherComponent;
+
+typedef struct LauncherComponentParams
+{
+    LauncherAimMode aim_mode;
+    float aim_angle;
+    float muzzle_distance;
+    ProjectileType projectile_type;
+    float cooldown;
+    float recoil_factor; // [0, 1]; use LAUNCHER_DEFAULT_RECOIL_FACTOR for full recoil (0 removes recoil)
+    EntityId target_id;
+} LauncherComponentParams;
+
+// Initialise a launcher from params (runtime cooldown starts at zero). Returns false when the params are invalid.
+bool LauncherComponent_Initialise(LauncherComponent *component, const LauncherComponentParams *params);
+
+// Return whether the component holds finite values, non-negative muzzle and cooldowns, a recoil factor in [0, 1], and a known mode and template.
+bool LauncherComponent_IsValid(const LauncherComponent *component);
+
+#endif

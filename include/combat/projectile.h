@@ -2,7 +2,7 @@
  *
  * PROJECTILE MODULE
  *
- * Projectile definitions, spawning and firing. Damage and ownership live in the DamageComponent and
+ * Projectile definitions, spawning and the spawn-along-a-direction primitive. Damage and ownership live in the DamageComponent and
  * ProjectileComponent attached at spawn; the hit rules live in system/entities/damage_system.h.
  *
  **********************************************************************************************/
@@ -44,6 +44,7 @@ typedef struct ProjectileSpawnParams
     EntityId owner_id;
     Vector2d position;
     Vector2d direction;
+    Vector2d inherited_velocity; // Added to direction * template speed (the shooter's muzzle-point velocity)
 } ProjectileSpawnParams;
 
 // Return whether an entity is configured as a projectile.
@@ -55,7 +56,12 @@ const ProjectileDefinition *Projectile_GetDefinition(ProjectileType type);
 // Create and register a projectile in the supplied world.
 EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params);
 
-// Fire a projectile type along the shooter's forward axis.
-EntityId FireProjectile(World2d *world, const Newtonoid2d *shooter, ProjectileType type);
+// Return the default muzzle distance (half the largest AABB dimension plus a gap).
+float Projectile_DefaultMuzzleDistance(const Newtonoid2d *shooter);
+
+// Spawn a projectile along a direction, muzzle_distance from the shooter's anchor, adding inherited_velocity.
+// The aim, cooldown and recoil rules live in combat/launcher.h (Launcher_Fire).
+EntityId Projectile_FireAlong(World2d *world, const Newtonoid2d *shooter, ProjectileType type,
+                              Vector2d direction, float muzzle_distance, Vector2d inherited_velocity);
 
 #endif

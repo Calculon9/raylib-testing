@@ -204,4 +204,14 @@ ProjectileComponent *EntityRegistry_GetProjectile(EntityId entity_id);
 // Remove the ProjectileComponent from an EntityId. Returns false if none was attached.
 bool EntityRegistry_RemoveProjectile(EntityId entity_id);
 
+// Attach a LauncherComponent to an EntityId. Returns false if invalid or already attached.
+bool EntityRegistry_AttachLauncher(EntityId entity_id, const LauncherComponent *launcher);
+
+// Retrieve the LauncherComponent attached to an EntityId, or NULL if not attached.
+// The pointer is invalidated by any Launcher attach or remove.
+LauncherComponent *EntityRegistry_GetLauncher(EntityId entity_id);
+
+// Remove the LauncherComponent from an EntityId. Returns false if none was attached.
+bool EntityRegistry_RemoveLauncher(EntityId entity_id);
+
 #endif

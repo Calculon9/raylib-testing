@@ -221,6 +221,27 @@
                     <Textbox id="comp_note_projectile" io="readonly" surface="transparent" enabled="false" />
                 </Container>
             </Container>
+            <Container id="comp_sec_launcher" style="card">
+                <Container id="comp_hdr_launcher" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                    <Button type="simple" id="comp_tgl_launcher" text="> LAUNCHER" surface="transparent" width="fill" />
+                    <Button type="simple" id="comp_btn_launcher" text="REMOVE" surface="danger" size="action-remove" />
+                </Container>
+                <Container id="comp_body_launcher" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
+                    <!-- Aim mode chips: the active mode is amber (query-bound in C, like the flag chips). -->
+                    <Container id="sm_launcher_mode_grid" width="fill" height="hug" style="chip-grid">
+                        <Button type="simple" id="sm_launcher_mode_local" text="LOCAL" />
+                        <Button type="simple" id="sm_launcher_mode_cursor" text="CURSOR" />
+                        <Button type="simple" id="sm_launcher_mode_target" text="TARGET" />
+                    </Container>
+                    <TextField id="sm_launcher_angle" label="Aim angle" type="float" io="safe" unit="rad" />
+                    <TextField id="sm_launcher_muzzle" label="Muzzle" type="float" io="safe" />
+                    <TextField id="sm_launcher_cooldown" label="Cooldown" type="float" io="safe" unit="s" />
+                    <TextField id="sm_launcher_recoil" label="Recoil" type="float" io="safe" />
+                    <TextField id="sm_launcher_template" label="Template" type="integer" io="safe" />
+                    <TextField id="sm_launcher_target" label="Target" type="integer" io="safe" />
+                    <Textbox id="comp_note_launcher" io="readonly" surface="transparent" enabled="false" />
+                </Container>
+            </Container>
             </Container>
         </Container>
         <Container id="comp_avail" style="section">
@@ -250,6 +271,10 @@
             <Container id="comp_avail_projectile" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
                 <Label id="comp_avail_name_projectile" text="  PROJECTILE" padding="0" width="fill" />
                 <Button type="simple" id="comp_avail_btn_projectile" text="ADD" surface="button" size="action-add" />
+            </Container>
+            <Container id="comp_avail_launcher" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
+                <Label id="comp_avail_name_launcher" text="  LAUNCHER" padding="0" width="fill" />
+                <Button type="simple" id="comp_avail_btn_launcher" text="ADD" surface="button" size="action-add" />
             </Container>
             </Container>
         </Container>

@@ -1,6 +1,8 @@
 #include "system/ui/state_manager_system.h"
 #include "system/ui/panel_shared.h"            // Flag families, header block, field lock, selection helpers
 #include <string.h>
+#include <stdint.h>                              // intptr_t (aim-mode chip user data)
+#include <math.h>                                // isfinite (launcher field validation)
 #include "system/command_system.h"
 #include "system/ui/ui_loader.h"
 #include "system/view_host_system.h"
@@ -19,6 +21,7 @@
 #include "entities/health.h"
 #include "entities/damage.h"
 #include "entities/projectile_component.h"
+#include "entities/launcher.h"
 #include "system/entities/ancestry.h"          // Ancestry_WalkUp / Ancestry_GetKind
 #include "system/entities/relation_system.h"   // RelationSystem_GetRelation
 #include "entities/entity_id.h"                 // EntityId_GetSlotIndex / INVALID_ENTITY_ID
@@ -89,7 +92,7 @@ typedef struct StateManagerComponentSection
 } StateManagerComponentSection;
 
 // Number of attachable component types listed in the COMP view.
-#define SM_COMP_SECTION_COUNT 6
+#define SM_COMP_SECTION_COUNT 7
 
 // Fixed GEOMETRY-view vertex-row slot count. One row per potential surface vector, so a selection
 // with more than this many vertices is capped (rows beyond the pool are not shown); matches the
@@ -106,7 +109,7 @@ static int s_sm_geometry_rows_enabled = STATE_MANAGER_GEOMETRY_ROW_COUNT;
 
 typedef struct StateManagerUI
 {
-    // COMP view: one entry per attachable type in fixed order (PORTAL, ROTOR, GEAR, HEALTH, DAMAGE, PROJECTILE), plus
+    // COMP view: one entry per attachable type in fixed order (PORTAL, ROTOR, GEAR, HEALTH, DAMAGE, PROJECTILE, LAUNCHER), plus
     // the empty-state lines of the two halves. The refresh shows/hides these elements.
     StateManagerComponentSection comp_sections[SM_COMP_SECTION_COUNT];
     UIElement *comp_attached_empty; // "none attached" line in the Attached half
@@ -140,6 +143,14 @@ typedef struct StateManagerUI
     UIElement *damage_tbox;
     UIElement *projectile_owner_tbox;   // Read-only owner id
     UIElement *projectile_pierce_tbox;  // Editable pierce count
+
+    // Launcher fields (LAUNCHER body of the COMP view); all binding-owned (dynamic query/write)
+    UIElement *launcher_angle_tbox;     // Aim angle offset (rad)
+    UIElement *launcher_muzzle_tbox;    // Muzzle distance (0 = automatic)
+    UIElement *launcher_cooldown_tbox;  // Cooldown (s)
+    UIElement *launcher_recoil_tbox;    // Recoil factor [0, 1]
+    UIElement *launcher_template_tbox;  // Projectile template index
+    UIElement *launcher_target_tbox;    // Target entity id (shown only in TARGET mode)
 
     // Component readouts (portal fields live in the PORTAL body; the relation line is in the TREE view)
     UIElement *comp_portal_cooldown_tbox;   // Editable; binding-owned, no String64
@@ -574,6 +585,162 @@ static bool StateManager_WritePortalField(int key, BindingValue value)
     return true;
 }
 
+// The selected object's attached launcher, or NULL when there is no selection or no launcher.
+// Re-resolved every call: Launcher attach/remove invalidates the pointer.
+static LauncherComponent *StateManager_SelectedLauncher(void)
+{
+    Newtonoid2d *object = StateManager_SelectedObject();
+    return object ? EntityRegistry_GetLauncher(object->id) : NULL;
+}
+
+// Launcher field keys for the shared launcher query/write pair below.
+enum
+{
+    LAUNCHER_FIELD_ANGLE = 0,    // aim_angle (rad)
+    LAUNCHER_FIELD_MUZZLE = 1,   // muzzle_distance (0 = automatic)
+    LAUNCHER_FIELD_COOLDOWN = 2, // configured cooldown (s), NOT the runtime cooldown_remaining
+    LAUNCHER_FIELD_TEMPLATE = 3, // projectile_type
+    LAUNCHER_FIELD_TARGET = 4,   // target_id
+    LAUNCHER_FIELD_RECOIL = 5,   // recoil_factor [0, 1]
+};
+
+// DYNAMIC read for one field of the selected object's launcher. Returns BIND_NONE when there is no
+// selection or no launcher.
+static BindingValue StateManager_QueryLauncherField(int key)
+{
+    const LauncherComponent *launcher = StateManager_SelectedLauncher();
+    if (!launcher)
+    {
+        return (BindingValue){ .type = BIND_NONE };
+    }
+
+    switch (key)
+    {
+    case LAUNCHER_FIELD_ANGLE:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->aim_angle };
+    case LAUNCHER_FIELD_MUZZLE:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->muzzle_distance };
+    case LAUNCHER_FIELD_COOLDOWN:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->cooldown };
+    case LAUNCHER_FIELD_RECOIL:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->recoil_factor };
+    case LAUNCHER_FIELD_TEMPLATE:
+        return (BindingValue){ .type = BIND_INT, .as.i = (int)launcher->projectile_type };
+    case LAUNCHER_FIELD_TARGET:
+        return (BindingValue){ .type = BIND_INT, .as.i = (int)launcher->target_id };
+    default:
+        return (BindingValue){ .type = BIND_NONE };
+    }
+}
+
+// DYNAMIC write: validate and store a committed value into one field of the selected object's
+// launcher. Rejects (false, caller reverts) when there is no launcher, the value has the wrong type
+// or is not finite, or the muzzle or cooldown is negative. The template is clamped into the valid
+// range and the recoil factor into [0, 1]. A negative target means "none". Lowering the cooldown also caps the live countdown so a
+// shorter cooldown takes effect at once.
+static bool StateManager_WriteLauncherField(int key, BindingValue value)
+{
+    LauncherComponent *launcher = StateManager_SelectedLauncher();
+    if (!launcher)
+    {
+        return false;
+    }
+
+    switch (key)
+    {
+    case LAUNCHER_FIELD_ANGLE:
+        if (value.type != BIND_FLOAT || !isfinite(value.as.f))
+        {
+            return false;
+        }
+        launcher->aim_angle = value.as.f;
+        return true;
+    case LAUNCHER_FIELD_MUZZLE:
+        if (value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f < 0.0f)
+        {
+            return false;
+        }
+        launcher->muzzle_distance = value.as.f;
+        return true;
+    case LAUNCHER_FIELD_COOLDOWN:
+        if (value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f < 0.0f)
+        {
+            return false;
+        }
+        launcher->cooldown = value.as.f;
+        launcher->cooldown_remaining = fminf(launcher->cooldown_remaining, launcher->cooldown);
+        return true;
+    case LAUNCHER_FIELD_RECOIL:
+        // Clamped into [0, 1]: a factor above 1 would create momentum. Non-finite input reverts.
+        if (value.type != BIND_FLOAT || !isfinite(value.as.f))
+        {
+            return false;
+        }
+        launcher->recoil_factor = fminf(fmaxf(value.as.f, 0.0f), 1.0f);
+        return true;
+    case LAUNCHER_FIELD_TEMPLATE:
+        if (value.type != BIND_INT)
+        {
+            return false;
+        }
+        int template_index = value.as.i;
+        template_index = (template_index < 0) ? 0 : template_index;
+        template_index = (template_index > PROJECTILE_TYPE_COUNT - 1) ? PROJECTILE_TYPE_COUNT - 1 : template_index;
+        launcher->projectile_type = (ProjectileType)template_index;
+        return true;
+    case LAUNCHER_FIELD_TARGET:
+        if (value.type != BIND_INT)
+        {
+            return false;
+        }
+        launcher->target_id = (value.as.i < 0) ? INVALID_ENTITY_ID : (EntityId)value.as.i;
+        return true;
+    default:
+        return false;
+    }
+}
+
+// DYNAMIC read for one aim-mode chip (key = LauncherAimMode): 1 when the primary entity's launcher
+// uses that mode, else 0 (also 0 with no selection or no launcher), so the active chip is amber.
+static BindingValue StateManager_QueryLauncherMode(int mode_key)
+{
+    const LauncherComponent *launcher = StateManager_SelectedLauncher();
+    return (BindingValue){ .type = BIND_INT, .as.i = (launcher && (int)launcher->aim_mode == mode_key) ? 1 : 0 };
+}
+
+// Click on an aim-mode chip: set that mode on every selected entity that has a launcher (bulk edit,
+// like the flag chips). The mode arrives through interaction_user_data.
+static void HandleLauncherModeClick(UIElement *button)
+{
+    if (!button)
+    {
+        return;
+    }
+
+    LauncherAimMode mode = (LauncherAimMode)(intptr_t)button->interaction_user_data;
+    if (mode < 0 || mode >= LAUNCHER_AIM_MODE_COUNT)
+    {
+        return;
+    }
+
+    int count = SelectionSet_Count();
+    for (int i = 0; i < count; i++)
+    {
+        TargetRef ref;
+        if (!SelectionSet_Get(i, &ref) || ref.kind != TARGET_KIND_ENTITY)
+        {
+            continue;
+        }
+        Newtonoid2d *object = PanelShared_ResolveEntityRef(ref);
+        LauncherComponent *launcher = (object && object->id != INVALID_ENTITY_ID)
+                                          ? EntityRegistry_GetLauncher(object->id)
+                                          : NULL;
+        if (launcher)
+        {
+            launcher->aim_mode = mode;
+        }
+    }
+}
 // Resolve an ENTITY ref to a live entity with a valid id (the stricter guard the component
 // handlers use), or NULL.
 static Newtonoid2d *StateManager_ResolveLiveEntity(TargetRef ref)
@@ -751,6 +918,24 @@ static bool StateManager_BuildDefaultComponent(EntityComponentType type, EntityC
         }
         break;
     }
+    case ENTITY_COMPONENT_LAUNCHER:
+    {
+        // Default reproduces the pre-launcher firing rule: LOCAL aim, no offset, automatic muzzle,
+        // the bolt template, no cooldown, no target.
+        LauncherComponentParams launcher_params = {
+            .aim_mode = LAUNCHER_AIM_LOCAL,
+            .aim_angle = 0.0f,
+            .muzzle_distance = 0.0f,
+            .projectile_type = PROJECTILE_TYPE_BOLT,
+            .cooldown = 0.0f,
+            .recoil_factor = LAUNCHER_DEFAULT_RECOIL_FACTOR,
+            .target_id = INVALID_ENTITY_ID};
+        if (!LauncherComponent_Initialise(&comp.data.launcher, &launcher_params))
+        {
+            return false;
+        }
+        break;
+    }
     case ENTITY_COMPONENT_RELATION:
     case ENTITY_COMPONENT_NONE:
     default:
@@ -783,6 +968,8 @@ static const char *ComponentTypeName(EntityComponentType type)
         return "DAMAGE";
     case ENTITY_COMPONENT_PROJECTILE:
         return "PROJECTILE";
+    case ENTITY_COMPONENT_LAUNCHER:
+        return "LAUNCHER";
     default:
         return "?"; // defensive: NONE/WORLD never reach here
     }
@@ -883,7 +1070,7 @@ static UIElement *StateManager_FindComponentElement(UIElement *root, const char 
 }
 
 // Acquire and wire the COMP view. One table row per attachable type, in the markup order PORTAL,
-// ROTOR, GEAR, HEALTH, DAMAGE, PROJECTILE; every id is "comp_<role>_<key>". A type with data fields sets has_fields and
+// ROTOR, GEAR, HEALTH, DAMAGE, PROJECTILE, LAUNCHER; every id is "comp_<role>_<key>". A type with data fields sets has_fields and
 // gains a comp_body_<key> and comp_note_<key> in the markup; ROTOR and GEAR have none yet, so their
 // body stays NULL and the section shows no arrow (the refresh derives "has fields" from the body).
 static void StateManager_RegisterComponentSections(UIElement *root)
@@ -900,6 +1087,7 @@ static void StateManager_RegisterComponentSections(UIElement *root)
         {ENTITY_COMPONENT_HEALTH, "health", true},
         {ENTITY_COMPONENT_DAMAGE, "damage", true},
         {ENTITY_COMPONENT_PROJECTILE, "projectile", true},
+        {ENTITY_COMPONENT_LAUNCHER, "launcher", true},
     };
 
     s_sm_ui.comp_attached_empty = StateManager_Find(root, "comp_attached_empty");
@@ -976,6 +1164,62 @@ static void StateManager_RegisterElements(UIElement *root)
     s_sm_ui.damage_tbox = StateManager_Find(root, "sm_damage");
     s_sm_ui.projectile_owner_tbox = StateManager_Find(root, "sm_projectile_owner");
     s_sm_ui.projectile_pierce_tbox = StateManager_Find(root, "sm_projectile_pierce");
+
+    // Launcher fields: dynamic query/write pairs (the launcher is re-resolved from the selection on
+    // every call, and the writes validate), so the binding owns the displayed value.
+    static const struct
+    {
+        UIElement **tbox;
+        const char *id;
+        BindingValueType type;
+        int precision;
+        int key;
+    } s_launcher_fields[] = {
+        {&s_sm_ui.launcher_angle_tbox, "sm_launcher_angle", BIND_FLOAT, 3, LAUNCHER_FIELD_ANGLE},
+        {&s_sm_ui.launcher_muzzle_tbox, "sm_launcher_muzzle", BIND_FLOAT, 2, LAUNCHER_FIELD_MUZZLE},
+        {&s_sm_ui.launcher_cooldown_tbox, "sm_launcher_cooldown", BIND_FLOAT, 2, LAUNCHER_FIELD_COOLDOWN},
+        {&s_sm_ui.launcher_recoil_tbox, "sm_launcher_recoil", BIND_FLOAT, 2, LAUNCHER_FIELD_RECOIL},
+        {&s_sm_ui.launcher_template_tbox, "sm_launcher_template", BIND_INT, 0, LAUNCHER_FIELD_TEMPLATE},
+        {&s_sm_ui.launcher_target_tbox, "sm_launcher_target", BIND_INT, 0, LAUNCHER_FIELD_TARGET},
+    };
+    for (size_t i = 0; i < ARRAY_COUNT(s_launcher_fields); i++)
+    {
+        *s_launcher_fields[i].tbox = StateManager_Find(root, s_launcher_fields[i].id);
+        if (*s_launcher_fields[i].tbox)
+        {
+            BindTextboxDynamic(*s_launcher_fields[i].tbox, s_launcher_fields[i].type, s_launcher_fields[i].precision,
+                               StateManager_QueryLauncherField, StateManager_WriteLauncherField,
+                               s_launcher_fields[i].key);
+        }
+    }
+
+    // Aim-mode chips: the mode rides in interaction_user_data and a query source (keyed on the mode)
+    // colours the active chip amber, exactly as the flag chips do (the click handler owns the write).
+    static const struct
+    {
+        const char *id;
+        LauncherAimMode mode;
+    } s_launcher_mode_chips[] = {
+        {"sm_launcher_mode_local", LAUNCHER_AIM_LOCAL},
+        {"sm_launcher_mode_cursor", LAUNCHER_AIM_CURSOR},
+        {"sm_launcher_mode_target", LAUNCHER_AIM_TARGET},
+    };
+    for (size_t i = 0; i < ARRAY_COUNT(s_launcher_mode_chips); i++)
+    {
+        UIElement *chip = StateManager_Find(root, s_launcher_mode_chips[i].id);
+        if (!chip)
+        {
+            continue;
+        }
+        chip->on_click = HandleLauncherModeClick;
+        chip->interaction_user_data = (void *)(intptr_t)s_launcher_mode_chips[i].mode;
+        Binding binding = {
+            .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT,
+                        .query = StateManager_QueryLauncherMode,
+                        .query_key = (int)s_launcher_mode_chips[i].mode},
+        };
+        chip->data.button.binding = Binding_Create(binding);
+    }
 
     // --- Component property textboxes + their String64 display buffers ---
     // The String64 is the inline data.textbox.text buffer the field draws; the former
@@ -1149,7 +1393,7 @@ static void RefreshPhysView(Newtonoid2d *object)
     };
     RefreshTextboxFields(geometry_fields, ARRAY_COUNT(geometry_fields));
 
-    // The dynamically bound fields (portal cooldown / destination) keep their last value
+    // The dynamically bound fields (portal cooldown / destination, launcher fields) keep their last value
     // when the binding query returns nothing, so write the placeholder by hand while nothing is
     // selected. They are locked then, so no edit can be in progress; the binding pull restores the
     // real value as soon as an entity (with that component) is selected.
@@ -1157,6 +1401,13 @@ static void RefreshPhysView(Newtonoid2d *object)
     {
         WriteTextboxText(s_sm_ui.comp_portal_cooldown_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.comp_portal_target_tbox, UI_NO_VALUE_TEXT);
+        UIElement *launcher_fields[] = {
+            s_sm_ui.launcher_angle_tbox, s_sm_ui.launcher_muzzle_tbox, s_sm_ui.launcher_cooldown_tbox,
+            s_sm_ui.launcher_recoil_tbox, s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_target_tbox};
+        for (size_t i = 0; i < ARRAY_COUNT(launcher_fields); i++)
+        {
+            WriteTextboxText(launcher_fields[i], UI_NO_VALUE_TEXT);
+        }
     }
 
     // Refresh the component value fields (portal, relation).
@@ -1430,6 +1681,8 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.health_tbox, s_sm_ui.max_health_tbox, s_sm_ui.damage_tbox,
         s_sm_ui.projectile_owner_tbox, s_sm_ui.projectile_pierce_tbox,
         s_sm_ui.comp_portal_cooldown_tbox, s_sm_ui.comp_portal_target_tbox,
+        s_sm_ui.launcher_angle_tbox, s_sm_ui.launcher_muzzle_tbox, s_sm_ui.launcher_cooldown_tbox,
+        s_sm_ui.launcher_recoil_tbox, s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_target_tbox,
     };
     PanelShared_SetFieldsLocked(fields, ARRAY_COUNT(fields), &s_sm_fields_locked, multi || !has_target);
 
@@ -1481,6 +1734,9 @@ void UpdateStateManagerSelectedObject(void)
 
     RefreshPhysView(object);
     RefreshComponentsView(object);
+    // The Target field only means something in TARGET aim mode, so it is shown only then.
+    const LauncherComponent *launcher = object ? EntityRegistry_GetLauncher(object->id) : NULL;
+    SetParentEnabledState(s_sm_ui.launcher_target_tbox, launcher && launcher->aim_mode == LAUNCHER_AIM_TARGET);
     RefreshGeometryView(object);
     RefreshAncestryView();
 }

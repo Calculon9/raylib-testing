@@ -75,7 +75,7 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
     Newtonoid2d projectile = CreateNewtonoid2d_Primitive(
         definition->shape_type, definition->primitive_params,
         definition->mass, params->position,
-        VectorScale_2d(direction, definition->speed), ZERO_VECTOR_2D);
+        VectorSum_2d(params->inherited_velocity, VectorScale_2d(direction, definition->speed)), ZERO_VECTOR_2D);
     if (!projectile.surface.surface_vectors.items || projectile.surface.surface_vectors.count < 3)
     {
         LOG_WARN("Cannot spawn projectile: projectile geometry could not be created.\n");
@@ -122,34 +122,40 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
     return projectile_id;
 }
 
-// Fire a projectile from the shooter's forward axis with a small muzzle offset.
-EntityId FireProjectile(World2d *world, const Newtonoid2d *shooter,
-                        ProjectileType type)
+// Return the default muzzle distance: half the largest AABB dimension (a conservative radius) plus a gap,
+// so the projectile starts outside the shooter.
+float Projectile_DefaultMuzzleDistance(const Newtonoid2d *shooter)
+{
+    if (!shooter)
+    {
+        return PROJECTILE_MUZZLE_GAP;
+    }
+
+    return (fmaxf(shooter->bounds_size.x, shooter->bounds_size.y) * 0.5f) + PROJECTILE_MUZZLE_GAP;
+}
+
+// Spawn a projectile of the given type along a direction, muzzle_distance from the shooter's anchor.
+// inherited_velocity is added to the template's launch velocity (direction * speed).
+EntityId Projectile_FireAlong(World2d *world, const Newtonoid2d *shooter, ProjectileType type,
+                              Vector2d direction, float muzzle_distance, Vector2d inherited_velocity)
 {
     if (!world || !shooter)
     {
         return INVALID_ENTITY_ID;
     }
 
-    Vector2d direction = VectorNormalize_2d(shooter->local_axis_x);
+    direction = VectorNormalize_2d(direction);
     if (VectorMagnitude_2d(direction) <= 0.0001f)
     {
-        direction = VectorNormalize_2d(shooter->velocity);
-    }
-    if (VectorMagnitude_2d(direction) <= 0.0001f)
-    {
-        LOG_WARN("Cannot fire projectile from entity %d without a forward direction.\n", shooter->id);
+        LOG_WARN("Cannot fire projectile from entity %d without a direction.\n", shooter->id);
         return INVALID_ENTITY_ID;
     }
 
-    // Use half the largest AABB dimension as a conservative radius, then move
-    // past the muzzle by radius + gap so the projectile starts outside the shooter.
-    float shooter_radius = fmaxf(shooter->bounds_size.x, shooter->bounds_size.y) * 0.5f;
-    Vector2d muzzle_offset = VectorScale_2d(direction, shooter_radius + PROJECTILE_MUZZLE_GAP);
     ProjectileSpawnParams params = {
         .type = type,
         .owner_id = shooter->id,
-        .position = VectorSum_2d(shooter->anchor_position, muzzle_offset),
-        .direction = direction};
+        .position = VectorSum_2d(shooter->anchor_position, VectorScale_2d(direction, muzzle_distance)),
+        .direction = direction,
+        .inherited_velocity = inherited_velocity};
     return SpawnProjectile(world, &params);
 }

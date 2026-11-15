@@ -22,6 +22,7 @@
 #include "world/universe_renderer.h"
 #include "world/target_resolver.h"
 #include "entities/entity_registry.h" // EntityRegistry_GetSprite (pulls sprite.h / texture_registry.h)
+#include "combat/launcher.h"          // Launcher_ResolveFireDirection (the aim indicator)
 #include "system/ui/ui_state.h"
 #include "input/drag_interaction.h"
 #include "system/frame_profiler.h" // PROFILER
@@ -265,6 +266,38 @@ static const ColourRgba selection_highlight_colour = {64, 224, 255, 255};
 static const ColourRgba marquee_fill_colour = {64, 224, 255, 40};
 static const ColourRgba marquee_line_colour = {64, 224, 255, 200};
 
+// How far the aim indicator extends beyond the muzzle point, in world units.
+#define LAUNCHER_AIM_INDICATOR_EXTENSION 0.2f
+
+// Draw the next-shot aim line of a selected entity that holds a Launcher: an arrow from the anchor
+// along the direction the next shot would take, ending just past the muzzle. It calls the same
+// Launcher_ResolveFireDirection (with the same cursor resolution) as firing, so the line always
+// matches the shot. Draws nothing without a Launcher or when no direction can be resolved.
+static void DrawLauncherAimIndicator(const Newtonoid2d *entity, const World2d *owning_world,
+                                     Matrix3x3 space_to_pixel)
+{
+    const LauncherComponent *launcher = EntityRegistry_GetLauncher(entity->id);
+    if (!launcher)
+    {
+        return;
+    }
+
+    bool cursor_valid = false;
+    Vector2d cursor_world = ZERO_VECTOR_2D;
+    Launcher_ResolveCursor(owning_world, (Vector2d){(float)GetMouseX(), (float)GetMouseY()},
+                           &cursor_valid, &cursor_world);
+
+    Vector2d direction;
+    if (!Launcher_ResolveFireDirection(owning_world, entity, launcher, cursor_valid, cursor_world, &direction))
+    {
+        return;
+    }
+
+    float length = Launcher_MuzzleDistance(entity, launcher) + LAUNCHER_AIM_INDICATOR_EXTENSION;
+    Vector2d tip = VectorSum_2d(entity->anchor_position, VectorScale_2d(direction, length));
+    DrawTransformedArrowV(entity->anchor_position, tip, space_to_pixel, selection_highlight_colour);
+}
+
 // Draw an axis-aligned box outline (min corner + size) in a given space using the selection
 // highlight colour. Shares the four-corner / four-line math with DrawNewtonoidAABB but is not
 // gizmo-gated and takes an explicit colour.
@@ -285,7 +318,8 @@ static void DrawSelectionHighlightAABB(Vector2d min_corner, Vector2d size, Matri
 // AABB in their owning world's space; WORLD members from their cached universe-space bounds.
 // CELL members are skipped in Stage 1 (documented limitation) as the draw path does not already
 // expose cell geometry; cells still participate in the set and the info-strip count. Unresolved
-// members (deleted entity, invalid world, or invalid bounds) are skipped silently.
+// members (deleted entity, invalid world, or invalid bounds) are skipped silently. A selected entity
+// with a Launcher also gets its aim line (see DrawLauncherAimIndicator).
 void WorldRenderer_DrawSelectionHighlights(Universe *universe)
 {
     if (!universe)
@@ -314,6 +348,7 @@ void WorldRenderer_DrawSelectionHighlights(Universe *universe)
                 Matrix3x3 space_to_pixel = ResolveWorldToPixelMatrix(owning_world, &universe->camera);
                 DrawSelectionHighlightAABB(entity->bounds_origin, entity->bounds_size,
                                            space_to_pixel, selection_highlight_colour);
+                DrawLauncherAimIndicator(entity, owning_world, space_to_pixel);
                 break;
             }
             case TARGET_KIND_WORLD:

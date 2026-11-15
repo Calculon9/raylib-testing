@@ -56,6 +56,7 @@ typedef struct EntityRegistry
     ComponentStore sprite_components;
     ComponentStore damage_components;
     ComponentStore projectile_components;
+    ComponentStore launcher_components;
     bool is_initialised;        // Initialisation state flag.
 } EntityRegistry;
 
@@ -286,7 +287,8 @@ void EntityRegistry_Init(void)
         ComponentStore_Init(&registry.world_components, sizeof(WorldComponent), 8) &&
         ComponentStore_Init(&registry.sprite_components, sizeof(SpriteComponent), 8) &&
         ComponentStore_Init(&registry.damage_components, sizeof(DamageComponent), 8) &&
-        ComponentStore_Init(&registry.projectile_components, sizeof(ProjectileComponent), 8);
+        ComponentStore_Init(&registry.projectile_components, sizeof(ProjectileComponent), 8) &&
+        ComponentStore_Init(&registry.launcher_components, sizeof(LauncherComponent), 8);
 
     if (!component_stores_ready)
     {
@@ -300,6 +302,7 @@ void EntityRegistry_Init(void)
         ComponentStore_Clear(&registry.sprite_components);
         ComponentStore_Clear(&registry.damage_components);
         ComponentStore_Clear(&registry.projectile_components);
+        ComponentStore_Clear(&registry.launcher_components);
         ClearSlotMap(&registry.id_slots);
         return;
     }
@@ -325,6 +328,7 @@ void EntityRegistry_Shutdown(void)
     ComponentStore_Clear(&registry.sprite_components);
     ComponentStore_Clear(&registry.damage_components);
     ComponentStore_Clear(&registry.projectile_components);
+    ComponentStore_Clear(&registry.launcher_components);
     registry.is_initialised = false;
 }
 
@@ -531,6 +535,8 @@ bool EntityRegistry_AttachComponent(EntityId entity_id, EntityComponentType type
         return EntityRegistry_AttachDamage(entity_id, (const DamageComponent *)component_data);
     case ENTITY_COMPONENT_PROJECTILE:
         return EntityRegistry_AttachProjectile(entity_id, (const ProjectileComponent *)component_data);
+    case ENTITY_COMPONENT_LAUNCHER:
+        return EntityRegistry_AttachLauncher(entity_id, (const LauncherComponent *)component_data);
     case ENTITY_COMPONENT_NONE:
     default:
         return false;
@@ -560,6 +566,8 @@ void *EntityRegistry_GetComponent(EntityId entity_id, EntityComponentType type)
         return (void *)EntityRegistry_GetDamage(entity_id);
     case ENTITY_COMPONENT_PROJECTILE:
         return (void *)EntityRegistry_GetProjectile(entity_id);
+    case ENTITY_COMPONENT_LAUNCHER:
+        return (void *)EntityRegistry_GetLauncher(entity_id);
     case ENTITY_COMPONENT_NONE:
     default:
         return NULL;
@@ -589,6 +597,8 @@ bool EntityRegistry_RemoveComponent(EntityId entity_id, EntityComponentType type
         return EntityRegistry_RemoveDamage(entity_id);
     case ENTITY_COMPONENT_PROJECTILE:
         return EntityRegistry_RemoveProjectile(entity_id);
+    case ENTITY_COMPONENT_LAUNCHER:
+        return EntityRegistry_RemoveLauncher(entity_id);
     case ENTITY_COMPONENT_NONE:
     default:
         return false;
@@ -1233,4 +1243,39 @@ bool EntityRegistry_RemoveProjectile(EntityId entity_id)
     }
 
     return ComponentStore_Remove(&registry.projectile_components, entity_id);
+}
+
+// ============================================================================
+// Component Accessors - Launcher Component
+// ============================================================================
+
+// Attach a LauncherComponent to an EntityId. Returns false if invalid or already attached.
+// No lifecycle hook: a launcher is plain data and sets no capability flag.
+bool EntityRegistry_AttachLauncher(EntityId entity_id, const LauncherComponent *launcher)
+{
+    return registry.is_initialised && LauncherComponent_IsValid(launcher) &&
+           EntityRegistry_IsIdActive(entity_id) &&
+           ComponentStore_Attach(&registry.launcher_components, entity_id, launcher);
+}
+
+// Retrieve the LauncherComponent attached to an EntityId, or NULL if not attached.
+LauncherComponent *EntityRegistry_GetLauncher(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return NULL;
+    }
+
+    return (LauncherComponent *)ComponentStore_Get(&registry.launcher_components, entity_id);
+}
+
+// Remove a LauncherComponent from an EntityId. Returns false if none was attached.
+bool EntityRegistry_RemoveLauncher(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return false;
+    }
+
+    return ComponentStore_Remove(&registry.launcher_components, entity_id);
 }
