@@ -165,18 +165,22 @@ void Universe_Init(Universe *u, Vector2d default_spawn, Vector2d default_new_wor
     RebuildSpaceCells(&root_space.space);
     root_space.object.id = INVALID_ENTITY_ID;
     root_space.object.constraints = ENTITY_CONSTRAINT_NONE;
-    CreateAndBindWorld(u, root_space, 0.0f, &u->camera.frame, &u->root_world);
+    if (!CreateAndBindWorld(u, root_space, 0.0f, &u->camera.frame, &u->root_world))
+    {
+        // A root without an id would read as "none" everywhere, so fail loudly.
+        LOG_ERROR("Universe_Init: root world creation failed; world references will not resolve.\n");
+    }
     // Pure container: not drawn as a grid, not selectable/draggable, not physics-ticked.
     u->root_world.flags = WORLD_FLAG_ACTIVE;
 }
 
 // ---------------------------------------------------------------------------
-int Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba line_colour, ColourRgba camera_marker_colour, Vector2d world_center_in_universe)
+EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba line_colour, ColourRgba camera_marker_colour, Vector2d world_center_in_universe)
 {
     if (u->world_count >= UNIVERSE_MAX_WORLDS)
     {
         LOG_WARN("Cannot create world: reached max world count (%d).\n", UNIVERSE_MAX_WORLDS);
-        return -1;
+        return INVALID_ENTITY_ID;
     }
 
     Vector2d requested_res = (u->next_resolution.x > 0.0f && u->next_resolution.y > 0.0f) ? u->next_resolution : (Vector2d){7.0f, 5.0f}; // sensible fallback
@@ -197,7 +201,7 @@ int Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba line_co
     if (!CreateAndBindWorld(u, space_g, u->next_gravity, u->camera.tunnel.source_frame, new_world))
     {
         LOG_ERROR("Cannot create world: world initialization failed.\n");
-        return -1;
+        return INVALID_ENTITY_ID;
     }
 
     // Sync the world's frame origin to its anchored logical position in the universe
@@ -226,18 +230,33 @@ int Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba line_co
 
     u->world_count++;
 
-    LOG_INFO("Universe_CreateWorld -> index=%d universe_pos=(%.1f,%.1f) res=(%.0fx%.0f)\n", new_index,
+    LOG_INFO("Universe_CreateWorld -> world #%u universe_pos=(%.1f,%.1f) res=(%.0fx%.0f)\n", (unsigned)EntityId_GetSlotIndex(new_world->grid_space.object.id),
              new_world->grid_space.space.frame.origin_in_parent.x, new_world->grid_space.space.frame.origin_in_parent.y,
              requested_res.x, requested_res.y);
 
-    return new_index;
+    return new_world->grid_space.object.id;
 }
 
 // ---------------------------------------------------------------------------
-// Delete a world, compact the world array, and repair tunnel bindings.
-bool Universe_DeleteWorld(Universe *u, int index)
+// Delete a nested world by id, compact the world array, and repair tunnel bindings. The id is resolved to an array
+// slot once, by scanning worlds[] only, so the root world (which lives outside the array) can never be deleted.
+bool Universe_DeleteWorld(Universe *u, EntityId world_id)
 {
-    if (!u || index < 0 || index >= u->world_count)
+    if (!u || world_id == INVALID_ENTITY_ID)
+    {
+        return false;
+    }
+
+    int index = -1;
+    for (int world_index = 0; world_index < u->world_count; world_index++)
+    {
+        if (u->worlds[world_index].grid_space.object.id == world_id)
+        {
+            index = world_index;
+            break;
+        }
+    }
+    if (index < 0)
     {
         return false;
     }
@@ -259,13 +278,15 @@ bool Universe_DeleteWorld(Universe *u, int index)
         BindWorldTunnel(&u->worlds[world_index], &u->camera);
     }
 
-    LOG_INFO("Universe_DeleteWorld -> index=%d remaining=%d\n", index, u->world_count);
+    LOG_INFO("Universe_DeleteWorld -> world #%u remaining=%d\n", (unsigned)EntityId_GetSlotIndex(world_id), u->world_count);
     return true;
 }
 
-bool Universe_SetWorldBasis(Universe *u, int index, Vector2d basis_u, Vector2d basis_v)
+// Update a nested world's basis and dependent transforms. The root world is refused (its basis is identity).
+bool Universe_SetWorldBasis(Universe *u, EntityId world_id, Vector2d basis_u, Vector2d basis_v)
 {
-    if (!u || index < 0 || index >= u->world_count)
+    World2d *world = Universe_GetWorldById(u, world_id);
+    if (!world || world == &u->root_world)
     {
         return false;
     }
@@ -276,7 +297,6 @@ bool Universe_SetWorldBasis(Universe *u, int index, Vector2d basis_u, Vector2d b
         return false;
     }
 
-    World2d *world = &u->worlds[index];
     world->grid_space.space.frame.basis = normalised_basis;
     RebuildSpaceCells(&world->grid_space.space);
 
@@ -298,24 +318,34 @@ static void Universe_LatticeRectToQuad(const World2d *world, int x0, int y0, int
     out_quad[3] = Frame_TransformPoint_ToParent((Vector2d){(float)x0, (float)y1}, frame);
 }
 
-// R3 test. True when the lattice rectangle [x0,x1)x[y0,y1) of world `world_index`, mapped into universe
+// R3 test. True when the lattice rectangle [x0,x1)x[y0,y1) of world `world_id`, mapped into universe
 // space through its frame, strictly overlaps the FULL GRID PARALLELOGRAM of any OTHER nested world
 // (that world's grid_origin .. grid_origin + columns/rows mapped through its frame, holes included).
 // This is an exact quad test and is deliberately NOT the frame-AABB picking used by Universe_FindWorldAt.
 // "Strictly" means overlap deeper than eps on every separating axis, so abutting worlds are allowed.
-bool Universe_StripOverlapsOtherWorld(const Universe *u, int world_index, int x0, int y0, int x1, int y1, float eps)
+bool Universe_StripOverlapsOtherWorld(const Universe *u, EntityId world_id, int x0, int y0, int x1, int y1, float eps)
 {
-    if (!u || world_index < 0 || world_index >= u->world_count)
+    // Resolve once; only nested worlds take part (the root is not in worlds[]).
+    const World2d *world = NULL;
+    for (int i = 0; u && i < u->world_count; i++)
+    {
+        if (u->worlds[i].grid_space.object.id == world_id)
+        {
+            world = &u->worlds[i];
+            break;
+        }
+    }
+    if (!world)
     {
         return false;
     }
 
     Vector2d strip_quad[4];
-    Universe_LatticeRectToQuad(&u->worlds[world_index], x0, y0, x1, y1, strip_quad);
+    Universe_LatticeRectToQuad(world, x0, y0, x1, y1, strip_quad);
 
     for (int i = 0; i < u->world_count; i++)
     {
-        if (i == world_index)
+        if (&u->worlds[i] == world)
         {
             continue;
         }
@@ -332,18 +362,18 @@ bool Universe_StripOverlapsOtherWorld(const Universe *u, int world_index, int x0
     return false;
 }
 
-// Authoritative growth entry: grow nested world `world_index` so lattice cell (lattice_x, lattice_y) is inside
+// Authoritative growth entry: grow nested world `world_id` so lattice cell (lattice_x, lattice_y) is inside
 // its grid. Validates in order: R5 root/invalid world, R2 adjacency to a PRESENT cell, R4 the 512 cap, R3 no
 // overlap with another world; then grows, refreshes frame bounds, tunnel and spatial map. Logs every refusal.
 // Changes nothing on refusal or failure. Cells that are already inside return WORLD_GROWTH_NOT_NEEDED.
 // DRAIN-TIME ONLY: never call outside the command drain (ProcessCommandQueue); growth reallocates the cell
 // buffer, so any Cell * held elsewhere would dangle.
-WorldGrowthStatus Universe_GrowWorldToInclude(Universe *u, int world_index, int lattice_x, int lattice_y)
+WorldGrowthStatus Universe_GrowWorldToInclude(Universe *u, EntityId world_id, int lattice_x, int lattice_y)
 {
-    World2d *world = (u && world_index >= 0 && world_index < u->world_count) ? &u->worlds[world_index] : NULL;
-    if (!world)
+    World2d *world = Universe_GetWorldById(u, world_id);
+    if (!world || world == &u->root_world)
     {
-        LOG_WARN("World growth refused: invalid or root world index %d (the root world is never grown).\n", world_index);
+        LOG_WARN("World growth refused: invalid or root world #%u (the root world is never grown).\n", (unsigned)EntityId_GetSlotIndex(world_id));
         return WORLD_GROWTH_INVALID_WORLD;
     }
 
@@ -364,25 +394,25 @@ WorldGrowthStatus Universe_GrowWorldToInclude(Universe *u, int world_index, int 
     if (!WorldGrowth_TouchesPresentCell((const Cell *)space->cells.items, space->columns, space->rows,
                                         origin_x, origin_y, lattice_x, lattice_y))
     {
-        LOG_INFO("World growth refused: cell (%d,%d) does not touch a present cell of world %d.\n",
-                 lattice_x, lattice_y, world_index);
+        LOG_INFO("World growth refused: cell (%d,%d) does not touch a present cell of world #%u.\n",
+                 lattice_x, lattice_y, (unsigned)EntityId_GetSlotIndex(world_id));
         return WORLD_GROWTH_REFUSED_NOT_ADJACENT;
     }
 
     // R4: cap.
     if (planned == GROWTH_REFUSED_CAP)
     {
-        LOG_WARN("World growth refused: world %d grid would exceed %dx%d.\n",
-                 world_index, MAX_WORLD_GRID_DIMENSION, MAX_WORLD_GRID_DIMENSION);
+        LOG_WARN("World growth refused: world #%u grid would exceed %dx%d.\n",
+                 (unsigned)EntityId_GetSlotIndex(world_id), MAX_WORLD_GRID_DIMENSION, MAX_WORLD_GRID_DIMENSION);
         return WORLD_GROWTH_REFUSED_CAP;
     }
 
     // R3: test only the newly added strip so already-overlapping worlds can still grow away from each other.
     int sx0, sy0, sx1, sy1;
     WorldGrowth_AddedStrip(&plan, &sx0, &sy0, &sx1, &sy1);
-    if (Universe_StripOverlapsOtherWorld(u, world_index, sx0, sy0, sx1, sy1, WORLD_GROWTH_OVERLAP_EPS))
+    if (Universe_StripOverlapsOtherWorld(u, world_id, sx0, sy0, sx1, sy1, WORLD_GROWTH_OVERLAP_EPS))
     {
-        LOG_WARN("World growth refused: the new cells of world %d would overlap another world.\n", world_index);
+        LOG_WARN("World growth refused: the new cells of world #%u would overlap another world.\n", (unsigned)EntityId_GetSlotIndex(world_id));
         return WORLD_GROWTH_REFUSED_OVERLAP;
     }
 
@@ -397,13 +427,13 @@ WorldGrowthStatus Universe_GrowWorldToInclude(Universe *u, int world_index, int 
     World_RefreshBoundsFromFrame(world);
     RefreshWorldSpatialMap(world);
 
-    LOG_INFO("World %d grown: %dx%d origin (%d,%d) -> %dx%d origin (%d,%d)\n", world_index,
+    LOG_INFO("World #%u grown: %dx%d origin (%d,%d) -> %dx%d origin (%d,%d)\n", (unsigned)EntityId_GetSlotIndex(world_id),
              plan.old_columns, plan.old_rows, plan.old_origin_x, plan.old_origin_y,
              plan.new_columns, plan.new_rows, plan.new_origin_x, plan.new_origin_y);
     return WORLD_GROWTH_OK;
 }
 
-// Shrink nested world `world_index` to the tight bounding box of its PRESENT cells after the cell at lattice
+// Shrink nested world `world_id` to the tight bounding box of its PRESENT cells after the cell at lattice
 // (deleted_lx, deleted_ly) was cleared. Cheap exit when that cell was not on an outer row/column. The box is then
 // widened to keep the lattice cell holding the centre (anchor_position) of every entity owned by this world, so a
 // trim never strands an entity outside the grid: those cells are absent (walls) and the existing recovery pass
@@ -411,12 +441,12 @@ WorldGrowthStatus Universe_GrowWorldToInclude(Universe *u, int world_index, int 
 // Returns true when the grid was resized. A failed allocation leaves the world untouched (logged).
 // DRAIN-TIME ONLY: never call outside the command drain (ProcessCommandQueue); a trim reallocates the cell
 // buffer, so any Cell * held elsewhere would dangle.
-bool Universe_TrimWorldToPresentCells(Universe *u, int world_index, int deleted_lx, int deleted_ly)
+bool Universe_TrimWorldToPresentCells(Universe *u, EntityId world_id, int deleted_lx, int deleted_ly)
 {
-    World2d *world = (u && world_index >= 0 && world_index < u->world_count) ? &u->worlds[world_index] : NULL;
-    if (!world)
+    World2d *world = Universe_GetWorldById(u, world_id);
+    if (!world || world == &u->root_world)
     {
-        return false; // The root world (and invalid indices) are never trimmed.
+        return false; // The root world (and unknown ids) are never trimmed.
     }
 
     Space2d *space = &world->grid_space.space;
@@ -473,7 +503,7 @@ bool Universe_TrimWorldToPresentCells(Universe *u, int world_index, int deleted_
     World_RefreshBoundsFromFrame(world);
     RefreshWorldSpatialMap(world);
 
-    LOG_INFO("World %d trimmed: %dx%d origin (%d,%d) -> %dx%d origin (%d,%d)\n", world_index,
+    LOG_INFO("World #%u trimmed: %dx%d origin (%d,%d) -> %dx%d origin (%d,%d)\n", (unsigned)EntityId_GetSlotIndex(world_id),
              plan.old_columns, plan.old_rows, plan.old_origin_x, plan.old_origin_y,
              plan.new_columns, plan.new_rows, plan.new_origin_x, plan.new_origin_y);
     return true;
@@ -524,11 +554,13 @@ static bool Universe_RootContainsLocal(const ClickableSpace *space, Vector2d loc
     return true;
 }
 
-int Universe_FindWorldAt(const Universe *u, Vector2d universe_point)
+// Find the nested world under a universe-space point and return its id; INVALID_ENTITY_ID when no nested world is hit.
+// The root world is never returned (callers decide whether "none" falls back to the root).
+EntityId Universe_FindWorldAt(const Universe *u, Vector2d universe_point)
 {
     if (u == NULL || u->world_count <= 0)
     {
-        return -1;
+        return INVALID_ENTITY_ID;
     }
 
     // Build a one-shot sibling list from the universe's world array. The last world in the
@@ -543,7 +575,7 @@ int Universe_FindWorldAt(const Universe *u, Vector2d universe_point)
         space->frame = u->worlds[i].grid_space.space.frame;
         space->contains_local = Universe_WorldBoundsContainsLocal;
         space->ctx = (void *)&u->worlds[i];
-        space->user_data = i;
+        space->user_data = i; // Loop index, converted to the world's id on a hit below.
 
         if (prev == NULL)
         {
@@ -565,13 +597,13 @@ int Universe_FindWorldAt(const Universe *u, Vector2d universe_point)
     const ClickableSpace *hit = Clickable_ResolvePoint(&root, universe_point, NULL);
     if (hit != NULL && hit != &root)
     {
-        return hit->user_data;
+        return Universe_GetWorldIdByIndex(u, hit->user_data);
     }
 
-    return -1;
+    return INVALID_ENTITY_ID;
 }
 
-Newtonoid2d *Universe_GetEntityByID(const Universe *u, EntityId entity_id, int *world_index_out)
+Newtonoid2d *Universe_GetEntityByID(const Universe *u, EntityId entity_id, EntityId *world_id_out)
 {
     if (!u)
     {
@@ -592,9 +624,9 @@ Newtonoid2d *Universe_GetEntityByID(const Universe *u, EntityId entity_id, int *
         return NULL;
     }
 
-    if (world_index_out)
+    if (world_id_out)
     {
-        *world_index_out = Universe_GetWorldIndexById(u, world_id);
+        *world_id_out = world_id;
     }
 
     return entity;
@@ -637,8 +669,6 @@ World2d *Universe_GetWorld(Universe *u, int index)
 {
     if (!u)
         return NULL;
-    if (index == UNIVERSE_ROOT_WORLD_INDEX)
-        return &u->root_world;
     if (index < 0 || index >= u->world_count)
         return NULL;
     return &u->worlds[index];
@@ -690,17 +720,12 @@ EntityId Universe_GetWorldIdByIndex(const Universe *u, int index)
     return u->worlds[index].grid_space.object.id;
 }
 
-// Resolve a stable world root ID to the command-queue index expected by movement APIs.
+// Display ordinal only: the nested array index of a world id, or -1 for the root, unknown or invalid ids.
 int Universe_GetWorldIndexById(const Universe *u, EntityId world_id)
 {
     if (!u || world_id == INVALID_ENTITY_ID)
     {
         return -1;
-    }
-
-    if (u->root_world.grid_space.object.id == world_id)
-    {
-        return UNIVERSE_ROOT_WORLD_INDEX;
     }
 
     for (int world_index = 0; world_index < u->world_count; world_index++)

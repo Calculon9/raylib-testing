@@ -6,10 +6,9 @@ Resolves a universe-space point to a tagged TargetRef and synthesises display te
 The point picking reuses the engine's existing pickers so there is no parallel hit-test:
   - entities (and the cell they sit in) via ResolveClosestEntityAt (world_internal.h)
   - nested worlds via Universe_FindWorldAt (universe.h)
-Root-vs-empty is normalised here: Universe_FindWorldAt returns -1 for "no nested world"
-(i.e. the point sits in the universe's own root world / empty space); UNIVERSE_ROOT_WORLD_INDEX
-(-2) is the explicit sentinel for that root world. A resolved root/empty point is represented
-as TARGET_KIND_WORLD with world_index == UNIVERSE_ROOT_WORLD_INDEX.
+Root-vs-empty is normalised here: Universe_FindWorldAt returns INVALID_ENTITY_ID for "no nested
+world" (i.e. the point sits in the universe's own root world / empty space). A resolved root/empty
+point is represented as TARGET_KIND_WORLD with world_id == the root world's id, never INVALID_ENTITY_ID.
 *
 **********************************************************************************************/
 #include "world/target_resolver.h"
@@ -173,15 +172,16 @@ TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vect
     // during a pick. The universe is treated as read-only by this resolver.
     Universe *mutable_u = (Universe *)u;
 
-    // Decide the world under the point first. A nested world (index >= 0) is picked in its own
+    // Decide the world under the point first. A nested world (a valid id) is picked in its own
     // local frame; otherwise the point falls in the universe root world (empty space).
-    int world_index = Universe_FindWorldAt(mutable_u, universe_point);
+    EntityId world_id = Universe_FindWorldAt(mutable_u, universe_point);
+    World2d *nested_world = (world_id != INVALID_ENTITY_ID) ? Universe_GetWorldById(mutable_u, world_id) : NULL;
 
     World2d *pick_world = NULL;
     Vector2d local_point = universe_point;
-    int resolved_world_index = UNIVERSE_ROOT_WORLD_INDEX;
+    EntityId resolved_world_id = Universe_GetRootWorldId(mutable_u);
 
-    if (world_index >= 0 && world_index < mutable_u->world_count)
+    if (nested_world)
     {
         // Nested world: compute the world's local point from the raw pixel using the full affine
         // inverse (ResolvePixelToWorldFrame -> MatrixInvert_3x3 of the world-to-pixel chain), the
@@ -189,9 +189,9 @@ TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vect
         // Frame_TransformPoint_FromParent inverted the frame by dot-product projection, which is
         // only the true inverse for an orthonormal basis, so selection missed under any
         // sheared/scaled/rotated basis. This is the fix: it is correct for ANY basis.
-        pick_world = &mutable_u->worlds[world_index];
+        pick_world = nested_world;
         local_point = ResolvePixelToWorldFrame(pick_world, pixel_coords);
-        resolved_world_index = world_index;
+        resolved_world_id = world_id;
 
 #if TARGET_RESOLVER_DEBUG_LOCALPOINT
         // TEMPORARY: compute the local point the OLD way too and log both, so a developer can see
@@ -200,8 +200,8 @@ TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vect
             Vector2d old_local = Frame_TransformPoint_FromParent(universe_point,
                                      &pick_world->grid_space.space.frame);
             TraceLog(LOG_INFO,
-                     "[select-sanity] world %d: old(proj)=(%.3f, %.3f) new(inverse)=(%.3f, %.3f)",
-                     world_index, (double)old_local.x, (double)old_local.y,
+                     "[select-sanity] world #%u: old(proj)=(%.3f, %.3f) new(inverse)=(%.3f, %.3f)",
+                     (unsigned)EntityId_GetSlotIndex(world_id), (double)old_local.x, (double)old_local.y,
                      (double)local_point.x, (double)local_point.y);
         }
 #endif
@@ -212,7 +212,7 @@ TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vect
         // universe point is already the root-world-local point (mirrors Universe_HasRootEntityAt).
         pick_world = &mutable_u->root_world;
         local_point = universe_point;
-        resolved_world_index = UNIVERSE_ROOT_WORLD_INDEX;
+        resolved_world_id = Universe_GetRootWorldId(mutable_u);
     }
 
     // Entity-at-point wins. Capture the cell as a fallback for when no entity is hit.
@@ -236,7 +236,7 @@ TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vect
         if (Space_LatticeFromLocal(&pick_world->grid_space.space, local_point, &lattice_x, &lattice_y))
         {
             ref.kind = TARGET_KIND_CELL;
-            ref.as.cell.world_index = resolved_world_index;
+            ref.as.cell.world_id = resolved_world_id;
             ref.as.cell.lattice_x = lattice_x;
             ref.as.cell.lattice_y = lattice_y;
             return ref;
@@ -245,7 +245,7 @@ TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vect
 
     // Otherwise the point resolves to a world (nested or root/empty).
     ref.kind = TARGET_KIND_WORLD;
-    ref.as.world_index = resolved_world_index;
+    ref.as.world_id = resolved_world_id;
     return ref;
 }
 
@@ -253,7 +253,7 @@ TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vect
 // presence. Mirrors the first half of Target_ResolveAtPoint (world pick + frame transform), then
 // GetIndexFromCoords — no presence/entity test — so a carved (absent) cell is still addressable.
 bool Target_ResolveCellIndexAtPoint(const Universe *u, Vector2d universe_point, Vector2d pixel_coords,
-                                    int *out_world_index, int *out_cell_index)
+                                    EntityId *out_world_id, int *out_cell_index)
 {
     if (!u)
     {
@@ -262,27 +262,28 @@ bool Target_ResolveCellIndexAtPoint(const Universe *u, Vector2d universe_point, 
 
     Universe *mutable_u = (Universe *)u;
 
-    int world_index = Universe_FindWorldAt(mutable_u, universe_point);
+    // INVALID_ENTITY_ID from the pick means no nested world: the point falls back to the root world.
+    EntityId world_id = Universe_FindWorldAt(mutable_u, universe_point);
+    World2d *nested_world = (world_id != INVALID_ENTITY_ID) ? Universe_GetWorldById(mutable_u, world_id) : NULL;
 
     World2d *pick_world = NULL;
     Vector2d local_point = universe_point;
-    int resolved_world_index = UNIVERSE_ROOT_WORLD_INDEX;
+    EntityId resolved_world_id = Universe_GetRootWorldId(mutable_u);
 
-    if (world_index >= 0 && world_index < mutable_u->world_count)
+    if (nested_world)
     {
         // Nested world: compute the local point from the raw pixel via the full affine inverse
         // (ResolvePixelToWorldFrame), matching Target_ResolveAtPoint. Basis-correct for any basis,
         // unlike the orthonormal-only Frame_TransformPoint_FromParent projection used before.
-        pick_world = &mutable_u->worlds[world_index];
+        pick_world = nested_world;
         local_point = ResolvePixelToWorldFrame(pick_world, pixel_coords);
-        resolved_world_index = world_index;
+        resolved_world_id = world_id;
     }
     else
     {
         // Root world holds objects in universe-space coordinates; the point is already local.
         pick_world = &mutable_u->root_world;
         local_point = universe_point;
-        resolved_world_index = UNIVERSE_ROOT_WORLD_INDEX;
     }
 
     int cell_index = GetIndexFromCoords(&pick_world->grid_space.space, local_point);
@@ -291,9 +292,9 @@ bool Target_ResolveCellIndexAtPoint(const Universe *u, Vector2d universe_point, 
         return false; // Point missed the rectangle: no cell slot under it.
     }
 
-    if (out_world_index)
+    if (out_world_id)
     {
-        *out_world_index = resolved_world_index;
+        *out_world_id = resolved_world_id;
     }
     if (out_cell_index)
     {
@@ -316,21 +317,23 @@ bool Target_ResolveCellPaintTarget(const Universe *u, Vector2d universe_point, V
     Universe *mutable_u = (Universe *)u;
 
     // 1. Inside the grid of the world under the point: paint in place (presence ignored).
-    int under = Universe_FindWorldAt(mutable_u, universe_point);
-    if (under >= 0 && under < mutable_u->world_count)
+    EntityId under = Universe_FindWorldAt(mutable_u, universe_point);
+    World2d *under_world = (under != INVALID_ENTITY_ID) ? Universe_GetWorldById(mutable_u, under) : NULL;
+    if (under_world)
     {
-        World2d *world = &mutable_u->worlds[under];
+        World2d *world = under_world;
         Vector2d local = ResolvePixelToWorldFrame(world, pixel_coords);
         int lx = 0, ly = 0;
         if (GetIndexFromCoords(&world->grid_space.space, local) >= 0 &&
             Space_LatticeFromLocal(&world->grid_space.space, local, &lx, &ly))
         {
-            *out_target = (CellPaintTarget){.world_index = under, .lattice_x = lx, .lattice_y = ly, .needs_growth = false};
+            *out_target = (CellPaintTarget){.world_id = under, .lattice_x = lx, .lattice_y = ly, .needs_growth = false};
             return true;
         }
     }
 
-    // 2. Outside: find the world this click would extend.
+    // 2. Outside: find the world this click would extend. The loop index is local to this scan and is turned
+    // into the world's id only when writing the result.
     for (int i = mutable_u->world_count - 1; i >= 0; i--)
     {
         World2d *world = &mutable_u->worlds[i];
@@ -348,7 +351,7 @@ bool Target_ResolveCellPaintTarget(const Universe *u, Vector2d universe_point, V
         if (WorldGrowth_TouchesPresentCell((const Cell *)space->cells.items, space->columns, space->rows,
                                            (int)space->grid_origin.x, (int)space->grid_origin.y, lx, ly))
         {
-            *out_target = (CellPaintTarget){.world_index = i, .lattice_x = lx, .lattice_y = ly, .needs_growth = true};
+            *out_target = (CellPaintTarget){.world_id = world->grid_space.object.id, .lattice_x = lx, .lattice_y = ly, .needs_growth = true};
             return true;
         }
     }
@@ -370,28 +373,29 @@ void Target_Describe(TargetRef ref, char *out, size_t out_bytes)
         return;
 
     case TARGET_KIND_WORLD:
-        // Distinguish the universe root world from a nested world index.
-        if (ref.as.world_index == UNIVERSE_ROOT_WORLD_INDEX)
+        // Distinguish the universe root world from a nested world, which is labelled by its registry slot
+        // (the same number the TREE view and World Manager show).
+        if (Universe_IsRootWorldId(&G_Universe, ref.as.world_id))
         {
             snprintf(out, out_bytes, "World: Root");
         }
         else
         {
-            snprintf(out, out_bytes, "World #%d", ref.as.world_index);
+            snprintf(out, out_bytes, "World #%u", (unsigned)EntityId_GetSlotIndex(ref.as.world_id));
         }
         return;
 
     case TARGET_KIND_CELL:
         // Cells are identified by their owning world plus absolute lattice coordinate. The owning
-        // world is labelled "Root" for the root sentinel, else by its numeric index.
-        if (ref.as.cell.world_index == UNIVERSE_ROOT_WORLD_INDEX)
+        // world is labelled "Root" for the root world, else by its registry slot number.
+        if (Universe_IsRootWorldId(&G_Universe, ref.as.cell.world_id))
         {
             snprintf(out, out_bytes, "Cell (%d,%d) (World Root)", ref.as.cell.lattice_x, ref.as.cell.lattice_y);
         }
         else
         {
-            snprintf(out, out_bytes, "Cell (%d,%d) (World %d)",
-                     ref.as.cell.lattice_x, ref.as.cell.lattice_y, ref.as.cell.world_index);
+            snprintf(out, out_bytes, "Cell (%d,%d) (World %u)",
+                     ref.as.cell.lattice_x, ref.as.cell.lattice_y, (unsigned)EntityId_GetSlotIndex(ref.as.cell.world_id));
         }
         return;
 

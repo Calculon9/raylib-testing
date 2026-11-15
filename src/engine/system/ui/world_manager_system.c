@@ -152,7 +152,7 @@ static void WorldManager_ResolveTargets(WMTargets *out)
         out->from_context = true;
         out->count = 1;
         out->primary = (TargetRef){ .kind = TARGET_KIND_WORLD,
-                                    .as.world_index = UIState_GetContextWorldIndex() };
+                                    .as.world_id = UIState_GetContextWorldId() };
     }
     else
     {
@@ -161,7 +161,7 @@ static void WorldManager_ResolveTargets(WMTargets *out)
     }
 
     out->is_root = out->kind == TARGET_KIND_WORLD && out->count == 1 &&
-                   out->primary.as.world_index == UNIVERSE_ROOT_WORLD_INDEX;
+                   Universe_IsRootWorldId(&G_Universe, out->primary.as.world_id);
 }
 
 // The primary shown world, or NULL when the panel shows cells or the ref is stale.
@@ -171,12 +171,18 @@ static World2d *WorldManager_PrimaryWorld(const WMTargets *targets)
     {
         return NULL;
     }
-    return Universe_GetWorld(&G_Universe, targets->primary.as.world_index);
+    return Universe_GetWorldById(&G_Universe, targets->primary.as.world_id);
 }
 
-// Collect the nested world indices (>= 0) the DELETE WORLD button would delete: the selected worlds,
-// or the context world when it is shown by fallback. Root is never deletable. Returns the count.
-static int WorldManager_CollectDeletableWorlds(const WMTargets *targets, int *indices, int capacity)
+// True when a world id may be offered for deletion: a valid id that is not the root world.
+static bool WorldManager_IsDeletableWorldId(EntityId world_id)
+{
+    return world_id != INVALID_ENTITY_ID && !Universe_IsRootWorldId(&G_Universe, world_id);
+}
+
+// Collect the nested world ids the DELETE WORLD button would delete: the selected worlds, or the
+// context world when it is shown by fallback. Root is never deletable. Returns the count.
+static int WorldManager_CollectDeletableWorlds(const WMTargets *targets, EntityId *world_ids, int capacity)
 {
     int total = 0;
     if (targets->kind != TARGET_KIND_WORLD)
@@ -185,9 +191,9 @@ static int WorldManager_CollectDeletableWorlds(const WMTargets *targets, int *in
     }
     if (targets->from_context)
     {
-        if (targets->primary.as.world_index >= 0 && capacity > 0)
+        if (WorldManager_IsDeletableWorldId(targets->primary.as.world_id) && capacity > 0)
         {
-            indices[total++] = targets->primary.as.world_index;
+            world_ids[total++] = targets->primary.as.world_id;
         }
         return total;
     }
@@ -196,9 +202,9 @@ static int WorldManager_CollectDeletableWorlds(const WMTargets *targets, int *in
     for (int i = 0; i < count && total < capacity; i++)
     {
         TargetRef ref;
-        if (SelectionSet_Get(i, &ref) && ref.kind == TARGET_KIND_WORLD && ref.as.world_index >= 0)
+        if (SelectionSet_Get(i, &ref) && ref.kind == TARGET_KIND_WORLD && WorldManager_IsDeletableWorldId(ref.as.world_id))
         {
-            indices[total++] = ref.as.world_index;
+            world_ids[total++] = ref.as.world_id;
         }
     }
     return total;
@@ -259,9 +265,11 @@ static BindingValue WorldManager_QueryHeader(const WMTargets *targets, bool want
     }
     else if (targets->kind == TARGET_KIND_WORLD)
     {
-        int index = targets->primary.as.world_index;
+        // Worlds are labelled by their registry slot (the TREE view's number); the i/N ordinal in the
+        // sub-line is display-only and comes from the world's current array position.
+        EntityId world_id = targets->primary.as.world_id;
         World2d *world = WorldManager_PrimaryWorld(targets);
-        bool root = (index == UNIVERSE_ROOT_WORLD_INDEX);
+        bool root = Universe_IsRootWorldId(&G_Universe, world_id);
         if (!want_sub)
         {
             if (root)
@@ -270,7 +278,7 @@ static BindingValue WorldManager_QueryHeader(const WMTargets *targets, bool want
             }
             else
             {
-                snprintf(out, out_bytes, "WORLD #%d", index);
+                snprintf(out, out_bytes, "WORLD #%u", (unsigned)EntityId_GetSlotIndex(world_id));
             }
         }
         else if (!world)
@@ -283,7 +291,8 @@ static BindingValue WorldManager_QueryHeader(const WMTargets *targets, bool want
         }
         else
         {
-            snprintf(out, out_bytes, "%d/%d  res %dx%d  objects %d", index + 1, GetWorldCount(),
+            snprintf(out, out_bytes, "%d/%d  res %dx%d  objects %d",
+                     Universe_GetWorldIndexById(&G_Universe, world_id) + 1, GetWorldCount(),
                      (int)world->grid_space.space.columns, (int)world->grid_space.space.rows,
                      (int)world->objects.count);
         }
@@ -297,14 +306,24 @@ static BindingValue WorldManager_QueryHeader(const WMTargets *targets, bool want
         }
         else
         {
-            Cell *cell = UIState_ResolveCellRef(ref);
-            if (cell)
+            // The owning world reads ROOT for the root world, else its registry slot number.
+            char world_label[16];
+            if (Universe_IsRootWorldId(&G_Universe, ref.as.cell.world_id))
             {
-                snprintf(out, out_bytes, "world %d  tile %d", ref.as.cell.world_index, (int)cell->tile_type);
+                snprintf(world_label, sizeof(world_label), "ROOT");
             }
             else
             {
-                snprintf(out, out_bytes, "world %d  tile -", ref.as.cell.world_index);
+                snprintf(world_label, sizeof(world_label), "%u", (unsigned)EntityId_GetSlotIndex(ref.as.cell.world_id));
+            }
+            Cell *cell = UIState_ResolveCellRef(ref);
+            if (cell)
+            {
+                snprintf(out, out_bytes, "world %s  tile %d", world_label, (int)cell->tile_type);
+            }
+            else
+            {
+                snprintf(out, out_bytes, "world %s  tile -", world_label);
             }
         }
     }
@@ -324,7 +343,7 @@ static BindingValue WorldManager_QueryWorldField(const WMTargets *targets, WMFie
     {
         return (BindingValue){ .type = BIND_INT, .as.i = (int)world->objects.count };
     }
-    if (targets->primary.as.world_index < 0)
+    if (Universe_IsRootWorldId(&G_Universe, targets->primary.as.world_id))
     {
         return WorldManager_Text("N/A");
     }
@@ -448,8 +467,10 @@ static bool WorldManager_Write(int key, BindingValue value)
     }
 
     // World fields: nested worlds only (root is read-only).
-    int index = targets.primary.as.world_index;
-    World2d *world = (targets.kind == TARGET_KIND_WORLD && index >= 0) ? Universe_GetWorld(&G_Universe, index) : NULL;
+    EntityId world_id = targets.primary.as.world_id;
+    World2d *world = (targets.kind == TARGET_KIND_WORLD && !Universe_IsRootWorldId(&G_Universe, world_id))
+                         ? Universe_GetWorldById(&G_Universe, world_id)
+                         : NULL;
     if (!world)
     {
         return false;
@@ -490,7 +511,7 @@ static bool WorldManager_Write(int key, BindingValue value)
         Basis2d current = world->grid_space.space.frame.basis;
         Vector2d new_u = (field == WM_FIELD_BASIS_U) ? value.as.v : current.u;
         Vector2d new_v = (field == WM_FIELD_BASIS_V) ? value.as.v : current.v;
-        return Universe_SetWorldBasis(&G_Universe, index, new_u, new_v);
+        return Universe_SetWorldBasis(&G_Universe, world_id, new_u, new_v);
     }
 
     default:
@@ -606,16 +627,15 @@ static void HandleKindChipClick(UIElement *chip)
     }
 }
 
-// DELETE WORLD: enqueue deletes for the shown worlds, highest index first (shared with the DELETE
-// key). The selection is left alone; the delete command clears it as the DELETE key's does.
+// DELETE WORLD: enqueue deletes for the shown worlds by id (shared with the DELETE key). The selection is left alone; the delete command clears it as the DELETE key's does.
 static void HandleDeleteWorldsClick(UIElement *button)
 {
     (void)button;
-    int indices[UNIVERSE_MAX_WORLDS];
-    int count = WorldManager_CollectDeletableWorlds(&s_wm_targets, indices, UNIVERSE_MAX_WORLDS);
+    EntityId world_ids[UNIVERSE_MAX_WORLDS];
+    int count = WorldManager_CollectDeletableWorlds(&s_wm_targets, world_ids, UNIVERSE_MAX_WORLDS);
     if (count > 0)
     {
-        EnqueueDeleteWorldsDescending(indices, count);
+        EnqueueDeleteWorlds(world_ids, count);
     }
 }
 

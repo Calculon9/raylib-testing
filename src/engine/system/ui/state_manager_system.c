@@ -868,14 +868,24 @@ static BindingValue StateManager_QueryHeader(int key)
     }
     else
     {
-        // World index comes from the universe lookup, as RefreshPhysView does.
-        int world_index = -1;
-        Newtonoid2d *o = Universe_GetEntityByID(&G_Universe, ref.as.entity, &world_index);
+        // The owning world comes from the universe lookup and is labelled like the TREE view:
+        // ROOT for the root world, else its registry slot number.
+        EntityId owner_world_id = INVALID_ENTITY_ID;
+        Newtonoid2d *o = Universe_GetEntityByID(&G_Universe, ref.as.entity, &owner_world_id);
         if (o)
         {
-            snprintf(out, out_bytes, "SLOT %u GEN %u WORLD %d",
+            char world_label[16];
+            if (Universe_IsRootWorldId(&G_Universe, owner_world_id))
+            {
+                snprintf(world_label, sizeof(world_label), "ROOT");
+            }
+            else
+            {
+                snprintf(world_label, sizeof(world_label), "%u", (unsigned)EntityId_GetSlotIndex(owner_world_id));
+            }
+            snprintf(out, out_bytes, "SLOT %u GEN %u WORLD %s",
                      (unsigned)EntityId_GetSlotIndex(ref.as.entity),
-                     (unsigned)EntityId_GetGeneration(ref.as.entity), world_index);
+                     (unsigned)EntityId_GetGeneration(ref.as.entity), world_label);
         }
         else
         {

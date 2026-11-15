@@ -186,9 +186,10 @@ typedef struct UniverseDebugSnapshot
     Vector2d viewport_local_center;
     float viewport_ppu_u;
     float viewport_ppu_v;
-    int selected_index;
-    int hovered_world_index;
-    int target_world_index;
+    // Display-only world numbers (registry slot, -1 for none/root); never read back into logic.
+    int selected_world_slot;
+    int hovered_world_slot;
+    int target_world_slot;
     int world_cell_index;
     float camera_zoom;
     float camera_rotation;
@@ -341,12 +342,12 @@ static void DrawDashboardUniverseSection(int col_x, int *row_y, int row_step,
                       debug_snapshot.parent_local.x, debug_snapshot.parent_local.y);
     DrawDashboardRowf(col_x, row_y, row_step, body_color, line, line_size,
                       "Context world: %d   Hovered world: %d",
-                      debug_snapshot.selected_index, debug_snapshot.hovered_world_index);
+                      debug_snapshot.selected_world_slot, debug_snapshot.hovered_world_slot);
 
     if (debug_snapshot.has_child_local)
     {
         DrawDashboardRowf(col_x, row_y, row_step, body_color, line, line_size,
-                          "Child local[%d]: (%.3f, %.3f)", debug_snapshot.target_world_index,
+                          "Child local[%d]: (%.3f, %.3f)", debug_snapshot.target_world_slot,
                           debug_snapshot.child_local.x, debug_snapshot.child_local.y);
         DrawDashboardRowf(col_x, row_y, row_step, body_color, line, line_size,
                           "Child origin: (%.3f, %.3f)",
@@ -553,6 +554,12 @@ void Diagnostics_DrawDashboard(void)
     DrawDebugDashboard();
 }
 
+// Display number for a world id in the dashboard: its registry slot, or -1 for "none".
+static int Diagnostics_WorldSlotOrNone(EntityId world_id)
+{
+    return (world_id != INVALID_ENTITY_ID) ? (int)EntityId_GetSlotIndex(world_id) : -1;
+}
+
 // Recompute the universe diagnostics snapshot for the current frame.
 void Diagnostics_UpdateSnapshot(void)
 {
@@ -571,24 +578,23 @@ void Diagnostics_UpdateSnapshot(void)
 
     Vector2d parent_local = ResolvePixelToWorldFrame(&G_Universe.root_world, pixel);
 
-    // Context world as the fallback target; the root sentinel is normalised to -1 (no nested world).
-    int selected_index = UIState_GetContextWorldIndex();
-    if (selected_index < 0)
+    // Context world as the fallback target; the root counts as "no nested world" (INVALID_ENTITY_ID).
+    EntityId selected_world_id = UIState_GetContextWorldId();
+    if (Universe_IsRootWorldId(&G_Universe, selected_world_id))
     {
-        selected_index = -1;
+        selected_world_id = INVALID_ENTITY_ID;
     }
-    int hovered_world_index = Universe_FindWorldAt(&G_Universe, parent_local);
-    int target_world_index = (hovered_world_index >= 0) ? hovered_world_index : selected_index;
+    EntityId hovered_world_id = Universe_FindWorldAt(&G_Universe, parent_local);
+    EntityId target_world_id = (hovered_world_id != INVALID_ENTITY_ID) ? hovered_world_id : selected_world_id;
 
     bool has_child_local = false;
     Vector2d child_origin_in_parent = ZERO_VECTOR_2D;
     Vector2d child_local = ZERO_VECTOR_2D;
     int world_cell_index = -1;
 
-    if (target_world_index >= 0 && target_world_index < G_Universe.world_count)
+    World2d *world = (target_world_id != INVALID_ENTITY_ID) ? Universe_GetWorldById(&G_Universe, target_world_id) : NULL;
+    if (world)
     {
-        World2d *world = &G_Universe.worlds[target_world_index];
-
         has_child_local = true;
         child_local = ResolvePixelToWorldFrame(world, pixel);
 
@@ -611,9 +617,9 @@ void Diagnostics_UpdateSnapshot(void)
     debug_snapshot.viewport_local_center = ResolveGameViewportLocalCenter();
     debug_snapshot.viewport_ppu_u = VectorMagnitude_2d(game_viewport.pixel_u);
     debug_snapshot.viewport_ppu_v = VectorMagnitude_2d(game_viewport.pixel_v);
-    debug_snapshot.selected_index = selected_index;
-    debug_snapshot.hovered_world_index = hovered_world_index;
-    debug_snapshot.target_world_index = target_world_index;
+    debug_snapshot.selected_world_slot = Diagnostics_WorldSlotOrNone(selected_world_id);
+    debug_snapshot.hovered_world_slot = Diagnostics_WorldSlotOrNone(hovered_world_id);
+    debug_snapshot.target_world_slot = Diagnostics_WorldSlotOrNone(target_world_id);
     debug_snapshot.world_cell_index = world_cell_index;
     debug_snapshot.camera_zoom = G_Universe.camera.zoom;
     debug_snapshot.camera_rotation = G_Universe.camera.rotation;

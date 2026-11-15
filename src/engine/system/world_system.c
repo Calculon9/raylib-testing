@@ -172,7 +172,7 @@ static void RestoreDraggedEntitiesMotion(void)
 // skipped when it is stale (resolves to NULL) or lives in a different world than the dragged entity
 // (cross-world multi-move is out of scope). Every snapshot entry records the member's base anchor
 // and pauses its physics, mirroring the single-entity SnapshotDraggedEntityMotion for each member.
-static void SnapshotSelectionMotion(int source_world_index)
+static void SnapshotSelectionMotion(EntityId source_world_id)
 {
     DragMotion_Reset();
 
@@ -185,12 +185,12 @@ static void SnapshotSelectionMotion(int source_world_index)
             continue;
         }
 
-        int member_world_index = -1;
+        EntityId member_world_id = INVALID_ENTITY_ID;
         Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, member->as.entity,
-                                                     &member_world_index);
+                                                     &member_world_id);
 
         // Skip stale ids and out-of-world members (intra-world scope only).
-        if (!entity || member_world_index != source_world_index)
+        if (!entity || member_world_id != source_world_id)
         {
             continue;
         }
@@ -556,13 +556,13 @@ static InputRouteResult TryHandleFireProjectile(const InputFrame *input, InputRo
     {
         // Re-resolve through the generation-checked registry immediately before firing: an earlier
         // shot in this loop may have changed the world (reallocation, or a deletion).
-        int shooter_world_index = -1;
-        Newtonoid2d *shooter = Universe_GetEntityByID(&G_Universe, shooter_ids[index], &shooter_world_index);
+        EntityId shooter_world_id = INVALID_ENTITY_ID;
+        Newtonoid2d *shooter = Universe_GetEntityByID(&G_Universe, shooter_ids[index], &shooter_world_id);
         if (!shooter || !(shooter->status_flags & ENTITY_STATUS_FLAG_ALIVE) || IsProjectile(shooter))
         {
             continue;
         }
-        World2d *shooter_world = Universe_GetWorld(&G_Universe, shooter_world_index);
+        World2d *shooter_world = Universe_GetWorldById(&G_Universe, shooter_world_id);
         if (!shooter_world || !EntityRegistry_GetLauncher(shooter->id))
         {
             continue;
@@ -612,8 +612,8 @@ bool WorldSystem_ArmEntityDragById(EntityId id, bool modified)
         return false;
     }
 
-    int dragged_world_index = -1;
-    Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, id, &dragged_world_index);
+    EntityId dragged_world_id = INVALID_ENTITY_ID;
+    Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, id, &dragged_world_id);
     if (!entity)
     {
         return false; // stale id -> nothing to arm
@@ -636,9 +636,9 @@ bool WorldSystem_ArmEntityDragById(EntityId id, bool modified)
             {
                 continue;
             }
-            int member_world_index = -1;
-            if (Universe_GetEntityByID(&G_Universe, member->as.entity, &member_world_index) &&
-                member_world_index == dragged_world_index)
+            EntityId member_world_id = INVALID_ENTITY_ID;
+            if (Universe_GetEntityByID(&G_Universe, member->as.entity, &member_world_id) &&
+                member_world_id == dragged_world_id)
             {
                 in_world_entity_members++;
             }
@@ -650,7 +650,7 @@ bool WorldSystem_ArmEntityDragById(EntityId id, bool modified)
             // snapshot every in-world member and capture on the dragged entity.
             UIState_SyncPrimaryFieldsFromSet();
             g_multi_move_active = true;
-            SnapshotSelectionMotion(dragged_world_index);
+            SnapshotSelectionMotion(dragged_world_id);
             DragInteraction_BeginCapture(game_drag_ctx, DRAG_TARGET_WORLD_ENTITY, entity,
                                          entity->anchor_position);
             return true;
@@ -741,7 +741,7 @@ static void HandleIntraWorldEntityDrag(Newtonoid2d *dragged,
 // double-move guard.
 static void HandleIntraWorldMultiEntityDrag(DragInteractionState *game_drag_ctx,
                                             World2d *source_world,
-                                            int source_world_index)
+                                            EntityId source_world_id)
 {
     Vector2d drag_delta_world = ComputeIntraWorldDragDelta(source_world, game_drag_ctx);
 
@@ -749,10 +749,10 @@ static void HandleIntraWorldMultiEntityDrag(DragInteractionState *game_drag_ctx,
     LArray_ForEach(&g_drag_motion_snapshots, EntityDragMotionSnapshot *, snapshot)
     {
         // Re-resolve the id live so a member deleted mid-drag is silently skipped (stale guard).
-        int member_world_index = -1;
+        EntityId member_world_id = INVALID_ENTITY_ID;
         Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, snapshot->entity->id,
-                                                     &member_world_index);
-        if (!entity || member_world_index != source_world_index)
+                                                     &member_world_id);
+        if (!entity || member_world_id != source_world_id)
         {
             continue;
         }
@@ -764,8 +764,8 @@ static void HandleIntraWorldMultiEntityDrag(DragInteractionState *game_drag_ctx,
 // Queue transfer when a dragged entity crosses into a different world.
 static void HandleInterWorldEntityDrag(Newtonoid2d *dragged,
                                        World2d *destination_world,
-                                       int source_world_index,
-                                       int destination_world_index,
+                                       EntityId source_world_id,
+                                       EntityId destination_world_id,
                                        Vector2d uni_coords,
                                        DragInteractionState *game_drag_ctx)
 {
@@ -778,10 +778,10 @@ static void HandleInterWorldEntityDrag(Newtonoid2d *dragged,
     game_drag_ctx->pointer_state.previous_pos = game_drag_ctx->pointer_state.current_pos;
 
     Vector2d pointer_px = game_drag_ctx->pointer_state.current_pos;
-    LOG_INFO("DRAG_TRANSFER enqueue: entity=%d src_world=%d dst_world=%d pointer_px=(%.2f,%.2f) uni=(%.2f,%.2f)\n",
+    LOG_INFO("DRAG_TRANSFER enqueue: entity=%d src_world=#%u dst_world=#%u pointer_px=(%.2f,%.2f) uni=(%.2f,%.2f)\n",
              dragged->id,
-             source_world_index,
-             destination_world_index,
+             (unsigned)EntityId_GetSlotIndex(source_world_id),
+             (unsigned)EntityId_GetSlotIndex(destination_world_id),
              pointer_px.x,
              pointer_px.y,
              uni_coords.x,
@@ -798,8 +798,8 @@ static void HandleInterWorldEntityDrag(Newtonoid2d *dragged,
     }
 
     EnqueueMoveEntity(dragged->id,
-                      source_world_index,
-                      destination_world_index,
+                      source_world_id,
+                      destination_world_id,
                       destination_world->grid_space.object.id,
                       current_world_coords,
                       dragged_role_mask,
@@ -817,20 +817,21 @@ static void HandleCapturedEntityDrag(DragInteractionState *game_drag_ctx)
     }
 
     Newtonoid2d *dragged = (Newtonoid2d *)game_drag_ctx->target;
-    int source_world_index = -1;
+    EntityId source_world_id = INVALID_ENTITY_ID;
     if (dragged)
     {
-        Universe_GetEntityByID(&G_Universe, dragged->id, &source_world_index);
+        Universe_GetEntityByID(&G_Universe, dragged->id, &source_world_id);
     }
 
-    World2d *source_world = Universe_GetWorld(&G_Universe, source_world_index);
+    World2d *source_world = Universe_GetWorldById(&G_Universe, source_world_id);
     Vector2d uni_coords = ResolvePixelToWorldFrame(&G_Universe.root_world,
                                                     game_drag_ctx->pointer_state.current_pos);
 
-    int destination_world_index = Universe_FindWorldAt(&G_Universe, uni_coords);
-    if (destination_world_index < 0)
+    // No nested world under the pointer (INVALID_ENTITY_ID) means the destination is the root world.
+    EntityId destination_world_id = Universe_FindWorldAt(&G_Universe, uni_coords);
+    if (destination_world_id == INVALID_ENTITY_ID)
     {
-        destination_world_index = UNIVERSE_ROOT_WORLD_INDEX;
+        destination_world_id = Universe_GetRootWorldId(&G_Universe);
     }
     else
     {
@@ -839,32 +840,31 @@ static void HandleCapturedEntityDrag(DragInteractionState *game_drag_ctx)
         // takes the same cross-world path as dragging out of the world's rectangle. The cell is
         // sampled with the same pointer-to-world-frame conversion the transfer itself uses.
         // (Universe_FindWorldAt is left untouched so picking and painting still reach holes.)
-        World2d *candidate_world = Universe_GetWorld(&G_Universe, destination_world_index);
+        World2d *candidate_world = Universe_GetWorldById(&G_Universe, destination_world_id);
         if (candidate_world)
         {
             Vector2d candidate_local = ResolvePixelToWorldFrame(
                 candidate_world, game_drag_ctx->pointer_state.current_pos);
             if (!Space_IsPointInPresentCell(&candidate_world->grid_space.space, candidate_local))
             {
-                destination_world_index = UNIVERSE_ROOT_WORLD_INDEX;
+                destination_world_id = Universe_GetRootWorldId(&G_Universe);
             }
         }
     }
 
-    World2d *destination_world = Universe_GetWorld(&G_Universe,
-                                                   destination_world_index);
+    World2d *destination_world = Universe_GetWorldById(&G_Universe, destination_world_id);
     if (!dragged || !source_world || !destination_world)
     {
         return;
     }
 
-    if (source_world_index == destination_world_index)
+    if (source_world_id == destination_world_id)
     {
         // Multi-move applies the same delta to every selected in-world entity; the single path
         // moves only the dragged entity. Both share MoveEntityByDragDelta, so the maths is identical.
         if (g_multi_move_active)
         {
-            HandleIntraWorldMultiEntityDrag(game_drag_ctx, source_world, source_world_index);
+            HandleIntraWorldMultiEntityDrag(game_drag_ctx, source_world, source_world_id);
         }
         else
         {
@@ -878,8 +878,8 @@ static void HandleCapturedEntityDrag(DragInteractionState *game_drag_ctx)
         // other selected members (and any member living in another world) are not moved.
         HandleInterWorldEntityDrag(dragged,
                                    destination_world,
-                                   source_world_index,
-                                   destination_world_index,
+                                   source_world_id,
+                                   destination_world_id,
                                    uni_coords,
                                    game_drag_ctx);
     }
@@ -984,8 +984,9 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
             continue;
         }
 
-        // The world's cached bounds overlap the box: select the world itself.
-        SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_WORLD, .as.world_index = i });
+        // The world's cached bounds overlap the box: select the world itself (by its stable id; the
+        // loop index is local to this scan).
+        SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_WORLD, .as.world_id = w->grid_space.object.id });
 
         // Convert the pixel corners into this world's local frame and test its entities there.
         Vector2d loc_corners[2] = {
@@ -1055,15 +1056,17 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
         bool root_entity_hit = ResolveClosestEntityAt(&G_Universe.root_world,
                                                        click_universe_coords,
                                                        NULL, NULL, NULL, 0, NULL) != NULL;
-        int clicked_world_index = Universe_FindWorldAt(&G_Universe, click_universe_coords);
-        if (root_entity_hit || clicked_world_index < 0)
+        // INVALID_ENTITY_ID means no nested world under the click, so the root world is active.
+        EntityId clicked_world_id = Universe_FindWorldAt(&G_Universe, click_universe_coords);
+        World2d *clicked_world = Universe_GetWorldById(&G_Universe, clicked_world_id);
+        if (root_entity_hit || !clicked_world)
         {
             active_world = &G_Universe.root_world;
             click_world_coords = click_universe_coords;
         }
         else
         {
-            active_world = Universe_GetWorld(&G_Universe, clicked_world_index);
+            active_world = clicked_world;
             click_world_coords = ResolvePixelToWorldFrame(active_world, click_pixel_coords);
         }
     }

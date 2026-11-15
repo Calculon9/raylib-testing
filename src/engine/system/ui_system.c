@@ -151,9 +151,9 @@ static bool SelectionSet_RefsEqual(TargetRef a, TargetRef b)
         case TARGET_KIND_ENTITY:
             return a.as.entity == b.as.entity;
         case TARGET_KIND_WORLD:
-            return a.as.world_index == b.as.world_index;
+            return a.as.world_id == b.as.world_id;
         case TARGET_KIND_CELL:
-            return a.as.cell.world_index == b.as.cell.world_index &&
+            return a.as.cell.world_id == b.as.cell.world_id &&
                    a.as.cell.lattice_x == b.as.cell.lattice_x &&
                    a.as.cell.lattice_y == b.as.cell.lattice_y;
         default:
@@ -299,7 +299,7 @@ void UIState_SetSelection(Newtonoid2d *object, Cell *cell, int cell_index)
 
     // Capture the context world BEFORE the clear below: it is derived from the set's primary, so an
     // emptied set would always report ROOT.
-    int ref_world_index = UIState_GetContextWorldIndex();
+    EntityId ref_world_id = UIState_GetContextWorldId();
 
     // Mirror a single-selection replace into the central set: clear it, then add the one member
     // this write represents (entity, else cell, else nothing). This makes every existing
@@ -313,7 +313,7 @@ void UIState_SetSelection(Newtonoid2d *object, Cell *cell, int cell_index)
     {
         // A cell-only selection records a CELL ref for the context world captured above,
         // matching the info strip's existing owning-world resolution.
-        World2d *ref_world = Universe_GetWorld(&G_Universe, ref_world_index);
+        World2d *ref_world = Universe_GetWorldById(&G_Universe, ref_world_id);
         // Convert the caller's dense index to an ABSOLUTE lattice coordinate (grid_origin + column/row),
         // because a dense index goes stale when the world grows but a lattice coordinate does not.
         if (ref_world && ref_world->grid_space.space.columns > 0 &&
@@ -323,7 +323,7 @@ void UIState_SetSelection(Newtonoid2d *object, Cell *cell, int cell_index)
             SelectionSet_Add((TargetRef){
                 .kind = TARGET_KIND_CELL,
                 .as.cell = {
-                    .world_index = ref_world_index,
+                    .world_id = ref_world_id,
                     .lattice_x = (int)ref_space->grid_origin.x + (cell_index % ref_space->columns),
                     .lattice_y = (int)ref_space->grid_origin.y + (cell_index / ref_space->columns),
                 },
@@ -346,42 +346,42 @@ void UIState_SetSelection(Newtonoid2d *object, Cell *cell, int cell_index)
     }
 }
 
-// Derive the context world index from the SelectionSet primary (no stored copy): a world primary is
+// Derive the context world id from the SelectionSet primary (no stored copy): a world primary is
 // that world, an entity primary is its owning world, a cell primary is the cell's world. An empty
-// set, or a primary that no longer resolves to a live world, yields the root sentinel.
-int UIState_GetContextWorldIndex(void)
+// set, or a primary that no longer resolves to a live world, yields the root world's id.
+EntityId UIState_GetContextWorldId(void)
 {
     TargetRef primary = SelectionSet_Primary();
-    int world_index = UNIVERSE_ROOT_WORLD_INDEX;
+    EntityId world_id = INVALID_ENTITY_ID;
 
     switch (primary.kind)
     {
         case TARGET_KIND_WORLD:
-            world_index = primary.as.world_index;
+            world_id = primary.as.world_id;
             break;
         case TARGET_KIND_ENTITY:
-            // Universe_GetEntityByID reports the owning world index (-1 when unresolved).
-            if (!Universe_GetEntityByID(&G_Universe, primary.as.entity, &world_index))
+            // Universe_GetEntityByID reports the owning world's id; it is left INVALID when unresolved.
+            if (!Universe_GetEntityByID(&G_Universe, primary.as.entity, &world_id))
             {
-                world_index = UNIVERSE_ROOT_WORLD_INDEX;
+                world_id = INVALID_ENTITY_ID;
             }
             break;
         case TARGET_KIND_CELL:
-            world_index = primary.as.cell.world_index;
+            world_id = primary.as.cell.world_id;
             break;
         case TARGET_KIND_NONE:
         default:
             break;
     }
 
-    // Stale or unresolved indices (including -1) fall back to root.
-    return Universe_GetWorld(&G_Universe, world_index) ? world_index : UNIVERSE_ROOT_WORLD_INDEX;
+    // Stale or unresolved ids (including INVALID_ENTITY_ID) fall back to root.
+    return Universe_GetWorldById(&G_Universe, world_id) ? world_id : Universe_GetRootWorldId(&G_Universe);
 }
 
-// Resolve the context world; never NULL because the index always falls back to the root world.
+// Resolve the context world; never NULL because the id always falls back to the root world.
 World2d *UIState_GetContextWorld(void)
 {
-    return Universe_GetWorld(&G_Universe, UIState_GetContextWorldIndex());
+    return Universe_GetWorldById(&G_Universe, UIState_GetContextWorldId());
 }
 
 // Re-derive the single-valued primary fields (selected_object_id / selected_object) from the
@@ -505,21 +505,15 @@ void UIState_ValidateSelectionSet(void)
                             Universe_GetEntityByID(&G_Universe, member->as.entity, NULL) == NULL;
                     break;
                 case TARGET_KIND_WORLD:
-                    // Drop worlds whose index is out of range (the root sentinel stays valid).
-                    stale = member->as.world_index != UNIVERSE_ROOT_WORLD_INDEX &&
-                            (member->as.world_index < 0 ||
-                             member->as.world_index >= Universe_GetWorldCount(&G_Universe));
+                    // Drop worlds whose id no longer resolves (the root world is always live).
+                    stale = Universe_GetWorldById(&G_Universe, member->as.world_id) == NULL;
                     break;
                 case TARGET_KIND_CELL:
-                    // Validate a cell via its owning world index, then confirm the lattice coordinate
+                    // Validate a cell via its owning world id, then confirm the lattice coordinate
                     // still lies inside that world's grid (a trim shrinks it, dropping selections in the removed
                     // absent margin).
-                    stale = member->as.cell.world_index != UNIVERSE_ROOT_WORLD_INDEX &&
-                            (member->as.cell.world_index < 0 ||
-                             member->as.cell.world_index >= Universe_GetWorldCount(&G_Universe));
-                    if (!stale)
                     {
-                        World2d *member_world = Universe_GetWorld(&G_Universe, member->as.cell.world_index);
+                        World2d *member_world = Universe_GetWorldById(&G_Universe, member->as.cell.world_id);
                         stale = !member_world ||
                                 Space_IndexFromLattice(&member_world->grid_space.space,
                                                        member->as.cell.lattice_x, member->as.cell.lattice_y) < 0;
@@ -577,7 +571,7 @@ void UIState_ClearSelectedCell(void)
 }
 
 // Resolve the currently-selected cell LIVE from the central SelectionSet's primary member each
-// call. The clicked cell is already recorded as a TARGET_KIND_CELL ref (world_index + cell_index)
+// call. The clicked cell is already recorded as a TARGET_KIND_CELL ref (world_id + lattice coordinate)
 // by Target_ResolveAtPoint / CommitClickSelection, so this derives the selected cell from that
 // single source of truth rather than from a cached Cell* field. Resolving by index every call is
 // deliberate: cells live in a per-frame-reset DArray and the buffer can be rebuilt, so a retained
@@ -599,8 +593,8 @@ Cell *UIState_ResolveCellRef(TargetRef ref)
         return NULL;
     }
 
-    // Resolve the owning world (handles the UNIVERSE_ROOT_WORLD_INDEX sentinel via Universe_GetWorld).
-    World2d *world = Universe_GetWorld(&G_Universe, ref.as.cell.world_index);
+    // Resolve the owning world by id (root or nested); a deleted world resolves to NULL.
+    World2d *world = Universe_GetWorldById(&G_Universe, ref.as.cell.world_id);
     if (!world)
     {
         return NULL;
@@ -620,7 +614,7 @@ int UIState_GetCellIndexForRef(TargetRef ref)
     {
         return -1;
     }
-    World2d *world = Universe_GetWorld(&G_Universe, ref.as.cell.world_index);
+    World2d *world = Universe_GetWorldById(&G_Universe, ref.as.cell.world_id);
     return world ? Space_IndexFromLattice(&world->grid_space.space, ref.as.cell.lattice_x, ref.as.cell.lattice_y) : -1;
 }
 // Report the selected cell's index from the SelectionSet primary, or -1 when the primary is not a
@@ -634,7 +628,7 @@ int UIState_GetSelectedCellIndex(void)
 int UIState_GetCellOccupancyForRef(TargetRef ref)
 {
     int index = UIState_GetCellIndexForRef(ref);
-    World2d *world = (index >= 0) ? Universe_GetWorld(&G_Universe, ref.as.cell.world_index) : NULL;
+    World2d *world = (index >= 0) ? Universe_GetWorldById(&G_Universe, ref.as.cell.world_id) : NULL;
     return world ? CellOccupancy_Count(&world->cell_occupancy, index) : 0;
 }
 // Report how many entities the selected cell currently lists in its world's occupancy store, or 0

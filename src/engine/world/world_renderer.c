@@ -268,13 +268,13 @@ void WorldRenderer_DrawSelectionHighlights(Universe *universe)
         {
             case TARGET_KIND_ENTITY:
             {
-                int world_index = 0;
-                Newtonoid2d *entity = Universe_GetEntityByID(universe, ref->as.entity, &world_index);
+                EntityId owning_world_id = INVALID_ENTITY_ID;
+                Newtonoid2d *entity = Universe_GetEntityByID(universe, ref->as.entity, &owning_world_id);
                 if (!entity)
                 {
                     break;
                 }
-                World2d *owning_world = Universe_GetWorld(universe, world_index);
+                World2d *owning_world = Universe_GetWorldById(universe, owning_world_id);
                 if (!owning_world)
                 {
                     break;
@@ -287,7 +287,7 @@ void WorldRenderer_DrawSelectionHighlights(Universe *universe)
             }
             case TARGET_KIND_WORLD:
             {
-                World2d *world = Universe_GetWorld(universe, ref->as.world_index);
+                World2d *world = Universe_GetWorldById(universe, ref->as.world_id);
                 if (!world || !world->bounds_valid)
                 {
                     break;

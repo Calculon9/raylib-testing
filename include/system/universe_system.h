@@ -23,13 +23,14 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport);
 void DrawUniverse(void);
 
 // Create a world; when `select` is true the new world replaces the selection (becoming the context world).
-int CreateNewWorld(bool select);
-int CreateNewWorld_Preset(bool select, CoordinateSpacePreset preset);
+// Returns the new world's id, or INVALID_ENTITY_ID on failure.
+EntityId CreateNewWorld(bool select);
+// Create a world with a coordinate-space preset for this call only; returns its id or INVALID_ENTITY_ID.
+EntityId CreateNewWorld_Preset(bool select, CoordinateSpacePreset preset);
 
-// Enqueue deletes for world indices in descending order (sorts `indices` in place); returns the number enqueued.
-int EnqueueDeleteWorldsDescending(int *indices, int count);
+// Enqueue a delete for each world id (order does not matter: ids resolve independently); returns the number enqueued.
+int EnqueueDeleteWorlds(const EntityId *world_ids, int count);
 int GetWorldCount(void);
-World2d *GetWorldByIndex(int index);
 
 Vector2d *GetNextWorldSpawnOriginPtr(void);
 Vector2d *GetNextWorldResolutionPtr(void);
