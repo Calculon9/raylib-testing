@@ -428,9 +428,12 @@ static void ExecuteCommandInternal(Command *c)
         if (entity && owner_world)
         {
             DeregisterEntity(owner_world, entity_id);
-            if (UIState_GetSelectedObjectId() == entity_id)
+            // Drop only the deleted entity from the selection (survivors stay selected and the next
+            // member becomes primary). UIState_ClearSelectedObject would empty the whole set.
+            if (SelectionSet_Remove((TargetRef){ .kind = TARGET_KIND_ENTITY, .as.entity = entity_id }) ||
+                UIState_GetSelectedObjectId() == entity_id)
             {
-                UIState_ClearSelectedObject();
+                UIState_SyncPrimaryFieldsFromSet();
             }
             LOG_INFO("Processed CMD_DELETE_ENTITY -> deleted id=%d\n", entity_id);
         }

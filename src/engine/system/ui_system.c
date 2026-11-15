@@ -429,29 +429,56 @@ void UIState_ClearSelectedObject(void)
     UIState_SetSelectedObject(NULL);
 }
 
+// Point the cached primary pointer at `object` (the live entity for the unchanged primary id)
+// and fire the change callback if the pointer moved. This deliberately does NOT go through
+// UIState_SetSelection / UIState_SetSelectedObject: those are the single-select WRITE path and
+// replace the whole selection set. A pointer re-sync happens whenever the world's object array is
+// reallocated or swap-popped (any spawn, deletion or move, e.g. a Launcher firing bolts), so
+// routing it through the write path would silently collapse a multi-selection at random moments.
+static void UIState_ResyncPrimaryPointer(Newtonoid2d *object)
+{
+    if (G_UIState.selected_object == object)
+    {
+        return;
+    }
+
+    G_UIState.selected_object = object;
+    if (ui_selection_changed_callback)
+    {
+        ui_selection_changed_callback(G_UIState.selected_object_id,
+                                      G_UIState.selected_object,
+                                      G_UIState.selected_cell,
+                                      G_UIState.selected_cell_index,
+                                      ui_selection_changed_user_data);
+    }
+}
+
+// Keep the cached primary pointer valid after deletes/moves/array growth. Never replaces the
+// selection set: dead members are pruned and the primary promoted, moved pointers are re-synced.
 void UIState_ValidateSelection(void)
 {
-    // Keep pointer state synchronised with the selected ID to prevent stale references after deletes/moves.
+    // No primary entity id: only drop a stray cached pointer; the set is left untouched.
     if (G_UIState.selected_object_id == INVALID_ENTITY_ID)
     {
-        if (G_UIState.selected_object)
-        {
-            UIState_SetSelectedObject(NULL);
-        }
+        UIState_ResyncPrimaryPointer(NULL);
         return;
     }
 
     Newtonoid2d *selected_object = Universe_GetEntityByID(&G_Universe, G_UIState.selected_object_id, NULL);
     if (!selected_object)
     {
-        UIState_SetSelectedObject(NULL);
+        // The primary died (e.g. destroyed by damage). Do NOT clear through UIState_SetSelectedObject:
+        // that is the single-select write path and empties the whole set, deselecting every other
+        // member. Instead prune dead members from the set and promote the surviving primary; the
+        // selection only becomes empty when no member is left. The sync also covers a dead id that
+        // was not a set member, and fires the change callback when the primary changes.
+        UIState_ValidateSelectionSet();
+        UIState_SyncPrimaryFieldsFromSet();
         return;
     }
 
-    if (selected_object != G_UIState.selected_object)
-    {
-        UIState_SetSelectedObject(selected_object);
-    }
+    // The entity is alive but its address moved (array realloc / swap-pop): re-sync the pointer only.
+    UIState_ResyncPrimaryPointer(selected_object);
 }
 
 // Prune stale members from the selection set so dead ids are purged after deletes/moves that go
