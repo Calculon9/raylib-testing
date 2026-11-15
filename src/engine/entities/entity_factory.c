@@ -113,11 +113,7 @@ Newtonoid2d *EntityFactory_Create(const EntityCreateParams *params)
     {
         HealthComponent health = {0};
         component_attached = HealthComponent_Initialise(&health, &params->health_params) &&
-                             EntityRegistry_AttachHealth(id, &health);
-        if (component_attached)
-        {
-            EntityLifecycle_ApplyAttachedComponent(entity, ENTITY_COMPONENT_HEALTH, &health);
-        }
+                             EntityRegistry_AttachToPendingEntity(entity, ENTITY_COMPONENT_HEALTH, &health);
     }
 
     if (component_attached && (params->component_flags & CREATION_COMPONENT_SPRITE))

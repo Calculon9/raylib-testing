@@ -197,8 +197,28 @@
                 <Container id="comp_body_health" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
                     <TextField id="sm_health" label="Health" type="float" io="safe" />
                     <TextField id="sm_max_health" label="MaxHealth" type="float" io="safe" />
-                    <TextField id="sm_damage" label="Damage" type="float" io="safe" />
                     <Textbox id="comp_note_health" io="readonly" surface="transparent" enabled="false" />
+                </Container>
+            </Container>
+            <Container id="comp_sec_damage" style="card">
+                <Container id="comp_hdr_damage" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                    <Button type="simple" id="comp_tgl_damage" text="> DAMAGE" surface="transparent" width="fill" />
+                    <Button type="simple" id="comp_btn_damage" text="REMOVE" surface="danger" size="action-remove" />
+                </Container>
+                <Container id="comp_body_damage" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
+                    <TextField id="sm_damage" label="Damage" type="float" io="safe" />
+                    <Textbox id="comp_note_damage" io="readonly" surface="transparent" enabled="false" />
+                </Container>
+            </Container>
+            <Container id="comp_sec_projectile" style="card">
+                <Container id="comp_hdr_projectile" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                    <Button type="simple" id="comp_tgl_projectile" text="> PROJECTILE" surface="transparent" width="fill" />
+                    <Button type="simple" id="comp_btn_projectile" text="REMOVE" surface="danger" size="action-remove" />
+                </Container>
+                <Container id="comp_body_projectile" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
+                    <TextField id="sm_projectile_owner" label="Owner" type="integer" io="readonly" />
+                    <TextField id="sm_projectile_pierce" label="Pierce" type="integer" io="safe" />
+                    <Textbox id="comp_note_projectile" io="readonly" surface="transparent" enabled="false" />
                 </Container>
             </Container>
             </Container>
@@ -222,6 +242,14 @@
             <Container id="comp_avail_health" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
                 <Label id="comp_avail_name_health" text="  HEALTH" padding="0" width="fill" />
                 <Button type="simple" id="comp_avail_btn_health" text="ADD" surface="button" size="action-add" />
+            </Container>
+            <Container id="comp_avail_damage" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
+                <Label id="comp_avail_name_damage" text="  DAMAGE" padding="0" width="fill" />
+                <Button type="simple" id="comp_avail_btn_damage" text="ADD" surface="button" size="action-add" />
+            </Container>
+            <Container id="comp_avail_projectile" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
+                <Label id="comp_avail_name_projectile" text="  PROJECTILE" padding="0" width="fill" />
+                <Button type="simple" id="comp_avail_btn_projectile" text="ADD" surface="button" size="action-add" />
             </Container>
             </Container>
         </Container>

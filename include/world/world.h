@@ -46,6 +46,7 @@ typedef struct World2d
     FrameTunnel tunnel; // Transform from world-local to universe coordinates
     LArray objects;
     LArray collisions;
+    LArray hit_events;            // HitEvent queue: filled by contact detection, drained by DamageSystem_Update before the solve.
     ContactCache contact_cache;   // Cached contacts + warm-start table (detect emits, solve iterates); rebuilt every tick.
     ContactPersist contact_persist; // Pairs that touched on recent frames (new / gone contact detection for sleepers); persists across ticks.
     SleepWakeScratch sleep_wake_scratch; // Wake-pass id lists (reused every tick).

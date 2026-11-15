@@ -2,11 +2,16 @@
  *
  * PROJECTILE MODULE
  *
+ * Projectile definitions, spawning and firing. Damage and ownership live in the DamageComponent and
+ * ProjectileComponent attached at spawn; the hit rules live in system/entities/damage_system.h.
+ *
  **********************************************************************************************/
 #ifndef PROJECTILE_H
 #define PROJECTILE_H
 
+#include "entities/damage.h"
 #include "entities/entity_flags.h"
+#include "entities/projectile_component.h"
 #include "physics/newtonoid.h"
 
 typedef struct World2d World2d;
@@ -23,7 +28,8 @@ typedef struct ProjectileDefinition
     NewtonoidPrimitiveParams primitive_params;
     float mass;
     float speed;
-    float damage;
+    DamageComponentParams damage;         // Damage component attached to each spawned projectile
+    ProjectileComponentParams projectile; // Projectile component params (owner_id is filled at spawn)
     int lifetime_frames;
     EntityRoleFlags collision_role_mask;
     EntityCapabilityFlags capabilities;
@@ -40,13 +46,6 @@ typedef struct ProjectileSpawnParams
     Vector2d direction;
 } ProjectileSpawnParams;
 
-typedef enum ProjectileCollisionResult
-{
-    PROJECTILE_COLLISION_NONE = 0,
-    PROJECTILE_COLLISION_IGNORED,
-    PROJECTILE_COLLISION_CONSUMED
-} ProjectileCollisionResult;
-
 // Return whether an entity is configured as a projectile.
 bool IsProjectile(const Newtonoid2d *entity);
 
@@ -58,8 +57,5 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params);
 
 // Fire a projectile type along the shooter's forward axis.
 EntityId FireProjectile(World2d *world, const Newtonoid2d *shooter, ProjectileType type);
-
-// Apply projectile-specific collision behaviour and report the response type.
-ProjectileCollisionResult Projectile_HandleCollision(World2d *world,Newtonoid2d *first, Newtonoid2d *second);
 
 #endif

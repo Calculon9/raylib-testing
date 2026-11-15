@@ -17,6 +17,13 @@ bool HealthComponent_Initialise(HealthComponent *component, const HealthComponen
     return true;
 }
 
+// Initialise a health component with the default maximum (HEALTH_DEFAULT_MAX).
+bool HealthComponent_InitialiseDefault(HealthComponent *component)
+{
+    HealthComponentParams params = {.max_health = HEALTH_DEFAULT_MAX};
+    return HealthComponent_Initialise(component, &params);
+}
+
 // Return whether health values are finite and within their valid range.
 bool HealthComponent_IsValid(const HealthComponent *component)
 {

@@ -1068,22 +1068,11 @@ void CreateAddNewtonoid(int vertice_count, float radius, ShapeBuildType build_ty
                  ENTITY_DEFAULT_COLLISION_ROLE_MASK, ENTITY_CAPABILITY_NONE, ENTITY_CONSTRAINT_NONE,
                          ENTITY_STATUS_FLAG_ALIVE, COLOUR_GAME_INK_RGBA, colour);
 
-        EntityId entity_id = EntityRegistry_AllocateId();
-        HealthComponentParams health_params = {.max_health = 3.0f};
-        HealthComponent health = {0};
-        if (entity_id != INVALID_ENTITY_ID && HealthComponent_Initialise(&health, &health_params) &&
-            EntityRegistry_AttachHealth(entity_id, &health))
+        // Allocate the id and attach default health in one step; unwind if the add fails.
+        if (EntityRegistry_AssignIdWithDefaultHealth(&new_newtonoid) &&
+            AddObjectToWorld(active_world, &new_newtonoid, active_world->grid_space.object.id) == INVALID_ENTITY_ID)
         {
-            new_newtonoid.id = entity_id;
-            EntityLifecycle_ApplyAttachedComponent(&new_newtonoid, ENTITY_COMPONENT_HEALTH, &health);
-            if (AddObjectToWorld(active_world, &new_newtonoid, active_world->grid_space.object.id) == INVALID_ENTITY_ID)
-            {
-                EntityRegistry_ReleaseId(entity_id);
-            }
-        }
-        else if (entity_id != INVALID_ENTITY_ID)
-        {
-            EntityRegistry_ReleaseId(entity_id);
+            EntityRegistry_ReleaseId(new_newtonoid.id);
         }
     }
 }

@@ -16,6 +16,12 @@ typedef struct HealthComponentParams
     float max_health;
 } HealthComponentParams;
 
+// Maximum health given to entities that receive the default health component.
+#define HEALTH_DEFAULT_MAX 3.0f
+
+// Initialise a health component with the default maximum (HEALTH_DEFAULT_MAX).
+bool HealthComponent_InitialiseDefault(HealthComponent *component);
+
 // Initialise health to the configured maximum.
 bool HealthComponent_Initialise(HealthComponent *component, const HealthComponentParams *params);
 

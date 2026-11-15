@@ -17,6 +17,7 @@
 #include "system/entities/rotor_system.h"
 #include "system/entities/gear_system.h"
 #include "system/entities/portal_system.h"
+#include "system/entities/damage_system.h"
 #include "system/job_system.h"
 #include "entities/entity_registry.h"
 #include "system/frame_profiler.h" // PROFILER
@@ -128,6 +129,10 @@ static void DetectSolidCellContacts(World2d *world, const CellOccupancy *occupan
             // Detection: strict AABB overlap against the cell box.
             if (!(e_max.x > cell_min.x && e_min.x < cell_max.x &&
                   e_max.y > cell_min.y && e_min.y < cell_max.y))
+                continue;
+
+            // A projectile touching a solid cell is consumed instead of bouncing (no contact emitted).
+            if (DamageSystem_ResolveEnvironmentHit(world, entity))
                 continue;
 
             // Per axis, pick the side from the AABB centre against the cell centre
@@ -342,6 +347,7 @@ bool CreateWorld(GridSpace2d space_obj, float gravity, struct Universe *universe
     }
     out_world->objects = MakeLArray(object_count, sizeof(Newtonoid2d));
     out_world->collisions = MakeLArray(object_count, sizeof(Matrix2x2));
+    out_world->hit_events = MakeLArray(8, sizeof(HitEvent));
 
     // Initialise per-world spatial, collision, and delayed-command storage.
     // Sparse occupancy store. A failed initial Reserve is non-fatal (Add grows lazily). The Reset is
@@ -382,6 +388,7 @@ void DestroyWorld(World2d *world)
 
     DestroyWorldEntityStorage(world);
     ClearLArray(&world->collisions);
+    ClearLArray(&world->hit_events);
     ClearLArray(&world->scheduled_world_cmds);
     ClearDArray(&world->grid_space.space.cells);
     CellOccupancy_Free(&world->cell_occupancy);
@@ -421,6 +428,7 @@ void UpdateWorld(World2d *world, float delta_time)
 
     PROFILE_BEGIN(PROF_RESET); // PROFILER
     LArray_Reset(&world->collisions);
+    LArray_Reset(&world->hit_events);
     ResetFlatMapInt(resolved_collisions);
 
     // Rewind the sparse occupancy store: O(occupied cells), independent of grid area.
@@ -541,6 +549,7 @@ void UpdateWorld(World2d *world, float delta_time)
     // centre clamp afterwards is the safety net for an axis with no detected wall contact.
     PROFILE_BEGIN(PROF_SOLVE); // PROFILER
     ResolveSleepWakes(world);
+    DamageSystem_Update(world);
     SolveWorldContacts(world, physics_dt);
     ClampEntitiesToContainer(world);
     PROFILE_END(PROF_SOLVE); // PROFILER

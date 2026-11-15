@@ -79,6 +79,16 @@ bool EntityRegistry_RemoveComponent(EntityId entity_id, EntityComponentType type
 // Check whether an EntityId currently has a component of the specified EntityComponentType attached.
 bool EntityRegistry_HasComponent(EntityId entity_id, EntityComponentType type);
 
+// Attach a component to an entity that has an id but is not yet stored in a world, then apply its
+// lifecycle hook to the supplied struct (the registry cannot resolve a pending entity itself).
+// Returns false when the entity has no id or the attach is rejected.
+bool EntityRegistry_AttachToPendingEntity(Newtonoid2d *entity, EntityComponentType type, const void *component_data);
+
+// Allocate an id for a pending entity and attach the default health component to it (one place for
+// the allocate/attach/unwind sequence). On failure the id is released and false is returned. After
+// a later AddObjectToWorld failure the caller releases entity->id.
+bool EntityRegistry_AssignIdWithDefaultHealth(Newtonoid2d *entity);
+
 // ============================================================================
 // Component Lifecycle Hooks
 // ============================================================================
@@ -175,5 +185,23 @@ SpriteComponent *EntityRegistry_GetSprite(EntityId entity_id);
 
 // Remove the SpriteComponent from an EntityId. Returns false if none was attached.
 bool EntityRegistry_RemoveSprite(EntityId entity_id);
+
+// Attach a DamageComponent to an EntityId. Returns false if invalid or already attached.
+bool EntityRegistry_AttachDamage(EntityId entity_id, const DamageComponent *damage);
+
+// Retrieve the DamageComponent attached to an EntityId, or NULL if not attached.
+DamageComponent *EntityRegistry_GetDamage(EntityId entity_id);
+
+// Remove the DamageComponent from an EntityId. Returns false if none was attached.
+bool EntityRegistry_RemoveDamage(EntityId entity_id);
+
+// Attach a ProjectileComponent to an EntityId. Returns false if invalid or already attached.
+bool EntityRegistry_AttachProjectile(EntityId entity_id, const ProjectileComponent *projectile);
+
+// Retrieve the ProjectileComponent attached to an EntityId, or NULL if not attached.
+ProjectileComponent *EntityRegistry_GetProjectile(EntityId entity_id);
+
+// Remove the ProjectileComponent from an EntityId. Returns false if none was attached.
+bool EntityRegistry_RemoveProjectile(EntityId entity_id);
 
 #endif

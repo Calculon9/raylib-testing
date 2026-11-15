@@ -10,6 +10,7 @@
 #include "world/world_internal.h"
 #include "world/container_correction.h"
 #include "world/contact_point.h"
+#include "system/entities/damage_system.h"
 
 // Physics step used by the solver: the same clamped delta as PhysicsUpdateJob and the old container pass.
 float WorldPhysicsDeltaTime(void)
@@ -149,6 +150,10 @@ void DetectContainerContacts(World2d *world)
         ContainerCorrection correction = ContainerCorrection_Compute(entity->bounds_origin, entity->bounds_size,
                                                                      entity->anchor_position, grid_min, grid_max);
         if (!(correction.depth_x > 0.0f) && !(correction.depth_y > 0.0f))
+            continue;
+
+        // A projectile touching a container wall is consumed instead of bouncing (no contact emitted).
+        if (DamageSystem_ResolveEnvironmentHit(world, entity))
             continue;
 
         Vector2d vertices[MAX_SHAPE_VERTICES] = {0};

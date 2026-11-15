@@ -5,7 +5,7 @@
  **********************************************************************************************/
 
 #include "world/world_internal.h"
-#include "combat/projectile.h"
+#include "system/entities/damage_system.h"
 #include "entities/entity_registry.h"
 #include "system/entities/portal_system.h"
 #include "world/object_gizmos.h" // IsGizmoEnabled(GIZMO_COLLISIONS): gates collision-marker creation
@@ -526,8 +526,8 @@ static void DispatchSensorTrigger(World2d *world, Newtonoid2d *sensor, Newtonoid
     // Additional sensor types (hazards, checkpoints, pickups) can be dispatched here by component type.
 }
 
-// DETECT half of one candidate pair from the spatial broad phase: gates, SAT, sensor and projectile
-// callbacks (each fires once per pair per frame), then ONE cached contact for the solver. No impulse or
+// DETECT half of one candidate pair from the spatial broad phase: gates, SAT, the sensor callback and
+// the projectile hit queue (each fires once per pair per frame), then ONE cached contact for the solver. No impulse or
 // position change happens here; ContactSolver_* applies the response after every pair has been detected.
 bool DetectCollisionPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, int cell_i,
                           FlatMapInt *resolved_collisions, LArray *scheduled_world_cmds)
@@ -621,8 +621,9 @@ bool DetectCollisionPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, i
     if (!(a->collision_role_mask & b->roles) || !(b->collision_role_mask & a->roles))
         return false;
 
-    ProjectileCollisionResult projectile_result = Projectile_HandleCollision(world, a, b);
-    if (projectile_result == PROJECTILE_COLLISION_IGNORED)
+    // Damage dealers (projectiles) queue a hit here; DamageSystem_Update applies it before the solve. An owner
+    // overlap is IGNORED: no contact at all (the rule is checked inline so the contact can be skipped).
+    if (DamageSystem_QueuePair(world, a, b) == DAMAGE_HIT_IGNORED)
     {
         FlatMapInt_InsertOrUpdate(resolved_collisions, obj_pair_hash_key, 1);
         return true;

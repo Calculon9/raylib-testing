@@ -54,6 +54,8 @@ typedef struct EntityRegistry
     ComponentStore health_components;
     ComponentStore world_components;
     ComponentStore sprite_components;
+    ComponentStore damage_components;
+    ComponentStore projectile_components;
     bool is_initialised;        // Initialisation state flag.
 } EntityRegistry;
 
@@ -282,7 +284,9 @@ void EntityRegistry_Init(void)
         ComponentStore_Init(&registry.relation_components, sizeof(RelationComponent), 8) &&
         ComponentStore_Init(&registry.health_components, sizeof(HealthComponent), 8) &&
         ComponentStore_Init(&registry.world_components, sizeof(WorldComponent), 8) &&
-        ComponentStore_Init(&registry.sprite_components, sizeof(SpriteComponent), 8);
+        ComponentStore_Init(&registry.sprite_components, sizeof(SpriteComponent), 8) &&
+        ComponentStore_Init(&registry.damage_components, sizeof(DamageComponent), 8) &&
+        ComponentStore_Init(&registry.projectile_components, sizeof(ProjectileComponent), 8);
 
     if (!component_stores_ready)
     {
@@ -294,6 +298,8 @@ void EntityRegistry_Init(void)
         ComponentStore_Clear(&registry.health_components);
         ComponentStore_Clear(&registry.world_components);
         ComponentStore_Clear(&registry.sprite_components);
+        ComponentStore_Clear(&registry.damage_components);
+        ComponentStore_Clear(&registry.projectile_components);
         ClearSlotMap(&registry.id_slots);
         return;
     }
@@ -317,6 +323,8 @@ void EntityRegistry_Shutdown(void)
     ComponentStore_Clear(&registry.health_components);
     ComponentStore_Clear(&registry.world_components);
     ComponentStore_Clear(&registry.sprite_components);
+    ComponentStore_Clear(&registry.damage_components);
+    ComponentStore_Clear(&registry.projectile_components);
     registry.is_initialised = false;
 }
 
@@ -519,6 +527,10 @@ bool EntityRegistry_AttachComponent(EntityId entity_id, EntityComponentType type
         return EntityRegistry_AttachWorld(entity_id, (const WorldComponent *)component_data);
     case ENTITY_COMPONENT_SPRITE:
         return EntityRegistry_AttachSprite(entity_id, (const SpriteComponent *)component_data);
+    case ENTITY_COMPONENT_DAMAGE:
+        return EntityRegistry_AttachDamage(entity_id, (const DamageComponent *)component_data);
+    case ENTITY_COMPONENT_PROJECTILE:
+        return EntityRegistry_AttachProjectile(entity_id, (const ProjectileComponent *)component_data);
     case ENTITY_COMPONENT_NONE:
     default:
         return false;
@@ -544,6 +556,10 @@ void *EntityRegistry_GetComponent(EntityId entity_id, EntityComponentType type)
         return (void *)EntityRegistry_GetWorld(entity_id);
     case ENTITY_COMPONENT_SPRITE:
         return (void *)EntityRegistry_GetSprite(entity_id);
+    case ENTITY_COMPONENT_DAMAGE:
+        return (void *)EntityRegistry_GetDamage(entity_id);
+    case ENTITY_COMPONENT_PROJECTILE:
+        return (void *)EntityRegistry_GetProjectile(entity_id);
     case ENTITY_COMPONENT_NONE:
     default:
         return NULL;
@@ -569,6 +585,10 @@ bool EntityRegistry_RemoveComponent(EntityId entity_id, EntityComponentType type
         return EntityRegistry_RemoveWorld(entity_id);
     case ENTITY_COMPONENT_SPRITE:
         return EntityRegistry_RemoveSprite(entity_id);
+    case ENTITY_COMPONENT_DAMAGE:
+        return EntityRegistry_RemoveDamage(entity_id);
+    case ENTITY_COMPONENT_PROJECTILE:
+        return EntityRegistry_RemoveProjectile(entity_id);
     case ENTITY_COMPONENT_NONE:
     default:
         return false;
@@ -752,6 +772,47 @@ void EntityLifecycle_ApplyDetachedComponent(Newtonoid2d *entity, EntityComponent
     default:
         break;
     }
+}
+
+// Attach a component to an entity that has an id but is not yet stored in a world, then apply its
+// lifecycle hook to the supplied struct (the registry cannot resolve a pending entity itself).
+bool EntityRegistry_AttachToPendingEntity(Newtonoid2d *entity, EntityComponentType type, const void *component_data)
+{
+    if (!entity || entity->id == INVALID_ENTITY_ID ||
+        !EntityRegistry_AttachComponent(entity->id, type, component_data))
+    {
+        return false;
+    }
+
+    EntityLifecycle_ApplyAttachedComponent(entity, type, component_data);
+    return true;
+}
+
+// Allocate an id for a pending entity and attach the default health component to it.
+bool EntityRegistry_AssignIdWithDefaultHealth(Newtonoid2d *entity)
+{
+    if (!entity)
+    {
+        return false;
+    }
+
+    EntityId id = EntityRegistry_AllocateId();
+    if (id == INVALID_ENTITY_ID)
+    {
+        return false;
+    }
+
+    HealthComponent health = {0};
+    entity->id = id;
+    if (HealthComponent_InitialiseDefault(&health) &&
+        EntityRegistry_AttachToPendingEntity(entity, ENTITY_COMPONENT_HEALTH, &health))
+    {
+        return true;
+    }
+
+    EntityRegistry_ReleaseId(id);
+    entity->id = INVALID_ENTITY_ID;
+    return false;
 }
 
 // ============================================================================
@@ -1102,4 +1163,74 @@ bool EntityRegistry_RemoveSprite(EntityId entity_id)
     }
 
     return ComponentStore_Remove(&registry.sprite_components, entity_id);
+}
+
+// ============================================================================
+// Component Accessors - Damage Component
+// ============================================================================
+
+// Attach a DamageComponent to an EntityId. Returns false if invalid or already attached.
+// No lifecycle hook: damage is plain data and sets no capability flag.
+bool EntityRegistry_AttachDamage(EntityId entity_id, const DamageComponent *damage)
+{
+    return registry.is_initialised && DamageComponent_IsValid(damage) &&
+           EntityRegistry_IsIdActive(entity_id) &&
+           ComponentStore_Attach(&registry.damage_components, entity_id, damage);
+}
+
+// Retrieve the DamageComponent attached to an EntityId, or NULL if not attached.
+DamageComponent *EntityRegistry_GetDamage(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return NULL;
+    }
+
+    return (DamageComponent *)ComponentStore_Get(&registry.damage_components, entity_id);
+}
+
+// Remove a DamageComponent from an EntityId. Returns false if none was attached.
+bool EntityRegistry_RemoveDamage(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return false;
+    }
+
+    return ComponentStore_Remove(&registry.damage_components, entity_id);
+}
+
+// ============================================================================
+// Component Accessors - Projectile Component
+// ============================================================================
+
+// Attach a ProjectileComponent to an EntityId. Returns false if invalid or already attached.
+// No lifecycle hook: projectile identity for collision rules stays the ENTITY_ROLE_PROJECTILE role.
+bool EntityRegistry_AttachProjectile(EntityId entity_id, const ProjectileComponent *projectile)
+{
+    return registry.is_initialised && ProjectileComponent_IsValid(projectile) &&
+           EntityRegistry_IsIdActive(entity_id) &&
+           ComponentStore_Attach(&registry.projectile_components, entity_id, projectile);
+}
+
+// Retrieve the ProjectileComponent attached to an EntityId, or NULL if not attached.
+ProjectileComponent *EntityRegistry_GetProjectile(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return NULL;
+    }
+
+    return (ProjectileComponent *)ComponentStore_Get(&registry.projectile_components, entity_id);
+}
+
+// Remove a ProjectileComponent from an EntityId. Returns false if none was attached.
+bool EntityRegistry_RemoveProjectile(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return false;
+    }
+
+    return ComponentStore_Remove(&registry.projectile_components, entity_id);
 }

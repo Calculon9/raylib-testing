@@ -665,6 +665,12 @@ static void ExecuteCommandInternal(Command *c)
         case ENTITY_COMPONENT_HEALTH:
             comp_data = &c->data.attach_component.component.data.health;
             break;
+        case ENTITY_COMPONENT_DAMAGE:
+            comp_data = &c->data.attach_component.component.data.damage;
+            break;
+        case ENTITY_COMPONENT_PROJECTILE:
+            comp_data = &c->data.attach_component.component.data.projectile;
+            break;
         case ENTITY_COMPONENT_NONE:
         default:
             break;

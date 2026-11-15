@@ -17,6 +17,8 @@
 #include "entities/entity_registry.h"
 #include "entities/entity_components.h"
 #include "entities/health.h"
+#include "entities/damage.h"
+#include "entities/projectile_component.h"
 #include "system/entities/ancestry.h"          // Ancestry_WalkUp / Ancestry_GetKind
 #include "system/entities/relation_system.h"   // RelationSystem_GetRelation
 #include "entities/entity_id.h"                 // EntityId_GetSlotIndex / INVALID_ENTITY_ID
@@ -87,7 +89,7 @@ typedef struct StateManagerComponentSection
 } StateManagerComponentSection;
 
 // Number of attachable component types listed in the COMP view.
-#define SM_COMP_SECTION_COUNT 4
+#define SM_COMP_SECTION_COUNT 6
 
 // Fixed GEOMETRY-view vertex-row slot count. One row per potential surface vector, so a selection
 // with more than this many vertices is capped (rows beyond the pool are not shown); matches the
@@ -104,7 +106,7 @@ static int s_sm_geometry_rows_enabled = STATE_MANAGER_GEOMETRY_ROW_COUNT;
 
 typedef struct StateManagerUI
 {
-    // COMP view: one entry per attachable type in fixed order (PORTAL, ROTOR, GEAR, HEALTH), plus
+    // COMP view: one entry per attachable type in fixed order (PORTAL, ROTOR, GEAR, HEALTH, DAMAGE, PROJECTILE), plus
     // the empty-state lines of the two halves. The refresh shows/hides these elements.
     StateManagerComponentSection comp_sections[SM_COMP_SECTION_COUNT];
     UIElement *comp_attached_empty; // "none attached" line in the Attached half
@@ -131,10 +133,13 @@ typedef struct StateManagerUI
     UIElement *basis_u_tbox;
     UIElement *basis_v_tbox;
 
-    // Health/damage readouts (inside the HEALTH body of the COMP view)
+    // Health readouts (HEALTH body), the damage readout (DAMAGE body) and the projectile readouts
+    // (PROJECTILE body) of the COMP view
     UIElement *health_tbox;
     UIElement *max_health_tbox;
     UIElement *damage_tbox;
+    UIElement *projectile_owner_tbox;   // Read-only owner id
+    UIElement *projectile_pierce_tbox;  // Editable pierce count
 
     // Component readouts (portal fields live in the PORTAL body; the relation line is in the TREE view)
     UIElement *comp_portal_cooldown_tbox;   // Editable; binding-owned, no String64
@@ -498,7 +503,7 @@ static void HandleSelectionChanged(EntityId selected_object_id,
 }
 
 // ============================================================================
-// Dynamic damage binding (selection policy lives here, not in the generic core)
+// Selection helpers and dynamic portal bindings (selection policy lives here, not in the generic core)
 // ============================================================================
 
 // DYNAMIC bindings below share two selection helpers; the clear-when-none policy lives here, so
@@ -523,34 +528,6 @@ static PortalComponent *StateManager_SelectedPortal(void)
 {
     Newtonoid2d *object = StateManager_SelectedObject();
     return object ? EntityRegistry_GetPortal(object->id) : NULL;
-}
-
-// DYNAMIC read: the current selection's damage, or BIND_NONE when nothing is selected. The query
-// keys only on selection; visibility is owned by the HEALTH body of the COMP view.
-static BindingValue StateManager_QueryDamage(int key)
-{
-    (void)key;
-    Newtonoid2d *object = StateManager_SelectedObject();
-    if (!object)
-    {
-        return (BindingValue){ .type = BIND_NONE };
-    }
-    return (BindingValue){ .type = BIND_FLOAT, .as.f = object->damage };
-}
-
-// DYNAMIC write: store a committed FLOAT into the current selection's damage. Reject (false,
-// caller reverts) when nothing is selected or the value is the wrong type - writing to a
-// stale/absent object is a bug, not a silent no-op.
-static bool StateManager_WriteDamage(int key, BindingValue value)
-{
-    (void)key;
-    Newtonoid2d *object = StateManager_SelectedObject();
-    if (!object || value.type != BIND_FLOAT)
-    {
-        return false;
-    }
-    object->damage = value.as.f;
-    return true;
 }
 
 // Portal field keys for the shared portal query/write pair below.
@@ -748,8 +725,27 @@ static bool StateManager_BuildDefaultComponent(EntityComponentType type, EntityC
         break;
     case ENTITY_COMPONENT_HEALTH:
     {
-        HealthComponentParams health_params = {.max_health = 3.0f};
-        if (!HealthComponent_Initialise(&comp.data.health, &health_params))
+        if (!HealthComponent_InitialiseDefault(&comp.data.health))
+        {
+            return false;
+        }
+        break;
+    }
+    case ENTITY_COMPONENT_DAMAGE:
+    {
+        // Default damage matches the bolt definition (1.0, physical).
+        DamageComponentParams damage_params = {.amount = 1.0f, .type = DAMAGE_TYPE_PHYSICAL};
+        if (!DamageComponent_Initialise(&comp.data.damage, &damage_params))
+        {
+            return false;
+        }
+        break;
+    }
+    case ENTITY_COMPONENT_PROJECTILE:
+    {
+        // Default: no pierce and no owner (the owner is set when a projectile is fired).
+        ProjectileComponentParams projectile_params = {.owner_id = INVALID_ENTITY_ID, .pierce_count = 0};
+        if (!ProjectileComponent_Initialise(&comp.data.projectile, &projectile_params))
         {
             return false;
         }
@@ -783,6 +779,10 @@ static const char *ComponentTypeName(EntityComponentType type)
         return "RELATION";
     case ENTITY_COMPONENT_HEALTH:
         return "HEALTH";
+    case ENTITY_COMPONENT_DAMAGE:
+        return "DAMAGE";
+    case ENTITY_COMPONENT_PROJECTILE:
+        return "PROJECTILE";
     default:
         return "?"; // defensive: NONE/WORLD never reach here
     }
@@ -883,7 +883,7 @@ static UIElement *StateManager_FindComponentElement(UIElement *root, const char 
 }
 
 // Acquire and wire the COMP view. One table row per attachable type, in the markup order PORTAL,
-// ROTOR, GEAR, HEALTH; every id is "comp_<role>_<key>". A type with data fields sets has_fields and
+// ROTOR, GEAR, HEALTH, DAMAGE, PROJECTILE; every id is "comp_<role>_<key>". A type with data fields sets has_fields and
 // gains a comp_body_<key> and comp_note_<key> in the markup; ROTOR and GEAR have none yet, so their
 // body stays NULL and the section shows no arrow (the refresh derives "has fields" from the body).
 static void StateManager_RegisterComponentSections(UIElement *root)
@@ -898,6 +898,8 @@ static void StateManager_RegisterComponentSections(UIElement *root)
         {ENTITY_COMPONENT_ROTOR, "rotor", false}, // ROTOR fields will go here: set has_fields once the markup has a body
         {ENTITY_COMPONENT_GEAR, "gear", false},   // GEAR fields will go here: set has_fields once the markup has a body
         {ENTITY_COMPONENT_HEALTH, "health", true},
+        {ENTITY_COMPONENT_DAMAGE, "damage", true},
+        {ENTITY_COMPONENT_PROJECTILE, "projectile", true},
     };
 
     s_sm_ui.comp_attached_empty = StateManager_Find(root, "comp_attached_empty");
@@ -971,21 +973,15 @@ static void StateManager_RegisterElements(UIElement *root)
     s_sm_ui.health_tbox     = StateManager_Find(root, "sm_health");
     s_sm_ui.max_health_tbox = StateManager_Find(root, "sm_max_health");
 
-    // Damage is NOT refresh-driven: its only value source is a C dynamic binding (query + write).
-    // Re-issue the EXISTING C binding here (carved out of the moved InitPhysStateView body) so
-    // the field keeps its value source and commit path - reproducing current C behaviour.
     s_sm_ui.damage_tbox = StateManager_Find(root, "sm_damage");
-    if (s_sm_ui.damage_tbox)
-    {
-        BindTextboxDynamic(s_sm_ui.damage_tbox, BIND_FLOAT, 2,
-                           StateManager_QueryDamage, StateManager_WriteDamage, 0);
-    }
+    s_sm_ui.projectile_owner_tbox = StateManager_Find(root, "sm_projectile_owner");
+    s_sm_ui.projectile_pierce_tbox = StateManager_Find(root, "sm_projectile_pierce");
 
     // --- Component property textboxes + their String64 display buffers ---
     // The String64 is the inline data.textbox.text buffer the field draws; the former
     // field-spec out-param captured exactly that address.
     // Portal cooldown is EDITABLE (io="safe" in the markup): bind it dynamically with a
-    // query SOURCE + write SINK, exactly like the damage field, so commits write back to the
+    // query SOURCE + write SINK, so commits write back to the
     // selected object's portal->cooldown_frames. The target is reached via the selection ->
     // attached portal (can go stale), so a dynamic query/write pair is used rather than an
     // address binding. The binding owns the displayed value, so the per-frame refresh never blits it.
@@ -1114,6 +1110,8 @@ static void RefreshPhysView(Newtonoid2d *object)
 {
     // (Identity now lives in the header, resolved by StateManager_QueryHeader.)
     HealthComponent *health = object ? EntityRegistry_GetHealth(object->id) : NULL;
+    DamageComponent *damage = object ? EntityRegistry_GetDamage(object->id) : NULL;
+    ProjectileComponent *projectile = object ? EntityRegistry_GetProjectile(object->id) : NULL;
 
     // Refresh physics and gameplay numerical fields.
     TextboxField state_fields[] = {
@@ -1130,7 +1128,9 @@ static void RefreshPhysView(Newtonoid2d *object)
 
         {s_sm_ui.health_tbox, FLOAT, health ? (void *)&health->current_health : NULL, 2, UI_NO_VALUE_TEXT},
         {s_sm_ui.max_health_tbox, FLOAT, health ? (void *)&health->max_health : NULL, 2, UI_NO_VALUE_TEXT},
-        // {s_sm_ui.damage_tbox, FLOAT, object ? (void *)&object->damage : NULL, 2, UI_NO_VALUE_TEXT}, // MIGRATED to BindTextboxDynamic
+        {s_sm_ui.damage_tbox, FLOAT, damage ? (void *)&damage->amount : NULL, 2, UI_NO_VALUE_TEXT},
+        {s_sm_ui.projectile_owner_tbox, INT, projectile ? (void *)&projectile->owner_id : NULL, 0, UI_NO_VALUE_TEXT},
+        {s_sm_ui.projectile_pierce_tbox, INT, projectile ? (void *)&projectile->pierce_remaining : NULL, 0, UI_NO_VALUE_TEXT},
     };
     RefreshTextboxFields(state_fields, ARRAY_COUNT(state_fields));
 
@@ -1149,13 +1149,12 @@ static void RefreshPhysView(Newtonoid2d *object)
     };
     RefreshTextboxFields(geometry_fields, ARRAY_COUNT(geometry_fields));
 
-    // The dynamically bound fields (damage, portal cooldown / destination) keep their last value
+    // The dynamically bound fields (portal cooldown / destination) keep their last value
     // when the binding query returns nothing, so write the placeholder by hand while nothing is
     // selected. They are locked then, so no edit can be in progress; the binding pull restores the
     // real value as soon as an entity (with that component) is selected.
     if (!object)
     {
-        WriteTextboxText(s_sm_ui.damage_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.comp_portal_cooldown_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.comp_portal_target_tbox, UI_NO_VALUE_TEXT);
     }
@@ -1429,6 +1428,7 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.vel_tbox, s_sm_ui.accel_tbox, s_sm_ui.moment_tbox, s_sm_ui.angular_velocity_tbox,
         s_sm_ui.rotation_tbox, s_sm_ui.basis_u_tbox, s_sm_ui.basis_v_tbox,
         s_sm_ui.health_tbox, s_sm_ui.max_health_tbox, s_sm_ui.damage_tbox,
+        s_sm_ui.projectile_owner_tbox, s_sm_ui.projectile_pierce_tbox,
         s_sm_ui.comp_portal_cooldown_tbox, s_sm_ui.comp_portal_target_tbox,
     };
     PanelShared_SetFieldsLocked(fields, ARRAY_COUNT(fields), &s_sm_fields_locked, multi || !has_target);

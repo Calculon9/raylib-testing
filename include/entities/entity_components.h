@@ -6,6 +6,8 @@
 #include "entities/rotor.h"
 #include "entities/gear.h"
 #include "entities/health.h"
+#include "entities/damage.h"
+#include "entities/projectile_component.h"
 #include "entities/sprite.h"
 #include "entities/entity_id.h"
 
@@ -79,11 +81,13 @@ typedef enum EntityComponentType
     ENTITY_COMPONENT_RELATION = 4,
     ENTITY_COMPONENT_HEALTH = 5,
     ENTITY_COMPONENT_WORLD = 6,   // Presence tag: this EntityId is a world node (see WorldComponent).
-    ENTITY_COMPONENT_SPRITE = 7   // Visual sprite drawn in place of the entity polygon (see SpriteComponent).
+    ENTITY_COMPONENT_SPRITE = 7,  // Visual sprite drawn in place of the entity polygon (see SpriteComponent).
+    ENTITY_COMPONENT_DAMAGE = 8,  // Damage dealt per hit by this entity (see DamageComponent).
+    ENTITY_COMPONENT_PROJECTILE = 9 // Projectile data: owner and pierce (see ProjectileComponent).
 } EntityComponentType;
 
 // Highest valid component type, for iteration bounds (e.g. EntityRegistry_Describe).
-#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_SPRITE
+#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_PROJECTILE
 
 // Runtime component payload used by command_system to route attachments to registry stores.
 typedef struct EntityComponent
@@ -98,6 +102,8 @@ typedef struct EntityComponent
         HealthComponent health;
         WorldComponent world;
         SpriteComponent sprite;
+        DamageComponent damage;
+        ProjectileComponent projectile;
     } data;
 } EntityComponent;
 

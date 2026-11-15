@@ -297,11 +297,21 @@ The `Offset` mode still matters even for a zero offset. `OFFSET_FIXED` and `OFFS
 `UpdateWorld` splits collision handling into DETECT and SOLVE (`src/engine/world/world.c`, `world_physics.c`, `world_contacts.c`; the pure solver is `include/world/contact_cache.h`):
 
 1. `PhysicsUpdateJob` integrates, refreshes bounds and fills the occupancy store.
-2. DETECT: `DetectContainerContacts`, `DetectSolidCellContacts` and `DetectCollisionPair` run the gates, SAT, sensor/projectile callbacks and collision markers once per contact, and write one cached contact each (`ContactCache`). Nothing is pushed here.
-3. SOLVE: `SolveWorldContacts` sorts contacts bottom-up, warm starts from last frame's impulses (matched by `ContactKey_*`), runs K sequential-impulse velocity iterations with accumulated clamped normal impulses and Coulomb friction, then a separate NGS position phase that moves bodies without changing velocity. Container and solid-cell contacts use the solver's immovable body slot 0. Only the container snaps to full depth; solid cells are ordinary soft static contacts. `ApplySolverResults` is the only place entities are written, and sleepers wake only on a real impulse.
-4. `ClampEntitiesToContainer` (centre safety net), then `RecoverEntitiesFromAbsentCells`.
+2. DETECT: `DetectContainerContacts`, `DetectSolidCellContacts` and `DetectCollisionPair` run the gates, SAT, sensor callbacks and collision markers once per contact, and write one cached contact each (`ContactCache`). Nothing is pushed here. A projectile pair is classified by `DamageSystem_QueuePair`, which queues a `HitEvent` on `World2d.hit_events` (an owner overlap is IGNORED: no contact at all).
+3. DAMAGE: `ResolveSleepWakes` runs first (its late detection can queue hits too), then `DamageSystem_Update` drains `hit_events` immediately before the solve. Events whose source was already consumed are skipped.
+4. SOLVE: `SolveWorldContacts` sorts contacts bottom-up, warm starts from last frame's impulses (matched by `ContactKey_*`), runs K sequential-impulse velocity iterations with accumulated clamped normal impulses and Coulomb friction, then a separate NGS position phase that moves bodies without changing velocity. Container and solid-cell contacts use the solver's immovable body slot 0. Only the container snaps to full depth; solid cells are ordinary soft static contacts. `ApplySolverResults` is the only place entities are written, and sleepers wake only on a real impulse.
+5. `ClampEntitiesToContainer` (centre safety net), then `RecoverEntitiesFromAbsentCells`.
 
 Tunables live in `ContactSolverConfig` (`ContactSolverConfig_Default()`); `PROF_PAIRS` times detection and `PROF_SOLVE` the solve.
+
+## Components, Damage and Projectiles
+
+Components live in sparse-set stores in `entity_registry.c`, keyed by `EntityId` (the `EntityComponentType` enum in `entity_components.h`): PORTAL, ROTOR, GEAR, RELATION, HEALTH, WORLD, SPRITE, DAMAGE, PROJECTILE. Adding a type means a header and source in `entities/`, an enum value, a union member, a store with Attach/Get/Remove plus the three generic dispatchers, and (if the COMP view can add it) a `command_system.c` arm and a COMP card. Releasing an id removes every component automatically. Use `EntityRegistry_AttachToPendingEntity` for an entity that has an id but is not in a world yet (it also applies the lifecycle hook), and `EntityRegistry_AssignIdWithDefaultHealth` for the common allocate-id-and-default-health case.
+
+- `DamageComponent {amount, type}` is the give side (health removed per hit). `HealthComponent` is the receive side. `ProjectileComponent {owner_id, pierce_remaining, recent_hits}` holds per-projectile data (pierce and `recent_hits` are reserved and unused so far). Neither adds a capability flag. Role mask, capabilities, constraints, shape, mass and lifetime (a scheduled deletion) stay on `Newtonoid2d` or the projectile definition.
+- Projectile templates are the C table `projectile_definitions` in `combat/projectile.c` (`ProjectileDefinition` carries `DamageComponentParams` and `ProjectileComponentParams`). `SpawnProjectile` attaches both components after `AddObjectToWorld` returns the id.
+- `DamageSystem` (`system/entities/damage_system.c`) owns the rules. Only projectiles deal damage. A projectile skips its owner unless it has `ENTITY_CAPABILITY_AFFECT_OWNER`; every other target is hit. A projectile that hits a body is always consumed, even one with no Health. A defeated target is scheduled for deletion with delay 0.
+- Environment rule: a projectile that touches a container wall or a solid cell is consumed (ALIVE cleared and deletion scheduled) by `DamageSystem_ResolveEnvironmentHit` instead of bouncing until expiry. No contact is emitted for it, so the solver and non-projectile wall or cell contacts are unchanged.
 
 ## State and Ownership
 

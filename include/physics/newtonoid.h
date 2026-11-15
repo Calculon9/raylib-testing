@@ -71,8 +71,6 @@ typedef struct Newtonoid2d
     EntityConstraintFlags constraints;           // Physics restrictions on this entity
     EntityStatusFlags status_flags;              // Runtime status such as alive or sleeping
     EntityId id;             // Universal entity ID
-    EntityId owner_id;        // Entity that created this object, when ownership applies
-    float damage;             // Gameplay damage carried by damage-dealing entities
     EntityId parent_id;      // Parent entity ID (INVALID_ENTITY_ID if root)
 } Newtonoid2d;
 

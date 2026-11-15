@@ -5,7 +5,7 @@
  **********************************************************************************************/
 #include "combat/projectile.h"
 #include "common/common.h"
-#include "entities/health.h"
+#include "entities/entity_registry.h"
 #include "world/world.h"
 #include "world/world_internal.h"
 
@@ -22,7 +22,8 @@ static const ProjectileDefinition projectile_definitions[PROJECTILE_TYPE_COUNT] 
             .colour = COLOUR_GAME_TERRACOTTA_RGBA},
         .mass = PROJECTILE_DEFAULT_MASS,
         .speed = 8.0f,
-        .damage = 1.0f,
+        .damage = {.amount = 1.0f, .type = DAMAGE_TYPE_PHYSICAL},
+        .projectile = {.owner_id = INVALID_ENTITY_ID, .pierce_count = 0},
         .lifetime_frames = PROJECTILE_DEFAULT_LIFETIME_FRAMES,
         .collision_role_mask = ENTITY_ROLE_WALL | ENTITY_ROLE_NEWTONOID,
         .capabilities = ENTITY_CAPABILITY_NONE,
@@ -45,31 +46,6 @@ const ProjectileDefinition *Projectile_GetDefinition(ProjectileType type)
     }
 
     return &projectile_definitions[type];
-}
-
-// Mark a projectile inactive and schedule safe removal after collision processing completes.
-static void ConsumeProjectile(World2d *world, Newtonoid2d *projectile)
-{
-    if (!world || !projectile || !(projectile->status_flags & ENTITY_STATUS_FLAG_ALIVE))
-    {
-        return;
-    }
-
-    projectile->status_flags &= ~ENTITY_STATUS_FLAG_ALIVE;
-    ScheduleEntityDeletion(&world->scheduled_world_cmds, projectile->id,
-                           0, 0, 1, 1);
-}
-
-// Return whether a projectile is allowed to affect the entity that owns it.
-static bool ProjectileCanAffectTarget(const Newtonoid2d *projectile, const Newtonoid2d *target)
-{
-    if (!projectile || !target)
-    {
-        return false;
-    }
-
-    return projectile->owner_id != target->id ||
-           (projectile->capabilities & ENTITY_CAPABILITY_AFFECT_OWNER) != 0;
 }
 
 // Create a projectile Newtonoid, register it with the world, and schedule its expiry.
@@ -107,8 +83,6 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
         return INVALID_ENTITY_ID;
     }
 
-    projectile.owner_id = params->owner_id;
-    projectile.damage = definition->damage;
     projectile.rotation = VectorRadians_2d(direction);
     SyncNewtonoidRotation(&projectile);
     Newtonoid_ConfigureMetadata(&projectile, ENTITY_ROLE_PROJECTILE,
@@ -122,6 +96,22 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
     if (projectile_id == INVALID_ENTITY_ID)
     {
         ClearLArray(&projectile.surface.surface_vectors);
+        return INVALID_ENTITY_ID;
+    }
+
+    // Attach the damage and projectile components now that the id exists. Unwind the whole entity
+    // on failure (a component the entity cannot keep means the projectile cannot behave correctly).
+    DamageComponent damage = {0};
+    ProjectileComponent projectile_data = {0};
+    ProjectileComponentParams projectile_params = definition->projectile;
+    projectile_params.owner_id = params->owner_id;
+    if (!DamageComponent_Initialise(&damage, &definition->damage) ||
+        !EntityRegistry_AttachDamage(projectile_id, &damage) ||
+        !ProjectileComponent_Initialise(&projectile_data, &projectile_params) ||
+        !EntityRegistry_AttachProjectile(projectile_id, &projectile_data))
+    {
+        LOG_WARN("Cannot spawn projectile: components could not be attached.\n");
+        ScheduleEntityDeletion(&world->scheduled_world_cmds, projectile_id, 0, 0, 1, 1);
         return INVALID_ENTITY_ID;
     }
 
@@ -162,43 +152,4 @@ EntityId FireProjectile(World2d *world, const Newtonoid2d *shooter,
         .position = VectorSum_2d(shooter->anchor_position, muzzle_offset),
         .direction = direction};
     return SpawnProjectile(world, &params);
-}
-
-// Consume projectiles on valid contacts, applying damage to non-owner targets first.
-ProjectileCollisionResult Projectile_HandleCollision(World2d *world, Newtonoid2d *first, Newtonoid2d *second)
-{
-    if (!world || !first || !second || (!IsProjectile(first) && !IsProjectile(second)))
-    {
-        return PROJECTILE_COLLISION_NONE;
-    }
-
-    bool consumed_projectile = false;
-    if (IsProjectile(first))
-    {
-        if (ProjectileCanAffectTarget(first, second))
-        {
-            if (IsDamageable(second) && ApplyEntityDamage(second, first->damage))
-            {
-                ScheduleEntityDeletion(&world->scheduled_world_cmds, second->id,
-                                       0, 0, 1, 1);
-            }
-            ConsumeProjectile(world, first);
-            consumed_projectile = true;
-        }
-    }
-    if (IsProjectile(second))
-    {
-        if (ProjectileCanAffectTarget(second, first))
-        {
-            if (IsDamageable(first) && ApplyEntityDamage(first, second->damage))
-            {
-                ScheduleEntityDeletion(&world->scheduled_world_cmds, first->id,
-                                       0, 0, 1, 1);
-            }
-            ConsumeProjectile(world, second);
-            consumed_projectile = true;
-        }
-    }
-
-    return consumed_projectile ? PROJECTILE_COLLISION_CONSUMED : PROJECTILE_COLLISION_IGNORED;
 }

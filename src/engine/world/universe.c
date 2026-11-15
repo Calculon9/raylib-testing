@@ -111,27 +111,17 @@ static void PopulateStarterObjects(World2d *world, int requested_count)
 
             if (!overlaps_existing)
             {
-                EntityId object_id = EntityRegistry_AllocateId();
-                HealthComponentParams health_params = {.max_health = 3.0f};
-                HealthComponent health = {0};
-                if (object_id != INVALID_ENTITY_ID &&
-                    HealthComponent_Initialise(&health, &health_params) &&
-                    EntityRegistry_AttachHealth(object_id, &health))
+                // Allocate the id and attach default health in one step; unwind if the add fails.
+                if (EntityRegistry_AssignIdWithDefaultHealth(&object))
                 {
-                    object.id = object_id;
-                    EntityLifecycle_ApplyAttachedComponent(&object, ENTITY_COMPONENT_HEALTH, &health);
                     if (AddObjectToWorld(world, &object, world->grid_space.object.id) != INVALID_ENTITY_ID)
                     {
                         placed = true;
                     }
                     else
                     {
-                        EntityRegistry_ReleaseId(object_id);
+                        EntityRegistry_ReleaseId(object.id);
                     }
-                }
-                else if (object_id != INVALID_ENTITY_ID)
-                {
-                    EntityRegistry_ReleaseId(object_id);
                 }
             }
         }
