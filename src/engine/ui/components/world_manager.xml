@@ -13,7 +13,7 @@
     <!--    fields carry binding= (query source, plus a write sink for the editable ones), resolved -->
     <!--    in world_manager_system.c. The NEW view fields are bound once in C to the next-world    -->
     <!--    parameters (an XML address binding would be read-only), so they carry no binding=.     -->
-    <!--  * Flag buttons, the chips, DELETE WORLD, NEW WORLD and NEW IN SELECTED are wired in C by id. -->
+    <!--  * Flag buttons, the chips, DELETE WORLD and NEW WORLD are wired in C by id.              -->
 <ViewHost id="world_manager" layout="stack" initial-view="props_view">
     <!-- Fixed header block (outside every View, so it never scrolls and shows on every tab).    -->
     <!-- Text comes from the wm.header.* query bindings; the amber tint is applied from C.        -->
@@ -97,8 +97,6 @@
             <TextField id="wm_new_basis_v" label="Basis v" type="vector2" io="safe" />
         </Container>
         <Button id="wm_new_world" type="submit" text="NEW WORLD" width="fill" height="fixed" />
-        <!-- Hosts the new world inside the shown world; Spawn is then a whole-cell position in that world. -->
-        <Button id="wm_new_in_selected" type="submit" text="NEW IN SELECTED" width="fill" height="fixed" />
     </View>
 
     <!-- ================= CELL view ================= -->

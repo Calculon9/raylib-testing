@@ -646,7 +646,7 @@ static void ApplyFootprintChange(World2d *parent, const LatticeRect *old_rect, b
 }
 
 // ---------------------------------------------------------------------------
-EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba line_colour, ColourRgba camera_marker_colour, EntityId parent_world_id, Vector2d origin_in_parent)
+EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba line_colour, ColourRgba camera_marker_colour, Vector2d origin_in_parent)
 {
     if (u->world_count >= UNIVERSE_MAX_WORLDS)
     {
@@ -654,51 +654,12 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
         return INVALID_ENTITY_ID;
     }
 
-    // Resolve the host. INVALID_ENTITY_ID means the root; an id that no longer resolves is refused.
-    EntityId host_id = (parent_world_id != INVALID_ENTITY_ID) ? parent_world_id : Universe_GetRootWorldId(u);
-    World2d *host = LookupWorld(u, host_id);
-    if (!host)
-    {
-        LOG_WARN("Cannot create world: the parent world no longer exists.\n");
-        return INVALID_ENTITY_ID;
-    }
-    bool hosted = (host != &u->root_world); // Hosted = parent is a non-root world (footprint policy applies).
-    if (Universe_GetDepth(u, host_id) + 1 > UNIVERSE_MAX_WORLD_DEPTH)
-    {
-        LOG_WARN("Cannot create world: maximum nesting depth (%d) reached.\n", UNIVERSE_MAX_WORLD_DEPTH);
-        return INVALID_ENTITY_ID;
-    }
-
     Vector2d requested_res = (u->next_resolution.x > 0.0f && u->next_resolution.y > 0.0f) ? u->next_resolution : (Vector2d){7.0f, 5.0f}; // sensible fallback
 
+    // The resolved basis is written back to the creation params.
     Basis2d world_basis = ResolveFrameBasis_UserInput(u->next_basis_u, u->next_basis_v);
-    if (!hosted)
-    {
-        // Root-level creation writes the resolved basis back as it always has.
-        u->next_basis_u = world_basis.u;
-        u->next_basis_v = world_basis.v;
-    }
-    else
-    {
-        // Hosted creation validates the placement BEFORE touching any universe field, so a refusal changes nothing.
-        // The snapped basis and origin are the exact values the new world is built with.
-        HostedProposal proposal = {.world_id = INVALID_ENTITY_ID, .parent_id = host_id, .gx0 = 0, .gy0 = 0,
-                                   .cols = (int)fmaxf(1.0f, ceilf(requested_res.x)),
-                                   .rows = (int)fmaxf(1.0f, ceilf(requested_res.y))};
-        proposal.frame = CreateFrame2d(world_basis, origin_in_parent, requested_res);
-        FootprintFault fault = FOOTPRINT_OK;
-        if (!SnapHostedFrame(&proposal.frame, &fault) ||
-            !Universe_ValidateHostedPlacement(u, &proposal, true, INVALID_ENTITY_ID, &fault))
-        {
-            LOG_WARN("Cannot create hosted world in world #%u: %s.\n", (unsigned)EntityId_GetSlotIndex(host_id),
-                     FootprintFaultText(fault));
-            return INVALID_ENTITY_ID;
-        }
-        world_basis = proposal.frame.basis;
-        origin_in_parent = proposal.frame.origin_in_parent;
-        u->next_basis_u = world_basis.u;
-        u->next_basis_v = world_basis.v;
-    }
+    u->next_basis_u = world_basis.u;
+    u->next_basis_v = world_basis.v;
 
     GridSpace2d space_g = NewGridSpace2d(origin_in_parent, requested_res, world_basis, fill_colour, line_colour);
     space_g.object.id = INVALID_ENTITY_ID;
@@ -709,30 +670,19 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
 
     int new_index = u->world_count;
     World2d *new_world = &u->worlds[new_index];
-    if (!CreateAndBindWorld(u, space_g, u->next_gravity, hosted ? host_id : INVALID_ENTITY_ID,
-                            u->camera.tunnel.source_frame, new_world))
+    if (!CreateAndBindWorld(u, space_g, u->next_gravity, INVALID_ENTITY_ID, u->camera.tunnel.source_frame, new_world))
     {
         LOG_ERROR("Cannot create world: world initialization failed.\n");
         return INVALID_ENTITY_ID;
     }
 
-    // The frame origin was set by NewGridSpace2d; mirror it (parent-local) and compute the root-space bounds. The
-    // tunnel was bound during creation with the parent already bound, so it already holds the composed matrix.
+    // The frame origin was set by NewGridSpace2d; mirror it and compute the root-space bounds.
     new_world->uni_coords_center = origin_in_parent;
 
     World_RefreshBoundsFromFrame(new_world);
 
-    if (hosted)
-    {
-        // Carve the covered parent cells absent; tiles painted under the footprint survive (presence only).
-        LatticeRect footprint = HostedRectOfWorld(new_world);
-        ApplyFootprintChange(host, NULL, false, &footprint, true, false);
-    }
-    else
-    {
-        // Advance the default spawn so the next world is offset by default (root-level creation only).
-        u->next_spawn = VectorSum_2d(u->next_spawn, u->spawn_step);
-    }
+    // Advance the default spawn so the next world is offset by default.
+    u->next_spawn = VectorSum_2d(u->next_spawn, u->spawn_step);
 
     // Place marker in world-local space; world placement is applied by world transforms.
     Vector2d cam_local_coords = {0.5f, 0.5f};

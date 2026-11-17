@@ -103,7 +103,6 @@ typedef struct
         EntityCreateParams create_entity;
         EntityId delete_entity;
         EntityId world_delete_id;
-        EntityId world_create_parent_id; // CMD_CREATE_WORLD: hosting world (INVALID_ENTITY_ID = root-level)
         MoveEntityCommand move_entity;
         AttachComponentCommand attach_component;
         RemoveComponentCommand remove_component;
@@ -132,8 +131,6 @@ void ExecuteCommand(CommandType type, const void *data);
 bool EnqueueCreateEntity(const EntityCreateParams *params);
 bool EnqueueDeleteEntity(EntityId entity_id);
 bool EnqueueCreateWorld(void);
-// Enqueue creating a world hosted inside `parent_world_id` (INVALID_ENTITY_ID or the root id = root-level).
-bool EnqueueCreateWorldIn(EntityId parent_world_id);
 // Enqueue deleting a nested world by id. Refuses INVALID_ENTITY_ID and the root world's id.
 bool EnqueueDeleteWorld(EntityId world_id);
 // Enqueue moving a nested world under `new_parent_id` (the root id or a world id), landing at `world_to_root` or the

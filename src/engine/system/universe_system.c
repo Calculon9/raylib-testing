@@ -622,22 +622,10 @@ void DrawUniverse(void)
 // world. Returns the new world's id; a failed creation (INVALID_ENTITY_ID) leaves the selection untouched.
 EntityId CreateNewWorld(bool select)
 {
-    return CreateNewWorldIn(select, INVALID_ENTITY_ID);
-}
-
-// Create a world hosted in `parent_world_id` (INVALID_ENTITY_ID or the root id = root-level, exactly as CreateNewWorld).
-// For a non-root host the Spawn field is the child's origin in the PARENT's local lattice, rounded to whole cells.
-// A refused creation (depth, footprint) changes nothing, logs, and leaves the selection untouched.
-EntityId CreateNewWorldIn(bool select, EntityId parent_world_id)
-{
-    bool root_level = (parent_world_id == INVALID_ENTITY_ID) || Universe_IsRootWorldId(&G_Universe, parent_world_id);
-    Vector2d origin = root_level ? G_Universe.next_spawn
-                                 : (Vector2d){roundf(G_Universe.next_spawn.x), roundf(G_Universe.next_spawn.y)};
-
     // The new world's default cell fill and line colours come from the palette's world colours.
     const UIWorldColours world_colours = UIPalette_GetWorldColours(NULL);
     EntityId new_world_id = Universe_CreateWorld(&G_Universe, world_colours.cell_fill, world_colours.cell_line,
-                                                 camera_marker_colour, parent_world_id, origin);
+                                                 camera_marker_colour, G_Universe.next_spawn);
     if (new_world_id != INVALID_ENTITY_ID && select)
     {
         SelectionSet_Clear();

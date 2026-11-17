@@ -82,7 +82,6 @@ typedef struct WorldManagerUI
     UIElement *kind_chip[2];        // WORLDS / CELLS chips (index matches s_wm_chip_kinds)
     UIElement *tab_container;       // the ViewSelector's container (hidden for a CELL kind)
     UIElement *delete_button;       // wm_delete_world (label reflects the shown worlds)
-    UIElement *new_in_selected;     // wm_new_in_selected (enabled only for exactly one shown world)
     UIElement *note[3];             // "values: primary only" notes: PROPS, GRID, CELL
     UIElement *world_fields[5];     // gravity, restitution, friction, basis u, basis v (lockable)
     UIElement *cell_fields[2];      // warp u, warp v (lockable)
@@ -660,17 +659,6 @@ static void HandleDeleteWorldsClick(UIElement *button)
     }
 }
 
-// NEW IN SELECTED: queue creating a world hosted in the single shown world (the root behaves like NEW WORLD). The NEW
-// tab's fields apply; Spawn is the child's origin in the host's lattice. Refusals are logged by the create path.
-static void HandleNewInSelectedClick(UIElement *button)
-{
-    (void)button;
-    if (s_wm_targets.kind == TARGET_KIND_WORLD && s_wm_targets.count == 1)
-    {
-        EnqueueCreateWorldIn(s_wm_targets.primary.as.world_id);
-    }
-}
-
 // ============================================================================
 // Element id-registration + wiring (post-load)
 // ============================================================================
@@ -763,11 +751,6 @@ static void WorldManager_RegisterElements(UIElement *root)
     {
         new_world->on_click = HandleBtnSubmitClick;
         new_world->interaction_user_data = &s_wm_action_create_world;
-    }
-    s_wm_ui.new_in_selected = WorldManager_Find(root, "wm_new_in_selected");
-    if (s_wm_ui.new_in_selected)
-    {
-        s_wm_ui.new_in_selected->on_click = HandleNewInSelectedClick;
     }
 
     // --- NEW view: bind the six next-world parameters once (fixed addresses) ---
@@ -875,12 +858,6 @@ static void WorldManager_ApplyLayout(const WMTargets *targets, int deletable)
         {
             SetEnabledState(s_wm_ui.note[i], multi);
         }
-    }
-
-    // NEW IN SELECTED: needs exactly one shown world (the root counts and behaves like NEW WORLD).
-    if (s_wm_ui.new_in_selected)
-    {
-        SetEnabledState(s_wm_ui.new_in_selected, world_kind && targets->count == 1);
     }
 
     // DELETE WORLD: says what it deletes; hidden for cells, the root world alone, or nothing deletable.

@@ -102,13 +102,10 @@ bool Universe_ValidateHostedPlacement(const Universe *u, const HostedProposal *p
 // True when a world hosted in `world_id` covers lattice cell (lx, ly) of it (that cell is under a hosted footprint).
 bool Universe_CellIsHosted(const Universe *u, EntityId world_id, int lx, int ly);
 
-// Create a new world using the universe creation params; returns its id or INVALID_ENTITY_ID on failure.
-// `parent_world_id` hosts the world (INVALID_ENTITY_ID or the root id = root-level). `origin_in_parent` is the world's
-// origin in the parent's local lattice units (universe units for a root-level world). A hosted world is refused (with a
-// warning, no state change) beyond UNIVERSE_MAX_WORLD_DEPTH or when its footprint is invalid; otherwise the parent's
-// covered cells are carved absent.
+// Create a new ROOT-LEVEL world using the universe creation params at `origin_in_parent` (universe units); returns its
+// id or INVALID_ENTITY_ID on failure. Worlds are nested afterwards by dragging (Universe_ReparentWorld).
 EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba line_colour,
-                            ColourRgba camera_marker_colour, EntityId parent_world_id, Vector2d origin_in_parent);
+                            ColourRgba camera_marker_colour, Vector2d origin_in_parent);
 
 // Delete a nested world by id (the root is never deleted) and return whether the deletion succeeded.
 bool Universe_DeleteWorld(Universe *u, EntityId world_id);

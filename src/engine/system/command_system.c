@@ -152,14 +152,10 @@ bool EnqueueDeleteEntity(EntityId entity_id)
     return EnqueueCommandWithQueueLog(CMD_DELETE_ENTITY, &entity_id, sizeof(entity_id), "CMD_DELETE_ENTITY");
 }
 
+// Enqueue creating a root-level world (no payload: the universe creation params decide everything).
 bool EnqueueCreateWorld(void)
 {
-    return EnqueueCreateWorldIn(INVALID_ENTITY_ID);
-}
-// Enqueue creating a world hosted inside `parent_world_id`; the parent id travels in the command payload.
-bool EnqueueCreateWorldIn(EntityId parent_world_id)
-{
-    return EnqueueCommandWithQueueLog(CMD_CREATE_WORLD, &parent_world_id, sizeof(parent_world_id), "CMD_CREATE_WORLD");
+    return EnqueueCommandWithQueueLog(CMD_CREATE_WORLD, NULL, 0, "CMD_CREATE_WORLD");
 }
 
 // Enqueue deleting a nested world by id. The root world (and INVALID_ENTITY_ID) are refused before queueing.
@@ -401,9 +397,6 @@ void ExecuteCommand(CommandType type, const void *data)
         case CMD_DELETE_WORLD:
             if (data) cmd.data.world_delete_id = *(const EntityId *)data;
             break;
-        case CMD_CREATE_WORLD:
-            if (data) cmd.data.world_create_parent_id = *(const EntityId *)data;
-            break;
         case CMD_MOVE_ENTITY:
             if (data) cmd.data.move_entity = *(const MoveEntityCommand *)data;
             break;
@@ -637,7 +630,7 @@ static void ExecuteCommandInternal(Command *c)
     }
     else if (c->type == CMD_CREATE_WORLD)
     {
-        EntityId new_world_id = CreateNewWorldIn(true, c->data.world_create_parent_id);
+        EntityId new_world_id = CreateNewWorld(true);
         if (new_world_id != INVALID_ENTITY_ID)
         {
             LOG_INFO("Processed CMD_CREATE_WORLD -> world #%u\n", (unsigned)EntityId_GetSlotIndex(new_world_id));
