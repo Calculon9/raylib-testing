@@ -401,344 +401,326 @@ void ExecuteCommand(CommandType type, const void *data)
     ExecuteCommandInternal(&cmd);
 }
 
+// ============================================================================
+// Command executors (one per command; dispatched by ExecuteCommandInternal)
+// ============================================================================
+
+// Spawn an entity into the root world and select it.
+static void Exec_CreateEntity(const Command *c)
+{
+    EntityId spawned_id = EntityFactory_Spawn(&G_Universe.root_world,
+                                              &c->data.create_entity,
+                                              G_Universe.root_world.grid_space.object.id);
+    if (spawned_id != INVALID_ENTITY_ID)
+    {
+        UIState_SetSelectedObjectById(spawned_id);
+        LOG_INFO("Processed CMD_CREATE_ENTITY -> spawned id=%d\n", spawned_id);
+    }
+}
+
+// Delete an entity from whichever world owns it, dropping it from the selection.
+static void Exec_DeleteEntity(const Command *c)
+{
+    EntityId entity_id = c->data.delete_entity;
+    // World ids and entity ids share one id space. A world id reaching this path would let
+    // DeregisterEntity wipe the world's location record, so refuse it outright.
+    if (Universe_GetWorldById(&G_Universe, entity_id) != NULL)
+    {
+        LOG_WARN("CMD_DELETE_ENTITY dropped: id=%d names a world, not an entity.\n", entity_id);
+        return;
+    }
+    EntityId owner_world_id = INVALID_ENTITY_ID;
+    Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, entity_id, &owner_world_id);
+    World2d *owner_world = Universe_GetWorldById(&G_Universe, owner_world_id);
+    if (!entity || !owner_world)
+        return;
+
+    DeregisterEntity(owner_world, entity_id);
+    // Drop only the deleted entity from the selection (survivors stay selected and the next
+    // member becomes primary). UIState_ClearSelectedObject would empty the whole set.
+    if (SelectionSet_Remove((TargetRef){ .kind = TARGET_KIND_ENTITY, .as.entity = entity_id }) ||
+        UIState_GetSelectedObjectId() == entity_id)
+    {
+        UIState_SyncPrimaryFieldsFromSet();
+    }
+    LOG_INFO("Processed CMD_DELETE_ENTITY -> deleted id=%d\n", entity_id);
+}
+
+// True when deleting the cell is allowed: no entity centre lies inside it (policy B) and it is not
+// the last present cell of its world (a world with no cells could never be re-grown). Logs the reason
+// when refusing.
+static bool CellDeleteAllowed(World2d *world, int cell_index, int lattice_x, int lattice_y, unsigned world_slot)
+{
+    Space2d *space = &world->grid_space.space;
+
+    // The cell's occupancy list holds every entity overlapping it; only those whose anchor is inside
+    // this cell block the delete. Snapshot the list first (GetEntityByID runs below and no store
+    // pointer is held across calls).
+    if (cell_index < (int)space->cells.count)
+    {
+        OccupancyList occupants = CellOccupancy_Get(&world->cell_occupancy, cell_index);
+        EntityId occupant_ids[MAX_CELL_OCCUPANCY];
+        int occupant_total = occupants.count < MAX_CELL_OCCUPANCY ? occupants.count : MAX_CELL_OCCUPANCY;
+        for (int k = 0; k < occupant_total; k++)
+            occupant_ids[k] = occupants.ids[k];
+        for (int k = 0; k < occupant_total; k++)
+        {
+            if (occupant_ids[k] < 1)
+                continue;
+            Newtonoid2d *occupant = (Newtonoid2d *)GetEntityByID(world, occupant_ids[k]);
+            if (occupant && GetIndexFromCoords(space, occupant->anchor_position) == cell_index)
+            {
+                LOG_INFO("Refused CMD_DELETE_CELL: world #%u lattice=(%d,%d) contains entity id=%d.\n",
+                         world_slot, lattice_x, lattice_y, occupant_ids[k]);
+                return false;
+            }
+        }
+    }
+
+    // The tight-rect helper reports "nothing would remain" while treating this cell as already absent.
+    if (Cell_IsPresent(space, cell_index))
+    {
+        int tx0, ty0, tx1, ty1;
+        if (!WorldGrowth_TightPresentRect((const Cell *)space->cells.items, space->columns, space->rows,
+                                          (int)space->grid_origin.x, (int)space->grid_origin.y,
+                                          lattice_x, lattice_y, &tx0, &ty0, &tx1, &ty1))
+        {
+            LOG_INFO("Refused CMD_DELETE_CELL: lattice (%d,%d) is the last present cell of world #%u.\n",
+                     lattice_x, lattice_y, world_slot);
+            return false;
+        }
+    }
+    return true;
+}
+
+// Add (paint) or delete a cell at a lattice coordinate. Everything is resolved at drain time so a
+// world deleted earlier in the queue is dropped rather than hitting whichever world was compacted
+// into its slot.
+static void Exec_CellPresence(const Command *c)
+{
+    const CellPresenceCommand *cmd = &c->data.cell_presence;
+    bool adding = (c->type == CMD_ADD_CELL);
+    const char *name = adding ? "CMD_ADD_CELL" : "CMD_DELETE_CELL";
+    unsigned world_slot = (unsigned)EntityId_GetSlotIndex(cmd->world_id); // Matches the UI's world number.
+    int lattice_x = cmd->lattice_x;
+    int lattice_y = cmd->lattice_y;
+
+    World2d *world = Universe_GetWorldById(&G_Universe, cmd->world_id);
+    if (!world)
+    {
+        LOG_WARN("%s dropped: world #%u no longer exists (lattice=%d,%d).\n", name, world_slot, lattice_x, lattice_y);
+        return;
+    }
+    // The root world's cells are not modifiable, whatever tool enqueued the command.
+    if (world == &G_Universe.root_world)
+    {
+        LOG_WARN("Refused %s: root world cells cannot be modified (lattice=%d,%d).\n", name, lattice_x, lattice_y);
+        return;
+    }
+
+    // Resolve the lattice coordinate to a dense index. An ADD outside the grid first grows the world
+    // (the drain is the only place growth may happen), then the index is looked up again against the
+    // fresh buffer; nothing captured before the growth is reused.
+    Space2d *space = &world->grid_space.space;
+    int cell_index = Space_IndexFromLattice(space, lattice_x, lattice_y);
+    if (cell_index < 0 && adding &&
+        Universe_GrowWorldToInclude(&G_Universe, cmd->world_id, lattice_x, lattice_y) == WORLD_GROWTH_OK)
+    {
+        cell_index = Space_IndexFromLattice(space, lattice_x, lattice_y);
+        if (cell_index < 0)
+        {
+            LOG_ERROR("CMD_ADD_CELL: cell (%d,%d) still outside world #%u after growth.\n",
+                      lattice_x, lattice_y, world_slot);
+        }
+    }
+    if (cell_index < 0)
+    {
+        // Refused or failed growth (already logged), or a delete outside the grid: nothing to stamp.
+        if (!adding)
+        {
+            LOG_INFO("Refused CMD_DELETE_CELL: lattice (%d,%d) is outside world #%u.\n", lattice_x, lattice_y, world_slot);
+        }
+        return;
+    }
+
+    if (!adding && !CellDeleteAllowed(world, cell_index, lattice_x, lattice_y, world_slot))
+        return;
+
+    // Idempotent presence toggle: true only when the stored bit actually flipped.
+    bool presence_changed = Space_SetCellPresent(space, cell_index, adding);
+
+    // Paint re-type is independent of presence_changed: painting an already-present cell leaves the
+    // presence bit alone but must still re-type it. DELETE never re-types.
+    if (adding && space->cells.items && cell_index < (int)space->cells.count)
+    {
+        Cell *cell = (Cell *)((char *)space->cells.items + (size_t)cell_index * space->cells.elem_bytes);
+        cell->tile_type = cmd->tile_type;
+        // Re-derive the type-owned behaviour bits: clear them, then OR in the new type's bits, so
+        // repainting a solid tile as a plain one removes solidity. Presence and other bits are untouched.
+        CellFlags behaviour = TilePalette_BehaviourForType(cmd->tile_type);
+        cell->flags = (cell->flags & ~CELL_TYPE_BEHAVIOUR_MASK) | (behaviour & CELL_TYPE_BEHAVIOUR_MASK);
+    }
+
+    // A pure re-type leaves occupancy identical, so bounds only need refreshing when presence flipped.
+    if (!presence_changed)
+        return;
+
+    World_RefreshBoundsFromFrame(world);
+    LOG_INFO("Processed %s -> world #%u lattice=(%d,%d)\n", name, world_slot, lattice_x, lattice_y);
+
+    // A delete may leave empty outer rows/columns: shrink the grid to hug the present cells. This
+    // invalidates `space`, so nothing may use it afterwards.
+    if (!adding)
+    {
+        Universe_TrimWorldToPresentCells(&G_Universe, cmd->world_id, lattice_x, lattice_y);
+    }
+}
+
+static void Exec_CreateWorld(void)
+{
+    EntityId new_world_id = CreateNewWorld(true);
+    if (new_world_id != INVALID_ENTITY_ID)
+    {
+        LOG_INFO("Processed CMD_CREATE_WORLD -> world #%u\n", (unsigned)EntityId_GetSlotIndex(new_world_id));
+    }
+}
+
+static void Exec_DeleteWorld(const Command *c)
+{
+    EntityId world_id = c->data.world_delete_id;
+    unsigned world_slot = (unsigned)EntityId_GetSlotIndex(world_id);
+    if (Universe_DeleteWorld(&G_Universe, world_id))
+    {
+        // World compaction can invalidate selected entity and cell pointers.
+        UIState_SetSelection(NULL, NULL, -1);
+        DragInteraction_ClearCapture(DragInteraction_GetContext(DRAG_CONTEXT_GAME));
+        LOG_INFO("Processed CMD_DELETE_WORLD -> world #%u\n", world_slot);
+    }
+    else
+    {
+        // Already deleted (e.g. a duplicate in the same batch) or never a nested world.
+        LOG_WARN("CMD_DELETE_WORLD dropped: world #%u no longer exists.\n", world_slot);
+    }
+}
+
+// Move an entity between worlds. Both world ids are resolved at drain time; a NULL world makes
+// MoveObjectBetweenWorlds fail, and the failure path still restores the entity's collision role mask.
+static void Exec_MoveEntity(const Command *c)
+{
+    const MoveEntityCommand *move = &c->data.move_entity;
+    World2d *source_world = Universe_GetWorldById(&G_Universe, move->source_world_id);
+    World2d *destination_world = Universe_GetWorldById(&G_Universe, move->destination_world_id);
+    if (!source_world || !destination_world)
+    {
+        LOG_WARN("CMD_MOVE_ENTITY dropped for id=%d: a world no longer exists.\n", move->entity_id);
+    }
+
+    // Note whether a world-entity drag has captured this entity. The captured pointer is only safe
+    // to read before the move, because the move may invalidate it.
+    DragInteractionState *drag = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
+    bool drag_follows_entity = drag && drag->has_capture && drag->target_kind == DRAG_TARGET_WORLD_ENTITY &&
+                               drag->target && ((Newtonoid2d *)drag->target)->id == move->entity_id;
+
+    EntityId moved_id = MoveObjectBetweenWorlds(source_world, destination_world, move->entity_id,
+                                                move->destination_parent_id, move->destination_coords);
+    if (moved_id == INVALID_ENTITY_ID)
+    {
+        Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, move->entity_id, NULL);
+        if (entity)
+        {
+            entity->collision_role_mask = move->original_collision_role_mask;
+        }
+        return;
+    }
+
+    // Only user drags re-select the moved entity. Automatic moves (e.g. portal teleports) must leave
+    // the selection alone, or a teleported projectile would replace the shooter.
+    if (move->follow_selection)
+    {
+        UIState_SetSelectedObjectById(moved_id);
+    }
+
+    // Resolve the moved entity by id so this never depends on the selection.
+    Newtonoid2d *moved_object = Universe_GetEntityByID(&G_Universe, moved_id, NULL);
+    if (moved_object)
+    {
+        moved_object->collision_role_mask = move->original_collision_role_mask;
+        if (drag_follows_entity)
+        {
+            drag->target = moved_object;
+            drag->target_anchor = moved_object->anchor_position;
+            drag->pointer_state.initial_pos = drag->pointer_state.current_pos;
+            drag->pointer_state.previous_pos = drag->pointer_state.current_pos;
+        }
+    }
+    LOG_INFO("Processed CMD_MOVE_ENTITY -> moved id=%d\n", moved_id);
+}
+
+// Pointer to the payload the registry expects for a component type, or NULL for types that are not
+// attachable through the command queue. Every union member starts at the union's address, so one
+// pointer serves all routed types.
+static const void *AttachPayload(const EntityComponent *component)
+{
+    switch (component->type)
+    {
+    case ENTITY_COMPONENT_ROTOR:
+    case ENTITY_COMPONENT_GEAR:
+    case ENTITY_COMPONENT_PORTAL:
+    case ENTITY_COMPONENT_RELATION:
+    case ENTITY_COMPONENT_HEALTH:
+    case ENTITY_COMPONENT_DAMAGE:
+    case ENTITY_COMPONENT_PROJECTILE:
+    case ENTITY_COMPONENT_LAUNCHER:
+        return &component->data;
+    default:
+        return NULL;
+    }
+}
+
+static void Exec_AttachComponent(const Command *c)
+{
+    EntityId entity_id = c->data.attach_component.entity_id;
+    EntityComponentType type = c->data.attach_component.component.type;
+    const void *payload = AttachPayload(&c->data.attach_component.component);
+    if (payload && EntityRegistry_AttachComponent(entity_id, type, payload))
+    {
+        LOG_INFO("Processed CMD_ATTACH_COMPONENT -> entity_id=%d, type=%d\n", entity_id, type);
+        MarkStateManagerRefreshDirty();
+    }
+}
+
+static void Exec_RemoveComponent(const Command *c)
+{
+    EntityId entity_id = c->data.remove_component.entity_id;
+    EntityComponentType type = c->data.remove_component.component_type;
+    if (EntityRegistry_RemoveComponent(entity_id, type))
+    {
+        LOG_INFO("Processed CMD_REMOVE_COMPONENT -> entity_id=%d, type=%d\n", entity_id, type);
+        MarkStateManagerRefreshDirty();
+    }
+}
+
 /**
- * Internal: Execute a Command struct.
+ * Internal: Execute a Command struct by dispatching to its executor.
  * Shared by both immediate dispatch (ExecuteCommand) and deferred queue (ProcessCommandQueue).
  */
 static void ExecuteCommandInternal(Command *c)
 {
     if (!c)
         return;
-    
-    if (c->type == CMD_CREATE_ENTITY)
+
+    switch (c->type)
     {
-        EntityId spawned_id = EntityFactory_Spawn(&G_Universe.root_world,
-                                                  &c->data.create_entity,
-                                                  G_Universe.root_world.grid_space.object.id);
-        if (spawned_id != INVALID_ENTITY_ID)
-        {
-            UIState_SetSelectedObjectById(spawned_id);
-            LOG_INFO("Processed CMD_CREATE_ENTITY -> spawned id=%d\n", spawned_id);
-        }
-    }
-    else if (c->type == CMD_DELETE_ENTITY)
-    {
-        EntityId entity_id = c->data.delete_entity;
-        // World ids and entity ids share one id space. A world id reaching this path would let
-        // DeregisterEntity wipe the world's location record, so refuse it outright.
-        if (Universe_GetWorldById(&G_Universe, entity_id) != NULL)
-        {
-            LOG_WARN("CMD_DELETE_ENTITY dropped: id=%d names a world, not an entity.\n", entity_id);
-            return;
-        }
-        EntityId owner_world_id = INVALID_ENTITY_ID;
-        Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, entity_id, &owner_world_id);
-        World2d *owner_world = Universe_GetWorldById(&G_Universe, owner_world_id);
-        if (entity && owner_world)
-        {
-            DeregisterEntity(owner_world, entity_id);
-            // Drop only the deleted entity from the selection (survivors stay selected and the next
-            // member becomes primary). UIState_ClearSelectedObject would empty the whole set.
-            if (SelectionSet_Remove((TargetRef){ .kind = TARGET_KIND_ENTITY, .as.entity = entity_id }) ||
-                UIState_GetSelectedObjectId() == entity_id)
-            {
-                UIState_SyncPrimaryFieldsFromSet();
-            }
-            LOG_INFO("Processed CMD_DELETE_ENTITY -> deleted id=%d\n", entity_id);
-        }
-    }
-    else if (c->type == CMD_ADD_CELL || c->type == CMD_DELETE_CELL)
-    {
-        EntityId world_id = c->data.cell_presence.world_id;
-        unsigned world_slot = (unsigned)EntityId_GetSlotIndex(world_id); // For log lines (matches the UI's world number).
-        int lattice_x = c->data.cell_presence.lattice_x;
-        int lattice_y = c->data.cell_presence.lattice_y;
-        int cell_index = -1; // Resolved from the lattice coordinate below, AFTER any growth.
-
-        // Resolve the id NOW: a world deleted earlier in this queue resolves to NULL and the command is dropped,
-        // so it can never be applied to whichever world compaction moved into the old array slot.
-        World2d *world = Universe_GetWorldById(&G_Universe, world_id);
-        if (!world)
-        {
-            LOG_WARN("%s dropped: world #%u no longer exists (lattice=%d,%d).\n",
-                     c->type == CMD_ADD_CELL ? "CMD_ADD_CELL" : "CMD_DELETE_CELL", world_slot, lattice_x, lattice_y);
-        }
-        // The root world's cells are not modifiable: refuse both add and delete authoritatively here,
-        // whatever tool enqueued the command.
-        if (world == &G_Universe.root_world)
-        {
-            LOG_WARN("Refused %s: root world cells cannot be modified (lattice=%d,%d).\n",
-                     c->type == CMD_ADD_CELL ? "CMD_ADD_CELL" : "CMD_DELETE_CELL", lattice_x, lattice_y);
-            world = NULL;
-        }
-
-        // Resolve the lattice coordinate to a dense index NOW, at drain time. An ADD outside the grid first
-        // grows the world (drain is the only place growth may happen), then the index is looked up again
-        // against the fresh buffer; nothing captured before the growth is reused.
-        if (world)
-        {
-            Space2d *resolve_space = &world->grid_space.space;
-            cell_index = Space_IndexFromLattice(resolve_space, lattice_x, lattice_y);
-            if (cell_index < 0 && c->type == CMD_ADD_CELL)
-            {
-                WorldGrowthStatus growth = Universe_GrowWorldToInclude(&G_Universe, world_id, lattice_x, lattice_y);
-                if (growth == WORLD_GROWTH_OK)
-                {
-                    cell_index = Space_IndexFromLattice(resolve_space, lattice_x, lattice_y);
-                    if (cell_index < 0)
-                    {
-                        LOG_ERROR("CMD_ADD_CELL: cell (%d,%d) still outside world #%u after growth.\n",
-                                  lattice_x, lattice_y, world_slot);
-                    }
-                }
-            }
-            if (cell_index < 0)
-            {
-                // Refused growth (already logged), failed growth, or a delete outside the grid: do not stamp.
-                if (c->type == CMD_DELETE_CELL)
-                {
-                    LOG_INFO("Refused CMD_DELETE_CELL: lattice (%d,%d) is outside world #%u.\n", lattice_x, lattice_y, world_slot);
-                }
-                world = NULL;
-            }
-        }
-
-        // Deleting a cell is refused while any entity's centre lies inside it (policy B). The
-        // cell's occupancy list holds every entity overlapping it, so each is resolved and its anchor
-        // tested against this cell index. Overlap-only occupants do not block the delete.
-        if (world && c->type == CMD_DELETE_CELL && cell_index >= 0 &&
-            cell_index < (int)world->grid_space.space.cells.count)
-        {
-            Space2d *check_space = &world->grid_space.space;
-            // Snapshot the cell's list (previous tick's mapping, as before): GetEntityByID runs below and
-            // no store pointer is held across calls.
-            OccupancyList occupants = CellOccupancy_Get(&world->cell_occupancy, cell_index);
-            EntityId occupant_ids[MAX_CELL_OCCUPANCY];
-            int occupant_total = occupants.count < MAX_CELL_OCCUPANCY ? occupants.count : MAX_CELL_OCCUPANCY;
-            for (int k = 0; k < occupant_total; k++)
-                occupant_ids[k] = occupants.ids[k];
-            for (int occupant = 0; occupant < occupant_total; occupant++)
-            {
-                EntityId occupant_id = occupant_ids[occupant];
-                if (occupant_id < 1)
-                    continue;
-                Newtonoid2d *occupant_entity = (Newtonoid2d *)GetEntityByID(world, occupant_id);
-                if (occupant_entity &&
-                    GetIndexFromCoords(check_space, occupant_entity->anchor_position) == cell_index)
-                {
-                    LOG_INFO("Refused CMD_DELETE_CELL: world #%u lattice=(%d,%d) contains entity id=%d.\n",
-                             world_slot, lattice_x, lattice_y, occupant_id);
-                    world = NULL;
-                    break;
-                }
-            }
-        }
-
-        // B3: the LAST present cell of a nested world cannot be deleted. A world with no cells could never be
-        // re-grown (growth needs a present neighbour). The tight-rect helper reports "nothing would remain" while
-        // treating this cell as already absent; it only scans when the cell lies on an outer row/column, which
-        // the last cell of a tight world always does.
-        if (world && c->type == CMD_DELETE_CELL && Cell_IsPresent(&world->grid_space.space, cell_index))
-        {
-            Space2d *last_space = &world->grid_space.space;
-            int tx0, ty0, tx1, ty1;
-            if (!WorldGrowth_TightPresentRect((const Cell *)last_space->cells.items, last_space->columns,
-                                              last_space->rows, (int)last_space->grid_origin.x,
-                                              (int)last_space->grid_origin.y, lattice_x, lattice_y,
-                                              &tx0, &ty0, &tx1, &ty1))
-            {
-                LOG_INFO("Refused CMD_DELETE_CELL: lattice (%d,%d) is the last present cell of world #%u.\n",
-                         lattice_x, lattice_y, world_slot);
-                world = NULL;
-            }
-        }
-
-        if (world)
-        {
-            bool present = (c->type == CMD_ADD_CELL);
-            Space2d *space = &world->grid_space.space;
-            // Idempotent presence toggle: true only when the stored bit actually flipped. Re-adding an
-            // already-present cell (or re-deleting an absent one) returns false here.
-            bool presence_changed = Space_SetCellPresent(space, cell_index, present);
-
-            // Paint re-type: the tile_type stamp is INDEPENDENT of presence_changed. Painting a cell
-            // that is ALREADY present does not flip the presence bit, but it must still re-type the
-            // cell (so you can recolour an existing cell by painting over it). Gating the stamp on
-            // presence_changed was the bug: it skipped re-typing for present cells. DELETE never runs
-            // this branch, so deleting a cell never resets its tile_type. tile_type is a plain int, so
-            // this is a trivial assignment with no allocation and no change to the memcpy-safe Cell
-            // layout. The cell is resolved by index via the same dense-buffer idiom DrawGridSpace uses
-            // (no by-index Cell* accessor exists); we bounds-check cell_index independently here since
-            // the stamp no longer relies on Space_SetCellPresent having returned true.
-            if (c->type == CMD_ADD_CELL && space->cells.items &&
-                cell_index >= 0 && cell_index < (int)space->cells.count)
-            {
-                Cell *cell = (Cell *)((char *)space->cells.items + (size_t)cell_index * space->cells.elem_bytes);
-                cell->tile_type = c->data.cell_presence.tile_type;
-
-                // Re-derive the type-owned behaviour bits from the painted tile type. Clear the
-                // type-owned bits first, then OR in the new type's bits, so repainting a cell from a
-                // solid "wall" tile to a plain tile correctly REMOVES solidity. CELL_FLAG_PRESENT and
-                // every non-behaviour bit are untouched (masked out of both the clear and the OR). The
-                // extra & CELL_TYPE_BEHAVIOUR_MASK on the accessor result is belt-and-braces: the
-                // accessor already returns only those bits, but masking keeps the invariant local here.
-                CellFlags behaviour = TilePalette_BehaviourForType(c->data.cell_presence.tile_type);
-                cell->flags = (cell->flags & ~CELL_TYPE_BEHAVIOUR_MASK) | (behaviour & CELL_TYPE_BEHAVIOUR_MASK);
-            }
-
-            // Refresh bounds only when the structure actually changed (presence flipped). A pure
-            // re-type leaves occupancy identical, so the rectangular bounds cannot have moved.
-            if (presence_changed)
-            {
-                // Bounds stay rectangular this round, but refresh anyway so a structural cell change
-                // has a single bounds-refresh hook (cheap; mirrors create/basis-edit/drag).
-                World_RefreshBoundsFromFrame(world);
-                LOG_INFO("Processed %s -> world #%u lattice=(%d,%d)\n",
-                         present ? "CMD_ADD_CELL" : "CMD_DELETE_CELL", world_slot, lattice_x, lattice_y);
-
-                // B1/B2: a delete may leave empty outer rows/columns; shrink the grid to hug the present cells.
-                // Done here, inside the drain, after the presence bit has flipped. `space`/`cell` pointers taken
-                // above are invalid after this call, so nothing below may use them.
-                if (!present)
-                {
-                    Universe_TrimWorldToPresentCells(&G_Universe, world_id, lattice_x, lattice_y);
-                }
-            }
-        }
-    }
-    else if (c->type == CMD_CREATE_WORLD)
-    {
-        EntityId new_world_id = CreateNewWorld(true);
-        if (new_world_id != INVALID_ENTITY_ID)
-        {
-            LOG_INFO("Processed CMD_CREATE_WORLD -> world #%u\n", (unsigned)EntityId_GetSlotIndex(new_world_id));
-        }
-    }
-    else if (c->type == CMD_DELETE_WORLD)
-    {
-        EntityId world_id = c->data.world_delete_id;
-        unsigned world_slot = (unsigned)EntityId_GetSlotIndex(world_id);
-        if (Universe_DeleteWorld(&G_Universe, world_id))
-        {
-            // World compaction can invalidate selected entity and cell pointers.
-            UIState_SetSelection(NULL, NULL, -1);
-            DragInteraction_ClearCapture(DragInteraction_GetContext(DRAG_CONTEXT_GAME));
-            LOG_INFO("Processed CMD_DELETE_WORLD -> world #%u\n", world_slot);
-        }
-        else
-        {
-            // Already deleted (e.g. a duplicate in the same batch) or never a nested world.
-            LOG_WARN("CMD_DELETE_WORLD dropped: world #%u no longer exists.\n", world_slot);
-        }
-    }
-    else if (c->type == CMD_MOVE_ENTITY)
-    {
-        // Resolve both world ids at drain time. A NULL world makes MoveObjectBetweenWorlds fail, so flow falls
-        // into the failure branch below, which still restores the entity's collision role mask.
-        World2d *source_world = Universe_GetWorldById(&G_Universe, c->data.move_entity.source_world_id);
-        World2d *destination_world = Universe_GetWorldById(&G_Universe, c->data.move_entity.destination_world_id);
-        if (!source_world || !destination_world)
-        {
-            LOG_WARN("CMD_MOVE_ENTITY dropped for id=%d: a world no longer exists.\n", c->data.move_entity.entity_id);
-        }
-        // Note whether a world-entity drag has captured this entity. The captured pointer is only
-        // safe to read before the move, because the move may invalidate it.
-        DragInteractionState *game_drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
-        bool drag_follows_entity = game_drag_ctx && game_drag_ctx->has_capture &&
-                                   game_drag_ctx->target_kind == DRAG_TARGET_WORLD_ENTITY &&
-                                   game_drag_ctx->target &&
-                                   ((Newtonoid2d *)game_drag_ctx->target)->id == c->data.move_entity.entity_id;
-        EntityId moved_id = MoveObjectBetweenWorlds(source_world, destination_world, c->data.move_entity.entity_id,
-                                                    c->data.move_entity.destination_parent_id,
-                                                    c->data.move_entity.destination_coords);
-        if (moved_id != INVALID_ENTITY_ID)
-        {
-            // Only user drags re-select the moved entity. Automatic moves (e.g. portal teleports)
-            // must leave the selection alone, or a teleported projectile would replace the
-            // shooter (and collapse any multi-selection) until the projectile is destroyed.
-            if (c->data.move_entity.follow_selection)
-            {
-                UIState_SetSelectedObjectById(moved_id);
-            }
-
-            // Resolve the moved entity by id so this never depends on the selection.
-            Newtonoid2d *moved_object = Universe_GetEntityByID(&G_Universe, moved_id, NULL);
-            if (moved_object)
-            {
-                moved_object->collision_role_mask = c->data.move_entity.original_collision_role_mask;
-
-                if (drag_follows_entity)
-                {
-                    game_drag_ctx->target = moved_object;
-                    game_drag_ctx->target_anchor = moved_object->anchor_position;
-                    game_drag_ctx->pointer_state.initial_pos = game_drag_ctx->pointer_state.current_pos;
-                    game_drag_ctx->pointer_state.previous_pos = game_drag_ctx->pointer_state.current_pos;
-                }
-            }
-            LOG_INFO("Processed CMD_MOVE_ENTITY -> moved id=%d\n", moved_id);
-        }
-        else
-        {
-            Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe,
-                                                         c->data.move_entity.entity_id,
-                                                         NULL);
-            if (entity)
-            {
-                entity->collision_role_mask = c->data.move_entity.original_collision_role_mask;
-            }
-        }
-    }
-    else if (c->type == CMD_ATTACH_COMPONENT)
-    {
-        EntityId entity_id = c->data.attach_component.entity_id;
-        EntityComponentType type = c->data.attach_component.component.type;
-        const void *comp_data = NULL;
-        switch (type)
-        {
-        case ENTITY_COMPONENT_ROTOR:
-            comp_data = &c->data.attach_component.component.data.rotor;
-            break;
-        case ENTITY_COMPONENT_GEAR:
-            comp_data = &c->data.attach_component.component.data.gear;
-            break;
-        case ENTITY_COMPONENT_PORTAL:
-            comp_data = &c->data.attach_component.component.data.portal;
-            break;
-        case ENTITY_COMPONENT_RELATION:
-            comp_data = &c->data.attach_component.component.data.relation;
-            break;
-        case ENTITY_COMPONENT_HEALTH:
-            comp_data = &c->data.attach_component.component.data.health;
-            break;
-        case ENTITY_COMPONENT_DAMAGE:
-            comp_data = &c->data.attach_component.component.data.damage;
-            break;
-        case ENTITY_COMPONENT_PROJECTILE:
-            comp_data = &c->data.attach_component.component.data.projectile;
-            break;
-        case ENTITY_COMPONENT_LAUNCHER:
-            comp_data = &c->data.attach_component.component.data.launcher;
-            break;
-        case ENTITY_COMPONENT_NONE:
-        default:
-            break;
-        }
-
-        if (comp_data && EntityRegistry_AttachComponent(entity_id, type, comp_data))
-        {
-            LOG_INFO("Processed CMD_ATTACH_COMPONENT -> entity_id=%d, type=%d\n", entity_id, type);
-            MarkStateManagerRefreshDirty();
-        }
-    }
-    else if (c->type == CMD_REMOVE_COMPONENT)
-    {
-        EntityId entity_id = c->data.remove_component.entity_id;
-        EntityComponentType type = c->data.remove_component.component_type;
-        if (EntityRegistry_RemoveComponent(entity_id, type))
-        {
-            LOG_INFO("Processed CMD_REMOVE_COMPONENT -> entity_id=%d, type=%d\n", entity_id, type);
-            MarkStateManagerRefreshDirty();
-        }
+    case CMD_CREATE_ENTITY:    Exec_CreateEntity(c); break;
+    case CMD_DELETE_ENTITY:    Exec_DeleteEntity(c); break;
+    case CMD_ADD_CELL:
+    case CMD_DELETE_CELL:      Exec_CellPresence(c); break;
+    case CMD_CREATE_WORLD:     Exec_CreateWorld(); break;
+    case CMD_DELETE_WORLD:     Exec_DeleteWorld(c); break;
+    case CMD_MOVE_ENTITY:      Exec_MoveEntity(c); break;
+    case CMD_ATTACH_COMPONENT: Exec_AttachComponent(c); break;
+    case CMD_REMOVE_COMPONENT: Exec_RemoveComponent(c); break;
+    default: break; // Toggle commands etc. are handled before reaching here.
     }
 }
 
