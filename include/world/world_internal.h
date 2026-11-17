@@ -9,7 +9,9 @@
 #include "world/world.h"
 
 // World lifecycle internals
-bool CreateWorld(GridSpace2d space_obj, float gravity, struct Universe *universe, World2d *out_world);
+// `parent_world_id` is the hosting world (INVALID_ENTITY_ID or the root id for a root-level world); the root world itself
+// always keeps INVALID_ENTITY_ID as its parent.
+bool CreateWorld(GridSpace2d space_obj, float gravity, struct Universe *universe, EntityId parent_world_id, World2d *out_world);
 // Release all allocations owned by a world and clear its state.
 void DestroyWorld(World2d *world);
 void BindWorldTunnel(World2d *world, Camera2d *camera);

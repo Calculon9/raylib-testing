@@ -347,10 +347,10 @@ static void DrawDashboardUniverseSection(int col_x, int *row_y, int row_step,
     if (debug_snapshot.has_child_local)
     {
         DrawDashboardRowf(col_x, row_y, row_step, body_color, line, line_size,
-                          "Child local[%d]: (%.3f, %.3f)", debug_snapshot.target_world_slot,
+                          "Child local (own frame)[%d]: (%.3f, %.3f)", debug_snapshot.target_world_slot,
                           debug_snapshot.child_local.x, debug_snapshot.child_local.y);
         DrawDashboardRowf(col_x, row_y, row_step, body_color, line, line_size,
-                          "Child origin: (%.3f, %.3f)",
+                          "Child origin (in parent): (%.3f, %.3f)",
                           debug_snapshot.child_origin_in_parent.x,
                           debug_snapshot.child_origin_in_parent.y);
         DrawDashboardRowf(col_x, row_y, row_step, body_color, line, line_size,

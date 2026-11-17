@@ -21,6 +21,8 @@ and all creation parameters for new worlds.
 // Macros and Defines
 //----------------------------------------------------------------------------------
 #define UNIVERSE_MAX_WORLDS 16
+// Deepest allowed world nesting: the root is depth 0, a world hosted directly in the root is depth 1.
+#define UNIVERSE_MAX_WORLD_DEPTH 4
 
 //----------------------------------------------------------------------------------
 // View / display settings
@@ -67,9 +69,43 @@ extern Universe G_Universe;
 void Universe_Init(Universe *u, Vector2d default_spawn, Vector2d default_new_world_resolution,
                    float default_gravity);
 
-// Create a new world using the universe creation params; returns its id or INVALID_ENTITY_ID on failure.
+// Why a hosted placement was refused (rules A1-A4 against every non-root ancestor, F5-F8 against the direct parent).
+typedef enum FootprintFault
+{
+    FOOTPRINT_OK = 0,
+    FOOTPRINT_NOT_AXIS_ALIGNED,    // A1: basis is not axis-aligned and upright
+    FOOTPRINT_BAD_SCALE,           // A2: cell size is not a whole number or 1/n of the ancestor cell
+    FOOTPRINT_NOT_INTEGRAL_ORIGIN, // A3: origin is not on a whole ancestor cell
+    FOOTPRINT_EDGE_OFF_LATTICE,    // A4: a grid edge is not on a whole ancestor cell
+    FOOTPRINT_OUTSIDE_PARENT,      // F5: footprint leaves the parent's grid
+    FOOTPRINT_OVERLAPS_SIBLING,    // F6: footprint overlaps another hosted world
+    FOOTPRINT_OVER_ABSENT,         // F7: footprint covers absent parent cells
+    FOOTPRINT_ENTITY_INSIDE        // F8: a parent entity is inside the footprint
+} FootprintFault;
+
+// A proposed placement of a world below a (non-root) parent.
+typedef struct HostedProposal
+{
+    EntityId world_id;        // World being edited; INVALID_ENTITY_ID for a world that is being created.
+    EntityId parent_id;       // Proposed direct parent.
+    Frame2d frame;            // Proposed frame (origin and basis in the parent's lattice units).
+    int gx0, gy0, cols, rows; // Proposed grid: grid_origin and size (the footprint rectangle).
+} HostedProposal;
+
+// Validate a hosted placement without changing anything. The previous footprint (for F7) is derived from the stored
+// world when its stored parent equals the proposed parent. F6 also skips `ignore_sibling_id` (a world about to be
+// destroyed). `check_entities` enables F8 (off only for promotion). The proposal's frame is snapped to the parent's
+// lattice first; a world hosted directly in the root is exempt and always valid. Descendants of world_id are
+// validated too (their composed placement changes with this edit).
+bool Universe_ValidateHostedPlacement(const Universe *u, const HostedProposal *proposal, bool check_entities,
+                                      EntityId ignore_sibling_id, FootprintFault *out_fault);
+// True when a world hosted in `world_id` covers lattice cell (lx, ly) of it (that cell is under a hosted footprint).
+bool Universe_CellIsHosted(const Universe *u, EntityId world_id, int lx, int ly);
+
+// Create a new ROOT-LEVEL world using the universe creation params at `origin_in_parent` (universe units); returns its
+// id or INVALID_ENTITY_ID on failure. Worlds are nested afterwards by dragging (Universe_ReparentWorld).
 EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba line_colour,
-                            ColourRgba camera_marker_colour, Vector2d world_center_in_universe);
+                            ColourRgba camera_marker_colour, Vector2d origin_in_parent);
 
 // Delete a nested world by id (the root is never deleted) and return whether the deletion succeeded.
 bool Universe_DeleteWorld(Universe *u, EntityId world_id);
@@ -82,6 +118,7 @@ typedef enum WorldGrowthStatus
     WORLD_GROWTH_REFUSED_NOT_ADJACENT,
     WORLD_GROWTH_REFUSED_CAP,
     WORLD_GROWTH_REFUSED_OVERLAP,
+    WORLD_GROWTH_REFUSED_FOOTPRINT, // A world hosted inside another world never grows.
     WORLD_GROWTH_FAILED_ALLOC,
     WORLD_GROWTH_INVALID_WORLD
 } WorldGrowthStatus;
@@ -105,11 +142,47 @@ bool Universe_StripOverlapsOtherWorld(const Universe *u, EntityId world_id, int 
 // Update a world's basis and dependent transforms; returns false for invalid bases.
 bool Universe_SetWorldBasis(Universe *u, EntityId world_id, Vector2d basis_u, Vector2d basis_v);
 
-// Draw all worlds at their universe positions.
+// Draw all worlds at their universe positions (depth-first: a parent, then each of its hosted worlds).
 void Universe_Draw(Universe *u);
 
-// Find the nested world id at a universe-space point; INVALID_ENTITY_ID when none (never the root id).
+// Find the DEEPEST nested world id at a universe-space point; INVALID_ENTITY_ID when none (never the root id).
 EntityId Universe_FindWorldAt(const Universe *u, Vector2d universe_point);
+
+// True when the root-space point lies inside the world's grid rectangle. The point is carried into the world's own
+// local space with the true inverse of its composed local-to-root matrix, then tested half-open against the grid.
+// Optionally returns the world-local point.
+bool Universe_WorldContainsRootPoint(const World2d *world, Vector2d root_point, Vector2d *out_local);
+
+// --- World hierarchy (the parent link is the world body's parent_id; the root is depth 0) ---
+// Parent of a nested world (the root id for a root-level world); INVALID_ENTITY_ID for the root or an unknown id.
+EntityId Universe_GetWorldParentId(const Universe *u, EntityId world_id);
+// 0 for the root, 1..UNIVERSE_MAX_WORLD_DEPTH for nested worlds, -1 for an unknown id or a broken parent chain.
+int Universe_GetDepth(const Universe *u, EntityId world_id);
+// Copy the ids of the worlds hosted directly in `parent_id` (array = draw order) into out_ids; returns the count written.
+int Universe_GetChildIds(const Universe *u, EntityId parent_id, EntityId *out_ids, int capacity);
+// True when any world is hosted directly in `world_id`.
+bool Universe_HasChildren(const Universe *u, EntityId world_id);
+// Copy every nested world id in draw order (pre-order depth-first) into out_ids; returns the count written.
+int Universe_GetDrawOrder(const Universe *u, EntityId *out_ids, int capacity);
+// Rebind the tunnel and bounds of a world and all its descendants, parents first. The root id rebinds everything.
+void Universe_RebindSubtree(Universe *u, EntityId world_id);
+// True when the world or any non-root ancestor is paused (the root's own mode is ignored).
+bool Universe_IsWorldPaused(const Universe *u, const World2d *world);
+// Set a ROOT-LEVEL world's origin in universe space (live drag entry point); false for the root, a hosted world (moved
+// only by Universe_ReparentWorld) or a non-finite origin.
+bool Universe_SetWorldOrigin(Universe *u, EntityId world_id, Vector2d origin_in_parent);
+
+// How far (in whole host cells, Chebyshev) a drop may be moved to find a valid position.
+#define HOSTED_DROP_SEARCH_RADIUS 8
+// Resolve a world drag release (or its ghost) to one drop. The host is the deepest world under `pointer_root` with
+// `world_id`'s subtree excluded (the root id when none; always written to out_parent_id). The drop matrix is the world's
+// local-to-root matrix, shifted by `drag_delta_root` only for a hosted world. Returns whether a valid placement exists;
+// on success out_world_to_root is the LANDING local-to-root matrix, otherwise it stays the drop matrix. Changes nothing.
+bool Universe_ResolveWorldDrop(const Universe *u, EntityId world_id, Vector2d pointer_root, Vector2d drag_delta_root,
+                               EntityId *out_parent_id, Matrix3x3 *out_world_to_root);
+// Move a nested world and its subtree under `new_parent_id` (the root id or a world id), landing at `world_to_root` or
+// the closest valid position. False (nothing changed) when the move is refused; the same planner as the drop resolver.
+bool Universe_ReparentWorld(Universe *u, EntityId world_id, EntityId new_parent_id, Matrix3x3 world_to_root);
 
 // Find an entity by universal ID and optionally return its owning world id.
 Newtonoid2d *Universe_GetEntityByID(const Universe *u, EntityId entity_id, EntityId *world_id_out);

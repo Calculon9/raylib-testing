@@ -13,7 +13,7 @@
     <!--    fields carry binding= (query source, plus a write sink for the editable ones), resolved -->
     <!--    in world_manager_system.c. The NEW view fields are bound once in C to the next-world    -->
     <!--    parameters (an XML address binding would be read-only), so they carry no binding=.     -->
-    <!--  * Flag buttons, the chips, DELETE WORLD and NEW WORLD are wired in C by id.               -->
+    <!--  * Flag buttons, the chips, DELETE WORLD and NEW WORLD are wired in C by id.              -->
 <ViewHost id="world_manager" layout="stack" initial-view="props_view">
     <!-- Fixed header block (outside every View, so it never scrolls and shows on every tab).    -->
     <!-- Text comes from the wm.header.* query bindings; the amber tint is applied from C.        -->
@@ -47,6 +47,7 @@
             <!-- Shown from C in multi-select: values here are the primary's and read-only. -->
             <Textbox id="wm_note_props" io="readonly" surface="transparent" width="fill" height="fixed" enabled="false" />
             <TextField id="wm_origin" label="Origin" type="vector2" io="readonly" binding="wm.world.origin" />
+            <TextField id="wm_hosted" label="Hosted" io="readonly" binding="wm.world.parent" />
             <TextField id="wm_res" label="Res" io="readonly" binding="wm.world.res" />
             <TextField id="wm_objects" label="Objects" type="integer" io="readonly" binding="wm.world.objects" />
             <TextField id="wm_gravity" label="Gravity" type="float" io="safe" binding="wm.world.gravity" />

@@ -86,8 +86,10 @@ Space2d NewSpace2d(Vector2d origin_in_parent, Vector2d local_resolution, Basis2d
    Vector2d grid_size = {(float)columns, (float)rows};
 
    space.frame = CreateFrame2d(basis, origin_in_parent,local_resolution);
-   //space.frame.local_min = origin_in_parent;
-   //space.frame.local_max = VectorSum_2d(origin_in_parent, grid_size);
+   // A world's extent is its grid rectangle (the part that is drawn), so the frame extent matches the whole-cell
+   // grid even when the requested resolution is fractional (growth and trim already keep it in step).
+   space.frame.local_min = ZERO_VECTOR_2D;
+   space.frame.local_max = grid_size;
    space.columns = columns;
    space.rows = rows;
    space.grid_origin = ZERO_VECTOR_2D;

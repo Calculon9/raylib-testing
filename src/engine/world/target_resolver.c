@@ -332,11 +332,17 @@ bool Target_ResolveCellPaintTarget(const Universe *u, Vector2d universe_point, V
         }
     }
 
-    // 2. Outside: find the world this click would extend. The loop index is local to this scan and is turned
-    // into the world's id only when writing the result.
-    for (int i = mutable_u->world_count - 1; i >= 0; i--)
+    // 2. Outside: find the world this click would extend. Walk the draw order backwards (top-most drawn first);
+    // for an un-nested universe that is exactly the reverse array order. Hosted worlds never grow, so they are skipped.
+    EntityId draw_order[UNIVERSE_MAX_WORLDS];
+    int draw_count = Universe_GetDrawOrder(mutable_u, draw_order, UNIVERSE_MAX_WORLDS);
+    for (int i = draw_count - 1; i >= 0; i--)
     {
-        World2d *world = &mutable_u->worlds[i];
+        World2d *world = Universe_GetWorldById(mutable_u, draw_order[i]);
+        if (!world || Universe_GetWorldParentId(mutable_u, draw_order[i]) != Universe_GetRootWorldId(mutable_u))
+        {
+            continue;
+        }
         Space2d *space = &world->grid_space.space;
         Vector2d local = ResolvePixelToWorldFrame(world, pixel_coords);
         int lx = 0, ly = 0;

@@ -152,6 +152,7 @@ bool EnqueueDeleteEntity(EntityId entity_id)
     return EnqueueCommandWithQueueLog(CMD_DELETE_ENTITY, &entity_id, sizeof(entity_id), "CMD_DELETE_ENTITY");
 }
 
+// Enqueue creating a root-level world (no payload: the universe creation params decide everything).
 bool EnqueueCreateWorld(void)
 {
     return EnqueueCommandWithQueueLog(CMD_CREATE_WORLD, NULL, 0, "CMD_CREATE_WORLD");
@@ -167,6 +168,19 @@ bool EnqueueDeleteWorld(EntityId world_id)
 
     return EnqueueCommandWithQueueLog(CMD_DELETE_WORLD, &world_id,
                                       sizeof(world_id), "CMD_DELETE_WORLD");
+}
+
+// Enqueue moving a nested world under a new parent (ids resolved at drain time). The root world is never moved.
+bool EnqueueReparentWorld(EntityId world_id, EntityId new_parent_id, Matrix3x3 world_to_root)
+{
+    if (world_id == INVALID_ENTITY_ID || new_parent_id == INVALID_ENTITY_ID ||
+        Universe_IsRootWorldId(&G_Universe, world_id))
+    {
+        return false;
+    }
+
+    ReparentWorldCommand reparent = {.world_id = world_id, .new_parent_id = new_parent_id, .world_to_root = world_to_root};
+    return EnqueueCommandWithQueueLog(CMD_REPARENT_WORLD, &reparent, sizeof(reparent), "CMD_REPARENT_WORLD");
 }
 
 // Enqueue moving an entity from one world to another (both by id); the handler resolves the ids at drain time.
@@ -517,6 +531,13 @@ static void Exec_CellPresence(const Command *c)
         LOG_WARN("Refused %s: root world cells cannot be modified (lattice=%d,%d).\n", name, lattice_x, lattice_y);
         return;
     }
+    // A cell under a hosted world's footprint cannot be painted or re-typed. Checked before any presence
+    // flip, tile re-type or growth so no path can turn a footprint cell present.
+    if (adding && Universe_CellIsHosted(&G_Universe, cmd->world_id, lattice_x, lattice_y))
+    {
+        LOG_WARN("Refused %s: cell (%d,%d) of world #%u is under a hosted world.\n", name, lattice_x, lattice_y, world_slot);
+        return;
+    }
 
     // Resolve the lattice coordinate to a dense index. An ADD outside the grid first grows the world
     // (the drain is the only place growth may happen), then the index is looked up again against the
@@ -600,6 +621,28 @@ static void Exec_DeleteWorld(const Command *c)
     {
         // Already deleted (e.g. a duplicate in the same batch) or never a nested world.
         LOG_WARN("CMD_DELETE_WORLD dropped: world #%u no longer exists.\n", world_slot);
+    }
+}
+
+// Move a nested world under a new parent (or to the root). Ids are resolved fresh at drain time, and
+// Universe_ReparentWorld re-plans the placement, so it is authoritative over the drag preview.
+static void Exec_ReparentWorld(const Command *c)
+{
+    const ReparentWorldCommand *reparent = &c->data.reparent_world;
+    unsigned world_slot = (unsigned)EntityId_GetSlotIndex(reparent->world_id);
+    unsigned parent_slot = (unsigned)EntityId_GetSlotIndex(reparent->new_parent_id);
+    if (!Universe_GetWorldById(&G_Universe, reparent->world_id) ||
+        !Universe_GetWorldById(&G_Universe, reparent->new_parent_id))
+    {
+        LOG_WARN("CMD_REPARENT_WORLD dropped: world #%u or parent #%u no longer exists.\n", world_slot, parent_slot);
+    }
+    else if (!Universe_ReparentWorld(&G_Universe, reparent->world_id, reparent->new_parent_id, reparent->world_to_root))
+    {
+        LOG_WARN("CMD_REPARENT_WORLD refused: world #%u cannot be placed in #%u.\n", world_slot, parent_slot);
+    }
+    else
+    {
+        LOG_INFO("Processed CMD_REPARENT_WORLD -> world #%u now in #%u\n", world_slot, parent_slot);
     }
 }
 
@@ -717,6 +760,7 @@ static void ExecuteCommandInternal(Command *c)
     case CMD_DELETE_CELL:      Exec_CellPresence(c); break;
     case CMD_CREATE_WORLD:     Exec_CreateWorld(); break;
     case CMD_DELETE_WORLD:     Exec_DeleteWorld(c); break;
+    case CMD_REPARENT_WORLD:   Exec_ReparentWorld(c); break;
     case CMD_MOVE_ENTITY:      Exec_MoveEntity(c); break;
     case CMD_ATTACH_COMPONENT: Exec_AttachComponent(c); break;
     case CMD_REMOVE_COMPONENT: Exec_RemoveComponent(c); break;

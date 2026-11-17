@@ -464,7 +464,8 @@ static void UpdateWorldSimulation(bool step_requested)
     for (int world_index = 0; world_index < G_Universe.world_count; world_index++)
     {
         World2d *world = &G_Universe.worlds[world_index];
-        if (world->mode != PAUSED || step_requested)
+        // N5: a world is simulated only while it and every non-root ancestor are unpaused.
+        if (!Universe_IsWorldPaused(&G_Universe, world) || step_requested)
         {
             // Clamp the step so a slow frame cannot launch entities through one-cell walls.
             UpdateWorld(world, fminf(frame_counter.delta_time, MAX_PHYSICS_DELTA_TIME));
@@ -840,15 +841,25 @@ static void HandleCapturedEntityDrag(DragInteractionState *game_drag_ctx)
         // takes the same cross-world path as dragging out of the world's rectangle. The cell is
         // sampled with the same pointer-to-world-frame conversion the transfer itself uses.
         // (Universe_FindWorldAt is left untouched so picking and painting still reach holes.)
-        World2d *candidate_world = Universe_GetWorldById(&G_Universe, destination_world_id);
-        if (candidate_world)
+        // With nesting the walk climbs one ancestor at a time: a hole in a hosted world hands the drop to
+        // its parent, and so on until a world with a present cell under the pointer (or the root) is found.
+        while (!Universe_IsRootWorldId(&G_Universe, destination_world_id))
         {
-            Vector2d candidate_local = ResolvePixelToWorldFrame(
-                candidate_world, game_drag_ctx->pointer_state.current_pos);
-            if (!Space_IsPointInPresentCell(&candidate_world->grid_space.space, candidate_local))
+            World2d *candidate_world = Universe_GetWorldById(&G_Universe, destination_world_id);
+            if (!candidate_world)
             {
                 destination_world_id = Universe_GetRootWorldId(&G_Universe);
+                break;
             }
+            Vector2d candidate_local = ResolvePixelToWorldFrame(
+                candidate_world, game_drag_ctx->pointer_state.current_pos);
+            if (Space_IsPointInPresentCell(&candidate_world->grid_space.space, candidate_local))
+            {
+                break;
+            }
+            EntityId parent_world_id = Universe_GetWorldParentId(&G_Universe, destination_world_id);
+            destination_world_id = (parent_world_id != INVALID_ENTITY_ID) ? parent_world_id
+                                                                          : Universe_GetRootWorldId(&G_Universe);
         }
     }
 
@@ -972,12 +983,40 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
     // world's local frame. A single pass does the world-bounds test, adds the world ref, and
     // immediately scans that world's entities — no remembered list or temporary allocation.
     int world_count = Universe_GetWorldCount(&G_Universe);
+
+    // A marquee wholly inside a world's grid selects only the DEEPEST such world (ties go to the later array index, the
+    // one drawn on top, as the pick does). The rectangle is an AABB and a grid is a parallelogram (convex), so holding
+    // all four corners means holding the whole rectangle.
+    Vector2d rect_corners[4] = {uni_rect.col1, uni_rect.col2, {uni_rect.col1.x, uni_rect.col2.y},
+                                {uni_rect.col2.x, uni_rect.col1.y}};
+    EntityId inner_id = INVALID_ENTITY_ID;
+    int inner_depth = 1; // Nested worlds are depth 1 or more; a broken chain (-1) never wins.
+    for (int i = 0; i < world_count; i++)
+    {
+        World2d *w = Universe_GetWorld(&G_Universe, i);
+        bool contains_all = w != NULL;
+        for (int c = 0; contains_all && c < 4; c++)
+        {
+            contains_all = Universe_WorldContainsRootPoint(w, rect_corners[c], NULL);
+        }
+        int depth = contains_all ? Universe_GetDepth(&G_Universe, w->grid_space.object.id) : -1;
+        if (contains_all && depth >= inner_depth)
+        {
+            inner_depth = depth;
+            inner_id = w->grid_space.object.id;
+        }
+    }
+
     for (int i = 0; i < world_count; i++)
     {
         World2d *w = Universe_GetWorld(&G_Universe, i);
         if (!w || !w->bounds_valid)
         {
             continue;
+        }
+        if (inner_id != INVALID_ENTITY_ID && w->grid_space.object.id != inner_id)
+        {
+            continue; // The marquee lies inside a world: only that world (and its entities) is selected.
         }
         if (!AABB2d_Overlaps(uni_rect, w->bounds))
         {

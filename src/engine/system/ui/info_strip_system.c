@@ -194,8 +194,20 @@ static BindingValue InfoStrip_QueryChildCoords(int key)
     {
         // Convert the SAME pointer pixel into the nested world's local frame.
         Vector2d child = ResolvePixelToWorldFrame(child_world, info_strip_pointer_pixel);
-        snprintf(info_strip_childcoords_text, sizeof(info_strip_childcoords_text),
-                 "Child: (%.1f, %.1f)", (double)child.x, (double)child.y);
+        // The coordinates are in the deepest world's OWN local frame. A root-level world keeps the plain label; a hosted
+        // world names its depth and slot so the frame is unambiguous.
+        int depth = Universe_GetDepth(&G_Universe, child_world_id);
+        if (depth >= 2)
+        {
+            snprintf(info_strip_childcoords_text, sizeof(info_strip_childcoords_text),
+                     "Child d%d #%u: (%.1f, %.1f)", depth, (unsigned)EntityId_GetSlotIndex(child_world_id),
+                     (double)child.x, (double)child.y);
+        }
+        else
+        {
+            snprintf(info_strip_childcoords_text, sizeof(info_strip_childcoords_text),
+                     "Child: (%.1f, %.1f)", (double)child.x, (double)child.y);
+        }
     }
     else
     {

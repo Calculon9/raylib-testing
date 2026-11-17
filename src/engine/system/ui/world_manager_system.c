@@ -220,6 +220,7 @@ typedef enum WMField
     WM_FIELD_HEADER_TITLE,
     WM_FIELD_HEADER_SUB,
     WM_FIELD_ORIGIN,
+    WM_FIELD_PARENT,
     WM_FIELD_RES,
     WM_FIELD_OBJECTS,
     WM_FIELD_GRAVITY,
@@ -240,6 +241,7 @@ typedef enum WMField
 static char s_wm_header_title_text[48];
 static char s_wm_header_sub_text[64];
 static char s_wm_res_text[24];
+static char s_wm_parent_text[40];
 
 // A neutral "no value" result; BIND_STRING (never BIND_NONE) so stale text is cleared.
 static BindingValue WorldManager_Text(const char *text)
@@ -351,7 +353,24 @@ static BindingValue WorldManager_QueryWorldField(const WMTargets *targets, WMFie
     switch (field)
     {
     case WM_FIELD_ORIGIN:
+        // Parent-local: the origin is in the HOSTING world's lattice units (universe units for a root-level world).
         return (BindingValue){ .type = BIND_VECTOR2D, .as.v = world->uni_coords_center };
+    case WM_FIELD_PARENT:
+    {
+        // Hosting world and nesting depth, compact so it fits the value field: "ROOT d1" or "W#n d2".
+        EntityId parent_id = Universe_GetWorldParentId(&G_Universe, targets->primary.as.world_id);
+        int depth = Universe_GetDepth(&G_Universe, targets->primary.as.world_id);
+        if (parent_id == INVALID_ENTITY_ID || Universe_IsRootWorldId(&G_Universe, parent_id))
+        {
+            snprintf(s_wm_parent_text, sizeof(s_wm_parent_text), "ROOT d%d", depth);
+        }
+        else
+        {
+            snprintf(s_wm_parent_text, sizeof(s_wm_parent_text), "W#%u d%d",
+                     (unsigned)EntityId_GetSlotIndex(parent_id), depth);
+        }
+        return WorldManager_Text(s_wm_parent_text);
+    }
     case WM_FIELD_RES:
         snprintf(s_wm_res_text, sizeof(s_wm_res_text), "%dx%d",
                  (int)world->grid_space.space.columns, (int)world->grid_space.space.rows);
@@ -580,6 +599,7 @@ static UIBinding WorldManager_ResolveBinding(const char *binding_string, UILoade
         {"wm.header.title",       WM_FIELD_HEADER_TITLE,   BIND_STRING,   false},
         {"wm.header.sub",         WM_FIELD_HEADER_SUB,     BIND_STRING,   false},
         {"wm.world.origin",       WM_FIELD_ORIGIN,         BIND_VECTOR2D, false},
+        {"wm.world.parent",       WM_FIELD_PARENT,         BIND_STRING,   false},
         {"wm.world.res",          WM_FIELD_RES,            BIND_STRING,   false},
         {"wm.world.objects",      WM_FIELD_OBJECTS,        BIND_INT,      false},
         {"wm.world.gravity",      WM_FIELD_GRAVITY,        BIND_FLOAT,    true},
