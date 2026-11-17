@@ -178,6 +178,18 @@ bool Universe_IsWorldPaused(const Universe *u, const World2d *world);
 // Set a nested world's origin in its parent's local lattice units (drag/edit entry point); false when refused.
 bool Universe_SetWorldOrigin(Universe *u, EntityId world_id, Vector2d origin_in_parent);
 
+// How far (in whole host cells, Chebyshev) a drop may be moved to find a valid position.
+#define HOSTED_DROP_SEARCH_RADIUS 8
+// Resolve a world drag release (or its ghost) to one drop. The host is the deepest world under `pointer_root` with
+// `world_id`'s subtree excluded (the root id when none; always written to out_parent_id). The drop matrix is the world's
+// local-to-root matrix, shifted by `drag_delta_root` only for a hosted world. Returns whether a valid placement exists;
+// on success out_world_to_root is the LANDING local-to-root matrix, otherwise it stays the drop matrix. Changes nothing.
+bool Universe_ResolveWorldDrop(const Universe *u, EntityId world_id, Vector2d pointer_root, Vector2d drag_delta_root,
+                               EntityId *out_parent_id, Matrix3x3 *out_world_to_root);
+// Move a nested world and its subtree under `new_parent_id` (the root id or a world id), landing at `world_to_root` or
+// the closest valid position. False (nothing changed) when the move is refused; the same planner as the drop resolver.
+bool Universe_ReparentWorld(Universe *u, EntityId world_id, EntityId new_parent_id, Matrix3x3 world_to_root);
+
 // Find an entity by universal ID and optionally return its owning world id.
 Newtonoid2d *Universe_GetEntityByID(const Universe *u, EntityId entity_id, EntityId *world_id_out);
 // Check whether an entity pointer resolves to and is owned by the supplied world.
