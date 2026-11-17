@@ -983,12 +983,40 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
     // world's local frame. A single pass does the world-bounds test, adds the world ref, and
     // immediately scans that world's entities — no remembered list or temporary allocation.
     int world_count = Universe_GetWorldCount(&G_Universe);
+
+    // A marquee wholly inside a world's grid selects only the DEEPEST such world (ties go to the later array index, the
+    // one drawn on top, as the pick does). The rectangle is an AABB and a grid is a parallelogram (convex), so holding
+    // all four corners means holding the whole rectangle.
+    Vector2d rect_corners[4] = {uni_rect.col1, uni_rect.col2, {uni_rect.col1.x, uni_rect.col2.y},
+                                {uni_rect.col2.x, uni_rect.col1.y}};
+    EntityId inner_id = INVALID_ENTITY_ID;
+    int inner_depth = 1; // Nested worlds are depth 1 or more; a broken chain (-1) never wins.
+    for (int i = 0; i < world_count; i++)
+    {
+        World2d *w = Universe_GetWorld(&G_Universe, i);
+        bool contains_all = w != NULL;
+        for (int c = 0; contains_all && c < 4; c++)
+        {
+            contains_all = Universe_WorldContainsRootPoint(w, rect_corners[c], NULL);
+        }
+        int depth = contains_all ? Universe_GetDepth(&G_Universe, w->grid_space.object.id) : -1;
+        if (contains_all && depth >= inner_depth)
+        {
+            inner_depth = depth;
+            inner_id = w->grid_space.object.id;
+        }
+    }
+
     for (int i = 0; i < world_count; i++)
     {
         World2d *w = Universe_GetWorld(&G_Universe, i);
         if (!w || !w->bounds_valid)
         {
             continue;
+        }
+        if (inner_id != INVALID_ENTITY_ID && w->grid_space.object.id != inner_id)
+        {
+            continue; // The marquee lies inside a world: only that world (and its entities) is selected.
         }
         if (!AABB2d_Overlaps(uni_rect, w->bounds))
         {
