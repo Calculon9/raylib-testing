@@ -20,4 +20,8 @@ void WorldRenderer_DrawSelectionHighlights(Universe *universe);
 // active in the game drag context. A no-op when no marquee drag is in progress.
 void WorldRenderer_DrawMarquee(void);
 
+// Draw the drop preview of a world drag (follow outline for a hosted world, landing footprint or refused host). Uses the
+// same drop resolver as the release, changes no state, and is a no-op unless a world drag is active in the game viewport.
+void WorldRenderer_DrawWorldDropGhost(Universe *universe);
+
 #endif

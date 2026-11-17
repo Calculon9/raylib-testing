@@ -312,6 +312,71 @@ void WorldRenderer_DrawSelectionHighlights(Universe *universe)
     }
 }
 
+// Draw the drop preview of a world drag. It calls Universe_ResolveWorldDrop with exactly the release's arguments, so
+// the preview cannot disagree with the drop. A hosted world (never moved during the drag) gets a follow outline at the
+// pointer. Over a nested host the landing footprint is outlined in the ACTIVE colour, or the host in the DANGER colour
+// when no valid position exists. Drawn only past the drag threshold with the pointer in the game viewport (the release
+// does nothing elsewhere). Changes no state.
+void WorldRenderer_DrawWorldDropGhost(Universe *universe)
+{
+    DragInteractionState *ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
+    if (!universe || !ctx || !ctx->has_capture || ctx->target_kind != DRAG_TARGET_WORLD_CONTAINER ||
+        !DragInteraction_IsDragActive(ctx, INPUT_DRAG_THRESHOLD_PIXELS) ||
+        !ViewportRegion_ContainsPixel(&game_viewport, ctx->pointer_state.current_pos))
+    {
+        return;
+    }
+    EntityId world_id = *(const EntityId *)ctx->target;
+    World2d *world = Universe_GetWorldById(universe, world_id);
+    if (!world || world == &universe->root_world)
+    {
+        return;
+    }
+
+    // Same pointer and delta expressions as the release handler.
+    Vector2d initial_root = ResolvePixelToWorldFrame(&universe->root_world, ctx->pointer_state.initial_pos);
+    Vector2d current_root = ResolvePixelToWorldFrame(&universe->root_world, ctx->pointer_state.current_pos);
+    Vector2d delta = VectorDiff_2d(current_root, initial_root);
+    EntityId parent_id;
+    Matrix3x3 world_to_root;
+    bool valid = Universe_ResolveWorldDrop(universe, world_id, current_root, delta, &parent_id, &world_to_root);
+
+    Matrix3x3 root_to_pixel = ResolveWorldToPixelMatrix(&universe->root_world, &universe->camera);
+    const Space2d *space = &world->grid_space.space;
+    Vector2d grid_size = {(float)space->columns, (float)space->rows};
+
+    // 1. Hosted world: outline its grid where the pointer has carried it.
+    if (!Universe_IsRootWorldId(universe, world->grid_space.object.parent_id))
+    {
+        Matrix3x3 follow = world->tunnel.source_to_dest_mtx;
+        follow.col3.x += delta.x;
+        follow.col3.y += delta.y;
+        DrawSelectionHighlightAABB(space->grid_origin, grid_size, MatrixMultiply_3x3_3x3(root_to_pixel, follow),
+                                   selection_highlight_colour);
+    }
+
+    // 2. Root target: nothing more (the live world, or the follow outline, already shows where it lands).
+    World2d *host = Universe_IsRootWorldId(universe, parent_id) ? NULL : Universe_GetWorldById(universe, parent_id);
+    if (!host)
+    {
+        return;
+    }
+
+    // 3. Nested host: landing footprint when valid, otherwise the whole host grid in the danger colour.
+    if (valid)
+    {
+        DrawSelectionHighlightAABB(space->grid_origin, grid_size, MatrixMultiply_3x3_3x3(root_to_pixel, world_to_root),
+                                   UIPalette_GetRoleColours(NULL, UI_ROLE_ACTIVE).fill);
+    }
+    else
+    {
+        const Space2d *host_space = &host->grid_space.space;
+        DrawSelectionHighlightAABB(host_space->grid_origin, (Vector2d){(float)host_space->columns, (float)host_space->rows},
+                                   MatrixMultiply_3x3_3x3(root_to_pixel, host->tunnel.source_to_dest_mtx),
+                                   UIPalette_GetRoleColours(NULL, UI_ROLE_DANGER).fill);
+    }
+}
+
 // Draw the live marquee selection box while an empty-space box drag is in progress. The rectangle
 // is taken straight from the game drag context's screen-pixel start/current points (no coordinate
 // conversion), normalised to a top-left origin with positive size so it draws correctly when the
