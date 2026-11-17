@@ -357,16 +357,16 @@ static BindingValue WorldManager_QueryWorldField(const WMTargets *targets, WMFie
         return (BindingValue){ .type = BIND_VECTOR2D, .as.v = world->uni_coords_center };
     case WM_FIELD_PARENT:
     {
-        // Hosting world and nesting depth: "in ROOT (depth 1)" or "in WORLD #n (depth d)".
+        // Hosting world and nesting depth, compact so it fits the value field: "ROOT d1" or "W#n d2".
         EntityId parent_id = Universe_GetWorldParentId(&G_Universe, targets->primary.as.world_id);
         int depth = Universe_GetDepth(&G_Universe, targets->primary.as.world_id);
         if (parent_id == INVALID_ENTITY_ID || Universe_IsRootWorldId(&G_Universe, parent_id))
         {
-            snprintf(s_wm_parent_text, sizeof(s_wm_parent_text), "in ROOT (depth %d)", depth);
+            snprintf(s_wm_parent_text, sizeof(s_wm_parent_text), "ROOT d%d", depth);
         }
         else
         {
-            snprintf(s_wm_parent_text, sizeof(s_wm_parent_text), "in WORLD #%u (depth %d)",
+            snprintf(s_wm_parent_text, sizeof(s_wm_parent_text), "W#%u d%d",
                      (unsigned)EntityId_GetSlotIndex(parent_id), depth);
         }
         return WorldManager_Text(s_wm_parent_text);
