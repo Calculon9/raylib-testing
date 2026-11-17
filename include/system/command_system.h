@@ -17,6 +17,7 @@ typedef enum
     CMD_REMOVE_COMPONENT = 8,
     CMD_ADD_CELL = 9,
     CMD_DELETE_CELL = 10,
+    CMD_REPARENT_WORLD = 11, // Move a world (and its subtree) under another world or the root (drag to nest / un-nest)
     
     // Toggle actions
     CMD_TOGGLE_DEBUG_DASHBOARD = 100,
@@ -85,6 +86,15 @@ typedef struct
     int tile_type;     // Tile type to stamp on ADD (paint). Ignored by DELETE. 0 = grid default.
 } CellPresenceCommand;
 
+// Payload for CMD_REPARENT_WORLD. Ids only (resolved at drain time); the matrix is where the world's local space should
+// land in root space, and the handler re-plans the closest valid placement from it.
+typedef struct
+{
+    EntityId world_id;      // World to move (never the root).
+    EntityId new_parent_id; // The root id (un-nest) or a world id (nest / move within a host).
+    Matrix3x3 world_to_root;
+} ReparentWorldCommand;
+
 typedef struct
 {
     CommandType type;
@@ -98,6 +108,7 @@ typedef struct
         AttachComponentCommand attach_component;
         RemoveComponentCommand remove_component;
         CellPresenceCommand cell_presence;   // CMD_ADD_CELL / CMD_DELETE_CELL
+        ReparentWorldCommand reparent_world; // CMD_REPARENT_WORLD
     } data;
 } Command;
 
@@ -125,6 +136,9 @@ bool EnqueueCreateWorld(void);
 bool EnqueueCreateWorldIn(EntityId parent_world_id);
 // Enqueue deleting a nested world by id. Refuses INVALID_ENTITY_ID and the root world's id.
 bool EnqueueDeleteWorld(EntityId world_id);
+// Enqueue moving a nested world under `new_parent_id` (the root id or a world id), landing at `world_to_root` or the
+// closest valid position. Refuses INVALID_ENTITY_ID ids and the root world as the moved world.
+bool EnqueueReparentWorld(EntityId world_id, EntityId new_parent_id, Matrix3x3 world_to_root);
 // Enqueue moving an entity between worlds identified by id. A world that no longer exists at drain time drops the move.
 bool EnqueueMoveEntity(EntityId entity_id, EntityId source_world_id,
                        EntityId destination_world_id, EntityId destination_parent_id,

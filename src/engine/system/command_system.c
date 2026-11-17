@@ -174,6 +174,19 @@ bool EnqueueDeleteWorld(EntityId world_id)
                                       sizeof(world_id), "CMD_DELETE_WORLD");
 }
 
+// Enqueue moving a nested world under a new parent (ids resolved at drain time). The root world is never moved.
+bool EnqueueReparentWorld(EntityId world_id, EntityId new_parent_id, Matrix3x3 world_to_root)
+{
+    if (world_id == INVALID_ENTITY_ID || new_parent_id == INVALID_ENTITY_ID ||
+        Universe_IsRootWorldId(&G_Universe, world_id))
+    {
+        return false;
+    }
+
+    ReparentWorldCommand reparent = {.world_id = world_id, .new_parent_id = new_parent_id, .world_to_root = world_to_root};
+    return EnqueueCommandWithQueueLog(CMD_REPARENT_WORLD, &reparent, sizeof(reparent), "CMD_REPARENT_WORLD");
+}
+
 // Enqueue moving an entity from one world to another (both by id); the handler resolves the ids at drain time.
 bool EnqueueMoveEntity(EntityId entity_id, EntityId source_world_id,
                        EntityId destination_world_id, EntityId destination_parent_id,
@@ -645,6 +658,26 @@ static void ExecuteCommandInternal(Command *c)
         {
             // Already deleted (e.g. a duplicate in the same batch) or never a nested world.
             LOG_WARN("CMD_DELETE_WORLD dropped: world #%u no longer exists.\n", world_slot);
+        }
+    }
+    else if (c->type == CMD_REPARENT_WORLD)
+    {
+        // Ids are resolved fresh; Universe_ReparentWorld re-plans the placement, so it is authoritative over the preview.
+        const ReparentWorldCommand *reparent = &c->data.reparent_world;
+        unsigned world_slot = (unsigned)EntityId_GetSlotIndex(reparent->world_id);
+        unsigned parent_slot = (unsigned)EntityId_GetSlotIndex(reparent->new_parent_id);
+        if (!Universe_GetWorldById(&G_Universe, reparent->world_id) ||
+            !Universe_GetWorldById(&G_Universe, reparent->new_parent_id))
+        {
+            LOG_WARN("CMD_REPARENT_WORLD dropped: world #%u or parent #%u no longer exists.\n", world_slot, parent_slot);
+        }
+        else if (!Universe_ReparentWorld(&G_Universe, reparent->world_id, reparent->new_parent_id, reparent->world_to_root))
+        {
+            LOG_WARN("CMD_REPARENT_WORLD refused: world #%u cannot be placed in #%u.\n", world_slot, parent_slot);
+        }
+        else
+        {
+            LOG_INFO("Processed CMD_REPARENT_WORLD -> world #%u now in #%u\n", world_slot, parent_slot);
         }
     }
     else if (c->type == CMD_MOVE_ENTITY)
