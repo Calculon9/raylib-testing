@@ -35,8 +35,6 @@ static CameraController cam_ctrl = {0};
 // capture points at this id rather than at a World2d (pointers into G_Universe.worlds[] are invalidated by delete
 // compaction). The drag update re-resolves it every frame. INVALID_ENTITY_ID whenever no world drag is armed.
 static EntityId g_world_drag_id = INVALID_ENTITY_ID;
-// True once the current press's world drag was refused (invalid hosted placement), so the log line is written once.
-static bool g_world_drag_refused = false;
 
 // Enqueue a delete for each world id. Ids resolve independently at drain time, so no ordering is needed. Shared by
 // the DELETE key and the World Manager DELETE WORLD button. Returns how many deletes were enqueued.
@@ -384,7 +382,6 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             .ever_dragged = false,
         };
         g_world_drag_id = INVALID_ENTITY_ID; // A new press starts with no world drag armed.
-        g_world_drag_refused = false;
 
         // Only a plain (unmodified) press arms a move; a modified press is always a toggle-click,
         // so it never begins a drag (dragging to toggle is not a gesture the model supports).
@@ -449,24 +446,15 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
                     DragInteraction_ClearCapture(game_drag_ctx);
                     g_world_drag_id = INVALID_ENTITY_ID;
                 }
-                else
+                else if (Universe_IsRootWorldId(&G_Universe, world->grid_space.object.parent_id))
                 {
-                    // The pointer delta is converted into the PARENT's local space (the space origin_in_parent is
-                    // expressed in); for a root-level world that is universe space and the conversion is the identity.
-                    EntityId dragged_id = world->grid_space.object.id;
+                    // A root-level world follows the pointer live: its origin is in universe space, so the root-space
+                    // pointer delta applies directly. A hosted world is not touched until release (a ghost follows).
                     Vector2d initial_root = TransformCoordinates(pixel_to_universe, game_drag_ctx->pointer_state.initial_pos);
                     Vector2d current_root = TransformCoordinates(pixel_to_universe, game_drag_ctx->pointer_state.current_pos);
-                    Vector2d initial = Universe_ParentLocalFromRoot(&G_Universe, dragged_id, initial_root);
-                    Vector2d current = Universe_ParentLocalFromRoot(&G_Universe, dragged_id, current_root);
-                    Vector2d delta = VectorDiff_2d(current, initial);
-                    // A hosted world snaps to its parent's lattice and is refused (keeping its last valid origin) when
-                    // the new footprint is invalid; the refusal is logged once per press so a long drag does not spam.
-                    if (!Universe_SetWorldOrigin(&G_Universe, dragged_id, VectorSum_2d(game_drag_ctx->target_anchor, delta)) &&
-                        !g_world_drag_refused)
-                    {
-                        g_world_drag_refused = true;
-                        LOG_INFO("World drag: the new placement is invalid, keeping the last valid position.\n");
-                    }
+                    Vector2d delta = VectorDiff_2d(current_root, initial_root);
+                    Universe_SetWorldOrigin(&G_Universe, world->grid_space.object.id,
+                                            VectorSum_2d(game_drag_ctx->target_anchor, delta));
                 }
             }
         }
@@ -511,6 +499,37 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             if (cursor_in_game_viewport)
             {
                 CommitClickSelection();
+            }
+        }
+        else if (g_game_press.ever_dragged && game_drag_ctx->target_kind == DRAG_TARGET_WORLD_CONTAINER &&
+                 cursor_in_game_viewport)
+        {
+            // World drop: resolve the release through the shared drop resolver (the ghost uses the same call), then
+            // nest / move within the host / un-nest through the command queue, or cancel. A release outside the
+            // viewport skips this branch: a hosted world was never mutated, a root-level one stays where it was.
+            EntityId world_id = g_world_drag_id;
+            EntityId old_parent_id = Universe_GetWorldParentId(&G_Universe, world_id);
+            bool root_level = Universe_IsRootWorldId(&G_Universe, old_parent_id);
+            Vector2d initial_root = TransformCoordinates(pixel_to_universe, game_drag_ctx->pointer_state.initial_pos);
+            Vector2d current_root = TransformCoordinates(pixel_to_universe, game_drag_ctx->pointer_state.current_pos);
+            EntityId new_parent_id;
+            Matrix3x3 world_to_root;
+            bool valid = Universe_ResolveWorldDrop(&G_Universe, world_id, current_root,
+                                                   VectorDiff_2d(current_root, initial_root), &new_parent_id, &world_to_root);
+            if (!valid)
+            {
+                // Cancel: a root-level world springs back to its pre-drag origin; a hosted one was never moved.
+                if (root_level && old_parent_id != INVALID_ENTITY_ID)
+                {
+                    Universe_SetWorldOrigin(&G_Universe, world_id, game_drag_ctx->target_anchor);
+                }
+                LOG_INFO("World drop cancelled: no valid position for world #%u here.\n",
+                         (unsigned)EntityId_GetSlotIndex(world_id));
+            }
+            else if (!(root_level && Universe_IsRootWorldId(&G_Universe, new_parent_id)))
+            {
+                // Nest, move within the host, or un-nest. A free drop of a root-level world needs nothing (it is live).
+                EnqueueReparentWorld(world_id, new_parent_id, world_to_root);
             }
         }
         // R1/R3 (a real marquee/move release): no selection change here; the world-stage release

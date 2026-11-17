@@ -101,8 +101,6 @@ bool Universe_ValidateHostedPlacement(const Universe *u, const HostedProposal *p
                                       EntityId ignore_sibling_id, FootprintFault *out_fault);
 // True when a world hosted in `world_id` covers lattice cell (lx, ly) of it (that cell is under a hosted footprint).
 bool Universe_CellIsHosted(const Universe *u, EntityId world_id, int lx, int ly);
-// Drag snap multiple per axis for a hosted world (1 = no constraint; a 1/n-scale ancestor forces multiples of n).
-void Universe_HostedSnapStep(const Universe *u, EntityId world_id, int *out_step_x, int *out_step_y);
 
 // Create a new world using the universe creation params; returns its id or INVALID_ENTITY_ID on failure.
 // `parent_world_id` hosts the world (INVALID_ENTITY_ID or the root id = root-level). `origin_in_parent` is the world's
@@ -171,11 +169,10 @@ bool Universe_HasChildren(const Universe *u, EntityId world_id);
 int Universe_GetDrawOrder(const Universe *u, EntityId *out_ids, int capacity);
 // Rebind the tunnel and bounds of a world and all its descendants, parents first. The root id rebinds everything.
 void Universe_RebindSubtree(Universe *u, EntityId world_id);
-// Convert a root-space point into the local space of the PARENT of `world_id` (unchanged for a root-level world).
-Vector2d Universe_ParentLocalFromRoot(const Universe *u, EntityId world_id, Vector2d root_point);
 // True when the world or any non-root ancestor is paused (the root's own mode is ignored).
 bool Universe_IsWorldPaused(const Universe *u, const World2d *world);
-// Set a nested world's origin in its parent's local lattice units (drag/edit entry point); false when refused.
+// Set a ROOT-LEVEL world's origin in universe space (live drag entry point); false for the root, a hosted world (moved
+// only by Universe_ReparentWorld) or a non-finite origin.
 bool Universe_SetWorldOrigin(Universe *u, EntityId world_id, Vector2d origin_in_parent);
 
 // How far (in whole host cells, Chebyshev) a drop may be moved to find a valid position.

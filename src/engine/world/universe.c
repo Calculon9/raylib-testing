@@ -601,47 +601,6 @@ bool Universe_CellIsHosted(const Universe *u, EntityId world_id, int lx, int ly)
     return false;
 }
 
-// Greatest common divisor (small positive ints), for the drag snap lattice.
-static int GreatestCommonDivisor(int a, int b)
-{
-    while (b != 0)
-    {
-        int t = a % b;
-        a = b;
-        b = t;
-    }
-    return a;
-}
-
-// Drag snap multiple per axis for a hosted world: a parent shown at 1/n scale in an ancestor forces the child's origin
-// (in the parent's lattice) to a multiple of n so every ancestor lattice rule keeps holding. 1 means no constraint.
-void Universe_HostedSnapStep(const Universe *u, EntityId world_id, int *out_step_x, int *out_step_y)
-{
-    int step_x = 1;
-    int step_y = 1;
-    const World2d *world = u ? LookupWorld(u, world_id) : NULL;
-    const World2d *parent = world ? ParentIfNested(world) : NULL;
-    EntityId ancestor = parent ? parent->grid_space.object.parent_id : INVALID_ENTITY_ID;
-    for (int hop = 0; parent && hop <= UNIVERSE_MAX_WORLD_DEPTH; hop++)
-    {
-        const World2d *ancestor_world = (ancestor != INVALID_ENTITY_ID && !Universe_IsRootWorldId(u, ancestor)) ? LookupWorld(u, ancestor) : NULL;
-        Matrix3x3 placement;
-        if (!ancestor_world ||
-            !PlacementInAncestor(u, NULL, parent->grid_space.space.frame, parent->grid_space.object.parent_id, ancestor, &placement))
-        {
-            break;
-        }
-        // A scale of 1/n (< 1) of the parent inside this ancestor forces multiples of n.
-        int n_x = (placement.col1.x > 0.0f && placement.col1.x < 1.0f - HOSTED_SCALE_EPS) ? (int)lroundf(1.0f / placement.col1.x) : 1;
-        int n_y = (placement.col2.y > 0.0f && placement.col2.y < 1.0f - HOSTED_SCALE_EPS) ? (int)lroundf(1.0f / placement.col2.y) : 1;
-        step_x = step_x / GreatestCommonDivisor(step_x, n_x) * n_x; // Least common multiple.
-        step_y = step_y / GreatestCommonDivisor(step_y, n_y) * n_y;
-        ancestor = ancestor_world->grid_space.object.parent_id;
-    }
-    *out_step_x = step_x;
-    *out_step_y = step_y;
-}
-
 // Carve and restore cells of `parent` for a footprint change old -> new. Cells only in the old rectangle are restored to
 // PRESENT (and, when reset_tiles, their tile type returns to 0); cells only in the new rectangle are carved ABSENT.
 // Cells in both are untouched, so moving a child by one cell never flickers the cells it still covers. Call only after
@@ -1386,15 +1345,6 @@ void Universe_RebindSubtree(Universe *u, EntityId world_id)
     }
 }
 
-// Carry a root-space point into the local space of the world's PARENT. A root-level world's parent frame is universe
-// space itself, so the point is returned unchanged (bit-identical to pre-nesting behaviour).
-Vector2d Universe_ParentLocalFromRoot(const Universe *u, EntityId world_id, Vector2d root_point)
-{
-    const World2d *world = u ? LookupWorld(u, world_id) : NULL;
-    const World2d *parent = world ? ParentIfNested(world) : NULL;
-    return parent ? TransformCoordinates(parent->tunnel.dest_to_source_mtx, root_point) : root_point;
-}
-
 // Effective pause: the world's own mode, or any NON-ROOT ancestor's. The root is skipped because its mode is never
 // set and reads as PAUSED, which would otherwise stop every world.
 bool Universe_IsWorldPaused(const Universe *u, const World2d *world)
@@ -1420,44 +1370,15 @@ bool Universe_IsWorldPaused(const Universe *u, const World2d *world)
     return false;
 }
 
-// Move a nested world by writing its origin in the parent's local lattice units, then rebind its whole subtree.
+// Move a ROOT-LEVEL world by writing its origin in universe space, then rebind its whole subtree. A hosted world is
+// refused: it moves only through Universe_ReparentWorld (drag release).
 bool Universe_SetWorldOrigin(Universe *u, EntityId world_id, Vector2d origin_in_parent)
 {
     World2d *world = u ? Universe_GetWorldById(u, world_id) : NULL;
-    if (!world || world == &u->root_world || !isfinite(origin_in_parent.x) || !isfinite(origin_in_parent.y))
+    if (!world || world == &u->root_world || ParentIfNested(world) || !isfinite(origin_in_parent.x) ||
+        !isfinite(origin_in_parent.y))
     {
         return false;
-    }
-
-    World2d *host = ParentIfNested(world);
-    if (host)
-    {
-        // Hosted world: snap to the lattice step every ancestor allows, then validate the whole subtree and the new
-        // footprint. A refusal keeps the previous origin (the caller's drag simply continues).
-        int step_x, step_y;
-        Universe_HostedSnapStep(u, world_id, &step_x, &step_y);
-        origin_in_parent.x = roundf(origin_in_parent.x / (float)step_x) * (float)step_x;
-        origin_in_parent.y = roundf(origin_in_parent.y / (float)step_y) * (float)step_y;
-
-        const Space2d *space = &world->grid_space.space;
-        HostedProposal proposal = {.world_id = world_id, .parent_id = world->grid_space.object.parent_id,
-                                   .frame = space->frame, .gx0 = (int)space->grid_origin.x,
-                                   .gy0 = (int)space->grid_origin.y, .cols = space->columns, .rows = space->rows};
-        proposal.frame.origin_in_parent = origin_in_parent;
-        FootprintFault fault = FOOTPRINT_OK;
-        if (!SnapHostedFrame(&proposal.frame, &fault) ||
-            !Universe_ValidateHostedPlacement(u, &proposal, true, INVALID_ENTITY_ID, &fault))
-        {
-            return false;
-        }
-
-        LatticeRect old_rect = HostedRectOfWorld(world);
-        world->grid_space.space.frame.origin_in_parent = proposal.frame.origin_in_parent;
-        LatticeRect new_rect = HostedRectOfWorld(world);
-        ApplyFootprintChange(host, &old_rect, true, &new_rect, true, false);
-        world->uni_coords_center = proposal.frame.origin_in_parent;
-        Universe_RebindSubtree(u, world_id);
-        return true;
     }
 
     world->grid_space.space.frame.origin_in_parent = origin_in_parent;
