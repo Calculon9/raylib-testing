@@ -27,6 +27,7 @@ typedef struct ViewportLayoutConfig
     float info_strip_logical_height;   // Logical (game-unit) height of the top info-strip band (was 0.9f).
     float toolbar_logical_width;   // Logical (game-unit) height of the top info-strip band (was 0.9f).
     float entity_panel_height_factor;  // Bottom entity-panel height as a fraction of logical height (was inline 0.275f).
+    float utility_panel_height_factor; // Right-column PERF/STYLE/STATS host height as a fraction of logical height (World Manager takes the rest).
     float min_band_logical;            // Minimum logical height of a carved band (was inline fmaxf(1.0f, ...)).
     float band_edge_gap_logical;       // Logical gap reserved so a band never swallows its column (was the inline -1.0f gaps).
 } ViewportLayoutConfig;
@@ -44,6 +45,7 @@ static ViewportLayoutConfig g_viewport_layout_config = {
     .info_strip_logical_height  = 0.7f,
     .toolbar_logical_width      = 0.8f,
     .entity_panel_height_factor = 0.275f,
+    .utility_panel_height_factor = 0.45f,
     .min_band_logical           = 1.0f,
     .band_edge_gap_logical      = 1.0f,
 };
@@ -479,9 +481,11 @@ static void SolveDockLayout(const DockRow *rows, int row_count,
 
     // Step 2 - RPANEL (SCREEN / RIGHT): mirror of the left panel at the right edge. Its width is
     // the SOLVED left-panel resolution (not right_panel_ratio * width), exactly as before.
+    // Its bottom edge stops at `utility_top`, where the PERF / STYLE / STATS host begins.
+    float utility_top = logical_screen.y - fmaxf(cfg->min_band_logical, floorf(logical_screen.y * cfg->utility_panel_height_factor));
     DOCK_WRITE_REGION(DOCK_REGION_RPANEL,
                       ((Vector2d){logical_screen.x - state_manager_viewport.resolution.x, 0.0f}),
-                      logical_screen);
+                      ((Vector2d){logical_screen.x, utility_top}));
 
     // Step 3 - pre-compute the shared band datums before any CENTRAL region is written, matching
     // the former ordering. `strip_height` is the clamped info-strip band height; it is computed
@@ -546,7 +550,7 @@ static void SolveDockLayout(const DockRow *rows, int row_count,
                       ((Vector2d){0.0f, entity_band_top}),
                       ((Vector2d){logical_screen.x - utility_width, logical_screen.y}));
     DOCK_WRITE_REGION(DOCK_REGION_UTILITY_PANEL,
-                      ((Vector2d){logical_screen.x - utility_width, entity_band_top}),
+                      ((Vector2d){logical_screen.x - utility_width, utility_top}),
                       logical_screen);
 
     #undef DOCK_WRITE_REGION

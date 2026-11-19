@@ -384,7 +384,7 @@ driven by the per-frame C refresh rather than declarative `binding=` names.
 
 `world_manager.xml` is the right panel (the World Manager), loaded by `world_manager_system.c` exactly like `state_manager.xml`. It resolves `wm.*` bindings (query sources, with a write sink on the editable gravity, restitution, friction, basis and cell-warp fields). The panel shows the world and cell members of the selection; with neither selected it shows the **context world**: the world of the selection's primary (the owning world of a selected entity), or the root world (shown as `ROOT WORLD`) when nothing is selected. There are no world-navigation actions (`select-world-prev` / `select-world-next` no longer exist); the selection is the only way to change which world is shown. The PROPS card shows the read-only `wm.world.parent` binding as `Hosted` beside `Origin`.
 
-`utility_panel.xml` is the Performance panel (bottom band), loaded by `utility_panel_system.c` through `PanelShared_BuildFromMarkup` like the two managers. Its three read-only fields bind `utility.mem`, `utility.fps` and `utility.ftime`, BIND_STRING query shims that reformat their text every 20 frames.
+`utility_panel.xml` is the PERF / STYLE / STATS tab host under the World Manager in the right column, loaded by `utility_panel_system.c` through `PanelShared_BuildFromMarkup` like the two managers. The PERF fields bind `utility.mem`, `utility.fps` and `utility.ftime`, BIND_STRING query shims that reformat their text every 20 frames. The STATS fields bind `stats.*` BIND_STRING queries whose text is recomputed by `Stats_Compute` (`stats_system.c`) at 5 Hz, and only while the STATS tab is shown. The scope is the selected entities when any are selected, else the context world's own entities.
 
 ---
 

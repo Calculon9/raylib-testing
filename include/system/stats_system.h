@@ -1,0 +1,36 @@
+/**********************************************************************************************
+*
+STATS SYSTEM MODULE
+*
+Aggregates entity statistics (counts, vertices, kinetic energy, speeds) over a scope. Pure
+computation: no UI, no allocation. Used by the STATS tab of the utility panel.
+*
+**********************************************************************************************/
+#ifndef STATS_SYSTEM_H
+#define STATS_SYSTEM_H
+
+// Which entities to aggregate.
+typedef enum StatsScope
+{
+    STATS_SCOPE_CONTEXT_WORLD, // Every entity in the context world (descendant worlds excluded).
+    STATS_SCOPE_SELECTION,     // Only the entities in the SelectionSet (they may span several worlds).
+} StatsScope;
+
+// Aggregated results. Speed averages are means over every entity in scope (static ones count as 0).
+typedef struct StatsResult
+{
+    int total;                  // Entities in scope.
+    int sleeping;               // Entities with the SLEEPING status flag.
+    int static_count;           // Entities with no inverse mass or a position lock (static / fixed).
+    int dynamic_count;          // total - static_count.
+    int vertices;               // Sum of surface vertex counts.
+    float kinetic_energy;       // Dynamic bodies only: 0.5*m*v^2 + 0.5*I*w^2.
+    float avg_linear_speed;     // Mean of |velocity| per entity.
+    float avg_angular_speed;    // Mean of |angular velocity| per entity.
+    float max_speed;            // Largest |velocity|.
+} StatsResult;
+
+// Fill `out` with the statistics of `scope` (zeroed first). One pass over the entities.
+void Stats_Compute(StatsScope scope, StatsResult *out);
+
+#endif

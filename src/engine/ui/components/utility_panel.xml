@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
     <!-- Describes the Utility panel (bottom band); runtime wiring is in utility_panel_system.c.      -->
-    <!-- Two tabs: PERF (the Performance card) and STYLE (world render style / post-processing).     -->
+    <!-- Three tabs: PERF (Performance card), STYLE (world render style / post-processing) and STATS. -->
     <!-- PERF: one CARD with a title and three read-only stacked fields. Each field's text comes     -->
     <!-- from a utility.* query binding (a BIND_STRING shim in C) that refreshes every 20 frames.     -->
     <!-- STYLE: preset chips (wired in C by id) and three editable fields bound to the live          -->
@@ -11,6 +11,7 @@
     <ViewSelector id="utility_panel_views" type="enumerate" layout="inline_wrap" gap="0,0" width="fill" height="hug">
         <Option text="PERF" view="utility_view" width="hug" />
         <Option text="STYLE" view="style_view" width="hug" />
+        <Option text="STATS" view="stats_view" width="hug" />
     </ViewSelector>
 
     <View id="utility_view" style="sheet">
@@ -34,6 +35,23 @@
             <TextField id="style_pixel" label="Pixel" type="float" io="safe" binding="postfx.pixel_size" />
             <TextField id="style_levels" label="Levels" type="float" io="safe" binding="postfx.levels" />
             <TextField id="style_dither" label="Dither" type="float" io="safe" binding="postfx.dither" />
+        </Container>
+    </View>
+    <!-- STATS: read-only aggregates of the scope (selected entities, else the context world). Each field's -->
+    <!-- text is a stats.* query binding, recomputed by utility_panel_system.c only while this tab is shown. -->
+    <View id="stats_view" enabled="false" scroll="y" style="sheet">
+        <Container id="stats_card" style="card">
+            <Label text="Statistics" style="title" />
+            <TextField id="stats_scope" label="Scope" io="readonly" binding="stats.scope" />
+            <TextField id="stats_total" label="Entities" io="readonly" binding="stats.total" />
+            <TextField id="stats_sleeping" label="Sleeping" io="readonly" binding="stats.sleeping" />
+            <TextField id="stats_static" label="Static" io="readonly" binding="stats.static" />
+            <TextField id="stats_dynamic" label="Dynamic" io="readonly" binding="stats.dynamic" />
+            <TextField id="stats_vertices" label="Vertices" io="readonly" binding="stats.vertices" />
+            <TextField id="stats_energy" label="Kinetic E" io="readonly" binding="stats.energy" />
+            <TextField id="stats_avg_lin" label="Avg speed" io="readonly" binding="stats.avg_lin" />
+            <TextField id="stats_avg_ang" label="Avg ang." io="readonly" binding="stats.avg_ang" />
+            <TextField id="stats_max" label="Max speed" io="readonly" binding="stats.max" />
         </Container>
     </View>
 </ViewHost>

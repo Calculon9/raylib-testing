@@ -5,7 +5,9 @@ UTILITY PANEL SYSTEM MODULE (implementation)
 Loads utility_panel.xml (the Performance card) and mounts it on the utility viewport through the
 shared panel builder. The three read-only fields (Mem / Fps / Ftime) are bound to BIND_STRING query
 shims, so the panel owns no C-built elements; each shim reformats its value every
-UTILITY_STATS_REFRESH_FRAMES frames and returns the cached text in between.
+UTILITY_STATS_REFRESH_FRAMES frames and returns the cached text in between. The STATS tab binds
+stats.* query shims to text that Utility_RefreshStats reformats from Stats_Compute at 5 Hz, and only
+while that tab is shown.
 *
 **********************************************************************************************/
 #include "system/ui/utility_panel_system.h"
@@ -14,6 +16,7 @@ UTILITY_STATS_REFRESH_FRAMES frames and returns the cached text in between.
 #include <string.h>
 
 #include "system/post_process.h"
+#include "system/stats_system.h"
 #include "system/ui/panel_shared.h"
 #include "system/ui/ui_loader.h"
 #include "system/view_host_system.h"
@@ -40,6 +43,27 @@ static UIElement *utility_style_chip[UTILITY_STYLE_CHIP_COUNT] = {NULL};
 static const PostFxStyle utility_style_chip_style[UTILITY_STYLE_CHIP_COUNT] = {
     POSTFX_STYLE_NONE, POSTFX_STYLE_16BIT, POSTFX_STYLE_8BIT};
 static int utility_shown_style = -1; // -1 = chip colours never applied yet
+
+// STATS tab state. The aggregates are recomputed only while the tab is shown, at most every
+// UTILITY_STATS_TAB_PERIOD seconds; the text buffers keep the last values in between.
+#define UTILITY_STATS_TAB_PERIOD 0.2  // seconds (5 Hz)
+typedef enum UtilityStatsField
+{
+    UTILITY_STATS_SCOPE,
+    UTILITY_STATS_TOTAL,
+    UTILITY_STATS_SLEEPING,
+    UTILITY_STATS_STATIC,
+    UTILITY_STATS_DYNAMIC,
+    UTILITY_STATS_VERTICES,
+    UTILITY_STATS_ENERGY,
+    UTILITY_STATS_AVG_LINEAR,
+    UTILITY_STATS_AVG_ANGULAR,
+    UTILITY_STATS_MAX_SPEED,
+    UTILITY_STATS_FIELD_COUNT
+} UtilityStatsField;
+static char utility_stats_text[UTILITY_STATS_FIELD_COUNT][32];
+static UIElement *utility_stats_view = NULL; // The STATS view container (enabled only while shown)
+static double utility_stats_last_time = -1.0; // last_time of the previous recompute (-1 = never)
 
 // Keys carried by the postfx.* bindings.
 typedef enum UtilityPostFxField
@@ -101,6 +125,53 @@ static BindingValue Utility_QueryPostFx(int key)
     case UTILITY_POSTFX_DITHER: value = params.dither_strength; break;
     }
     return (BindingValue){ .type = BIND_FLOAT, .as.f = value };
+}
+
+// Query for a STATS tab value: returns the text last formatted by Utility_RefreshStats.
+static BindingValue Utility_QueryStats(int key)
+{
+    return (BindingValue){ .type = BIND_STRING, .as.s = utility_stats_text[key] };
+}
+
+// Recompute and format the STATS tab values, only while the tab is shown and the refresh period has
+// elapsed. The scope follows the Entity Manager header: selected entities when any are selected (a
+// lone stale ref counts as none, as there), else every entity in the context world.
+static void Utility_RefreshStats(void)
+{
+    if (!UIElement_IsEnabled(utility_stats_view))
+    {
+        return;
+    }
+    double now = frame_counter.last_time;
+    if (utility_stats_last_time >= 0.0 && now - utility_stats_last_time < UTILITY_STATS_TAB_PERIOD)
+    {
+        return;
+    }
+    utility_stats_last_time = now;
+
+    StatsResult stats;
+    bool selected = PanelShared_CountKind(TARGET_KIND_ENTITY) > 0;
+    if (selected)
+    {
+        Stats_Compute(STATS_SCOPE_SELECTION, &stats);
+        selected = stats.total > 0;
+    }
+    if (!selected)
+    {
+        Stats_Compute(STATS_SCOPE_CONTEXT_WORLD, &stats);
+    }
+
+    char (*t)[32] = utility_stats_text;
+    snprintf(t[UTILITY_STATS_SCOPE], 32, "%s - %d", selected ? "SELECTED" : "ALL", stats.total);
+    snprintf(t[UTILITY_STATS_TOTAL], 32, "%d", stats.total);
+    snprintf(t[UTILITY_STATS_SLEEPING], 32, "%d", stats.sleeping);
+    snprintf(t[UTILITY_STATS_STATIC], 32, "%d", stats.static_count);
+    snprintf(t[UTILITY_STATS_DYNAMIC], 32, "%d", stats.dynamic_count);
+    snprintf(t[UTILITY_STATS_VERTICES], 32, "%d", stats.vertices);
+    snprintf(t[UTILITY_STATS_ENERGY], 32, "%.1f", (double)stats.kinetic_energy);
+    snprintf(t[UTILITY_STATS_AVG_LINEAR], 32, "%.2f", (double)stats.avg_linear_speed);
+    snprintf(t[UTILITY_STATS_AVG_ANGULAR], 32, "%.2f", (double)stats.avg_angular_speed);
+    snprintf(t[UTILITY_STATS_MAX_SPEED], 32, "%.2f", (double)stats.max_speed);
 }
 
 // Commit path for the editable post-process fields. The setters clamp to a valid range and the
@@ -165,6 +236,24 @@ static UIBinding Utility_ResolveBinding(const char *binding_string, UILoaderCont
                     .value_type = BIND_FLOAT,
                     .write = Utility_WritePostFx,
                     .write_key = (int)postfx_sources[i].key,
+                };
+            }
+        }
+
+        // STATS tab values: one read-only string query, told apart by the key.
+        static const char *stats_names[UTILITY_STATS_FIELD_COUNT] = {
+            "stats.scope", "stats.total", "stats.sleeping", "stats.static", "stats.dynamic",
+            "stats.vertices", "stats.energy", "stats.avg_lin", "stats.avg_ang", "stats.max",
+        };
+        for (int i = 0; i < UTILITY_STATS_FIELD_COUNT; i++)
+        {
+            if (!strcmp(binding_string, stats_names[i]))
+            {
+                return (UIBinding){
+                    .kind = UI_BIND_SRC_QUERY,
+                    .query = Utility_QueryStats,
+                    .query_key = i,
+                    .value_type = BIND_STRING,
                 };
             }
         }
@@ -256,6 +345,8 @@ void InitUtilityPanel(void)
         return;
     }
     Utility_RegisterStyleElements(root);
+    utility_stats_view = PanelShared_Find(root, "UtilityPanel", "stats_view");
+    utility_stats_last_time = -1.0;
     UpdateUISpace(utility_panel->root, utility_panel->seed_box);
 }
 
@@ -273,13 +364,20 @@ void DestroyUtilityPanel(void)
     {
         utility_style_chip[i] = NULL;
     }
+    utility_stats_view = NULL;
+    for (int i = 0; i < UTILITY_STATS_FIELD_COUNT; i++)
+    {
+        utility_stats_text[i][0] = '\0';
+    }
 }
 
+// Refresh the STYLE chips and (while shown) the STATS values, then draw the panel.
 void DrawUtilityPanel(void)
 {
     if (utility_panel)
     {
         Utility_RefreshStyleChips();
+        Utility_RefreshStats();
         ViewHostSystem_Draw(utility_panel);
     }
 }
