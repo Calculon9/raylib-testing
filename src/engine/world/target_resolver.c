@@ -26,6 +26,8 @@ point is represented as TARGET_KIND_WORLD with world_id == the root world's id, 
 #include "world/world_internal.h" // ResolveClosestEntityAt, ResolvePixelToWorldFrame
 #include "world/world_growth.h"
 #include "world/universe.h"
+#include "entities/sprite.h"        // SpriteComponent.upright / texture_id
+#include "system/draw_primitives.h" // GetUprightSpriteScreenRect
 
 // TEMPORARY dev-only sanity check (OFF by default, MUST stay 0 in shipped commits).
 // When set to 1 it logs the per-world local click point computed BOTH the old way
@@ -157,6 +159,73 @@ static void Target_DescribeEntity(TargetRef ref, char *out, size_t out_bytes)
 // Public API
 //----------------------------------------------------------------------------------
 
+// Pick the nearest STANDING sprite under a screen pixel. A standing sprite is drawn above its ground
+// footprint (a tilted camera shows a billboard), so ground-cell picking alone would only hit it near the
+// feet. This tests the pixel against each upright sprite's on-screen rectangle (the same one the draw
+// uses) across the root world and every visible world, and returns the nearest (smallest depth) hit.
+// Returns NULL under a flat top-down camera, where nothing stands up, so existing picking is unchanged.
+// The rectangle is a bounding box: transparent pixels inside it still hit.
+static Newtonoid2d *PickUprightSpriteAt(Universe *u, Vector2d pixel_coords)
+{
+    Newtonoid2d *best = NULL;
+    float best_depth = 0.0f;
+
+    // The root world first, then every nested world (array slots 0 .. count-1).
+    int world_count = Universe_GetWorldCount(u);
+    for (int slot = -1; slot < world_count; slot++)
+    {
+        World2d *world = (slot < 0) ? &u->root_world : Universe_GetWorld(u, slot);
+        // The root world is a pure container without the VISIBLE flag, so only nested worlds are tested.
+        if (!world || (slot >= 0 && !(world->flags & WORLD_FLAG_VISIBLE)))
+        {
+            continue;
+        }
+
+        Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(world, &u->camera);
+        if (!MatrixIsProjective(world_to_pixel))
+        {
+            return NULL; // Flat top-down: no sprite stands up in any world.
+        }
+
+        Newtonoid2d *entity;
+        LArray_ForEach(&world->objects, Newtonoid2d *, entity)
+        {
+            if (!(entity->status_flags & ENTITY_STATUS_FLAG_ALIVE))
+            {
+                continue;
+            }
+            const SpriteComponent *sprite = EntityRegistry_GetSprite(entity->id);
+            if (!sprite || !sprite->upright || sprite->texture_id == INVALID_TEXTURE_ID)
+            {
+                continue;
+            }
+
+            // Feet position: the same anchor + offset-in-the-entity's-basis the renderer uses.
+            Vector2d feet = VectorSum_2d(entity->anchor_position,
+                                         VectorSum_2d(VectorScale_2d(entity->local_axis_x, sprite->offset.x),
+                                                      VectorScale_2d(entity->local_axis_y, sprite->offset.y)));
+            Vector2d rect_min;
+            Vector2d rect_max;
+            float depth;
+            if (!GetUprightSpriteScreenRect(feet, sprite->size, world_to_pixel, &rect_min, &rect_max, &depth))
+            {
+                continue;
+            }
+            if (pixel_coords.x < rect_min.x || pixel_coords.x > rect_max.x ||
+                pixel_coords.y < rect_min.y || pixel_coords.y > rect_max.y)
+            {
+                continue;
+            }
+            if (!best || depth < best_depth)
+            {
+                best = entity;
+                best_depth = depth;
+            }
+        }
+    }
+    return best;
+}
+
 // Resolve a universe-space point to whatever is under it (entity > cell > world > none).
 TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vector2d pixel_coords)
 {
@@ -171,6 +240,15 @@ TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vect
     // Cast away const for the picker APIs, which take non-const World2d* but do not mutate
     // during a pick. The universe is treated as read-only by this resolver.
     Universe *mutable_u = (Universe *)u;
+
+    // A standing sprite under the pointer wins over anything on the ground behind it.
+    Newtonoid2d *standing = PickUprightSpriteAt(mutable_u, pixel_coords);
+    if (standing)
+    {
+        ref.kind = TARGET_KIND_ENTITY;
+        ref.as.entity = standing->id;
+        return ref;
+    }
 
     // Decide the world under the point first. A nested world (a valid id) is picked in its own
     // local frame; otherwise the point falls in the universe root world (empty space).
@@ -199,7 +277,7 @@ TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vect
         {
             Vector2d old_local = Frame_TransformPoint_FromParent(universe_point,
                                      &pick_world->grid_space.space.frame);
-            TraceLog(LOG_INFO,
+            LOG_INFO(
                      "[select-sanity] world #%u: old(proj)=(%.3f, %.3f) new(inverse)=(%.3f, %.3f)",
                      (unsigned)EntityId_GetSlotIndex(world_id), (double)old_local.x, (double)old_local.y,
                      (double)local_point.x, (double)local_point.y);

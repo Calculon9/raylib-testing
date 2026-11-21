@@ -92,7 +92,7 @@ typedef struct StateManagerComponentSection
 } StateManagerComponentSection;
 
 // Number of attachable component types listed in the COMP view.
-#define SM_COMP_SECTION_COUNT 7
+#define SM_COMP_SECTION_COUNT 8
 
 // Fixed GEOMETRY-view vertex-row slot count. One row per potential surface vector, so a selection
 // with more than this many vertices is capped (rows beyond the pool are not shown); matches the
@@ -156,6 +156,10 @@ typedef struct StateManagerUI
     UIElement *launcher_template_tbox;  // Projectile template index
     UIElement *launcher_template_name_tbox; // Read-only name of the selected template
     UIElement *launcher_target_tbox;    // Target entity id (shown only in TARGET mode)
+
+    // Sprite fields (SPRITE body of the COMP view); binding-owned (dynamic query/write)
+    UIElement *sprite_size_tbox;        // Sprite size in world units (width, height)
+    UIElement *sprite_offset_tbox;      // Offset of the sprite from the anchor (world units)
 
     // Component readouts (portal fields live in the PORTAL body; the relation line is in the TREE view)
     UIElement *comp_portal_cooldown_tbox;   // Editable; binding-owned, no String64
@@ -782,6 +786,115 @@ static void HandleLauncherModeClick(UIElement *button)
         }
     }
 }
+// The selected object's attached sprite, or NULL when there is no selection or no sprite.
+// Re-resolved every call: Sprite attach/remove invalidates the pointer.
+static SpriteComponent *StateManager_SelectedSprite(void)
+{
+    Newtonoid2d *object = StateManager_SelectedObject();
+    return object ? EntityRegistry_GetSprite(object->id) : NULL;
+}
+
+// Sprite field keys for the shared sprite query/write pair below.
+enum
+{
+    SPRITE_FIELD_SIZE = 0,   // size (world units, both > 0)
+    SPRITE_FIELD_OFFSET = 1, // offset from the anchor (world units)
+};
+
+// DYNAMIC read for one field of the selected object's sprite. BIND_NONE when there is no sprite.
+static BindingValue StateManager_QuerySpriteField(int key)
+{
+    const SpriteComponent *sprite = StateManager_SelectedSprite();
+    if (!sprite)
+    {
+        return (BindingValue){ .type = BIND_NONE };
+    }
+    switch (key)
+    {
+    case SPRITE_FIELD_SIZE:
+        return (BindingValue){ .type = BIND_VECTOR2D, .as.v = sprite->size };
+    case SPRITE_FIELD_OFFSET:
+        return (BindingValue){ .type = BIND_VECTOR2D, .as.v = sprite->offset };
+    default:
+        return (BindingValue){ .type = BIND_NONE };
+    }
+}
+
+// DYNAMIC write: validate and store a committed sprite field. Rejects (false, the caller reverts)
+// when there is no sprite, the value is not a finite vector, or the size has a non-positive side
+// (SpriteComponent_IsValid would then refuse the sprite and it would stop drawing).
+static bool StateManager_WriteSpriteField(int key, BindingValue value)
+{
+    SpriteComponent *sprite = StateManager_SelectedSprite();
+    if (!sprite || value.type != BIND_VECTOR2D || !isfinite(value.as.v.x) || !isfinite(value.as.v.y))
+    {
+        return false;
+    }
+    switch (key)
+    {
+    case SPRITE_FIELD_SIZE:
+        if (value.as.v.x <= 0.0f || value.as.v.y <= 0.0f)
+        {
+            return false;
+        }
+        sprite->size = value.as.v;
+        return true;
+    case SPRITE_FIELD_OFFSET:
+        sprite->offset = value.as.v;
+        return true;
+    default:
+        return false;
+    }
+}
+
+// DYNAMIC read for the UPRIGHT chip: 1 when the primary entity's sprite stands up, else 0 (also 0 with
+// no selection or no sprite), so the chip is amber while it is on.
+static BindingValue StateManager_QuerySpriteUpright(int unused_key)
+{
+    (void)unused_key;
+    const SpriteComponent *sprite = StateManager_SelectedSprite();
+    return (BindingValue){ .type = BIND_INT, .as.i = (sprite && sprite->upright) ? 1 : 0 };
+}
+
+// Click on the UPRIGHT chip: a bulk edit over the selected entities that have a sprite. If every one
+// is already upright it switches them all off; otherwise it switches them all on.
+static void HandleSpriteUprightClick(UIElement *button)
+{
+    (void)button;
+    int with_sprite = 0;
+    int already_upright = 0;
+    int count = SelectionSet_Count();
+    for (int pass = 0; pass < 2; pass++)
+    {
+        bool make_upright = (already_upright != with_sprite);
+        for (int i = 0; i < count; i++)
+        {
+            TargetRef ref;
+            if (!SelectionSet_Get(i, &ref) || ref.kind != TARGET_KIND_ENTITY)
+            {
+                continue;
+            }
+            Newtonoid2d *object = PanelShared_ResolveEntityRef(ref);
+            SpriteComponent *sprite = (object && object->id != INVALID_ENTITY_ID)
+                                          ? EntityRegistry_GetSprite(object->id)
+                                          : NULL;
+            if (!sprite)
+            {
+                continue;
+            }
+            if (pass == 0)
+            {
+                with_sprite++;
+                already_upright += sprite->upright ? 1 : 0;
+            }
+            else
+            {
+                sprite->upright = make_upright;
+            }
+        }
+    }
+}
+
 // Resolve an ENTITY ref to a live entity with a valid id (the stricter guard the component
 // handlers use), or NULL.
 static Newtonoid2d *StateManager_ResolveLiveEntity(TargetRef ref)
@@ -979,6 +1092,22 @@ static bool StateManager_BuildDefaultComponent(EntityComponentType type, EntityC
         }
         break;
     }
+    case ENTITY_COMPONENT_SPRITE:
+    {
+        // A placeholder sprite: the stock smiley, one world unit square, untinted and flat. The
+        // texture path is a default only (there is no texture picker yet); the registry loads it once.
+        SpriteComponentParams sprite_params = {
+            .size = {1.0f, 1.0f},
+            .offset = {0.0f, 0.0f},
+            .tint = {255, 255, 255, 255},
+            .upright = false};
+        snprintf(sprite_params.texture_path, sizeof(sprite_params.texture_path), "%s", "resources/sum_guy_0.png");
+        if (!SpriteComponent_Initialise(&comp.data.sprite, &sprite_params))
+        {
+            return false;
+        }
+        break;
+    }
     case ENTITY_COMPONENT_RELATION:
     case ENTITY_COMPONENT_NONE:
     default:
@@ -1013,6 +1142,8 @@ static const char *ComponentTypeName(EntityComponentType type)
         return "PROJECTILE";
     case ENTITY_COMPONENT_LAUNCHER:
         return "LAUNCHER";
+    case ENTITY_COMPONENT_SPRITE:
+        return "SPRITE";
     default:
         return "?"; // defensive: NONE/WORLD never reach here
     }
@@ -1131,6 +1262,7 @@ static void StateManager_RegisterComponentSections(UIElement *root)
         {ENTITY_COMPONENT_DAMAGE, "damage", true},
         {ENTITY_COMPONENT_PROJECTILE, "projectile", true},
         {ENTITY_COMPONENT_LAUNCHER, "launcher", true},
+        {ENTITY_COMPONENT_SPRITE, "sprite", true},
     };
 
     s_sm_ui.comp_attached_empty = StateManager_Find(root, "comp_attached_empty");
@@ -1241,6 +1373,33 @@ static void StateManager_RegisterElements(UIElement *root)
                                StateManager_QueryLauncherField, StateManager_WriteLauncherField,
                                s_launcher_fields[i].key);
         }
+    }
+
+    // Sprite fields: vector2 query/write pairs over the selected object's sprite (size and offset).
+    s_sm_ui.sprite_size_tbox = StateManager_Find(root, "sm_sprite_size");
+    if (s_sm_ui.sprite_size_tbox)
+    {
+        BindTextboxDynamic(s_sm_ui.sprite_size_tbox, BIND_VECTOR2D, 2,
+                           StateManager_QuerySpriteField, StateManager_WriteSpriteField, SPRITE_FIELD_SIZE);
+    }
+    s_sm_ui.sprite_offset_tbox = StateManager_Find(root, "sm_sprite_offset");
+    if (s_sm_ui.sprite_offset_tbox)
+    {
+        BindTextboxDynamic(s_sm_ui.sprite_offset_tbox, BIND_VECTOR2D, 2,
+                           StateManager_QuerySpriteField, StateManager_WriteSpriteField, SPRITE_FIELD_OFFSET);
+    }
+
+    // UPRIGHT chip: amber while the primary entity's sprite stands up (query source); the click
+    // handler owns the write, exactly like the aim-mode chips.
+    UIElement *upright_chip = StateManager_Find(root, "sm_sprite_upright");
+    if (upright_chip)
+    {
+        upright_chip->on_click = HandleSpriteUprightClick;
+        Binding binding = {
+            .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT,
+                        .query = StateManager_QuerySpriteUpright, .query_key = 0},
+        };
+        upright_chip->data.button.binding = Binding_Create(binding);
     }
 
     // Aim-mode chips: the mode rides in interaction_user_data and a query source (keyed on the mode)
@@ -1461,6 +1620,8 @@ static void RefreshPhysView(Newtonoid2d *object)
         {
             WriteTextboxText(launcher_fields[i], UI_NO_VALUE_TEXT);
         }
+        WriteTextboxText(s_sm_ui.sprite_size_tbox, UI_NO_VALUE_TEXT);
+        WriteTextboxText(s_sm_ui.sprite_offset_tbox, UI_NO_VALUE_TEXT);
     }
 
     // Refresh the component value fields (portal, relation).
@@ -1737,6 +1898,7 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.launcher_angle_tbox, s_sm_ui.launcher_muzzle_tbox, s_sm_ui.launcher_cooldown_tbox,
         s_sm_ui.launcher_recoil_tbox, s_sm_ui.launcher_energy_tbox, s_sm_ui.launcher_speed_tbox,
         s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_target_tbox,
+        s_sm_ui.sprite_size_tbox, s_sm_ui.sprite_offset_tbox,
     };
     // (The template name fields are always read-only, so they are deliberately not in this list.)
     PanelShared_SetFieldsLocked(fields, ARRAY_COUNT(fields), &s_sm_fields_locked, multi || !has_target);

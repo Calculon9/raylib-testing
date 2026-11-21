@@ -247,6 +247,21 @@
                     <Textbox id="comp_note_launcher" io="readonly" surface="transparent" enabled="false" />
                 </Container>
             </Container>
+            <Container id="comp_sec_sprite" style="card">
+                <Container id="comp_hdr_sprite" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                    <Button type="simple" id="comp_tgl_sprite" text="> SPRITE" surface="transparent" width="fill" />
+                    <Button type="simple" id="comp_btn_sprite" text="REMOVE" surface="danger" size="action-remove" />
+                </Container>
+                <Container id="comp_body_sprite" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
+                    <!-- UPRIGHT chip: amber while the sprite stands on the ground (tilted camera only). -->
+                    <Container id="sm_sprite_chip_grid" width="fill" height="hug" style="chip-grid">
+                        <Button type="simple" id="sm_sprite_upright" text="UPRIGHT" />
+                    </Container>
+                    <TextField id="sm_sprite_size" label="Size" type="vector2" io="safe" />
+                    <TextField id="sm_sprite_offset" label="Offset" type="vector2" io="safe" />
+                    <Textbox id="comp_note_sprite" io="readonly" surface="transparent" enabled="false" />
+                </Container>
+            </Container>
             </Container>
         </Container>
         <Container id="comp_avail" style="section">
@@ -280,6 +295,10 @@
             <Container id="comp_avail_launcher" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
                 <Label id="comp_avail_name_launcher" text="  LAUNCHER" padding="0" width="fill" />
                 <Button type="simple" id="comp_avail_btn_launcher" text="ADD" surface="button" size="action-add" />
+            </Container>
+            <Container id="comp_avail_sprite" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
+                <Label id="comp_avail_name_sprite" text="  SPRITE" padding="0" width="fill" />
+                <Button type="simple" id="comp_avail_btn_sprite" text="ADD" surface="button" size="action-add" />
             </Container>
             </Container>
         </Container>
