@@ -198,7 +198,7 @@ void Universe_Init(Universe *u, Vector2d default_spawn, Vector2d default_new_wor
         LOG_ERROR("Universe_Init: root world creation failed; world references will not resolve.\n");
     }
     // Pure container: not drawn as a grid, not selectable/draggable, not physics-ticked.
-    u->root_world.flags = WORLD_FLAG_ACTIVE;
+    u->root_world.flags = WORLD_FLAG_NONE;
 }
 
 // ---------------------------------------------------------------------------
@@ -1320,6 +1320,28 @@ bool Universe_IsWorldPaused(const Universe *u, const World2d *world)
     return false;
 }
 
+// True when the world and every nested ancestor above it carry WORLD_FLAG_VISIBLE, so hiding a world also hides the
+// worlds hosted inside it (the same ancestor walk as Universe_IsWorldPaused). The root world is not an ancestor here:
+// ParentIfNested stops below it.
+bool Universe_IsWorldVisible(const Universe *u, const World2d *world)
+{
+    (void)u; // The ancestor chain is reached through world->universe.
+    if (!world)
+    {
+        return false;
+    }
+    const World2d *current = world;
+    for (int hops = 0; current && hops <= UNIVERSE_MAX_WORLD_DEPTH; hops++)
+    {
+        if (!(current->flags & WORLD_FLAG_VISIBLE))
+        {
+            return false;
+        }
+        current = ParentIfNested(current);
+    }
+    return true;
+}
+
 // Move a ROOT-LEVEL world by writing its origin in universe space, then rebind its whole subtree. A hosted world is
 // refused: it moves only through Universe_ReparentWorld (drag release).
 bool Universe_SetWorldOrigin(Universe *u, EntityId world_id, Vector2d origin_in_parent)
@@ -1653,7 +1675,7 @@ void Universe_Draw(Universe *u)
     for (int i = 0; i < draw_count; i++)
     {
         World2d *w = Universe_GetWorldById(u, draw_order[i]);
-        if (w)
+        if (w && Universe_IsWorldVisible(u, w)) // A hidden world (VISIBLE cleared) and its nested worlds draw nothing
         {
             DrawWorldRegion(w, &u->camera);
         }

@@ -62,12 +62,7 @@
         <Container id="wm_world_flags" style="section">
             <Label text="World Flags" style="title" />
             <Container id="wm_world_flags_grid" width="fill" height="hug" style="chip-grid">
-                <Button type="simple" id="wm_world_active" text="ACTIVE" />
                 <Button type="simple" id="wm_world_visible" text="VISIBLE" />
-                <Button type="simple" id="wm_world_selectable" text="SELECTABLE" />
-                <Button type="simple" id="wm_world_physics" text="PHYSICS" />
-                <Button type="simple" id="wm_world_spawns" text="SPAWNS" />
-                <Button type="simple" id="wm_world_locked" text="LOCKED" />
                 <Button type="simple" id="wm_world_drag" text="DRAG" />
             </Container>
         </Container>

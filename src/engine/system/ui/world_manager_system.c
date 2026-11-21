@@ -90,13 +90,8 @@ typedef struct WorldManagerUI
 static WorldManagerUI s_wm_ui = {0};
 
 // Flag definitions (markup id + bit) and their bound controls (wired in WorldManager_RegisterElements).
-static FlagButton s_wm_world_flags[7] = {
-    {"wm_world_active", WORLD_FLAG_ACTIVE, NULL},
+static FlagButton s_wm_world_flags[2] = {
     {"wm_world_visible", WORLD_FLAG_VISIBLE, NULL},
-    {"wm_world_selectable", WORLD_FLAG_SELECTABLE, NULL},
-    {"wm_world_physics", WORLD_FLAG_PHYSICS_ENABLED, NULL},
-    {"wm_world_spawns", WORLD_FLAG_SPAWNS_ENABLED, NULL},
-    {"wm_world_locked", WORLD_FLAG_LOCKED, NULL},
     {"wm_world_drag", WORLD_FLAG_DRAGGABLE, NULL},
 };
 static FlagButton s_wm_cell_flags[4] = {

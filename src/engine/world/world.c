@@ -305,9 +305,7 @@ bool CreateWorld(GridSpace2d space_obj, float gravity, struct Universe *universe
     Newtonoid_ConfigureRestitution(&out_world->grid_space.object, WORLD_CONTAINER_DEFAULT_RESTITUTION);
     out_world->gravity = gravity;
     out_world->universe = universe;
-    out_world->flags = WORLD_FLAG_ACTIVE | WORLD_FLAG_VISIBLE | WORLD_FLAG_SELECTABLE |
-                       WORLD_FLAG_PHYSICS_ENABLED | WORLD_FLAG_SPAWNS_ENABLED |
-                       WORLD_FLAG_DRAGGABLE;
+    out_world->flags = WORLD_FLAG_VISIBLE | WORLD_FLAG_DRAGGABLE;
     out_world->grid_space.object.id = EntityRegistry_AllocateId();
 
     if (out_world->grid_space.object.id == INVALID_ENTITY_ID)

@@ -168,6 +168,10 @@ int Universe_GetDrawOrder(const Universe *u, EntityId *out_ids, int capacity);
 void Universe_RebindSubtree(Universe *u, EntityId world_id);
 // True when the world or any non-root ancestor is paused (the root's own mode is ignored).
 bool Universe_IsWorldPaused(const Universe *u, const World2d *world);
+
+// True when world and every ancestor it is nested in have WORLD_FLAG_VISIBLE, i.e. the world is drawn. Hiding a world
+// hides everything nested inside it. The root world (no flags) is never asked: it is drawn through its entities only.
+bool Universe_IsWorldVisible(const Universe *u, const World2d *world);
 // Set a ROOT-LEVEL world's origin in universe space (live drag entry point); false for the root, a hosted world (moved
 // only by Universe_ReparentWorld) or a non-finite origin.
 bool Universe_SetWorldOrigin(Universe *u, EntityId world_id, Vector2d origin_in_parent);

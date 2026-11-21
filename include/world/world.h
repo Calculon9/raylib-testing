@@ -24,13 +24,10 @@ WORLD MODULE
 typedef enum WorldFlags
 {
     WORLD_FLAG_NONE = 0,
-    WORLD_FLAG_ACTIVE = 1 << 0,
-    WORLD_FLAG_VISIBLE = 1 << 1,
-    WORLD_FLAG_SELECTABLE = 1 << 2,
-    WORLD_FLAG_PHYSICS_ENABLED = 1 << 3,
-    WORLD_FLAG_SPAWNS_ENABLED = 1 << 4,
-    WORLD_FLAG_LOCKED = 1 << 5,
-    WORLD_FLAG_DRAGGABLE = 1 << 6,
+    // Bits 0, 2, 3, 4 and 5 are free: the unused ACTIVE, SELECTABLE, PHYSICS_ENABLED, SPAWNS_ENABLED and LOCKED flags
+    // were removed (pause and run use World2d.mode). The remaining values are unchanged.
+    WORLD_FLAG_VISIBLE = 1 << 1,   // Drawn (grid, cells and entities), along with every world nested inside it. See Universe_IsWorldVisible.
+    WORLD_FLAG_DRAGGABLE = 1 << 6, // May be dragged in the editor (moved, or nested into another world).
 } WorldFlags;
 
 typedef enum
