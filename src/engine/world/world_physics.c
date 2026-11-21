@@ -559,7 +559,7 @@ bool DetectCollisionPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, i
     EmitPairContact(world, a, b, &collision_result);
     FlatMapInt_InsertOrUpdate(resolved_collisions, obj_pair_hash_key, 1);
 
-    // Collision markers can be switched off from the toolbar (GIZMO_COLLISIONS, default ON). When
+    // Collision markers can be switched off from the toolbar (GIZMO_COLLISIONS, default OFF). When
     // off, no marker entity is created at all (no surface allocation, no entity-count clutter);
     // markers already alive simply expire on their scheduled deletion. The contact has already
     // been cached for the solver above, so physics is identical either way.

@@ -18,8 +18,6 @@ static int universe_grid_cells_x = 500;
 static int universe_grid_cells_y = 500;
 static float universe_grid_cell_size = 1.0f;
 
-extern ColourRgba camera_marker_colour;
-
 Vector2d UniverseRenderer_GetResolution(void)
 {
     if (universe_grid_cell_size <= 0.0f)
@@ -36,13 +34,15 @@ static void DrawUniverseCameraMarker(const Universe *universe, Matrix3x3 camera_
 {
     Vector2d camera_world_pos = universe->camera.source_focus_coords;
     Vector2d pixel_origin = TransformCoordinates(camera_to_pixel_mtx, camera_world_pos);
-    float marker_pixel_size = 24.0f * (float)universe->camera.zoom;
+    // Fixed on-screen size in pixels, independent of the camera zoom.
+    const float marker_pixel_size = 5.0f;
     float half_size = marker_pixel_size * 0.5f;
 
     Vector2d position = {pixel_origin.x - half_size, pixel_origin.y - half_size};
     Vector2d size = {marker_pixel_size, marker_pixel_size};
 
-    Gfx_DrawRect(position, size, camera_marker_colour);
+    // Palette-owned colour (amber accent, already semi-transparent), so it follows palette switches.
+    Gfx_DrawRect(position, size, UIPalette_GetWorldColours(NULL).camera_marker);
 }
 
 // Fill the world viewport rectangle with the palette's world background (the root world's empty

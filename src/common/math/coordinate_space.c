@@ -9,6 +9,7 @@
 #include <math.h>
 #include "physics/newtonoid.h"
 #include "math/coordinate_space.h"
+#include "common/common.h" // LOG_ERROR, LOG_INFO
 #include "world/world_growth.h"
 
 //----------------------------------------------------------------------------------
@@ -98,7 +99,7 @@ Space2d NewSpace2d(Vector2d origin_in_parent, Vector2d local_resolution, Basis2d
    // If cellArea is 0, the basis is invalid (it's a line, not a space)
    if (space.unitArea < 0.0001f)
    {
-      fprintf(stderr, "ERROR: Invalid basis vectors. The area of the basis tile is too small (close to zero). Cannot create coordinate space with these basis vectors!");
+      LOG_ERROR("Invalid basis vectors. The area of the basis tile is too small (close to zero). Cannot create coordinate space with these basis vectors!");
    }
 
    // Total units are deterministic from requested i/j resolution.
@@ -112,7 +113,7 @@ Space2d NewSpace2d(Vector2d origin_in_parent, Vector2d local_resolution, Basis2d
 
    // char text[64]; // Buffer to hold the text
    // snprintf(text, sizeof(text), "FIELD INITIALISED:  Dimensions (%d, %d); Units (%d); Basis -> u = [%d,%d], v = [%d,%d].\n", unitW, unitH, totalUnits, basis_u.x, basis_u.y, basis_v.x, basis_v.y);
-   printf("COORD.SPACE INITIALISED:  Dimensions (W:%d, H:%d); Units (%d); Basis -> u = [%0.2f,%0.2f], v = [%0.2f,%0.2f].\n", columns, rows, totalUnits, basis_u.x, basis_u.y, basis_v.x, basis_v.y);
+   LOG_INFO("COORD.SPACE INITIALISED:  Dimensions (W:%d, H:%d); Units (%d); Basis -> u = [%0.2f,%0.2f], v = [%0.2f,%0.2f].\n", columns, rows, totalUnits, basis_u.x, basis_u.y, basis_v.x, basis_v.y);
 
    return space;
 }

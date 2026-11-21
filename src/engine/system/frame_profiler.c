@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include "raylib.h"
+#include "common/common.h" // LOG_PROFILE, Log_IsLevelEnabled
 #include "math/coordinate_space.h"
 #include "world/universe.h"
 
@@ -31,18 +32,24 @@ static const char *const phase_names[PROF_COUNT] = {
 // Start timing a phase.
 void FrameProfiler_Begin(ProfilePhase phase)
 {
+    if (!Log_IsLevelEnabled(LOG_LEVEL_PROFILE))
+        return; // Profile output is off: skip the clock read entirely.
     phase_start[phase] = GetTime();
 }
 
 // Stop timing a phase and accumulate the elapsed seconds into this frame's total.
 void FrameProfiler_End(ProfilePhase phase)
 {
+    if (!Log_IsLevelEnabled(LOG_LEVEL_PROFILE))
+        return;
     frame_total[phase] += GetTime() - phase_start[phase];
 }
 
 // Start the whole-frame timer.
 void FrameProfiler_FrameBegin(void)
 {
+    if (!Log_IsLevelEnabled(LOG_LEVEL_PROFILE))
+        return;
     if (second_started < 0.0)
     {
         second_started = GetTime();
@@ -53,6 +60,8 @@ void FrameProfiler_FrameBegin(void)
 // Fold the finished frame into the per-second aggregates; once a second, print the report and reset.
 void FrameProfiler_FrameEnd(void)
 {
+    if (!Log_IsLevelEnabled(LOG_LEVEL_PROFILE))
+        return;
     FrameProfiler_End(PROF_FRAME);
 
     // Fold this frame's totals into the sums and maxima, then clear them for the next frame.
@@ -90,16 +99,18 @@ void FrameProfiler_FrameEnd(void)
     }
 
     // Line 1: totals and the frame/update/draw split. Line 2: per-phase avg/max in milliseconds.
-    printf("[PROFILE] cells=%ld present=%ld fps=%d frames=%d cellpx=%.2f\n", total_cells, present_cells,
-           GetFPS(), second_frames, last_cell_px);
-    printf("[PROFILE] ms avg/max:");
-    for (int p = 0; p < PROF_COUNT; p++)
+    LOG_PROFILE("cells=%ld present=%ld fps=%d frames=%d cellpx=%.2f", total_cells, present_cells, GetFPS(),
+                second_frames, last_cell_px);
+    // Build line 2 in a buffer so it reaches the logger as one message (snprintf stays within the buffer).
+    char phases[512];
+    size_t used = (size_t)snprintf(phases, sizeof(phases), "ms avg/max:");
+    for (int p = 0; p < PROF_COUNT && used < sizeof(phases); p++)
     {
-        printf(" %s=%.2f/%.2f%s", phase_names[p], 1000.0 * second_sum[p] / second_frames,
-               1000.0 * second_max[p], (p == PROF_COUNT - 1) ? "" : " |");
+        used += (size_t)snprintf(phases + used, sizeof(phases) - used, " %s=%.2f/%.2f%s", phase_names[p],
+                                 1000.0 * second_sum[p] / second_frames, 1000.0 * second_max[p],
+                                 (p == PROF_COUNT - 1) ? "" : " |");
     }
-    printf("\n");
-    fflush(stdout);
+    LOG_PROFILE("%s", phases);
 
     // Reset the aggregates for the next second.
     for (int p = 0; p < PROF_COUNT; p++)

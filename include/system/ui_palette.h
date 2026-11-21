@@ -59,6 +59,7 @@ typedef struct UIPalette
 	ColourRgba world_grid_line;  // Universe grid lines over world_background (tuned to that background).
 	ColourRgba world_axis_x;     // Universe X axis line.
 	ColourRgba world_axis_y;     // Universe Y axis line.
+	ColourRgba world_camera_marker; // Universe camera marker: the palette's amber accent, semi-transparent (alpha 128).
 } UIPalette;
 
 // The world colour role group: everything the game world draws, resolved from one palette.
@@ -70,6 +71,7 @@ typedef struct UIWorldColours
 	ColourRgba grid_line;  // Universe grid lines.
 	ColourRgba axis_x;     // Universe X axis.
 	ColourRgba axis_y;     // Universe Y axis.
+	ColourRgba camera_marker; // Universe camera marker (includes its own alpha).
 } UIWorldColours;
 
 // Resolves the world colour group from a palette. A NULL palette uses the active one.

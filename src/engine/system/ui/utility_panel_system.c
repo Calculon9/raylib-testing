@@ -2,7 +2,7 @@
 *
 UTILITY PANEL SYSTEM MODULE (implementation)
 *
-Loads utility_panel.xml (the Performance card) and mounts it on the utility viewport through the
+Loads utility_panel.xml (PERF / STYLE / STATS / LOG tabs; LOG holds one toggle chip per log level) and mounts it on the utility viewport through the
 shared panel builder. The three read-only fields (Mem / Fps / Ftime) are bound to BIND_STRING query
 shims, so the panel owns no C-built elements; each shim reformats its value every
 UTILITY_STATS_REFRESH_FRAMES frames and returns the cached text in between. The STATS tab binds
@@ -15,6 +15,7 @@ while that tab is shown.
 #include <stdio.h>
 #include <string.h>
 
+#include "common/log.h"
 #include "system/post_process.h"
 #include "system/stats_system.h"
 #include "system/ui/panel_shared.h"
@@ -64,6 +65,13 @@ typedef enum UtilityStatsField
 static char utility_stats_text[UTILITY_STATS_FIELD_COUNT][32];
 static UIElement *utility_stats_view = NULL; // The STATS view container (enabled only while shown)
 static double utility_stats_last_time = -1.0; // last_time of the previous recompute (-1 = never)
+
+// LOG tab state: one chip per log level, the level each chip toggles, and the on/off mask whose
+// colours were last applied (so roles are only re-applied on change; -1 = never applied yet).
+static UIElement *utility_log_chip[LOG_LEVEL_COUNT] = {NULL};
+static const LogLevel utility_log_chip_level[LOG_LEVEL_COUNT] = {
+    LOG_LEVEL_ERROR, LOG_LEVEL_WARN, LOG_LEVEL_INFO, LOG_LEVEL_PROFILE};
+static int utility_shown_log_mask = -1;
 
 // Keys carried by the postfx.* bindings.
 typedef enum UtilityPostFxField
@@ -325,6 +333,59 @@ static void Utility_RefreshStyleChips(void)
     }
 }
 
+// A log chip was clicked: flip the level it carries. The colours follow on the next refresh.
+static void Utility_HandleLogChipClick(UIElement *chip)
+{
+    if (chip && chip->interaction_user_data)
+    {
+        LogLevel level = *(const LogLevel *)chip->interaction_user_data;
+        Log_SetLevelEnabled(level, !Log_IsLevelEnabled(level));
+    }
+}
+
+// Acquire the LOG tab's chips by id and wire their clicks.
+static void Utility_RegisterLogElements(UIElement *root)
+{
+    static const char *chip_ids[LOG_LEVEL_COUNT] = {"log_error", "log_warn", "log_info", "log_profile"};
+    for (int i = 0; i < LOG_LEVEL_COUNT; i++)
+    {
+        utility_log_chip[i] = PanelShared_Find(root, "UtilityPanel", chip_ids[i]);
+        if (utility_log_chip[i])
+        {
+            utility_log_chip[i]->on_click = Utility_HandleLogChipClick;
+            utility_log_chip[i]->interaction_user_data = (void *)&utility_log_chip_level[i];
+        }
+    }
+    utility_shown_log_mask = -1; // Force the chip colours to be applied on the next draw.
+}
+
+// Highlight the chip of every enabled level (ACTIVE amber) and dim the rest (INACTIVE teal). The levels
+// can also change from RAYLIB_LOG or code, so the live state is compared each frame (a few bit tests).
+static void Utility_RefreshLogChips(void)
+{
+    int mask = 0;
+    for (int i = 0; i < LOG_LEVEL_COUNT; i++)
+    {
+        if (Log_IsLevelEnabled(utility_log_chip_level[i]))
+        {
+            mask |= 1 << i;
+        }
+    }
+    if (mask == utility_shown_log_mask || !utility_panel)
+    {
+        return;
+    }
+    utility_shown_log_mask = mask;
+    for (int i = 0; i < LOG_LEVEL_COUNT; i++)
+    {
+        if (utility_log_chip[i])
+        {
+            UIElement_ApplyRoleColours(utility_log_chip[i], utility_panel->palette,
+                                       (mask & (1 << i)) ? UI_ROLE_ACTIVE : UI_ROLE_INACTIVE);
+        }
+    }
+}
+
 // Build the Utility panel: load utility_panel.xml and mount it on the utility viewport through
 // the shared panel builder (no tab selector), then lay it out over the valid viewport space.
 void InitUtilityPanel(void)
@@ -345,6 +406,7 @@ void InitUtilityPanel(void)
         return;
     }
     Utility_RegisterStyleElements(root);
+    Utility_RegisterLogElements(root);
     utility_stats_view = PanelShared_Find(root, "UtilityPanel", "stats_view");
     utility_stats_last_time = -1.0;
     UpdateUISpace(utility_panel->root, utility_panel->seed_box);
@@ -364,6 +426,10 @@ void DestroyUtilityPanel(void)
     {
         utility_style_chip[i] = NULL;
     }
+    for (int i = 0; i < LOG_LEVEL_COUNT; i++)
+    {
+        utility_log_chip[i] = NULL;
+    }
     utility_stats_view = NULL;
     for (int i = 0; i < UTILITY_STATS_FIELD_COUNT; i++)
     {
@@ -377,6 +443,7 @@ void DrawUtilityPanel(void)
     if (utility_panel)
     {
         Utility_RefreshStyleChips();
+        Utility_RefreshLogChips();
         Utility_RefreshStats();
         ViewHostSystem_Draw(utility_panel);
     }

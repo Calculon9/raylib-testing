@@ -71,7 +71,7 @@ static void RefreshViewportAndDependentSystems(int screen_width, int screen_heig
         InitWorldSystem();
         // Rebuild through the teardown path so the previous UI tree is not orphaned.
         ResetUI();
-        printf("[Viewport] Target game logical height set to %.1f. UI scale override: %d\n",
+        LOG_INFO("[Viewport] Target game logical height set to %.1f. UI scale override: %d\n",
                viewport_target_game_logical_height, viewport_ui_scale_override);
         return;
     }
@@ -80,7 +80,7 @@ static void RefreshViewportAndDependentSystems(int screen_width, int screen_heig
     {
         // Rebuild through the teardown path so the previous UI tree is not orphaned.
         ResetUI();
-        printf("[Viewport] UI scale override set to %d (0 = automatic); UI pixel scale is now %d.\n",
+        LOG_INFO("[Viewport] UI scale override set to %d (0 = automatic); UI pixel scale is now %d.\n",
                viewport_ui_scale_override, GetViewportUIPixelScale());
     }
 }
@@ -162,31 +162,31 @@ static void HandleDebugToggleHotkeys(void)
     if (IsKeyPressed(KEY_F2))
     {
         ToggleDebug(DEBUG_WORLD_GRID_LABELS);
-        printf("[World] Grid debug labels: %s\n", IsDebugEnabled(DEBUG_WORLD_GRID_LABELS) ? "ON" : "OFF");
+        LOG_INFO("[World] Grid debug labels: %s\n", IsDebugEnabled(DEBUG_WORLD_GRID_LABELS) ? "ON" : "OFF");
     }
 
     if (IsKeyPressed(KEY_F6))
     {
         ToggleDebug(DEBUG_VIEWPORT_GRID);
-        printf("[Viewport] Debug region grid: %s\n", IsDebugEnabled(DEBUG_VIEWPORT_GRID) ? "ON" : "OFF");
+        LOG_INFO("[Viewport] Debug region grid: %s\n", IsDebugEnabled(DEBUG_VIEWPORT_GRID) ? "ON" : "OFF");
     }
 
     if (IsKeyPressed(KEY_F3))
     {
         ToggleDebug(DEBUG_UI_BORDERS);
-        printf("[UI] Element borders: %s\n", IsDebugEnabled(DEBUG_UI_BORDERS) ? "ON" : "OFF");
+        LOG_INFO("[UI] Element borders: %s\n", IsDebugEnabled(DEBUG_UI_BORDERS) ? "ON" : "OFF");
     }
 
     if (IsKeyPressed(KEY_F11))
     {
         ToggleDebug(DEBUG_DASHBOARD);
-        printf("[Debug] Dashboard: %s\n", IsDebugEnabled(DEBUG_DASHBOARD) ? "ON" : "OFF");
+        LOG_INFO("[Debug] Dashboard: %s\n", IsDebugEnabled(DEBUG_DASHBOARD) ? "ON" : "OFF");
     }
 
     if (IsKeyPressed(KEY_F4))
     {
         ToggleDebug(DEBUG_UNIVERSE_GRID_LABELS);
-        printf("[Universe] Grid debug labels: %s\n", IsDebugEnabled(DEBUG_UNIVERSE_GRID_LABELS) ? "ON" : "OFF");
+        LOG_INFO("[Universe] Grid debug labels: %s\n", IsDebugEnabled(DEBUG_UNIVERSE_GRID_LABELS) ? "ON" : "OFF");
     }
 
     if (IsKeyPressed(KEY_F1))
@@ -196,7 +196,7 @@ static void HandleDebugToggleHotkeys(void)
             size_t bytes_before = GetCurrentMemoryAllocated();
             ResetUI();
             size_t bytes_after = GetCurrentMemoryAllocated();
-            printf("[UI] UI state reset: %.2f kB -> %.2f kB (delta %+0.2f kB)\n",
+            LOG_INFO("[UI] UI state reset: %.2f kB -> %.2f kB (delta %+0.2f kB)\n",
                    (double)bytes_before / 1024.0,
                    (double)bytes_after / 1024.0,
                    ((double)bytes_after - (double)bytes_before) / 1024.0);
@@ -204,7 +204,7 @@ static void HandleDebugToggleHotkeys(void)
         else
         {
             ToggleDebug(DEBUG_OBJECT_AXES);
-            printf("[World] Object axes: %s\n", IsDebugEnabled(DEBUG_OBJECT_AXES) ? "ON" : "OFF");
+            LOG_INFO("[World] Object axes: %s\n", IsDebugEnabled(DEBUG_OBJECT_AXES) ? "ON" : "OFF");
         }
     }
 
@@ -213,12 +213,12 @@ static void HandleDebugToggleHotkeys(void)
         if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))
         {
             ToggleDebug(DEBUG_OBJECT_AABB);
-            printf("[World] Object AABB: %s\n", IsDebugEnabled(DEBUG_OBJECT_AABB) ? "ON" : "OFF");
+            LOG_INFO("[World] Object AABB: %s\n", IsDebugEnabled(DEBUG_OBJECT_AABB) ? "ON" : "OFF");
         }
         else
         {
             ToggleDebug(DEBUG_OBJECT_HULL);
-            printf("[World] Object hull: %s\n", IsDebugEnabled(DEBUG_OBJECT_HULL) ? "ON" : "OFF");
+            LOG_INFO("[World] Object hull: %s\n", IsDebugEnabled(DEBUG_OBJECT_HULL) ? "ON" : "OFF");
         }
     }
 }

@@ -804,7 +804,7 @@ void ResetUI(void)
     DestroyUI();
 
     size_t bytes_after_destroy = GetCurrentMemoryAllocated();
-    printf("[UI] Reset destroy phase: %.2f kB -> %.2f kB (delta %+0.2f kB)\n",
+    LOG_INFO("[UI] Reset destroy phase: %.2f kB -> %.2f kB (delta %+0.2f kB)\n",
            (double)bytes_before / 1024.0,
            (double)bytes_after_destroy / 1024.0,
            ((double)bytes_after_destroy - (double)bytes_before) / 1024.0);
@@ -812,7 +812,7 @@ void ResetUI(void)
     InitUI();
 
     size_t bytes_after_init = GetCurrentMemoryAllocated();
-    printf("[UI] Reset init phase: %.2f kB -> %.2f kB (delta %+0.2f kB)\n",
+    LOG_INFO("[UI] Reset init phase: %.2f kB -> %.2f kB (delta %+0.2f kB)\n",
            (double)bytes_after_destroy / 1024.0,
            (double)bytes_after_init / 1024.0,
            ((double)bytes_after_init - (double)bytes_after_destroy) / 1024.0);

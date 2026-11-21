@@ -17,7 +17,7 @@ LArray *AllocLArray(int elem_count, size_t elem_bytes)
     LArray *a = AllocateBytes(sizeof(LArray));
     if (a == NULL)
     {
-        fprintf(stderr, "Failed to allocate memory for Linear Array!\n");
+        LOG_ERROR("Failed to allocate memory for Linear Array!\n");
         return NULL;
     }
 
@@ -46,7 +46,7 @@ bool LArray_Push(LArray *a, void *item)
 {
     if (a == NULL || item == NULL)
     {
-        fprintf(stderr, "The provided Linear Array is NULL.\n");
+        LOG_ERROR("The provided Linear Array is NULL.\n");
         return false;
     }
 
@@ -54,7 +54,7 @@ bool LArray_Push(LArray *a, void *item)
     {
         if (!Collection_GrowBuffer(&a->items, &a->capacity, a->elem_bytes))
         {
-            fprintf(stderr, "Failed to grow array!\n");
+            LOG_ERROR("Failed to grow array!\n");
             return false;
         }
     }
@@ -89,7 +89,7 @@ bool GrowLinearArray(LArray *a)
         return false;
     if (a->elem_bytes < 1)
     {
-        fprintf(stderr, "Invalid element size %zu in GrowLinearArray! Must be greater than 0.\n", a->elem_bytes);
+        LOG_ERROR("Invalid element size %zu in GrowLinearArray! Must be greater than 0.\n", a->elem_bytes);
         return false;
     }
 
@@ -106,12 +106,12 @@ void *LArray_Get(LArray *a, int index)
 {
     if (a == NULL)
     {
-        fprintf(stderr, "The provided Linear Array is NULL. Cannot get item.\n");
+        LOG_ERROR("The provided Linear Array is NULL. Cannot get item.\n");
         return NULL;
     }
     if (index < 0 || index >= a->count)
     {
-        fprintf(stderr, "Index %d is out of bounds for Linear Array of count %d. Cannot get item.\n", index, a->count);
+        LOG_ERROR("Index %d is out of bounds for Linear Array of count %d. Cannot get item.\n", index, a->count);
         return NULL;
     }
 
@@ -132,12 +132,12 @@ bool LArray_RemoveAt(LArray *a, int index)
 {
     if (a == NULL)
     {
-        fprintf(stderr, "The provided Linear Array is NULL. Cannot remove item.\n");
+        LOG_ERROR("The provided Linear Array is NULL. Cannot remove item.\n");
         return false;
     }
     if (index < 0 || index >= a->count)
     {
-        fprintf(stderr, "Index %d is out of bounds for Linear Array of count %d. Cannot remove item.\n", index, a->count);
+        LOG_ERROR("Index %d is out of bounds for Linear Array of count %d. Cannot remove item.\n", index, a->count);
         return false;
     }
 
@@ -158,12 +158,12 @@ bool LArray_SwapPopAt(LArray *a, int index)
 {
     if (a == NULL)
     {
-        fprintf(stderr, "The provided Linear Array is NULL. Cannot remove item.\n");
+        LOG_ERROR("The provided Linear Array is NULL. Cannot remove item.\n");
         return false;
     }
     if (index < 0 || index >= a->count)
     {
-        fprintf(stderr, "Index %d is out of bounds for Linear Array of count %d. Cannot remove item.\n", index, a->count);
+        LOG_ERROR("Index %d is out of bounds for Linear Array of count %d. Cannot remove item.\n", index, a->count);
         return false;
     }
 
@@ -203,7 +203,7 @@ bool LArray_ResizeAndReset(LArray *a, int new_capacity)
 {
     if (a == NULL)
     {
-        fprintf(stderr, "The provided Linear Array is NULL. Cannot resize.\n");
+        LOG_ERROR("The provided Linear Array is NULL. Cannot resize.\n");
         return false;
     }
 
@@ -213,7 +213,7 @@ bool LArray_ResizeAndReset(LArray *a, int new_capacity)
     void *temp_items = ReallocateBytes(a->items, old_bytes, new_bytes);
     if (temp_items == NULL && new_bytes > 0)
     {
-        fprintf(stderr, "Failed to reallocate memory to new capacity %d!\n", new_capacity);
+        LOG_ERROR("Failed to reallocate memory to new capacity %d!\n", new_capacity);
         return false;
     }
 
@@ -234,7 +234,7 @@ bool LArray_Reset(LArray *a)
 {
     if (a == NULL || a->items == NULL)
     {
-        fprintf(stderr, "The provided Linear Array is NULL. Cannot reset.\n");
+        LOG_ERROR("The provided Linear Array is NULL. Cannot reset.\n");
         return false;
     }
 
@@ -242,7 +242,7 @@ bool LArray_Reset(LArray *a)
 
     if (bytes == 0)
     {
-        fprintf(stderr, "The provided Linear Array has a capacity of %d and element size of %zu. Cannot reset.\n", a->capacity, a->elem_bytes);
+        LOG_ERROR("The provided Linear Array has a capacity of %d and element size of %zu. Cannot reset.\n", a->capacity, a->elem_bytes);
         return false;
     }
 

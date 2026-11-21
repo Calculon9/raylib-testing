@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "memory/cmemory.h"
+#include "common/log.h" // LOG_ERROR
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -25,7 +26,7 @@ void ValidateAllocation(void *pMemory, size_t bytes)
     }
     else
     {
-        fprintf(stderr, "Memory allocation failed!\n");
+        LOG_ERROR("Memory allocation failed!\n");
         exit(1);
     }
 }
@@ -35,7 +36,7 @@ void *AllocateBytes(size_t bytes)
 {
     if (bytes == 0)
     {
-        fprintf(stderr, "Cannot allocate zero bytes!\n");
+        LOG_ERROR("Cannot allocate zero bytes!\n");
         return NULL;
     }
 
@@ -43,7 +44,7 @@ void *AllocateBytes(size_t bytes)
     // it will show up as a staggeringly huge value (like 18 exabytes).
     if (bytes > 0x7FFFFFFFFFFFFFFFUL)
     {
-        fprintf(stderr, "FATAL ERROR: Ridiculous allocation size detected (%zu bytes). Potential integer overflow!\n", bytes);
+        LOG_ERROR("Fatal: Ridiculous allocation size detected (%zu bytes). Potential integer overflow!\n", bytes);
         return NULL;
     }
 

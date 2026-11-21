@@ -1152,7 +1152,7 @@ void AddElementToTree(UIElement *e, UIElement *parent)
         else
         {
             parent->first_child = e;
-            printf("ERROR adding [%s] as child to [%s]: Parent has child but last_sibling of new element not found. Likely a bug in GetLastChild.\n", GetElementTypeName(e->type), GetElementTypeName(parent->type));
+            LOG_ERROR("Adding [%s] as child to [%s]: Parent has child but last_sibling of new element not found. Likely a bug in GetLastChild.\n", GetElementTypeName(e->type), GetElementTypeName(parent->type));
         }
     }
 }

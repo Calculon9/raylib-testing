@@ -395,7 +395,7 @@ Newtonoid2d *ResolveClosestEntityAt(World2d *active_world, Vector2d click_local_
         bool click_cell_registered = false;
         float dbg_w = dbg_box.col2.x - dbg_box.col1.x;
         float dbg_h = dbg_box.col2.y - dbg_box.col1.y;
-        TraceLog(LOG_INFO,
+        LOG_INFO(
                  "[unify-cell] entity %d registered span x[%.1f..%.1f] y[%.1f..%.1f]; click cell=%d (basis u=(%.2f,%.2f) v=(%.2f,%.2f))",
                  picked->id, (double)dbg_box.col1.x, (double)dbg_box.col2.x,
                  (double)dbg_box.col1.y, (double)dbg_box.col2.y, dbg_click_cell,
@@ -407,7 +407,7 @@ Newtonoid2d *ResolveClosestEntityAt(World2d *active_world, Vector2d click_local_
             {
                 Vector2d dbg_cc = {dbg_box.col1.x + xx, dbg_box.col1.y + yy};
                 int dbg_idx = GetIndexFromCoords(dbg_space, dbg_cc);
-                TraceLog(LOG_INFO, "[unify-cell]   registered cell idx=%d", dbg_idx);
+                LOG_INFO( "[unify-cell]   registered cell idx=%d", dbg_idx);
                 if (dbg_idx == dbg_click_cell)
                 {
                     click_cell_registered = true;

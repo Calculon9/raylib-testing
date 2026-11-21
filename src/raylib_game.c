@@ -27,6 +27,8 @@
 #include "editor/geometry_editor.h"
 #include "input/drag_interaction.h"
 #include "input/input_system.h"
+#include "common/log.h"            // Log_InitFromEnvironment
+#include "system/log_bridge.h"     // LogBridge_Install
 #include "system/frame_profiler.h" // PROFILER
 #include "system/post_process.h"   // PostFX_* world-layer render styles
 #include <stddef.h>
@@ -233,6 +235,10 @@ int main(void)
 {
     // Initialization
     //---------------------------------------------------------
+    // Logging first: apply RAYLIB_LOG, then route raylib's own messages (including InitWindow's banner).
+    Log_InitFromEnvironment();
+    LogBridge_Install();
+
     InitWindow(screenWidth, screenHeight, "raylib game template");
 
     InitAudioDevice(); // Initialize audio device

@@ -31,14 +31,11 @@ COMMON MODULE
 // Check if DEBUG is defined (usually passed by your compiler/IDE)
 // Logging: colour codes, rate limiting and one-line formatting live in common/log.h and src/common/log.c.
 // Each message prints exactly one line whether or not its format string ends in '\n'. Every macro has its own
-// per-call-site token bucket using the global per-level defaults (Log_SetLevelLimits); the *_LIMIT variants
+// per-call-site token bucket using the global per-level defaults (Log_SetLevelLimits); levels can be switched on or off at runtime (Log_SetLevelEnabled, RAYLIB_LOG); the *_LIMIT variants
 // override them at one site: burst = messages allowed at once, rate_per_sec = refill rate (0 = burst only).
 
-// --- ALWAYS ENABLED (Errors and Warnings should show in both Debug and Release) ---
-#define LOG_ERROR(fmt, ...) LOG_EMIT_(LOG_LEVEL_ERROR, LOG_USE_DEFAULT, 0.0f, fmt, ##__VA_ARGS__)
-#define LOG_WARN(fmt, ...)  LOG_EMIT_(LOG_LEVEL_WARN, LOG_USE_DEFAULT, 0.0f, fmt, ##__VA_ARGS__)
-#define LOG_ERROR_LIMIT(burst, rate_per_sec, fmt, ...) LOG_EMIT_(LOG_LEVEL_ERROR, burst, rate_per_sec, fmt, ##__VA_ARGS__)
-#define LOG_WARN_LIMIT(burst, rate_per_sec, fmt, ...)  LOG_EMIT_(LOG_LEVEL_WARN, burst, rate_per_sec, fmt, ##__VA_ARGS__)
+// LOG_ERROR, LOG_WARN (always on, Debug and Release) and LOG_PROFILE are defined in common/log.h so low-level
+// headers such as collections/collection_internal.h can use them without including this file.
 
 // --- DEBUG ONLY (Info/Logs disappear entirely in Release mode) ---
 //#define DEBUG

@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include "memory/cmemory.h"
+#include "common/log.h" // LOG_ERROR
 
 // Shared growth formula so DArray/LArray capacities expand identically.
 static inline int Collection_CalcGrowthCapacity(int capacity)
@@ -25,7 +26,7 @@ static inline void *Collection_AllocItemsBuffer(int elem_count, size_t elem_byte
     void *items = AllocateBytes(elem_bytes * (size_t)elem_count);
     if (items == NULL)
     {
-        fprintf(stderr, "Failed to allocate memory for %s!\n", owner_label);
+        LOG_ERROR("Failed to allocate memory for %s!\n", owner_label);
     }
     return items;
 }
@@ -63,7 +64,7 @@ static inline bool Collection_GrowBuffer(void **items, int *capacity, size_t ele
     void *new_items = ReallocateBytes(*items, old_bytes, new_bytes);
     if (new_items == NULL)
     {
-        fprintf(stderr, "Failed to grow collection buffer to new capacity %d!\n", new_capacity);
+        LOG_ERROR("Failed to grow collection buffer to new capacity %d!\n", new_capacity);
         return false;
     }
 

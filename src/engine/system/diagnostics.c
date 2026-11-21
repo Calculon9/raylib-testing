@@ -635,7 +635,7 @@ bool Diagnostics_HandleBasisEditorHotkeys(void)
     if (IsKeyPressed(KEY_F5))
     {
         basis_editor_enabled = !basis_editor_enabled;
-        printf("[Viewport Basis] Editor: %s (TAB=space, U/V=vector, I/J/K/L=xy, O/P=scale, BACKSPACE=reset)\n",
+        LOG_INFO("[Viewport Basis] Editor: %s (TAB=space, U/V=vector, I/J/K/L=xy, O/P=scale, BACKSPACE=reset)\n",
                basis_editor_enabled ? "ON" : "OFF");
     }
 
@@ -647,18 +647,18 @@ bool Diagnostics_HandleBasisEditorHotkeys(void)
     if (IsKeyPressed(KEY_TAB))
     {
         basis_editor_target = (DebugBasisTargetId)(((int)basis_editor_target + 1) % DEBUG_BASIS_TARGET_COUNT);
-        printf("[Basis Editor] Target: %s\n", GetDebugBasisTargetName(basis_editor_target));
+        LOG_INFO("[Basis Editor] Target: %s\n", GetDebugBasisTargetName(basis_editor_target));
     }
 
     if (IsKeyPressed(KEY_U))
     {
         basis_editor_editing_u = true;
-        printf("[Viewport Basis] Editing vector: U\n");
+        LOG_INFO("[Viewport Basis] Editing vector: U\n");
     }
     if (IsKeyPressed(KEY_V))
     {
         basis_editor_editing_u = false;
-        printf("[Viewport Basis] Editing vector: V\n");
+        LOG_INFO("[Viewport Basis] Editing vector: V\n");
     }
 
     if (IsKeyPressed(KEY_BACKSPACE))
@@ -682,7 +682,7 @@ bool Diagnostics_HandleBasisEditorHotkeys(void)
                 else
                 {
                     basis_frame->basis = previous_basis;
-                    printf("[Basis Editor] Failed to apply basis for %s\n",
+                    LOG_WARN("[Basis Editor] Failed to apply basis for %s\n",
                            GetDebugBasisTargetName(basis_editor_target));
                 }
             }
@@ -694,7 +694,7 @@ bool Diagnostics_HandleBasisEditorHotkeys(void)
         Frame2d *basis_frame = GetDebugBasisTargetFrame(basis_editor_target);
         if (basis_frame)
         {
-            printf("[Basis Editor] %s U(%.2f, %.2f) V(%.2f, %.2f)\n",
+            LOG_INFO("[Basis Editor] %s U(%.2f, %.2f) V(%.2f, %.2f)\n",
                    GetDebugBasisTargetName(basis_editor_target),
                    basis_frame->basis.u.x, basis_frame->basis.u.y,
                    basis_frame->basis.v.x, basis_frame->basis.v.y);

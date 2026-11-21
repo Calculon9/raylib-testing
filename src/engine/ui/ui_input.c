@@ -338,7 +338,7 @@ void HandleLeftMouseDown(UIElement *target, Vector2d mouse_coords)
     if (frame_counter.total_frames % 180 == 0)
     {
         Vector2d drag_delta = DragInteraction_GetPointerDelta(drag_ctx);
-        printf("MOUSE DOWN [%s] | DRAG_DELTA (%0.0f,%0.0f)\n", GetElementTypeName(target ? target->type : UI_ELEMENT_NONE), drag_delta.x, drag_delta.y);
+        LOG_INFO("MOUSE DOWN [%s] | DRAG_DELTA (%0.0f,%0.0f)\n", GetElementTypeName(target ? target->type : UI_ELEMENT_NONE), drag_delta.x, drag_delta.y);
     }
 }
 
@@ -362,11 +362,11 @@ void HandleLeftMouseUp(UIElement *target, Vector2d mouse_coords)
 
             if (has_local_coords)
             {
-                printf("CLICKED [%s] | PIXEL (%.0f, %.0f) | LOCAL (%.2f, %.2f)\n", GetElementTypeName(target ? target->type : UI_ELEMENT_NONE), mouse_coords.x, mouse_coords.y, local_coords.x, local_coords.y);
+                LOG_INFO("CLICKED [%s] | PIXEL (%.0f, %.0f) | LOCAL (%.2f, %.2f)\n", GetElementTypeName(target ? target->type : UI_ELEMENT_NONE), mouse_coords.x, mouse_coords.y, local_coords.x, local_coords.y);
             }
             else
             {
-                printf("CLICKED [%s] | PIXEL (%.0f, %.0f)\n", GetElementTypeName(target ? target->type : UI_ELEMENT_NONE), mouse_coords.x, mouse_coords.y);
+                LOG_INFO("CLICKED [%s] | PIXEL (%.0f, %.0f)\n", GetElementTypeName(target ? target->type : UI_ELEMENT_NONE), mouse_coords.x, mouse_coords.y);
             }
 
             // Handle Interaction
@@ -380,7 +380,7 @@ void HandleLeftMouseUp(UIElement *target, Vector2d mouse_coords)
             }
         }
 
-        printf("ENDED MOUSE DOWN [%s]\n", GetElementTypeName(target ? target->type : UI_ELEMENT_NONE));
+        LOG_INFO("ENDED MOUSE DOWN [%s]\n", GetElementTypeName(target ? target->type : UI_ELEMENT_NONE));
     }
 }
 
@@ -478,7 +478,7 @@ void HandleUIDragging(UIElement *e, Vector2d mouse_coords)
     // Clean debug logging throttling
     if ((diff_pixel.x > 0 || diff_pixel.y > 0) && frame_counter.total_frames % 120 == 0) // (frame_counter.total_frames % 180 == 0)
     {
-        printf("DRAGGED [%s] | DIFF (%0.2f, %0.2f)(%0.0f, %0.0f) | NewOffset (%0.2f, %0.2f)(%0.0f, %0.0f)\n", GetElementTypeName(e->type), diff_local.x, diff_local.y, diff_pixel.x, diff_pixel.y, new_local_offset.x, new_local_offset.y, new_pixel_offset.x, new_pixel_offset.y);
+        LOG_INFO("DRAGGED [%s] | DIFF (%0.2f, %0.2f)(%0.0f, %0.0f) | NewOffset (%0.2f, %0.2f)(%0.0f, %0.0f)\n", GetElementTypeName(e->type), diff_local.x, diff_local.y, diff_pixel.x, diff_pixel.y, new_local_offset.x, new_local_offset.y, new_pixel_offset.x, new_pixel_offset.y);
     }
 }
 
@@ -671,7 +671,7 @@ void UpdateUIFocus(UIElement *element)
     if (G_UIState.focused_element)
     {
         G_UIState.focused_element->is_focused = true;
-        printf("FOCUS CHANGE: [%s]\n", GetElementTypeName(element->type));
+        LOG_INFO("FOCUS CHANGE: [%s]\n", GetElementTypeName(element->type));
     }
 }
 
@@ -701,7 +701,7 @@ void UpdateDragFocus(UIElement *element, Vector2d mouse_coords)
     }
 
     DragInteraction_BeginCapture(drag_ctx, DRAG_TARGET_UI_ELEMENT, element, initial_element_offset);
-    printf("DRAG FOCUS CHANGE: [%s]\n", GetElementTypeName(element->type));
+    LOG_INFO("DRAG FOCUS CHANGE: [%s]\n", GetElementTypeName(element->type));
 }
 
 void InitTextBuffers(UIElement *e, Text_64_IOState *t_bufs)

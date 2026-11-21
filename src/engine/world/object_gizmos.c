@@ -10,12 +10,11 @@
 #include "world/object_gizmos.h"
 
 // Per-gizmo enabled flags. Axes/hull/AABB default false, matching the previous debug-overlay
-// defaults. Collision markers default TRUE: the markers were always created before this toggle
-// existed, so ON preserves existing behaviour (the toggle only lets them be switched off).
+// defaults. Collision markers now also default FALSE (switched on from the toolbar when wanted).
 static bool axes_gizmo_enabled = false;
 static bool hull_gizmo_enabled = false;
 static bool aabb_gizmo_enabled = false;
-static bool collisions_gizmo_enabled = true;
+static bool collisions_gizmo_enabled = false;
 
 // Flip a gizmo's enabled state. Unknown ids are ignored.
 void ToggleGizmo(GizmoId gizmo_id)

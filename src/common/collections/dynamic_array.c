@@ -20,7 +20,7 @@ DArray *AllocDArray(int elem_count, size_t elem_bytes)
     DArray *a = AllocateBytes(sizeof(DArray));
     if (a == NULL)
     {
-        fprintf(stderr, "Failed to allocate memory for Dynamic Array!\n");
+        LOG_ERROR("Failed to allocate memory for Dynamic Array!\n");
         return NULL;
     }
 
@@ -50,7 +50,7 @@ void *DArray_Get(DArray *a, int index)
     if (a == NULL) return NULL;
     if (index < 0 || index >= a->count)
     {
-        fprintf(stderr, "Index %d out of bounds for Circular DArray of count %d!\n", index, a->count);
+        LOG_ERROR("Index %d out of bounds for Circular DArray of count %d!\n", index, a->count);
         return NULL;
     }
 
@@ -63,7 +63,7 @@ DArray *DArray_Push(DArray *a, void *item)
 {
     if (a == NULL || item == NULL)
     {
-        fprintf(stderr, "The provided DynamicArray or element is NULL.\n");
+        LOG_ERROR("The provided DynamicArray or element is NULL.\n");
         return NULL;
     }
 
@@ -71,7 +71,7 @@ DArray *DArray_Push(DArray *a, void *item)
     {
         if (!GrowDynamicArray(a))
         {
-            fprintf(stderr, "Failed to grow array!\n");
+            LOG_ERROR("Failed to grow array!\n");
             return a;
         }
     }
@@ -89,12 +89,12 @@ DArray *DArray_Pop(DArray *a, void *outItem)
 {
     if (a == NULL)
     {
-        fprintf(stderr, "The provided collection is NULL. Cannot pop item.\n");
+        LOG_ERROR("The provided collection is NULL. Cannot pop item.\n");
         return a;
     }
     if (a->count <= 0)
     {
-        fprintf(stderr, "Dynamic Array is empty! Cannot pop item.\n");
+        LOG_ERROR("Dynamic Array is empty! Cannot pop item.\n");
         return a;
     }
 
@@ -122,7 +122,7 @@ static bool GrowDynamicArray(DArray *a)
 
     if (a->elem_bytes < 1)
     {
-        fprintf(stderr, "Invalid element size %zu in GrowDynamicArray!\n", a->elem_bytes);
+        LOG_ERROR("Invalid element size %zu in GrowDynamicArray!\n", a->elem_bytes);
         return false;
     }
 
@@ -131,7 +131,7 @@ static bool GrowDynamicArray(DArray *a)
     void *new_items = AllocateBytes(new_capacity * a->elem_bytes);
     if (new_items == NULL)
     {
-        fprintf(stderr, "Failed to allocate memory for growing array to new capacity %d!\n", new_capacity);
+        LOG_ERROR("Failed to allocate memory for growing array to new capacity %d!\n", new_capacity);
         return false;
     }
 

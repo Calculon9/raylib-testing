@@ -17,6 +17,7 @@ LOG MODULE - rate-limited, single-line logging behind the LOG_* macros (implemen
 #define LOG_CLR_RED     "\033[1;31m"
 #define LOG_CLR_YELLOW  "\033[1;33m"
 #define LOG_CLR_GREEN   "\033[1;32m"
+#define LOG_CLR_CYAN    "\033[1;36m"
 
 // Bounded size of one formatted log line (prefix + message + note + reset + newline). Longer messages are truncated.
 #define LOG_LINE_CAPACITY 1024
@@ -33,8 +34,29 @@ typedef enum LogLevel
     LOG_LEVEL_ERROR,
     LOG_LEVEL_WARN,
     LOG_LEVEL_INFO,
+    LOG_LEVEL_PROFILE, // Frame-profiler reports (see system/frame_profiler.h).
     LOG_LEVEL_COUNT
 } LogLevel;
+
+// Whether a level currently prints. Out-of-range levels report false.
+bool Log_IsLevelEnabled(LogLevel level);
+
+// Turn one level on or off at runtime, keeping its burst and rate settings.
+void Log_SetLevelEnabled(LogLevel level, bool enabled);
+
+// Lower-case name of a level ("error", "warn", "info", "profile"); "?" if out of range.
+const char *Log_LevelName(LogLevel level);
+
+// Apply the RAYLIB_LOG environment variable (call first thing in main, before InitWindow). Comma-separated
+// tokens, case-insensitive: "all" / "none" set every level; "+name" / "-name" enable / disable one level;
+// a bare "name" enables it, and the first bare name switches every other level off (a whitelist), so
+// RAYLIB_LOG=warn,error shows only those two. Unknown tokens are ignored. Unset or empty keeps the defaults.
+// Note: info is compiled out of builds without DEBUG, so enabling it there has no effect.
+void Log_InitFromEnvironment(void);
+
+// Print one message at `level` with no per-site rate limiting (for forwarding another library's log, such
+// as raylib's). Honours the level's enabled flag. Same one-line format as Log_Write, without a source location.
+void Log_WriteForwarded(LogLevel level, const char *fmt, va_list args);
 
 // Per-call-site token bucket. Each LOG_* expansion owns one (zero-initialised static); see Log_LimiterAllow.
 // Plain statics: the job system is single-threaded today, so parallel jobs would need atomics here.
@@ -77,5 +99,15 @@ void Log_Write(LogSite *site, LogLevel level, int burst, float rate_per_sec, con
         static LogSite log_site_; \
         Log_Write(&log_site_, (level), (burst), (rate), __FILE__, __LINE__, fmt, ##__VA_ARGS__); \
     } while (0)
+
+// --- ALWAYS ENABLED (Errors and Warnings should show in both Debug and Release) ---
+#define LOG_ERROR(fmt, ...) LOG_EMIT_(LOG_LEVEL_ERROR, LOG_USE_DEFAULT, 0.0f, fmt, ##__VA_ARGS__)
+#define LOG_WARN(fmt, ...)  LOG_EMIT_(LOG_LEVEL_WARN, LOG_USE_DEFAULT, 0.0f, fmt, ##__VA_ARGS__)
+#define LOG_ERROR_LIMIT(burst, rate_per_sec, fmt, ...) LOG_EMIT_(LOG_LEVEL_ERROR, burst, rate_per_sec, fmt, ##__VA_ARGS__)
+#define LOG_WARN_LIMIT(burst, rate_per_sec, fmt, ...)  LOG_EMIT_(LOG_LEVEL_WARN, burst, rate_per_sec, fmt, ##__VA_ARGS__)
+
+// --- PROFILE (always compiled in; the frame profiler has its own compile switch, FRAME_PROFILER_ENABLED) ---
+// Switched at runtime like the other levels (RAYLIB_LOG=-profile silences the profiler report).
+#define LOG_PROFILE(fmt, ...) LOG_EMIT_(LOG_LEVEL_PROFILE, LOG_USE_DEFAULT, 0.0f, fmt, ##__VA_ARGS__)
 
 #endif

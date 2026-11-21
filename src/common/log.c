@@ -4,6 +4,8 @@ LOG MODULE - per-call-site token-bucket rate limiting and single-line formatting
 *
 **********************************************************************************************/
 #include "common/log.h"
+#include <ctype.h>
+#include <stdlib.h>
 #include <time.h>
 
 typedef struct LogLevelInfo
@@ -21,7 +23,106 @@ static LogLevelInfo level_info[LOG_LEVEL_COUNT] = {
     [LOG_LEVEL_ERROR] = { LOG_CLR_RED,    "[ERROR]", true,  true, 20, 5.0f },
     [LOG_LEVEL_WARN]  = { LOG_CLR_YELLOW, "[WARN]",  true,  true, 10, 2.0f },
     [LOG_LEVEL_INFO]  = { LOG_CLR_GREEN,  "[INFO]",  false, true, 5,  1.0f },
+    // Profile: off by default (enable with RAYLIB_LOG=+profile or the LOG tab of the utility panel). Two lines a second,
+    // so a modest burst is plenty.
+    [LOG_LEVEL_PROFILE] = { LOG_CLR_CYAN, "[PROFILE]", false, false, 5, 5.0f },
 };
+
+// Lower-case level names, indexed by LogLevel (used by RAYLIB_LOG parsing and Log_LevelName).
+static const char *const level_names[LOG_LEVEL_COUNT] = {
+    [LOG_LEVEL_ERROR] = "error", [LOG_LEVEL_WARN] = "warn",
+    [LOG_LEVEL_INFO] = "info",   [LOG_LEVEL_PROFILE] = "profile",
+};
+
+// Whether a level currently prints (see log.h).
+bool Log_IsLevelEnabled(LogLevel level)
+{
+    return (unsigned)level < LOG_LEVEL_COUNT && level_info[level].enabled;
+}
+
+// Turn one level on or off, keeping its burst and rate (see log.h).
+void Log_SetLevelEnabled(LogLevel level, bool enabled)
+{
+    if ((unsigned)level < LOG_LEVEL_COUNT)
+        level_info[level].enabled = enabled;
+}
+
+// Lower-case level name (see log.h).
+const char *Log_LevelName(LogLevel level)
+{
+    return (unsigned)level < LOG_LEVEL_COUNT ? level_names[level] : "?";
+}
+
+// Find a level by name, case-insensitively. Returns LOG_LEVEL_COUNT when the name is unknown.
+static LogLevel LogLevelFromName(const char *name, size_t len)
+{
+    for (int i = 0; i < LOG_LEVEL_COUNT; i++)
+    {
+        if (strlen(level_names[i]) != len)
+            continue;
+        size_t k = 0;
+        while (k < len && tolower((unsigned char)name[k]) == level_names[i][k])
+            k++;
+        if (k == len)
+            return (LogLevel)i;
+    }
+    return LOG_LEVEL_COUNT;
+}
+
+// Parse RAYLIB_LOG (see log.h for the grammar). Walks the string token by token without allocating.
+void Log_InitFromEnvironment(void)
+{
+    const char *spec = getenv("RAYLIB_LOG");
+    if (!spec || !*spec)
+        return;
+
+    bool whitelist_started = false; // Set once a bare name has switched everything else off.
+    while (*spec)
+    {
+        // Isolate one token between commas, trimming spaces.
+        while (*spec == ',' || *spec == ' ')
+            spec++;
+        const char *start = spec;
+        while (*spec && *spec != ',')
+            spec++;
+        const char *end = spec;
+        while (end > start && end[-1] == ' ')
+            end--;
+        if (end == start)
+            continue;
+
+        // Optional sign prefix.
+        char sign = 0;
+        if (*start == '+' || *start == '-')
+            sign = *start++;
+        size_t len = (size_t)(end - start);
+
+        if (!sign && LogLevelFromName(start, len) == LOG_LEVEL_COUNT)
+        {
+            // "all" / "none" apply to every level.
+            bool all = len == 3 && tolower((unsigned char)start[0]) == 'a' && tolower((unsigned char)start[1]) == 'l' &&
+                       tolower((unsigned char)start[2]) == 'l';
+            bool none = len == 4 && tolower((unsigned char)start[0]) == 'n' && tolower((unsigned char)start[1]) == 'o' &&
+                        tolower((unsigned char)start[2]) == 'n' && tolower((unsigned char)start[3]) == 'e';
+            if (all || none)
+                for (int i = 0; i < LOG_LEVEL_COUNT; i++)
+                    level_info[i].enabled = all;
+            continue;
+        }
+
+        LogLevel level = LogLevelFromName(start, len);
+        if (level == LOG_LEVEL_COUNT)
+            continue; // Unknown name: ignored.
+        if (!sign && !whitelist_started)
+        {
+            // First bare name: start from nothing so the list reads as "only these".
+            whitelist_started = true;
+            for (int i = 0; i < LOG_LEVEL_COUNT; i++)
+                level_info[i].enabled = false;
+        }
+        level_info[level].enabled = sign != '-';
+    }
+}
 
 // Set a level's global defaults (see log.h).
 void Log_SetLevelLimits(LogLevel level, bool enabled, int burst, float rate_per_sec)
@@ -132,6 +233,12 @@ size_t LogFormatLine(char *buf, size_t size, const char *colour, const char *tag
     return pos;
 }
 
+// Output stream for a level: problems go to stderr, informational and profile output to stdout.
+static FILE *LogStream(LogLevel level)
+{
+    return (level == LOG_LEVEL_INFO || level == LOG_LEVEL_PROFILE) ? stdout : stderr;
+}
+
 // Rate-limit then write one line (see log.h).
 void Log_Write(LogSite *site, LogLevel level, int burst, float rate_per_sec, const char *file, int line,
                const char *fmt, ...)
@@ -159,5 +266,16 @@ void Log_Write(LogSite *site, LogLevel level, int burst, float rate_per_sec, con
     va_start(args, fmt);
     LogFormatLine(buf, sizeof(buf), info->colour, info->tag, info->show_location ? file : NULL, line, note, fmt, args);
     va_end(args);
-    fputs(buf, level == LOG_LEVEL_INFO ? stdout : stderr);
+    fputs(buf, LogStream(level));
+}
+
+// Forward another library's message with no rate limiting (see log.h).
+void Log_WriteForwarded(LogLevel level, const char *fmt, va_list args)
+{
+    if (!Log_IsLevelEnabled(level))
+        return;
+    const LogLevelInfo *info = &level_info[level];
+    char buf[LOG_LINE_CAPACITY];
+    LogFormatLine(buf, sizeof(buf), info->colour, info->tag, NULL, 0, "", fmt, args);
+    fputs(buf, LogStream(level));
 }

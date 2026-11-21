@@ -30,7 +30,7 @@ FlatMapInt *AllocFlatMapInt(int capacity)
 
     if (m->slots == NULL)
     {
-        fprintf(stderr, "Failed to allocate memory for FlatMap internal slots!\n");
+        LOG_ERROR("Failed to allocate memory for FlatMap internal slots!\n");
         m->capacity = 0;
         return m;
     }
@@ -50,7 +50,7 @@ FlatMapInt MakeFlatMapInt(int capacity)
 
     if (m.slots == NULL)
     {
-        fprintf(stderr, "Failed to allocate memory for FlatMap internal slots!\n");
+        LOG_ERROR("Failed to allocate memory for FlatMap internal slots!\n");
         m.capacity = 0;
         return m;
     }
@@ -63,7 +63,7 @@ bool FlatMapInt_GetValue(FlatMapInt *m, EntityId key, int *out_value)
     // Safety Guardrails
     if (m == NULL || out_value == NULL)
     {
-        fprintf(stderr, "ERROR: Invalid NULL parameter passed to FlatMapInt_GetValue.\n");
+        LOG_ERROR("Invalid NULL parameter passed to FlatMapInt_GetValue.\n");
         return false;
     }
 
@@ -107,7 +107,7 @@ bool FlatMapInt_DeactivateSlot(FlatMapInt *m, EntityId key)
     // Safety Guardrails
     if (m == NULL)
     {
-        fprintf(stderr, "ERROR: Invalid NULL parameter passed to FlatMapInt_GetValue.\n");
+        LOG_ERROR("Invalid NULL parameter passed to FlatMapInt_GetValue.\n");
         return false;
     }
 
@@ -164,7 +164,7 @@ bool FlatMapInt_InsertOrUpdate(FlatMapInt *m, EntityId key, int value)
     {
         if (!GrowFlatMapInt(m))
         {
-            fprintf(stderr, "WARNING: FlatMap failed to grow. Insertion continuing under high load.\n");
+            LOG_WARN("FlatMap failed to grow. Insertion continuing under high load.\n");
         }
     }
 
@@ -228,7 +228,7 @@ static bool GrowFlatMapInt(FlatMapInt *m)
     FlatMapIntEntry *new_slots = AllocateBytes(new_capacity * sizeof(FlatMapIntEntry));
     if (new_slots == NULL)
     {
-        fprintf(stderr, "Failed to allocate memory for growing Flat Map!\n");
+        LOG_ERROR("Failed to allocate memory for growing Flat Map!\n");
         return false;
     }
 

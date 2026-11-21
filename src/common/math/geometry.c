@@ -1,4 +1,5 @@
 #include "math/geometry.h"
+#include "common/log.h" // LOG_ERROR, LOG_WARN
 #include "math/helpers.h"
 #include <math.h>
 #include <stdlib.h> // qsort
@@ -10,7 +11,7 @@ LArray CreateVertices_Symmetric(int vertice_count, float radius_x, float radius_
     {
         if (vertice_count < 0)
         {
-            fprintf(stderr, "The provided number of contact vertices, %d, is invalid. Returning an empty surface.\n", vertice_count);
+            LOG_ERROR("The provided number of contact vertices, %d, is invalid. Returning an empty surface.\n", vertice_count);
         }
         return MakeLArray(0, sizeof(Vector2d));
     }
@@ -154,7 +155,7 @@ LArray CreateVertices_Irregular(int vertice_count, float min_radius, float max_r
     {
         if (vertice_count < 0)
         {
-            fprintf(stderr, "The provided number of contact vertices, %d, is invalid. Returning an empty surface.\n", vertice_count);
+            LOG_ERROR("The provided number of contact vertices, %d, is invalid. Returning an empty surface.\n", vertice_count);
         }
         return MakeLArray(0, sizeof(Vector2d));
     }
@@ -481,7 +482,7 @@ Vector2d CalcGeometricCentre_FromBox(Matrix2x2 box_coords)
     // First check that the provided box coords have valid dimensions (i.e. col2 is greater than col1 in both axes)
     if (box_coords.col2.x < box_coords.col1.x || box_coords.col2.y < box_coords.col1.y)
     {
-        printf("WARNING: Invalid box coordinates provided to GetGeometricCentre_FromBox. Returning (0,0) as default value.\n");
+        LOG_WARN("Invalid box coordinates provided to GetGeometricCentre_FromBox. Returning (0,0) as default value.\n");
         return ZERO_VECTOR_2D; // Invalid box, return (0,0) as a default value
     }
     Vector2d mid = {0};

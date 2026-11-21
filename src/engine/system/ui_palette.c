@@ -42,6 +42,7 @@ const UIPalette ui_classic_palette = {
     .world_grid_line = UI_RGBA(104, 119, 65, 150),
     .world_axis_x = UI_RGBA(220, 119, 98, 220),
     .world_axis_y = UI_RGBA(88, 141, 129, 220),
+    .world_camera_marker = UI_RGBA(230, 194, 119, 128),
     .container_border = UI_RGBA(194, 105, 83, 255),
     .container_fill = UI_RGBA(111, 137, 119, 255),
     .input_border = UI_RGBA(32, 42, 37, 255),
@@ -77,6 +78,7 @@ const UIPalette ui_earth_palette = {
     .world_grid_line = UI_RGBA(105, 133, 84, 150),
     .world_axis_x = UI_RGBA(220, 123, 102, 220),
     .world_axis_y = UI_RGBA(88, 145, 133, 220),
+    .world_camera_marker = UI_RGBA(166, 109, 60, 128),
     .container_border = UI_RGBA(191, 78, 36, 255),
     .container_fill = UI_RGBA(121, 120, 49, 255),
     .input_border = UI_RGBA(38, 101, 115, 255),
@@ -112,6 +114,7 @@ const UIPalette ui_harbor_palette = {
     .world_grid_line = UI_RGBA(103, 122, 72, 150),
     .world_axis_x = UI_RGBA(220, 120, 100, 220),
     .world_axis_y = UI_RGBA(88, 142, 131, 220),
+    .world_camera_marker = UI_RGBA(220, 158, 70, 128),
     .container_border = UI_RGBA(218, 117, 96, 255),
     // Lighter sage section fill (#78AA9E); the dark body ink below reaches 7.1:1 on it.
     .container_fill = UI_RGBA(120, 170, 158, 255),
@@ -151,6 +154,7 @@ const UIPalette ui_meadow_palette = {
     .world_grid_line = UI_RGBA(125, 137, 68, 150),
     .world_axis_x = UI_RGBA(225, 124, 99, 220),
     .world_axis_y = UI_RGBA(93, 146, 130, 220),
+    .world_camera_marker = UI_RGBA(230, 194, 119, 128),
     .container_border = UI_RGBA(230, 194, 119, 255),
     .container_fill = UI_RGBA(111, 137, 119, 255),
     .input_border = UI_RGBA(38, 101, 115, 255),
@@ -201,6 +205,7 @@ UIWorldColours UIPalette_GetWorldColours(const UIPalette *palette)
         .grid_line = palette->world_grid_line,
         .axis_x = palette->world_axis_x,
         .axis_y = palette->world_axis_y,
+        .camera_marker = palette->world_camera_marker,
     };
 }
 

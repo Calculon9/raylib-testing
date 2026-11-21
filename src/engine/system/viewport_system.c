@@ -634,15 +634,15 @@ void InitViewportLayout(int screen_width, int screen_height, int game_pixels_per
                     &screen_frame);
 
     // Debug output
-    printf("LOGICAL REGIONS --> SCREEN(SIZE:%0.1f,%0.1f); STATE_MGR(SIZE:%0.1f,%0.1f); GAME(SIZE:%0.1f,%0.1f); RPANEL(SIZE:%0.1f,%0.1f)\n",
+    LOG_INFO("LOGICAL REGIONS --> SCREEN(SIZE:%0.1f,%0.1f); STATE_MGR(SIZE:%0.1f,%0.1f); GAME(SIZE:%0.1f,%0.1f); RPANEL(SIZE:%0.1f,%0.1f)\n",
            logical_screen.x, logical_screen.y,
            state_manager_viewport.resolution.x, state_manager_viewport.resolution.y,
            game_viewport.resolution.x, game_viewport.resolution.y,
            rpanel_viewport.resolution.x, rpanel_viewport.resolution.y);
-    printf("PIXEL ORIGINS --> STATE_MGR(%0.1f,%0.1f); GAME(%0.1f,%0.1f); RPANEL(%0.1f,%0.1f)\n",
+    LOG_INFO("PIXEL ORIGINS --> STATE_MGR(%0.1f,%0.1f); GAME(%0.1f,%0.1f); RPANEL(%0.1f,%0.1f)\n",
            state_manager_viewport.pixel_origin.x, state_manager_viewport.pixel_origin.y,
            game_viewport.pixel_origin.x, game_viewport.pixel_origin.y,
            rpanel_viewport.pixel_origin.x, rpanel_viewport.pixel_origin.y);
-    printf("VIEWPORT SCALE --> GAME_PX_PER_UNIT:%d UI_PIXEL_SCALE:%d TARGET_GAME_H:%.1f\n",
+    LOG_INFO("VIEWPORT SCALE --> GAME_PX_PER_UNIT:%d UI_PIXEL_SCALE:%d TARGET_GAME_H:%.1f\n",
            screen_pixels_per_unit, ui_pixel_scale, target_game_logical_height);
 }

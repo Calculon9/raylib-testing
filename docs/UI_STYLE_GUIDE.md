@@ -50,6 +50,7 @@ which returns `{ fill, text, border }`.
 | `world_cell_line` | olive #606C38 at alpha 150 | Cell grid lines and the world border |
 | `world_grid_line` | #677A48 at alpha 150 | Universe grid lines over `world_background` |
 | `world_axis_x`, `world_axis_y` | #DC7864, #588E83 at alpha 220 | Universe axes |
+| `world_camera_marker` | amber #DC9E46 (the palette's `button_fill`) at alpha 128 | Universe camera marker (5 px square) |
 
 Rules: the world viewport is `world_background`, never `panel_background` (the UI chrome). Only the viewport
 rectangle uses it; the band below the viewport stays `panel_background`. The default cell fill is its own entry,

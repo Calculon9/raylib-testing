@@ -34,7 +34,7 @@
         <Button id="toggle_object_hull" type="simple" surface="inactive" binding="gizmo.object-hull" action="toggle-object-hull" hint="Object hull gizmo" size="icon" />
         <Button id="toggle_object_aabb" type="simple" surface="inactive" binding="gizmo.object-aabb" action="toggle-object-aabb" hint="Object AABB gizmo" size="icon" />
         <!-- Collision-marker toggle: gates CREATION of the short-lived effect entity spawned at each -->
-        <!-- contact point (default ON). Same binding=/action= shape as the toggles above. -->
+        <!-- contact point (default OFF). Same binding=/action= shape as the toggles above. -->
         <Button id="toggle_collisions" type="simple" surface="inactive" binding="gizmo.collisions" action="toggle-collisions" hint="Collision markers" size="icon" />
         <!-- Independent geometry-edit toggle, bound to its flag (not part of the radio tool set). -->
         <!-- action="toggle-geometry-edit" -> CMD_TOGGLE_GEOMETRY_EDIT flips the flag independently. -->
