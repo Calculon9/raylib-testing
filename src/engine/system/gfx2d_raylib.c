@@ -8,6 +8,7 @@
 *
 **********************************************************************************************/
 #include "raylib.h"
+#include "rlgl.h" // rlBegin / rlTexCoord2f / rlVertex2f for the custom textured quad
 #include "system/gfx2d.h"
 #include "system/systems.h" // font (the default debug font)
 
@@ -69,6 +70,34 @@ void Gfx_DrawTexture(TextureId texture_id, Vector2d centre, Vector2d size, float
     Rectangle dest = {(float)centre.x, (float)centre.y, (float)size.x, (float)size.y};
     Vector2 origin = {(float)size.x * 0.5f, (float)size.y * 0.5f};
     DrawTexturePro(*texture, source, dest, origin, rotation_degrees, ToColor(tint));
+}
+
+void Gfx_DrawTexturedQuad(TextureId texture_id, Vector2d top_left, Vector2d bottom_left,
+                          Vector2d bottom_right, Vector2d top_right,
+                          float u0, float v0, float u1, float v1, ColourRgba tint)
+{
+    const Texture2D *texture = TextureRegistry_Get(texture_id);
+    if (texture == NULL)
+    {
+        return; // Unset/unknown texture: silent, as in Gfx_DrawTexture.
+    }
+
+    // The same vertex order and state DrawTexturePro uses (top-left, bottom-left, bottom-right,
+    // top-right), so the rasteriser's face culling treats this quad identically.
+    rlSetTexture(texture->id);
+    rlBegin(RL_QUADS);
+    rlColor4ub(tint.r, tint.g, tint.b, tint.a);
+    rlNormal3f(0.0f, 0.0f, 1.0f);
+    rlTexCoord2f(u0, v0);
+    rlVertex2f((float)top_left.x, (float)top_left.y);
+    rlTexCoord2f(u0, v1);
+    rlVertex2f((float)bottom_left.x, (float)bottom_left.y);
+    rlTexCoord2f(u1, v1);
+    rlVertex2f((float)bottom_right.x, (float)bottom_right.y);
+    rlTexCoord2f(u1, v0);
+    rlVertex2f((float)top_right.x, (float)top_right.y);
+    rlEnd();
+    rlSetTexture(0);
 }
 
 void Gfx_DrawText(const char *text, Vector2d position, float size, float spacing, ColourRgba colour)

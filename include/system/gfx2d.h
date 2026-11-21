@@ -40,6 +40,18 @@ void Gfx_DrawCircleOutline(Vector2d centre, float radius, ColourRgba colour);
 // `tint` ({255,255,255,255} = untinted). Silently does nothing when `texture` is unset or unknown.
 void Gfx_DrawTexture(TextureId texture, Vector2d centre, Vector2d size, float rotation_degrees, ColourRgba tint);
 
+// A textured quad with arbitrary pixel corners, for surfaces that are not an upright rotated
+// rectangle (e.g. ground seen in perspective). The corners are given in the order top-left,
+// bottom-left, bottom-right, top-right as they appear ON SCREEN for an unmirrored image: that order
+// must stay counter-clockwise on screen (y down) or the quad is culled, as with Gfx_DrawTriangle.
+// (u0, v0) - (u1, v1) selects the part of the texture to map, in 0..1 texture coordinates, with
+// v0 at the top. Texture coordinates are interpolated linearly across the quad (no perspective
+// correction), so callers draw a strongly foreshortened surface as several small quads.
+// Silently does nothing when `texture` is unset or unknown.
+void Gfx_DrawTexturedQuad(TextureId texture, Vector2d top_left, Vector2d bottom_left,
+                          Vector2d bottom_right, Vector2d top_right,
+                          float u0, float v0, float u1, float v1, ColourRgba tint);
+
 // Debug text in the engine's default font with its top-left at `position`. `size` is the glyph
 // height in pixels and `spacing` the extra gap between glyphs. Embedded '\n' starts a new line.
 void Gfx_DrawText(const char *text, Vector2d position, float size, float spacing, ColourRgba colour);

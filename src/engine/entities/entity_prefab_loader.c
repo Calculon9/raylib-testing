@@ -378,8 +378,8 @@ static bool ParseHealthComponent(const cJSON *health, HealthComponentParams *out
 
 // Parse a "sprite" block (shared with the projectile templates through prefab_json.h). Reads a
 // required non-empty "texture_path" string, a positive two-element "size" array, an optional
-// two-element "offset" array (default {0,0}), and an optional four-element RGBA "tint" array
-// (0-255 ints, default white). "size" is required when default_size is NULL; otherwise an absent
+// two-element "offset" array (default {0,0}), an optional four-element RGBA "tint" array
+// (0-255 ints, default white) and an optional boolean "upright" (default false). "size" is required when default_size is NULL; otherwise an absent
 // "size" takes *default_size (a present but malformed size is still an error). The path is copied
 // into the inline buffer so the resulting params retain no pointer into the parsed cJSON document
 // (which is freed before the catalogue uses them).
@@ -455,6 +455,17 @@ bool ParsePrefabSprite(const cJSON *sprite, const Vector2d *default_size, Sprite
 	else
 	{
 		result.tint = (ColourRgba){.r = 255, .g = 255, .b = 255, .a = 255};
+	}
+
+	// upright: optional boolean, default false (flat on the ground). Present-but-not-a-boolean is an error.
+	const cJSON *upright = cJSON_GetObjectItemCaseSensitive(sprite, "upright");
+	if (upright)
+	{
+		if (!cJSON_IsBool(upright))
+		{
+			return false;
+		}
+		result.upright = cJSON_IsTrue(upright);
 	}
 
 	*out_params = result;

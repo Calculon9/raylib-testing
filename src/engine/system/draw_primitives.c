@@ -19,9 +19,49 @@ Color ToRaylibColor(ColourRgba colour)
     return (Color){colour.r, colour.g, colour.b, colour.a};
 }
 
-static void TransformLineEndpoints(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, Vector2d *out_start, Vector2d *out_end)
+// Perspective note. With a projective matrix (the tilted ground camera) a point on or behind the
+// camera has no sensible pixel position, so geometry is clipped to the near plane  w >= near  BEFORE
+// the perspective divide. w is linear in the source coordinates, so clipping by linear interpolation
+// of the source points is exact. An affine matrix has w == 1 everywhere and never takes these paths.
+
+// Clip the segment start-end to the near plane under `tfrm_mtx`, in place. Returns false when the
+// whole segment is behind the plane. A no-op returning true for affine matrices.
+static bool ClipSegmentToNearPlane(Matrix3x3 tfrm_mtx, Vector2d *start, Vector2d *end)
 {
-    // Convert the segment endpoints into pixel space once.
+    if (!MatrixIsProjective(tfrm_mtx))
+    {
+        return true;
+    }
+
+    const float near_w = CAMERA_NEAR_DEPTH_RATIO;
+    float w_start = MatrixW_3x3_Vector2d(tfrm_mtx, *start);
+    float w_end = MatrixW_3x3_Vector2d(tfrm_mtx, *end);
+    if (w_start < near_w && w_end < near_w)
+    {
+        return false;
+    }
+    if (w_start < near_w)
+    {
+        float t = (near_w - w_start) / (w_end - w_start);
+        *start = (Vector2d){start->x + (end->x - start->x) * t, start->y + (end->y - start->y) * t};
+    }
+    else if (w_end < near_w)
+    {
+        float t = (near_w - w_start) / (w_end - w_start);
+        *end = (Vector2d){start->x + (end->x - start->x) * t, start->y + (end->y - start->y) * t};
+    }
+    return true;
+}
+
+// Transform both segment endpoints into pixel space (clipping to the near plane first under a
+// projective matrix). Returns false when nothing of the segment is visible.
+static bool TransformLineEndpoints(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, Vector2d *out_start, Vector2d *out_end)
+{
+    if (!ClipSegmentToNearPlane(tfrm_mtx, &start, &end))
+    {
+        return false;
+    }
+
     if (out_start != NULL)
     {
         *out_start = TransformCoordinates(tfrm_mtx, start);
@@ -31,13 +71,95 @@ static void TransformLineEndpoints(Vector2d start, Vector2d end, Matrix3x3 tfrm_
     {
         *out_end = TransformCoordinates(tfrm_mtx, end);
     }
+    return true;
+}
+
+// Clip a convex polygon (at most 4 vertices in) to the near plane. Writes the clipped polygon to
+// `out` (capacity 5) and returns its vertex count (0 = entirely behind the plane). Vertex order, and
+// so winding, is preserved.
+static int ClipPolygonToNearPlane(Matrix3x3 tfrm_mtx, const Vector2d *in, int count, Vector2d *out)
+{
+    const float near_w = CAMERA_NEAR_DEPTH_RATIO;
+    int out_count = 0;
+    for (int i = 0; i < count; i++)
+    {
+        Vector2d current = in[i];
+        Vector2d next = in[(i + 1) % count];
+        float w_current = MatrixW_3x3_Vector2d(tfrm_mtx, current) - near_w;
+        float w_next = MatrixW_3x3_Vector2d(tfrm_mtx, next) - near_w;
+        if (w_current >= 0.0f)
+        {
+            out[out_count++] = current;
+        }
+        if ((w_current >= 0.0f) != (w_next >= 0.0f))
+        {
+            float t = w_current / (w_current - w_next);
+            out[out_count++] = (Vector2d){current.x + (next.x - current.x) * t,
+                                          current.y + (next.y - current.y) * t};
+        }
+    }
+    return out_count;
+}
+
+// Fill the convex polygon `points` (3 or 4 vertices) under `tfrm_mtx`. Clips to the near plane when
+// the matrix is projective, projects, then fans the result into triangles. `reversed` swaps each
+// fan triangle's vertex order so a caller whose quad was historically drawn as (c2,c1,c0),(c3,c2,c0)
+// keeps that exact winding.
+static void FillTransformedPolygon(const Vector2d *points, int count, Matrix3x3 tfrm_mtx,
+                                   ColourRgba colour, bool reversed)
+{
+    Vector2d clipped[5];
+    const Vector2d *source = points;
+    int source_count = count;
+    if (MatrixIsProjective(tfrm_mtx))
+    {
+        source_count = ClipPolygonToNearPlane(tfrm_mtx, points, count, clipped);
+        source = clipped;
+        if (source_count < 3)
+        {
+            return; // Entirely behind the near plane.
+        }
+    }
+
+    Vector2d pixels[5];
+    for (int i = 0; i < source_count; i++)
+    {
+        pixels[i] = TransformCoordinates(tfrm_mtx, source[i]);
+    }
+    for (int i = 1; i + 1 < source_count; i++)
+    {
+        if (reversed)
+        {
+            Gfx_DrawTriangle(pixels[i + 1], pixels[i], pixels[0], colour);
+        }
+        else
+        {
+            Gfx_DrawTriangle(pixels[0], pixels[i], pixels[i + 1], colour);
+        }
+    }
+}
+
+void DrawTransformedTriangleFill(Vector2d a, Vector2d b, Vector2d c, Matrix3x3 tfrm_mtx, ColourRgba colour)
+{
+    Vector2d points[3] = {a, b, c};
+    FillTransformedPolygon(points, 3, tfrm_mtx, colour, false);
+}
+
+void DrawTransformedQuadFill(Vector2d c0, Vector2d c1, Vector2d c2, Vector2d c3, Matrix3x3 tfrm_mtx,
+                             ColourRgba colour)
+{
+    Vector2d points[4] = {c0, c1, c2, c3};
+    FillTransformedPolygon(points, 4, tfrm_mtx, colour, true);
 }
 
 void DrawTransformedLineEx(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, float line_width, ColourRgba line_colour)
 {
     Vector2d line_pixel_origin = {0};
     Vector2d line_pixel_end = {0};
-    TransformLineEndpoints(start, end, tfrm_mtx, &line_pixel_origin, &line_pixel_end);
+    if (!TransformLineEndpoints(start, end, tfrm_mtx, &line_pixel_origin, &line_pixel_end))
+    {
+        return; // Entirely behind the camera.
+    }
 
     Gfx_DrawLine(line_pixel_origin, line_pixel_end, PostFX_LineWidth(line_width), line_colour);
 }
@@ -58,7 +180,10 @@ void DrawTransformedLineClippedEx(Vector2d start, Vector2d end, Matrix3x3 tfrm_m
     // Transform both endpoints to pixel space (same path as DrawTransformedLineEx).
     Vector2d line_pixel_origin = {0};
     Vector2d line_pixel_end = {0};
-    TransformLineEndpoints(start, end, tfrm_mtx, &line_pixel_origin, &line_pixel_end);
+    if (!TransformLineEndpoints(start, end, tfrm_mtx, &line_pixel_origin, &line_pixel_end))
+    {
+        return; // Entirely behind the camera.
+    }
 
     // Clip the pixel-space segment to the axis-aligned viewport rectangle. Correct
     // under camera rotation because the clip rect is axis-aligned in pixel space.
@@ -84,7 +209,10 @@ void DrawTransformedArrowV(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, Col
 {
     Vector2d line_pixel_origin = {0};
     Vector2d line_pixel_end = {0};
-    TransformLineEndpoints(start, end, tfrm_mtx, &line_pixel_origin, &line_pixel_end);
+    if (!TransformLineEndpoints(start, end, tfrm_mtx, &line_pixel_origin, &line_pixel_end))
+    {
+        return; // Entirely behind the camera.
+    }
 
     // Build the arrow geometry in screen space so it stays visible at any zoom.
     Vector2d delta = VectorDiff_2d(line_pixel_end, line_pixel_origin);
@@ -121,13 +249,105 @@ void DrawTransformedArrowV(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, Col
     Gfx_DrawLine(line_pixel_end, arrow_right_pixel, stroke_width, line_colour);
 }
 
+// Draw a texture lying on the ground under a PROJECTIVE (tilted camera) matrix. `top_left`,
+// `top_right` and `bottom_left` are the world-space corners of a parallelogram (the fourth corner is
+// implied), with the texture's top-left at `top_left`, its u axis along top_left -> top_right and its
+// v axis along top_left -> bottom_left.
+//
+// Perspective foreshortens the quad unevenly, but a quad's texture coordinates only interpolate
+// linearly in pixel space, which would visibly warp the image. So the quad is cut into an N x N grid
+// of smaller quads in WORLD space and each is projected on its own; N grows with how much depth
+// (matrix w) changes across the quad, and is 1 when the depth is nearly constant. Cells with a
+// corner on or behind the near plane are skipped.
+static void DrawTexturedGroundQuad(TextureId texture_id, Vector2d top_left, Vector2d top_right,
+                                   Vector2d bottom_left, Matrix3x3 tfrm_mtx, ColourRgba tint)
+{
+    const float near_w = CAMERA_NEAR_DEPTH_RATIO;
+    const int max_subdivisions = 8;
+
+    Vector2d bottom_right = {top_right.x + bottom_left.x - top_left.x,
+                             top_right.y + bottom_left.y - top_left.y};
+    float w0 = MatrixW_3x3_Vector2d(tfrm_mtx, top_left);
+    float w1 = MatrixW_3x3_Vector2d(tfrm_mtx, top_right);
+    float w2 = MatrixW_3x3_Vector2d(tfrm_mtx, bottom_right);
+    float w3 = MatrixW_3x3_Vector2d(tfrm_mtx, bottom_left);
+    float w_min = fminf(fminf(w0, w1), fminf(w2, w3));
+    float w_max = fmaxf(fmaxf(w0, w1), fmaxf(w2, w3));
+    if (w_max < near_w)
+    {
+        return; // Entirely behind the near plane.
+    }
+
+    // Subdivision count: one extra cut per ~1/6 of relative depth change; the maximum if the quad
+    // reaches the near plane (its nearest part is the most distorted).
+    int cells = 1;
+    if (w_min < near_w)
+    {
+        cells = max_subdivisions;
+    }
+    else
+    {
+        cells = 1 + (int)(((w_max - w_min) / w_min) * 6.0f);
+        if (cells > max_subdivisions)
+        {
+            cells = max_subdivisions;
+        }
+    }
+
+    Vector2d u_step = {(top_right.x - top_left.x) / (float)cells, (top_right.y - top_left.y) / (float)cells};
+    Vector2d v_step = {(bottom_left.x - top_left.x) / (float)cells, (bottom_left.y - top_left.y) / (float)cells};
+    for (int row = 0; row < cells; row++)
+    {
+        for (int col = 0; col < cells; col++)
+        {
+            // World corners of this cell: tl, tr, br, bl.
+            Vector2d tl = {top_left.x + u_step.x * col + v_step.x * row, top_left.y + u_step.y * col + v_step.y * row};
+            Vector2d tr = {tl.x + u_step.x, tl.y + u_step.y};
+            Vector2d bl = {tl.x + v_step.x, tl.y + v_step.y};
+            Vector2d br = {tr.x + v_step.x, tr.y + v_step.y};
+            if (MatrixW_3x3_Vector2d(tfrm_mtx, tl) < near_w || MatrixW_3x3_Vector2d(tfrm_mtx, tr) < near_w ||
+                MatrixW_3x3_Vector2d(tfrm_mtx, bl) < near_w || MatrixW_3x3_Vector2d(tfrm_mtx, br) < near_w)
+            {
+                continue;
+            }
+
+            float u0 = (float)col / (float)cells;
+            float u1 = (float)(col + 1) / (float)cells;
+            float v0 = (float)row / (float)cells;
+            float v1 = (float)(row + 1) / (float)cells;
+            Gfx_DrawTexturedQuad(texture_id,
+                                 TransformCoordinates(tfrm_mtx, tl), TransformCoordinates(tfrm_mtx, bl),
+                                 TransformCoordinates(tfrm_mtx, br), TransformCoordinates(tfrm_mtx, tr),
+                                 u0, v0, u1, v1, tint);
+        }
+    }
+}
+
 // Draw a whole texture as a world-space quad (see the A3-limitation note on the declaration in
-// draw_primitives.h). Decomposes the affine world->pixel matrix into the position + per-axis size +
-// single-rotation model Gfx_DrawTexture understands, then issues one Gfx_DrawTexture call. The gfx2d
-// layer is the floor here, exactly as Gfx_DrawLine is for the vector primitives above.
+// draw_primitives.h). Under an affine matrix it decomposes the world->pixel matrix into the position +
+// per-axis size + single-rotation model Gfx_DrawTexture understands, then issues one Gfx_DrawTexture
+// call. Under a projective (tilted camera) matrix it instead lays the texture flat on the ground and
+// projects it as a perspective quad (DrawTexturedGroundQuad). The gfx2d layer is the floor here,
+// exactly as Gfx_DrawLine is for the vector primitives above.
 void DrawTextureInWorld(TextureId texture_id, Vector2d world_centre, Vector2d world_size,
                         Matrix3x3 space_to_pixel_mtx, ColourRgba tint, float world_rotation_radians)
 {
+    if (MatrixIsProjective(space_to_pixel_mtx))
+    {
+        // The sprite's world rectangle: half-extents rotated by the entity's own rotation (CCW
+        // convention: local x axis = (cos, sin), local y axis = (-sin, cos)). Top-left is the
+        // (-x, -y) corner, matching the affine path where the texture's u runs along +x and v along +y.
+        float cos_r = cosf(world_rotation_radians);
+        float sin_r = sinf(world_rotation_radians);
+        Vector2d half_u = {world_size.x * 0.5f * cos_r, world_size.x * 0.5f * sin_r};
+        Vector2d half_v = {-world_size.y * 0.5f * sin_r, world_size.y * 0.5f * cos_r};
+        Vector2d top_left = {world_centre.x - half_u.x - half_v.x, world_centre.y - half_u.y - half_v.y};
+        Vector2d top_right = {world_centre.x + half_u.x - half_v.x, world_centre.y + half_u.y - half_v.y};
+        Vector2d bottom_left = {world_centre.x - half_u.x + half_v.x, world_centre.y - half_u.y + half_v.y};
+        DrawTexturedGroundQuad(texture_id, top_left, top_right, bottom_left, space_to_pixel_mtx, tint);
+        return;
+    }
+
     // Map the world centre into pixel space with the SAME matrix the geometry uses.
     Vector2d pixel_centre = TransformCoordinates(space_to_pixel_mtx, world_centre);
 
@@ -150,4 +370,101 @@ void DrawTextureInWorld(TextureId texture_id, Vector2d world_centre, Vector2d wo
     // Whole texture, centred on the pixel centre and rotating about it. The gfx2d layer resolves the
     // handle and silently skips an unset/unknown texture (its load failure was logged once already).
     Gfx_DrawTexture(texture_id, pixel_centre, (Vector2d){pixel_w, pixel_h}, angle_deg, tint);
+}
+
+// Work out where a standing sprite lands on screen under a PROJECTIVE (tilted camera) matrix: the
+// projected feet, the sprite's pixel size and its depth. Returns false for an affine matrix (no
+// depth, nothing stands up) or a sprite on/behind the near plane. Shared by drawing and picking so
+// the two can never disagree about where a sprite is.
+//
+// Pixels per world unit at depth: along an ISO-DEPTH ground direction (one perpendicular to the
+// gradient of w, which is the screen-horizontal direction) the projection is just a scale of 1/w, so
+// the screen distance between two ground points a unit apart on that line is the scale we want.
+static bool ResolveUprightSpriteOnScreen(Vector2d ground_position, Vector2d world_size,
+                                         Matrix3x3 space_to_pixel_mtx, Vector2d *out_feet,
+                                         Vector2d *out_pixel_size, float *out_depth)
+{
+    if (!MatrixIsProjective(space_to_pixel_mtx))
+    {
+        return false;
+    }
+
+    float depth = MatrixW_3x3_Vector2d(space_to_pixel_mtx, ground_position);
+    if (depth < CAMERA_NEAR_DEPTH_RATIO)
+    {
+        return false; // On or behind the near plane.
+    }
+
+    // Unit vector along the iso-depth line: perpendicular to the w gradient (col1.z, col2.z).
+    Vector2d gradient = {space_to_pixel_mtx.col1.z, space_to_pixel_mtx.col2.z};
+    float gradient_length = VectorMagnitude_2d(gradient);
+    Vector2d iso_direction = gradient_length > 0.000001f
+                                 ? (Vector2d){-gradient.y / gradient_length, gradient.x / gradient_length}
+                                 : (Vector2d){1.0f, 0.0f};
+
+    Vector2d side_a = TransformCoordinates(space_to_pixel_mtx,
+                                           VectorSum_2d(ground_position, VectorScale_2d(iso_direction, 0.5f)));
+    Vector2d side_b = TransformCoordinates(space_to_pixel_mtx,
+                                           VectorSum_2d(ground_position, VectorScale_2d(iso_direction, -0.5f)));
+    float pixels_per_unit = VectorMagnitude_2d(VectorDiff_2d(side_a, side_b));
+
+    *out_feet = TransformCoordinates(space_to_pixel_mtx, ground_position);
+    *out_pixel_size = (Vector2d){world_size.x * pixels_per_unit, world_size.y * pixels_per_unit};
+    *out_depth = depth;
+    return true;
+}
+
+// Draw a sprite standing on the ground at `ground_position` as a screen-facing billboard. Under a
+// projective (tilted camera) matrix the feet are the projected ground point, and the width and height
+// (in world units) are scaled by the pixel size of one world unit AT THE FEET'S DEPTH, so near
+// sprites are larger and far ones smaller. The billboard stays screen-upright and is not foreshortened
+// by the tilt, so it keeps its full height at any pitch. Under an affine (flat top-down) matrix there is
+// no depth, so it falls back to the flat centred draw (DrawTextureInWorld) the sprite always had.
+void DrawUprightSpriteInWorld(TextureId texture_id, Vector2d ground_position, Vector2d world_size,
+                              Matrix3x3 space_to_pixel_mtx, ColourRgba tint, float world_rotation_radians)
+{
+    if (!MatrixIsProjective(space_to_pixel_mtx))
+    {
+        DrawTextureInWorld(texture_id, ground_position, world_size, space_to_pixel_mtx, tint,
+                           world_rotation_radians);
+        return;
+    }
+
+    Vector2d feet;
+    Vector2d pixel_size;
+    float depth;
+    if (!ResolveUprightSpriteOnScreen(ground_position, world_size, space_to_pixel_mtx, &feet, &pixel_size, &depth))
+    {
+        return;
+    }
+
+    // Bottom edge on the feet, so the sprite's centre sits half its height above them on screen.
+    Gfx_DrawTexture(texture_id, (Vector2d){feet.x, feet.y - (pixel_size.y * 0.5f)}, pixel_size, 0.0f, tint);
+}
+
+bool GetUprightSpriteScreenRect(Vector2d ground_position, Vector2d world_size, Matrix3x3 space_to_pixel_mtx,
+                                Vector2d *out_min, Vector2d *out_max, float *out_depth)
+{
+    Vector2d feet;
+    Vector2d pixel_size;
+    float depth;
+    if (!ResolveUprightSpriteOnScreen(ground_position, world_size, space_to_pixel_mtx, &feet, &pixel_size, &depth))
+    {
+        return false;
+    }
+
+    // Same placement as the draw: bottom edge on the feet, centred horizontally.
+    if (out_min)
+    {
+        *out_min = (Vector2d){feet.x - (pixel_size.x * 0.5f), feet.y - pixel_size.y};
+    }
+    if (out_max)
+    {
+        *out_max = (Vector2d){feet.x + (pixel_size.x * 0.5f), feet.y};
+    }
+    if (out_depth)
+    {
+        *out_depth = depth;
+    }
+    return true;
 }

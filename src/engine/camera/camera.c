@@ -41,6 +41,7 @@ Camera2d CreateCamera2d(Frame2d *source_space_frame, Frame2d *destination_space_
     Camera2d camera = {0};
     camera.tunnel.source_frame = source_space_frame;
     camera.tunnel.destination_frame = destination_space_frame;
+    camera.distance = CAMERA_DEFAULT_DISTANCE; // tilt stays 0: top-down until the user tilts it
 
     // Derived baseline logic straight from the frames
     if (source_space_frame)
@@ -203,6 +204,15 @@ void Controller_Rotate(CameraController *ctrl, float rotation_angle)
     UpdateCameraFull(ctrl->camera);
 }
 
+void Controller_Tilt(CameraController *ctrl, float delta)
+{
+    if (!ctrl || !ctrl->camera)
+        return;
+    float tilt = ctrl->camera->tilt + delta;
+    ctrl->camera->tilt = fminf(CAMERA_MAX_TILT, fmaxf(0.0f, tilt));
+    UpdateCameraFull(ctrl->camera);
+}
+
 void Controller_Update(CameraController *ctrl)
 {
     if (!ctrl || !ctrl->camera)
@@ -282,8 +292,26 @@ void UpdateCameraFull(Camera2d *cam)
     M_view_center.col2 = (Vector3d){0.0f, 1.0f, 0.0f};
     M_view_center.col3 = (Vector3d){view_center.x, view_center.y, 1.0f};
 
-    // Combine and invert
-    cam->tunnel.source_to_dest_mtx = MatrixMultiply_3x3_3x3(M_view_center, M_cam_view);
+    // Perspective ground view. In view space (focus at the origin, +y toward the screen bottom) a
+    // camera pitched `tilt` away from straight-down, `distance` d from the focus, sends a ground
+    // point (X, Y) to  (X, cos(tilt) * Y) / (1 - sin(tilt) * Y / d).  As a 3x3 matrix:
+    //     | 1       0            0 |
+    //     | 0   cos(tilt)        0 |
+    //     | 0  -sin(tilt)/d      1 |
+    // The focus point keeps scale 1 (so zoom means what it always did), ground further up the screen
+    // shrinks toward a horizon at y = -d / tan(tilt), and tilt = 0 is the identity (flat top-down).
+    // The bottom row is what makes the product projective; TransformCoordinates does the divide.
+    Matrix3x3 M_persp = IDENTITY_MATRIX_3x3;
+    if (cam->tilt > CAMERA_TILT_EPSILON)
+    {
+        float d = cam->distance > 0.0f ? cam->distance : CAMERA_DEFAULT_DISTANCE;
+        M_persp.col2 = (Vector3d){0.0f, cosf(cam->tilt), -sinf(cam->tilt) / d};
+    }
+
+    // Combine and invert. The viewport-centre translation is applied after the perspective, so the
+    // focus stays at the centre of the view.
+    Matrix3x3 M_persp_view = MatrixMultiply_3x3_3x3(M_persp, M_cam_view);
+    cam->tunnel.source_to_dest_mtx = MatrixMultiply_3x3_3x3(M_view_center, M_persp_view);
     cam->tunnel.dest_to_source_mtx = MatrixInvert_3x3(cam->tunnel.source_to_dest_mtx);
 
     // Combine: M_total = M_view_center * M_cam_view
@@ -312,6 +340,56 @@ CameraViewBox GetCameraView(Camera2d *cam, ViewportRegion viewport, Matrix3x3 M_
 CameraViewBox GetViewportBoundsInSpace(const ViewportRegion *viewport, Matrix3x3 space_to_pixel_mtx)
 {
     Matrix3x3 M_pixel_to_space = MatrixInvert_3x3(space_to_pixel_mtx);
+
+    // Perspective view: pixels above the horizon see no ground, and ground near the horizon is
+    // unboundedly far away, so the plain four-corner mapping is meaningless there. Instead clip the
+    // pixel rectangle to the part that sees ground within the far limit, and box the ground those
+    // clipped corners map to. The inverse's w is the reciprocal of the forward depth, so "ground no
+    // further than CAMERA_FAR_DEPTH_RATIO" is the half-plane  w >= 1 / CAMERA_FAR_DEPTH_RATIO.
+    if (MatrixIsProjective(M_pixel_to_space))
+    {
+        const float min_w = 1.0f / CAMERA_FAR_DEPTH_RATIO;
+        Vector2d rect[4] = {
+            viewport->pixel_origin,
+            {viewport->pixel_end.x, viewport->pixel_origin.y},
+            viewport->pixel_end,
+            {viewport->pixel_origin.x, viewport->pixel_end.y}};
+
+        // Sutherland-Hodgman against the single half-plane w >= min_w (w is linear in pixel x, y).
+        Vector2d kept[5];
+        int kept_count = 0;
+        for (int i = 0; i < 4; i++)
+        {
+            Vector2d current = rect[i];
+            Vector2d next = rect[(i + 1) % 4];
+            float w_current = MatrixW_3x3_Vector2d(M_pixel_to_space, current) - min_w;
+            float w_next = MatrixW_3x3_Vector2d(M_pixel_to_space, next) - min_w;
+            if (w_current >= 0.0f)
+            {
+                kept[kept_count++] = current;
+            }
+            if ((w_current >= 0.0f) != (w_next >= 0.0f))
+            {
+                float t = w_current / (w_current - w_next);
+                kept[kept_count++] = (Vector2d){current.x + (next.x - current.x) * t,
+                                                current.y + (next.y - current.y) * t};
+            }
+        }
+
+        if (kept_count == 0)
+        {
+            return (CameraViewBox){ZERO_VECTOR_2D, ZERO_VECTOR_2D}; // Sees no ground: empty box.
+        }
+
+        Vector2d ground[5];
+        for (int i = 0; i < kept_count; i++)
+        {
+            ground[i] = TransformCoordinates(M_pixel_to_space, kept[i]);
+        }
+        Matrix2x2 ground_aabb = CalcAABBCoords_Tight(ground, kept_count, ZERO_VECTOR_2D);
+        return (CameraViewBox){{ground_aabb.col1.x, ground_aabb.col1.y},
+                               {ground_aabb.col2.x - ground_aabb.col1.x, ground_aabb.col2.y - ground_aabb.col1.y}};
+    }
 
     // Map each corner of the viewport's pixel rectangle into the source space.
     Vector2d viewport_coords[] = {

@@ -6,6 +6,7 @@
 #include "raylib.h"
 #include <math.h>
 #include <stdint.h>
+#include <stdlib.h> // qsort (standing-sprite depth sort)
 #include "common/common.h"
 #include "colour/colour.h"
 #include "editor/geometry_editor.h"
@@ -482,14 +483,12 @@ static void DrawPolygonFill(Vector2d *vertices, int vertices_count, Vector2d off
                 continue;
             }
 
-            // Transform only the accepted triangle into pixel space before submitting it for rendering.
+            // Submit the accepted triangle; it is transformed (and, under a tilted camera, clipped to
+            // the near plane) on its way to pixel space.
             Vector2d world_previous = VectorSum_2d(point_previous, offset);
             Vector2d world_current = VectorSum_2d(point_current, offset);
             Vector2d world_next = VectorSum_2d(point_next, offset);
-            Vector2d pixel_previous = TransformCoordinates(space_to_pixel_mtx, world_previous);
-            Vector2d pixel_current = TransformCoordinates(space_to_pixel_mtx, world_current);
-            Vector2d pixel_next = TransformCoordinates(space_to_pixel_mtx, world_next);
-            Gfx_DrawTriangle(pixel_previous, pixel_next, pixel_current, fill);
+            DrawTransformedTriangleFill(world_previous, world_next, world_current, space_to_pixel_mtx, fill);
 
             for (int shift_position = current_position; shift_position < remaining_count - 1; shift_position++)
             {
@@ -514,10 +513,7 @@ static void DrawPolygonFill(Vector2d *vertices, int vertices_count, Vector2d off
         Vector2d point_a = VectorSum_2d(vertices[remaining_indices[0]], offset);
         Vector2d point_b = VectorSum_2d(vertices[remaining_indices[1]], offset);
         Vector2d point_c = VectorSum_2d(vertices[remaining_indices[2]], offset);
-        Vector2d pixel_a = TransformCoordinates(space_to_pixel_mtx, point_a);
-        Vector2d pixel_b = TransformCoordinates(space_to_pixel_mtx, point_b);
-        Vector2d pixel_c = TransformCoordinates(space_to_pixel_mtx, point_c);
-        Gfx_DrawTriangle(pixel_a, pixel_c, pixel_b, fill);
+        DrawTransformedTriangleFill(point_a, point_c, point_b, space_to_pixel_mtx, fill);
     }
 }
 
@@ -929,15 +925,14 @@ void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
                                                tile_type);
             ColourRgba fill = CellFillColour(tile_type, colour_fill);
 
-            // The run's four local corners, transformed to pixels through the world basis/placement.
-            Vector2d cp0 = TransformCoordinates(world_to_pixel_mtx, (Vector2d){(float)j + gox, (float)i + goy});
-            Vector2d cp1 = TransformCoordinates(world_to_pixel_mtx, (Vector2d){(float)(j + run_length) + gox, (float)i + goy});
-            Vector2d cp2 = TransformCoordinates(world_to_pixel_mtx, (Vector2d){(float)(j + run_length) + gox, (float)(i + 1) + goy});
-            Vector2d cp3 = TransformCoordinates(world_to_pixel_mtx, (Vector2d){(float)j + gox, (float)(i + 1) + goy});
-
-            // Vertex order/winding is unchanged from the per-cell version (the rasteriser culls reversed quads).
-            Gfx_DrawTriangle(cp2, cp1, cp0, fill);
-            Gfx_DrawTriangle(cp3, cp2, cp0, fill);
+            // The run's four local corners. DrawTransformedQuadFill carries them to pixels through the
+            // world basis/placement (clipping to the near plane under a tilted camera) and keeps the
+            // vertex order/winding of the per-cell version (the rasteriser culls reversed quads).
+            Vector2d cp0 = {(float)j + gox, (float)i + goy};
+            Vector2d cp1 = {(float)(j + run_length) + gox, (float)i + goy};
+            Vector2d cp2 = {(float)(j + run_length) + gox, (float)(i + 1) + goy};
+            Vector2d cp3 = {(float)j + gox, (float)(i + 1) + goy};
+            DrawTransformedQuadFill(cp0, cp1, cp2, cp3, world_to_pixel_mtx, fill);
             j += run_length;
         }
     }
@@ -1048,12 +1043,42 @@ void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
     PROFILE_END(PROF_GRIDLABELS); // PROFILER
 }
 
+// A standing sprite waiting to be drawn once every flat thing is down. Standing sprites can hide each
+// other, so they are sorted back to front by `depth` (the matrix w of the feet: larger = further).
+typedef struct UprightSpriteDraw
+{
+    float depth;
+    TextureId texture_id;
+    Vector2d ground_position;
+    Vector2d size;
+    ColourRgba tint;
+    float rotation;
+} UprightSpriteDraw;
+
+// Per-call capacity of the standing-sprite queue. A sprite past the cap is drawn at once (unsorted)
+// rather than dropped.
+#define UPRIGHT_SPRITE_QUEUE_CAPACITY 1024
+static UprightSpriteDraw upright_sprite_queue[UPRIGHT_SPRITE_QUEUE_CAPACITY];
+
+// qsort comparator: furthest (largest depth) first, so nearer sprites draw over farther ones.
+static int CompareUprightSpriteDepth(const void *a, const void *b)
+{
+    float depth_a = ((const UprightSpriteDraw *)a)->depth;
+    float depth_b = ((const UprightSpriteDraw *)b)->depth;
+    return (depth_a < depth_b) - (depth_a > depth_b);
+}
+
 void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx)
 {
     if (!LArray_IsValid(newtonoids))
     {
         return;
     }
+
+    // Standing sprites only get a depth ordering under a tilted (projective) camera; flat top-down
+    // draws every sprite in place, in entity order, exactly as before.
+    const bool defer_upright = MatrixIsProjective(space_to_pixel_mtx);
+    int upright_count = 0;
 
     // Resolve the visible region once per call (one matrix inversion), then skip every entity
     // that lies wholly outside it instead of transforming and submitting its geometry.
@@ -1084,10 +1109,31 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx)
                 newtonoid->anchor_position,
                 VectorSum_2d(VectorScale_2d(newtonoid->local_axis_x, sprite->offset.x),
                              VectorScale_2d(newtonoid->local_axis_y, sprite->offset.y)));
-            // Pass the entity's own rotation (radians) so the texture spins WITH the entity, in the
-            // same direction its vertices rotate (both compose entity rotation then the camera matrix).
-            DrawTextureInWorld(sprite->texture_id, world_centre, sprite->size,
-                               space_to_pixel_mtx, sprite->tint, newtonoid->rotation);
+            if (sprite->upright && defer_upright && upright_count < UPRIGHT_SPRITE_QUEUE_CAPACITY)
+            {
+                // Standing sprite under a tilted camera: queue it, to be drawn back to front after
+                // everything flat (the polygons and flat sprites it can stand in front of).
+                upright_sprite_queue[upright_count++] = (UprightSpriteDraw){
+                    .depth = MatrixW_3x3_Vector2d(space_to_pixel_mtx, world_centre),
+                    .texture_id = sprite->texture_id,
+                    .ground_position = world_centre,
+                    .size = sprite->size,
+                    .tint = sprite->tint,
+                    .rotation = newtonoid->rotation};
+            }
+            else if (sprite->upright)
+            {
+                // Flat top-down (falls back to the flat draw) or a full queue (drawn unsorted).
+                DrawUprightSpriteInWorld(sprite->texture_id, world_centre, sprite->size,
+                                         space_to_pixel_mtx, sprite->tint, newtonoid->rotation);
+            }
+            else
+            {
+                // Pass the entity's own rotation (radians) so the texture spins WITH the entity, in the
+                // same direction its vertices rotate (both compose entity rotation then the camera matrix).
+                DrawTextureInWorld(sprite->texture_id, world_centre, sprite->size,
+                                   space_to_pixel_mtx, sprite->tint, newtonoid->rotation);
+            }
         }
         else
         {
@@ -1107,6 +1153,19 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx)
         DrawNewtonoidHull(world_vertices, vertices_count, space_to_pixel_mtx);
         DrawNewtonoidAABB(newtonoid, space_to_pixel_mtx);
         DrawNewtonoidAxes(newtonoid, space_to_pixel_mtx);
+    }
+
+    // Standing sprites last, furthest first, so nearer ones overlap farther ones. Sorting covers the
+    // sprites of THIS call (one world) only; sprites in different worlds are not sorted together.
+    if (upright_count > 1)
+    {
+        qsort(upright_sprite_queue, (size_t)upright_count, sizeof(UprightSpriteDraw), CompareUprightSpriteDepth);
+    }
+    for (int i = 0; i < upright_count; i++)
+    {
+        const UprightSpriteDraw *draw = &upright_sprite_queue[i];
+        DrawUprightSpriteInWorld(draw->texture_id, draw->ground_position, draw->size,
+                                 space_to_pixel_mtx, draw->tint, draw->rotation);
     }
 }
 

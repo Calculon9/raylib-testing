@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "name": "",
+  "prefab_id": "standing_smiley_0",
+  "preset": "standard",
+  "components": {
+    "sprite": {
+      "texture_path": "resources/smiley_0.png",
+      "size": [1, 1.5],
+      "offset": [0.0, 0.0],
+      "tint": [255, 255, 255, 255],
+      "upright": true
+    },
+    "physics": {
+      "width": 1.0,
+      "height": 1.0,
+      "mass": 1.0,
+      "restitution": 0.9,
+      "friction": 0.5,
+      "velocity": [0.0, 0.0],
+      "acceleration": [0.0, 0.0]
+    }
+  }
+}

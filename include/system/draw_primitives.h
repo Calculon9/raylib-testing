@@ -34,6 +34,21 @@ Color ToRaylibColor(ColourRgba colour);
 // convention (local_axis_x = (cos, sin); the matrix angle is atan2(U.y, U.x)), so they simply ADD.
 void DrawTextureInWorld(TextureId texture_id, Vector2d world_centre, Vector2d world_size,
                         Matrix3x3 space_to_pixel_mtx, ColourRgba tint, float world_rotation_radians);
+// Draw a texture STANDING on the ground at `ground_position` (its feet), `world_size` wide and tall
+// in world units. Under a projective (tilted ground camera) matrix it is a screen-facing billboard
+// scaled by depth, with its bottom edge on the projected feet. Under an affine (flat top-down)
+// matrix there is no depth, so it falls back to DrawTextureInWorld (flat, centred on the position,
+// spun by `world_rotation_radians`). Callers sort standing sprites back to front by the depth
+// MatrixW_3x3_Vector2d(matrix, ground_position) (larger = further).
+void DrawUprightSpriteInWorld(TextureId texture_id, Vector2d ground_position, Vector2d world_size,
+                              Matrix3x3 space_to_pixel_mtx, ColourRgba tint, float world_rotation_radians);
+
+// The screen rectangle (pixels, min = top-left, max = bottom-right) a standing sprite occupies under a
+// projective matrix, plus its depth (matrix w; smaller = nearer). Exactly what DrawUprightSpriteInWorld
+// draws, so picking uses the same footprint. Returns false under an affine matrix (nothing stands up) or
+// when the sprite is on or behind the near plane. Any output pointer may be NULL.
+bool GetUprightSpriteScreenRect(Vector2d ground_position, Vector2d world_size, Matrix3x3 space_to_pixel_mtx,
+                                Vector2d *out_min, Vector2d *out_max, float *out_depth);
 void DrawTransformedLineEx(Vector2d start, Vector2d end, Matrix3x3 world_to_pixel_mtx, float line_width, ColourRgba line_colour);
 void DrawTransformedLineV(Vector2d start, Vector2d end, Matrix3x3 world_to_pixel_mtx, ColourRgba line_colour);
 // As DrawTransformedLineEx, but transforms the endpoints to pixel space, clips the
@@ -50,5 +65,15 @@ void DrawTransformedLineClippedV(Vector2d start, Vector2d end, Matrix3x3 tfrm_mt
                                  ColourRgba line_colour,
                                  Vector2d clip_min, Vector2d clip_max);
 void DrawTransformedArrowV(Vector2d start, Vector2d end, Matrix3x3 world_to_pixel_mtx, ColourRgba line_colour);
+
+// Filled triangle / quad in SOURCE coordinates, transformed through `world_to_pixel_mtx`. Under a
+// projective (tilted ground) matrix the polygon is first clipped to the camera's near plane, so
+// geometry on or behind the camera never produces garbage; under an affine matrix they are exactly
+// the plain transform-and-fill they replaced. The triangle is drawn in the order given. The quad
+// draws as the two triangles (c2,c1,c0) and (c3,c2,c0), the winding the grid fill always used.
+void DrawTransformedTriangleFill(Vector2d a, Vector2d b, Vector2d c, Matrix3x3 world_to_pixel_mtx,
+                                 ColourRgba colour);
+void DrawTransformedQuadFill(Vector2d c0, Vector2d c1, Vector2d c2, Vector2d c3,
+                             Matrix3x3 world_to_pixel_mtx, ColourRgba colour);
 
 #endif

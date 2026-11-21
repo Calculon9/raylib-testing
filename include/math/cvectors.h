@@ -126,7 +126,20 @@ Vector2d VectorMultiply_2d(Vector2d a, Vector2d b);
 
 Matrix3x3 MatrixMultiply_3x3_3x3(Matrix3x3 A, Matrix3x3 B);
 Matrix3x3 MatrixInvert_3x3(Matrix3x3 M);
+// Transform a point by a 3x3 matrix. An affine matrix (bottom row 0, 0, k) behaves exactly as it
+// always has: the result is just the first two rows. A PROJECTIVE matrix (a non-zero bottom row
+// entry under the x or y column, e.g. a perspective ground camera) also divides by the homogeneous
+// w, so parallel lines can converge toward a horizon. Points at or behind the w = 0 plane are
+// clamped to a very large finite value (never NaN/inf) so callers' range and hit tests simply fail.
 Vector2d MatrixMultiply_3x3_Vector2d(Matrix3x3 A, Vector2d v);
+
+// True when `A` is projective (see above). Affine matrices return false.
+bool MatrixIsProjective(Matrix3x3 A);
+
+// Homogeneous w of point `v` under `A` (the bottom row dotted with (x, y, 1)). Always 1 for the
+// affine matrices the engine builds. For a projective camera matrix it is the depth of the point
+// measured in camera-distance units: > 0 in front of the camera, <= 0 on or behind it.
+float MatrixW_3x3_Vector2d(Matrix3x3 A, Vector2d v);
 Matrix2x2 MatrixMultiply_2x2_2x2(Matrix2x2 A, Matrix2x2 B);
 // Matrix3x3 FrameTransform_2d(Frame2d source, Frame2d destination);
 // Matrix3x3 FrameChainTransform_2d(Frame2d source, Frame2d middle, Frame2d destination);

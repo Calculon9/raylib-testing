@@ -198,6 +198,21 @@ Matrix2x2 MatrixMultiply_2x2_2x2(Matrix2x2 A, Matrix2x2 B)
     return result;
 }
 
+// Smallest w a projective transform divides by, and the magnitude its output is clamped to. Keeps
+// results finite for points on or behind the camera plane.
+#define PROJECTIVE_MIN_W 0.0001f
+#define PROJECTIVE_MAX_COORD 1000000.0f
+
+bool MatrixIsProjective(Matrix3x3 A)
+{
+    return A.col1.z != 0.0f || A.col2.z != 0.0f;
+}
+
+float MatrixW_3x3_Vector2d(Matrix3x3 A, Vector2d v)
+{
+    return (A.col1.z * v.x) + (A.col2.z * v.y) + A.col3.z;
+}
+
 Vector2d MatrixMultiply_3x3_Vector2d(Matrix3x3 A, Vector2d v)
 {
     Vector2d result = {0};
@@ -205,6 +220,24 @@ Vector2d MatrixMultiply_3x3_Vector2d(Matrix3x3 A, Vector2d v)
     result.x = (A.col1.x * v.x) + (A.col2.x * v.y) + (A.col3.x * 1.0f);
     result.y = (A.col1.y * v.x) + (A.col2.y * v.y) + (A.col3.y * 1.0f);
 
+    // Affine matrices (the common case) stop here, unchanged. Only a matrix with a non-trivial
+    // bottom row takes the perspective divide below.
+    if (A.col1.z == 0.0f && A.col2.z == 0.0f)
+    {
+        return result;
+    }
+
+    float w = MatrixW_3x3_Vector2d(A, v);
+    if (w < PROJECTIVE_MIN_W)
+    {
+        w = PROJECTIVE_MIN_W; // On/behind the camera plane: clamp rather than divide by ~0 or flip sign.
+    }
+    result.x /= w;
+    result.y /= w;
+
+    // Clamp so the value stays finite and sane for later float-to-int conversions.
+    result.x = fminf(PROJECTIVE_MAX_COORD, fmaxf(-PROJECTIVE_MAX_COORD, result.x));
+    result.y = fminf(PROJECTIVE_MAX_COORD, fmaxf(-PROJECTIVE_MAX_COORD, result.y));
     return result;
 }
 

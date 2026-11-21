@@ -360,6 +360,16 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             else if (wheel_move < 0.0f)
                 Controller_Rotate(&cam_ctrl, 0.05f);
         }
+
+        // Alt + wheel tilts the camera from flat top-down toward a perspective view of the ground
+        // (wheel up tilts further back, wheel down returns toward top-down). Clamped by the camera.
+        if (IsKeyDown(KEY_LEFT_ALT))
+        {
+            if (wheel_move > 0.0f)
+                Controller_Tilt(&cam_ctrl, 0.05f);
+            else if (wheel_move < 0.0f)
+                Controller_Tilt(&cam_ctrl, -0.05f);
+        }
     }
 
     // ------------------------------------------------------------------------------------------

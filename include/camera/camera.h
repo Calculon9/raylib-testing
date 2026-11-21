@@ -14,6 +14,15 @@ typedef struct ViewportRegion ViewportRegion;
 //----------------------------------------------------------------------------------
 // Macros and Defines
 //----------------------------------------------------------------------------------
+// Perspective ground camera limits. Distances are in view units (the viewport's logical game units
+// after zoom), so the same numbers behave the same at any window size.
+#define CAMERA_MAX_TILT 1.40f            // ~80 degrees: steeper looks almost horizontal
+#define CAMERA_DEFAULT_DISTANCE 24.0f    // Camera-to-focus distance when `distance` is unset
+#define CAMERA_TILT_EPSILON 0.0001f      // Below this the camera is treated as flat top-down
+// Ground beyond this many camera-distances from the camera is not drawn or searched (culling bound).
+#define CAMERA_FAR_DEPTH_RATIO 6.0f
+// Ground nearer than this many camera-distances is clipped away before projection (near plane).
+#define CAMERA_NEAR_DEPTH_RATIO 0.1f
 
 //----------------------------------------------------------------------------------
 // Types and Structures Definition
@@ -32,6 +41,11 @@ typedef struct Camera2d
     Vector2d source_focus_coords; // Exactly where it is looking right now
     float zoom;                   // Exactly the zoom level right now
     float rotation;
+    // Perspective ground view. tilt = 0 is the flat top-down view (pure affine, exactly as before).
+    // A positive tilt pitches the camera back so the ground recedes toward a horizon; the view
+    // matrix then becomes projective. The default (zero) keeps every existing camera top-down.
+    float tilt;                   // Radians away from straight-down, 0 .. CAMERA_MAX_TILT
+    float distance;               // Camera distance from the focus in view units; <= 0 = CAMERA_DEFAULT_DISTANCE
 
     // Your framing and matrix data goes here
     Frame2d frame;
@@ -85,6 +99,9 @@ CameraController CreateCameraController(Camera2d *camera);
 void Controller_Pan(CameraController *cam_ctrl, Vector2d delta, float frame_time);
 void Controller_Zoom(CameraController *ctrl, float zoom_factor);
 void Controller_Rotate(CameraController *ctrl, float rotation_angle);
+// Tilt the camera by `delta` radians (positive = further from top-down), clamped to
+// 0 .. CAMERA_MAX_TILT, and rebuild the camera matrices.
+void Controller_Tilt(CameraController *ctrl, float delta);
 void Controller_FollowTarget(CameraController *ctrl, Vector2d target);
 void Controller_Update(CameraController *ctrl);
 void UpdateCameraFull(Camera2d *cam);

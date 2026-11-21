@@ -22,7 +22,8 @@ bool SpriteComponent_Initialise(SpriteComponent *component, const SpriteComponen
         .texture_id = texture_id,
         .size = params->size,
         .offset = params->offset,
-        .tint = params->tint};
+        .tint = params->tint,
+        .upright = params->upright};
     return true;
 }
 

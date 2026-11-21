@@ -17,6 +17,11 @@ typedef struct SpriteComponent
     Vector2d   size;       // Sprite size in WORLD units (independent of the collider bounds).
     Vector2d   offset;     // World-unit offset of the sprite centre from the entity anchor_position.
     ColourRgba tint;       // Colour modulation; {255,255,255,255} = untinted.
+    // Perspective ground camera only: when true and the camera is tilted, the sprite STANDS on the
+    // ground as a screen-facing billboard (feet at anchor + offset, `size.x` wide, `size.y` tall in
+    // world units) and is depth-sorted with other standing sprites. When false (the default), or when
+    // the camera is flat top-down, it is drawn flat, centred on anchor + offset, as it always was.
+    bool       upright;
 } SpriteComponent;
 
 // Parameters for creating a sprite. The texture path is stored INLINE (not a borrowed pointer) so
@@ -29,6 +34,7 @@ typedef struct SpriteComponentParams
     Vector2d   size;
     Vector2d   offset;
     ColourRgba tint;
+    bool       upright; // See SpriteComponent.upright (prefab key "upright", default false).
 } SpriteComponentParams;
 
 // Load the texture via TextureRegistry_LoadOrGet(params->texture_path) and store the resulting
