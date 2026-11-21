@@ -264,6 +264,17 @@
                     <Textbox id="comp_note_sprite" io="readonly" surface="transparent" enabled="false" />
                 </Container>
             </Container>
+            <Container id="comp_sec_extrusion" style="card">
+                <Container id="comp_hdr_extrusion" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                    <Button type="simple" id="comp_tgl_extrusion" text="> EXTRUSION" surface="transparent" width="fill" />
+                    <Button type="simple" id="comp_btn_extrusion" text="REMOVE" surface="danger" size="action-remove" />
+                </Container>
+                <Container id="comp_body_extrusion" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
+                    <!-- Visual height of the footprint under a tilted camera (walls and a raised roof). -->
+                    <TextField id="sm_extrusion_height" label="Height" type="float" io="safe" />
+                    <Textbox id="comp_note_extrusion" io="readonly" surface="transparent" enabled="false" />
+                </Container>
+            </Container>
             </Container>
         </Container>
         <Container id="comp_avail" style="section">
@@ -301,6 +312,10 @@
             <Container id="comp_avail_sprite" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
                 <Label id="comp_avail_name_sprite" text="  SPRITE" padding="0" width="fill" />
                 <Button type="simple" id="comp_avail_btn_sprite" text="ADD" surface="button" size="action-add" />
+            </Container>
+            <Container id="comp_avail_extrusion" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
+                <Label id="comp_avail_name_extrusion" text="  EXTRUSION" padding="0" width="fill" />
+                <Button type="simple" id="comp_avail_btn_extrusion" text="ADD" surface="button" size="action-add" />
             </Container>
             </Container>
         </Container>

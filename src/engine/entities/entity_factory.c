@@ -149,6 +149,14 @@ Newtonoid2d *EntityFactory_Create(const EntityCreateParams *params)
                              EntityRegistry_AttachSprite(id, &sprite);
     }
 
+    if (component_attached && (params->component_flags & CREATION_COMPONENT_EXTRUSION))
+    {
+        // A visual height sets no physics flag, so (like the sprite) there is no lifecycle hook to apply.
+        ExtrusionComponent extrusion = {0};
+        component_attached = ExtrusionComponent_Initialise(&extrusion, &params->extrusion_params) &&
+                             EntityRegistry_AttachExtrusion(id, &extrusion);
+    }
+
     if (!component_attached)
     {
         FreeAllocatedEntity(entity);

@@ -186,6 +186,15 @@ SpriteComponent *EntityRegistry_GetSprite(EntityId entity_id);
 // Remove the SpriteComponent from an EntityId. Returns false if none was attached.
 bool EntityRegistry_RemoveSprite(EntityId entity_id);
 
+// Attach an ExtrusionComponent to an EntityId. Returns false if invalid or already attached.
+bool EntityRegistry_AttachExtrusion(EntityId entity_id, const ExtrusionComponent *extrusion);
+
+// Retrieve the ExtrusionComponent attached to an EntityId, or NULL if not attached.
+ExtrusionComponent *EntityRegistry_GetExtrusion(EntityId entity_id);
+
+// Remove the ExtrusionComponent from an EntityId. Returns false if none was attached.
+bool EntityRegistry_RemoveExtrusion(EntityId entity_id);
+
 // Attach a DamageComponent to an EntityId. Returns false if invalid or already attached.
 bool EntityRegistry_AttachDamage(EntityId entity_id, const DamageComponent *damage);
 

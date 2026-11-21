@@ -931,6 +931,20 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 		params.component_flags |= CREATION_COMPONENT_SPRITE;
 	}
 
+	// Parse extrusion (a visual height for a tilted camera) only when the prefab declares the component.
+	const cJSON *extrusion = cJSON_GetObjectItemCaseSensitive(components, "extrusion");
+	if (extrusion)
+	{
+		if (!cJSON_IsObject(extrusion) ||
+			!ReadPrefabFloatMember(extrusion, "height", 0.0, FLT_MAX, &params.extrusion_params.height) ||
+			params.extrusion_params.height <= 0.0f)
+		{
+			LOG_WARN("Prefab '%s': extrusion needs a positive \"height\"; prefab rejected.\n", prefab_id->valuestring);
+			return false;
+		}
+		params.component_flags |= CREATION_COMPONENT_EXTRUSION;
+	}
+
 	*out_params = params;
 	return true;
 }

@@ -715,6 +715,7 @@ static const void *AttachPayload(const EntityComponent *component)
     case ENTITY_COMPONENT_PROJECTILE:
     case ENTITY_COMPONENT_LAUNCHER:
     case ENTITY_COMPONENT_SPRITE:
+    case ENTITY_COMPONENT_EXTRUSION:
         return &component->data;
     default:
         return NULL;

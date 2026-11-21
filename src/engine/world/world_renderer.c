@@ -33,7 +33,7 @@
 //----------------------------------------------------------------------------------
 // Module Variables Definition (local)
 //----------------------------------------------------------------------------------
-void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx);
+void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d height_column);
 void DrawCollisions(LArray *collisions, Matrix3x3 space_to_pixel_mtx);
 void DrawObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
                         Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
@@ -596,7 +596,7 @@ void DrawWorldRegion(World2d *world, Camera2d *universe_camera)
     Matrix3x3 world_to_pixel_mtx = ResolveWorldToPixelMatrix(world, universe_camera);
 
     DrawGridSpace(&world->grid_space, world_to_pixel_mtx);
-    DrawNewtonoids(&world->objects, world_to_pixel_mtx);
+    DrawNewtonoids(&world->objects, world_to_pixel_mtx, ResolveWorldHeightColumn(world, universe_camera));
     GeometryEditor_DrawHandles(world, universe_camera);
     PROFILE_END(PROF_WORLDREGION); // PROFILER
     // DrawCollisions(&world->collisions, world_to_pixel_mtx);
@@ -1053,6 +1053,8 @@ typedef struct UprightSpriteDraw
     Vector2d size;
     ColourRgba tint;
     float rotation;
+    const Newtonoid2d *building; // Non-NULL: draw this entity as a solid of `height` instead of a sprite
+    float height;
 } UprightSpriteDraw;
 
 // Per-call capacity of the standing-sprite queue. A sprite past the cap is drawn at once (unsorted)
@@ -1068,7 +1070,34 @@ static int CompareUprightSpriteDepth(const void *a, const void *b)
     return (depth_a < depth_b) - (depth_a > depth_b);
 }
 
-void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx)
+// Draw one queued standing item: a sprite billboard, or an extruded building (walls far to near, then the roof, which is
+// the flat footprint drawn with a matrix raised by the building's height).
+static void DrawStandingItem(const UprightSpriteDraw *draw, Matrix3x3 space_to_pixel_mtx, Vector3d height_column)
+{
+    if (!draw->building)
+    {
+        DrawUprightSpriteInWorld(draw->texture_id, draw->ground_position, draw->size, space_to_pixel_mtx, draw->tint,
+                                 draw->rotation);
+        return;
+    }
+
+    const Newtonoid2d *entity = draw->building;
+    int vertices_count = (int)entity->surface.surface_vectors.count;
+    if (vertices_count > MAX_SHAPE_VERTICES)
+    {
+        vertices_count = MAX_SHAPE_VERTICES;
+    }
+    Vector2d world_vertices[MAX_SHAPE_VERTICES];
+    Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
+    DrawExtrudedWalls(world_vertices, vertices_count, draw->height, space_to_pixel_mtx, height_column,
+                      entity->fill_colour, entity->line_colour);
+    DrawRotatedObjectVertices(entity->surface.surface_vectors.items, entity->surface.surface_vectors.count,
+                              entity->anchor_position, entity->local_axis_x, entity->local_axis_y,
+                              RaiseMatrix(space_to_pixel_mtx, height_column, draw->height), entity->line_colour,
+                              entity->fill_colour);
+}
+
+void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d height_column)
 {
     if (!LArray_IsValid(newtonoids))
     {
@@ -1094,6 +1123,7 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx)
         // entity keeps the exact polygon call (byte-identical output). Sprites currently draw in
         // entity-iteration order — no z-index sort pass yet (a deliberate Layer-1 deferral).
         SpriteComponent *sprite = EntityRegistry_GetSprite(newtonoid->id);
+        ExtrusionComponent *extrusion = NULL; // Looked up only for sprite-less entities, in the polygon branch below
 
         // View culling: nothing of this entity (polygon, sprite or gizmos) can reach the viewport.
         if (!NewtonoidIsPotentiallyVisible(newtonoid, sprite, &view))
@@ -1142,6 +1172,22 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx)
                                    space_to_pixel_mtx, sprite->tint, newtonoid->rotation);
             }
         }
+        else if (defer_upright && (extrusion = EntityRegistry_GetExtrusion(newtonoid->id)) != NULL)
+        {
+            // Extruded entity under a tilted camera: drawn as a solid with the standing sprites, in depth order.
+            UprightSpriteDraw building = {
+                .depth = MatrixW_3x3_Vector2d(space_to_pixel_mtx, newtonoid->anchor_position),
+                .building = newtonoid,
+                .height = extrusion->height};
+            if (upright_count < UPRIGHT_SPRITE_QUEUE_CAPACITY)
+            {
+                upright_sprite_queue[upright_count++] = building;
+            }
+            else
+            {
+                DrawStandingItem(&building, space_to_pixel_mtx, height_column); // Queue full: drawn unsorted
+            }
+        }
         else
         {
             DrawRotatedObjectVertices(surf_vectors.items, surf_vectors.count, obj_center_coords,
@@ -1171,8 +1217,7 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx)
     for (int i = 0; i < upright_count; i++)
     {
         const UprightSpriteDraw *draw = &upright_sprite_queue[i];
-        DrawUprightSpriteInWorld(draw->texture_id, draw->ground_position, draw->size,
-                                 space_to_pixel_mtx, draw->tint, draw->rotation);
+        DrawStandingItem(draw, space_to_pixel_mtx, height_column);
     }
 }
 

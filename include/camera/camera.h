@@ -113,6 +113,15 @@ void Controller_SetZoom(CameraController *ctrl, float zoom);                 // 
 void Controller_FollowTarget(CameraController *ctrl, Vector2d target);
 void Controller_Update(CameraController *ctrl);
 void UpdateCameraFull(Camera2d *cam);
+
+// The homogeneous pixel-space column that RAISES a ground point by one VIEW unit of height under the tilted camera.
+// A ground point g with matrix M projects from the homogeneous vector M*(g, 1); a point lifted by h view units
+// projects from that vector plus h * column, then the usual divide by w. (Derivation: the camera maps a view-space
+// point (X, Y, Z) to (X, Y cos(tilt) - Z sin(tilt), 1 - (Y sin(tilt) + Z cos(tilt)) / distance), so each unit of Z adds
+// (0, -sin(tilt), -cos(tilt) / distance); the viewport-centre translation and iewport_to_pixel then carry it to
+// pixels.) iewport_to_pixel is the game viewport's source-to-dest matrix. Returns the zero vector for a flat
+// top-down camera, where nothing rises.
+Vector3d Camera_GetHeightColumn(const Camera2d *cam, Matrix3x3 viewport_to_pixel);
 CameraViewBox GetCameraView(Camera2d *cam, ViewportRegion viewport, Matrix3x3 M_cam_to_pixel);
 // Box (in the source space of space_to_pixel_mtx) covering a viewport's pixel rectangle. A
 // non-positive dimension means the matrix was not invertible and callers must not cull.

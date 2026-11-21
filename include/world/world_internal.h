@@ -18,6 +18,11 @@ void BindWorldTunnel(World2d *world, Camera2d *camera);
 void World_SetBounds(World2d *world, Vector2d min_bound, Vector2d max_bound);
 void World_RefreshBoundsFromFrame(World2d *world);
 Matrix3x3 ResolveWorldToPixelMatrix(const World2d *world, const Camera2d *universe_camera);
+
+// The pixel-space column that raises a point of this world by one WORLD-LOCAL unit of height (the camera's
+// Camera_GetHeightColumn scaled by this world's view scale: camera zoom times the world's local-to-root scale).
+// Zero under a flat top-down camera. Pair it with the world-to-pixel matrix in DrawExtrudedWalls / RaiseMatrix.
+Vector3d ResolveWorldHeightColumn(const World2d *world, const Camera2d *universe_camera);
 Matrix3x3 ResolvePixelToWorldMatrix(const World2d *world, const Camera2d *universe_camera);
 Vector2d ResolvePixelToWorldFrame(const World2d *active_world, Vector2d pixel_coords);
 

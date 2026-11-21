@@ -107,6 +107,7 @@ static void Target_ComposeComponents(char *out, size_t out_bytes, EntityId id)
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_DAMAGE)) Target_AppendToken(out, out_bytes, &used, &written, "DAMAGE");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_PROJECTILE)) Target_AppendToken(out, out_bytes, &used, &written, "PROJECTILE");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_LAUNCHER)) Target_AppendToken(out, out_bytes, &used, &written, "LAUNCHER");
+    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_EXTRUSION)) Target_AppendToken(out, out_bytes, &used, &written, "EXTRUSION");
 
     if (!written)
     {
@@ -159,7 +160,7 @@ static void Target_DescribeEntity(TargetRef ref, char *out, size_t out_bytes)
 // Public API
 //----------------------------------------------------------------------------------
 
-// Pick the nearest STANDING sprite under a screen pixel. A standing sprite is drawn above its ground
+// Pick the nearest STANDING thing (a standing sprite or an extruded building) under a screen pixel. A standing sprite is drawn above its ground
 // footprint (a tilted camera shows a billboard), so ground-cell picking alone would only hit it near the
 // feet. This tests the pixel against each upright sprite's on-screen rectangle (the same one the draw
 // uses) across the root world and every visible world, and returns the nearest (smallest depth) hit.
@@ -194,7 +195,34 @@ static Newtonoid2d *PickUprightSpriteAt(Universe *u, Vector2d pixel_coords)
                 continue;
             }
             const SpriteComponent *sprite = EntityRegistry_GetSprite(entity->id);
-            if (!sprite || !sprite->upright || sprite->texture_id == INVALID_TEXTURE_ID)
+            bool has_sprite = sprite && sprite->texture_id != INVALID_TEXTURE_ID;
+            if (!has_sprite)
+            {
+                // An extruded entity without a sprite is drawn as a solid (see DrawNewtonoids): hit-test the roof and
+                // walls exactly as they are drawn.
+                const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
+                if (!extrusion)
+                {
+                    continue;
+                }
+                Vector2d footprint[MAX_SHAPE_VERTICES];
+                int footprint_count = (int)entity->surface.surface_vectors.count;
+                if (footprint_count > MAX_SHAPE_VERTICES)
+                {
+                    footprint_count = MAX_SHAPE_VERTICES;
+                }
+                Newtonoid_TransformVertices(entity, footprint, footprint_count);
+                float solid_depth = 0.0f;
+                if (ExtrudedPolygonHitTest(footprint, footprint_count, extrusion->height, world_to_pixel,
+                                           ResolveWorldHeightColumn(world, &u->camera), pixel_coords, &solid_depth) &&
+                    (!best || solid_depth < best_depth))
+                {
+                    best = entity;
+                    best_depth = solid_depth;
+                }
+                continue;
+            }
+            if (!sprite->upright)
             {
                 continue;
             }

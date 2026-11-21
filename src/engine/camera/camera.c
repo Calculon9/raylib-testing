@@ -352,6 +352,30 @@ void UpdateCameraFull(Camera2d *cam)
     // cam->tunnel.dest_to_source_mtx = MatrixInvert_3x3(cam->tunnel.source_to_dest_mtx);
 }
 
+Vector3d Camera_GetHeightColumn(const Camera2d *cam, Matrix3x3 viewport_to_pixel)
+{
+    if (!cam || !cam->tunnel.source_frame || cam->tilt <= CAMERA_TILT_EPSILON)
+    {
+        return (Vector3d){0.0f, 0.0f, 0.0f};
+    }
+
+    float distance = cam->distance > 0.0f ? cam->distance : CAMERA_DEFAULT_DISTANCE;
+    // One view unit of height, in view space (see the header comment).
+    Vector3d raise = {0.0f, -sinf(cam->tilt), -cosf(cam->tilt) / distance};
+
+    // Same viewport-centre translation UpdateCameraFull applies, acting on a homogeneous vector.
+    Vector2d view_center = {
+        (cam->tunnel.source_frame->local_max.x - cam->tunnel.source_frame->local_min.x) * 0.5f,
+        (cam->tunnel.source_frame->local_max.y - cam->tunnel.source_frame->local_min.y) * 0.5f};
+    Vector3d centred = {raise.x + view_center.x * raise.z, raise.y + view_center.y * raise.z, raise.z};
+
+    // Then the viewport's own matrix (a 3x3 times a homogeneous vector).
+    return (Vector3d){
+        (viewport_to_pixel.col1.x * centred.x) + (viewport_to_pixel.col2.x * centred.y) + (viewport_to_pixel.col3.x * centred.z),
+        (viewport_to_pixel.col1.y * centred.x) + (viewport_to_pixel.col2.y * centred.y) + (viewport_to_pixel.col3.y * centred.z),
+        (viewport_to_pixel.col1.z * centred.x) + (viewport_to_pixel.col2.z * centred.y) + (viewport_to_pixel.col3.z * centred.z)};
+}
+
 // This function calculates the camera's view box in coordinates based on the provided transformation.
 // The viewport region constrains the area of interest, and the transformation matrix maps camera coordinates to pixel coordinates. The function returns a CameraViewBox struct containing the origin and dimensions of the camera's view in source space.
 CameraViewBox GetCameraView(Camera2d *cam, ViewportRegion viewport, Matrix3x3 M_cam_to_pixel)

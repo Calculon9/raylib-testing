@@ -92,7 +92,7 @@ typedef struct StateManagerComponentSection
 } StateManagerComponentSection;
 
 // Number of attachable component types listed in the COMP view.
-#define SM_COMP_SECTION_COUNT 8
+#define SM_COMP_SECTION_COUNT 9
 
 // Fixed GEOMETRY-view vertex-row slot count. One row per potential surface vector, so a selection
 // with more than this many vertices is capped (rows beyond the pool are not shown); matches the
@@ -160,6 +160,9 @@ typedef struct StateManagerUI
     // Sprite fields (SPRITE body of the COMP view); binding-owned (dynamic query/write)
     UIElement *sprite_size_tbox;        // Sprite size in world units (width, height)
     UIElement *sprite_offset_tbox;      // Offset of the sprite from the anchor (world units)
+
+    // Extrusion field (EXTRUSION body of the COMP view); binding-owned (dynamic query/write)
+    UIElement *extrusion_height_tbox;   // Visual height of the footprint (world units, > 0)
 
     // Component readouts (portal fields live in the PORTAL body; the relation line is in the TREE view)
     UIElement *comp_portal_cooldown_tbox;   // Editable; binding-owned, no String64
@@ -849,6 +852,39 @@ static bool StateManager_WriteSpriteField(int key, BindingValue value)
     }
 }
 
+// The selected object's attached extrusion, or NULL when there is no selection or no extrusion.
+static ExtrusionComponent *StateManager_SelectedExtrusion(void)
+{
+    Newtonoid2d *object = StateManager_SelectedObject();
+    return object ? EntityRegistry_GetExtrusion(object->id) : NULL;
+}
+
+// DYNAMIC read of the extrusion height. BIND_NONE when there is no extrusion.
+static BindingValue StateManager_QueryExtrusionHeight(int unused_key)
+{
+    (void)unused_key;
+    const ExtrusionComponent *extrusion = StateManager_SelectedExtrusion();
+    if (!extrusion)
+    {
+        return (BindingValue){ .type = BIND_NONE };
+    }
+    return (BindingValue){ .type = BIND_FLOAT, .as.f = extrusion->height };
+}
+
+// DYNAMIC write of the extrusion height. Rejects (false, the field reverts) a non-finite or non-positive value,
+// which ExtrusionComponent_IsValid would refuse.
+static bool StateManager_WriteExtrusionHeight(int unused_key, BindingValue value)
+{
+    (void)unused_key;
+    ExtrusionComponent *extrusion = StateManager_SelectedExtrusion();
+    if (!extrusion || value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f <= 0.0f)
+    {
+        return false;
+    }
+    extrusion->height = value.as.f;
+    return true;
+}
+
 // DYNAMIC read for the UPRIGHT chip: 1 when the primary entity's sprite stands up, else 0 (also 0 with
 // no selection or no sprite), so the chip is amber while it is on.
 static BindingValue StateManager_QuerySpriteUpright(int unused_key)
@@ -1110,6 +1146,16 @@ static bool StateManager_BuildDefaultComponent(EntityComponentType type, EntityC
         }
         break;
     }
+    case ENTITY_COMPONENT_EXTRUSION:
+    {
+        // Default: two world units tall, a little taller than the standard 1 x 1 box.
+        ExtrusionComponentParams extrusion_params = {.height = 2.0f};
+        if (!ExtrusionComponent_Initialise(&comp.data.extrusion, &extrusion_params))
+        {
+            return false;
+        }
+        break;
+    }
     case ENTITY_COMPONENT_RELATION:
     case ENTITY_COMPONENT_NONE:
     default:
@@ -1146,6 +1192,8 @@ static const char *ComponentTypeName(EntityComponentType type)
         return "LAUNCHER";
     case ENTITY_COMPONENT_SPRITE:
         return "SPRITE";
+    case ENTITY_COMPONENT_EXTRUSION:
+        return "EXTRUSION";
     default:
         return "?"; // defensive: NONE/WORLD never reach here
     }
@@ -1265,6 +1313,7 @@ static void StateManager_RegisterComponentSections(UIElement *root)
         {ENTITY_COMPONENT_PROJECTILE, "projectile", true},
         {ENTITY_COMPONENT_LAUNCHER, "launcher", true},
         {ENTITY_COMPONENT_SPRITE, "sprite", true},
+        {ENTITY_COMPONENT_EXTRUSION, "extrusion", true},
     };
 
     s_sm_ui.comp_attached_empty = StateManager_Find(root, "comp_attached_empty");
@@ -1389,6 +1438,14 @@ static void StateManager_RegisterElements(UIElement *root)
     {
         BindTextboxDynamic(s_sm_ui.sprite_offset_tbox, BIND_VECTOR2D, 2,
                            StateManager_QuerySpriteField, StateManager_WriteSpriteField, SPRITE_FIELD_OFFSET);
+    }
+
+    // Extrusion height: a float query/write pair over the selected object's extrusion.
+    s_sm_ui.extrusion_height_tbox = StateManager_Find(root, "sm_extrusion_height");
+    if (s_sm_ui.extrusion_height_tbox)
+    {
+        BindTextboxDynamic(s_sm_ui.extrusion_height_tbox, BIND_FLOAT, 2,
+                           StateManager_QueryExtrusionHeight, StateManager_WriteExtrusionHeight, 0);
     }
 
     // UPRIGHT chip: amber while the primary entity's sprite stands up (query source); the click
@@ -1624,6 +1681,7 @@ static void RefreshPhysView(Newtonoid2d *object)
         }
         WriteTextboxText(s_sm_ui.sprite_size_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.sprite_offset_tbox, UI_NO_VALUE_TEXT);
+        WriteTextboxText(s_sm_ui.extrusion_height_tbox, UI_NO_VALUE_TEXT);
     }
 
     // Refresh the component value fields (portal, relation).
@@ -1900,7 +1958,7 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.launcher_angle_tbox, s_sm_ui.launcher_muzzle_tbox, s_sm_ui.launcher_cooldown_tbox,
         s_sm_ui.launcher_recoil_tbox, s_sm_ui.launcher_energy_tbox, s_sm_ui.launcher_speed_tbox,
         s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_target_tbox,
-        s_sm_ui.sprite_size_tbox, s_sm_ui.sprite_offset_tbox,
+        s_sm_ui.sprite_size_tbox, s_sm_ui.sprite_offset_tbox, s_sm_ui.extrusion_height_tbox,
     };
     // (The template name fields are always read-only, so they are deliberately not in this list.)
     PanelShared_SetFieldsLocked(fields, ARRAY_COUNT(fields), &s_sm_fields_locked, multi || !has_target);

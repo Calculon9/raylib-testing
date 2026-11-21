@@ -468,3 +468,201 @@ bool GetUprightSpriteScreenRect(Vector2d ground_position, Vector2d world_size, M
     }
     return true;
 }
+
+// ----------------------------------------------------------------------------------------
+// Extruded polygons (a footprint drawn as a solid under the tilted camera)
+// ----------------------------------------------------------------------------------------
+// A point of height h above the ground projects from the homogeneous vector  M*(x, y, 1) + h * up , where `up` is
+// the camera's height column (ResolveWorldHeightColumn). Adding h * up to the matrix's translation column gives a
+// matrix that projects every point at that height, so the roof of a building is just the flat footprint drawn with a
+// raised matrix, and the walls join the ground and roof projections of each footprint edge.
+
+Matrix3x3 RaiseMatrix(Matrix3x3 matrix, Vector3d up_column, float height)
+{
+    matrix.col3.x += up_column.x * height;
+    matrix.col3.y += up_column.y * height;
+    matrix.col3.z += up_column.z * height;
+    return matrix;
+}
+
+// Project one point, refusing anything on or behind the near plane. Returns the pixel and the depth (w).
+static bool ProjectExtrudedPoint(Matrix3x3 matrix, Vector2d point, Vector2d *out_pixel, float *out_depth)
+{
+    float depth = MatrixW_3x3_Vector2d(matrix, point);
+    if (depth < CAMERA_NEAR_DEPTH_RATIO)
+    {
+        return false;
+    }
+    *out_pixel = TransformCoordinates(matrix, point);
+    *out_depth = depth;
+    return true;
+}
+
+// Fill a convex screen-space polygon, fanning it into triangles and flipping each triangle that is clockwise on
+// screen so the rasteriser's face culling keeps it. Walls can face either way, so winding cannot be assumed.
+static void FillScreenPolygon(const Vector2d *points, int count, ColourRgba colour)
+{
+    for (int i = 1; i + 1 < count; i++)
+    {
+        Vector2d a = points[0];
+        Vector2d b = points[i];
+        Vector2d c = points[i + 1];
+        float cross = ((b.x - a.x) * (c.y - a.y)) - ((b.y - a.y) * (c.x - a.x));
+        if (cross < 0.0f) // Counter-clockwise on screen (y down): already front-facing.
+        {
+            Gfx_DrawTriangle(a, b, c, colour);
+        }
+        else if (cross > 0.0f)
+        {
+            Gfx_DrawTriangle(a, c, b, colour);
+        }
+    }
+}
+
+// Signed area of a world-space polygon (positive when it runs counter-clockwise in a y-up reading). Its sign tells
+// which side of each edge is outside.
+static float PolygonSignedArea(const Vector2d *vertices, int count)
+{
+    float twice_area = 0.0f;
+    for (int i = 0; i < count; i++)
+    {
+        const Vector2d *a = &vertices[i];
+        const Vector2d *b = &vertices[(i + 1) % count];
+        twice_area += (a->x * b->y) - (b->x * a->y);
+    }
+    return 0.5f * twice_area;
+}
+
+// Sun direction in world space (pointing toward the light), fixed so walls keep their shade as the camera turns.
+#define EXTRUDE_LIGHT_X (-0.5547f)
+#define EXTRUDE_LIGHT_Y (-0.8321f)
+// Brightness of a wall facing directly away from the light, and the extra a wall facing it gains.
+#define EXTRUDE_SHADE_MIN 0.55f
+#define EXTRUDE_SHADE_RANGE 0.45f
+
+void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix3x3 matrix, Vector3d up_column,
+                       ColourRgba fill, ColourRgba line)
+{
+    if (!vertices || count < 3 || count > MAX_SHAPE_VERTICES || !(height > 0.0f) || !MatrixIsProjective(matrix))
+    {
+        return; // Flat top-down (or nothing to draw): the caller draws the plain footprint.
+    }
+
+    Matrix3x3 roof = RaiseMatrix(matrix, up_column, height);
+    Vector2d ground[MAX_SHAPE_VERTICES];
+    Vector2d top[MAX_SHAPE_VERTICES];
+    float depth[MAX_SHAPE_VERTICES];
+    bool visible[MAX_SHAPE_VERTICES];
+    for (int i = 0; i < count; i++)
+    {
+        float top_depth = 0.0f;
+        visible[i] = ProjectExtrudedPoint(matrix, vertices[i], &ground[i], &depth[i]) &&
+                     ProjectExtrudedPoint(roof, vertices[i], &top[i], &top_depth);
+    }
+
+    // Walls far to near (the nearest drawn last). For a convex footprint the roof and the near walls then cover every
+    // wall that faces away, so no back-face test is needed; the roof itself is drawn by the caller afterwards.
+    int order[MAX_SHAPE_VERTICES];
+    for (int i = 0; i < count; i++)
+    {
+        order[i] = i;
+    }
+    for (int i = 1; i < count; i++) // Insertion sort, descending by the average depth of the wall's ground ends.
+    {
+        int wall = order[i];
+        float wall_depth = depth[wall] + depth[(wall + 1) % count];
+        int j = i - 1;
+        while (j >= 0 && (depth[order[j]] + depth[(order[j] + 1) % count]) < wall_depth)
+        {
+            order[j + 1] = order[j];
+            j--;
+        }
+        order[j + 1] = wall;
+    }
+
+    float orientation = PolygonSignedArea(vertices, count) >= 0.0f ? 1.0f : -1.0f;
+    float line_width = PostFX_LineWidth(1.0f);
+    for (int k = 0; k < count; k++)
+    {
+        int i = order[k];
+        int next = (i + 1) % count;
+        if (!visible[i] || !visible[next])
+        {
+            continue;
+        }
+
+        // Outward edge normal (for either winding), then a simple one-light shade.
+        float edge_x = vertices[next].x - vertices[i].x;
+        float edge_y = vertices[next].y - vertices[i].y;
+        float edge_length = sqrtf((edge_x * edge_x) + (edge_y * edge_y));
+        float facing = 0.0f;
+        if (edge_length > 0.000001f)
+        {
+            float normal_x = orientation * edge_y / edge_length;
+            float normal_y = -orientation * edge_x / edge_length;
+            facing = (normal_x * EXTRUDE_LIGHT_X) + (normal_y * EXTRUDE_LIGHT_Y);
+        }
+        float shade = EXTRUDE_SHADE_MIN + (EXTRUDE_SHADE_RANGE * fmaxf(0.0f, facing));
+        ColourRgba wall_colour = {(unsigned char)(fill.r * shade), (unsigned char)(fill.g * shade),
+                                  (unsigned char)(fill.b * shade), fill.a};
+
+        Vector2d quad[4] = {ground[i], ground[next], top[next], top[i]};
+        FillScreenPolygon(quad, 4, wall_colour);
+
+        // Outline: the base of the wall and its near vertical edge, in the entity's line colour.
+        Gfx_DrawLine(ground[i], ground[next], line_width, line);
+        Gfx_DrawLine(ground[i], top[i], line_width, line);
+    }
+}
+
+bool ExtrudedPolygonHitTest(const Vector2d *vertices, int count, float height, Matrix3x3 matrix, Vector3d up_column,
+                            Vector2d pixel, float *out_depth)
+{
+    if (!vertices || count < 3 || count > MAX_SHAPE_VERTICES || !(height > 0.0f) || !MatrixIsProjective(matrix))
+    {
+        return false;
+    }
+
+    Matrix3x3 roof = RaiseMatrix(matrix, up_column, height);
+    Vector2d ground[MAX_SHAPE_VERTICES];
+    Vector2d top[MAX_SHAPE_VERTICES];
+    bool visible[MAX_SHAPE_VERTICES];
+    float depth_sum = 0.0f;
+    for (int i = 0; i < count; i++)
+    {
+        float depth = 0.0f;
+        float top_depth = 0.0f;
+        visible[i] = ProjectExtrudedPoint(matrix, vertices[i], &ground[i], &depth) &&
+                     ProjectExtrudedPoint(roof, vertices[i], &top[i], &top_depth);
+        depth_sum += depth;
+    }
+
+    bool hit = false;
+    // The roof: every vertex must project, otherwise part of the building is behind the camera and is skipped.
+    bool all_visible = true;
+    for (int i = 0; i < count; i++)
+    {
+        all_visible = all_visible && visible[i];
+    }
+    if (all_visible && IsPointInPolygon(pixel, top, ZERO_VECTOR_2D, count))
+    {
+        hit = true;
+    }
+    // Each wall quad.
+    for (int i = 0; i < count && !hit; i++)
+    {
+        int next = (i + 1) % count;
+        if (!visible[i] || !visible[next])
+        {
+            continue;
+        }
+        Vector2d quad[4] = {ground[i], ground[next], top[next], top[i]};
+        hit = IsPointInPolygon(pixel, quad, ZERO_VECTOR_2D, 4);
+    }
+
+    if (hit && out_depth)
+    {
+        *out_depth = depth_sum / (float)count;
+    }
+    return hit;
+}

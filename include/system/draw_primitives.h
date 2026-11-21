@@ -43,6 +43,27 @@ void DrawTextureInWorld(TextureId texture_id, Vector2d world_centre, Vector2d wo
 void DrawUprightSpriteInWorld(TextureId texture_id, Vector2d ground_position, Vector2d world_size,
                               Matrix3x3 space_to_pixel_mtx, ColourRgba tint, float world_rotation_radians);
 
+// ---- Extruded polygons ----------------------------------------------------------------------------
+// A footprint polygon drawn as a solid under a tilted (projective) camera. `up_column` is the world's height column
+// (ResolveWorldHeightColumn); with it, a point lifted by h projects from  M*(x, y, 1) + h * up_column.
+
+// `matrix` with every point raised by `height` (world-local units): the translation column gains height * up_column.
+// Drawing the flat footprint with the raised matrix draws the ROOF.
+Matrix3x3 RaiseMatrix(Matrix3x3 matrix, Vector3d up_column, float height);
+
+// Draw the WALLS of the footprint `vertices` (world-local, `count` of them, in the same space as `matrix`) from the
+// ground up to `height`, far to near, each shaded by a fixed sun direction and outlined in `line`. Draw the roof
+// afterwards with RaiseMatrix. Does nothing under an affine (flat top-down) matrix, where the footprint is just
+// drawn flat. Wall visibility relies on drawing order, which is exact for convex footprints.
+void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix3x3 matrix, Vector3d up_column,
+                       ColourRgba fill, ColourRgba line);
+
+// True when the screen pixel lies on the roof or any wall of the extruded footprint (the exact shape
+// DrawExtrudedWalls plus the roof draw). `out_depth` receives the average ground depth (matrix w; smaller = nearer).
+// False under an affine matrix, where nothing is extruded.
+bool ExtrudedPolygonHitTest(const Vector2d *vertices, int count, float height, Matrix3x3 matrix, Vector3d up_column,
+                            Vector2d pixel, float *out_depth);
+
 // The screen rectangle (pixels, min = top-left, max = bottom-right) a standing sprite occupies under a
 // projective matrix, plus its depth (matrix w; smaller = nearer). Exactly what DrawUprightSpriteInWorld
 // draws, so picking uses the same footprint. Returns false under an affine matrix (nothing stands up) or

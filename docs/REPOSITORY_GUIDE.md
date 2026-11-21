@@ -353,6 +353,14 @@ The block is applied in `EntityFactory_Create` BEFORE the components attach, so 
 { "flags": { "roles": ["wall"], "constraints": ["static"], "selectable": false } }
 ```
 
+### Extrusion component (buildings)
+
+An `ExtrusionComponent` (`entities/extrusion.h`, `ENTITY_COMPONENT_EXTRUSION`) gives a polygon entity a visual `height` in world units. It is purely visual: the collider, spatial map and everything else stay the flat footprint. Under a flat top-down camera the entity draws as it always did. Under a tilted (projective) camera `DrawNewtonoids` queues it with the standing sprites and draws it as a solid in depth order: the walls (`DrawExtrudedWalls`, far to near, each shaded by a fixed sun direction) and then the roof, which is the flat footprint drawn with a raised matrix (`RaiseMatrix`). Walls are exact for convex footprints (the roof and near walls cover the back walls, so no back-face test is needed).
+
+The camera lifts a point with a `height column` (`Camera_GetHeightColumn` in view units, scaled per world by `ResolveWorldHeightColumn`): a point of height h projects from `M * (x, y, 1) + h * column` followed by the usual divide, so raising a whole footprint is just adding `h * column` to the matrix's translation column. Selection tests the exact roof and wall shapes (`ExtrudedPolygonHitTest` from `PickUprightSpriteAt`). An entity with a drawable sprite keeps drawing its sprite; extrusion applies to sprite-less polygons.
+
+Prefab: `{ "components": { "extrusion": { "height": 2.5 } } }` (positive, finite). COMP view: an EXTRUSION section with a Height field (default 2.0 when added).
+
 ### Projectile templates (data-driven)
 
 A projectile template is one JSON file in `src/engine/projectiles/` (a separate folder from `prefabs/`, so templates never appear in the spawn-tool prefab list). CMake copies the folder beside the exe next to `prefabs/` (a POST_BUILD step, like the prefabs). It runs when the exe is relinked, so after editing only a JSON file, build once with a source change or copy the folder by hand. A new file needs no re-configure.

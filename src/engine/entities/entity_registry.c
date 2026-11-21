@@ -57,6 +57,7 @@ typedef struct EntityRegistry
     ComponentStore damage_components;
     ComponentStore projectile_components;
     ComponentStore launcher_components;
+    ComponentStore extrusion_components;
     bool is_initialised;        // Initialisation state flag.
 } EntityRegistry;
 
@@ -288,7 +289,8 @@ void EntityRegistry_Init(void)
         ComponentStore_Init(&registry.sprite_components, sizeof(SpriteComponent), 8) &&
         ComponentStore_Init(&registry.damage_components, sizeof(DamageComponent), 8) &&
         ComponentStore_Init(&registry.projectile_components, sizeof(ProjectileComponent), 8) &&
-        ComponentStore_Init(&registry.launcher_components, sizeof(LauncherComponent), 8);
+        ComponentStore_Init(&registry.launcher_components, sizeof(LauncherComponent), 8) &&
+        ComponentStore_Init(&registry.extrusion_components, sizeof(ExtrusionComponent), 8);
 
     if (!component_stores_ready)
     {
@@ -303,6 +305,7 @@ void EntityRegistry_Init(void)
         ComponentStore_Clear(&registry.damage_components);
         ComponentStore_Clear(&registry.projectile_components);
         ComponentStore_Clear(&registry.launcher_components);
+        ComponentStore_Clear(&registry.extrusion_components);
         ClearSlotMap(&registry.id_slots);
         return;
     }
@@ -329,6 +332,7 @@ void EntityRegistry_Shutdown(void)
     ComponentStore_Clear(&registry.damage_components);
     ComponentStore_Clear(&registry.projectile_components);
     ComponentStore_Clear(&registry.launcher_components);
+    ComponentStore_Clear(&registry.extrusion_components);
     registry.is_initialised = false;
 }
 
@@ -537,6 +541,8 @@ bool EntityRegistry_AttachComponent(EntityId entity_id, EntityComponentType type
         return EntityRegistry_AttachProjectile(entity_id, (const ProjectileComponent *)component_data);
     case ENTITY_COMPONENT_LAUNCHER:
         return EntityRegistry_AttachLauncher(entity_id, (const LauncherComponent *)component_data);
+    case ENTITY_COMPONENT_EXTRUSION:
+        return EntityRegistry_AttachExtrusion(entity_id, (const ExtrusionComponent *)component_data);
     case ENTITY_COMPONENT_NONE:
     default:
         return false;
@@ -568,6 +574,8 @@ void *EntityRegistry_GetComponent(EntityId entity_id, EntityComponentType type)
         return (void *)EntityRegistry_GetProjectile(entity_id);
     case ENTITY_COMPONENT_LAUNCHER:
         return (void *)EntityRegistry_GetLauncher(entity_id);
+    case ENTITY_COMPONENT_EXTRUSION:
+        return (void *)EntityRegistry_GetExtrusion(entity_id);
     case ENTITY_COMPONENT_NONE:
     default:
         return NULL;
@@ -599,6 +607,8 @@ bool EntityRegistry_RemoveComponent(EntityId entity_id, EntityComponentType type
         return EntityRegistry_RemoveProjectile(entity_id);
     case ENTITY_COMPONENT_LAUNCHER:
         return EntityRegistry_RemoveLauncher(entity_id);
+    case ENTITY_COMPONENT_EXTRUSION:
+        return EntityRegistry_RemoveExtrusion(entity_id);
     case ENTITY_COMPONENT_NONE:
     default:
         return false;
@@ -1208,6 +1218,39 @@ bool EntityRegistry_RemoveDamage(EntityId entity_id)
     }
 
     return ComponentStore_Remove(&registry.damage_components, entity_id);
+}
+
+// ============================================================================
+// Component Accessors - Extrusion Component
+// ============================================================================
+
+// Attach an ExtrusionComponent to an EntityId. Returns false if invalid or already attached.
+// No lifecycle hook: a visual height sets no capability flag and changes no physics.
+bool EntityRegistry_AttachExtrusion(EntityId entity_id, const ExtrusionComponent *extrusion)
+{
+    return registry.is_initialised && ExtrusionComponent_IsValid(extrusion) &&
+           EntityRegistry_IsIdActive(entity_id) &&
+           ComponentStore_Attach(&registry.extrusion_components, entity_id, extrusion);
+}
+
+// Retrieve the ExtrusionComponent attached to an EntityId, or NULL if not attached.
+ExtrusionComponent *EntityRegistry_GetExtrusion(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return NULL;
+    }
+    return (ExtrusionComponent *)ComponentStore_Get(&registry.extrusion_components, entity_id);
+}
+
+// Remove the ExtrusionComponent from an EntityId. Returns false if none was attached.
+bool EntityRegistry_RemoveExtrusion(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return false;
+    }
+    return ComponentStore_Remove(&registry.extrusion_components, entity_id);
 }
 
 // ============================================================================

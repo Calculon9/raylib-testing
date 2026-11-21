@@ -8,6 +8,9 @@
     "constraints": ["static"]
   },
   "components": {
+    "extrusion": {
+      "height": 2.5
+    },
     "physics": {
       "width": 3.0,
       "height": 2.0,

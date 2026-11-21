@@ -282,6 +282,23 @@ Matrix3x3 ResolveWorldToPixelMatrix(const World2d *world, const Camera2d *univer
     return MatrixMultiply_3x3_3x3(camera_to_pixel, world->tunnel.source_to_dest_mtx);
 }
 
+// The pixel-space column for one world-local unit of height (see world.h).
+Vector3d ResolveWorldHeightColumn(const World2d *world, const Camera2d *universe_camera)
+{
+    if (!world || !universe_camera)
+    {
+        return (Vector3d){0.0f, 0.0f, 0.0f};
+    }
+
+    Vector3d per_view_unit = Camera_GetHeightColumn(universe_camera, game_viewport.tunnel.source_to_dest_mtx);
+    // View units per world-local unit: the camera zoom (view units per universe unit) times how many universe
+    // units one local unit spans (the length of the world's local-to-root x basis).
+    const Matrix3x3 *to_root = &world->tunnel.source_to_dest_mtx;
+    float local_scale = sqrtf((to_root->col1.x * to_root->col1.x) + (to_root->col1.y * to_root->col1.y));
+    float scale = universe_camera->zoom * local_scale;
+    return (Vector3d){per_view_unit.x * scale, per_view_unit.y * scale, per_view_unit.z * scale};
+}
+
 // Invert the world-to-pixel transform for screen-to-world input conversion.
 Matrix3x3 ResolvePixelToWorldMatrix(const World2d *world, const Camera2d *universe_camera)
 {

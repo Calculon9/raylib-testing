@@ -60,7 +60,9 @@ typedef struct World2d
     EntityId camera_marker_id; // Entity ID of this world's camera-position marker, if any.
 } World2d;
 
-void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx);
+// `height_column` is the world's ResolveWorldHeightColumn (zero under a flat camera): entities with an ExtrusionComponent
+// are drawn as solids with it under a tilted camera.
+void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d height_column);
 
 // Shared tile palette accessors, backed by the data-driven tile catalogue (tile_catalogue.c).
 // TilePalette_TypeCount returns the number of palette entries (valid tile_type values are
