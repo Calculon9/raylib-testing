@@ -1,16 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
     <!-- Describes the Utility panel (bottom band); runtime wiring is in utility_panel_system.c.      -->
-    <!-- Four tabs: PERF (Performance card), STYLE (post-processing), STATS and LOG (log level toggles). -->
+    <!-- Three tabs: PERF (Performance card), STATS and LOG (log level toggles). World style lives in visual_panel.xml. -->
     <!-- PERF: one CARD with a title and three read-only stacked fields. Each field's text comes     -->
     <!-- from a utility.* query binding (a BIND_STRING shim in C) that refreshes every 20 frames.     -->
-    <!-- STYLE: preset chips (wired in C by id) and three editable fields bound to the live          -->
-    <!-- post-process parameters (postfx.* bindings, query + write sink).                            -->
 <!-- padding="0" keeps the sheet's historic 5 px inset (the C-built panel had no 1 px host padding). -->
 <ViewHost id="utility_panel" layout="stack" initial-view="utility_view" padding="0">
     <!-- Tabs. Option order MUST equal the View order below (option index == view index). -->
     <ViewSelector id="utility_panel_views" type="enumerate" layout="inline_wrap" gap="0,0" width="fill" height="hug">
         <Option text="PERF" view="utility_view" width="hug" />
-        <Option text="STYLE" view="style_view" width="hug" />
         <Option text="STATS" view="stats_view" width="hug" />
         <Option text="LOG" view="log_view" width="hug" />
     </ViewSelector>
@@ -24,20 +21,6 @@
         </Container>
     </View>
 
-    <View id="style_view" enabled="false" scroll="y" style="sheet">
-        <Container id="style_card" style="card">
-            <Label text="World Style" style="title" />
-            <!-- Preset chips: the active one is highlighted from C (none highlighted = custom values). -->
-            <Container id="style_chips" width="fill" height="hug" style="chip-grid" columns="3">
-                <Button type="simple" id="style_none" text="OFF" />
-                <Button type="simple" id="style_16bit" text="16-BIT" />
-                <Button type="simple" id="style_8bit" text="8-BIT" />
-            </Container>
-            <TextField id="style_pixel" label="Pixel" type="float" io="safe" binding="postfx.pixel_size" />
-            <TextField id="style_levels" label="Levels" type="float" io="safe" binding="postfx.levels" />
-            <TextField id="style_dither" label="Dither" type="float" io="safe" binding="postfx.dither" />
-        </Container>
-    </View>
     <!-- STATS: read-only aggregates of the scope (selected entities, else the context world). Each field's -->
     <!-- text is a stats.* query binding, recomputed by utility_panel_system.c only while this tab is shown. -->
     <View id="stats_view" enabled="false" scroll="y" style="sheet">

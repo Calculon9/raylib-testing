@@ -2,7 +2,7 @@
 *
 UTILITY PANEL SYSTEM MODULE (implementation)
 *
-Loads utility_panel.xml (PERF / STYLE / STATS / LOG tabs; LOG holds one toggle chip per log level) and mounts it on the utility viewport through the
+Loads utility_panel.xml (PERF / STATS / LOG tabs; LOG holds one toggle chip per log level) and mounts it on the utility viewport through the
 shared panel builder. The three read-only fields (Mem / Fps / Ftime) are bound to BIND_STRING query
 shims, so the panel owns no C-built elements; each shim reformats its value every
 UTILITY_STATS_REFRESH_FRAMES frames and returns the cached text in between. The STATS tab binds
@@ -16,7 +16,6 @@ while that tab is shown.
 #include <string.h>
 
 #include "common/log.h"
-#include "system/post_process.h"
 #include "system/stats_system.h"
 #include "system/ui/panel_shared.h"
 #include "system/ui/ui_loader.h"
@@ -36,14 +35,6 @@ static ViewHostSystem *utility_panel = NULL;
 static char utility_mem_text[32];
 static char utility_fps_text[32];
 static char utility_ftime_text[32];
-
-// STYLE tab state: the preset chips (one per preset below), the preset each one applies, and the
-// style whose chip colours were last applied (so roles are only re-applied on change).
-#define UTILITY_STYLE_CHIP_COUNT 3
-static UIElement *utility_style_chip[UTILITY_STYLE_CHIP_COUNT] = {NULL};
-static const PostFxStyle utility_style_chip_style[UTILITY_STYLE_CHIP_COUNT] = {
-    POSTFX_STYLE_NONE, POSTFX_STYLE_16BIT, POSTFX_STYLE_8BIT};
-static int utility_shown_style = -1; // -1 = chip colours never applied yet
 
 // STATS tab state. The aggregates are recomputed only while the tab is shown, at most every
 // UTILITY_STATS_TAB_PERIOD seconds; the text buffers keep the last values in between.
@@ -72,14 +63,6 @@ static UIElement *utility_log_chip[LOG_LEVEL_COUNT] = {NULL};
 static const LogLevel utility_log_chip_level[LOG_LEVEL_COUNT] = {
     LOG_LEVEL_ERROR, LOG_LEVEL_WARN, LOG_LEVEL_INFO, LOG_LEVEL_PROFILE};
 static int utility_shown_log_mask = -1;
-
-// Keys carried by the postfx.* bindings.
-typedef enum UtilityPostFxField
-{
-    UTILITY_POSTFX_PIXEL_SIZE,
-    UTILITY_POSTFX_LEVELS,
-    UTILITY_POSTFX_DITHER,
-} UtilityPostFxField;
 
 // True on frames where the telemetry text should be reformatted: every UTILITY_STATS_REFRESH_FRAMES
 // frames, or whenever the buffer has never been filled (so a fresh panel never shows a blank value).
@@ -119,20 +102,6 @@ static BindingValue Utility_QueryFtime(int key)
         snprintf(utility_ftime_text, sizeof(utility_ftime_text), "%.2f", (double)(frame_counter.delta_time * 1000));
     }
     return (BindingValue){ .type = BIND_STRING, .as.s = utility_ftime_text };
-}
-
-// Query for a post-process parameter (shown in the STYLE tab).
-static BindingValue Utility_QueryPostFx(int key)
-{
-    PostFxParams params = PostFX_GetParams();
-    float value = 0.0f;
-    switch ((UtilityPostFxField)key)
-    {
-    case UTILITY_POSTFX_PIXEL_SIZE: value = params.pixel_size; break;
-    case UTILITY_POSTFX_LEVELS: value = params.colour_levels; break;
-    case UTILITY_POSTFX_DITHER: value = params.dither_strength; break;
-    }
-    return (BindingValue){ .type = BIND_FLOAT, .as.f = value };
 }
 
 // Query for a STATS tab value: returns the text last formatted by Utility_RefreshStats.
@@ -182,27 +151,7 @@ static void Utility_RefreshStats(void)
     snprintf(t[UTILITY_STATS_MAX_SPEED], 32, "%.2f", (double)stats.max_speed);
 }
 
-// Commit path for the editable post-process fields. The setters clamp to a valid range and the
-// field re-reads the clamped value through the query. Typing a value also enables the effect, so an
-// edit is visible straight away.
-static bool Utility_WritePostFx(int key, BindingValue value)
-{
-    if (value.type != BIND_FLOAT)
-    {
-        return false; // Reject: the field reverts.
-    }
-    switch ((UtilityPostFxField)key)
-    {
-    case UTILITY_POSTFX_PIXEL_SIZE: PostFX_SetPixelSize(value.as.f); break;
-    case UTILITY_POSTFX_LEVELS: PostFX_SetColourLevels(value.as.f); break;
-    case UTILITY_POSTFX_DITHER: PostFX_SetDitherStrength(value.as.f); break;
-    default: return false;
-    }
-    PostFX_SetEnabled(true);
-    return true;
-}
-
-// Resolve the panel's binding names ("utility.*" telemetry and "postfx.*" style parameters) to the
+// Resolve the panel's binding names ("utility.*" telemetry and "stats.*" values) to the
 // query shims above; anything else is unresolved.
 static UIBinding Utility_ResolveBinding(const char *binding_string, UILoaderContext *ctx)
 {
@@ -223,27 +172,6 @@ static UIBinding Utility_ResolveBinding(const char *binding_string, UILoaderCont
                     .query = sources[i].query,
                     .query_key = 0,
                     .value_type = BIND_STRING,
-                };
-            }
-        }
-
-        // Editable float parameters: one query + one write sink, told apart by the key.
-        static const struct { const char *name; UtilityPostFxField key; } postfx_sources[] = {
-            {"postfx.pixel_size", UTILITY_POSTFX_PIXEL_SIZE},
-            {"postfx.levels", UTILITY_POSTFX_LEVELS},
-            {"postfx.dither", UTILITY_POSTFX_DITHER},
-        };
-        for (size_t i = 0; i < ARRAY_COUNT(postfx_sources); i++)
-        {
-            if (!strcmp(binding_string, postfx_sources[i].name))
-            {
-                return (UIBinding){
-                    .kind = UI_BIND_SRC_QUERY,
-                    .query = Utility_QueryPostFx,
-                    .query_key = (int)postfx_sources[i].key,
-                    .value_type = BIND_FLOAT,
-                    .write = Utility_WritePostFx,
-                    .write_key = (int)postfx_sources[i].key,
                 };
             }
         }
@@ -275,62 +203,6 @@ static int Utility_ResolveCommand(const char *cmd_string, UILoaderContext *ctx)
     (void)cmd_string;
     (void)ctx;
     return 0;
-}
-
-// A preset chip was clicked: apply the preset it carries (OFF turns the pass off).
-static void Utility_HandleStyleChipClick(UIElement *chip)
-{
-    if (chip && chip->interaction_user_data)
-    {
-        PostFX_SetStyle(*(const PostFxStyle *)chip->interaction_user_data);
-    }
-}
-
-// Acquire the STYLE tab's elements by id, wire the chip clicks and set the float display precision
-// (the loader attaches bindings with precision 0, which would show 0.5 as a whole number).
-static void Utility_RegisterStyleElements(UIElement *root)
-{
-    static const char *chip_ids[UTILITY_STYLE_CHIP_COUNT] = {"style_none", "style_16bit", "style_8bit"};
-    for (int i = 0; i < UTILITY_STYLE_CHIP_COUNT; i++)
-    {
-        utility_style_chip[i] = PanelShared_Find(root, "UtilityPanel", chip_ids[i]);
-        if (utility_style_chip[i])
-        {
-            utility_style_chip[i]->on_click = Utility_HandleStyleChipClick;
-            utility_style_chip[i]->interaction_user_data = (void *)&utility_style_chip_style[i];
-        }
-    }
-
-    static const char *field_ids[3] = {"style_pixel", "style_levels", "style_dither"};
-    for (int i = 0; i < 3; i++)
-    {
-        UIElement *field = PanelShared_Find(root, "UtilityPanel", field_ids[i]);
-        if (field && field->data.textbox.binding)
-        {
-            field->data.textbox.binding->precision = (i == 2) ? 2 : 1;
-        }
-    }
-    utility_shown_style = -1; // Force the chip colours to be applied on the next draw.
-}
-
-// Highlight the chip for the active style (ACTIVE amber) and dim the rest (INACTIVE teal). Custom
-// values highlight no chip. Only re-applied when the style changes.
-static void Utility_RefreshStyleChips(void)
-{
-    int style = (int)PostFX_GetStyle();
-    if (style == utility_shown_style || !utility_panel)
-    {
-        return;
-    }
-    utility_shown_style = style;
-    for (int i = 0; i < UTILITY_STYLE_CHIP_COUNT; i++)
-    {
-        if (utility_style_chip[i])
-        {
-            UIElement_ApplyRoleColours(utility_style_chip[i], utility_panel->palette,
-                                       (int)utility_style_chip_style[i] == style ? UI_ROLE_ACTIVE : UI_ROLE_INACTIVE);
-        }
-    }
 }
 
 // A log chip was clicked: flip the level it carries. The colours follow on the next refresh.
@@ -396,7 +268,7 @@ void InitUtilityPanel(void)
         .host_padding = {5.0f, 5.0f},
         .resolve_binding = Utility_ResolveBinding,
         .resolve_command = Utility_ResolveCommand,
-        .on_view_selected = ViewHostSystem_HandleViewSelected, // PERF | STYLE tab clicks
+        .on_view_selected = ViewHostSystem_HandleViewSelected, // PERF | STATS | LOG tab clicks
     };
     ViewSelector *selector = NULL;
     UIElement *root = NULL;
@@ -405,7 +277,6 @@ void InitUtilityPanel(void)
     {
         return;
     }
-    Utility_RegisterStyleElements(root);
     Utility_RegisterLogElements(root);
     utility_stats_view = PanelShared_Find(root, "UtilityPanel", "stats_view");
     utility_stats_last_time = -1.0;
@@ -422,10 +293,6 @@ void DestroyUtilityPanel(void)
     utility_mem_text[0] = '\0';
     utility_fps_text[0] = '\0';
     utility_ftime_text[0] = '\0';
-    for (int i = 0; i < UTILITY_STYLE_CHIP_COUNT; i++)
-    {
-        utility_style_chip[i] = NULL;
-    }
     for (int i = 0; i < LOG_LEVEL_COUNT; i++)
     {
         utility_log_chip[i] = NULL;
@@ -437,12 +304,11 @@ void DestroyUtilityPanel(void)
     }
 }
 
-// Refresh the STYLE chips and (while shown) the STATS values, then draw the panel.
+// Refresh the LOG chips and (while shown) the STATS values, then draw the panel.
 void DrawUtilityPanel(void)
 {
     if (utility_panel)
     {
-        Utility_RefreshStyleChips();
         Utility_RefreshLogChips();
         Utility_RefreshStats();
         ViewHostSystem_Draw(utility_panel);

@@ -213,6 +213,37 @@ void Controller_Tilt(CameraController *ctrl, float delta)
     UpdateCameraFull(ctrl->camera);
 }
 
+void Controller_SetTilt(CameraController *ctrl, float tilt_radians)
+{
+    if (!ctrl || !ctrl->camera || !isfinite(tilt_radians))
+        return;
+    ctrl->camera->tilt = fminf(CAMERA_MAX_TILT, fmaxf(0.0f, tilt_radians));
+    UpdateCameraFull(ctrl->camera);
+}
+
+void Controller_SetDistance(CameraController *ctrl, float distance)
+{
+    if (!ctrl || !ctrl->camera || !isfinite(distance))
+        return;
+    ctrl->camera->distance = fminf(CAMERA_MAX_DISTANCE, fmaxf(CAMERA_MIN_DISTANCE, distance));
+    UpdateCameraFull(ctrl->camera);
+}
+
+void Controller_SetRotation(CameraController *ctrl, float rotation_radians)
+{
+    if (!ctrl || !ctrl->camera || !isfinite(rotation_radians))
+        return;
+    ctrl->camera->rotation = rotation_radians;
+    UpdateCameraFull(ctrl->camera);
+}
+
+void Controller_SetZoom(CameraController *ctrl, float zoom)
+{
+    if (!ctrl || !isfinite(zoom) || zoom <= 0.0f)
+        return;
+    ctrl->target_zoom = zoom;
+}
+
 void Controller_Update(CameraController *ctrl)
 {
     if (!ctrl || !ctrl->camera)

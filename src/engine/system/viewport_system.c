@@ -27,7 +27,8 @@ typedef struct ViewportLayoutConfig
     float info_strip_logical_height;   // Logical (game-unit) height of the top info-strip band (was 0.9f).
     float toolbar_logical_width;   // Logical (game-unit) height of the top info-strip band (was 0.9f).
     float entity_panel_height_factor;  // Bottom entity-panel height as a fraction of logical height (was inline 0.275f).
-    float utility_panel_height_factor; // Right-column PERF/STYLE/STATS host height as a fraction of logical height (World Manager takes the rest).
+    float utility_panel_height_factor; // Right-column PERF/STATS/LOG host height as a fraction of logical height (World Manager takes the rest).
+    float visual_panel_height_factor;  // Left-column STYLE/CAMERA host height as a fraction of logical height (the Entity Manager takes the rest).
     float min_band_logical;            // Minimum logical height of a carved band (was inline fmaxf(1.0f, ...)).
     float band_edge_gap_logical;       // Logical gap reserved so a band never swallows its column (was the inline -1.0f gaps).
 } ViewportLayoutConfig;
@@ -46,6 +47,7 @@ static ViewportLayoutConfig g_viewport_layout_config = {
     .toolbar_logical_width      = 0.8f,
     .entity_panel_height_factor = 0.275f,
     .utility_panel_height_factor = 0.45f,
+    .visual_panel_height_factor = 0.45f,
     .min_band_logical           = 1.0f,
     .band_edge_gap_logical      = 1.0f,
 };
@@ -77,6 +79,7 @@ ViewportRegion state_manager_viewport = {0};
 ViewportRegion rpanel_viewport = {0};
 ViewportRegion entity_panel_viewport = {0};
 ViewportRegion utility_panel_viewport = {0};
+ViewportRegion visual_panel_viewport = {0};
 ViewportRegion info_strip_viewport = {0};
 ViewportRegion detail_strip_viewport = {0};
 ViewportRegion toolbar_viewport = {0};
@@ -216,6 +219,7 @@ typedef enum DockRegionId
     DOCK_REGION_DETAIL_STRIP,
     DOCK_REGION_ENTITY_PANEL,
     DOCK_REGION_UTILITY_PANEL,
+    DOCK_REGION_VISUAL_PANEL,
     DOCK_REGION_COUNT
 } DockRegionId;
 
@@ -261,6 +265,7 @@ static const DockRegionDesc g_dock_region_desc[DOCK_REGION_COUNT] = {
     [DOCK_REGION_DETAIL_STRIP]  = {&detail_strip_viewport,  VIEWPORT_SPACE_STATE_MANAGER,       false, false, false},
     [DOCK_REGION_ENTITY_PANEL]  = {&entity_panel_viewport,  VIEWPORT_SPACE_ENTITY_PANEL, false, false, false},
     [DOCK_REGION_UTILITY_PANEL] = {&utility_panel_viewport, VIEWPORT_SPACE_ENTITY_PANEL, false, false, false},
+    [DOCK_REGION_VISUAL_PANEL]  = {&visual_panel_viewport,  VIEWPORT_SPACE_ENTITY_PANEL, false, false, false},
 };
 
 static void DrawViewportRegionGrid(Vector2d origin, Vector2d basis_u, Vector2d basis_v, Vector2d local_resolution,
@@ -473,11 +478,13 @@ static void SolveDockLayout(const DockRow *rows, int row_count,
                 d->region->local_resolution = d->region->resolution;                            \
         } while (0)
 
-    // Step 1 - STATE_MANAGER (SCREEN / LEFT / RATIO): far left, width by the live left-panel ratio,
-    // full height. Hosts the Entity Mgmt (State Manager) panel.
+    // Step 1 - STATE_MANAGER (SCREEN / LEFT / RATIO): far left, width by the live left-panel ratio.
+    // Hosts the Entity Mgmt (State Manager) panel. Its bottom edge stops at isual_top, where the
+    // STYLE / CAMERA host (visual panel) begins, mirroring the right column's utility host.
+    float visual_top = logical_screen.y - fmaxf(cfg->min_band_logical, floorf(logical_screen.y * cfg->visual_panel_height_factor));
     DOCK_WRITE_REGION(DOCK_REGION_STATE_MANAGER,
                       ZERO_VECTOR_2D,
-                      ((Vector2d){floorf(left_panel_ratio * logical_screen.x), logical_screen.y}));
+                      ((Vector2d){floorf(left_panel_ratio * logical_screen.x), visual_top}));
 
     // Step 2 - RPANEL (SCREEN / RIGHT): mirror of the left panel at the right edge. Its width is
     // the SOLVED left-panel resolution (not right_panel_ratio * width), exactly as before.
@@ -552,6 +559,11 @@ static void SolveDockLayout(const DockRow *rows, int row_count,
     DOCK_WRITE_REGION(DOCK_REGION_UTILITY_PANEL,
                       ((Vector2d){logical_screen.x - utility_width, utility_top}),
                       logical_screen);
+    // VISUAL_PANEL (SCREEN / BOTTOM-LEFT): the left column's bottom host, the width of the State Manager
+    // above it, from isual_top to the screen bottom.
+    DOCK_WRITE_REGION(DOCK_REGION_VISUAL_PANEL,
+                      ((Vector2d){0.0f, visual_top}),
+                      ((Vector2d){state_manager_viewport.local_end.x, logical_screen.y}));
 
     #undef DOCK_WRITE_REGION
 }
@@ -625,6 +637,8 @@ void InitViewportLayout(int screen_width, int screen_height, int game_pixels_per
         {DOCK_REGION_ENTITY_PANEL, DOCK_EDGE_BOTTOM, DOCK_SIZE_LOGICAL, DOCK_REF_SCREEN_WIDTH, 0.0f, DOCK_WITHIN_SCREEN},
         // UTILITY_PANEL: bottom band of the whole screen; carries the band height only.
         {DOCK_REGION_UTILITY_PANEL, DOCK_EDGE_BOTTOM, DOCK_SIZE_LOGICAL, DOCK_REF_SCREEN_WIDTH, 0.0f, DOCK_WITHIN_SCREEN},
+        // VISUAL_PANEL: bottom of the left column; carries the band height only (set by the solver).
+        {DOCK_REGION_VISUAL_PANEL, DOCK_EDGE_BOTTOM, DOCK_SIZE_LOGICAL, DOCK_REF_SCREEN_WIDTH, 0.0f, DOCK_WITHIN_SCREEN},
     };
 
     SolveDockLayout(dock_rows, DOCK_REGION_COUNT,

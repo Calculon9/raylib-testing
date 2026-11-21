@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+    <!-- Describes the Visual panel (bottom of the left column); runtime wiring is in visual_panel_system.c. -->
+    <!-- Look-and-feel controls that are not tied to a selection. Tabs: STYLE (world render style) and      -->
+    <!-- CAMERA (the universe camera and its perspective ground view).                                      -->
+    <!-- STYLE: preset chips (wired in C by id) and three editable fields bound to the live                 -->
+    <!-- post-process parameters (postfx.* bindings, query + write sink).                                   -->
+    <!-- CAMERA: three cards. VIEW (focus, zoom, yaw), PERSPECTIVE (FLAT / RESET chips, tilt, distance,    -->
+    <!-- and read-only mode, horizon and far limit) and PROBE (read-only visible ground box and the ground  -->
+    <!-- point and depth under the pointer). cam.* bindings: numbers are editable, the rest are text.       -->
+<!-- padding="0" keeps the sheet's historic 5 px inset, as in the utility panel. -->
+<ViewHost id="visual_panel" layout="stack" initial-view="style_view" padding="0">
+    <!-- Tabs. Option order MUST equal the View order below (option index == view index). -->
+    <ViewSelector id="visual_panel_views" type="enumerate" layout="inline_wrap" gap="0,0" width="fill" height="hug">
+        <Option text="STYLE" view="style_view" width="hug" />
+        <Option text="CAMERA" view="camera_view" width="hug" />
+    </ViewSelector>
+
+    <View id="style_view" scroll="y" style="sheet">
+        <Container id="style_card" style="card">
+            <Label text="World Style" style="title" />
+            <!-- Preset chips: the active one is highlighted from C (none highlighted = custom values). -->
+            <Container id="style_chips" width="fill" height="hug" style="chip-grid" columns="3">
+                <Button type="simple" id="style_none" text="OFF" />
+                <Button type="simple" id="style_16bit" text="16-BIT" />
+                <Button type="simple" id="style_8bit" text="8-BIT" />
+            </Container>
+            <TextField id="style_pixel" label="Pixel" type="float" io="safe" binding="postfx.pixel_size" />
+            <TextField id="style_levels" label="Levels" type="float" io="safe" binding="postfx.levels" />
+            <TextField id="style_dither" label="Dither" type="float" io="safe" binding="postfx.dither" />
+        </Container>
+    </View>
+
+    <View id="camera_view" enabled="false" scroll="y" style="sheet">
+        <Container id="cam_view_card" style="card">
+            <Label text="Camera" style="title" />
+            <TextField id="cam_focus" label="Focus" io="readonly" binding="cam.focus" />
+            <TextField id="cam_zoom" label="Zoom" type="float" io="safe" binding="cam.zoom" />
+            <TextField id="cam_yaw" label="Yaw" type="float" io="safe" unit="deg" binding="cam.yaw" />
+        </Container>
+        <Container id="cam_persp_card" style="card">
+            <Label text="Perspective" style="title" />
+            <!-- FLAT tilts back to top-down; RESET restores focus, zoom, yaw, tilt and distance. -->
+            <Container id="cam_chips" width="fill" height="hug" style="chip-grid" columns="2">
+                <Button type="simple" id="cam_flat" text="FLAT" />
+                <Button type="simple" id="cam_reset" text="RESET" />
+            </Container>
+            <TextField id="cam_tilt" label="Tilt" type="float" io="safe" unit="deg" binding="cam.tilt" />
+            <TextField id="cam_distance" label="Distance" type="float" io="safe" unit="u" binding="cam.distance" />
+            <TextField id="cam_mode" label="Mode" io="readonly" binding="cam.mode" />
+            <TextField id="cam_horizon" label="Horizon" io="readonly" binding="cam.horizon" />
+            <TextField id="cam_far" label="Far limit" io="readonly" binding="cam.far" />
+        </Container>
+        <Container id="cam_probe_card" style="card">
+            <Label text="Probe" style="title" />
+            <TextField id="cam_visible_min" label="Vis. min" io="readonly" binding="cam.visible_min" />
+            <TextField id="cam_visible_max" label="Vis. max" io="readonly" binding="cam.visible_max" />
+            <TextField id="cam_pointer" label="Pointer" io="readonly" binding="cam.pointer" />
+            <TextField id="cam_depth" label="Depth" io="readonly" binding="cam.depth" />
+        </Container>
+    </View>
+</ViewHost>

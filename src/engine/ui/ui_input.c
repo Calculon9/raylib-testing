@@ -10,6 +10,7 @@
 #include "ui/ui_input.h"
 #include "system/ui_system.h"
 #include "system/ui/utility_panel_system.h"
+#include "system/ui/visual_panel_system.h"
 #include "system/ui/state_manager_system.h"
 #include "system/viewport_system.h"
 #include "system/utility_system.h"
@@ -720,6 +721,7 @@ UIElement *ResolveUIRootTarget(Vector2d mouse_coords)
     UIElement *roots[] = {
         GetPopupMenuRoot(),
         GetUtilityPanelRoot(),
+        GetVisualPanelRoot(),
         GetStateManagerRoot(),
         GetWorldManagerRoot(),
         GetToolbarRoot()};

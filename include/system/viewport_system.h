@@ -45,6 +45,9 @@ extern ViewportRegion state_manager_viewport;
 extern ViewportRegion rpanel_viewport;
 extern ViewportRegion entity_panel_viewport;
 extern ViewportRegion utility_panel_viewport;
+// Left-column host below the State Manager (same width, same height factor as the utility host on the
+// right): the STYLE / CAMERA tabs of the visual panel.
+extern ViewportRegion visual_panel_viewport;
 // Thin horizontal band across the top of the central column (between the left and right
 // panels) that hosts the read-only info strip. Carved out of the game viewport's top so the
 // strip never overlaps the world render region.

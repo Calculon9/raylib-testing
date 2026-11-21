@@ -163,6 +163,11 @@ void SyncUniverseCameraToViewport(void)
     Camera_SetSourceFrame(&G_Universe.camera, &G_Universe.camera.frame);
 }
 
+CameraController *GetUniverseCameraController(void)
+{
+    return &cam_ctrl;
+}
+
 bool SetUniverseCameraBasis(Basis2d basis)
 {
     Basis2d normalised_basis;

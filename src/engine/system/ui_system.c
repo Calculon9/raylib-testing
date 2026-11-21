@@ -16,6 +16,7 @@
 #include "system/ui/state_manager_system.h"
 #include "system/view_host_system.h"
 #include "system/ui/utility_panel_system.h"
+#include "system/ui/visual_panel_system.h"
 #include "entities/entity_factory.h"
 #include "system/ui/popup_menu.h"
 #include "system/ui/info_strip_system.h"
@@ -755,6 +756,7 @@ void InitUI(void)
     UIState_SetSelection(NULL, NULL, -1);
     G_UIState.focused_element = NULL;
     InitUtilityPanel();
+    InitVisualPanel();
     InitWorldManagerSystem();
     InitStateManagerSystem();
     InitPopupMenu();
@@ -779,6 +781,7 @@ void DestroyUI(void)
     // Each panel owns and disposes its root, views, selectors, and cached pointers.
     DestroyWorldManagerSystem();
     DestroyUtilityPanel();
+    DestroyVisualPanel();
     DestroyPopupMenu();
     DestroyStateManagerSystem();
     DestroyInfoStrip();
@@ -841,6 +844,7 @@ InputRouteResult UpdateUISystem(const InputFrame *input)
                         ViewportRegion_ContainsPixel(&state_manager_viewport, input->pointer_position) ||
                         ViewportRegion_ContainsPixel(&rpanel_viewport, input->pointer_position) ||
                         ViewportRegion_ContainsPixel(&utility_panel_viewport, input->pointer_position) ||
+                        ViewportRegion_ContainsPixel(&visual_panel_viewport, input->pointer_position) ||
                         // Popup: treat the click as UI when the pointer is over ANY popup
                         // element (main column OR a submenu), not just the popup root's box.
                         // The root is a FILL element shifted to the click point, so its box
@@ -893,6 +897,7 @@ void DrawUI()
     DrawWorldManagerSystem();
     DrawStateManagerSystem();
     DrawUtilityPanel();
+    DrawVisualPanel();
     DrawPopupMenu();
     DrawInfoStrip();
     DrawDetailStrip();

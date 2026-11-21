@@ -18,6 +18,8 @@ typedef struct ViewportRegion ViewportRegion;
 // after zoom), so the same numbers behave the same at any window size.
 #define CAMERA_MAX_TILT 1.40f            // ~80 degrees: steeper looks almost horizontal
 #define CAMERA_DEFAULT_DISTANCE 24.0f    // Camera-to-focus distance when `distance` is unset
+#define CAMERA_MIN_DISTANCE 2.0f         // Closest the UI lets the camera sit to its focus
+#define CAMERA_MAX_DISTANCE 200.0f       // Furthest the UI lets the camera sit from its focus
 #define CAMERA_TILT_EPSILON 0.0001f      // Below this the camera is treated as flat top-down
 // Ground beyond this many camera-distances from the camera is not drawn or searched (culling bound).
 #define CAMERA_FAR_DEPTH_RATIO 6.0f
@@ -102,6 +104,12 @@ void Controller_Rotate(CameraController *ctrl, float rotation_angle);
 // Tilt the camera by `delta` radians (positive = further from top-down), clamped to
 // 0 .. CAMERA_MAX_TILT, and rebuild the camera matrices.
 void Controller_Tilt(CameraController *ctrl, float delta);
+// Absolute setters used by the camera UI. Each clamps to its valid range and rebuilds the matrices (zoom
+// sets the smoothed TARGET zoom instead, so the camera eases to it like a scroll zoom).
+void Controller_SetTilt(CameraController *ctrl, float tilt_radians);       // 0 .. CAMERA_MAX_TILT
+void Controller_SetDistance(CameraController *ctrl, float distance);        // CAMERA_MIN_DISTANCE .. CAMERA_MAX_DISTANCE
+void Controller_SetRotation(CameraController *ctrl, float rotation_radians); // yaw, any angle
+void Controller_SetZoom(CameraController *ctrl, float zoom);                 // > 0
 void Controller_FollowTarget(CameraController *ctrl, Vector2d target);
 void Controller_Update(CameraController *ctrl);
 void UpdateCameraFull(Camera2d *cam);

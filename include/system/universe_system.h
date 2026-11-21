@@ -17,6 +17,10 @@ extern ColourRgba camera_marker_colour;
 
 void InitUniverseSystem(void);
 void SyncUniverseCameraToViewport(void);
+
+// The controller that drives the universe camera (smoothed pan / zoom plus tilt, distance and yaw). The
+// camera UI reads and edits the camera through it so its targets stay in step with the camera.
+CameraController *GetUniverseCameraController(void);
 bool SetUniverseCameraBasis(Basis2d basis);
 InputRouteResult UpdateUniverseSystem(const InputFrame *input, InputRouteResult prior_result);
 void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport);
