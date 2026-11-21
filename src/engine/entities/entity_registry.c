@@ -643,7 +643,7 @@ void EntityLifecycle_ApplyAttachedComponent(Newtonoid2d *entity, EntityComponent
         const PortalComponent *portal = (const PortalComponent *)component_data;
         if (portal && portal->lock_position)
         {
-            entity->constraints |= ENTITY_CONSTRAINT_POSITION_LOCKED;
+            entity->constraints |= ENTITY_CONSTRAINT_PINNED;
         }
         break;
     }
@@ -654,7 +654,7 @@ void EntityLifecycle_ApplyAttachedComponent(Newtonoid2d *entity, EntityComponent
         const RotorComponent *rotor = (const RotorComponent *)component_data;
         if (rotor && rotor->lock_position)
         {
-            entity->constraints |= ENTITY_CONSTRAINT_POSITION_LOCKED;
+            entity->constraints |= ENTITY_CONSTRAINT_PINNED;
         }
         if (rotor && rotor->auto_spin && entity->angular_velocity == 0.0f)
         {
@@ -669,7 +669,7 @@ void EntityLifecycle_ApplyAttachedComponent(Newtonoid2d *entity, EntityComponent
         const GearComponent *gear = (const GearComponent *)component_data;
         if (gear && gear->lock_position)
         {
-            entity->constraints |= ENTITY_CONSTRAINT_POSITION_LOCKED;
+            entity->constraints |= ENTITY_CONSTRAINT_PINNED;
         }
         if (gear && gear->auto_spin && entity->angular_velocity == 0.0f)
         {
@@ -751,7 +751,7 @@ void EntityLifecycle_ApplyDetachedComponent(Newtonoid2d *entity, EntityComponent
         // Release position lock unless another surviving component still wants it.
         if (!AnyOtherAttachedComponentWantsLock(entity->id, ENTITY_COMPONENT_PORTAL))
         {
-            entity->constraints &= ~ENTITY_CONSTRAINT_POSITION_LOCKED;
+            entity->constraints &= ~ENTITY_CONSTRAINT_PINNED;
         }
         break;
 
@@ -760,7 +760,7 @@ void EntityLifecycle_ApplyDetachedComponent(Newtonoid2d *entity, EntityComponent
         entity->angular_velocity = 0.0f;
         if (!AnyOtherAttachedComponentWantsLock(entity->id, ENTITY_COMPONENT_ROTOR))
         {
-            entity->constraints &= ~ENTITY_CONSTRAINT_POSITION_LOCKED;
+            entity->constraints &= ~ENTITY_CONSTRAINT_PINNED;
         }
         break;
 
@@ -769,7 +769,7 @@ void EntityLifecycle_ApplyDetachedComponent(Newtonoid2d *entity, EntityComponent
         entity->angular_velocity = 0.0f;
         if (!AnyOtherAttachedComponentWantsLock(entity->id, ENTITY_COMPONENT_GEAR))
         {
-            entity->constraints &= ~ENTITY_CONSTRAINT_POSITION_LOCKED;
+            entity->constraints &= ~ENTITY_CONSTRAINT_PINNED;
         }
         break;
 

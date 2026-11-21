@@ -137,7 +137,7 @@ void PhysicsUpdateJob(void *context, int start, int end)
         // restore authored acceleration afterwards so it is not accumulated
         // repeatedly into the entity's persistent state.
         Vector2d authored_acceleration = obj->acceleration;
-        if (!(obj->constraints & ENTITY_CONSTRAINT_POSITION_LOCKED))
+        if (!(obj->constraints & (ENTITY_CONSTRAINT_PINNED | ENTITY_CONSTRAINT_STATIC)))
         {
             obj->acceleration.y += world->gravity;
         }
@@ -495,6 +495,14 @@ bool DetectCollisionPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, i
     // NONE) is not carried and its pairs expire.
     bool a_is_sensor = (a->capabilities & ENTITY_CAPABILITY_SENSOR) != 0;
     bool b_is_sensor = (b->capabilities & ENTITY_CAPABILITY_SENSOR) != 0;
+
+    // Two STATIC bodies can never move or respond, so overlapping scenery (a row of buildings) needs no SAT and
+    // no contact. A static sensor volume is still tested, as an entrant may be passing through it.
+    if (!a_is_sensor && !b_is_sensor && (a->constraints & ENTITY_CONSTRAINT_STATIC) && (b->constraints & ENTITY_CONSTRAINT_STATIC))
+    {
+        return false;
+    }
+
     if (!a_is_sensor && !b_is_sensor && (a->status_flags & ENTITY_STATUS_FLAG_SLEEPING) && (b->status_flags & ENTITY_STATUS_FLAG_SLEEPING))
     {
         if ((a->collision_role_mask & b->roles) && (b->collision_role_mask & a->roles))
@@ -582,7 +590,6 @@ bool DetectCollisionPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, i
     Newtonoid2d collision_obj = CreateNewtonoid2d(0.00001f, collision_center, penetrating_entity->velocity,
                                                   penetrating_entity->acceleration, collision_surface);
     collision_obj.roles = ENTITY_ROLE_EFFECT;
-    collision_obj.status_flags |= ENTITY_STATUS_FLAG_CLOCKED;
     StickEntity(world, &collision_obj, penetrating_entity);
     EntityId id = AddObjectToWorld(world, &collision_obj, penetrating_entity->id);
 

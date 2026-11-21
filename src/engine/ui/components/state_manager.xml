@@ -111,7 +111,8 @@
         <Container id="constraints" style="section">
             <Label text="Constraints" style="title" />
             <Container id="constraints_grid" width="fill" height="hug" style="chip-grid">
-                <Button type="simple" id="sm_con_position_locked" text="POSITION LOCKED" />
+                <Button type="simple" id="sm_con_pinned" text="PINNED" />
+                <Button type="simple" id="sm_con_static" text="STATIC" />
                 <Button type="simple" id="sm_con_no_contact_response" text="NO CONTACT RESPONSE" />
             </Container>
         </Container>
@@ -120,7 +121,8 @@
             <Container id="status_grid" width="fill" height="hug" style="chip-grid">
                 <Button type="simple" id="sm_status_alive" text="ALIVE" />
                 <Button type="simple" id="sm_status_sleeping" text="SLEEPING" />
-                <Button type="simple" id="sm_status_clocked" text="CLOCKED" />
+                <Button type="simple" id="sm_status_visible" text="VISIBLE" />
+                <Button type="simple" id="sm_status_selectable" text="SELECTABLE" />
             </Container>
         </Container>
         <Container id="collision" style="section">

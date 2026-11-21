@@ -58,7 +58,8 @@ void Newtonoid_ConfigureMetadata(Newtonoid2d *object, EntityRoleFlags roles,
    object->collision_role_mask = collision_role_mask;
    object->capabilities = capabilities;
    object->constraints = constraints;
-   object->status_flags = status_flags;
+   // New entities are visible and selectable unless a caller clears the flags afterwards.
+   object->status_flags = status_flags | ENTITY_STATUS_DEFAULT_PRESENTATION;
    object->line_colour = line_colour;
    object->fill_colour = fill_colour;
 }
@@ -493,7 +494,22 @@ void CalcVectors(Newtonoid2d *obj, float delta_time)
       return;
    }
 
-   bool position_locked = (obj->constraints & ENTITY_CONSTRAINT_POSITION_LOCKED) != 0;
+   // STATIC scenery is fully immovable: no translation, no rotation, no integration and no sleep timer. The
+   // inverses are rewritten each step so clearing the flag later restores a normal body (the dynamic path
+   // below recomputes them from mass and geometry).
+   if (obj->constraints & ENTITY_CONSTRAINT_STATIC)
+   {
+      obj->inverse_mass = 0.0f;
+      obj->inverse_inertia = 0.0f;
+      obj->velocity = ZERO_VECTOR_2D;
+      obj->momentum = ZERO_VECTOR_2D;
+      obj->angular_velocity = 0.0f;
+      obj->torque = 0.0f;
+      obj->sleep_timer = 0.0f;
+      return;
+   }
+
+   bool position_locked = (obj->constraints & ENTITY_CONSTRAINT_PINNED) != 0;
    bool is_sleeping = (obj->status_flags & ENTITY_STATUS_FLAG_SLEEPING) != 0;
 
    // A sleeper (a static body in the solver) wakes here only if something outside the contact solver set

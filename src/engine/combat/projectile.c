@@ -75,8 +75,9 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
                                 definition->collision_role_mask,
                                 definition->capabilities | ENTITY_CAPABILITY_VELOCITY_ALIGNED,
                                 definition->constraints,
-                                ENTITY_STATUS_FLAG_ALIVE | ENTITY_STATUS_FLAG_CLOCKED,
+                                ENTITY_STATUS_FLAG_ALIVE,
                                 definition->line_colour, definition->fill_colour);
+    projectile.status_flags &= ~definition->status_clear; // template "visible" / "selectable": false
 
     EntityId projectile_id = AddObjectToWorld(world, &projectile, world->grid_space.object.id);
     if (projectile_id == INVALID_ENTITY_ID)

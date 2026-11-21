@@ -619,6 +619,194 @@ static bool ParseLauncherComponent(const cJSON *launcher, LauncherComponentParam
 	return true;
 }
 
+// Capability and constraint name tables. One source of truth for the prefab "flags" block and the
+// projectile templates (which read them through EntityCapabilityFromName / EntityConstraintFromName).
+typedef struct EntityFlagName
+{
+	const char *name;
+	int bit;
+} EntityFlagName;
+
+static const EntityFlagName s_capability_names[] = {
+	{"damageable", ENTITY_CAPABILITY_DAMAGEABLE},
+	{"velocity_aligned", ENTITY_CAPABILITY_VELOCITY_ALIGNED},
+	{"affect_owner", ENTITY_CAPABILITY_AFFECT_OWNER},
+	{"sensor", ENTITY_CAPABILITY_SENSOR}};
+
+static const EntityFlagName s_constraint_names[] = {
+	{"pinned", ENTITY_CONSTRAINT_PINNED},
+	{"position_locked", ENTITY_CONSTRAINT_PINNED}, // legacy name for pinned
+	{"static", ENTITY_CONSTRAINT_STATIC},
+	{"no_contact_response", ENTITY_CONSTRAINT_NO_CONTACT_RESPONSE}};
+
+// Look a lower-case name up in a table; returns true and the bit when it is known.
+static bool LookupFlagName(const EntityFlagName *names, size_t count, const char *lower_name, int *out_bit)
+{
+	for (size_t i = 0; lower_name && i < count; i++)
+	{
+		if (strcmp(lower_name, names[i].name) == 0)
+		{
+			*out_bit = names[i].bit;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool EntityCapabilityFromName(const char *lower_name, EntityCapabilityFlags *out_bit)
+{
+	int bit = 0;
+	if (!out_bit || !LookupFlagName(s_capability_names, sizeof s_capability_names / sizeof s_capability_names[0], lower_name, &bit))
+	{
+		return false;
+	}
+	*out_bit = (EntityCapabilityFlags)bit;
+	return true;
+}
+
+bool EntityConstraintFromName(const char *lower_name, EntityConstraintFlags *out_bit)
+{
+	int bit = 0;
+	if (!out_bit || !LookupFlagName(s_constraint_names, sizeof s_constraint_names / sizeof s_constraint_names[0], lower_name, &bit))
+	{
+		return false;
+	}
+	*out_bit = (EntityConstraintFlags)bit;
+	return true;
+}
+
+// Read the optional boolean members "visible" and "selectable" of `object`. A member set to false adds the
+// matching bit to *out_status_clear (the flags to CLEAR on the new entity); true or absent changes nothing, as
+// both flags are on by default. A present member that is not a boolean returns false.
+bool ReadEntityPresentation(const cJSON *object, EntityStatusFlags *out_status_clear)
+{
+	if (!cJSON_IsObject(object) || !out_status_clear)
+	{
+		return false;
+	}
+
+	static const struct
+	{
+		const char *key;
+		EntityStatusFlags bit;
+	} members[] = {
+		{"visible", ENTITY_STATUS_FLAG_VISIBLE},
+		{"selectable", ENTITY_STATUS_FLAG_SELECTABLE}};
+	for (size_t i = 0; i < sizeof members / sizeof members[0]; i++)
+	{
+		const cJSON *value = cJSON_GetObjectItemCaseSensitive(object, members[i].key);
+		if (!value)
+		{
+			continue;
+		}
+		if (!cJSON_IsBool(value))
+		{
+			return false;
+		}
+		if (cJSON_IsFalse(value))
+		{
+			*out_status_clear = (EntityStatusFlags)(*out_status_clear | members[i].bit);
+		}
+	}
+	return true;
+}
+
+// Parse an array of lower-case flag names through a table into a bit mask. An unknown name or a non-string
+// entry fails the whole read (a prefab with a typo in its flags is rejected, like any other malformed block).
+static bool ReadFlagNameArray(const cJSON *array, const EntityFlagName *names, size_t name_count,
+							  const char *label, int *out_flags)
+{
+	if (!cJSON_IsArray(array))
+	{
+		return false;
+	}
+
+	int flags = 0;
+	const cJSON *entry = NULL;
+	cJSON_ArrayForEach(entry, array)
+	{
+		char lower[32];
+		int bit = 0;
+		if (!cJSON_IsString(entry) || !CopyLowercase(entry->valuestring, lower, sizeof lower) ||
+			!LookupFlagName(names, name_count, lower, &bit))
+		{
+			LOG_WARN("Prefab flags: unknown %s name.\n", label);
+			return false;
+		}
+		flags |= bit;
+	}
+	*out_flags = flags;
+	return true;
+}
+
+// Parse the optional top-level "flags" block into the entity metadata overrides:
+//   "roles"        replaces the default role set ("newtonoid")             - array of role names
+//   "collides_with" replaces the default collision mask                    - array of role names
+//   "capabilities"  added to the entity's capabilities                     - damageable, sensor, ...
+//   "constraints"   added to the entity's constraints                      - pinned, static, ...
+//   "visible" / "selectable"  false clears that status flag (default on)  - booleans
+// Every key is optional. Returns false when a present key is malformed.
+static bool ParsePrefabFlags(const cJSON *flags, EntityMetadataParams *out_metadata)
+{
+	if (!cJSON_IsObject(flags) || !out_metadata)
+	{
+		return false;
+	}
+
+	EntityMetadataParams result = {0};
+
+	const cJSON *roles = cJSON_GetObjectItemCaseSensitive(flags, "roles");
+	if (roles)
+	{
+		if (!ReadEntityRoles(roles, &result.roles))
+		{
+			return false;
+		}
+		result.override_roles = true;
+	}
+
+	const cJSON *collides_with = cJSON_GetObjectItemCaseSensitive(flags, "collides_with");
+	if (collides_with)
+	{
+		if (!ReadEntityRoles(collides_with, &result.collision_role_mask))
+		{
+			return false;
+		}
+		result.override_collision_mask = true;
+	}
+
+	int bits = 0;
+	const cJSON *capabilities = cJSON_GetObjectItemCaseSensitive(flags, "capabilities");
+	if (capabilities)
+	{
+		if (!ReadFlagNameArray(capabilities, s_capability_names, sizeof s_capability_names / sizeof s_capability_names[0],
+							   "capability", &bits))
+		{
+			return false;
+		}
+		result.capabilities = (EntityCapabilityFlags)bits;
+	}
+
+	const cJSON *constraints = cJSON_GetObjectItemCaseSensitive(flags, "constraints");
+	if (constraints)
+	{
+		if (!ReadFlagNameArray(constraints, s_constraint_names, sizeof s_constraint_names / sizeof s_constraint_names[0],
+							   "constraint", &bits))
+		{
+			return false;
+		}
+		result.constraints = (EntityConstraintFlags)bits;
+	}
+
+	if (!ReadEntityPresentation(flags, &result.status_clear))
+	{
+		return false;
+	}
+
+	*out_metadata = result;
+	return true;
+}
+
 // Decode a generic prefab into entity creation parameters by dispatching component parsers.
 static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 {
@@ -647,6 +835,14 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 	}
 
 	EntityCreateParams params = {0};
+
+	// Optional entity-level flags (roles, collision mask, capabilities, constraints, visible, selectable).
+	const cJSON *flags = cJSON_GetObjectItemCaseSensitive(root, "flags");
+	if (flags && !ParsePrefabFlags(flags, &params.metadata))
+	{
+		LOG_WARN("Prefab '%s': invalid \"flags\" block; prefab rejected.\n", prefab_id->valuestring);
+		return false;
+	}
 
 	// Parse physics (common to all entity types).
 	if (!ParsePhysicsComponent(physics, &params.physics))

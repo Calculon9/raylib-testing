@@ -1101,6 +1101,13 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx)
             continue;
         }
 
+        // A hidden entity (VISIBLE cleared) draws nothing: no polygon, sprite or gizmos. It still simulates, and
+        // its selection highlight is drawn elsewhere, so a selected hidden entity can still be located.
+        if (!(newtonoid->status_flags & ENTITY_STATUS_FLAG_VISIBLE))
+        {
+            continue;
+        }
+
         if (sprite != NULL && sprite->texture_id != INVALID_TEXTURE_ID)
         {
             // Sprite centre = anchor + offset rotated into the entity's basis (local_axis_x/y) —

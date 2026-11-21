@@ -335,6 +335,24 @@ Prefabs (`src/engine/prefabs/*.json`, copied beside the exe by CMake and listed 
 
 A wrongly typed value or a launcher that fails `LauncherComponent_Initialise` logs and skips the component; the entity is still created. `shooter_box_0` is a 1 x 1 box (same physics values as `textured_box_0`, no sprite) with `health` max 3 and a LOCAL-aim bolt launcher with a 0.25 s cooldown, full recoil and `muzzle_energy` 0.32 J. After adding a prefab file, re-run `cmake --build` (the copy runs on every build); no re-configure is needed.
 
+### Prefab "flags" block (entity-level metadata)
+
+A prefab may carry an optional top-level `flags` object (a sibling of `components`) that overrides the metadata every new entity starts with. Every key is optional and uses the same names as the projectile templates and the FLAGS tab:
+
+| Key | Meaning |
+| --- | --- |
+| `roles` | Array of role names (`wall`, `newtonoid`, `projectile`, `effect`, `camera`). REPLACES the default role set (`newtonoid`) |
+| `collides_with` | Array of role names. REPLACES the default collision mask (wall, newtonoid, projectile) |
+| `capabilities` | Array: `damageable`, `velocity_aligned`, `affect_owner`, `sensor`. Added to the entity's capabilities |
+| `constraints` | Array: `pinned` (alias `position_locked`), `static`, `no_contact_response`. Added to the entity's constraints |
+| `visible`, `selectable` | Booleans, both default `true`. `false` clears that status flag |
+
+The block is applied in `EntityFactory_Create` BEFORE the components attach, so a component's own flags (a portal's pin and sensor, a health's damageable) are added on top. A malformed `flags` block (an unknown name, a wrong type) rejects the prefab, like any other malformed block. `building_0` is the reference: a static `wall` with no sprite.
+
+```json
+{ "flags": { "roles": ["wall"], "constraints": ["static"], "selectable": false } }
+```
+
 ### Projectile templates (data-driven)
 
 A projectile template is one JSON file in `src/engine/projectiles/` (a separate folder from `prefabs/`, so templates never appear in the spawn-tool prefab list). CMake copies the folder beside the exe next to `prefabs/` (a POST_BUILD step, like the prefabs). It runs when the exe is relinked, so after editing only a JSON file, build once with a source change or copy the folder by hand. A new file needs no re-configure.
@@ -355,7 +373,8 @@ A projectile template is one JSON file in `src/engine/projectiles/` (a separate 
 | `lifetime_seconds` | Required, `> 0` |
 | `collides_with` | Required array of role names (`wall`, `newtonoid`, `projectile`, `effect`, `camera`) |
 | `capabilities` | Optional array: `damageable`, `velocity_aligned`, `affect_owner`, `sensor` (`velocity_aligned` is always added at spawn) |
-| `constraints` | Optional array: `position_locked`, `no_contact_response` |
+| `constraints` | Optional array: `pinned` (alias `position_locked`), `static`, `no_contact_response` |
+| `visible`, `selectable` | Optional booleans, both default `true`. `false` clears that status flag on every spawned projectile (for example an unselectable bolt) |
 | `line_colour`, `fill_colour` | Optional. A palette name (`ink`, `parchment`, `olive`, `terracotta`, `teal`, `axis_x`, `axis_y`, `light_grey`, `grey`) or an `[r, g, b, a]` array of 0 to 255, as the sprite tint does. Defaults: ink line, terracotta fill |
 | `sprite` | Optional. Same keys and parser as the prefab `sprite` block (`ParsePrefabSprite`): `texture_path` (required), `size` (world units), `offset`, `tint`. Unlike a prefab, `size` may be omitted and then defaults to the visual diameter, `2 * shape.radius` on both axes, so the texture matches the collider |
 

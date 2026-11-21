@@ -45,7 +45,7 @@ typedef struct GearComponent
     // Held on the component so the attach/detach lifecycle hooks read a single resolved
     // source rather than re-deriving. The create/parse path defaults these to historic
     // behaviour (lock_position=true, auto_spin=true); the attach path may opt out.
-    bool lock_position;           // true: attach locks the body in place (POSITION_LOCKED).
+    bool lock_position;           // true: attach locks the body in place (PINNED).
     bool auto_spin;               // true: attach seeds angular_velocity when the body is still.
     float spin_rate;              // Auto-spin seed in rad/s; <= 0 means "use the historic 2.0f default".
 } GearComponent;

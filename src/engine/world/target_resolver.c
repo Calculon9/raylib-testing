@@ -175,8 +175,7 @@ static Newtonoid2d *PickUprightSpriteAt(Universe *u, Vector2d pixel_coords)
     for (int slot = -1; slot < world_count; slot++)
     {
         World2d *world = (slot < 0) ? &u->root_world : Universe_GetWorld(u, slot);
-        // The root world is a pure container without the VISIBLE flag, so only nested worlds are tested.
-        if (!world || (slot >= 0 && !(world->flags & WORLD_FLAG_VISIBLE)))
+        if (!world)
         {
             continue;
         }
@@ -190,7 +189,7 @@ static Newtonoid2d *PickUprightSpriteAt(Universe *u, Vector2d pixel_coords)
         Newtonoid2d *entity;
         LArray_ForEach(&world->objects, Newtonoid2d *, entity)
         {
-            if (!(entity->status_flags & ENTITY_STATUS_FLAG_ALIVE))
+            if (!(entity->status_flags & ENTITY_STATUS_FLAG_ALIVE) || !(entity->status_flags & ENTITY_STATUS_FLAG_SELECTABLE))
             {
                 continue;
             }

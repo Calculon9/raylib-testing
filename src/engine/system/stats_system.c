@@ -26,9 +26,9 @@ static void Stats_Accumulate(const Newtonoid2d *entity, StatsResult *out, float 
     *angular_sum += fabsf(entity->angular_velocity);
     if (speed > out->max_speed) out->max_speed = speed;
 
-    // Static bodies (zero inverse mass) and fixed ones (position-locked, e.g. a pinned rotor) count as
+    // Static bodies (zero inverse mass, or flagged STATIC) and fixed ones (PINNED, e.g. a rotor) count as
     // static and are left out of the kinetic energy.
-    if (entity->inverse_mass == 0.0f || (entity->constraints & ENTITY_CONSTRAINT_POSITION_LOCKED))
+    if (entity->inverse_mass == 0.0f || (entity->constraints & (ENTITY_CONSTRAINT_PINNED | ENTITY_CONSTRAINT_STATIC)))
     {
         out->static_count++;
         return;

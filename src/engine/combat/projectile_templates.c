@@ -66,12 +66,6 @@ typedef struct ShapeName
     ShapeType shape;
 } ShapeName;
 
-typedef struct FlagName
-{
-    const char *name;
-    int bit;
-} FlagName;
-
 typedef struct ColourName
 {
     const char *name;
@@ -83,15 +77,29 @@ typedef struct ColourName
 static const ShapeName s_shape_names[] = {
     {"triangle_equilateral", SHAPE_TRIANGLE_EQUILATERAL}};
 
-static const FlagName s_capability_names[] = {
-    {"damageable", ENTITY_CAPABILITY_DAMAGEABLE},
-    {"velocity_aligned", ENTITY_CAPABILITY_VELOCITY_ALIGNED},
-    {"affect_owner", ENTITY_CAPABILITY_AFFECT_OWNER},
-    {"sensor", ENTITY_CAPABILITY_SENSOR}};
+// Capability and constraint names come from the shared tables in entity_prefab_loader.c (prefab_json.h), so a
+// template and a prefab accept exactly the same names. These adapters give ReadTemplateFlags one lookup shape.
+static bool LookupCapabilityBit(const char *lower_name, int *out_bit)
+{
+    EntityCapabilityFlags bit;
+    if (!EntityCapabilityFromName(lower_name, &bit))
+    {
+        return false;
+    }
+    *out_bit = (int)bit;
+    return true;
+}
 
-static const FlagName s_constraint_names[] = {
-    {"position_locked", ENTITY_CONSTRAINT_POSITION_LOCKED},
-    {"no_contact_response", ENTITY_CONSTRAINT_NO_CONTACT_RESPONSE}};
+static bool LookupConstraintBit(const char *lower_name, int *out_bit)
+{
+    EntityConstraintFlags bit;
+    if (!EntityConstraintFromName(lower_name, &bit))
+    {
+        return false;
+    }
+    *out_bit = (int)bit;
+    return true;
+}
 
 // Named game palette colours (the COLOUR_GAME_* set plus the two greys).
 static const ColourName s_colour_names[] = {
@@ -107,7 +115,7 @@ static const ColourName s_colour_names[] = {
 
 // Known keys, used to warn about anything else (a typo would otherwise be silently ignored).
 static const char *const s_top_keys[] = {"schema_version", "name", "shape", "mass", "damage", "pierce",
-                                         "lifetime_seconds", "collides_with", "capabilities", "constraints",
+                                         "lifetime_seconds", "collides_with", "capabilities", "constraints", "visible", "selectable",
                                          "line_colour", "fill_colour", "sprite"};
 static const char *const s_shape_keys[] = {"type", "radius", "vertices"};
 static const char *const s_damage_keys[] = {"amount", "type"};
@@ -210,9 +218,9 @@ static void ReadTemplateColour(const cJSON *root, const char *key, const char *f
     LOG_WARN("Projectile template '%s': invalid %s; using the default colour.\n", file_path, key);
 }
 
-// Parse an optional array of flag names into a bit mask using a name table. Absent gives 0. An
+// Parse an optional array of flag names into a bit mask using a name lookup. Absent gives 0. An
 // unknown name, or a value that is not an array, warns and is ignored (the rest still apply).
-static int ReadTemplateFlags(const cJSON *root, const char *key, const FlagName *names, size_t name_count,
+static int ReadTemplateFlags(const cJSON *root, const char *key, bool (*lookup)(const char *, int *),
                              const char *file_path)
 {
     const cJSON *array = cJSON_GetObjectItemCaseSensitive(root, key);
@@ -234,13 +242,11 @@ static int ReadTemplateFlags(const cJSON *root, const char *key, const FlagName 
         char lower[PROJECTILE_TEMPLATE_NAME_SIZE];
         if (cJSON_IsString(entry) && CopyLowercase(entry->valuestring, lower, sizeof lower))
         {
-            for (size_t i = 0; i < name_count && !found; i++)
+            int bit = 0;
+            if (lookup(lower, &bit))
             {
-                if (strcmp(lower, names[i].name) == 0)
-                {
-                    flags |= names[i].bit;
-                    found = true;
-                }
+                flags |= bit;
+                found = true;
             }
         }
         if (!found)
@@ -393,9 +399,20 @@ static bool DecodeTemplate(const cJSON *root, const char *file_path, ProjectileD
     }
 
     result.capabilities = (EntityCapabilityFlags)ReadTemplateFlags(
-        root, "capabilities", s_capability_names, sizeof s_capability_names / sizeof s_capability_names[0], file_path);
+        root, "capabilities", LookupCapabilityBit, file_path);
     result.constraints = (EntityConstraintFlags)ReadTemplateFlags(
-        root, "constraints", s_constraint_names, sizeof s_constraint_names / sizeof s_constraint_names[0], file_path);
+        root, "constraints", LookupConstraintBit, file_path);
+    // Optional "visible" / "selectable" booleans (false clears the flag on each spawned projectile). A malformed
+    // value warns and is ignored, like the other optional fields.
+    EntityStatusFlags status_clear = ENTITY_STATUS_FLAG_NONE;
+    if (ReadEntityPresentation(root, &status_clear))
+    {
+        result.status_clear = status_clear;
+    }
+    else
+    {
+        LOG_WARN("Projectile template '%s': visible and selectable must be booleans; ignored.\n", file_path);
+    }
     ReadTemplateColour(root, "line_colour", file_path, &result.line_colour);
     ReadTemplateColour(root, "fill_colour", file_path, &result.fill_colour);
     result.primitive_params.colour = result.fill_colour; // The primitive is drawn in the fill colour

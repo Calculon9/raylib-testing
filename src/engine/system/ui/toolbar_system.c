@@ -29,7 +29,7 @@ input.
 #include "ui/ui.h"
 #include "ui/binding.h"
 #include "entities/entity_registry.h"    // EntityRegistry_GetEntity / EntityRegistry_IsIdActive
-#include "entities/entity_flags.h"       // ENTITY_CONSTRAINT_POSITION_LOCKED
+#include "entities/entity_flags.h"       // ENTITY_CONSTRAINT_PINNED
 #include "physics/newtonoid.h"           // Newtonoid2d / WakeUp
 #include "math/helpers.h"                // GetRandomFloat
 #include "entities/entity_catalogue.h"   // Catalogue_GetId (spawn hint prefab name)
@@ -70,7 +70,7 @@ void Toolbar_ApplyNudgeToEntity(EntityId id)
     }
 
     // A position-locked body cannot be nudged: its velocity/momentum are wiped each step.
-    if (obj->constraints & ENTITY_CONSTRAINT_POSITION_LOCKED)
+    if (obj->constraints & (ENTITY_CONSTRAINT_PINNED | ENTITY_CONSTRAINT_STATIC))
     {
         return;
     }

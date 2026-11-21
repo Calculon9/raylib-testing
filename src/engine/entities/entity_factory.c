@@ -77,6 +77,21 @@ Newtonoid2d *EntityFactory_Create(const EntityCreateParams *params)
     entity->id = id;
     bool component_attached = true;
 
+    // Entity-level metadata overrides (prefab "flags" block), applied before the components attach so a
+    // component's own lifecycle flags are added on top of them.
+    const EntityMetadataParams *metadata = &params->metadata;
+    if (metadata->override_roles)
+    {
+        entity->roles = metadata->roles;
+    }
+    if (metadata->override_collision_mask)
+    {
+        entity->collision_role_mask = metadata->collision_role_mask;
+    }
+    entity->capabilities |= metadata->capabilities;
+    entity->constraints |= metadata->constraints;
+    entity->status_flags &= ~metadata->status_clear;
+
     // Attach each component and apply its entity-level lifecycle effects.
     if (component_attached && (params->component_flags & CREATION_COMPONENT_PORTAL))
     {

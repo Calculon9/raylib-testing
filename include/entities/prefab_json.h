@@ -22,6 +22,16 @@ bool ReadPrefabFloatMember(const cJSON *object, const char *name, double minimum
 // Returns false when the value is not an array of known role names.
 bool ReadEntityRoles(const cJSON *array, EntityRoleFlags *out_roles);
 
+// Look up a lower-case capability or constraint name ("sensor", "static", "pinned" ...). Returns true and the bit
+// when the name is known. Shared so prefabs and projectile templates accept exactly the same names.
+bool EntityCapabilityFromName(const char *lower_name, EntityCapabilityFlags *out_bit);
+bool EntityConstraintFromName(const char *lower_name, EntityConstraintFlags *out_bit);
+
+// Read the optional booleans "visible" and "selectable" of a JSON object. A member set to false ORs its status bit
+// (ENTITY_STATUS_FLAG_VISIBLE / _SELECTABLE) into *out_status_clear, the flags to clear on the new entity; true or
+// absent changes nothing (both are on by default). Returns false when a present member is not a boolean.
+bool ReadEntityPresentation(const cJSON *object, EntityStatusFlags *out_status_clear);
+
 // Copy a string into a lower-case buffer so names can be matched case-insensitively with strcmp.
 // Returns false when the source is NULL or does not fit.
 bool CopyLowercase(const char *source, char *out_buffer, size_t buffer_size);

@@ -144,7 +144,7 @@ static void Launcher_ApplyRecoil(EntityId shooter_id, float recoil_factor, float
 
     // Re-fetch: spawning the projectile may have reallocated the world's object array.
     Newtonoid2d *shooter = EntityRegistry_GetEntity(shooter_id);
-    if (!shooter || shooter->mass <= 0.0f || (shooter->constraints & ENTITY_CONSTRAINT_POSITION_LOCKED))
+    if (!shooter || shooter->mass <= 0.0f || (shooter->constraints & (ENTITY_CONSTRAINT_PINNED | ENTITY_CONSTRAINT_STATIC)))
     {
         return;
     }

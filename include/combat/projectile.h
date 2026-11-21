@@ -43,6 +43,7 @@ typedef struct ProjectileDefinition
     EntityRoleFlags collision_role_mask;
     EntityCapabilityFlags capabilities;
     EntityConstraintFlags constraints;
+    EntityStatusFlags status_clear; // Status bits cleared on each spawned projectile (ENTITY_STATUS_FLAG_VISIBLE / _SELECTABLE)
     ColourRgba line_colour;
     ColourRgba fill_colour;
     bool has_sprite;        // True when the template has a usable texture (otherwise the coloured triangle is drawn)

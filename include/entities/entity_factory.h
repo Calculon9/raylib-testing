@@ -20,6 +20,21 @@ typedef enum EntityCreationComponentFlags
     CREATION_COMPONENT_LAUNCHER = (1U << 5),
 } EntityCreationComponentFlags;
 
+// Optional overrides of the entity-level metadata a new entity starts with (roles, collision mask, capabilities,
+// constraints and the presentation flags). All-zero, the default, changes nothing, so every existing caller that
+// zero-initialises EntityCreateParams keeps today's behaviour. Applied before the components attach, so a component's
+// own lifecycle flags (a portal's pin and sensor, a health's damageable) are added on top.
+typedef struct EntityMetadataParams
+{
+    bool override_roles;                   // True: `roles` replaces the entity's roles (default: newtonoid)
+    EntityRoleFlags roles;
+    bool override_collision_mask;          // True: `collision_role_mask` replaces the default collision mask
+    EntityRoleFlags collision_role_mask;
+    EntityCapabilityFlags capabilities;    // OR-ed into the entity's capabilities
+    EntityConstraintFlags constraints;     // OR-ed into the entity's constraints
+    EntityStatusFlags status_clear;        // Status bits to CLEAR (ENTITY_STATUS_FLAG_VISIBLE / _SELECTABLE); both start on
+} EntityMetadataParams;
+
 // Entity creation parameters with optional component configuration.
 // Component parameters are embedded; use component_flags to indicate which should be attached.
 typedef struct EntityCreateParams
@@ -31,6 +46,7 @@ typedef struct EntityCreateParams
     HealthComponentParams health_params;
     SpriteComponentParams sprite_params;
     LauncherComponentParams launcher_params;
+    EntityMetadataParams metadata;   // Optional entity-level flag overrides (prefab "flags" block)
     // Bitmask indicating which components to attach (EntityCreationComponentFlags).
     unsigned int component_flags;
 } EntityCreateParams;

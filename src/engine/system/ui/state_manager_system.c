@@ -184,8 +184,8 @@ typedef struct StateManagerFlags
 {
     FlagButton entity_role[5];
     FlagButton entity_capability[4];
-    FlagButton entity_constraint[2];
-    FlagButton entity_status[3];
+    FlagButton entity_constraint[3];
+    FlagButton entity_status[4];
     FlagButton collision_role_mask[5];
 } StateManagerFlags;
 
@@ -204,13 +204,15 @@ static StateManagerFlags s_sm_flags = {
         {"sm_cap_sensor", ENTITY_CAPABILITY_SENSOR, NULL},
     },
     .entity_constraint = {
-        {"sm_con_position_locked", ENTITY_CONSTRAINT_POSITION_LOCKED, NULL},
+        {"sm_con_pinned", ENTITY_CONSTRAINT_PINNED, NULL},
         {"sm_con_no_contact_response", ENTITY_CONSTRAINT_NO_CONTACT_RESPONSE, NULL},
+        {"sm_con_static", ENTITY_CONSTRAINT_STATIC, NULL},
     },
     .entity_status = {
         {"sm_status_alive", ENTITY_STATUS_FLAG_ALIVE, NULL},
         {"sm_status_sleeping", ENTITY_STATUS_FLAG_SLEEPING, NULL},
-        {"sm_status_clocked", ENTITY_STATUS_FLAG_CLOCKED, NULL},
+        {"sm_status_visible", ENTITY_STATUS_FLAG_VISIBLE, NULL},
+        {"sm_status_selectable", ENTITY_STATUS_FLAG_SELECTABLE, NULL},
     },
     .collision_role_mask = {
         {"sm_coll_wall", ENTITY_ROLE_WALL, NULL},

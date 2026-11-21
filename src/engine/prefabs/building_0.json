@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "name": "",
+  "prefab_id": "building_0",
+  "preset": "standard",
+  "flags": {
+    "roles": ["wall"],
+    "constraints": ["static"]
+  },
+  "components": {
+    "physics": {
+      "width": 3.0,
+      "height": 2.0,
+      "mass": 1000.0,
+      "restitution": 0.2,
+      "friction": 0.6,
+      "velocity": [0.0, 0.0],
+      "acceleration": [0.0, 0.0]
+    }
+  }
+}

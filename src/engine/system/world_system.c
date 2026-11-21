@@ -300,6 +300,13 @@ static Newtonoid2d *FindClosestObjectInCell(World2d *world, OccupancyList occupa
             continue;
         }
 
+        // Entities cleared of SELECTABLE do not take clicks: skip them so the click falls through to whatever
+        // lies behind (another entity, the cell or the world).
+        if (!(obj->status_flags & ENTITY_STATUS_FLAG_SELECTABLE))
+        {
+            continue;
+        }
+
         EntityId obj_id = obj->id;
         if (obj_id != cell_id)
         {
@@ -972,7 +979,8 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
         Newtonoid2d *e = NULL;
         LArray_ForEach(&G_Universe.root_world.objects, Newtonoid2d*, e)
         {
-            if (AABB2d_Overlaps(uni_rect, AABB2d_FromOriginDimensions(e->bounds_origin, e->bounds_size)))
+            if ((e->status_flags & ENTITY_STATUS_FLAG_SELECTABLE) &&
+                AABB2d_Overlaps(uni_rect, AABB2d_FromOriginDimensions(e->bounds_origin, e->bounds_size)))
             {
                 SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_ENTITY, .as.entity = e->id });
             }
@@ -1036,7 +1044,8 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
         Newtonoid2d *e = NULL;
         LArray_ForEach(&w->objects, Newtonoid2d*, e)
         {
-            if (AABB2d_Overlaps(loc_rect, AABB2d_FromOriginDimensions(e->bounds_origin, e->bounds_size)))
+            if ((e->status_flags & ENTITY_STATUS_FLAG_SELECTABLE) &&
+                AABB2d_Overlaps(loc_rect, AABB2d_FromOriginDimensions(e->bounds_origin, e->bounds_size)))
             {
                 SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_ENTITY, .as.entity = e->id });
             }
