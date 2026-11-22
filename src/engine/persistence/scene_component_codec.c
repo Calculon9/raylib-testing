@@ -42,6 +42,7 @@ _Static_assert(sizeof(DamageComponent) == 8, "DamageComponent changed: update th
 _Static_assert(sizeof(ProjectileComponent) == 32, "ProjectileComponent changed: update the scene codec");
 _Static_assert(sizeof(LauncherComponent) == 36, "LauncherComponent changed: update the scene codec");
 _Static_assert(sizeof(ExtrusionComponent) == 4, "ExtrusionComponent changed: update the scene codec");
+_Static_assert(sizeof(LightComponent) == 12, "LightComponent changed: update the scene codec");
 
 // Outcome of parsing one component object.
 typedef enum SceneParseResult
@@ -534,6 +535,36 @@ static SceneParseResult Scene_ParseExtrusion(SceneLoadCtx *ctx, const cJSON *jso
 }
 
 //----------------------------------------------------------------------------------
+// Light
+//----------------------------------------------------------------------------------
+
+// Write a light body (heading in radians, as stored).
+static void Scene_WriteLight(SceneWriteCtx *ctx, const void *data)
+{
+    const LightComponent *light = (const LightComponent *)data;
+    SceneWrite_Printf(ctx, "{\"heading\":");
+    SceneWrite_Float(ctx, light->heading);
+    SceneWrite_Printf(ctx, ",\"strength\":");
+    SceneWrite_Float(ctx, light->strength);
+    SceneWrite_Printf(ctx, ",\"ambient\":");
+    SceneWrite_Float(ctx, light->ambient);
+    SceneWrite_Printf(ctx, "}");
+}
+
+// Parse a light. A missing key takes the built-in sun's value; values outside their range drop the component.
+static SceneParseResult Scene_ParseLight(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
+                                         EntityComponent *out)
+{
+    (void)ctx;
+    (void)set;
+    LightComponentParams params = LightComponent_DefaultParams();
+    SCENE_REQUIRE(SceneJson_Float(json, "heading", &params.heading, params.heading));
+    SCENE_REQUIRE(SceneJson_Float(json, "strength", &params.strength, params.strength));
+    SCENE_REQUIRE(SceneJson_Float(json, "ambient", &params.ambient, params.ambient));
+    return LightComponent_Initialise(&out->data.light, &params) ? SCENE_PARSE_OK : SCENE_PARSE_DROP;
+}
+
+//----------------------------------------------------------------------------------
 // Table
 //----------------------------------------------------------------------------------
 
@@ -551,6 +582,7 @@ static const SceneComponentCodec s_codecs[] = {
     [ENTITY_COMPONENT_PROJECTILE] = {"projectile", Scene_WriteProjectile, Scene_ParseProjectile, Scene_BindProjectile},
     [ENTITY_COMPONENT_LAUNCHER] = {"launcher", Scene_WriteLauncher, Scene_ParseLauncher, Scene_BindLauncher},
     [ENTITY_COMPONENT_EXTRUSION] = {"extrusion", Scene_WriteExtrusion, Scene_ParseExtrusion, NULL},
+    [ENTITY_COMPONENT_LIGHT] = {"light", Scene_WriteLight, Scene_ParseLight, NULL},
 };
 // Every component type needs a row (a new type added to the enum fails the build here until it has one).
 _Static_assert(sizeof(s_codecs) / sizeof(s_codecs[0]) == ENTITY_COMPONENT_MAX + 1,

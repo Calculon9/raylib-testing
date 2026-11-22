@@ -25,6 +25,7 @@ UNIVERSE SYSTEM MODULE
 #include "entities/entity_registry.h"
 #include "system/texture_registry.h"
 #include "entities/entity_catalogue.h"
+#include "entities/entity_factory.h" // EntityFactory_Spawn (the default sun)
 #include "world/tile_catalogue.h" // InitTileCatalogue (data-driven tile palette)
 
 static bool camera_diagnostic_printed = false;
@@ -239,6 +240,34 @@ void UniverseSystem_SetCameraState(const Camera2d *in)
     UpdateCameraFull(camera);
 }
 
+// Where the default sun is placed in the root world (universe units). It has no physics, so this only decides where its
+// marker and heading arrow sit in the editor.
+#define DEFAULT_SUN_POSITION_X (-3.0f)
+#define DEFAULT_SUN_POSITION_Y (-3.0f)
+
+// Spawn the default sun (the sun_0 prefab) into the root world, so a new scene starts with an editable light. A scene LOADED
+// from a file brings its own lights (or none) and never runs this. If the prefab is missing the renderer's built-in light
+// applies, so nothing is left unlit.
+static void SpawnDefaultSun(void)
+{
+    for (int i = 0; i < Catalogue_Count(); i++)
+    {
+        const char *prefab_id = Catalogue_GetId(i);
+        if (!prefab_id || strcmp(prefab_id, "sun_0") != 0)
+        {
+            continue;
+        }
+        EntityCreateParams params = *Catalogue_GetParams(i);
+        params.physics.anchor_position = (Vector2d){DEFAULT_SUN_POSITION_X, DEFAULT_SUN_POSITION_Y};
+        if (EntityFactory_Spawn(&G_Universe.root_world, &params, G_Universe.root_world.grid_space.object.id) == INVALID_ENTITY_ID)
+        {
+            LOG_WARN("Could not spawn the default sun; the built-in light applies.\n");
+        }
+        return;
+    }
+    LOG_WARN("The sun_0 prefab is missing; the built-in light applies.\n");
+}
+
 void InitUniverseSystem(void)
 {
     extern float gravity;
@@ -271,6 +300,7 @@ void InitUniverseSystem(void)
     int initial_world_rows = (int)fmaxf(1.0f, ceilf(G_Universe.next_resolution.y));
     *GetNextWorldObjectCountPtr() = 1; // (initial_world_columns * initial_world_rows) / 3 + 1;
     CreateNewWorld(false); // starter world stays unselected so launch shows the ROOT context
+    SpawnDefaultSun();     // a new scene starts with an editable sun in the root world
 }
 
 InputRouteResult UpdateUniverseSystem(const InputFrame *input, InputRouteResult prior_result)

@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "name": "",
+  "prefab_id": "sun_0",
+  "preset": "standard",
+  "flags": {
+    "roles": [],
+    "collides_with": [],
+    "constraints": ["static", "no_contact_response"]
+  },
+  "components": {
+    "light": {
+      "heading_degrees": -123.7,
+      "strength": 0.45,
+      "ambient": 0.55
+    },
+    "physics": {
+      "width": 0.6,
+      "height": 0.6,
+      "mass": 1.0,
+      "restitution": 0.0,
+      "friction": 0.0,
+      "vertice_count": 16,
+      "velocity": [0.0, 0.0],
+      "acceleration": [0.0, 0.0]
+    }
+  }
+}

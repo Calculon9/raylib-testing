@@ -92,7 +92,7 @@ typedef struct StateManagerComponentSection
 } StateManagerComponentSection;
 
 // Number of attachable component types listed in the COMP view.
-#define SM_COMP_SECTION_COUNT 9
+#define SM_COMP_SECTION_COUNT 10
 
 // Fixed GEOMETRY-view vertex-row slot count. One row per potential surface vector, so a selection
 // with more than this many vertices is capped (rows beyond the pool are not shown); matches the
@@ -163,6 +163,11 @@ typedef struct StateManagerUI
 
     // Extrusion field (EXTRUSION body of the COMP view); binding-owned (dynamic query/write)
     UIElement *extrusion_height_tbox;   // Visual height of the footprint (world units, > 0)
+
+    // Light fields (LIGHT body of the COMP view); binding-owned (dynamic query/write)
+    UIElement *light_heading_tbox;      // Direction toward the sun (degrees)
+    UIElement *light_strength_tbox;     // Extra brightness of a wall facing the sun (0 .. 1)
+    UIElement *light_ambient_tbox;      // Brightness of a wall facing away from the sun (0 .. 1)
 
     // Component readouts (portal fields live in the PORTAL body; the relation line is in the TREE view)
     UIElement *comp_portal_cooldown_tbox;   // Editable; binding-owned, no String64
@@ -885,6 +890,78 @@ static bool StateManager_WriteExtrusionHeight(int unused_key, BindingValue value
     return true;
 }
 
+// The selected object's attached light, or NULL when there is no selection or no light.
+static LightComponent *StateManager_SelectedLight(void)
+{
+    Newtonoid2d *object = StateManager_SelectedObject();
+    return object ? EntityRegistry_GetLight(object->id) : NULL;
+}
+
+// Light field keys for the shared light query/write pair below.
+enum
+{
+    LIGHT_FIELD_HEADING = 0,  // direction toward the sun, shown in degrees (stored in radians)
+    LIGHT_FIELD_STRENGTH = 1, // 0 .. 1
+    LIGHT_FIELD_AMBIENT = 2,  // 0 .. 1
+};
+
+// Radians to degrees for the heading field.
+#define LIGHT_RAD_TO_DEG (180.0f / 3.14159265358979f)
+
+// DYNAMIC read for one field of the selected object's light. BIND_NONE when there is no light.
+static BindingValue StateManager_QueryLightField(int key)
+{
+    const LightComponent *light = StateManager_SelectedLight();
+    if (!light)
+    {
+        return (BindingValue){ .type = BIND_NONE };
+    }
+    switch (key)
+    {
+    case LIGHT_FIELD_HEADING:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = light->heading * LIGHT_RAD_TO_DEG };
+    case LIGHT_FIELD_STRENGTH:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = light->strength };
+    case LIGHT_FIELD_AMBIENT:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = light->ambient };
+    default:
+        return (BindingValue){ .type = BIND_NONE };
+    }
+}
+
+// DYNAMIC write for one light field. Rejects (false, the field reverts) a non-finite value, or a strength / ambient
+// outside 0 .. 1 (LightComponent_IsValid would refuse it). The heading is entered in degrees and stored in radians.
+static bool StateManager_WriteLightField(int key, BindingValue value)
+{
+    LightComponent *light = StateManager_SelectedLight();
+    if (!light || value.type != BIND_FLOAT || !isfinite(value.as.f))
+    {
+        return false;
+    }
+    switch (key)
+    {
+    case LIGHT_FIELD_HEADING:
+        light->heading = value.as.f / LIGHT_RAD_TO_DEG;
+        return true;
+    case LIGHT_FIELD_STRENGTH:
+        if (value.as.f < 0.0f || value.as.f > 1.0f)
+        {
+            return false;
+        }
+        light->strength = value.as.f;
+        return true;
+    case LIGHT_FIELD_AMBIENT:
+        if (value.as.f < 0.0f || value.as.f > 1.0f)
+        {
+            return false;
+        }
+        light->ambient = value.as.f;
+        return true;
+    default:
+        return false;
+    }
+}
+
 // DYNAMIC read for the UPRIGHT chip: 1 when the primary entity's sprite stands up, else 0 (also 0 with
 // no selection or no sprite), so the chip is amber while it is on.
 static BindingValue StateManager_QuerySpriteUpright(int unused_key)
@@ -1156,6 +1233,16 @@ static bool StateManager_BuildDefaultComponent(EntityComponentType type, EntityC
         }
         break;
     }
+    case ENTITY_COMPONENT_LIGHT:
+    {
+        // The built-in sun's values (also what a world without a light uses).
+        LightComponentParams light_params = LightComponent_DefaultParams();
+        if (!LightComponent_Initialise(&comp.data.light, &light_params))
+        {
+            return false;
+        }
+        break;
+    }
     case ENTITY_COMPONENT_RELATION:
     case ENTITY_COMPONENT_NONE:
     default:
@@ -1194,6 +1281,8 @@ static const char *ComponentTypeName(EntityComponentType type)
         return "SPRITE";
     case ENTITY_COMPONENT_EXTRUSION:
         return "EXTRUSION";
+    case ENTITY_COMPONENT_LIGHT:
+        return "LIGHT";
     default:
         return "?"; // defensive: NONE/WORLD never reach here
     }
@@ -1314,6 +1403,7 @@ static void StateManager_RegisterComponentSections(UIElement *root)
         {ENTITY_COMPONENT_LAUNCHER, "launcher", true},
         {ENTITY_COMPONENT_SPRITE, "sprite", true},
         {ENTITY_COMPONENT_EXTRUSION, "extrusion", true},
+        {ENTITY_COMPONENT_LIGHT, "light", true},
     };
 
     s_sm_ui.comp_attached_empty = StateManager_Find(root, "comp_attached_empty");
@@ -1438,6 +1528,28 @@ static void StateManager_RegisterElements(UIElement *root)
     {
         BindTextboxDynamic(s_sm_ui.sprite_offset_tbox, BIND_VECTOR2D, 2,
                            StateManager_QuerySpriteField, StateManager_WriteSpriteField, SPRITE_FIELD_OFFSET);
+    }
+
+    // Light fields: float query/write pairs over the selected object's light (heading in degrees, strength, ambient).
+    static const struct
+    {
+        UIElement **tbox;
+        const char *id;
+        int precision;
+        int key;
+    } s_light_fields[] = {
+        {&s_sm_ui.light_heading_tbox, "sm_light_heading", 1, LIGHT_FIELD_HEADING},
+        {&s_sm_ui.light_strength_tbox, "sm_light_strength", 2, LIGHT_FIELD_STRENGTH},
+        {&s_sm_ui.light_ambient_tbox, "sm_light_ambient", 2, LIGHT_FIELD_AMBIENT},
+    };
+    for (size_t i = 0; i < ARRAY_COUNT(s_light_fields); i++)
+    {
+        *s_light_fields[i].tbox = StateManager_Find(root, s_light_fields[i].id);
+        if (*s_light_fields[i].tbox)
+        {
+            BindTextboxDynamic(*s_light_fields[i].tbox, BIND_FLOAT, s_light_fields[i].precision,
+                               StateManager_QueryLightField, StateManager_WriteLightField, s_light_fields[i].key);
+        }
     }
 
     // Extrusion height: a float query/write pair over the selected object's extrusion.
@@ -1682,6 +1794,9 @@ static void RefreshPhysView(Newtonoid2d *object)
         WriteTextboxText(s_sm_ui.sprite_size_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.sprite_offset_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.extrusion_height_tbox, UI_NO_VALUE_TEXT);
+        WriteTextboxText(s_sm_ui.light_heading_tbox, UI_NO_VALUE_TEXT);
+        WriteTextboxText(s_sm_ui.light_strength_tbox, UI_NO_VALUE_TEXT);
+        WriteTextboxText(s_sm_ui.light_ambient_tbox, UI_NO_VALUE_TEXT);
     }
 
     // Refresh the component value fields (portal, relation).
@@ -1959,6 +2074,7 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.launcher_recoil_tbox, s_sm_ui.launcher_energy_tbox, s_sm_ui.launcher_speed_tbox,
         s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_target_tbox,
         s_sm_ui.sprite_size_tbox, s_sm_ui.sprite_offset_tbox, s_sm_ui.extrusion_height_tbox,
+        s_sm_ui.light_heading_tbox, s_sm_ui.light_strength_tbox, s_sm_ui.light_ambient_tbox,
     };
     // (The template name fields are always read-only, so they are deliberately not in this list.)
     PanelShared_SetFieldsLocked(fields, ARRAY_COUNT(fields), &s_sm_fields_locked, multi || !has_target);

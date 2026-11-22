@@ -1007,6 +1007,36 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 		params.component_flags |= CREATION_COMPONENT_SPRITE;
 	}
 
+	// Parse a light (the sun) only when the prefab declares the component. Every key is optional and defaults to the
+	// built-in sun: "heading_degrees" (direction toward the sun, counter-clockwise from +x), "strength" and "ambient"
+	// (both 0 to 1). A present key of the wrong type or range rejects the prefab.
+	const cJSON *light = cJSON_GetObjectItemCaseSensitive(components, "light");
+	if (light)
+	{
+		params.light_params = LightComponent_DefaultParams();
+		float heading_degrees = 0.0f;
+		bool valid = cJSON_IsObject(light);
+		if (valid && cJSON_GetObjectItemCaseSensitive(light, "heading_degrees"))
+		{
+			valid = ReadPrefabFloatMember(light, "heading_degrees", -3600.0, 3600.0, &heading_degrees);
+			params.light_params.heading = heading_degrees * (3.14159265358979f / 180.0f);
+		}
+		if (valid && cJSON_GetObjectItemCaseSensitive(light, "strength"))
+		{
+			valid = ReadPrefabFloatMember(light, "strength", 0.0, 1.0, &params.light_params.strength);
+		}
+		if (valid && cJSON_GetObjectItemCaseSensitive(light, "ambient"))
+		{
+			valid = ReadPrefabFloatMember(light, "ambient", 0.0, 1.0, &params.light_params.ambient);
+		}
+		if (!valid)
+		{
+			LOG_WARN("Prefab '%s': invalid light block; prefab rejected.\n", prefab_id->valuestring);
+			return false;
+		}
+		params.component_flags |= CREATION_COMPONENT_LIGHT;
+	}
+
 	// Parse extrusion (a visual height for a tilted camera) only when the prefab declares the component.
 	const cJSON *extrusion = cJSON_GetObjectItemCaseSensitive(components, "extrusion");
 	if (extrusion)

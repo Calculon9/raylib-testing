@@ -1,0 +1,47 @@
+#ifndef LIGHT_COMPONENT_H
+#define LIGHT_COMPONENT_H
+#include <stdbool.h>
+#include "math/cvectors.h" // Vector2d
+
+// A directional light (the sun). An entity carrying one lights the extruded buildings of its world, and of every world
+// nested inside it that has no light of its own (see Lighting_ResolveForWorld). It is purely visual: the entity that
+// carries it should take no part in physics (the sun_0 prefab has no roles, no collision mask and is static).
+typedef struct LightComponent
+{
+    float heading;  // Direction TOWARD the sun in world space, radians counter-clockwise from +x.
+    float strength; // Extra brightness (0 .. 1) of a wall that faces the sun squarely.
+    float ambient;  // Brightness (0 .. 1) of a wall that faces directly away from the sun.
+} LightComponent;
+
+typedef struct LightComponentParams
+{
+    float heading;
+    float strength;
+    float ambient;
+} LightComponentParams;
+
+// The values the previous fixed sun used, so a scene without a light looks as it always did.
+LightComponentParams LightComponent_DefaultParams(void);
+
+// Initialise a light from params. Returns false when a value is not finite or strength / ambient is outside 0 .. 1.
+bool LightComponent_Initialise(LightComponent *component, const LightComponentParams *params);
+
+// Return whether the component holds finite values with strength and ambient in 0 .. 1.
+bool LightComponent_IsValid(const LightComponent *component);
+
+// The lighting a draw actually uses: a unit vector toward the sun plus the two brightness levels. Resolved once per world
+// per frame (Lighting_ResolveForWorld) and handed to the renderer, which never touches components.
+typedef struct SceneLight
+{
+    Vector2d toward_sun; // Unit vector, world space
+    float strength;
+    float ambient;
+} SceneLight;
+
+// The built-in light used when a world has no light entity anywhere above it.
+SceneLight SceneLight_Default(void);
+
+// Build the render lighting from a component.
+SceneLight SceneLight_FromComponent(const LightComponent *component);
+
+#endif

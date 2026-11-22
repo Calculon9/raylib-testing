@@ -11,6 +11,7 @@
 #include "entities/launcher.h"
 #include "entities/sprite.h"
 #include "entities/extrusion.h"
+#include "entities/light.h"
 #include "entities/entity_id.h"
 
 // ============================================================================
@@ -87,11 +88,12 @@ typedef enum EntityComponentType
     ENTITY_COMPONENT_DAMAGE = 8,  // Damage dealt per hit by this entity (see DamageComponent).
     ENTITY_COMPONENT_PROJECTILE = 9, // Projectile data: owner and pierce (see ProjectileComponent).
     ENTITY_COMPONENT_LAUNCHER = 10, // Fires projectiles: aim mode, muzzle, template, cooldown (see LauncherComponent).
-    ENTITY_COMPONENT_EXTRUSION = 11 // Visual height: a tilted camera draws the footprint as a solid (see ExtrusionComponent).
+    ENTITY_COMPONENT_EXTRUSION = 11, // Visual height: a tilted camera draws the footprint as a solid (see ExtrusionComponent).
+    ENTITY_COMPONENT_LIGHT = 12 // A directional light (the sun) that shades extruded walls (see LightComponent).
 } EntityComponentType;
 
 // Highest valid component type, for iteration bounds (e.g. EntityRegistry_Describe).
-#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_EXTRUSION
+#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_LIGHT
 
 // Runtime component payload used by command_system to route attachments to registry stores.
 typedef struct EntityComponent
@@ -110,6 +112,7 @@ typedef struct EntityComponent
         ProjectileComponent projectile;
         LauncherComponent launcher;
         ExtrusionComponent extrusion;
+        LightComponent light;
     } data;
 } EntityComponent;
 

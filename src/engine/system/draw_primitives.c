@@ -533,15 +533,15 @@ static float PolygonSignedArea(const Vector2d *vertices, int count)
     return 0.5f * twice_area;
 }
 
-// Sun direction in world space (pointing toward the light), fixed so walls keep their shade as the camera turns.
-#define EXTRUDE_LIGHT_X (-0.5547f)
-#define EXTRUDE_LIGHT_Y (-0.8321f)
-// Brightness of a wall facing directly away from the light, and the extra a wall facing it gains.
-#define EXTRUDE_SHADE_MIN 0.55f
-#define EXTRUDE_SHADE_RANGE 0.45f
+// One colour channel scaled by a brightness factor, clamped to 0 .. 255.
+static unsigned char ShadeChannel(unsigned char channel, float shade)
+{
+    float value = (float)channel * shade;
+    return (unsigned char)(value < 0.0f ? 0.0f : (value > 255.0f ? 255.0f : value));
+}
 
 void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix3x3 matrix, Vector3d up_column,
-                       ColourRgba fill, ColourRgba line)
+                       ColourRgba fill, ColourRgba line, const SceneLight *light)
 {
     if (!vertices || count < 3 || count > MAX_SHAPE_VERTICES || !(height > 0.0f) || !MatrixIsProjective(matrix))
     {
@@ -600,11 +600,12 @@ void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix
         {
             float normal_x = orientation * edge_y / edge_length;
             float normal_y = -orientation * edge_x / edge_length;
-            facing = (normal_x * EXTRUDE_LIGHT_X) + (normal_y * EXTRUDE_LIGHT_Y);
+            facing = (normal_x * light->toward_sun.x) + (normal_y * light->toward_sun.y);
         }
-        float shade = EXTRUDE_SHADE_MIN + (EXTRUDE_SHADE_RANGE * fmaxf(0.0f, facing));
-        ColourRgba wall_colour = {(unsigned char)(fill.r * shade), (unsigned char)(fill.g * shade),
-                                  (unsigned char)(fill.b * shade), fill.a};
+        // One directional light: a wall facing away gets the ambient level, a wall facing the sun gains strength.
+        float shade = light->ambient + (light->strength * fmaxf(0.0f, facing));
+        ColourRgba wall_colour = {ShadeChannel(fill.r, shade), ShadeChannel(fill.g, shade), ShadeChannel(fill.b, shade),
+                                  fill.a};
 
         Vector2d quad[4] = {ground[i], ground[next], top[next], top[i]};
         FillScreenPolygon(quad, 4, wall_colour);

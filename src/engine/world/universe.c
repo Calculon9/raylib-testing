@@ -17,8 +17,9 @@ UNIVERSE MODULE
 #include "camera/camera.h"
 #include "entities/entity_registry.h"
 #include "entities/health.h"
+#include "world/lighting.h"
 
-void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d height_column);
+void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d height_column, const SceneLight *light);
 
 Universe G_Universe = {0};
 extern ColourRgba camera_marker_colour;
@@ -1752,7 +1753,8 @@ void Universe_Draw(Universe *u)
 {
     // Root world's local space is universe space, so the universe->pixel matrix applies directly.
     Matrix3x3 universe_to_pixel_mtx = ResolveWorldToPixelMatrix(&u->root_world, &u->camera);
-    DrawNewtonoids(&u->root_world.objects, universe_to_pixel_mtx, ResolveWorldHeightColumn(&u->root_world, &u->camera));
+    SceneLight root_light = Lighting_ResolveForWorld(u, &u->root_world);
+    DrawNewtonoids(&u->root_world.objects, universe_to_pixel_mtx, ResolveWorldHeightColumn(&u->root_world, &u->camera), &root_light);
     GeometryEditor_DrawHandles(&u->root_world, &u->camera);
 
     // Depth-first order draws each parent before the worlds it hosts, so a child is never hidden behind its parent

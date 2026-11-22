@@ -58,6 +58,7 @@ typedef struct EntityRegistry
     ComponentStore projectile_components;
     ComponentStore launcher_components;
     ComponentStore extrusion_components;
+    ComponentStore light_components;
     bool is_initialised;        // Initialisation state flag.
 } EntityRegistry;
 
@@ -290,7 +291,8 @@ void EntityRegistry_Init(void)
         ComponentStore_Init(&registry.damage_components, sizeof(DamageComponent), 8) &&
         ComponentStore_Init(&registry.projectile_components, sizeof(ProjectileComponent), 8) &&
         ComponentStore_Init(&registry.launcher_components, sizeof(LauncherComponent), 8) &&
-        ComponentStore_Init(&registry.extrusion_components, sizeof(ExtrusionComponent), 8);
+        ComponentStore_Init(&registry.extrusion_components, sizeof(ExtrusionComponent), 8) &&
+        ComponentStore_Init(&registry.light_components, sizeof(LightComponent), 8);
 
     if (!component_stores_ready)
     {
@@ -306,6 +308,7 @@ void EntityRegistry_Init(void)
         ComponentStore_Clear(&registry.projectile_components);
         ComponentStore_Clear(&registry.launcher_components);
         ComponentStore_Clear(&registry.extrusion_components);
+        ComponentStore_Clear(&registry.light_components);
         ClearSlotMap(&registry.id_slots);
         return;
     }
@@ -333,6 +336,7 @@ void EntityRegistry_Shutdown(void)
     ComponentStore_Clear(&registry.projectile_components);
     ComponentStore_Clear(&registry.launcher_components);
     ComponentStore_Clear(&registry.extrusion_components);
+    ComponentStore_Clear(&registry.light_components);
     registry.is_initialised = false;
 }
 
@@ -543,6 +547,8 @@ bool EntityRegistry_AttachComponent(EntityId entity_id, EntityComponentType type
         return EntityRegistry_AttachLauncher(entity_id, (const LauncherComponent *)component_data);
     case ENTITY_COMPONENT_EXTRUSION:
         return EntityRegistry_AttachExtrusion(entity_id, (const ExtrusionComponent *)component_data);
+    case ENTITY_COMPONENT_LIGHT:
+        return EntityRegistry_AttachLight(entity_id, (const LightComponent *)component_data);
     case ENTITY_COMPONENT_NONE:
     default:
         return false;
@@ -576,6 +582,8 @@ void *EntityRegistry_GetComponent(EntityId entity_id, EntityComponentType type)
         return (void *)EntityRegistry_GetLauncher(entity_id);
     case ENTITY_COMPONENT_EXTRUSION:
         return (void *)EntityRegistry_GetExtrusion(entity_id);
+    case ENTITY_COMPONENT_LIGHT:
+        return (void *)EntityRegistry_GetLight(entity_id);
     case ENTITY_COMPONENT_NONE:
     default:
         return NULL;
@@ -609,6 +617,8 @@ bool EntityRegistry_RemoveComponent(EntityId entity_id, EntityComponentType type
         return EntityRegistry_RemoveLauncher(entity_id);
     case ENTITY_COMPONENT_EXTRUSION:
         return EntityRegistry_RemoveExtrusion(entity_id);
+    case ENTITY_COMPONENT_LIGHT:
+        return EntityRegistry_RemoveLight(entity_id);
     case ENTITY_COMPONENT_NONE:
     default:
         return false;
@@ -1251,6 +1261,55 @@ bool EntityRegistry_RemoveExtrusion(EntityId entity_id)
         return false;
     }
     return ComponentStore_Remove(&registry.extrusion_components, entity_id);
+}
+
+// ============================================================================
+// Component Accessors - Light Component
+// ============================================================================
+
+// Attach a LightComponent to an EntityId. Returns false if invalid or already attached.
+// No lifecycle hook: a light is plain data and sets no capability flag.
+bool EntityRegistry_AttachLight(EntityId entity_id, const LightComponent *light)
+{
+    return registry.is_initialised && LightComponent_IsValid(light) &&
+           EntityRegistry_IsIdActive(entity_id) &&
+           ComponentStore_Attach(&registry.light_components, entity_id, light);
+}
+
+// Retrieve the LightComponent attached to an EntityId, or NULL if not attached.
+LightComponent *EntityRegistry_GetLight(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return NULL;
+    }
+    return (LightComponent *)ComponentStore_Get(&registry.light_components, entity_id);
+}
+
+// Remove the LightComponent from an EntityId. Returns false if none was attached.
+bool EntityRegistry_RemoveLight(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return false;
+    }
+    return ComponentStore_Remove(&registry.light_components, entity_id);
+}
+
+// Copy the ids of every entity that carries a light into out_ids (up to capacity) and return how many there are in
+// total (which can exceed capacity). The light store is packed, so this is a straight copy of a short list.
+int EntityRegistry_GetLightEntities(EntityId *out_ids, int capacity)
+{
+    if (!registry.is_initialised)
+    {
+        return 0;
+    }
+    int count = registry.light_components.count;
+    for (int i = 0; out_ids && i < count && i < capacity; i++)
+    {
+        out_ids[i] = registry.light_components.dense_entities[i];
+    }
+    return count;
 }
 
 // ============================================================================

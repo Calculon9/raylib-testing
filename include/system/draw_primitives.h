@@ -11,6 +11,7 @@ DRAW PRIMITIVES MODULE
 #include "camera/camera.h"
 #include "math/cvectors.h"
 #include "system/texture_registry.h" // TextureId
+#include "entities/light.h"            // SceneLight
 
 Color ToRaylibColor(ColourRgba colour);
 
@@ -52,11 +53,11 @@ void DrawUprightSpriteInWorld(TextureId texture_id, Vector2d ground_position, Ve
 Matrix3x3 RaiseMatrix(Matrix3x3 matrix, Vector3d up_column, float height);
 
 // Draw the WALLS of the footprint `vertices` (world-local, `count` of them, in the same space as `matrix`) from the
-// ground up to `height`, far to near, each shaded by a fixed sun direction and outlined in `line`. Draw the roof
-// afterwards with RaiseMatrix. Does nothing under an affine (flat top-down) matrix, where the footprint is just
+// ground up to `height`, far to near, each shaded by the directional `light` (ambient for a wall facing away, plus
+// strength for one facing the sun) and outlined in `line`. Draw the roof afterwards with RaiseMatrix. Does nothing under an affine (flat top-down) matrix, where the footprint is just
 // drawn flat. Wall visibility relies on drawing order, which is exact for convex footprints.
 void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix3x3 matrix, Vector3d up_column,
-                       ColourRgba fill, ColourRgba line);
+                       ColourRgba fill, ColourRgba line, const SceneLight *light);
 
 // True when the screen pixel lies on the roof or any wall of the extruded footprint (the exact shape
 // DrawExtrudedWalls plus the roof draw). `out_depth` receives the average ground depth (matrix w; smaller = nearer).

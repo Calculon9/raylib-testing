@@ -361,6 +361,16 @@ The camera lifts a point with a `height column` (`Camera_GetHeightColumn` in vie
 
 Prefab: `{ "components": { "extrusion": { "height": 2.5 } } }` (positive, finite). COMP view: an EXTRUSION section with a Height field (default 2.0 when added).
 
+### Light component (the sun)
+
+A `LightComponent` (`entities/light.h`, `ENTITY_COMPONENT_LIGHT`) makes an entity a directional light that shades the walls of extruded buildings: `heading` (direction TOWARD the sun in world space, radians counter-clockwise from +x; the COMP field is in degrees), `strength` (extra brightness 0 to 1 for a wall facing the sun) and `ambient` (brightness 0 to 1 for a wall facing away). A wall's brightness is `ambient + strength * max(0, n . toward_sun)`, applied to the entity's fill colour; the roof stays the plain fill colour.
+
+**Which light applies.** `Lighting_ResolveForWorld` (`world/lighting.h`) returns the light in the world itself, else in the nearest ancestor world, else in the root world, else the built-in default (`SceneLight_Default`, the values the fixed sun used before). Dead or awaiting-deletion lights are ignored, so deleting the sun falls back cleanly. It runs once per world per draw and hands the renderer a `SceneLight`; the renderer never reads components.
+
+**The default sun.** `InitUniverseSystem` spawns the `sun_0` prefab into the root world (`SpawnDefaultSun`), so a new scene starts with an editable light. A scene loaded from a file brings its own lights (the codec saves `light` like any component) and never spawns one; a scene with none uses the built-in light. `sun_0` has no roles, no collision mask and the `static` and `no_contact_response` constraints, so it takes no part in physics. A light entity draws an arrow toward its sun so the heading can be read in the editor.
+
+Prefab: `{ "components": { "light": { "heading_degrees": -123.7, "strength": 0.45, "ambient": 0.55 } } }` (every key optional, strength and ambient 0 to 1). COMP view: a LIGHT section with Heading, Strength and Ambient fields.
+
 ### Projectile templates (data-driven)
 
 A projectile template is one JSON file in `src/engine/projectiles/` (a separate folder from `prefabs/`, so templates never appear in the spawn-tool prefab list). CMake copies the folder beside the exe next to `prefabs/` (a POST_BUILD step, like the prefabs). It runs when the exe is relinked, so after editing only a JSON file, build once with a source change or copy the folder by hand. A new file needs no re-configure.

@@ -157,6 +157,14 @@ Newtonoid2d *EntityFactory_Create(const EntityCreateParams *params)
                              EntityRegistry_AttachExtrusion(id, &extrusion);
     }
 
+    if (component_attached && (params->component_flags & CREATION_COMPONENT_LIGHT))
+    {
+        // A light is plain data (no lifecycle hook), like the extrusion.
+        LightComponent light = {0};
+        component_attached = LightComponent_Initialise(&light, &params->light_params) &&
+                             EntityRegistry_AttachLight(id, &light);
+    }
+
     if (!component_attached)
     {
         FreeAllocatedEntity(entity);

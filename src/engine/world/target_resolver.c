@@ -108,6 +108,7 @@ static void Target_ComposeComponents(char *out, size_t out_bytes, EntityId id)
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_PROJECTILE)) Target_AppendToken(out, out_bytes, &used, &written, "PROJECTILE");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_LAUNCHER)) Target_AppendToken(out, out_bytes, &used, &written, "LAUNCHER");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_EXTRUSION)) Target_AppendToken(out, out_bytes, &used, &written, "EXTRUSION");
+    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_LIGHT)) Target_AppendToken(out, out_bytes, &used, &written, "LIGHT");
 
     if (!written)
     {

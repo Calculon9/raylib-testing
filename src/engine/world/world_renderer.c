@@ -22,6 +22,7 @@
 #include "world/universe.h"
 #include "world/universe_renderer.h"
 #include "world/target_resolver.h"
+#include "world/lighting.h"
 #include "entities/entity_registry.h" // EntityRegistry_GetSprite (pulls sprite.h / texture_registry.h)
 #include "combat/launcher.h"          // Launcher_ResolveFireDirection (the aim indicator)
 #include "system/ui/ui_state.h"
@@ -33,7 +34,7 @@
 //----------------------------------------------------------------------------------
 // Module Variables Definition (local)
 //----------------------------------------------------------------------------------
-void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d height_column);
+void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d height_column, const SceneLight *light);
 void DrawCollisions(LArray *collisions, Matrix3x3 space_to_pixel_mtx);
 void DrawObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
                         Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
@@ -596,7 +597,8 @@ void DrawWorldRegion(World2d *world, Camera2d *universe_camera)
     Matrix3x3 world_to_pixel_mtx = ResolveWorldToPixelMatrix(world, universe_camera);
 
     DrawGridSpace(&world->grid_space, world_to_pixel_mtx);
-    DrawNewtonoids(&world->objects, world_to_pixel_mtx, ResolveWorldHeightColumn(world, universe_camera));
+    SceneLight world_light = Lighting_ResolveForWorld(world->universe, world);
+    DrawNewtonoids(&world->objects, world_to_pixel_mtx, ResolveWorldHeightColumn(world, universe_camera), &world_light);
     GeometryEditor_DrawHandles(world, universe_camera);
     PROFILE_END(PROF_WORLDREGION); // PROFILER
     // DrawCollisions(&world->collisions, world_to_pixel_mtx);
@@ -1045,6 +1047,9 @@ void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
 
 // A standing sprite waiting to be drawn once every flat thing is down. Standing sprites can hide each
 // other, so they are sorted back to front by `depth` (the matrix w of the feet: larger = further).
+// Length, in world units, of the arrow a light entity draws toward its sun.
+#define SUN_GIZMO_LENGTH 1.5f
+
 typedef struct UprightSpriteDraw
 {
     float depth;
@@ -1072,7 +1077,8 @@ static int CompareUprightSpriteDepth(const void *a, const void *b)
 
 // Draw one queued standing item: a sprite billboard, or an extruded building (walls far to near, then the roof, which is
 // the flat footprint drawn with a matrix raised by the building's height).
-static void DrawStandingItem(const UprightSpriteDraw *draw, Matrix3x3 space_to_pixel_mtx, Vector3d height_column)
+static void DrawStandingItem(const UprightSpriteDraw *draw, Matrix3x3 space_to_pixel_mtx, Vector3d height_column,
+                             const SceneLight *light)
 {
     if (!draw->building)
     {
@@ -1090,14 +1096,14 @@ static void DrawStandingItem(const UprightSpriteDraw *draw, Matrix3x3 space_to_p
     Vector2d world_vertices[MAX_SHAPE_VERTICES];
     Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
     DrawExtrudedWalls(world_vertices, vertices_count, draw->height, space_to_pixel_mtx, height_column,
-                      entity->fill_colour, entity->line_colour);
+                      entity->fill_colour, entity->line_colour, light);
     DrawRotatedObjectVertices(entity->surface.surface_vectors.items, entity->surface.surface_vectors.count,
                               entity->anchor_position, entity->local_axis_x, entity->local_axis_y,
                               RaiseMatrix(space_to_pixel_mtx, height_column, draw->height), entity->line_colour,
                               entity->fill_colour);
 }
 
-void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d height_column)
+void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d height_column, const SceneLight *light)
 {
     if (!LArray_IsValid(newtonoids))
     {
@@ -1185,7 +1191,7 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
             }
             else
             {
-                DrawStandingItem(&building, space_to_pixel_mtx, height_column); // Queue full: drawn unsorted
+                DrawStandingItem(&building, space_to_pixel_mtx, height_column, light); // Queue full: drawn unsorted
             }
         }
         else
@@ -1195,6 +1201,16 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
                                       space_to_pixel_mtx, newtonoid->line_colour,
                                       newtonoid->fill_colour);
         }
+        // A light entity (the sun) shows which way it points: an arrow from the entity toward the light, so the
+        // heading can be read and aimed in the editor.
+        const LightComponent *entity_light = EntityRegistry_GetLight(newtonoid->id);
+        if (entity_light)
+        {
+            Vector2d sun_tip = {newtonoid->anchor_position.x + (cosf(entity_light->heading) * SUN_GIZMO_LENGTH),
+                                newtonoid->anchor_position.y + (sinf(entity_light->heading) * SUN_GIZMO_LENGTH)};
+            DrawTransformedArrowV(newtonoid->anchor_position, sun_tip, space_to_pixel_mtx, newtonoid->line_colour);
+        }
+
         Vector2d world_vertices[MAX_SHAPE_VERTICES];
         int vertices_count = (int)surf_vectors.count;
         if (vertices_count > MAX_SHAPE_VERTICES)
@@ -1217,7 +1233,7 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
     for (int i = 0; i < upright_count; i++)
     {
         const UprightSpriteDraw *draw = &upright_sprite_queue[i];
-        DrawStandingItem(draw, space_to_pixel_mtx, height_column);
+        DrawStandingItem(draw, space_to_pixel_mtx, height_column, light);
     }
 }
 

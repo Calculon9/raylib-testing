@@ -195,6 +195,19 @@ ExtrusionComponent *EntityRegistry_GetExtrusion(EntityId entity_id);
 // Remove the ExtrusionComponent from an EntityId. Returns false if none was attached.
 bool EntityRegistry_RemoveExtrusion(EntityId entity_id);
 
+// Attach a LightComponent to an EntityId. Returns false if invalid or already attached.
+bool EntityRegistry_AttachLight(EntityId entity_id, const LightComponent *light);
+
+// Retrieve the LightComponent attached to an EntityId, or NULL if not attached.
+LightComponent *EntityRegistry_GetLight(EntityId entity_id);
+
+// Remove the LightComponent from an EntityId. Returns false if none was attached.
+bool EntityRegistry_RemoveLight(EntityId entity_id);
+
+// Copy the ids of every entity carrying a light into out_ids (up to capacity); returns the total count, which can exceed
+// capacity. Used to find the light that applies to a world.
+int EntityRegistry_GetLightEntities(EntityId *out_ids, int capacity);
+
 // Attach a DamageComponent to an EntityId. Returns false if invalid or already attached.
 bool EntityRegistry_AttachDamage(EntityId entity_id, const DamageComponent *damage);
 

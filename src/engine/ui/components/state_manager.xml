@@ -275,6 +275,19 @@
                     <Textbox id="comp_note_extrusion" io="readonly" surface="transparent" enabled="false" />
                 </Container>
             </Container>
+            <Container id="comp_sec_light" style="card">
+                <Container id="comp_hdr_light" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                    <Button type="simple" id="comp_tgl_light" text="> LIGHT" surface="transparent" width="fill" />
+                    <Button type="simple" id="comp_btn_light" text="REMOVE" surface="danger" size="action-remove" />
+                </Container>
+                <Container id="comp_body_light" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
+                    <!-- A directional light (the sun): shades extruded walls in this world and the worlds nested in it. -->
+                    <TextField id="sm_light_heading" label="Heading" type="float" io="safe" unit="deg" />
+                    <TextField id="sm_light_strength" label="Strength" type="float" io="safe" />
+                    <TextField id="sm_light_ambient" label="Ambient" type="float" io="safe" />
+                    <Textbox id="comp_note_light" io="readonly" surface="transparent" enabled="false" />
+                </Container>
+            </Container>
             </Container>
         </Container>
         <Container id="comp_avail" style="section">
@@ -316,6 +329,10 @@
             <Container id="comp_avail_extrusion" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
                 <Label id="comp_avail_name_extrusion" text="  EXTRUSION" padding="0" width="fill" />
                 <Button type="simple" id="comp_avail_btn_extrusion" text="ADD" surface="button" size="action-add" />
+            </Container>
+            <Container id="comp_avail_light" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
+                <Label id="comp_avail_name_light" text="  LIGHT" padding="0" width="fill" />
+                <Button type="simple" id="comp_avail_btn_light" text="ADD" surface="button" size="action-add" />
             </Container>
             </Container>
         </Container>
