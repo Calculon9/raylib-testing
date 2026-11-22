@@ -246,8 +246,8 @@ void UniverseSystem_SetCameraState(const Camera2d *in)
 #define DEFAULT_SUN_POSITION_Y (-3.0f)
 
 // Spawn the default sun (the sun_0 prefab) into the root world, so a new scene starts with an editable light. A scene LOADED
-// from a file brings its own lights (or none) and never runs this. If the prefab is missing the renderer's built-in light
-// applies, so nothing is left unlit.
+// from a file brings its own lights (or none) and never runs this. If the prefab is missing the scene is simply unlit
+// (no lighting effects), which is a valid scene.
 static void SpawnDefaultSun(void)
 {
     for (int i = 0; i < Catalogue_Count(); i++)
@@ -261,11 +261,11 @@ static void SpawnDefaultSun(void)
         params.physics.anchor_position = (Vector2d){DEFAULT_SUN_POSITION_X, DEFAULT_SUN_POSITION_Y};
         if (EntityFactory_Spawn(&G_Universe.root_world, &params, G_Universe.root_world.grid_space.object.id) == INVALID_ENTITY_ID)
         {
-            LOG_WARN("Could not spawn the default sun; the built-in light applies.\n");
+            LOG_WARN("Could not spawn the default sun; the scene is unlit.\n");
         }
         return;
     }
-    LOG_WARN("The sun_0 prefab is missing; the built-in light applies.\n");
+    LOG_WARN("The sun_0 prefab is missing; the scene is unlit.\n");
 }
 
 void InitUniverseSystem(void)

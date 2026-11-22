@@ -6,7 +6,7 @@
 #define LIGHT_DEFAULT_STRENGTH 0.45f
 #define LIGHT_DEFAULT_AMBIENT 0.55f
 
-// The values the previous fixed sun used, so a scene without a light looks as it always did.
+// The values a new light starts with: the shading the fixed sun used before lights were entities.
 LightComponentParams LightComponent_DefaultParams(void)
 {
     return (LightComponentParams){
@@ -40,13 +40,12 @@ bool LightComponent_IsValid(const LightComponent *component)
            IsUnitLevel(component->ambient);
 }
 
-// The built-in light used when a world has no light entity anywhere above it.
-SceneLight SceneLight_Default(void)
+// The lighting of a world with no light entity anywhere above it: none. Ambient 1 and strength 0 give every wall a shade of
+// exactly 1, so walls draw in the plain fill colour like the roof. (The sun's own defaults live in
+// LightComponent_DefaultParams, used when a light is added.)
+SceneLight SceneLight_Unlit(void)
 {
-    LightComponent defaults;
-    LightComponentParams params = LightComponent_DefaultParams();
-    LightComponent_Initialise(&defaults, &params);
-    return SceneLight_FromComponent(&defaults);
+    return (SceneLight){.toward_sun = {0.0f, 0.0f}, .strength = 0.0f, .ambient = 1.0f};
 }
 
 // Build the render lighting from a component.

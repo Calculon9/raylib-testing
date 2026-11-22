@@ -1235,7 +1235,7 @@ static bool StateManager_BuildDefaultComponent(EntityComponentType type, EntityC
     }
     case ENTITY_COMPONENT_LIGHT:
     {
-        // The built-in sun's values (also what a world without a light uses).
+        // The sun's default values (a world with no light entity is unlit instead).
         LightComponentParams light_params = LightComponent_DefaultParams();
         if (!LightComponent_Initialise(&comp.data.light, &light_params))
         {

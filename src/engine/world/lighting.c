@@ -50,5 +50,5 @@ SceneLight Lighting_ResolveForWorld(const Universe *universe, const World2d *wor
 {
     EntityId light_entity = Lighting_FindLightEntity(universe, world);
     const LightComponent *light = (light_entity != INVALID_ENTITY_ID) ? EntityRegistry_GetLight(light_entity) : NULL;
-    return light ? SceneLight_FromComponent(light) : SceneLight_Default();
+    return light ? SceneLight_FromComponent(light) : SceneLight_Unlit();
 }

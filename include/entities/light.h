@@ -20,7 +20,7 @@ typedef struct LightComponentParams
     float ambient;
 } LightComponentParams;
 
-// The values the previous fixed sun used, so a scene without a light looks as it always did.
+// The values a new light starts with: the shading the fixed sun used before lights were entities.
 LightComponentParams LightComponent_DefaultParams(void);
 
 // Initialise a light from params. Returns false when a value is not finite or strength / ambient is outside 0 .. 1.
@@ -38,8 +38,9 @@ typedef struct SceneLight
     float ambient;
 } SceneLight;
 
-// The built-in light used when a world has no light entity anywhere above it.
-SceneLight SceneLight_Default(void);
+// The lighting of a world with no light entity anywhere above it: NONE. Ambient is 1 and strength 0, so every wall keeps the
+// plain fill colour (the same as the roof) and the scene shows no lighting effects at all.
+SceneLight SceneLight_Unlit(void);
 
 // Build the render lighting from a component.
 SceneLight SceneLight_FromComponent(const LightComponent *component);
