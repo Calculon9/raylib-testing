@@ -3,7 +3,7 @@
 *   POST PROCESS BACKEND
 *
 *   The only layer of the post-process pass that talks to the graphics library. post_process.c owns
-*   the policy (presets, live parameters, scale maths, line widths) and calls these functions to do
+*   the policy (presets, live parameters, scale maths, the line-width floor) and calls these functions to do
 *   the drawing. Swapping graphics libraries means re-implementing this one small file
 *   (post_process_raylib.c is the current implementation); nothing else in the pass changes.
 *

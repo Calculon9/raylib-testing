@@ -18,7 +18,7 @@
 #include "math/cvectors.h"           // Vector2d
 #include "system/texture_registry.h" // TextureId
 
-// A line of `width` pixels from `start` to `end`.
+// A line of `width` pixels from `start` to `end` (never thinner than the floor set by Gfx_SetMinLineWidth).
 void Gfx_DrawLine(Vector2d start, Vector2d end, float width, ColourRgba colour);
 
 // A filled triangle. Winding matters: vertices must be counter-clockwise on screen (y down) or the
@@ -28,7 +28,8 @@ void Gfx_DrawTriangle(Vector2d a, Vector2d b, Vector2d c, ColourRgba colour);
 // An axis-aligned filled rectangle with its top-left corner at `origin`.
 void Gfx_DrawRect(Vector2d origin, Vector2d size, ColourRgba colour);
 
-// The outline of an axis-aligned rectangle, `thickness` pixels wide, drawn inside the rectangle.
+// The outline of an axis-aligned rectangle, `thickness` pixels wide (never thinner than the line
+// floor), drawn inside the rectangle.
 void Gfx_DrawRectOutline(Vector2d origin, Vector2d size, float thickness, ColourRgba colour);
 
 // A filled circle, and a one-pixel circle outline.
@@ -55,5 +56,21 @@ void Gfx_DrawTexturedQuad(TextureId texture, Vector2d top_left, Vector2d bottom_
 // Debug text in the engine's default font with its top-left at `position`. `size` is the glyph
 // height in pixels and `spacing` the extra gap between glyphs. Embedded '\n' starts a new line.
 void Gfx_DrawText(const char *text, Vector2d position, float size, float spacing, ColourRgba colour);
+
+// The thinnest line, in pixels, that Gfx_DrawLine and Gfx_DrawRectOutline draw from now on; thinner requests are
+// widened to it. The post-process pass raises it to one retro pixel inside a low-res layer, where a thinner line would
+// fall between pixel centres and vanish, and sets it back to 0 (no floor) afterwards.
+void Gfx_SetMinLineWidth(float width);
+
+// Clip every later draw to the window-pixel rectangle at `origin`, `size` pixels across, until
+// Gfx_EndClip. Used to keep the world layer inside the game viewport. One clip at a time (no nesting).
+void Gfx_BeginClip(Vector2d origin, Vector2d size);
+void Gfx_EndClip(void);
+
+// Temporarily lift the active clip and put it back again, for code that draws into an off-screen
+// target (whose pixels do not line up with the window) or sets its own clip. Both are no-ops when no
+// clip is active, so callers need not know whether one is.
+void Gfx_SuspendClip(void);
+void Gfx_ResumeClip(void);
 
 #endif // GFX2D_H

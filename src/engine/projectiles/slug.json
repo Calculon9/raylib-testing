@@ -11,8 +11,8 @@
     "type": "physical"
   },
   "pierce": 0,
-  "lifetime_seconds": 2.0,
-  "collides_with": ["wall", "newtonoid"],
+  "lifetime_seconds": 30,
+  "collides_with": ["wall", "newtonoid", "projectile"],
   "capabilities": [],
   "constraints": [],
   "line_colour": "ink",

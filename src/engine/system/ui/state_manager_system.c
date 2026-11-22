@@ -1243,7 +1243,7 @@ static bool StateManager_BuildDefaultComponent(EntityComponentType type, EntityC
     case ENTITY_COMPONENT_EXTRUSION:
     {
         // Default: two world units tall, a little taller than the standard 1 x 1 box.
-        ExtrusionComponentParams extrusion_params = {.height = 2.0f};
+        ExtrusionComponentParams extrusion_params = {.height = 1.0f};
         if (!ExtrusionComponent_Initialise(&comp.data.extrusion, &extrusion_params))
         {
             return false;

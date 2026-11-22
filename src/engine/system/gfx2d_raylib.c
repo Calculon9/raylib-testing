@@ -9,6 +9,7 @@
 **********************************************************************************************/
 #include "raylib.h"
 #include "rlgl.h" // rlBegin / rlTexCoord2f / rlVertex2f for the custom textured quad
+#include <math.h> // fmaxf
 #include "system/gfx2d.h"
 #include "system/systems.h" // font (the default debug font)
 
@@ -23,9 +24,17 @@ static Vector2 ToVector2(Vector2d v)
     return (Vector2){(float)v.x, (float)v.y};
 }
 
+// Thinnest line drawn (see Gfx_SetMinLineWidth); 0 means no floor.
+static float min_line_width = 0.0f;
+
+void Gfx_SetMinLineWidth(float width)
+{
+    min_line_width = width > 0.0f ? width : 0.0f;
+}
+
 void Gfx_DrawLine(Vector2d start, Vector2d end, float width, ColourRgba colour)
 {
-    DrawLineEx(ToVector2(start), ToVector2(end), width, ToColor(colour));
+    DrawLineEx(ToVector2(start), ToVector2(end), fmaxf(width, min_line_width), ToColor(colour));
 }
 
 void Gfx_DrawTriangle(Vector2d a, Vector2d b, Vector2d c, ColourRgba colour)
@@ -41,7 +50,7 @@ void Gfx_DrawRect(Vector2d origin, Vector2d size, ColourRgba colour)
 void Gfx_DrawRectOutline(Vector2d origin, Vector2d size, float thickness, ColourRgba colour)
 {
     DrawRectangleLinesEx((Rectangle){(float)origin.x, (float)origin.y, (float)size.x, (float)size.y},
-                         thickness, ToColor(colour));
+                         fmaxf(thickness, min_line_width), ToColor(colour));
 }
 
 void Gfx_DrawCircle(Vector2d centre, float radius, ColourRgba colour)
@@ -103,4 +112,54 @@ void Gfx_DrawTexturedQuad(TextureId texture_id, Vector2d top_left, Vector2d bott
 void Gfx_DrawText(const char *text, Vector2d position, float size, float spacing, ColourRgba colour)
 {
     DrawTextEx(font, text, ToVector2(position), size, spacing, ToColor(colour));
+}
+
+// The active clip rectangle, remembered so it can be suspended and resumed. The graphics library's
+// scissor is a single global state, so this file is its only owner for the world layer.
+static bool clip_active = false;
+static int clip_x = 0;
+static int clip_y = 0;
+static int clip_width = 0;
+static int clip_height = 0;
+
+// Apply the remembered clip rectangle as the scissor.
+static void ApplyClip(void)
+{
+    BeginScissorMode(clip_x, clip_y, clip_width, clip_height);
+}
+
+void Gfx_BeginClip(Vector2d origin, Vector2d size)
+{
+    clip_x = (int)origin.x;
+    clip_y = (int)origin.y;
+    clip_width = (int)size.x;
+    clip_height = (int)size.y;
+    clip_active = true;
+    ApplyClip();
+}
+
+void Gfx_EndClip(void)
+{
+    if (!clip_active)
+    {
+        return;
+    }
+    clip_active = false;
+    EndScissorMode();
+}
+
+void Gfx_SuspendClip(void)
+{
+    if (clip_active)
+    {
+        EndScissorMode(); // Flushes what was drawn under the clip, then turns it off; the rectangle is kept.
+    }
+}
+
+void Gfx_ResumeClip(void)
+{
+    if (clip_active)
+    {
+        ApplyClip();
+    }
 }

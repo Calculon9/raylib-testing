@@ -152,9 +152,6 @@ bool Universe_StripOverlapsOtherWorld(const Universe *u, EntityId world_id, int 
 // Update a world's basis and dependent transforms; returns false for invalid bases.
 bool Universe_SetWorldBasis(Universe *u, EntityId world_id, Vector2d basis_u, Vector2d basis_v);
 
-// Draw all worlds at their universe positions (depth-first: a parent, then each of its hosted worlds).
-void Universe_Draw(Universe *u);
-
 // Find the DEEPEST nested world id at a universe-space point; INVALID_ENTITY_ID when none (never the root id).
 EntityId Universe_FindWorldAt(const Universe *u, Vector2d universe_point);
 

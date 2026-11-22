@@ -13,6 +13,7 @@
 #include "filesystem/filesystem.h" // FS_ReadFileText / FS_FreeFileText
 #include "system/post_process.h"
 #include "system/post_process_backend.h"
+#include "system/gfx2d.h" // Gfx_SetMinLineWidth (keeps thin lines visible in a low-res layer)
 
 // Shader body location, relative to the working directory (resources/ is copied beside the exe).
 #define POST_SHADER_PATH "resources/shaders/post_process.fs"
@@ -42,7 +43,6 @@ static bool scene_open = false;      // BeginScene has run and EndScene has not
 static bool layer_active = false;     // The open layer draws into a low-res target (false: straight to the screen)
 static LayerStyle layer_style = {0};  // Style of the open layer
 static int layer_scale = 1;           // Window pixels per retro pixel of the open layer's target
-static int scene_scale = 1;           // layer_scale while a low-res layer is open, else 1 (read by PostFX_LineWidth)
 static Vector2d scene_origin = {0};   // Window-pixel top-left of the scene region
 static Vector2d scene_size = {0};     // Window-pixel size of the scene region
 
@@ -75,7 +75,6 @@ void PostFX_Shutdown(void)
     post_loaded = false;
     scene_open = false;
     layer_active = false;
-    scene_scale = 1;
 }
 
 // True when two parameter sets are equal (exact compare is fine: presets copy the same literals).
@@ -161,12 +160,6 @@ static int ScaleForParams(const PostFxParams *params)
     return scale < 1 ? 1 : scale;
 }
 
-float PostFX_LineWidth(float width)
-{
-    // Inside a low-res layer a line thinner than one retro pixel would fall between pixel centres
-    // and vanish, so it is widened to exactly one retro pixel (scene_scale window pixels).
-    return (scene_scale > 1) ? fmaxf(width, (float)scene_scale) : width;
-}
 
 // The global style: the pass switched on or off with the live (editable) parameters.
 static LayerStyle GlobalLayerStyle(void)
@@ -226,7 +219,6 @@ static bool LayerStylesEqual(const LayerStyle *a, const LayerStyle *b)
 static void OpenLayer(void)
 {
     layer_active = false;
-    scene_scale = 1;
     if (!layer_style.enabled)
     {
         return;
@@ -242,8 +234,10 @@ static void OpenLayer(void)
 
     PostFXBackend_BeginTarget(width, height, scale, scene_origin);
     layer_scale = scale;
-    scene_scale = scale;
     layer_active = true;
+    // Inside a low-res layer a line thinner than one retro pixel would fall between pixel centres and vanish, so every
+    // line and outline is widened to at least one retro pixel (scale window pixels) until the layer closes.
+    Gfx_SetMinLineWidth((float)scale);
 }
 
 // Finish the open layer: enlarge its target into the region through the shader. A no-op for a layer drawn straight to the
@@ -255,7 +249,7 @@ static void CloseLayer(void)
         return;
     }
     layer_active = false;
-    scene_scale = 1; // Draws after this point are no longer low-res.
+    Gfx_SetMinLineWidth(0.0f); // Draws after this point are no longer low-res: lines keep their own width.
     PostFXBackend_EndTarget();
     PostFXBackend_Present(scene_origin, scene_size, layer_scale, &layer_style.params);
 }
@@ -263,7 +257,6 @@ static void CloseLayer(void)
 void PostFX_BeginScene(Vector2d pixel_origin, Vector2d pixel_end)
 {
     scene_open = false;
-    scene_scale = 1;
     if (!post_loaded)
     {
         return; // No shader: every layer draws straight to the screen.
@@ -301,5 +294,4 @@ void PostFX_EndScene(void)
     }
     CloseLayer();
     scene_open = false;
-    scene_scale = 1;
 }

@@ -95,9 +95,4 @@ void PostFX_BeginScene(Vector2d pixel_origin, Vector2d pixel_end);
 // when the pass is off.
 void PostFX_EndScene(void);
 
-// Line width to use for world lines. Inside a low-res scene a line thinner than one retro pixel can
-// fall between pixel centres and vanish, so this raises it to one retro pixel. Outside one (or with
-// the pass off) it returns `width` unchanged.
-float PostFX_LineWidth(float width);
-
 #endif // POST_PROCESS_H

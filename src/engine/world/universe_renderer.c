@@ -13,6 +13,10 @@ UNIVERSE RENDERER MODULE
 #include "system/viewport_system.h"
 #include "ui/cfont.h"
 #include "world/universe_renderer.h"
+#include "world/world_internal.h"     // ResolveWorldToPixelMatrix, ResolveWorldHeightColumn
+#include "world/lighting.h"           // Lighting_ResolveForWorld
+#include "editor/geometry_editor.h"   // GeometryEditor_DrawHandles
+#include "system/post_process.h"      // PostFX_SelectWorldStyle (per-world render styles)
 
 static int universe_grid_cells_x = 500;
 static int universe_grid_cells_y = 500;
@@ -142,6 +146,33 @@ static void DrawUniverseGrid(const Universe *universe, CameraViewBox camera_view
     }
 }
 
+// Draw every world: the root world's entities first, then each visible nested world at its universe position.
+static void DrawUniverseWorlds(Universe *u)
+{
+    // Root world's local space is universe space, so the universe->pixel matrix applies directly.
+    Matrix3x3 universe_to_pixel_mtx = ResolveWorldToPixelMatrix(&u->root_world, &u->camera);
+    SceneLight root_light = Lighting_ResolveForWorld(u, &u->root_world);
+    DrawNewtonoids(&u->root_world.objects, universe_to_pixel_mtx, ResolveWorldHeightColumn(&u->root_world, &u->camera), &root_light);
+    GeometryEditor_DrawHandles(&u->root_world, &u->camera);
+
+    // Depth-first order draws each parent before the worlds it hosts, so a child is never hidden behind its parent
+    // regardless of array order. Without hosted worlds this is exactly array order.
+    EntityId draw_order[UNIVERSE_MAX_WORLDS];
+    int draw_count = Universe_GetDrawOrder(u, draw_order, UNIVERSE_MAX_WORLDS);
+    for (int i = 0; i < draw_count; i++)
+    {
+        World2d *w = Universe_GetWorldById(u, draw_order[i]);
+        if (w && Universe_IsWorldVisible(u, w)) // A hidden world (VISIBLE cleared) and its nested worlds draw nothing
+        {
+            // A world with its own render style is drawn in its own layer (own pixel size and colour levels).
+            PostFX_SelectWorldStyle(Universe_ResolveWorldStyle(u, w));
+            DrawWorldRegion(w, &u->camera);
+        }
+    }
+    // Back to the global style, so what is drawn next (the camera marker and debug overlays) uses it.
+    PostFX_SelectWorldStyle(WORLD_STYLE_INHERIT);
+}
+
 void UniverseRenderer_Draw(Universe *universe, CameraViewBox camera_view, Matrix3x3 camera_to_pixel_mtx)
 {
     if (!universe)
@@ -153,7 +184,7 @@ void UniverseRenderer_Draw(Universe *universe, CameraViewBox camera_view, Matrix
     const UIWorldColours world_colours = UIPalette_GetWorldColours(NULL);
     DrawWorldBackground(&world_colours);
     DrawUniverseGrid(universe, camera_view, camera_to_pixel_mtx, &world_colours);
-    Universe_Draw(universe);
+    DrawUniverseWorlds(universe);
     DrawUniverseCameraMarker(universe, camera_to_pixel_mtx);
     DrawUniverseDebugOverlays();
 }

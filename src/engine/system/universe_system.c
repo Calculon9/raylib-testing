@@ -703,7 +703,10 @@ void DrawUniverse(void)
     Matrix3x3 camera_to_pixel = ResolveWorldToPixelMatrix(&G_Universe.root_world, &G_Universe.camera);
     CameraViewBox camera_view = GetCameraView(&G_Universe.camera, game_viewport, camera_to_pixel);
     UniverseRenderer_Draw(&G_Universe, camera_view, camera_to_pixel);
+}
 
+void DrawUniverseOverlays(void)
+{
     // Overlay the selection highlight pass on top of the drawn worlds/entities, in world space.
     WorldRenderer_DrawSelectionHighlights(&G_Universe);
 

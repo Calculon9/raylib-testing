@@ -11,7 +11,6 @@ DRAW PRIMITIVES MODULE
 #include "camera/camera.h"
 #include "math/geometry.h"
 #include "system/texture_registry.h" // TextureRegistry_Get
-#include "system/post_process.h"    // PostFX_LineWidth (keeps thin lines visible in the low-res scene)
 #include "system/gfx2d.h"           // Gfx_* world drawing API (no direct raylib draw calls here)
 
 Color ToRaylibColor(ColourRgba colour)
@@ -161,7 +160,7 @@ void DrawTransformedLineEx(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, flo
         return; // Entirely behind the camera.
     }
 
-    Gfx_DrawLine(line_pixel_origin, line_pixel_end, PostFX_LineWidth(line_width), line_colour);
+    Gfx_DrawLine(line_pixel_origin, line_pixel_end, line_width, line_colour);
 }
 
 void DrawTransformedLineV(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, ColourRgba line_colour)
@@ -192,7 +191,7 @@ void DrawTransformedLineClippedEx(Vector2d start, Vector2d end, Matrix3x3 tfrm_m
         return; // Segment lies entirely outside the viewport; nothing to draw.
     }
 
-    Gfx_DrawLine(line_pixel_origin, line_pixel_end, PostFX_LineWidth(line_width), line_colour);
+    Gfx_DrawLine(line_pixel_origin, line_pixel_end, line_width, line_colour);
 }
 
 // Thin wrapper over DrawTransformedLineClippedEx with a 1.0f line width, mirroring
@@ -219,7 +218,7 @@ void DrawTransformedArrowV(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, Col
     float delta_length = VectorMagnitude_2d(delta);
     if (delta_length < 0.0001f)
     {
-        Gfx_DrawLine(line_pixel_origin, line_pixel_end, PostFX_LineWidth(1.0f), line_colour);
+        Gfx_DrawLine(line_pixel_origin, line_pixel_end, 1.0f, line_colour);
         return;
     }
 
@@ -242,8 +241,8 @@ void DrawTransformedArrowV(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, Col
     Vector2d arrow_left_pixel = VectorSum_2d(arrow_base_pixel, VectorScale_2d(perp_delta, arrow_head_width));
     Vector2d arrow_right_pixel = VectorSum_2d(arrow_base_pixel, VectorScale_2d(perp_delta, -arrow_head_width));
 
-    // Shaft and the two head strokes, each 2 px (widened to one retro pixel in a low-res scene).
-    float stroke_width = PostFX_LineWidth(2.0f);
+    // Shaft and the two head strokes, each 2 px (gfx2d widens them to one retro pixel in a low-res layer).
+    float stroke_width = 2.0f;
     Gfx_DrawLine(line_pixel_origin, arrow_base_pixel, stroke_width, line_colour);
     Gfx_DrawLine(line_pixel_end, arrow_left_pixel, stroke_width, line_colour);
     Gfx_DrawLine(line_pixel_end, arrow_right_pixel, stroke_width, line_colour);
@@ -509,6 +508,24 @@ static bool ProjectExtrudedPoint(Matrix3x3 matrix, Vector2d point, Vector2d *out
     return true;
 }
 
+// Project every footprint vertex at ground level and at the roof (the matrix raised by height). A vertex is visible
+// only when both of its projections are in front of the near plane. Fills ground, top, depth (the ground w) and
+// visible, one entry per vertex, and returns true when every vertex is visible.
+static bool ProjectExtrudedFootprint(const Vector2d *vertices, int count, float height, Matrix3x3 matrix,
+                                     Vector3d up_column, Vector2d *ground, Vector2d *top, float *depth, bool *visible)
+{
+    Matrix3x3 roof = RaiseMatrix(matrix, up_column, height);
+    bool all_visible = true;
+    for (int i = 0; i < count; i++)
+    {
+        float top_depth = 0.0f;
+        visible[i] = ProjectExtrudedPoint(matrix, vertices[i], &ground[i], &depth[i]) &&
+                     ProjectExtrudedPoint(roof, vertices[i], &top[i], &top_depth);
+        all_visible = all_visible && visible[i];
+    }
+    return all_visible;
+}
+
 // Fill a convex screen-space polygon, fanning it into triangles and flipping each triangle that is clockwise on
 // screen so the rasteriser's face culling keeps it. Walls can face either way, so winding cannot be assumed.
 static void FillScreenPolygon(const Vector2d *points, int count, ColourRgba colour)
@@ -530,19 +547,6 @@ static void FillScreenPolygon(const Vector2d *points, int count, ColourRgba colo
     }
 }
 
-// Signed area of a world-space polygon (positive when it runs counter-clockwise in a y-up reading). Its sign tells
-// which side of each edge is outside.
-static float PolygonSignedArea(const Vector2d *vertices, int count)
-{
-    float twice_area = 0.0f;
-    for (int i = 0; i < count; i++)
-    {
-        const Vector2d *a = &vertices[i];
-        const Vector2d *b = &vertices[(i + 1) % count];
-        twice_area += (a->x * b->y) - (b->x * a->y);
-    }
-    return 0.5f * twice_area;
-}
 
 // One colour channel scaled by a brightness factor, clamped to 0 .. 255.
 static unsigned char ShadeChannel(unsigned char channel, float shade)
@@ -559,17 +563,11 @@ void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix
         return; // Flat top-down (or nothing to draw): the caller draws the plain footprint.
     }
 
-    Matrix3x3 roof = RaiseMatrix(matrix, up_column, height);
     Vector2d ground[MAX_SHAPE_VERTICES];
     Vector2d top[MAX_SHAPE_VERTICES];
-    float depth[MAX_SHAPE_VERTICES];
+    float depth[MAX_SHAPE_VERTICES] = {0};
     bool visible[MAX_SHAPE_VERTICES];
-    for (int i = 0; i < count; i++)
-    {
-        float top_depth = 0.0f;
-        visible[i] = ProjectExtrudedPoint(matrix, vertices[i], &ground[i], &depth[i]) &&
-                     ProjectExtrudedPoint(roof, vertices[i], &top[i], &top_depth);
-    }
+    ProjectExtrudedFootprint(vertices, count, height, matrix, up_column, ground, top, depth, visible);
 
     // Walls far to near (the nearest drawn last). For a convex footprint the roof and the near walls then cover every
     // wall that faces away, so no back-face test is needed; the roof itself is drawn by the caller afterwards.
@@ -591,8 +589,9 @@ void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix
         order[j + 1] = wall;
     }
 
-    float orientation = PolygonSignedArea(vertices, count) >= 0.0f ? 1.0f : -1.0f;
-    float line_width = PostFX_LineWidth(1.0f);
+    // The footprint's winding (the sign of its area) tells which side of each edge is outside.
+    float orientation = Polygon_SignedArea(vertices, count) >= 0.0f ? 1.0f : -1.0f;
+    float line_width = 1.0f;
     for (int k = 0; k < count; k++)
     {
         int i = order[k];
@@ -635,27 +634,19 @@ bool ExtrudedPolygonHitTest(const Vector2d *vertices, int count, float height, M
         return false;
     }
 
-    Matrix3x3 roof = RaiseMatrix(matrix, up_column, height);
     Vector2d ground[MAX_SHAPE_VERTICES];
     Vector2d top[MAX_SHAPE_VERTICES];
+    float depth[MAX_SHAPE_VERTICES] = {0};
     bool visible[MAX_SHAPE_VERTICES];
+    bool all_visible = ProjectExtrudedFootprint(vertices, count, height, matrix, up_column, ground, top, depth, visible);
     float depth_sum = 0.0f;
     for (int i = 0; i < count; i++)
     {
-        float depth = 0.0f;
-        float top_depth = 0.0f;
-        visible[i] = ProjectExtrudedPoint(matrix, vertices[i], &ground[i], &depth) &&
-                     ProjectExtrudedPoint(roof, vertices[i], &top[i], &top_depth);
-        depth_sum += depth;
+        depth_sum += depth[i];
     }
 
     bool hit = false;
     // The roof: every vertex must project, otherwise part of the building is behind the camera and is skipped.
-    bool all_visible = true;
-    for (int i = 0; i < count; i++)
-    {
-        all_visible = all_visible && visible[i];
-    }
     if (all_visible && IsPointInPolygon(pixel, top, ZERO_VECTOR_2D, count))
     {
         hit = true;

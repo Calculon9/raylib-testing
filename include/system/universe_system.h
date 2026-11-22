@@ -29,7 +29,11 @@ void UniverseSystem_GetCameraState(Camera2d *out);
 void UniverseSystem_SetCameraState(const Camera2d *in);
 InputRouteResult UpdateUniverseSystem(const InputFrame *input, InputRouteResult prior_result);
 void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport);
+// Draw the universe and its worlds (inside the post-process scene, so render styles apply).
 void DrawUniverse(void);
+// Draw the editor overlays on top of the drawn universe: selection highlights, the world drop ghost and the marquee.
+// Called after the post-process scene, so they stay sharp at native resolution whatever the render style.
+void DrawUniverseOverlays(void);
 
 // Create a world; when `select` is true the new world replaces the selection (becoming the context world).
 // Returns the new world's id, or INVALID_ENTITY_ID on failure.

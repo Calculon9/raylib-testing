@@ -21,6 +21,7 @@
 #include "world/object_gizmos.h"
 #include "world/universe.h"
 #include "world/universe_renderer.h"
+#include "world/world_renderer.h"
 #include "world/target_resolver.h"
 #include "world/lighting.h"
 #include "entities/entity_registry.h" // EntityRegistry_GetSprite (pulls sprite.h / texture_registry.h)
@@ -28,26 +29,24 @@
 #include "system/ui/ui_state.h"
 #include "input/drag_interaction.h"
 #include "system/frame_profiler.h" // PROFILER
-#include "system/post_process.h"   // PostFX_LineWidth
 #include "system/gfx2d.h"          // Gfx_* world drawing API
 
 //----------------------------------------------------------------------------------
 // Module Variables Definition (local)
 //----------------------------------------------------------------------------------
-void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d height_column, const SceneLight *light);
-void DrawCollisions(LArray *collisions, Matrix3x3 space_to_pixel_mtx);
-void DrawObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
+void DrawCollisions(LArray *collisions, Matrix3x3 space_to_pixel_mtx); // Debug: unused unless re-enabled in DrawWorldRegion
+static void DrawObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
                         Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
                         ColourRgba fill_colour);
-void DrawRotatedObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
-                               Vector2d axis_x, Vector2d axis_y,
-                               Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
-                               ColourRgba fill_colour);
+static void DrawRotatedObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
+                                      Vector2d axis_x, Vector2d axis_y,
+                                      Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
+                                      ColourRgba fill_colour);
 static void DrawNewtonoidAxes(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx);
 static void DrawNewtonoidHull(const Vector2d *world_vertices, int vertices_count,
                               Matrix3x3 space_to_pixel_mtx);
 static void DrawNewtonoidAABB(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx);
-void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 space_to_pixel_mtx);
+static void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 space_to_pixel_mtx);
 
 // Region of a draw space, in that space's local units, that falls inside the game viewport.
 typedef struct LocalViewBounds
@@ -86,11 +85,19 @@ static LocalViewBounds ResolveLocalViewBounds(Matrix3x3 space_to_pixel_mtx)
 // 0.75 x bounds from the anchor) and any sprite (offset plus its full size). It may keep a few
 // entities that are just off-screen, but it never drops one that is partly on-screen.
 //
-//   newtonoid : the entity to test.
-//   sprite    : the entity's sprite component, or NULL when it has none.
-//   view      : the visible region of the space the entity is drawn in.
+// A body that reaches up off the ground (airborne, or a building's walls) is drawn above its footprint, so it can be on
+// screen while its footprint is not. The test then also uses the region visible at the body's top height (the view
+// through the matrix raised to that height) and accepts a hit on the box spanning both regions. Under a camera above
+// the body, the visible region at every height in between lies inside that box, so the test stays conservative.
+//
+//   newtonoid     : the entity to test.
+//   sprite        : the entity's sprite component, or NULL when it has none.
+//   view          : the visible region of the space the entity is drawn in (at ground level).
+//   top_height    : how far the drawn body reaches above the ground (0 for a flat body on the ground).
+//   space_to_pixel_mtx, height_column : the draw matrix and height column, used to find the raised region.
 static bool NewtonoidIsPotentiallyVisible(const Newtonoid2d *newtonoid, const SpriteComponent *sprite,
-                                          const LocalViewBounds *view)
+                                          const LocalViewBounds *view, float top_height,
+                                          Matrix3x3 space_to_pixel_mtx, Vector3d height_column)
 {
     if (!view->valid)
     {
@@ -105,9 +112,24 @@ static bool NewtonoidIsPotentiallyVisible(const Newtonoid2d *newtonoid, const Sp
         half_extent += (float)VectorMagnitude_2d(sprite->offset) + (float)VectorMagnitude_2d(sprite->size);
     }
 
+    Vector2d view_min = view->min;
+    Vector2d view_max = view->max;
+    if (top_height > 0.0f)
+    {
+        Matrix3x3 raised = RaiseMatrix(space_to_pixel_mtx, HeightColumnForDrawing(space_to_pixel_mtx, height_column),
+                                       top_height);
+        LocalViewBounds raised_view = ResolveLocalViewBounds(raised);
+        if (!raised_view.valid)
+        {
+            return true; // The raised region is unknown: draw rather than risk hiding the entity.
+        }
+        view_min = (Vector2d){fminf(view_min.x, raised_view.min.x), fminf(view_min.y, raised_view.min.y)};
+        view_max = (Vector2d){fmaxf(view_max.x, raised_view.max.x), fmaxf(view_max.y, raised_view.max.y)};
+    }
+
     Vector2d centre = newtonoid->anchor_position;
-    return (centre.x + half_extent >= view->min.x) && (centre.x - half_extent <= view->max.x) &&
-           (centre.y + half_extent >= view->min.y) && (centre.y - half_extent <= view->max.y);
+    return (centre.x + half_extent >= view_min.x) && (centre.x - half_extent <= view_max.x) &&
+           (centre.y + half_extent >= view_min.y) && (centre.y - half_extent <= view_max.y);
 }
 
 static float CalculatePolygonCross(Vector2d point_a, Vector2d point_b, Vector2d point_c)
@@ -130,17 +152,6 @@ static bool PointIsInsideTriangle(Vector2d point, Vector2d point_a, Vector2d poi
            (cross_ca * winding_sign >= -epsilon);
 }
 
-static float CalculatePolygonSignedArea(Vector2d *vertices, int vertices_count)
-{
-    float signed_area = 0.0f;
-    for (int vertex_index = 0; vertex_index < vertices_count; vertex_index++)
-    {
-        Vector2d current = vertices[vertex_index];
-        Vector2d next = vertices[(vertex_index + 1) % vertices_count];
-        signed_area += (current.x * next.y) - (next.x * current.y);
-    }
-    return signed_area * 0.5f;
-}
 
 // Convex hull of world-space vertices for the hull gizmo. Delegates to the shared geometry-module hull.
 static int BuildConvexHull(Vector2d *vertices, int vertices_count, Vector2d *out_hull)
@@ -401,7 +412,7 @@ void WorldRenderer_DrawMarquee(void)
     float h = fabsf(a.y - b.y);
 
     Gfx_DrawRect((Vector2d){x, y}, (Vector2d){w, h}, marquee_fill_colour);
-    Gfx_DrawRectOutline((Vector2d){x, y}, (Vector2d){w, h}, PostFX_LineWidth(1.0f), marquee_line_colour);
+    Gfx_DrawRectOutline((Vector2d){x, y}, (Vector2d){w, h}, 1.0f, marquee_line_colour);
 }
 
 // Fill a simple polygon with ear-clipped triangles so concave outlines remain
@@ -422,7 +433,7 @@ static void DrawPolygonFill(Vector2d *vertices, int vertices_count, Vector2d off
 
     // The signed area identifies the polygon winding so convex-ear tests work
     // for both clockwise and counter-clockwise vertex orderings.
-    float signed_area = CalculatePolygonSignedArea(vertices, vertices_count);
+    float signed_area = Polygon_SignedArea(vertices, vertices_count);
     if (fabsf(signed_area) <= epsilon)
     {
         return;
@@ -518,7 +529,7 @@ static void DrawPolygonFill(Vector2d *vertices, int vertices_count, Vector2d off
     }
 }
 
-void DrawObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
+static void DrawObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
                         Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
                         ColourRgba fill_colour)
 {
@@ -543,7 +554,7 @@ void DrawObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d o
     DrawTransformedLineV(vertice_start, vertice_start_cache, space_to_pixel_mtx, line_colour);
 }
 
-void DrawRotatedObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
+static void DrawRotatedObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
                                Vector2d axis_x, Vector2d axis_y,
                                Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
                                ColourRgba fill_colour)
@@ -826,7 +837,7 @@ static ColourRgba CellFillColour(int tile_type, ColourRgba default_fill)
 // the palette. The grid LINES (grid_space->colour_line via the viewport-clipped
 // DrawTransformedLineClippedV path) and the debug labels are unchanged, and absent cells are still
 // skipped — only the per-cell fill source changed.
-void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
+static void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
 {
     if (grid_space->space.cells.capacity < 1)
     {
@@ -1045,74 +1056,188 @@ void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
     PROFILE_END(PROF_GRIDLABELS); // PROFILER
 }
 
-// A standing sprite waiting to be drawn once every flat thing is down. Standing sprites can hide each
-// other, so they are sorted back to front by `depth` (the matrix w of the feet: larger = further).
 // Colour of the shadow an airborne body (z > 0) casts: its footprint on the ground, dark and translucent.
 static const ColourRgba entity_shadow_colour = {0, 0, 0, 70};
 
 // Length, in world units, of the arrow a light entity draws toward its sun.
 #define SUN_GIZMO_LENGTH 1.5f
 
-typedef struct UprightSpriteDraw
+// How an entity's body is drawn.
+typedef enum EntityDrawKind
 {
-    float depth;
-    TextureId texture_id;
-    Vector2d ground_position;
-    Vector2d size;
-    ColourRgba tint;
-    float rotation;
-    const Newtonoid2d *building; // Non-NULL: draw this entity as a solid of `height` instead of a sprite
-    float height;
-    float z;                     // The entity's height above the ground (2.5D): the item is drawn raised by it
-} UprightSpriteDraw;
+    ENTITY_DRAW_POLYGON = 0,     // The filled, outlined footprint polygon
+    ENTITY_DRAW_FLAT_SPRITE,     // A texture lying on the ground, turning with the entity
+    ENTITY_DRAW_UPRIGHT_SPRITE,  // A texture standing up off the ground (a billboard under a tilted camera)
+    ENTITY_DRAW_BUILDING         // An extruded solid: walls far to near, then the roof (tilted camera only)
+} EntityDrawKind;
 
-// Per-call capacity of the standing-sprite queue. A sprite past the cap is drawn at once (unsorted)
-// rather than dropped.
-#define UPRIGHT_SPRITE_QUEUE_CAPACITY 1024
-static UprightSpriteDraw upright_sprite_queue[UPRIGHT_SPRITE_QUEUE_CAPACITY];
-
-// qsort comparator: furthest (largest depth) first, so nearer sprites draw over farther ones.
-static int CompareUprightSpriteDepth(const void *a, const void *b)
+// One entity's body, resolved once so it can be drawn at once or queued and drawn later in depth order. Everything
+// that can stand in front of something else (standing sprites, buildings and any airborne body) is queued; flat things
+// on the ground draw at once, underneath all of them.
+typedef struct EntityDrawItem
 {
-    float depth_a = ((const UprightSpriteDraw *)a)->depth;
-    float depth_b = ((const UprightSpriteDraw *)b)->depth;
-    return (depth_a < depth_b) - (depth_a > depth_b);
+    float depth;                // Matrix w of the item's ground point: larger is further from the camera
+    float z;                    // Height above the ground (2.5D): the body is drawn raised by it
+    EntityDrawKind kind;
+    const Newtonoid2d *entity;  // Source of the polygon, colours and rotation
+    TextureId texture_id;       // Sprite kinds only
+    Vector2d sprite_centre;     // Sprite kinds only: the sprite's ground position (anchor plus rotated offset)
+    Vector2d sprite_size;       // Sprite kinds only
+    ColourRgba tint;            // Sprite kinds only
+    float height;               // Building only: the extrusion height
+} EntityDrawItem;
+
+// Per-call capacity of the depth queue. An item past the cap is drawn at once (unsorted) rather than dropped.
+#define ENTITY_DEPTH_QUEUE_CAPACITY 1024
+static EntityDrawItem entity_depth_queue[ENTITY_DEPTH_QUEUE_CAPACITY];
+
+// qsort comparator: furthest (largest depth) first, so nearer items draw over farther ones. Equal depths (always the
+// case under a flat top-down camera, where w is 1) fall back to height, so a higher body draws over a lower one.
+static int CompareEntityDrawDepth(const void *a, const void *b)
+{
+    const EntityDrawItem *item_a = (const EntityDrawItem *)a;
+    const EntityDrawItem *item_b = (const EntityDrawItem *)b;
+    if (item_a->depth != item_b->depth)
+    {
+        return (item_a->depth < item_b->depth) - (item_a->depth > item_b->depth);
+    }
+    return (item_a->z > item_b->z) - (item_a->z < item_b->z);
 }
 
-// Draw one queued standing item: a sprite billboard, or an extruded building (walls far to near, then the roof, which is
-// the flat footprint drawn with a matrix raised by the building's height).
-static void DrawStandingItem(const UprightSpriteDraw *draw, Matrix3x3 space_to_pixel_mtx, Vector3d height_column,
-                             const SceneLight *light)
+// Classify one visible entity's body into a draw item. `extrusion` is the entity's ExtrusionComponent (NULL when it has
+// none or draws a sprite instead); it only makes a building under a tilted camera, since top-down shows the plain
+// footprint.
+static EntityDrawItem ResolveEntityDrawItem(const Newtonoid2d *newtonoid, const SpriteComponent *sprite,
+                                            const ExtrusionComponent *extrusion, Matrix3x3 space_to_pixel_mtx)
 {
-    // An airborne item is drawn from a base raised by its height (its shadow was drawn on the ground already).
-    if (draw->z > 0.0f)
+    EntityDrawItem item = {.z = newtonoid->z, .kind = ENTITY_DRAW_POLYGON, .entity = newtonoid};
+    Vector2d ground_point = newtonoid->anchor_position;
+
+    if (sprite != NULL && sprite->texture_id != INVALID_TEXTURE_ID)
     {
-        space_to_pixel_mtx = RaiseMatrix(space_to_pixel_mtx, HeightColumnForDrawing(space_to_pixel_mtx, height_column), draw->z);
+        // Sprite centre = anchor + offset rotated into the entity's basis (local_axis_x/y), the SAME basis the polygon
+        // uses, so the sprite rides the entity's rotation identically.
+        item.kind = sprite->upright ? ENTITY_DRAW_UPRIGHT_SPRITE : ENTITY_DRAW_FLAT_SPRITE;
+        item.texture_id = sprite->texture_id;
+        item.sprite_centre = VectorSum_2d(newtonoid->anchor_position,
+                                          VectorSum_2d(VectorScale_2d(newtonoid->local_axis_x, sprite->offset.x),
+                                                       VectorScale_2d(newtonoid->local_axis_y, sprite->offset.y)));
+        item.sprite_size = sprite->size;
+        item.tint = sprite->tint;
+        ground_point = item.sprite_centre;
+    }
+    else if (extrusion != NULL && MatrixIsProjective(space_to_pixel_mtx))
+    {
+        item.kind = ENTITY_DRAW_BUILDING;
+        item.height = extrusion->height;
     }
 
-    if (!draw->building)
+    item.depth = MatrixW_3x3_Vector2d(space_to_pixel_mtx, ground_point);
+    return item;
+}
+
+// Whether a draw item must wait for the depth pass. Under a tilted camera anything that stands up (standing sprites,
+// buildings) or floats (z > 0) can cover things behind it; top-down only airborne bodies, which must draw over the
+// ground. Everything else draws at once, in entity order, as before the queue existed.
+static bool EntityDrawItemIsDeferred(const EntityDrawItem *item, bool projective)
+{
+    if (item->z > 0.0f)
     {
-        DrawUprightSpriteInWorld(draw->texture_id, draw->ground_position, draw->size, space_to_pixel_mtx, draw->tint,
-                                 draw->rotation);
-        return;
+        return true;
+    }
+    return projective && (item->kind == ENTITY_DRAW_UPRIGHT_SPRITE || item->kind == ENTITY_DRAW_BUILDING);
+}
+
+// Draw one entity's body. An airborne body is drawn from a base raised by its height (its shadow is already on the
+// ground). A building is its walls far to near, then the roof: the flat footprint drawn with a matrix raised by the
+// building's height.
+static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_mtx, Vector3d height_column,
+                           const SceneLight *light)
+{
+    const Newtonoid2d *entity = item->entity;
+    Matrix3x3 body_mtx = space_to_pixel_mtx;
+    if (item->z > 0.0f)
+    {
+        body_mtx = RaiseMatrix(space_to_pixel_mtx, HeightColumnForDrawing(space_to_pixel_mtx, height_column), item->z);
     }
 
-    const Newtonoid2d *entity = draw->building;
-    int vertices_count = (int)entity->surface.surface_vectors.count;
+    switch (item->kind)
+    {
+    case ENTITY_DRAW_UPRIGHT_SPRITE:
+        // Under a flat camera this falls back to the flat draw.
+        DrawUprightSpriteInWorld(item->texture_id, item->sprite_centre, item->sprite_size, body_mtx, item->tint,
+                                 entity->rotation);
+        break;
+    case ENTITY_DRAW_FLAT_SPRITE:
+        // The entity's own rotation (radians) spins the texture WITH the entity, in the same direction its vertices
+        // rotate (both compose entity rotation then the camera matrix).
+        DrawTextureInWorld(item->texture_id, item->sprite_centre, item->sprite_size, body_mtx, item->tint,
+                           entity->rotation);
+        break;
+    case ENTITY_DRAW_BUILDING:
+    {
+        int vertices_count = (int)entity->surface.surface_vectors.count;
+        if (vertices_count > MAX_SHAPE_VERTICES)
+        {
+            vertices_count = MAX_SHAPE_VERTICES;
+        }
+        Vector2d world_vertices[MAX_SHAPE_VERTICES];
+        Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
+        DrawExtrudedWalls(world_vertices, vertices_count, item->height, body_mtx, height_column, entity->fill_colour,
+                          entity->line_colour, light);
+        DrawRotatedObjectVertices(entity->surface.surface_vectors.items, entity->surface.surface_vectors.count,
+                                  entity->anchor_position, entity->local_axis_x, entity->local_axis_y,
+                                  RaiseMatrix(body_mtx, height_column, item->height), entity->line_colour,
+                                  entity->fill_colour);
+        break;
+    }
+    case ENTITY_DRAW_POLYGON:
+    default:
+        DrawRotatedObjectVertices(entity->surface.surface_vectors.items, entity->surface.surface_vectors.count,
+                                  entity->anchor_position, entity->local_axis_x, entity->local_axis_y, body_mtx,
+                                  entity->line_colour, entity->fill_colour);
+        break;
+    }
+}
+
+// Draw the shadow an airborne body casts: its footprint on the ground, under the raised body.
+static void DrawEntityShadow(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx)
+{
+    DrawRotatedObjectVertices(newtonoid->surface.surface_vectors.items, newtonoid->surface.surface_vectors.count,
+                              newtonoid->anchor_position, newtonoid->local_axis_x, newtonoid->local_axis_y,
+                              space_to_pixel_mtx, entity_shadow_colour, entity_shadow_colour);
+}
+
+// Draw an entity's editor marks: the sun arrow of a light entity and the debug gizmos (hull, AABB, axes). They stay on
+// the ground, where physics tests the body.
+static void DrawEntityGizmos(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx)
+{
+    // A light entity (the sun) shows which way it points: an arrow from the entity toward the light, so the heading
+    // can be read and aimed in the editor.
+    const LightComponent *entity_light = EntityRegistry_GetLight(newtonoid->id);
+    if (entity_light)
+    {
+        Vector2d sun_tip = {newtonoid->anchor_position.x + (cosf(entity_light->heading) * SUN_GIZMO_LENGTH),
+                            newtonoid->anchor_position.y + (sinf(entity_light->heading) * SUN_GIZMO_LENGTH)};
+        DrawTransformedArrowV(newtonoid->anchor_position, sun_tip, space_to_pixel_mtx, newtonoid->line_colour);
+    }
+
+    Vector2d world_vertices[MAX_SHAPE_VERTICES];
+    int vertices_count = (int)newtonoid->surface.surface_vectors.count;
     if (vertices_count > MAX_SHAPE_VERTICES)
     {
         vertices_count = MAX_SHAPE_VERTICES;
     }
-    Vector2d world_vertices[MAX_SHAPE_VERTICES];
-    Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
-    DrawExtrudedWalls(world_vertices, vertices_count, draw->height, space_to_pixel_mtx, height_column,
-                      entity->fill_colour, entity->line_colour, light);
-    DrawRotatedObjectVertices(entity->surface.surface_vectors.items, entity->surface.surface_vectors.count,
-                              entity->anchor_position, entity->local_axis_x, entity->local_axis_y,
-                              RaiseMatrix(space_to_pixel_mtx, height_column, draw->height), entity->line_colour,
-                              entity->fill_colour);
+    Newtonoid_TransformVertices(newtonoid, world_vertices, vertices_count);
+    DrawNewtonoidHull(world_vertices, vertices_count, space_to_pixel_mtx);
+    DrawNewtonoidAABB(newtonoid, space_to_pixel_mtx);
+    DrawNewtonoidAxes(newtonoid, space_to_pixel_mtx);
 }
 
+// Draws every entity in two passes. The first walks the entities in order: it culls, draws any shadow, either draws
+// the body at once (flat things on the ground) or queues it, then draws the gizmos. The second sorts the queue far to
+// near and draws it, so standing sprites, buildings and airborne bodies overlap one another correctly and always sit
+// above the ground. Sorting covers ONE call (one world); items in different worlds are not sorted together.
 void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d height_column, const SceneLight *light)
 {
     if (!LArray_IsValid(newtonoids))
@@ -1120,144 +1245,61 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
         return;
     }
 
-    // Standing sprites only get a depth ordering under a tilted (projective) camera; flat top-down
-    // draws every sprite in place, in entity order, exactly as before.
-    const bool defer_upright = MatrixIsProjective(space_to_pixel_mtx);
-    int upright_count = 0;
+    const bool projective = MatrixIsProjective(space_to_pixel_mtx);
+    int queued_count = 0;
 
-    // Resolve the visible region once per call (one matrix inversion), then skip every entity
-    // that lies wholly outside it instead of transforming and submitting its geometry.
+    // Resolve the visible region once per call (one matrix inversion), then skip every entity that lies wholly
+    // outside it instead of transforming and submitting its geometry.
     LocalViewBounds view = ResolveLocalViewBounds(space_to_pixel_mtx);
 
     Newtonoid2d *newtonoid;
     LArray_ForEach(newtonoids, Newtonoid2d*, newtonoid)
     {
-        Vector2d obj_center_coords = newtonoid->anchor_position;
-        LArray surf_vectors = newtonoid->surface.surface_vectors;
-
-        // Sprite-bearing entities draw a texture INSTEAD OF the polygon fill/outline; every other
-        // entity keeps the exact polygon call (byte-identical output). Sprites currently draw in
-        // entity-iteration order — no z-index sort pass yet (a deliberate Layer-1 deferral).
-        SpriteComponent *sprite = EntityRegistry_GetSprite(newtonoid->id);
-        ExtrusionComponent *extrusion = NULL; // Looked up only for sprite-less entities, in the polygon branch below
-
-        // View culling: nothing of this entity (polygon, sprite or gizmos) can reach the viewport.
-        if (!NewtonoidIsPotentiallyVisible(newtonoid, sprite, &view))
-        {
-            continue;
-        }
-
-        // A hidden entity (VISIBLE cleared) draws nothing: no polygon, sprite or gizmos. It still simulates, and
-        // its selection highlight is drawn elsewhere, so a selected hidden entity can still be located.
+        // A hidden entity (VISIBLE cleared) draws nothing: no body, shadow or gizmos. It still simulates, and its
+        // selection highlight is drawn elsewhere, so a selected hidden entity can still be located.
         if (!(newtonoid->status_flags & ENTITY_STATUS_FLAG_VISIBLE))
         {
             continue;
         }
 
-        // Height (2.5D): an airborne body casts its footprint as a shadow on the ground and is drawn raised by z. Its
-        // collider, gizmos and selection stay on the ground, where physics tests them.
-        Matrix3x3 body_mtx = space_to_pixel_mtx;
-        if (newtonoid->z > 0.0f)
+        // A sprite replaces the polygon, so the extrusion only matters for sprite-less entities.
+        SpriteComponent *sprite = EntityRegistry_GetSprite(newtonoid->id);
+        bool has_sprite = (sprite != NULL && sprite->texture_id != INVALID_TEXTURE_ID);
+        const ExtrusionComponent *extrusion = has_sprite ? NULL : EntityRegistry_GetExtrusion(newtonoid->id);
+
+        // View culling, including how far the body reaches up off the ground: its height plus, under a tilted
+        // camera, a building's walls.
+        float top_height = newtonoid->z + ((projective && extrusion != NULL) ? extrusion->height : 0.0f);
+        if (!NewtonoidIsPotentiallyVisible(newtonoid, sprite, &view, top_height, space_to_pixel_mtx, height_column))
         {
-            DrawRotatedObjectVertices(surf_vectors.items, surf_vectors.count, obj_center_coords,
-                                      newtonoid->local_axis_x, newtonoid->local_axis_y, space_to_pixel_mtx,
-                                      entity_shadow_colour, entity_shadow_colour);
-            body_mtx = RaiseMatrix(space_to_pixel_mtx, HeightColumnForDrawing(space_to_pixel_mtx, height_column),
-                                   newtonoid->z);
+            continue;
         }
 
-        if (sprite != NULL && sprite->texture_id != INVALID_TEXTURE_ID)
+        if (newtonoid->z > 0.0f)
         {
-            // Sprite centre = anchor + offset rotated into the entity's basis (local_axis_x/y) —
-            // the SAME basis the polygon uses, so the sprite rides the entity's rotation identically.
-            Vector2d world_centre = VectorSum_2d(
-                newtonoid->anchor_position,
-                VectorSum_2d(VectorScale_2d(newtonoid->local_axis_x, sprite->offset.x),
-                             VectorScale_2d(newtonoid->local_axis_y, sprite->offset.y)));
-            if (sprite->upright && defer_upright && upright_count < UPRIGHT_SPRITE_QUEUE_CAPACITY)
-            {
-                // Standing sprite under a tilted camera: queue it, to be drawn back to front after
-                // everything flat (the polygons and flat sprites it can stand in front of).
-                upright_sprite_queue[upright_count++] = (UprightSpriteDraw){
-                    .depth = MatrixW_3x3_Vector2d(space_to_pixel_mtx, world_centre),
-                    .texture_id = sprite->texture_id,
-                    .ground_position = world_centre,
-                    .size = sprite->size,
-                    .tint = sprite->tint,
-                    .rotation = newtonoid->rotation,
-                    .z = newtonoid->z};
-            }
-            else if (sprite->upright)
-            {
-                // Flat top-down (falls back to the flat draw) or a full queue (drawn unsorted).
-                DrawUprightSpriteInWorld(sprite->texture_id, world_centre, sprite->size,
-                                         body_mtx, sprite->tint, newtonoid->rotation);
-            }
-            else
-            {
-                // Pass the entity's own rotation (radians) so the texture spins WITH the entity, in the
-                // same direction its vertices rotate (both compose entity rotation then the camera matrix).
-                DrawTextureInWorld(sprite->texture_id, world_centre, sprite->size,
-                                   body_mtx, sprite->tint, newtonoid->rotation);
-            }
+            DrawEntityShadow(newtonoid, space_to_pixel_mtx); // Before the body, which may be drawn at once
         }
-        else if (defer_upright && (extrusion = EntityRegistry_GetExtrusion(newtonoid->id)) != NULL)
+
+        EntityDrawItem item = ResolveEntityDrawItem(newtonoid, sprite, extrusion, space_to_pixel_mtx);
+        if (EntityDrawItemIsDeferred(&item, projective) && queued_count < ENTITY_DEPTH_QUEUE_CAPACITY)
         {
-            // Extruded entity under a tilted camera: drawn as a solid with the standing sprites, in depth order.
-            UprightSpriteDraw building = {
-                .depth = MatrixW_3x3_Vector2d(space_to_pixel_mtx, newtonoid->anchor_position),
-                .building = newtonoid,
-                .height = extrusion->height,
-                .z = newtonoid->z};
-            if (upright_count < UPRIGHT_SPRITE_QUEUE_CAPACITY)
-            {
-                upright_sprite_queue[upright_count++] = building;
-            }
-            else
-            {
-                DrawStandingItem(&building, space_to_pixel_mtx, height_column, light); // Queue full: drawn unsorted
-            }
+            entity_depth_queue[queued_count++] = item;
         }
         else
         {
-            DrawRotatedObjectVertices(surf_vectors.items, surf_vectors.count, obj_center_coords,
-                                      newtonoid->local_axis_x, newtonoid->local_axis_y,
-                                      body_mtx, newtonoid->line_colour,
-                                      newtonoid->fill_colour);
+            DrawEntityBody(&item, space_to_pixel_mtx, height_column, light); // On the ground, or the queue is full
         }
-        // A light entity (the sun) shows which way it points: an arrow from the entity toward the light, so the
-        // heading can be read and aimed in the editor.
-        const LightComponent *entity_light = EntityRegistry_GetLight(newtonoid->id);
-        if (entity_light)
-        {
-            Vector2d sun_tip = {newtonoid->anchor_position.x + (cosf(entity_light->heading) * SUN_GIZMO_LENGTH),
-                                newtonoid->anchor_position.y + (sinf(entity_light->heading) * SUN_GIZMO_LENGTH)};
-            DrawTransformedArrowV(newtonoid->anchor_position, sun_tip, space_to_pixel_mtx, newtonoid->line_colour);
-        }
-
-        Vector2d world_vertices[MAX_SHAPE_VERTICES];
-        int vertices_count = (int)surf_vectors.count;
-        if (vertices_count > MAX_SHAPE_VERTICES)
-        {
-            vertices_count = MAX_SHAPE_VERTICES;
-        }
-
-        Newtonoid_TransformVertices(newtonoid, world_vertices, vertices_count);
-        DrawNewtonoidHull(world_vertices, vertices_count, space_to_pixel_mtx);
-        DrawNewtonoidAABB(newtonoid, space_to_pixel_mtx);
-        DrawNewtonoidAxes(newtonoid, space_to_pixel_mtx);
+        DrawEntityGizmos(newtonoid, space_to_pixel_mtx);
     }
 
-    // Standing sprites last, furthest first, so nearer ones overlap farther ones. Sorting covers the
-    // sprites of THIS call (one world) only; sprites in different worlds are not sorted together.
-    if (upright_count > 1)
+    // Queued items last, furthest first, so nearer ones overlap farther ones.
+    if (queued_count > 1)
     {
-        qsort(upright_sprite_queue, (size_t)upright_count, sizeof(UprightSpriteDraw), CompareUprightSpriteDepth);
+        qsort(entity_depth_queue, (size_t)queued_count, sizeof(EntityDrawItem), CompareEntityDrawDepth);
     }
-    for (int i = 0; i < upright_count; i++)
+    for (int i = 0; i < queued_count; i++)
     {
-        const UprightSpriteDraw *draw = &upright_sprite_queue[i];
-        DrawStandingItem(draw, space_to_pixel_mtx, height_column, light);
+        DrawEntityBody(&entity_depth_queue[i], space_to_pixel_mtx, height_column, light);
     }
 }
 

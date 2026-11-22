@@ -31,6 +31,7 @@
 #include "system/log_bridge.h"     // LogBridge_Install
 #include "system/frame_profiler.h" // PROFILER
 #include "system/post_process.h"   // PostFX_* world-layer render styles
+#include "system/gfx2d.h"          // Gfx_BeginClip / Gfx_EndClip around the world layer
 #include "system/ui/confirm_dialog.h" // ConfirmDialog_IsOpen (modal hotkey gate)
 #include <stddef.h>
 #if defined(PLATFORM_WEB)
@@ -427,9 +428,16 @@ void DrawGameplayScreen(void)
     ClearBackground((Color){panel_background.r, panel_background.g, panel_background.b, panel_background.a});
     // World layer goes through the optional retro post-process (pass-through when the style is
     // NONE). Only the game viewport is composited; the UI then draws on top at native resolution.
+    // The whole world layer is clipped to the game viewport, so geometry projected past its edges (for
+    // example the near ground under a tilted camera) cannot spill into the band below it.
+    Vector2d viewport_size = {game_viewport.pixel_end.x - game_viewport.pixel_origin.x,
+                              game_viewport.pixel_end.y - game_viewport.pixel_origin.y};
+    Gfx_BeginClip(game_viewport.pixel_origin, viewport_size);
     PostFX_BeginScene(game_viewport.pixel_origin, game_viewport.pixel_end);
     DrawUniverse();
     PostFX_EndScene();
+    DrawUniverseOverlays(); // Editor overlays at native resolution, still clipped to the viewport
+    Gfx_EndClip();
     DrawUI();
     DrawGlobalDebugOverlays();
 }

@@ -17,10 +17,6 @@ UNIVERSE MODULE
 #include "camera/camera.h"
 #include "entities/entity_registry.h"
 #include "entities/health.h"
-#include "world/lighting.h"
-#include "system/post_process.h" // PostFX_SelectWorldStyle (per-world render styles)
-
-void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d height_column, const SceneLight *light);
 
 Universe G_Universe = {0};
 extern ColourRgba camera_marker_colour;
@@ -1764,33 +1760,6 @@ bool Universe_IsEntityOwnedByWorld(const Universe *u, const World2d *world, cons
 
     return EntityRegistry_GetEntityWorldId(entity->id) == world->grid_space.object.id &&
            EntityRegistry_GetEntity(entity->id) == entity;
-}
-
-// ---------------------------------------------------------------------------
-void Universe_Draw(Universe *u)
-{
-    // Root world's local space is universe space, so the universe->pixel matrix applies directly.
-    Matrix3x3 universe_to_pixel_mtx = ResolveWorldToPixelMatrix(&u->root_world, &u->camera);
-    SceneLight root_light = Lighting_ResolveForWorld(u, &u->root_world);
-    DrawNewtonoids(&u->root_world.objects, universe_to_pixel_mtx, ResolveWorldHeightColumn(&u->root_world, &u->camera), &root_light);
-    GeometryEditor_DrawHandles(&u->root_world, &u->camera);
-
-    // Depth-first order draws each parent before the worlds it hosts, so a child is never hidden behind its parent
-    // regardless of array order. Without hosted worlds this is exactly array order.
-    EntityId draw_order[UNIVERSE_MAX_WORLDS];
-    int draw_count = Universe_GetDrawOrder(u, draw_order, UNIVERSE_MAX_WORLDS);
-    for (int i = 0; i < draw_count; i++)
-    {
-        World2d *w = Universe_GetWorldById(u, draw_order[i]);
-        if (w && Universe_IsWorldVisible(u, w)) // A hidden world (VISIBLE cleared) and its nested worlds draw nothing
-        {
-            // A world with its own render style is drawn in its own layer (own pixel size and colour levels).
-            PostFX_SelectWorldStyle(Universe_ResolveWorldStyle(u, w));
-            DrawWorldRegion(w, &u->camera);
-        }
-    }
-    // Back to the global style, so what the caller draws next (the camera marker, overlays, selection highlights) uses it.
-    PostFX_SelectWorldStyle(WORLD_STYLE_INHERIT);
 }
 
 // ---------------------------------------------------------------------------
