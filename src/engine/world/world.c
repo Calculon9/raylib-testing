@@ -7,6 +7,7 @@
  *
  **********************************************************************************************/
 #include "common/common.h"
+#include "common/flag_names.h" // FlagName tables
 #include "world/world.h"
 #include "world/world_internal.h"
 #include "world/universe.h"
@@ -23,6 +24,53 @@
 #include "system/job_system.h"
 #include "entities/entity_registry.h"
 #include "system/frame_profiler.h" // PROFILER
+
+// World flag and world mode name tables: single source for both directions (scene saves).
+static const FlagName s_world_flag_names[] = {
+    {"visible", WORLD_FLAG_VISIBLE},
+    {"draggable", WORLD_FLAG_DRAGGABLE}};
+
+static const FlagName s_world_mode_names[] = {
+    {"paused", PAUSED},
+    {"editing", EDITING},
+    {"running", RUNNING}};
+
+// Write the name of every WorldFlags bit set into out_names (at most capacity); returns the count written.
+size_t WorldFlags_ToNames(WorldFlags flags, const char **out_names, size_t capacity)
+{
+    return FlagNames_Collect(s_world_flag_names, sizeof s_world_flag_names / sizeof s_world_flag_names[0],
+                             (int)flags, out_names, capacity);
+}
+
+// Look up one WorldFlags name (lower-case). Returns false when unknown.
+bool WorldFlag_FromName(const char *lower_name, WorldFlags *out_bit)
+{
+    int bit = 0;
+    if (!out_bit || !FlagNames_Find(s_world_flag_names, sizeof s_world_flag_names / sizeof s_world_flag_names[0], lower_name, &bit))
+    {
+        return false;
+    }
+    *out_bit = (WorldFlags)bit;
+    return true;
+}
+
+// Name of a WorldMode, or NULL when out of range.
+const char *WorldMode_ToName(WorldMode mode)
+{
+    return FlagNames_NameOf(s_world_mode_names, sizeof s_world_mode_names / sizeof s_world_mode_names[0], (int)mode);
+}
+
+// WorldMode from a lower-case name. Returns false (leaving *out_mode untouched) when unknown.
+bool WorldMode_FromName(const char *lower_name, WorldMode *out_mode)
+{
+    int value = 0;
+    if (!out_mode || !FlagNames_Find(s_world_mode_names, sizeof s_world_mode_names / sizeof s_world_mode_names[0], lower_name, &value))
+    {
+        return false;
+    }
+    *out_mode = (WorldMode)value;
+    return true;
+}
 
 // Number of delayed world commands initially reserved for a new world.
 static int initObjectCount = 4;

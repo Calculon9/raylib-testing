@@ -352,3 +352,32 @@ const char *TilePalette_NameForType(int tile_type)
     const TileDefinition *definition = (const TileDefinition *)LArray_Get(&g_tile_catalogue, tile_type);
     return definition ? definition->name : "<unknown>"; // Borrowed pointer into catalogue storage.
 }
+
+// Reverse lookup of TilePalette_NameForType. Scans the catalogue (index 0 is the reserved grid-default entry
+// and is never matched by name). An empty or NULL name selects type 0. Returns false for an unknown name.
+bool TilePalette_TypeFromName(const char *name, int *out_type)
+{
+    if (out_type)
+    {
+        *out_type = 0;
+    }
+    if (!name || name[0] == '\0')
+    {
+        return true; // Empty string = grid default.
+    }
+
+    int count = TilePalette_TypeCount();
+    for (int tile_type = 1; tile_type < count; tile_type++)
+    {
+        const TileDefinition *definition = (const TileDefinition *)LArray_Get(&g_tile_catalogue, tile_type);
+        if (definition && strcmp(definition->name, name) == 0)
+        {
+            if (out_type)
+            {
+                *out_type = tile_type;
+            }
+            return true;
+        }
+    }
+    return false;
+}

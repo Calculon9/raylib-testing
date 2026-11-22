@@ -1,0 +1,66 @@
+/**********************************************************************************************
+*
+SCENE IO MODULE
+*
+Saves and loads the whole game scene (universe camera, worlds, cells and
+entities) as a JSON v1 file. Requests are queued by hotkeys or commands and serviced at one
+safe point per frame (SceneIO_Service, called right after ProcessCommandQueue).
+*
+**********************************************************************************************/
+#ifndef SCENE_IO_H
+#define SCENE_IO_H
+
+#include <stdbool.h>
+
+//----------------------------------------------------------------------------------
+// Macros and Defines
+//----------------------------------------------------------------------------------
+#define SCENE_SCHEMA_MIN 1           // Oldest version this build can load (older files go through scene_migrations.c).
+#define SCENE_SCHEMA_CURRENT 1       // Version written by this build; a newer file is refused.
+#define SCENE_QUICK_SLOT "quicksave" // Slot used by the hotkeys and toolbar buttons: saves/quicksave.json.
+#define SCENE_MAX_ENTITIES 30000     // Hard cap on saved entities (ids are limited to about 32.7k in total).
+
+//----------------------------------------------------------------------------------
+// Types and Structures Definition
+//----------------------------------------------------------------------------------
+typedef struct SceneIOResult
+{
+    bool ok;           // True when the whole operation succeeded.
+    int warnings;      // Recoverable problems (non-finite numbers, unknown tile names ...).
+    char message[160]; // Short human-readable outcome (also shown in the status text).
+} SceneIOResult;
+
+//----------------------------------------------------------------------------------
+// Module Functions Declaration
+//----------------------------------------------------------------------------------
+
+// Queue a save / load of slot `slot_name` (letters, digits, '_' and '-' only; NULL means the quick slot).
+// Nothing happens until the next SceneIO_Service call.
+void SceneIO_RequestSave(const char *slot_name);
+void SceneIO_RequestLoad(const char *slot_name);
+
+// Load with confirmation: opens the confirmation dialog, and only its LOAD button calls SceneIO_RequestLoad. When the
+// slot has no save file it sets the status text ("No quick save found") and opens nothing. Hotkey and toolbar use
+// this; the Ctrl+Alt+R self-check bypasses it.
+void SceneIO_PromptLoad(const char *slot_name);
+
+// Queue the Ctrl+Alt+R round-trip self-check (save to memory, load it, save again, compare). Debug aid; the scene
+// is left equivalent to how it was.
+void SceneIO_RequestSelfCheck(void);
+
+// Service point: runs any queued request. Call once per frame, after ProcessCommandQueue and before the
+// worlds update, so no world is mid-update while the scene is read.
+void SceneIO_Service(void);
+
+// Write the current scene to `path` (via "<path>.tmp", flushed to disk, then an OS-level replace that keeps "<path>.bak"; a failure leaves the old save intact).
+SceneIOResult SceneIO_SaveFile(const char *path);
+// Load a scene file, replacing the live scene (scene_load.c). A file that fails validation leaves the scene
+// untouched; a load that fails after the old scene was released is rolled back to an in-memory snapshot.
+// Sleeping entities stay asleep: the sleep records are re-seeded from the file.
+SceneIOResult SceneIO_LoadFile(const char *path);
+
+// Latest status line ("Saved 212 entities ..."), or "" when none. Writes the seconds since it was set to *age_seconds
+// (may be NULL).
+const char *SceneIO_StatusText(float *age_seconds);
+
+#endif

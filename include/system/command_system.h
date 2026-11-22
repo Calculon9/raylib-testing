@@ -50,6 +50,13 @@ typedef enum
     // radio tools it is independent, so ExecuteCommand dispatches it to a simple flag toggle rather
     // than UIState_SetActiveTool. 205 leaves the retired-CMD_CYCLE_PREFAB gap at 204 undisturbed.
     CMD_TOGGLE_GEOMETRY_EDIT = 205,
+
+    // Scene persistence buttons (toolbar file group). Momentary: not CMD_TOGGLE_* (no overlay) and not
+    // CMD_TOOL_* (no active-tool change). ExecuteCommand queues a quick-slot save for
+    // SceneIO_Service (the safe point after the command drain); load opens a confirmation dialog whose LOAD button
+    // queues the load.
+    CMD_SAVE_SCENE = 300,
+    CMD_LOAD_SCENE = 301,
 } CommandType;
 
 typedef struct

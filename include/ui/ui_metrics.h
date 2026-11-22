@@ -69,6 +69,8 @@ UI METRICS: the single home for every UI pixel constant
 #define UI_ACTION_ADD_WIDTH_PX 48.0f
 // Width of the popup menu host (its height hugs the content).
 #define UI_POPUP_WIDTH_PX 188.0f
+// Width of the confirmation dialog sheet (its height hugs the content).
+#define UI_DIALOG_WIDTH_PX 320.0f
 
 //----------------------------------------------------------------------------------
 // Scrollbars

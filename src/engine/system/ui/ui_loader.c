@@ -1451,6 +1451,7 @@ static const struct
     {"header-title", {0.0f, UI_HEADER_TITLE_HEIGHT_PX}},               // header title line (width fills)
     {"header-sub", {0.0f, UI_HEADER_SUB_HEIGHT_PX}},                   // header sub line (width fills)
     {"popup", {UI_POPUP_WIDTH_PX, 0.0f}},                              // popup host (height hugs)
+    {"dialog", {UI_DIALOG_WIDTH_PX, 0.0f}},                            // confirmation dialog sheet (height hugs)
 };
 
 // Look up a size keyword. Returns true and writes *out when `name` is a known keyword; false when it

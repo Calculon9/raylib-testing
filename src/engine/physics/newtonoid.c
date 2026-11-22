@@ -19,7 +19,7 @@ static const float default_friction = 0.8f;
 #define SLEEP_LINEAR_SPEED 0.6f // (macro: C11 needs a constant expression for the squared value below)
 #define SLEEP_LINEAR_SPEED_SQ (SLEEP_LINEAR_SPEED * SLEEP_LINEAR_SPEED)
 static const float SLEEP_ANGULAR_SPEED = 0.45f;
-static const float TIME_TO_SLEEP = 0.3f;
+static const float TIME_TO_SLEEP = NEWTONOID_TIME_TO_SLEEP;
 
 //----------------------------------------------------------------------------------
 // Module Functions Declaration (local)
@@ -486,6 +486,47 @@ Newtonoid2d CreateNewtonoid2d_Primitive(ShapeType shape_type,
 // Physics Integration
 //----------------------------------------------------------------------------------
 
+// Recompute inverse_mass, inertia and inverse_inertia from mass, constraints and geometry. Touches no
+// velocity, momentum or sleep state, so it is safe for the scene loader to call on a sleeper (CalcVectors
+// never recomputes these for a sleeping body).
+void Newtonoid_RefreshMassProperties(Newtonoid2d *obj)
+{
+   if (!obj)
+   {
+      return;
+   }
+
+   // STATIC scenery is fully immovable: both inverses are zero (inertia is left as it was).
+   if (obj->constraints & ENTITY_CONSTRAINT_STATIC)
+   {
+      obj->inverse_mass = 0.0f;
+      obj->inverse_inertia = 0.0f;
+      return;
+   }
+
+   bool position_locked = (obj->constraints & ENTITY_CONSTRAINT_PINNED) != 0;
+
+   // Dynamic Mass/Inertia Safety Pass
+   // Recalc inverses up front in case gameplay code mutated mass or bounds this frame
+   if (obj->mass != 0.0f)
+   {
+      // A position-locked body keeps its mass and rotational inertia while
+      // contributing no translational inverse mass to collision response.
+      obj->inverse_mass = position_locked ? 0.0f : 1.0f / obj->mass;
+
+      // Recalculate from local geometry so rotation-induced AABB changes do not
+      // alter the body's physical moment of inertia.
+      obj->inertia = CalcMomentOfInertia(obj->mass, &obj->surface.surface_vectors);
+      obj->inverse_inertia = obj->inertia > 0.0f ? 1.0f / obj->inertia : 0.0f;
+   }
+   else
+   {
+      obj->inverse_mass = 0.0f;
+      obj->inertia = 0.0f;
+      obj->inverse_inertia = 0.0f; // Infinite resistance to rotation
+   }
+}
+
 // Advance an object's linear and angular state for one simulation step.
 void CalcVectors(Newtonoid2d *obj, float delta_time)
 {
@@ -499,8 +540,7 @@ void CalcVectors(Newtonoid2d *obj, float delta_time)
    // below recomputes them from mass and geometry).
    if (obj->constraints & ENTITY_CONSTRAINT_STATIC)
    {
-      obj->inverse_mass = 0.0f;
-      obj->inverse_inertia = 0.0f;
+      Newtonoid_RefreshMassProperties(obj);
       obj->velocity = ZERO_VECTOR_2D;
       obj->momentum = ZERO_VECTOR_2D;
       obj->angular_velocity = 0.0f;
@@ -548,25 +588,8 @@ void CalcVectors(Newtonoid2d *obj, float delta_time)
       obj->sleep_timer = 0.0f;
    }
 
-   // Dynamic Mass/Inertia Safety Pass
    // Recalc inverses up front in case gameplay code mutated mass or bounds this frame
-   if (obj->mass != 0.0f)
-   {
-      // A position-locked body keeps its mass and rotational inertia while
-      // contributing no translational inverse mass to collision response.
-      obj->inverse_mass = position_locked ? 0.0f : 1.0f / obj->mass;
-
-      // Recalculate from local geometry so rotation-induced AABB changes do not
-      // alter the body's physical moment of inertia.
-      obj->inertia = CalcMomentOfInertia(obj->mass, &obj->surface.surface_vectors);
-      obj->inverse_inertia = obj->inertia > 0.0f ? 1.0f / obj->inertia : 0.0f;
-   }
-   else
-   {
-      obj->inverse_mass = 0.0f;
-      obj->inertia = 0.0f;
-      obj->inverse_inertia = 0.0f; // Infinite resistance to rotation
-   }
+   Newtonoid_RefreshMassProperties(obj);
 
    if (position_locked)
    {

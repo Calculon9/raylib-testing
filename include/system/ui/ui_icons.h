@@ -68,4 +68,9 @@ void UIIcon_DrawCollisions(UIElement *e);
 // because the button carries no binding=.
 void UIIcon_DrawGeometryEdit(UIElement *e);
 
+// Save glyph (floppy disk outline) and Load glyph (open folder) for the toolbar file group. Ink via UIIcon_Ink,
+// so the buttons carry a constant-off binding like the other glyph buttons.
+void UIIcon_DrawSave(UIElement *e);
+void UIIcon_DrawLoad(UIElement *e);
+
 #endif // UI_ICONS_H

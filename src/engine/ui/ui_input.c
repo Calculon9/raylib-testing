@@ -18,6 +18,7 @@
 #include "world/world.h"
 #include "system/ui/world_manager_system.h"
 #include "system/ui/popup_menu.h"
+#include "system/ui/confirm_dialog.h"
 #include "system/ui/toolbar_system.h"
 #include "world/universe.h"
 #include "system/command_system.h"
@@ -717,6 +718,14 @@ void InitTextBuffers(UIElement *e, Text_64_IOState *t_bufs)
 
 UIElement *ResolveUIRootTarget(Vector2d mouse_coords)
 {
+    // Modal gate: while a confirmation dialog is open ONLY its tree can be hit, so a click or hover over any panel,
+    // the toolbar or the popup finds nothing (NULL) and the dialog swallows it.
+    UIElement *dialog_root = ConfirmDialog_GetRoot();
+    if (dialog_root)
+    {
+        return GetElementAt(dialog_root, mouse_coords);
+    }
+
     // Topmost first: the popup, then the panels (the Entity Mgmt root covers the left dock region).
     UIElement *roots[] = {
         GetPopupMenuRoot(),

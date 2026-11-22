@@ -1,0 +1,683 @@
+/**********************************************************************************************
+ *
+ * SCENE WORLD CODEC
+ *
+ * Writes one world: its fields, frame, grid, container material, cells (palette plus run-length
+ * string) and its entities, followed by the sleep persistence sections.
+ *
+ **********************************************************************************************/
+
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "common/common.h"
+#include "memory/cmemory.h"
+#include "math/coordinate_space.h"
+#include "persistence/scene_internal.h"
+#include "world/world.h"
+
+// Distinct cell kinds allowed in one world's palette (palette indices are stored as uint16_t).
+#define SCENE_MAX_PALETTE 4096
+
+//----------------------------------------------------------------------------------
+// Cells
+//----------------------------------------------------------------------------------
+
+// The cell every grid starts with: present, no tile, no effect, identity warp.
+static Cell SceneCell_Default(void)
+{
+    Cell cell = {0};
+    cell.flags = CELL_FLAG_PRESENT;
+    cell.warp_basis = IDENTITY_BASIS_2D;
+    return cell;
+}
+
+// True when two cells hold identical authored state (the fields listed in Cell_CopyAuthored). Compared field by
+// field because the struct may hold padding.
+static bool SceneCell_Equal(const Cell *a, const Cell *b)
+{
+    return a->flags == b->flags && a->effect.type_flags == b->effect.type_flags &&
+           a->effect.magnitude == b->effect.magnitude && a->effect.duration == b->effect.duration &&
+           a->value == b->value && a->warp_basis.u.x == b->warp_basis.u.x && a->warp_basis.u.y == b->warp_basis.u.y &&
+           a->warp_basis.v.x == b->warp_basis.v.x && a->warp_basis.v.y == b->warp_basis.v.y &&
+           a->tile_type == b->tile_type;
+}
+
+// Write one palette entry holding only the fields that differ from the default cell ("{}" for the default).
+static void SceneCell_WriteEntry(SceneWriteCtx *ctx, const Cell *cell)
+{
+    const Cell defaults = SceneCell_Default();
+    const char *names[16];
+    bool first = true;
+
+    SceneWrite_Printf(ctx, "{");
+    if (cell->flags != defaults.flags)
+    {
+        size_t count = CellFlags_ToNames(cell->flags, names, sizeof names / sizeof names[0]);
+        SceneWrite_Printf(ctx, "\"flags\":");
+        SceneWrite_NameArray(ctx, names, count);
+        first = false;
+    }
+    if (cell->effect.type_flags != 0 || cell->effect.magnitude != 0.0f || cell->effect.duration != 0.0f)
+    {
+        size_t count = CellEffectFlags_ToNames(cell->effect.type_flags, names, sizeof names / sizeof names[0]);
+        SceneWrite_Printf(ctx, first ? "\"effect\":{\"types\":" : ",\"effect\":{\"types\":");
+        SceneWrite_NameArray(ctx, names, count);
+        SceneWrite_Printf(ctx, ",\"magnitude\":");
+        SceneWrite_Float(ctx, cell->effect.magnitude);
+        SceneWrite_Printf(ctx, ",\"duration\":");
+        SceneWrite_Float(ctx, cell->effect.duration);
+        SceneWrite_Printf(ctx, "}");
+        first = false;
+    }
+    if (cell->value != 0.0f)
+    {
+        SceneWrite_Printf(ctx, first ? "\"value\":" : ",\"value\":");
+        SceneWrite_Float(ctx, cell->value);
+        first = false;
+    }
+    if (cell->warp_basis.u.x != 1.0f || cell->warp_basis.u.y != 0.0f || cell->warp_basis.v.x != 0.0f ||
+        cell->warp_basis.v.y != 1.0f)
+    {
+        SceneWrite_Printf(ctx, first ? "\"warp_u\":" : ",\"warp_u\":");
+        SceneWrite_Vec2(ctx, cell->warp_basis.u);
+        SceneWrite_Printf(ctx, ",\"warp_v\":");
+        SceneWrite_Vec2(ctx, cell->warp_basis.v);
+        first = false;
+    }
+    if (cell->tile_type != 0)
+    {
+        // The catalogue index shifts when tile files are added or removed, so the NAME is saved.
+        const char *tile_name = TilePalette_NameForType(cell->tile_type);
+        if (tile_name && strcmp(tile_name, "<unknown>") != 0)
+        {
+            SceneWrite_Printf(ctx, first ? "\"tile\":" : ",\"tile\":");
+            SceneWrite_String(ctx, tile_name);
+        }
+        else
+        {
+            ctx->warnings++; // Unknown tile index: saved as the default tile.
+        }
+    }
+    SceneWrite_Printf(ctx, "}");
+}
+
+// Write "cells":{"palette":[...],"runs":"idx:count,..."} for a world's grid. Cells are classified into a palette of
+// distinct authored states, then the row-major cell array (index = row * columns + column) is run-length encoded.
+static void SceneWorldCodec_WriteCells(SceneWriteCtx *ctx, const Space2d *space)
+{
+    size_t cell_total = (size_t)space->columns * (size_t)space->rows;
+    if (space->columns <= 0 || space->rows <= 0 || !space->cells.items || (size_t)space->cells.count < cell_total)
+    {
+        SceneWrite_Fail(ctx, "A world has an inconsistent cell grid");
+        return;
+    }
+
+    Cell *palette = (Cell *)TryAllocateBytes(sizeof(Cell) * SCENE_MAX_PALETTE);
+    uint16_t *indices = (uint16_t *)TryAllocateBytes(sizeof(uint16_t) * cell_total);
+    if (!palette || !indices)
+    {
+        SceneWrite_Fail(ctx, "Out of memory while encoding cells");
+    }
+    else
+    {
+        int palette_count = 1;
+        palette[0] = SceneCell_Default(); // Index 0 is always the default cell.
+        int last_hit = 0;
+
+        // Pass 1: classify every cell. The previous hit is tried first because neighbouring cells usually match.
+        for (size_t k = 0; k < cell_total && !ctx->failed; k++)
+        {
+            const Cell *cell = (const Cell *)((const char *)space->cells.items + k * space->cells.elem_bytes);
+            int found = -1;
+            if (SceneCell_Equal(cell, &palette[last_hit]))
+            {
+                found = last_hit;
+            }
+            for (int p = 0; found < 0 && p < palette_count; p++)
+            {
+                if (SceneCell_Equal(cell, &palette[p]))
+                {
+                    found = p;
+                }
+            }
+            if (found < 0)
+            {
+                if (palette_count >= SCENE_MAX_PALETTE)
+                {
+                    SceneWrite_Fail(ctx, "A world has too many distinct cell types");
+                    break;
+                }
+                palette[palette_count] = *cell;
+                found = palette_count++;
+            }
+            indices[k] = (uint16_t)found;
+            last_hit = found;
+        }
+
+        if (!ctx->failed)
+        {
+            SceneWrite_Printf(ctx, "\"cells\":{\"palette\":[");
+            for (int p = 0; p < palette_count; p++)
+            {
+                SceneWrite_Printf(ctx, p > 0 ? "," : "");
+                SceneCell_WriteEntry(ctx, &palette[p]);
+            }
+            SceneWrite_Printf(ctx, "],\"runs\":\"");
+
+            // Pass 2: run-length encode as "index:count" pairs separated by commas.
+            size_t run_start = 0;
+            for (size_t k = 1; k <= cell_total; k++)
+            {
+                if (k == cell_total || indices[k] != indices[run_start])
+                {
+                    SceneWrite_Printf(ctx, run_start > 0 ? ",%u:%u" : "%u:%u", (unsigned)indices[run_start],
+                                      (unsigned)(k - run_start));
+                    run_start = k;
+                }
+            }
+            SceneWrite_Printf(ctx, "\"}");
+        }
+    }
+
+    if (palette)
+    {
+        Deallocate((void **)&palette, sizeof(Cell) * SCENE_MAX_PALETTE);
+    }
+    if (indices)
+    {
+        Deallocate((void **)&indices, sizeof(uint16_t) * cell_total);
+    }
+}
+
+//----------------------------------------------------------------------------------
+// World
+//----------------------------------------------------------------------------------
+
+// Write one world object: identity, parent, gravity, flags, mode, colours, frame, grid, container material, cells,
+// entities (one per line), then the sleep persistence sections.
+void SceneWorldCodec_Write(SceneWriteCtx *ctx, World2d *world, bool is_root)
+{
+    const int world_sid = SceneSid_Of(ctx, world->grid_space.object.id);
+    const Space2d *space = &world->grid_space.space;
+    const char *names[16];
+
+    SceneWrite_Printf(ctx, "{\"sid\":%d,\"kind\":\"%s\"", world_sid, is_root ? "root" : "world");
+    if (!is_root)
+    {
+        // A root-level world's parent is the root world (sid 1); an unresolved parent also reads as the root.
+        int parent_sid = SceneSid_Of(ctx, world->grid_space.object.parent_id);
+        SceneWrite_Printf(ctx, ",\"parent\":%d", parent_sid != 0 ? parent_sid : 1);
+    }
+    SceneWrite_Printf(ctx, ",\"gravity\":");
+    SceneWrite_Float(ctx, world->gravity);
+
+    size_t flag_count = WorldFlags_ToNames(world->flags, names, sizeof names / sizeof names[0]);
+    SceneWrite_Printf(ctx, ",\"flags\":");
+    SceneWrite_NameArray(ctx, names, flag_count);
+
+    const char *mode_name = WorldMode_ToName(world->mode);
+    SceneWrite_Printf(ctx, ",\"mode\":");
+    SceneWrite_String(ctx, mode_name ? mode_name : "paused");
+
+    SceneWrite_Printf(ctx, ",\"fill\":");
+    SceneWrite_Colour(ctx, world->grid_space.colour_fill);
+    SceneWrite_Printf(ctx, ",\"line\":");
+    SceneWrite_Colour(ctx, world->grid_space.colour_line);
+
+    // Frame: placement and basis in the parent, plus the local extents (the root's differ from its grid origin).
+    SceneWrite_Printf(ctx, ",\n\"frame\":{\"origin\":");
+    SceneWrite_Vec2(ctx, space->frame.origin_in_parent);
+    SceneWrite_Printf(ctx, ",\"u\":");
+    SceneWrite_Vec2(ctx, space->frame.basis.u);
+    SceneWrite_Printf(ctx, ",\"v\":");
+    SceneWrite_Vec2(ctx, space->frame.basis.v);
+    SceneWrite_Printf(ctx, ",\"local_min\":");
+    SceneWrite_Vec2(ctx, space->frame.local_min);
+    SceneWrite_Printf(ctx, ",\"local_max\":");
+    SceneWrite_Vec2(ctx, space->frame.local_max);
+    SceneWrite_Printf(ctx, "},\n\"grid\":{\"origin\":");
+    SceneWrite_Vec2(ctx, space->grid_origin);
+    SceneWrite_Printf(ctx, ",\"columns\":%d,\"rows\":%d}", space->columns, space->rows);
+
+    // Container body material (the rest of the container body is derived on load).
+    SceneWrite_Printf(ctx, ",\n\"container\":{\"restitution\":");
+    SceneWrite_Float(ctx, world->grid_space.object.restitution);
+    SceneWrite_Printf(ctx, ",\"friction\":");
+    SceneWrite_Float(ctx, world->grid_space.object.friction);
+    SceneWrite_Printf(ctx, "},\n");
+
+    SceneWorldCodec_WriteCells(ctx, space);
+
+    // Entities, one per line so the file diffs and streams well.
+    SceneWrite_Printf(ctx, ",\n\"entities\":[");
+    bool first_entity = true;
+    for (int i = 0; i < world->objects.count && !ctx->failed; i++)
+    {
+        const Newtonoid2d *entity = (const Newtonoid2d *)LArray_Get(&world->objects, i);
+        if (!entity || !SceneEntityCodec_IsSaved(entity))
+        {
+            continue;
+        }
+        const SceneSidEntry *entry = SceneSid_Find(ctx, entity->id);
+        if (!entry || entry->entity != entity)
+        {
+            continue; // Skipped by the sid pass (bad id).
+        }
+        SceneWrite_Printf(ctx, first_entity ? "\n" : ",\n");
+        SceneEntityCodec_Write(ctx, entity, entry->sid, world_sid);
+        first_entity = false;
+    }
+    SceneWrite_Printf(ctx, "\n]");
+
+    SceneEntityCodec_WriteSleepState(ctx, world, world_sid);
+    SceneWrite_Printf(ctx, "}");
+}
+
+//----------------------------------------------------------------------------------
+// Loading: cells
+//----------------------------------------------------------------------------------
+
+// Largest grid side accepted for a nested world (the growth cap) and for any world while parsing.
+#define SCENE_MAX_NESTED_GRID_SIDE 512
+#define SCENE_MAX_GRID_SIDE 4096
+
+// Parse one palette entry into a Cell. Starts from the default cell and applies only the keys present, the exact
+// inverse of SceneCell_WriteEntry. False when a present value has the wrong type; an unknown tile name warns and
+// falls back to tile 0.
+static bool SceneCell_ParseEntry(SceneLoadCtx *ctx, const cJSON *entry, Cell *out)
+{
+    *out = SceneCell_Default();
+    if (!cJSON_IsObject(entry))
+    {
+        return false;
+    }
+
+    int unknown = 0;
+    unsigned flags = CELL_FLAG_PRESENT;
+    if (!SceneJson_Flags(entry, "flags", SceneFlag_Cell, CELL_FLAG_PRESENT, &flags, &unknown))
+    {
+        return false;
+    }
+    out->flags = (CellFlags)flags;
+
+    const cJSON *effect = SceneJson_Item(entry, "effect");
+    if (effect)
+    {
+        unsigned types = 0u;
+        if (!cJSON_IsObject(effect) || !SceneJson_Flags(effect, "types", SceneFlag_CellEffect, 0u, &types, &unknown) ||
+            !SceneJson_Float(effect, "magnitude", &out->effect.magnitude, 0.0f) ||
+            !SceneJson_Float(effect, "duration", &out->effect.duration, 0.0f))
+        {
+            return false;
+        }
+        out->effect.type_flags = (CellEffectFlags)types;
+    }
+
+    if (!SceneJson_Float(entry, "value", &out->value, 0.0f) ||
+        !SceneJson_Vec2(entry, "warp_u", &out->warp_basis.u, out->warp_basis.u) ||
+        !SceneJson_Vec2(entry, "warp_v", &out->warp_basis.v, out->warp_basis.v))
+    {
+        return false;
+    }
+
+    const cJSON *tile = SceneJson_Item(entry, "tile");
+    if (tile)
+    {
+        int tile_type = 0;
+        if (!cJSON_IsString(tile))
+        {
+            return false;
+        }
+        if (!TilePalette_TypeFromName(tile->valuestring, &tile_type))
+        {
+            SceneLoad_Warn(ctx, "Unknown tile '%s'; the cell uses the default tile", tile->valuestring);
+            tile_type = 0;
+        }
+        out->tile_type = tile_type;
+    }
+    if (unknown > 0)
+    {
+        SceneLoad_Warn(ctx, "A cell has %d unknown flag name(s)", unknown);
+    }
+    return true;
+}
+
+// Decode the "idx:count,idx:count" run string. Every index must name a palette entry and the counts must add up to
+// exactly `cell_total`. When `dest` is non-NULL the cells are written into it (stride = element size), otherwise
+// the string is only validated.
+static bool SceneCells_ParseRuns(const char *runs, int palette_count, const Cell *palette, size_t cell_total,
+                                 char *dest, size_t stride)
+{
+    size_t cursor = 0;
+    const char *p = runs;
+    while (*p != '\0')
+    {
+        char *end = NULL;
+        long index = strtol(p, &end, 10);
+        if (end == p || *end != ':' || index < 0 || index >= palette_count)
+        {
+            return false;
+        }
+        p = end + 1;
+        long count = strtol(p, &end, 10);
+        if (end == p || count <= 0 || (size_t)count > cell_total - cursor)
+        {
+            return false;
+        }
+        if (dest)
+        {
+            for (long i = 0; i < count; i++)
+            {
+                memcpy(dest + (cursor + (size_t)i) * stride, &palette[index], sizeof(Cell));
+            }
+        }
+        cursor += (size_t)count;
+        p = end;
+        if (*p == ',')
+        {
+            p++;
+        }
+        else if (*p != '\0')
+        {
+            return false;
+        }
+    }
+    return cursor == cell_total;
+}
+
+// Parse (and, when `space` is non-NULL, apply) a world's "cells" object. With a NULL space only the palette and run
+// string are validated against `cell_total`.
+static bool SceneWorld_ParseCells(SceneLoadCtx *ctx, const cJSON *cells, size_t cell_total, Space2d *space)
+{
+    const cJSON *palette_json = SceneJson_Item(cells, "palette");
+    const char *runs = SceneJson_String(cells, "runs");
+    int palette_count = cJSON_IsArray(palette_json) ? cJSON_GetArraySize(palette_json) : 0;
+    if (!runs || palette_count < 1 || palette_count > SCENE_MAX_PALETTE)
+    {
+        return SceneLoad_Fail(ctx, "A world has a missing or invalid cells section");
+    }
+
+    Cell *palette = (Cell *)TryAllocateBytes(sizeof(Cell) * (size_t)palette_count);
+    if (!palette)
+    {
+        return SceneLoad_Fail(ctx, "Out of memory while reading cells");
+    }
+
+    bool ok = true;
+    for (int i = 0; ok && i < palette_count; i++)
+    {
+        ok = SceneCell_ParseEntry(ctx, cJSON_GetArrayItem(palette_json, i), &palette[i]);
+    }
+    if (ok)
+    {
+        char *dest = space ? (char *)space->cells.items : NULL;
+        size_t stride = space ? space->cells.elem_bytes : sizeof(Cell);
+        ok = SceneCells_ParseRuns(runs, palette_count, palette, cell_total, dest, stride);
+    }
+    Deallocate((void **)&palette, sizeof(Cell) * (size_t)palette_count);
+    return ok ? true : SceneLoad_Fail(ctx, "A world's cells section is malformed");
+}
+
+//----------------------------------------------------------------------------------
+// Loading: validation
+//----------------------------------------------------------------------------------
+
+// Read a world's frame and grid. False when a section is missing or a value is malformed. The grid size is returned
+// raw: the caller applies the root / nested limits.
+static bool SceneWorld_ReadGeometry(const cJSON *world_json, Frame2d *frame, Vector2d *grid_origin, int *columns,
+                                    int *rows)
+{
+    const cJSON *frame_json = SceneJson_Item(world_json, "frame");
+    const cJSON *grid_json = SceneJson_Item(world_json, "grid");
+    if (!cJSON_IsObject(frame_json) || !cJSON_IsObject(grid_json))
+    {
+        return false;
+    }
+    return SceneJson_Vec2(frame_json, "origin", &frame->origin_in_parent, ZERO_VECTOR_2D) &&
+           SceneJson_Vec2(frame_json, "u", &frame->basis.u, (Vector2d){1.0f, 0.0f}) &&
+           SceneJson_Vec2(frame_json, "v", &frame->basis.v, (Vector2d){0.0f, 1.0f}) &&
+           SceneJson_Vec2(frame_json, "local_min", &frame->local_min, ZERO_VECTOR_2D) &&
+           SceneJson_Vec2(frame_json, "local_max", &frame->local_max, ZERO_VECTOR_2D) &&
+           SceneJson_Vec2(grid_json, "origin", grid_origin, ZERO_VECTOR_2D) &&
+           SceneJson_Item(grid_json, "columns") != NULL && SceneJson_Item(grid_json, "rows") != NULL &&
+           SceneJson_Int(grid_json, "columns", columns, 0, 1, SCENE_MAX_GRID_SIDE) &&
+           SceneJson_Int(grid_json, "rows", rows, 0, 1, SCENE_MAX_GRID_SIDE);
+}
+
+// Validate one world object without touching live state: identity, fields, frame, grid, cells and every entity.
+// Registers each sid (world and entities) in ctx->kind_of_sid and rejects duplicates.
+bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool is_root)
+{
+    if (!cJSON_IsObject(world_json))
+    {
+        return SceneLoad_Fail(ctx, "A world entry is not an object");
+    }
+
+    int sid = 0;
+    if (!SceneJson_Item(world_json, "sid") || !SceneJson_Int(world_json, "sid", &sid, 0, 1, SCENE_MAX_SID))
+    {
+        return SceneLoad_Fail(ctx, "A world has a missing or invalid id");
+    }
+    if (ctx->kind_of_sid[sid] != SCENE_SID_UNUSED)
+    {
+        return SceneLoad_Fail(ctx, "Saved id %d is used twice", sid);
+    }
+    ctx->kind_of_sid[sid] = SCENE_SID_WORLD;
+
+    const char *kind = SceneJson_String(world_json, "kind");
+    if (!kind || strcmp(kind, is_root ? "root" : "world") != 0)
+    {
+        return SceneLoad_Fail(ctx, "World %d has the wrong kind (%s expected)", sid, is_root ? "root" : "world");
+    }
+
+    // Scalars and colours.
+    float gravity = 0.0f;
+    unsigned flags = 0u;
+    int unknown = 0, parent = 0;
+    ColourRgba fill = {0}, line = {0};
+    if (!SceneJson_Float(world_json, "gravity", &gravity, 0.0f) ||
+        !SceneJson_Flags(world_json, "flags", SceneFlag_World, 0u, &flags, &unknown) ||
+        !SceneJson_Colour(world_json, "fill", &fill, fill) || !SceneJson_Colour(world_json, "line", &line, line) ||
+        !SceneJson_Int(world_json, "parent", &parent, 1, 0, SCENE_MAX_SID))
+    {
+        return SceneLoad_Fail(ctx, "World %d has an invalid field", sid);
+    }
+    const cJSON *mode_item = SceneJson_Item(world_json, "mode");
+    if (mode_item && !cJSON_IsString(mode_item))
+    {
+        return SceneLoad_Fail(ctx, "World %d has an invalid mode", sid);
+    }
+
+    // Frame and grid.
+    Frame2d frame = {0};
+    Vector2d grid_origin = {0};
+    int columns = 0, rows = 0;
+    if (!SceneWorld_ReadGeometry(world_json, &frame, &grid_origin, &columns, &rows))
+    {
+        return SceneLoad_Fail(ctx, "World %d has an invalid frame or grid", sid);
+    }
+    float determinant = (frame.basis.u.x * frame.basis.v.y) - (frame.basis.u.y * frame.basis.v.x);
+    if (!(fabsf(determinant) >= 0.0001f))
+    {
+        return SceneLoad_Fail(ctx, "World %d has a degenerate basis", sid);
+    }
+    if (is_root)
+    {
+        // The root grid is sized by the universe resolution at start-up, so a different size cannot be restored.
+        const Space2d *live = &G_Universe.root_world.grid_space.space;
+        if (columns != live->columns || rows != live->rows)
+        {
+            return SceneLoad_Fail(ctx, "The saved root grid (%d x %d) does not match this build (%d x %d)", columns, rows,
+                                  live->columns, live->rows);
+        }
+    }
+    else if (columns > SCENE_MAX_NESTED_GRID_SIDE || rows > SCENE_MAX_NESTED_GRID_SIDE)
+    {
+        return SceneLoad_Fail(ctx, "World %d is larger than %d cells on a side", sid, SCENE_MAX_NESTED_GRID_SIDE);
+    }
+
+    float restitution = 0.0f, friction = 0.0f;
+    const cJSON *container = SceneJson_Item(world_json, "container");
+    if (container && (!SceneJson_Float(container, "restitution", &restitution, 0.0f) ||
+                      !SceneJson_Float(container, "friction", &friction, 0.0f)))
+    {
+        return SceneLoad_Fail(ctx, "World %d has an invalid container section", sid);
+    }
+
+    if (!SceneWorld_ParseCells(ctx, SceneJson_Item(world_json, "cells"), (size_t)columns * (size_t)rows, NULL))
+    {
+        return false;
+    }
+
+    // Entities: parse each into a scratch record (heavy, so heap allocated once per world) and register its sid.
+    const cJSON *entities = SceneJson_Item(world_json, "entities");
+    if (!cJSON_IsArray(entities))
+    {
+        return SceneLoad_Fail(ctx, "World %d has no entities array", sid);
+    }
+    SceneEntityRecord *record = (SceneEntityRecord *)TryAllocateBytes(sizeof(SceneEntityRecord));
+    if (!record)
+    {
+        return SceneLoad_Fail(ctx, "Out of memory while validating entities");
+    }
+    bool ok = true;
+    const cJSON *entry = NULL;
+    cJSON_ArrayForEach(entry, entities)
+    {
+        if (++ctx->entity_total > SCENE_MAX_ENTITIES)
+        {
+            ok = SceneLoad_Fail(ctx, "The file holds more than %d entities", SCENE_MAX_ENTITIES);
+            break;
+        }
+        if (!SceneEntityCodec_Parse(ctx, entry, record))
+        {
+            ok = false;
+            break;
+        }
+        if (ctx->kind_of_sid[record->sid] != SCENE_SID_UNUSED)
+        {
+            ok = SceneLoad_Fail(ctx, "Saved id %d is used twice", record->sid);
+            break;
+        }
+        ctx->kind_of_sid[record->sid] = SCENE_SID_ENTITY;
+    }
+    Deallocate((void **)&record, sizeof(SceneEntityRecord));
+    if (!ok)
+    {
+        return false;
+    }
+
+    // Sleep sections: present ones must be arrays (their entries are checked leniently when seeded).
+    const cJSON *pairs = SceneJson_Item(world_json, "sleep_pairs");
+    const cJSON *noted = SceneJson_Item(world_json, "noted_gone");
+    if ((pairs && !cJSON_IsArray(pairs)) || (noted && !cJSON_IsArray(noted)))
+    {
+        return SceneLoad_Fail(ctx, "World %d has an invalid sleep section", sid);
+    }
+    return true;
+}
+
+//----------------------------------------------------------------------------------
+// Loading: creation
+//----------------------------------------------------------------------------------
+
+// Apply the fields shared by the root and nested worlds: flags, mode and container material.
+static void SceneWorld_ApplyCommon(SceneLoadCtx *ctx, const cJSON *world_json, World2d *world)
+{
+    int unknown = 0;
+    unsigned flags = (unsigned)world->flags;
+    SceneJson_Flags(world_json, "flags", SceneFlag_World, flags, &flags, &unknown);
+    world->flags = (WorldFlags)flags;
+    if (unknown > 0)
+    {
+        SceneLoad_Warn(ctx, "A world has %d unknown flag name(s)", unknown);
+    }
+
+    const char *mode_name = SceneJson_String(world_json, "mode");
+    WorldMode mode = PAUSED;
+    if (mode_name && !WorldMode_FromName(mode_name, &mode))
+    {
+        SceneLoad_Warn(ctx, "Unknown world mode '%s'; the world is paused", mode_name);
+        mode = PAUSED;
+    }
+    world->mode = mode;
+
+    const cJSON *container = SceneJson_Item(world_json, "container");
+    float restitution = world->grid_space.object.restitution;
+    float friction = world->grid_space.object.friction;
+    SceneJson_Float(container, "restitution", &restitution, restitution);
+    SceneJson_Float(container, "friction", &friction, friction);
+    Newtonoid_ConfigureRestitution(&world->grid_space.object, restitution);
+    Newtonoid_ConfigureFriction(&world->grid_space.object, friction);
+}
+
+// Apply the saved root world onto the freshly reset root: flags, mode, colours, grid extents and cells. The root's
+// frame stays the identity universe frame created by Universe_Init.
+void SceneWorldCodec_ApplyRoot(SceneLoadCtx *ctx, const cJSON *world_json, World2d *root)
+{
+    Frame2d frame = {0};
+    Vector2d grid_origin = {0};
+    int columns = 0, rows = 0;
+    SceneWorld_ReadGeometry(world_json, &frame, &grid_origin, &columns, &rows);
+    Universe_SetWorldExtents(root, grid_origin, frame.local_min, frame.local_max);
+
+    root->gravity = 0.0f;
+    SceneJson_Float(world_json, "gravity", &root->gravity, 0.0f);
+    SceneJson_Colour(world_json, "fill", &root->grid_space.colour_fill, root->grid_space.colour_fill);
+    SceneJson_Colour(world_json, "line", &root->grid_space.colour_line, root->grid_space.colour_line);
+    SceneWorld_ApplyCommon(ctx, world_json, root);
+
+    const Space2d *space = &root->grid_space.space;
+    SceneWorld_ParseCells(ctx, SceneJson_Item(world_json, "cells"), (size_t)space->columns * (size_t)space->rows,
+                          &root->grid_space.space);
+}
+
+// Create a nested world from its saved frame, grid and cells (no entities yet). The parent link is left at the
+// root: the loader patches it once every world exists, because a hosted parent may appear later in the file.
+bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World2d **out_world)
+{
+    Frame2d frame = {0};
+    Vector2d grid_origin = {0};
+    int columns = 0, rows = 0;
+    float gravity = 0.0f;
+    ColourRgba fill = {0}, line = {0};
+    if (!SceneWorld_ReadGeometry(world_json, &frame, &grid_origin, &columns, &rows) ||
+        !SceneJson_Float(world_json, "gravity", &gravity, 0.0f) || !SceneJson_Colour(world_json, "fill", &fill, fill) ||
+        !SceneJson_Colour(world_json, "line", &line, line))
+    {
+        return SceneLoad_Fail(ctx, "A world's saved geometry could not be read");
+    }
+
+    // NewGridSpace2d allocates the cell buffer and the world body; then every saved frame value replaces its defaults.
+    GridSpace2d space_grid = NewGridSpace2d(frame.origin_in_parent, (Vector2d){(float)columns, (float)rows},
+                                            frame.basis, fill, line);
+    space_grid.space.frame = frame;
+    space_grid.space.grid_origin = grid_origin;
+    // Same body set-up as Universe_CreateWorld.
+    space_grid.object.id = INVALID_ENTITY_ID;
+    space_grid.object.constraints = ENTITY_CONSTRAINT_NONE;
+    space_grid.object.status_flags = ENTITY_STATUS_FLAG_ALIVE;
+    space_grid.object.collision_role_mask = ENTITY_DEFAULT_COLLISION_ROLE_MASK;
+    space_grid.object.roles = ENTITY_ROLE_WALL;
+
+    if (!SceneWorld_ParseCells(ctx, SceneJson_Item(world_json, "cells"), (size_t)columns * (size_t)rows,
+                               &space_grid.space))
+    {
+        ClearDArray(&space_grid.space.cells);
+        ClearLArray(&space_grid.object.surface.surface_vectors);
+        return false;
+    }
+
+    World2d *world = NULL;
+    if (Universe_CreateWorldRaw(&G_Universe, &space_grid, gravity, INVALID_ENTITY_ID, &world) == INVALID_ENTITY_ID)
+    {
+        ClearDArray(&space_grid.space.cells);
+        ClearLArray(&space_grid.object.surface.surface_vectors);
+        return SceneLoad_Fail(ctx, "A world could not be created");
+    }
+    SceneWorld_ApplyCommon(ctx, world_json, world);
+    *out_world = world;
+    return true;
+}

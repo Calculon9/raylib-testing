@@ -4,6 +4,40 @@
 #include <math.h>
 #include <stdlib.h> // qsort
 #include <string.h> // memcpy
+#include "common/flag_names.h" // FlagName tables
+
+// ShapeType name table (stable lower-case names used by saves). Single source for both directions.
+static const FlagName s_shape_type_names[] = {
+    {"auto", SHAPE_AUTO},
+    {"triangle", SHAPE_TRIANGLE},
+    {"square", SHAPE_SQUARE},
+    {"circle", SHAPE_CIRCLE},
+    {"ellipse", SHAPE_ELLIPSE},
+    {"polygon", SHAPE_POLYGON},
+    {"rectangle", SHAPE_RECTANGLE},
+    {"triangle_equilateral", SHAPE_TRIANGLE_EQUILATERAL},
+    {"triangle_isosceles", SHAPE_TRIANGLE_ISOSCELES},
+    {"arrow", SHAPE_ARROW},
+    {"rotor", SHAPE_ROTOR},
+    {"gear", SHAPE_GEAR}};
+
+// Name of a ShapeType, or NULL when the value is out of range.
+const char *ShapeType_ToName(ShapeType type)
+{
+    return FlagNames_NameOf(s_shape_type_names, sizeof s_shape_type_names / sizeof s_shape_type_names[0], (int)type);
+}
+
+// ShapeType from a lower-case name. Returns false (leaving *out_type untouched) for an unknown name.
+bool ShapeType_FromName(const char *lower_name, ShapeType *out_type)
+{
+    int value = 0;
+    if (!out_type || !FlagNames_Find(s_shape_type_names, sizeof s_shape_type_names / sizeof s_shape_type_names[0], lower_name, &value))
+    {
+        return false;
+    }
+    *out_type = (ShapeType)value;
+    return true;
+}
 
 LArray CreateVertices_Symmetric(int vertice_count, float radius_x, float radius_y)
 {

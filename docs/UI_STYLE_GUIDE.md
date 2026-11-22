@@ -96,6 +96,7 @@ Labels are short and match the code name. Abbreviate consistently: `Accel.`, `An
 | `UI_HEADER_TITLE_HEIGHT_PX` / `UI_HEADER_SUB_HEIGHT_PX` | 20 / 17 px high | Panel header title and sub lines; markup writes `size="header-title"` / `size="header-sub"` |
 | `UI_ACTION_REMOVE_WIDTH_PX` / `UI_ACTION_ADD_WIDTH_PX` | 78 / 48 x 25 px | COMP REMOVE / ADD buttons; markup writes `size="action-remove"` / `size="action-add"` (C writes the same constants on a flip) |
 | `UI_POPUP_WIDTH_PX` | 188 px wide | Popup menu host; markup writes `size="popup"` |
+| `UI_DIALOG_WIDTH_PX` | 320 px wide | Confirmation dialog sheet (height hugs); markup writes `size="dialog"` |
 | `UI_SCROLLBAR_*` / `UI_LIST_SCROLLBAR_*` | 6 / 4 / 20 px; 4 / 12 px | View scrollbar width, inset and minimum thumb; list scrollbar width and minimum thumb |
 
 Every `UI_*_PX` pixel constant (titles, grid chips, wrap tolerance, textbox text gap, vector prefix, unit gap, ellipsis, header rule, border-weight limit, named sizes, scrollbars) lives in `include/ui/ui_metrics.h`; the `Size` / `Layout` / padding globals above live in `ui_system.c`.
@@ -161,6 +162,8 @@ at 25 px, so the only authored width is the popup ViewHost. Category rows are IN
 while their submenu is open. Leaf actions are ACTIVE. Submenus are sheets placed with a percent offset
 (`offset="1,0" offset-mode="percent"`). Floating sheets are the one place a sheet has a border: 1 px in
 the `panel_background` colour, so the sheet has an edge over the world.
+
+**Confirmation dialog.** A modal "are you sure?" prompt (`ConfirmDialog_Open`, `confirm_dialog.xml`). Use it before an action that discards work or cannot be undone (load, delete world), not for routine choices. It is a floating sheet centred in the game viewport: the standard sage sheet at `size="dialog"` with the popup's 1 px `panel_background` outline, an accent-bar title (`style="title"`, upper case), the message as plain Labels (word-wrapped in C into at most four rows, about 100 characters in all), and a button row of two equal buttons. CANCEL is always INACTIVE and sits on the left. The confirm button sits on the right and takes ACTIVE for a normal action or DANGER (coral) for one that destroys data; the caller names the role, never a colour. Enter confirms, Esc cancels, and a click outside the sheet does nothing. While it is open it blocks all other input (world, toolbar, panels, popup and hotkeys); the simulation keeps its running or paused state. Keys: `confirm_dialog` (root), `confirm_sheet`, `confirm_title`, `confirm_line_0..3`, `confirm_cancel`, `confirm_ok`.
 
 **Scrollbar.** Track INACTIVE fill, thumb INACTIVE text colour (cream). Drawn by `view_host_system.c`.
 

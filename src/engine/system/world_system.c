@@ -31,6 +31,7 @@
 #include "system/texture_registry.h"
 #include "world/tile_catalogue.h" // DisposeTileCatalogue (data-driven tile palette)
 #include "entities/health.h"
+#include "persistence/scene_io.h" // SceneIO_Service, SceneIO_RequestSave (Ctrl+S)
 #include "system/frame_profiler.h" // PROFILER
 
 // TEMPORARY dev-only sanity check (OFF by default, MUST stay 0 in shipped commits).
@@ -93,6 +94,28 @@ static void DragMotion_Reset(void)
         g_drag_motion_snapshots = MakeLArray(4, sizeof(EntityDragMotionSnapshot));
     }
     g_drag_motion_snapshots.count = 0;
+}
+
+// Drop all in-flight drag state WITHOUT restoring it: clears the snapshot store (capacity kept), the multi-move
+// arming and the game drag capture. Used by the scene loader, where the snapshotted entities are about to be
+// destroyed. It must never call RestoreDraggedEntitiesMotion, which wakes bodies through stale pointers.
+void WorldSystem_ResetTransientState(void)
+{
+    g_drag_motion_snapshots.count = 0; // Safe on an unallocated store (count is already 0).
+    g_multi_move_active = false;
+    DragInteraction_ResetContext(DRAG_CONTEXT_GAME);
+}
+
+// True while an entity drag is captured or any drag snapshot exists. A snapshot holds zeroed collision roles and
+// a loud-woken body, so saving in that state would record a transient condition.
+bool WorldSystem_IsDragActive(void)
+{
+    if (g_drag_motion_snapshots.count > 0)
+    {
+        return true;
+    }
+    const DragInteractionState *game_drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
+    return game_drag_ctx && game_drag_ctx->has_capture;
 }
 
 // Record one entity's motion state into the snapshot store and pause its physics for the drag.
@@ -468,6 +491,10 @@ static void UpdateWorldSimulation(bool step_requested)
     ProcessCommandQueue();
     PROFILE_END(PROF_CMDS); // PROFILER
 
+    // Scene save/load service point: after the command drain and before any world updates, so no world is
+    // mid-update while the scene is read.
+    SceneIO_Service();
+
     for (int world_index = 0; world_index < G_Universe.world_count; world_index++)
     {
         World2d *world = &G_Universe.worlds[world_index];
@@ -483,6 +510,13 @@ static void UpdateWorldSimulation(bool step_requested)
     // Prune stale members from the central selection set once per frame (purges ids dropped by
     // deletes/moves that went through the existing single paths).
     UIState_ValidateSelectionSet();
+}
+
+// Advance the simulation one frame with no input: the same work UpdateWorldSystem does each frame, minus the debug
+// step key (a modal dialog must not let Right Arrow step a paused world).
+void WorldSystem_TickSimulation(void)
+{
+    UpdateWorldSimulation(false);
 }
 
 // Apply debug keyboard actions that directly manipulate the context world.
@@ -1082,6 +1116,24 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
     if (!input)
     {
         return prior_result;
+    }
+
+    // Ctrl+S queues a quick save (serviced in UpdateWorldSimulation below). Skipped while a UI element (such as
+    // a textbox) has focus so typing is never hijacked.
+    if (input->ctrl_down && IsKeyPressed(KEY_S) && G_UIState.focused_element == NULL)
+    {
+        SceneIO_RequestSave(SCENE_QUICK_SLOT);
+    }
+    // Ctrl+O asks to load the quick save: the confirmation dialog opens first, and only its LOAD button queues the
+    // load (serviced at the same point). Same focus guard.
+    if (input->ctrl_down && IsKeyPressed(KEY_O) && G_UIState.focused_element == NULL)
+    {
+        SceneIO_PromptLoad(SCENE_QUICK_SLOT);
+    }
+    // Ctrl+Alt+R queues the save -> load -> save round-trip self-check (a debug aid; same focus guard).
+    if (input->ctrl_down && IsKeyDown(KEY_LEFT_ALT) && IsKeyPressed(KEY_R) && G_UIState.focused_element == NULL)
+    {
+        SceneIO_RequestSelfCheck();
     }
 
     // Right Arrow advances every paused world through the normal simulation

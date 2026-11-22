@@ -312,6 +312,8 @@ static void DrawDashboardControlsSection(int col_x, int *row_y, int row_step,
     DrawDashboardLine("TAB Space   U/V Vector   I/J/K/L Nudge", col_x, *row_y, body_color);
     *row_y += row_step;
     DrawDashboardLine("O/P Scale   BACKSPACE Reset", col_x, *row_y, body_color);
+    *row_y += row_step;
+    DrawDashboardLine("Ctrl+S Save   Ctrl+O Load   Ctrl+Alt+R Save/Load self-check", col_x, *row_y, body_color);
     *row_y += row_step * 2;
 }
 
@@ -520,7 +522,8 @@ static bool HandleBasisVectorMutation(Vector2d *target)
         target->y += nudge;
         mutated = true;
     }
-    if (IsKeyPressed(KEY_O))
+    // Ctrl+O is the quick-load hotkey (world_system.c), so it must not also scale the basis.
+    if (IsKeyPressed(KEY_O) && !IsKeyDown(KEY_LEFT_CONTROL) && !IsKeyDown(KEY_RIGHT_CONTROL))
     {
         *target = VectorScale_2d(*target, scale_down);
         mutated = true;

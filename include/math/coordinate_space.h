@@ -133,6 +133,13 @@ struct GridGrowthPlan; // Forward declaration; full type in world/world_growth.h
 // The ONE place that lists authored cell state (flags, tile_type, warp_basis, effect, value). Excludes
 // per-cell entity occupancy (transient; lives in World2d.cell_occupancy) (derived origins come from Space_CellLocalOrigin).
 void Cell_CopyAuthored(Cell *dst, const Cell *src);
+
+// Cell flag / cell effect names for saves. ToNames writes the name of each bit set into out_names (at most capacity)
+// and returns the count (static strings); FromName looks up one lower-case name and returns false when unknown.
+size_t CellFlags_ToNames(CellFlags flags, const char **out_names, size_t capacity);
+bool CellFlag_FromName(const char *lower_name, CellFlags *out_bit);
+size_t CellEffectFlags_ToNames(CellEffectFlags flags, const char **out_names, size_t capacity);
+bool CellEffectFlag_FromName(const char *lower_name, CellEffectFlags *out_bit);
 // Local-space origin of a cell (grid_origin + column*u + row*v), derived on demand since Cell no longer stores it.
 Vector2d Space_CellLocalOrigin(const Space2d *space, int cell_index);
 // Lattice helpers: ABSOLUTE local-space cell coordinates, stable under growth (see world/world_growth.h).

@@ -19,6 +19,7 @@
 #include "system/ui/visual_panel_system.h"
 #include "entities/entity_factory.h"
 #include "system/ui/popup_menu.h"
+#include "system/ui/confirm_dialog.h"
 #include "system/ui/info_strip_system.h"
 #include "system/ui/toolbar_system.h"
 #include "world/world.h"
@@ -763,6 +764,7 @@ void InitUI(void)
     InitInfoStrip();
     InitDetailStrip();
     InitToolbar();
+    ConfirmDialog_Init(); // Last, so it is built after (and draws over) every other panel.
 }
 
 // Tears down every UI tree, panel, transient input state and drag capture.
@@ -787,6 +789,7 @@ void DestroyUI(void)
     DestroyInfoStrip();
     DestroyDetailStrip();
     DestroyToolbar();
+    ConfirmDialog_Dispose();
 
     // Destroy the global element pool so the next allocation creates a clean pool.
     Pool *ui_element_pool = GetUIElementPool();
@@ -902,6 +905,7 @@ void DrawUI()
     DrawInfoStrip();
     DrawDetailStrip();
     DrawToolbar();
+    ConfirmDialog_Draw(); // Topmost: the modal dialog covers everything else.
 }
 
 void UpdateUISpace(UIElement *root_element, UIBox seed_box)

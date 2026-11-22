@@ -30,6 +30,14 @@ typedef enum WorldFlags
     WORLD_FLAG_DRAGGABLE = 1 << 6, // May be dragged in the editor (moved, or nested into another world).
 } WorldFlags;
 
+// World flag / world mode names for saves. WorldFlags_ToNames writes the name of each bit set into out_names (at
+// most capacity) and returns the count (static strings). The FromName lookups take lower-case names and return false
+// when unknown; WorldMode_ToName returns NULL for an out-of-range mode. Defined in world.c.
+size_t WorldFlags_ToNames(WorldFlags flags, const char **out_names, size_t capacity);
+bool WorldFlag_FromName(const char *lower_name, WorldFlags *out_bit);
+const char *WorldMode_ToName(WorldMode mode);
+bool WorldMode_FromName(const char *lower_name, WorldMode *out_mode);
+
 typedef enum
 {
     CMD_CLEAR_OBJECT_FLAG,
@@ -82,6 +90,9 @@ CellFlags  TilePalette_BehaviourForType(int tile_type);
 // grid-default sentinel) and any out-of-range index return a safe "<unknown>" literal, mirroring
 // the colour/texture/behaviour accessors' fallback contract.
 const char *TilePalette_NameForType(int tile_type);
+// Reverse of TilePalette_NameForType: find the tile_type whose name matches (case-sensitive). An empty or NULL
+// name is the grid default and yields type 0. Returns false (leaving *out_type at 0) for an unknown name.
+bool TilePalette_TypeFromName(const char *name, int *out_type);
 
 typedef struct
 {

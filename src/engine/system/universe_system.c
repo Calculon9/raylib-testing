@@ -190,6 +190,55 @@ bool SetUniverseCameraBasis(Basis2d basis)
     return true;
 }
 
+// Drop per-gesture input state that points at things a scene load destroys: the world-drag id and the
+// pending game press (selection ref, armed-move flag). Pure state clear, no side effects on the worlds.
+void Universe_ResetTransientInput(void)
+{
+    g_world_drag_id = INVALID_ENTITY_ID;
+    g_game_press = (GamePress){0};
+}
+
+// Copy the camera's plain-value view state (focus, zoom, rotation, tilt, distance) into `out`. Frame and tunnel
+// members hold pointers and matrices owned by the live camera, so they are deliberately left untouched in `out`.
+void UniverseSystem_GetCameraState(Camera2d *out)
+{
+    if (!out)
+    {
+        return;
+    }
+    const Camera2d *camera = &G_Universe.camera;
+    out->source_focus_coords = camera->source_focus_coords;
+    out->zoom = camera->zoom;
+    out->rotation = camera->rotation;
+    out->tilt = camera->tilt;
+    out->distance = camera->distance;
+}
+
+// Apply a saved view state to the universe camera. The controller targets are set equal to the new values so
+// the smoothing does not glide away from (or back to) the old view, then the matrices are rebuilt.
+void UniverseSystem_SetCameraState(const Camera2d *in)
+{
+    if (!in)
+    {
+        return;
+    }
+    Camera2d *camera = &G_Universe.camera;
+    camera->source_focus_coords = in->source_focus_coords;
+    camera->zoom = in->zoom;
+    camera->rotation = in->rotation;
+    camera->tilt = in->tilt;
+    camera->distance = in->distance;
+
+    if (cam_ctrl.camera == camera)
+    {
+        cam_ctrl.target_zoom = camera->zoom;
+        cam_ctrl.target_source_focus_coords = camera->source_focus_coords;
+    }
+
+    SyncUniverseCameraToViewport();
+    UpdateCameraFull(camera);
+}
+
 void InitUniverseSystem(void)
 {
     extern float gravity;
@@ -336,13 +385,16 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
 
         // Pan in world space, which is y-up (unlike raylib's y-down screen space):
         // W moves the view up (+y) and S moves it down (-y).
-        if (IsKeyDown(KEY_W))
+        // Behaviour change: panning is skipped while Ctrl is held so Ctrl+S (save) does not also pan the view.
+        // Ctrl+W/A/D therefore no longer pan either.
+        bool pan_allowed = !input->ctrl_down;
+        if (pan_allowed && IsKeyDown(KEY_W))
             pan_delta.y += current_speed;
-        if (IsKeyDown(KEY_S))
+        if (pan_allowed && IsKeyDown(KEY_S))
             pan_delta.y -= current_speed;
-        if (IsKeyDown(KEY_A))
+        if (pan_allowed && IsKeyDown(KEY_A))
             pan_delta.x -= current_speed;
-        if (IsKeyDown(KEY_D))
+        if (pan_allowed && IsKeyDown(KEY_D))
             pan_delta.x += current_speed;
 
         if (pan_delta.x != 0.0f || pan_delta.y != 0.0f)

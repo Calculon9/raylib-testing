@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+    <!-- Confirmation dialog (modal). Runtime wiring is in confirm_dialog.c; style rules are in -->
+    <!-- docs/UI_STYLE_GUIDE.md ("Confirmation dialog"). -->
+    <!-- The root fills the game viewport and is transparent; C centres the sheet inside it from -->
+    <!-- the laid-out sheet size (no authored offset can express "centred"). -->
+    <!-- The sheet is the standard sage sheet at a fixed width (size="dialog") that hugs its height. -->
+    <!-- C gives it the floating-sheet outline (1 px panel_background, as the popup submenus). -->
+    <!-- Title: accent-bar heading (text set from C; the title style upper-cases at load only, so C -->
+    <!-- upper-cases it too). The message is up to four Labels filled with word-wrapped lines (labels -->
+    <!-- do not wrap); unused ones are disabled from C. CANCEL is INACTIVE; the confirm button is -->
+    <!-- ACTIVE here and C switches it to DANGER when the caller asks for a destructive action. -->
+<Container id="confirm_dialog" layout="stack" width="fill" height="fill" surface="transparent" padding="0">
+    <Container id="confirm_sheet" layout="stack" size="dialog" width="fixed" height="hug" surface="container" border="none" padding="6">
+        <Label id="confirm_title" text="Confirm" style="title" />
+        <Label id="confirm_line_0" text="" width="fill" height="fixed" />
+        <Label id="confirm_line_1" text="" width="fill" height="fixed" />
+        <Label id="confirm_line_2" text="" width="fill" height="fixed" />
+        <Label id="confirm_line_3" text="" width="fill" height="fixed" />
+        <Container id="confirm_buttons" layout="inline" width="fill" height="hug" surface="transparent" padding="0">
+            <Button id="confirm_cancel" type="simple" surface="inactive" text="CANCEL" width="fill" />
+            <Button id="confirm_ok" type="simple" surface="button" text="OK" width="fill" />
+        </Container>
+    </Container>
+</Container>

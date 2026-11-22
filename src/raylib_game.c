@@ -31,6 +31,7 @@
 #include "system/log_bridge.h"     // LogBridge_Install
 #include "system/frame_profiler.h" // PROFILER
 #include "system/post_process.h"   // PostFX_* world-layer render styles
+#include "system/ui/confirm_dialog.h" // ConfirmDialog_IsOpen (modal hotkey gate)
 #include <stddef.h>
 #if defined(PLATFORM_WEB)
 #include <emscripten/emscripten.h>
@@ -435,14 +436,19 @@ void DrawGameplayScreen(void)
 
 void UpdateGameplayScreen(void)
 {
-    UpdateDebugOverlayHotkeys(screenWidth, screenHeight, screen_resolution_scalar,
-                              &viewport_target_game_logical_height,
-                              &viewport_ui_scale_override);
-
-    // Backtick cycles the world render style: none -> 16-bit -> 8-bit -> none.
-    if (IsKeyPressed(KEY_GRAVE))
+    // These hotkeys are read straight from the keyboard, outside the input route chain, so a modal confirmation
+    // dialog gates them here (the chain itself is gated in UpdateInputSystem). Together that is the whole gate.
+    if (!ConfirmDialog_IsOpen())
     {
-        PostFX_CycleStyle();
+        UpdateDebugOverlayHotkeys(screenWidth, screenHeight, screen_resolution_scalar,
+                                  &viewport_target_game_logical_height,
+                                  &viewport_ui_scale_override);
+
+        // Backtick cycles the world render style: none -> 16-bit -> 8-bit -> none.
+        if (IsKeyPressed(KEY_GRAVE))
+        {
+            PostFX_CycleStyle();
+        }
     }
 
     int mouse_x = GetMouseX();

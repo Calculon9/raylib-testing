@@ -69,6 +69,16 @@ extern Universe G_Universe;
 void Universe_Init(Universe *u, Vector2d default_spawn, Vector2d default_new_world_resolution,
                    float default_gravity);
 
+// Scene restore support. Universe_Reset destroys every world (storage only; no EntityRegistry_Init, no wakes) and
+// rebuilds an empty root while preserving the next_* creation defaults and spawn_step.
+void Universe_Reset(Universe *u);
+// Create a nested world from a ready-made GridSpace2d: no camera marker, no starter objects, creation defaults
+// untouched. Returns the world id (or INVALID_ENTITY_ID) and optionally the world pointer.
+EntityId Universe_CreateWorldRaw(Universe *u, const GridSpace2d *space_g, float gravity, EntityId parent_id,
+                                 World2d **out_world);
+// Override a world's grid origin and frame local_min/local_max (the loader uses it for the root world).
+void Universe_SetWorldExtents(World2d *world, Vector2d grid_origin, Vector2d local_min, Vector2d local_max);
+
 // Why a hosted placement was refused (rules A1-A4 against every non-root ancestor, F5-F8 against the direct parent).
 typedef enum FootprintFault
 {

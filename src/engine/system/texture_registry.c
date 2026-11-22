@@ -111,6 +111,25 @@ TextureId TextureRegistry_LoadOrGet(const char *path)
     return record.id;
 }
 
+// Borrowed load path stored for `id`, or NULL for the sentinel / an out-of-range id. The pointer is into the
+// registry record and is valid until the registry grows or shuts down: copy it if it must outlive the call.
+const char *TextureRegistry_GetPath(TextureId id)
+{
+    if (id == INVALID_TEXTURE_ID)
+    {
+        return NULL;
+    }
+
+    int index = (int)(id - 1);
+    if (index < 0 || index >= g_textures.count)
+    {
+        return NULL;
+    }
+
+    const TextureRecord *record = (const TextureRecord *)LArray_Get(&g_textures, index);
+    return record ? record->path : NULL;
+}
+
 // Borrowed pointer to the Texture2D for `id`, or NULL for the sentinel / an out-of-range id.
 // Graceful-empty, exactly like Catalogue_GetParams.
 const Texture2D *TextureRegistry_Get(TextureId id)

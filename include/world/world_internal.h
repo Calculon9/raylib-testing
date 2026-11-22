@@ -30,6 +30,8 @@ Vector2d ResolvePixelToWorldFrame(const World2d *active_world, Vector2d pixel_co
 // Release entity-owned nested surface data and entity arrays for a world.
 void DestroyWorldEntityStorage(World2d *world);
 EntityId RegisterEntity(World2d *world, Newtonoid2d *entity);
+// Scene-restore add: no quiet wake, no absent-cell refusal (see world_entities.c).
+EntityId AddObjectToWorld_Restore(World2d *world, Newtonoid2d *object, EntityId parent_id);
 void DeregisterEntity(World2d *world, EntityId object_id);
 void StickEntity(World2d *world, Newtonoid2d *child, Newtonoid2d *parent);
 void SetObjectFlag(World2d *world, EntityId object_id, int flag_to_update);

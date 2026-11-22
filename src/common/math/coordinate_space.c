@@ -11,6 +11,58 @@
 #include "math/coordinate_space.h"
 #include "common/common.h" // LOG_ERROR, LOG_INFO
 #include "world/world_growth.h"
+#include "common/flag_names.h" // FlagName tables
+
+// Cell flag and cell effect name tables: single source for both directions (scene saves).
+static const FlagName s_cell_flag_names[] = {
+   {"solid", CELL_FLAG_SOLID},
+   {"walkable", CELL_FLAG_WALKABLE},
+   {"hazardous", CELL_FLAG_HAZARDOUS},
+   {"spawnable", CELL_FLAG_SPAWNABLE},
+   {"present", CELL_FLAG_PRESENT}};
+
+static const FlagName s_cell_effect_names[] = {
+   {"damage", CELL_EFFECT_FLAG_DAMAGE},
+   {"heal", CELL_EFFECT_FLAG_HEAL},
+   {"push", CELL_EFFECT_FLAG_PUSH},
+   {"slow", CELL_EFFECT_FLAG_SLOW}};
+
+// Write the name of every CellFlags bit set into out_names (at most capacity); returns the count written.
+size_t CellFlags_ToNames(CellFlags flags, const char **out_names, size_t capacity)
+{
+   return FlagNames_Collect(s_cell_flag_names, sizeof s_cell_flag_names / sizeof s_cell_flag_names[0],
+                            (int)flags, out_names, capacity);
+}
+
+// Look up one CellFlags name (lower-case). Returns false when unknown.
+bool CellFlag_FromName(const char *lower_name, CellFlags *out_bit)
+{
+   int bit = 0;
+   if (!out_bit || !FlagNames_Find(s_cell_flag_names, sizeof s_cell_flag_names / sizeof s_cell_flag_names[0], lower_name, &bit))
+   {
+      return false;
+   }
+   *out_bit = (CellFlags)bit;
+   return true;
+}
+
+// Same pair for the per-cell effect bits.
+size_t CellEffectFlags_ToNames(CellEffectFlags flags, const char **out_names, size_t capacity)
+{
+   return FlagNames_Collect(s_cell_effect_names, sizeof s_cell_effect_names / sizeof s_cell_effect_names[0],
+                            (int)flags, out_names, capacity);
+}
+
+bool CellEffectFlag_FromName(const char *lower_name, CellEffectFlags *out_bit)
+{
+   int bit = 0;
+   if (!out_bit || !FlagNames_Find(s_cell_effect_names, sizeof s_cell_effect_names / sizeof s_cell_effect_names[0], lower_name, &bit))
+   {
+      return false;
+   }
+   *out_bit = (CellEffectFlags)bit;
+   return true;
+}
 
 //----------------------------------------------------------------------------------
 // Module Variables Definition (local)

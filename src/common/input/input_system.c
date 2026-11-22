@@ -4,6 +4,7 @@
 
 #include "editor/geometry_editor.h"
 #include "system/systems.h"
+#include "system/ui/confirm_dialog.h"
 #include "system/ui_system.h"
 #include "system/universe_system.h"
 
@@ -48,6 +49,16 @@ InputRouteResult UpdateInputSystem(const InputFrame *input)
     if (!input)
     {
         return INPUT_ROUTE_IGNORED;
+    }
+
+    // Modal gate (the single place that blocks input for a confirmation dialog): while one is open the whole route
+    // chain is skipped, so nothing behind it (UI panels, tools, camera and hotkeys) sees the frame. Only the
+    // dialog's own input runs, plus the simulation tick so the worlds keep running (or stay paused) as they were.
+    if (ConfirmDialog_IsOpen())
+    {
+        InputRouteResult modal_result = ConfirmDialog_Update(input);
+        WorldSystem_TickSimulation();
+        return modal_result;
     }
 
     InputRouteResult result = INPUT_ROUTE_IGNORED;

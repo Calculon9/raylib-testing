@@ -57,3 +57,4 @@ debugging
 *.dwo
 .worktrees/
 *.agents/
+saves/

@@ -13,6 +13,8 @@ keeping these allocations inside the existing byte-tracking system.
 #define FILESYSTEM_H
 
 #include <stddef.h> // size_t
+#include <stdbool.h> // bool
+#include <stdio.h>   // FILE
 
 //----------------------------------------------------------------------------------
 // Types and Structures Definition
@@ -53,6 +55,24 @@ FS_FileList FS_ListDirectoryFiles(const char *dir, const char *extension);
 // a { NULL, 0 } list.
 // OWNERSHIP: transfers all list storage back to the allocator.
 void FS_FreeFileList(FS_FileList *list);
+
+// Write `text` to `path` (binary mode, replacing any existing file). False on any open, write or close failure.
+bool FS_WriteFileText(const char *path, const char *text);
+
+// Create one directory level. True when it already exists or was created.
+bool FS_MakeDirectory(const char *path);
+
+// Flush a stdio stream to the storage device (fflush plus _commit on Windows or fsync elsewhere). False on failure.
+bool FS_FlushToDisk(FILE *file);
+
+// Replace 'final_path' with 'tmp_path', keeping the previous final file as "<final_path>.bak". The swap is a single
+// atomic OS call (ReplaceFileA / MoveFileExA on Windows, copy-to-.bak then rename() on POSIX), so a failure leaves
+// the previous final file intact. The caller flushes 'tmp_path' first (FS_FlushToDisk). False on failure; the temp
+// file is left for the caller to delete.
+bool FS_ReplaceFile(const char *tmp_path, const char *final_path);
+
+// True when `path` names an existing file or directory.
+bool FS_FileExists(const char *path);
 
 // Write the filename of `path` without its directory and without its extension into the
 // caller-provided buffer `out` (NUL-terminated, truncated to out_size). For example

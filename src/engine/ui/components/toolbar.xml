@@ -6,8 +6,8 @@
     <!-- command run on click, resolved by the shared command system). The per-frame binding refresh -->
     <!-- gives each button the standard two-state roles: ON = ACTIVE (amber tile, ink glyph), -->
     <!-- OFF = INACTIVE (teal tile, cream glyph). text is empty, so the refresh writes no caption. -->
-    <!-- Every tile is size="icon" (the shared ui_standard_icon_button_size, 34 x 25). The tools and -->
-    <!-- the toggles are two groups; the root's "view_stack" layout (the 6 px ui_view_stack_spacing) -->
+    <!-- Every tile is size="icon" (the shared ui_standard_icon_button_size, 34 x 25). The tools, -->
+    <!-- the file buttons and the toggles are three groups; the root's "view_stack" layout (the 6 px ui_view_stack_spacing) -->
     <!-- separates the groups, so there is no divider element and no pixel literal. -->
 <Container id="toolbar" layout="view_stack" width="hug" height="fill">
     <!-- Tool group: three radio buttons; action= sets the active tool radio-exclusively. -->
@@ -21,6 +21,13 @@
         <!-- = Toolbar_ScrollCyclePrefab, wired by id in InitToolbar). The prefab identity is read out in -->
         <!-- the always-present detail/info strips (the spawn glyph stays generic). -->
         <Button id="tool_spawn" type="simple" surface="inactive" binding="tool.spawn" action="tool-spawn" hint="Spawn tool | Wheel: cycle prefab" size="icon" />
+    </Container>
+    <!-- File group: momentary quick-slot Save / Load (saves/quicksave.json, also Ctrl+S / Ctrl+O). -->
+    <!-- binding="file.*" is a constant-off query so the buttons take the standard INACTIVE tile and -->
+    <!-- glyph ink; action= queues the request, which SceneIO_Service performs after the command drain. -->
+    <Container id="toolbar_file" layout="stack" width="hug" height="hug" padding="0">
+        <Button id="tool_save" type="simple" surface="inactive" binding="file.save" action="save-scene" hint="Save scene (Ctrl+S)" size="icon" />
+        <Button id="tool_load" type="simple" surface="inactive" binding="file.load" action="load-scene" hint="Load scene (Ctrl+O)" size="icon" />
     </Container>
     <!-- Toggle group: independent visual toggles . -->
     <Container id="toolbar_toggles" layout="stack" width="hug" height="hug" padding="0">

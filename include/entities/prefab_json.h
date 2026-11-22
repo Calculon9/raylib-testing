@@ -7,6 +7,9 @@
 #include "cJSON.h"
 #include "entities/entity_flags.h"
 #include "entities/sprite.h" // SpriteComponentParams
+#include "entities/launcher.h" // LauncherAimMode
+#include "entities/damage.h" // DamageType
+#include "entities/entity_components.h" // RelationType
 #include "math/geometry.h"   // PolygonShape
 
 // JSON reading helpers shared by the prefab loader (entities/entity_prefab_loader.c) and the projectile
@@ -26,6 +29,24 @@ bool ReadEntityRoles(const cJSON *array, EntityRoleFlags *out_roles);
 // when the name is known. Shared so prefabs and projectile templates accept exactly the same names.
 bool EntityCapabilityFromName(const char *lower_name, EntityCapabilityFlags *out_bit);
 bool EntityConstraintFromName(const char *lower_name, EntityConstraintFlags *out_bit);
+// Look up one role name ("wall", "newtonoid", "projectile", "effect", "camera"). Returns true and the bit when known.
+bool EntityRoleFromName(const char *lower_name, EntityRoleFlags *out_bit);
+
+// Reverse direction (scene writer): write the canonical name of every bit set into out_names (at most capacity) and
+// return the count. The legacy constraint alias "position_locked" is never written. The strings are static.
+size_t EntityRoleFlags_ToNames(EntityRoleFlags roles, const char **out_names, size_t capacity);
+size_t EntityCapabilityFlags_ToNames(EntityCapabilityFlags flags, const char **out_names, size_t capacity);
+size_t EntityConstraintFlags_ToNames(EntityConstraintFlags flags, const char **out_names, size_t capacity);
+
+// Plain-enum name tables, forward and reverse. ToName returns a static string, or NULL for an out-of-range value;
+// FromName takes a lower-case name and returns false (leaving *out untouched) when unknown.
+const char *LauncherAimMode_ToName(LauncherAimMode mode);
+bool LauncherAimMode_FromName(const char *lower_name, LauncherAimMode *out_mode);
+const char *DamageType_ToName(DamageType type);
+bool DamageType_FromName(const char *lower_name, DamageType *out_type);
+// Stable lower-case relation names for saves (RelationType_ToString stays the upper-case display label).
+const char *RelationType_ToName(RelationType type);
+bool RelationType_FromName(const char *lower_name, RelationType *out_type);
 
 // Read the optional booleans "visible" and "selectable" of a JSON object. A member set to false ORs its status bit
 // (ENTITY_STATUS_FLAG_VISIBLE / _SELECTABLE) into *out_status_clear, the flags to clear on the new entity; true or

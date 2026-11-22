@@ -15,6 +15,18 @@ Deallocate byte count: cmemory frees the block and NULLs the pointer regardless 
 #include <stdio.h>  // fopen / fseek / ftell / fread / fclose / snprintf
 #include <string.h> // strlen / strrchr
 #include <dirent.h> // opendir / readdir / closedir
+#include <sys/stat.h> // stat / mkdir
+
+#ifdef _WIN32
+#include <direct.h>  // _mkdir
+#include <io.h>      // _commit / _fileno
+#include <windows.h> // ReplaceFileA / MoveFileExA
+#else
+#include <unistd.h>  // fsync / fileno
+#endif
+
+// Chunk size for the POSIX backup copy.
+#define FS_COPY_CHUNK_BYTES 4096
 
 #include "memory/cmemory.h" // AllocateBytes / ReallocateBytes / Deallocate
 
@@ -83,6 +95,153 @@ void FS_FreeFileText(char *text)
     Deallocate((void **)&text, 0);
 }
 
+// ============================================================================
+// File-text writer, directory creation and atomic replace
+// ============================================================================
+
+// Write `text` to `path` in binary mode (no newline translation), replacing any existing file. Returns false
+// when the file cannot be opened, written in full, or closed cleanly.
+bool FS_WriteFileText(const char *path, const char *text)
+{
+    if (!path || !text)
+    {
+        return false;
+    }
+
+    FILE *f = fopen(path, "wb");
+    if (!f)
+    {
+        return false;
+    }
+
+    size_t length = strlen(text);
+    bool ok = fwrite(text, 1, length, f) == length;
+    // fclose flushes buffered data, so its result must be checked too.
+    if (fclose(f) != 0)
+    {
+        ok = false;
+    }
+    return ok;
+}
+
+// True when `path` names an existing file or directory.
+bool FS_FileExists(const char *path)
+{
+    struct stat info;
+    return path && stat(path, &info) == 0;
+}
+
+// Create a single directory level. Returns true when it already exists or was created.
+bool FS_MakeDirectory(const char *path)
+{
+    if (!path || path[0] == '\0')
+    {
+        return false;
+    }
+    if (FS_FileExists(path))
+    {
+        return true;
+    }
+#ifdef _WIN32
+    return _mkdir(path) == 0;
+#else
+    return mkdir(path, 0777) == 0;
+#endif
+}
+
+// Flush a stdio stream all the way to the storage device: fflush drains the C buffer into the OS, then the
+// platform call (_commit on Windows, fsync elsewhere) forces the OS cache onto the disk. Without this a power
+// loss or crash right after the replace could leave a renamed-but-empty file. False if either step fails.
+bool FS_FlushToDisk(FILE *file)
+{
+    if (!file || fflush(file) != 0)
+    {
+        return false;
+    }
+#ifdef _WIN32
+    return _commit(_fileno(file)) == 0;
+#else
+    return fsync(fileno(file)) == 0;
+#endif
+}
+
+#ifndef _WIN32
+// Copy `from` to `to` (binary, replacing `to`) and flush the copy to disk. POSIX only: Windows keeps its backup
+// through ReplaceFileA. Returns false on any read, write or flush error (a partial `to` is removed).
+static bool FS_CopyFile(const char *from, const char *to)
+{
+    FILE *in = fopen(from, "rb");
+    if (!in)
+    {
+        return false;
+    }
+    FILE *out = fopen(to, "wb");
+    if (!out)
+    {
+        fclose(in);
+        return false;
+    }
+
+    // Stream in fixed-size chunks so large saves need no heap buffer.
+    char chunk[FS_COPY_CHUNK_BYTES];
+    bool ok = true;
+    size_t got;
+    while (ok && (got = fread(chunk, 1, sizeof chunk, in)) > 0)
+    {
+        ok = fwrite(chunk, 1, got, out) == got;
+    }
+    ok = ok && !ferror(in) && FS_FlushToDisk(out);
+    fclose(in);
+    if (fclose(out) != 0)
+    {
+        ok = false;
+    }
+    if (!ok)
+    {
+        remove(to);
+    }
+    return ok;
+}
+#endif
+
+// Replace `final_path` with `tmp_path` so that a failure at any point leaves the previous final file intact.
+// The previous final is kept as "<final_path>.bak". Per platform:
+//   Windows, final exists:   ReplaceFileA (one atomic call that also writes the backup).
+//   Windows, first save:     MoveFileExA with REPLACE_EXISTING | WRITE_THROUGH (atomic, flushed on return).
+//   Elsewhere:               copy the old final to .bak, then rename() the temp over the final (POSIX rename is
+//                            atomic and replaces the target in one step).
+// The caller must already have flushed `tmp_path` (FS_FlushToDisk). The temp file is NOT deleted here on failure.
+bool FS_ReplaceFile(const char *tmp_path, const char *final_path)
+{
+    if (!tmp_path || !final_path)
+    {
+        return false;
+    }
+
+    char backup_path[512];
+    int written = snprintf(backup_path, sizeof(backup_path), "%s.bak", final_path);
+    if (written < 0 || written >= (int)sizeof(backup_path))
+    {
+        return false;
+    }
+
+    bool had_previous = FS_FileExists(final_path);
+
+#ifdef _WIN32
+    if (had_previous)
+    {
+        return ReplaceFileA(final_path, tmp_path, backup_path, 0, NULL, NULL) != 0;
+    }
+    return MoveFileExA(tmp_path, final_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    // The backup is a copy (not a rename) so the final path is never missing at any instant.
+    if (had_previous && !FS_CopyFile(final_path, backup_path))
+    {
+        return false;
+    }
+    return rename(tmp_path, final_path) == 0;
+#endif
+}
 // ============================================================================
 // Directory enumeration
 // ============================================================================

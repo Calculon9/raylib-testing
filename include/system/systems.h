@@ -91,11 +91,18 @@ void HandleBtnSubmitClick(UIElement *btn);
 // World Functions Declaration
 //----------------------------------------------------------------------------------
 InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult prior_result);
+// Advance the simulation one frame without reading any input (command drain, scene service point, world updates).
+// Used while a modal dialog owns the input, so the worlds keep running (or stay paused) behind it.
+void WorldSystem_TickSimulation(void);
 // Arm an entity drag by universal id, beginning a DRAG_CONTEXT_GAME capture on that entity. Called
 // by the universe stage's generic press classifier when the drag-target escalation lands on a
 // movable, already-selected ENTITY; performs NO selection mutation (the entity is already selected).
 // Returns true iff a capture was armed. `modified` is reserved for signature symmetry and unused.
 bool WorldSystem_ArmEntityDragById(EntityId id, bool modified);
+// Scene-restore support. Reset clears drag snapshots, multi-move arming and the game drag capture without
+// restoring any entity (never wakes). IsDragActive is true while a drag capture or snapshot exists.
+void WorldSystem_ResetTransientState(void);
+bool WorldSystem_IsDragActive(void);
 int GetNewtonoidCount(void);
 void InitWorldSystem(void);
 void InitUniverseSystem(void);

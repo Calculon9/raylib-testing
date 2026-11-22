@@ -109,6 +109,14 @@ static BindingValue Toolbar_QueryGeometryEdit(int unused_key)
     return (BindingValue){ .type = BIND_INT, .as.i = UIState_IsGeometryEditActive() ? 1 : 0 };
 }
 
+// Constant-off query for the momentary file buttons (Save / Load). They are never "on", but a binding is what
+// gives a button the INACTIVE role fill and the glyph ink, so they bind to this instead of an invented colour.
+static BindingValue Toolbar_QueryAlwaysOff(int unused_key)
+{
+    (void)unused_key;
+    return (BindingValue){ .type = BIND_INT, .as.i = 0 };
+}
+
 // ============================================================================
 // Debug-toggle display machinery (debug overlay toggles)
 // ============================================================================
@@ -331,6 +339,17 @@ static UIBinding Toolbar_ResolveBinding(const char *binding_string, UILoaderCont
         };
     }
 
+    // File buttons: momentary, never on (see Toolbar_QueryAlwaysOff).
+    if (!strcmp(binding_string, "file.save") || !strcmp(binding_string, "file.load"))
+    {
+        return (UIBinding){
+            .kind = UI_BIND_SRC_QUERY,
+            .query = Toolbar_QueryAlwaysOff,
+            .query_key = 0,
+            .value_type = BIND_INT,
+        };
+    }
+
     // Debug-toggle namespaces: the prefix names the toggle's true category, the suffix is the
     // overlay name. Each resolves to a live query over IsDebugEnabled (via the overlay facade).
     const char *suffix = NULL;
@@ -460,6 +479,10 @@ void InitToolbar(void)
     // Independent geometry-edit toggle: bound to the geometry-edit flag like the others.
     // action="toggle-geometry-edit" resolves to CMD_TOGGLE_GEOMETRY_EDIT on click.
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_geometry_edit")))        b->on_draw = UIIcon_DrawGeometryEdit;
+
+    // File group glyphs (momentary quick-slot save / load).
+    if ((b = PanelShared_Find(root, "Toolbar", "tool_save")))                   b->on_draw = UIIcon_DrawSave;
+    if ((b = PanelShared_Find(root, "Toolbar", "tool_load")))                   b->on_draw = UIIcon_DrawLoad;
 
     // 2c) Hover-hint callbacks for the detail strip. The static wording is the hint= attribute in
     //     toolbar.xml; these hooks append only the live state/selection values.

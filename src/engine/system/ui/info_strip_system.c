@@ -25,6 +25,7 @@ which is strictly read-only with respect to input routing.
 #include "entities/entity_registry.h" // EntityRegistry_IsIdActive
 #include "system/ui/ui_state.h"       // G_UIState.selection_set (set tally)
 #include <stdio.h>                     // snprintf for the count summary
+#include "persistence/scene_io.h"      // SceneIO_StatusText (save/load status field)
 
 // ============================================================================
 // Panel + hover state (module-owned)
@@ -229,13 +230,26 @@ static BindingValue InfoStrip_QueryActiveTile(int key)
     return (BindingValue){ .type = BIND_STRING, .as.s = info_strip_tile_text };
 }
 
+// Seconds a save/load status line stays visible in the strip before it clears.
+#define INFO_STRIP_STATUS_SECONDS 4.0f
+
+// Report the latest save/load status line, or an empty string once it is older than
+// INFO_STRIP_STATUS_SECONDS. Returns a BIND_STRING value pointing at SceneIO's own buffer; the key is unused.
+static BindingValue InfoStrip_QueryStatus(int key)
+{
+    (void)key;
+    float age_seconds = 0.0f;
+    const char *text = SceneIO_StatusText(&age_seconds);
+    return (BindingValue){ .type = BIND_STRING, .as.s = (age_seconds <= INFO_STRIP_STATUS_SECONDS) ? text : "" };
+}
+
 // ============================================================================
 // UI loader resolvers (application-specific)
 // ============================================================================
 
-// Resolve the strip's binding names to query sources returning BIND_STRING values. Five names
+// Resolve the strip's binding names to query sources returning BIND_STRING values. Six names
 // are recognised: "infostrip.hover", "infostrip.selection", "infostrip.rootcoords",
-// "infostrip.childcoords" and "infostrip.tile"; anything else is unresolved.
+// "infostrip.childcoords", "infostrip.tile" and "infostrip.status"; anything else is unresolved.
 static UIBinding InfoStrip_ResolveBinding(const char *binding_string, UILoaderContext *ctx)
 {
     (void)ctx;
@@ -280,6 +294,16 @@ static UIBinding InfoStrip_ResolveBinding(const char *binding_string, UILoaderCo
         return (UIBinding){
             .kind = UI_BIND_SRC_QUERY,
             .query = InfoStrip_QueryChildCoords,
+            .query_key = 0,
+            .value_type = BIND_STRING,
+        };
+    }
+
+    if (!strcmp(binding_string, "infostrip.status"))
+    {
+        return (UIBinding){
+            .kind = UI_BIND_SRC_QUERY,
+            .query = InfoStrip_QueryStatus,
             .query_key = 0,
             .value_type = BIND_STRING,
         };

@@ -22,6 +22,11 @@ void SyncUniverseCameraToViewport(void);
 // camera UI reads and edits the camera through it so its targets stay in step with the camera.
 CameraController *GetUniverseCameraController(void);
 bool SetUniverseCameraBasis(Basis2d basis);
+// Scene-restore support: clear the world-drag id and pending game press; read and apply the camera's
+// plain-value view state (focus, zoom, rotation, tilt, distance). Set also syncs the controller targets.
+void Universe_ResetTransientInput(void);
+void UniverseSystem_GetCameraState(Camera2d *out);
+void UniverseSystem_SetCameraState(const Camera2d *in);
 InputRouteResult UpdateUniverseSystem(const InputFrame *input, InputRouteResult prior_result);
 void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport);
 void DrawUniverse(void);

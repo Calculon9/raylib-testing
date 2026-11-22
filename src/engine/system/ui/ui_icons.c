@@ -568,3 +568,66 @@ void UIIcon_DrawCollisions(UIElement *e)
         DrawLineEx(from, to, f.stroke, ink);
     }
 }
+
+// ============================================================================
+// File (save / load) glyphs
+// ============================================================================
+
+// Draw the Save pictogram: a floppy disk outline with a shutter at the top and a label panel at the bottom.
+// Monochrome raylib primitives centred in e->screen_box; ink is the button's font colour (see UIIcon_Ink).
+void UIIcon_DrawSave(UIElement *e)
+{
+    UIIconFit f;
+    if (!UIIcon_Fit(e, &f))
+    {
+        return;
+    }
+    Color ink = UIIcon_Ink(e);
+    float s = f.half * 0.9f; // Half extent of the disk body.
+
+    // Disk body.
+    DrawRectangleLinesEx((Rectangle){ f.cx - s, f.cy - s, s * 2.0f, s * 2.0f }, f.stroke, ink);
+    // Metal shutter along the top edge.
+    DrawRectangleLinesEx((Rectangle){ f.cx - s * 0.5f, f.cy - s, s, s * 0.55f }, f.stroke, ink);
+    // Label panel in the lower half.
+    DrawRectangleLinesEx((Rectangle){ f.cx - s * 0.6f, f.cy + s * 0.1f, s * 1.2f, s * 0.7f }, f.stroke, ink);
+}
+
+// Draw the Load pictogram: an open folder (back outline with a tab, plus a slanted front edge).
+// Monochrome raylib primitives centred in e->screen_box; ink is the button's font colour (see UIIcon_Ink).
+void UIIcon_DrawLoad(UIElement *e)
+{
+    UIIconFit f;
+    if (!UIIcon_Fit(e, &f))
+    {
+        return;
+    }
+    Color ink = UIIcon_Ink(e);
+    float s = f.half * 0.9f;
+
+    // Folder back: left side, tab, top edge and right side as one polyline.
+    Vector2 back[6] = {
+        { f.cx - s, f.cy + s * 0.8f },
+        { f.cx - s, f.cy - s * 0.7f },
+        { f.cx - s * 0.2f, f.cy - s * 0.7f },
+        { f.cx + s * 0.1f, f.cy - s * 0.35f },
+        { f.cx + s, f.cy - s * 0.35f },
+        { f.cx + s, f.cy - s * 0.1f },
+    };
+    for (int i = 0; i < 5; i++)
+    {
+        DrawLineEx(back[i], back[i + 1], f.stroke, ink);
+    }
+    // Open front flap: slanted left edge, top edge and the bottom edge closing the shape.
+    Vector2 front[4] = {
+        { f.cx - s, f.cy + s * 0.8f },
+        { f.cx - s * 0.6f, f.cy - s * 0.1f },
+        { f.cx + s, f.cy - s * 0.1f },
+        { f.cx + s * 0.6f, f.cy + s * 0.8f },
+    };
+    for (int i = 0; i < 3; i++)
+    {
+        DrawLineEx(front[i], front[i + 1], f.stroke, ink);
+    }
+    DrawLineEx(front[3], front[0], f.stroke, ink);
+}

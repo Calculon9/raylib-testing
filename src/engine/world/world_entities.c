@@ -59,8 +59,9 @@ void DestroyWorldEntityStorage(World2d *world)
 // `require_present_cell` rejects a spawn point inside an ABSENT cell (a wall). Only the
 // transfer rollback passes false, so a restore to the entity's original position can never
 // be refused (and the entity lost) because that position has since become absent.
+// `preserve_state` skips the quiet wake, so a scene restore keeps sleepers asleep.
 static EntityId AddObjectToWorldChecked(World2d *world, Newtonoid2d *object, EntityId parent_id,
-                                        bool require_present_cell)
+                                        bool require_present_cell, bool preserve_state)
 {
     // Object placement is centre-based; grid occupancy still snaps that centre into a cell index.
     Vector2d local_coords = object->anchor_position;
@@ -107,7 +108,10 @@ static EntityId AddObjectToWorldChecked(World2d *world, Newtonoid2d *object, Ent
     // Static sleepers: an entity entering a world (spawn, prefab copy, portal transfer, rollback) starts awake,
     // so it is detected against the sleeping pile. Quiet: nothing rests on a new body, so no wave is needed.
     // This runs BEFORE RegisterEntity copies *object, so the stored copy carries the cleared flag.
-    WakeUpQuiet(object);
+    if (!preserve_state)
+    {
+        WakeUpQuiet(object);
+    }
 
     EntityId assigned_id = RegisterEntity(world, object);
     if (assigned_id == INVALID_ENTITY_ID)
@@ -128,7 +132,14 @@ static EntityId AddObjectToWorldChecked(World2d *world, Newtonoid2d *object, Ent
 // Public entry point: add an entity, rejecting spawn points in absent cells.
 EntityId AddObjectToWorld(World2d *world, Newtonoid2d *object, EntityId parent_id)
 {
-    return AddObjectToWorldChecked(world, object, parent_id, true);
+    return AddObjectToWorldChecked(world, object, parent_id, true, false);
+}
+
+// Scene-restore entry point: registers the entity exactly as given. No quiet wake (a saved sleeper stays
+// asleep) and no absent-cell refusal (the saved state is restored as it was).
+EntityId AddObjectToWorld_Restore(World2d *world, Newtonoid2d *object, EntityId parent_id)
+{
+    return AddObjectToWorldChecked(world, object, parent_id, false, true);
 }
 
 static void EnqueueWorldCommand(LArray *scheduled_events, WorldCmdType type, EntityId object_id, int payload_value,
@@ -342,7 +353,7 @@ EntityId MoveObjectBetweenWorlds(World2d *source_world, World2d *destination_wor
         moved_entity.bounds_origin = original_coords_origin;
         // Restore without the presence check: the original position may sit in a cell that
         // has since become absent, and refusing here would drop the entity.
-        if (AddObjectToWorldChecked(source_world, &moved_entity, original_parent_id, false) == INVALID_ENTITY_ID)
+        if (AddObjectToWorldChecked(source_world, &moved_entity, original_parent_id, false, false) == INVALID_ENTITY_ID)
         {
             LOG_ERROR("Failed to restore entity %d after a rejected world transfer.\n", object_id);
         }

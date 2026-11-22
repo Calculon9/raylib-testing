@@ -15,6 +15,10 @@ NEWTONOID MODULE
 // Macros and Defines
 //----------------------------------------------------------------------------------
 
+// Seconds a body must stay quiet before it falls asleep. Shared so persistence can keep a loaded awake body's timer
+// strictly below it (a timer at or above it would put the body to sleep on the first tick).
+#define NEWTONOID_TIME_TO_SLEEP 0.3f
+
 // DEFAULT COLOURS
 #define COLOUR_LINE_DEFAULT COLOUR_GAME_INK_RGBA
 #define COLOUR_FILL_DEFAULT COLOUR_GAME_TERRACOTTA_RGBA
@@ -136,6 +140,7 @@ void RebuildNewtonoidGeometry(Newtonoid2d *object);
 void SyncNewtonoidRotation(Newtonoid2d *object);
 Vector2d CalcVelocityAtPoint(const Newtonoid2d *body, Vector2d radius);
 void CalcVectors(Newtonoid2d *object, float deltaTime);
+void Newtonoid_RefreshMassProperties(Newtonoid2d *object);
 float CalcMomentOfInertia(float mass, LArray *surface_vectors);
 void Newtonoid_TransformVertices(const Newtonoid2d *object, Vector2d *out_world_vertices, int max_vertices);
 Matrix2x2 UpdateEntityBounds(Newtonoid2d *object, Vector2d out_world_vertices[MAX_SHAPE_VERTICES]);

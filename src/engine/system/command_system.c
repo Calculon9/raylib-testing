@@ -7,6 +7,7 @@
 #include "world/world_internal.h"
 #include "world/world_growth.h"
 #include "input/drag_interaction.h"
+#include "persistence/scene_io.h"
 #include "common/common.h"
 #include "system/ui_system.h"
 #include "system/ui/state_manager_system.h"
@@ -124,6 +125,11 @@ int CommandSystem_ResolveString(const char *cmd_string)
         return CMD_TOOL_SPAWN;
     else if (!strcmp(cmd_string, "toggle-geometry-edit"))
         return CMD_TOGGLE_GEOMETRY_EDIT;
+    // Scene persistence (quick slot)
+    else if (!strcmp(cmd_string, "save-scene"))
+        return CMD_SAVE_SCENE;
+    else if (!strcmp(cmd_string, "load-scene"))
+        return CMD_LOAD_SCENE;
     
     return 0;  // Unresolved
 }
@@ -375,6 +381,19 @@ void ExecuteCommand(CommandType type, const void *data)
         // overlay interaction, so this sits outside the CMD_TOOL_* radio logic above and outside
         // CommandSystem_ResolveToggleOverlay.
         UIState_ToggleGeometryEdit();
+        return;
+    }
+    // Scene save/load buttons. Save only queues a quick-slot request; SceneIO_Service performs it at the safe
+    // point after the command drain. Load opens the confirmation dialog first (SceneIO_PromptLoad), whose LOAD
+    // button queues the request. Both report "Not available on Web" in the status text.
+    if (type == CMD_SAVE_SCENE)
+    {
+        SceneIO_RequestSave(SCENE_QUICK_SLOT);
+        return;
+    }
+    if (type == CMD_LOAD_SCENE)
+    {
+        SceneIO_PromptLoad(SCENE_QUICK_SLOT);
         return;
     }
     // The active tile type / spawn prefab are no longer cycled via a command: the consolidated

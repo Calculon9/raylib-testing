@@ -106,6 +106,10 @@ int ConvexHull_2d(const Vector2d *points, int point_count, Vector2d *out_hull);
 // re-centres it on its area centroid. Returns false (out untouched) for non-finite values, fewer than 3 distinct
 // points, more than MAX_SHAPE_VERTICES points or zero area.
 bool Polygon_BuildHitbox(const Vector2d *points, int point_count, PolygonShape *out_shape, bool *out_was_concave);
+// ShapeType names, forward and reverse. ToName returns a static string or NULL when out of range; FromName takes a
+// lower-case name and returns false (leaving *out_type untouched) when unknown.
+const char *ShapeType_ToName(ShapeType type);
+bool ShapeType_FromName(const char *lower_name, ShapeType *out_type);
 // Local-space size (max - min on each axis) of a hit-box polygon, or zero when it is empty.
 Vector2d PolygonShape_Size(const PolygonShape *shape);
 void CalcBoxVertices(Vector2d dimensions, Vector2d anchor_position, Vector2d out_vertices[4]);

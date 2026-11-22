@@ -202,6 +202,57 @@ void Universe_Init(Universe *u, Vector2d default_spawn, Vector2d default_new_wor
 }
 
 // ---------------------------------------------------------------------------
+// Destroy every nested world and the root world, then rebuild an empty root through Universe_Init. The
+// creation defaults (next_*, spawn_step) are saved and restored because Universe_Init would overwrite them.
+// The camera, camera controller and resolution are untouched. EntityRegistry_Init is NOT called: DestroyWorld
+// only releases storage (and each world's own id), so ids held by other systems stay valid. Deliberately avoids
+// Universe_DeleteWorld (no footprint promotion) and MoveObjectBetweenWorlds (it wakes entities).
+void Universe_Reset(Universe *u)
+{
+    if (!u)
+    {
+        return;
+    }
+
+    // Keep the creation defaults across the re-init.
+    Vector2d saved_spawn = u->next_spawn;
+    Vector2d saved_spawn_step = u->spawn_step;
+    Vector2d saved_resolution = u->next_resolution;
+    Vector2d saved_basis_u = u->next_basis_u;
+    Vector2d saved_basis_v = u->next_basis_v;
+    float saved_gravity = u->next_gravity;
+    int saved_object_count = u->next_object_count;
+
+    for (int world_index = 0; world_index < u->world_count; world_index++)
+    {
+        DestroyWorld(&u->worlds[world_index]);
+    }
+    DestroyWorld(&u->root_world);
+
+    Universe_Init(u, saved_spawn, saved_resolution, saved_gravity);
+
+    // Universe_Init derived these from its arguments; put the live values back.
+    u->spawn_step = saved_spawn_step;
+    u->next_basis_u = saved_basis_u;
+    u->next_basis_v = saved_basis_v;
+    u->next_object_count = saved_object_count;
+}
+
+// Override a world's grid origin and frame extents. The scene loader uses this for the root world, whose
+// Universe_Init defaults (origin = -resolution / 2) may differ from the saved values.
+void Universe_SetWorldExtents(World2d *world, Vector2d grid_origin, Vector2d local_min, Vector2d local_max)
+{
+    if (!world)
+    {
+        return;
+    }
+    Space2d *space = &world->grid_space.space;
+    space->grid_origin = grid_origin;
+    space->frame.local_min = local_min;
+    space->frame.local_max = local_max;
+}
+
+// ---------------------------------------------------------------------------
 // Hosted-world footprint policy (N4, refined by the "every ancestor" rule)
 //
 // A world hosted below a non-root world must sit exactly on whole cells of EVERY non-root ancestor's lattice
@@ -705,6 +756,42 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
              new_world->grid_space.space.frame.origin_in_parent.x, new_world->grid_space.space.frame.origin_in_parent.y,
              requested_res.x, requested_res.y);
 
+    return new_world->grid_space.object.id;
+}
+
+// ---------------------------------------------------------------------------
+// Create a nested world from a ready-made GridSpace2d with none of the Universe_CreateWorld extras: no camera
+// marker, no starter objects, no change to the next_* creation defaults. The caller owns the frame and grid.
+// A hosted parent that is not yet created cannot be bound here, so the loader calls Universe_RebindSubtree
+// once every world exists.
+EntityId Universe_CreateWorldRaw(Universe *u, const GridSpace2d *space_g, float gravity, EntityId parent_id,
+                                 World2d **out_world)
+{
+    if (!u || !space_g)
+    {
+        return INVALID_ENTITY_ID;
+    }
+    if (u->world_count >= UNIVERSE_MAX_WORLDS)
+    {
+        LOG_WARN("Cannot create world: reached max world count (%d).\n", UNIVERSE_MAX_WORLDS);
+        return INVALID_ENTITY_ID;
+    }
+
+    World2d *new_world = &u->worlds[u->world_count];
+    if (!CreateAndBindWorld(u, *space_g, gravity, parent_id, u->camera.tunnel.source_frame, new_world))
+    {
+        LOG_ERROR("Cannot create world: world initialization failed.\n");
+        return INVALID_ENTITY_ID;
+    }
+
+    // Mirror the frame origin, as Universe_CreateWorld does.
+    new_world->uni_coords_center = new_world->grid_space.space.frame.origin_in_parent;
+    u->world_count++;
+
+    if (out_world)
+    {
+        *out_world = new_world;
+    }
     return new_world->grid_space.object.id;
 }
 

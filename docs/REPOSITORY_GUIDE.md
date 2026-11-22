@@ -451,6 +451,69 @@ A world can be hosted inside another world (fixed nesting: a hosted world is NOT
 - **Marquee.** A marquee wholly inside a world's grid selects only the deepest such world (and the entities it touches there); otherwise every world whose bounds overlap is selected, as before.
 - **Crossing worlds.** Entity drags and portals use `MoveObjectBetweenWorlds`; the drop target is the deepest world with a present cell under the pointer (a hole hands the drop to the parent, up to the root), and the entity's `parent_id` becomes that world's id.
 - **UI.** NEW WORLD always creates a root-level world (nest it by dragging). The World Manager PROPS card shows `Origin` (in the parent's lattice units) and `Hosted` (`ROOT d<depth>` / `W#<slot> d<depth>`), the info strip prints `Child d<depth> #<slot>:` over a hosted world, and diagnostics label the child origin and local coordinates. The TREE view's six slots (entity, four worlds, root) fit the depth cap.
+## Persistence (save/load)
+
+The whole scene (camera, every world, cells and entities with their components) is written to one JSON file, `saves/quicksave.json`, and read back by the same module. Requests are queued and run at ONE point per frame, `SceneIO_Service`, called right after `ProcessCommandQueue` in `UpdateWorldSimulation`, so no world is mid-update while the scene is read or replaced.
+
+**Hotkeys and buttons.** Ctrl+S saves, Ctrl+O loads (both ignored while a UI element has focus). Loading asks first: Ctrl+O and the toolbar Load button call `SceneIO_PromptLoad`, which opens the confirmation dialog (below) and only its LOAD button queues the load. With no `saves/quicksave.json` it shows "No quick save found" and opens nothing. The toolbar file group (`tool_save`, `tool_load`) runs the `save-scene` / `load-scene` commands (`CMD_SAVE_SCENE` / `CMD_LOAD_SCENE`). Ctrl+Alt+R runs the round-trip self-check (below). The result of each action shows for about four seconds in the info strip (`infostrip.status`). Ctrl held disables W/A/S/D panning and the basis editor's O scaling so the shortcuts do not clash. On Web the requests only report "Not available on Web".
+
+**Layout** (`include/persistence/`, `src/engine/persistence/`):
+
+- `scene_io.c`: requests, the service point, saved-id assignment, the streaming writer (hand-written `fprintf`, `%.9g` floats so every float round-trips exactly), durable file replacement (write `<file>.tmp`, `FS_FlushToDisk`, then `FS_ReplaceFile`: `ReplaceFileA` or `MoveFileExA` with write-through on Windows, copy to `.bak` then `rename()` on POSIX; a failure leaves the previous save intact), the in-memory writer (`SceneIO_SaveToMemory`), the sleeper audit and the self-check.
+- `scene_world_codec.c`, `scene_entity_codec.c`, `scene_component_codec.c`: one codec per level. Components use a table indexed by `EntityComponentType` with `_Static_assert`s on the table size and component sizes, so a new component cannot be forgotten silently.
+- `scene_load.c`: the loader. `scene_migrations.c`: schema versions (`SCENE_SCHEMA_MIN`..`SCENE_SCHEMA_CURRENT`; a newer file is refused, unknown keys are ignored and listed in debug logs).
+
+**Ids.** Saved ids ("sid") are dense: root world 1, nested worlds in `Universe.worlds[]` order, then each world's entities in `objects` order. Every cross reference (parent, portal destination, relation target, projectile owner, launcher target) is stored as a sid and remapped on load. Live ids are allocated fresh with `EntityRegistry_AllocateId`; the registry is never re-initialised.
+
+**Load phases.** A parse, migrate and validate everything (a bad file changes nothing). B snapshot the live scene to memory. C clear transient input, selection and drag snapshots, then `Universe_Reset`. D create worlds and allocate ids. E build and register each entity. F link worlds, rebuild spatial maps, seed sleep records, restore the camera. A failure after C reloads the snapshot; if that also fails the universe is left as a fresh empty root.
+
+**Sleeping entities stay asleep.** A sleeper is the SLEEPING flag plus zeroed motion, but the wake rules read `ContactPersist` records, not entity fields. The loader therefore (1) recomputes mass properties with `Newtonoid_RefreshMassProperties` (sleepers never get them recomputed, and the wake rules classify a sleeper from its inverse mass), (2) registers with `AddObjectToWorld_Restore` (no quiet wake), (3) attaches components before registering so no lifecycle hook runs, (4) calls `ApplySleep` last, and (5) re-creates the sleeping pairs from the file's `sleep_pairs` (with `ContactPersist_Touch`, which also fixes the pair order after the id remap) and replays `noted_gone`. Never call a waker from the load path (`WakeUp`, `AddObjectToWorld`, `MoveObjectBetweenWorlds`, `EntityFactory_*` and the others listed at the top of `scene_load.c`). After a load the sleeper count is logged again 120 frames later and the status line warns if sleepers woke.
+
+**Self-check (Ctrl+Alt+R).** Saves to memory (A), loads A, saves again (B) and requires A and B to match byte for byte, every sleeping pair re-seeded and the same sleeper count. It logs and shows PASS or FAIL (with the first differing line). Entity ids change, but the scene is equivalent afterwards.
+
+## Confirmation Dialog
+
+`ConfirmDialog_Open` (`include/system/ui/confirm_dialog.h`, `src/engine/system/ui/confirm_dialog.c`, `src/engine/ui/components/confirm_dialog.xml`) is the shared modal "are you sure?" prompt. Style rules are in `UI_STYLE_GUIDE.md` ("Confirmation dialog").
+
+**Contract.** One dialog at a time (opening while one is open returns `false`). Strings are copied, so temporaries are fine. The callback runs exactly once, after the dialog has closed, with `confirmed` true (confirm button or Enter) or false (cancel button, Esc or `ConfirmDialog_Cancel`). A click outside the sheet does nothing. The dialog survives a UI rebuild (resize, UI scale, palette).
+
+**Input gate.** One central gate, in `UpdateInputSystem`: while `ConfirmDialog_IsOpen()` the route chain is skipped. `ConfirmDialog_Update` handles Enter, Esc and the two buttons, and `WorldSystem_TickSimulation` keeps the worlds running or paused as they were. `ResolveUIRootTarget` returns only the dialog's tree while it is open, and `UpdateGameplayScreen` skips the debug hotkeys and the backtick render-style key (read outside the chain). Esc is also raylib's window exit key, so `ConfirmDialog_Open` suspends it (`SetExitKey(KEY_NULL)`) and closing restores it.
+
+**Calling it from another feature** (for example a future "delete world" confirmation):
+
+```c
+// Called when the user presses the button. The callback fires after the dialog closes.
+static void OnDeleteWorldAnswer(bool confirmed, void *user_data)
+{
+    if (confirmed)
+    {
+        EnqueueDeleteWorlds((EntityId *)user_data, 1); // Queue the real work; do not run it inside the UI handler.
+    }
+}
+
+static EntityId s_world_to_delete; // The dialog copies its strings but not user_data, so keep it alive (static or heap).
+
+void RequestDeleteWorld(EntityId world_id)
+{
+    s_world_to_delete = world_id;
+    ConfirmDialogDesc desc = {
+        .title = "Delete world",
+        .message = "Delete this world and everything in it? This cannot be undone.",
+        .confirm_label = "DELETE",
+        .cancel_label = "CANCEL",
+        .confirm_role = UI_ROLE_DANGER, // UI_ROLE_ACTIVE for a non-destructive action.
+        .on_result = OnDeleteWorldAnswer,
+        .user_data = &s_world_to_delete,
+    };
+    if (!ConfirmDialog_Open(&desc))
+    {
+        // Another dialog is already open (or the markup failed to load): ignore, or report in the status text.
+    }
+}
+```
+
+Messages are word-wrapped into at most four rows (about 100 characters); button captions are limited to 15 characters.
+
 ## Working Conventions
 
 Follow [CONVENTIONS.md](../CONVENTIONS.md) for C naming, indentation, initialisation, spacing, and file naming. Keep public declarations in the appropriate `include/` module header and implementations in the matching `src/` area.

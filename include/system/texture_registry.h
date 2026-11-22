@@ -51,6 +51,10 @@ TextureId TextureRegistry_LoadOrGet(const char *path);
 // not found. Valid until TextureRegistry_Shutdown. The caller MUST NOT UnloadTexture it.
 const Texture2D *TextureRegistry_Get(TextureId id);
 
+// Borrowed load path recorded for `id`, or NULL for INVALID_TEXTURE_ID / an unknown id. Valid until the
+// registry grows or shuts down; copy it if it must be kept.
+const char *TextureRegistry_GetPath(TextureId id);
+
 // UnloadTexture every stored record (while the GL context is still open) then dispose the backing
 // array. Idempotent: a second call is a no-op. The SOLE place UnloadTexture is called.
 void TextureRegistry_Shutdown(void);

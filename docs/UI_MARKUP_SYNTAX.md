@@ -54,7 +54,7 @@ land between screen pixels.
 | `id` | any string | empty | Stable identifier so C code can re-acquire the element after load (`UILoader_FindById`). For a `<TextField>` the id addresses the inner textbox (see TextField notes). |
 | `width` | `fixed` \| `percent` \| `fill` \| `hug` | element-specific | Per-axis size mode for the horizontal axis (see "Sizing"). |
 | `height` | `fixed` \| `percent` \| `fill` \| `hug` | element-specific | Per-axis size mode for the vertical axis. |
-| `size` | `"w,h"`, `"v"` or a keyword | element default | The numbers the size modes use. A single `"v"` applies to both axes. A named keyword supplies a shared size: `icon` (34 x 25), `action-remove` (78 x 25), `action-add` (48 x 25), `header-title` (height 20), `header-sub` (height 17), `popup` (width 188); the values live in `include/ui/ui_metrics.h`. Meaning depends on each axis's mode (see "Sizing"). |
+| `size` | `"w,h"`, `"v"` or a keyword | element default | The numbers the size modes use. A single `"v"` applies to both axes. A named keyword supplies a shared size: `icon` (34 x 25), `action-remove` (78 x 25), `action-add` (48 x 25), `header-title` (height 20), `header-sub` (height 17), `popup` (width 188), `dialog` (width 320); the values live in `include/ui/ui_metrics.h`. Meaning depends on each axis's mode (see "Sizing"). |
 | `offset` | `"x,y"` or `"v"` | `0,0` | Position offset added on top of the element's layout position (see "Offset"). |
 | `offset-mode` | `fixed` \| `percent` | `fixed` | `fixed` = UI pixels; `percent` = fraction of the parent content area. |
 | `enabled` | `true` \| `false` | `true` | A disabled element is not laid out, drawn, or interacted with. |
