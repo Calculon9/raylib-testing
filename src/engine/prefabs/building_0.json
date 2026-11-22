@@ -9,7 +9,7 @@
   },
   "components": {
     "extrusion": {
-      "height": 2.5
+      "height": 1.0
     },
     "physics": {
       "width": 3.0,
