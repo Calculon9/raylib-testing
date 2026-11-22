@@ -14,8 +14,13 @@
 #include "memory/cmemory.h"
 #include "system/post_process_backend.h"
 
+// A few render targets are kept, one per distinct size, because a scene can present several layers a frame at different
+// pixel sizes (a world with its own style). Recreating a target every layer would allocate GPU memory every frame.
+#define BACKEND_TARGET_SLOTS 4
 static Shader backend_shader = {0};
-static RenderTexture2D backend_target = {0};
+static RenderTexture2D backend_targets[BACKEND_TARGET_SLOTS] = {0};
+static int backend_current_slot = -1;  // The target the open (or last presented) layer draws into
+static int backend_next_evict = 0;     // Round-robin slot to recycle when every slot holds another size
 static bool backend_shader_loaded = false;
 
 // Cached uniform locations (looked up once at load).
@@ -73,11 +78,16 @@ bool PostFXBackend_Init(const char *shader_body)
 
 void PostFXBackend_Shutdown(void)
 {
-    if (IsRenderTextureValid(backend_target))
+    for (int i = 0; i < BACKEND_TARGET_SLOTS; i++)
     {
-        UnloadRenderTexture(backend_target);
+        if (IsRenderTextureValid(backend_targets[i]))
+        {
+            UnloadRenderTexture(backend_targets[i]);
+        }
+        backend_targets[i] = (RenderTexture2D){0};
     }
-    backend_target = (RenderTexture2D){0};
+    backend_current_slot = -1;
+    backend_next_evict = 0;
 
     if (backend_shader_loaded)
     {
@@ -87,36 +97,52 @@ void PostFXBackend_Shutdown(void)
     backend_shader_loaded = false;
 }
 
-// (Re)create the render texture when it is missing or its size changed.
+// Find or create the render target of exactly this size and make it the current one. A slot already holding that size is
+// reused; otherwise an empty slot is filled, or (when every slot holds another size) the next slot in turn is recycled.
 static void EnsureTarget(int width, int height)
 {
-    if (IsRenderTextureValid(backend_target) && backend_target.texture.width == width &&
-        backend_target.texture.height == height)
+    int empty_slot = -1;
+    for (int i = 0; i < BACKEND_TARGET_SLOTS; i++)
     {
-        return;
+        if (!IsRenderTextureValid(backend_targets[i]))
+        {
+            if (empty_slot < 0)
+            {
+                empty_slot = i;
+            }
+            continue;
+        }
+        if (backend_targets[i].texture.width == width && backend_targets[i].texture.height == height)
+        {
+            backend_current_slot = i;
+            return;
+        }
     }
 
-    if (IsRenderTextureValid(backend_target))
+    int slot = empty_slot;
+    if (slot < 0)
     {
-        UnloadRenderTexture(backend_target);
+        slot = backend_next_evict;
+        backend_next_evict = (backend_next_evict + 1) % BACKEND_TARGET_SLOTS;
+        UnloadRenderTexture(backend_targets[slot]);
     }
-    backend_target = LoadRenderTexture(width, height);
+    backend_targets[slot] = LoadRenderTexture(width, height);
     // Point filtering keeps the enlarged pixels sharp; clamping stops edge rows wrapping round.
-    SetTextureFilter(backend_target.texture, TEXTURE_FILTER_POINT);
-    SetTextureWrap(backend_target.texture, TEXTURE_WRAP_CLAMP);
+    SetTextureFilter(backend_targets[slot].texture, TEXTURE_FILTER_POINT);
+    SetTextureWrap(backend_targets[slot].texture, TEXTURE_WRAP_CLAMP);
+    backend_current_slot = slot;
 }
 
 void PostFXBackend_BeginTarget(int width, int height, int scale, Vector2d region_origin)
 {
     EnsureTarget(width, height);
-    BeginTextureMode(backend_target);
+    BeginTextureMode(backend_targets[backend_current_slot]);
     ClearBackground(BLANK); // Transparent: only the presented region is ever shown
 
     // Matrix calls apply to later vertices in reverse order, so this translates first, then scales.
     rlScalef(1.0f / (float)scale, 1.0f / (float)scale, 1.0f);
     rlTranslatef(-(float)region_origin.x, -(float)region_origin.y, 0.0f);
 }
-
 void PostFXBackend_EndTarget(void)
 {
     EndTextureMode(); // Flushes the batch with the scale transform still applied, then resets it.
@@ -124,8 +150,13 @@ void PostFXBackend_EndTarget(void)
 
 void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, int scale, const PostFxParams *params)
 {
-    float width = (float)backend_target.texture.width;
-    float height = (float)backend_target.texture.height;
+    if (backend_current_slot < 0 || !IsRenderTextureValid(backend_targets[backend_current_slot]))
+    {
+        return; // Nothing was drawn into a target
+    }
+    const Texture2D *target_texture = &backend_targets[backend_current_slot].texture;
+    float width = (float)target_texture->width;
+    float height = (float)target_texture->height;
 
     float tex_size[2] = {width, height};
     SetShaderValue(backend_shader, loc_tex_size, tex_size, SHADER_UNIFORM_VEC2);
@@ -139,7 +170,7 @@ void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, int sca
     Rectangle dest = {(float)region_origin.x, (float)region_origin.y, width * (float)scale, height * (float)scale};
     BeginScissorMode((int)region_origin.x, (int)region_origin.y, (int)region_size.x, (int)region_size.y);
     BeginShaderMode(backend_shader);
-    DrawTexturePro(backend_target.texture, source, dest, (Vector2){0.0f, 0.0f}, 0.0f, WHITE);
+    DrawTexturePro(*target_texture, source, dest, (Vector2){0.0f, 0.0f}, 0.0f, WHITE);
     EndShaderMode();
     EndScissorMode();
 }

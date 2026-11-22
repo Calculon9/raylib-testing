@@ -62,6 +62,7 @@ typedef struct World2d
     float gravity;
     WorldFlags flags;
     WorldMode mode;
+    int style_id; // Render style of this world: 0 inherits (the parent world's style, else the global one), else a PostFX world style id (see post_process.h).
     struct Universe *universe; // Owning universe used for world-level context and lifetime.
     Vector2d uni_coords_center; // Mirror of frame.origin_in_parent: the position of local (0,0) in the PARENT world's local lattice units (universe space for a root-level world). After world growth the grid itself may extend to negative local coordinates (see Space2d.grid_origin).
     Matrix2x2 bounds; // Cached ROOT-space AABB of the world's grid rectangle (composed through every ancestor); only meaningful when bounds_valid.

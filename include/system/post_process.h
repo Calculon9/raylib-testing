@@ -65,6 +65,25 @@ void PostFX_SetPixelSize(float pixel_size);
 void PostFX_SetColourLevels(float colour_levels);
 void PostFX_SetDitherStrength(float dither_strength);
 
+// ---- Per-world styles ---------------------------------------------------------------------------
+// A world carries a style id (World2d.style_id): 0 inherits (the parent world's style, else the global one), and 1 + a
+// PostFxStyle selects that preset for the world: 1 = OFF, 2 = 16-BIT, 3 = 8-BIT. The editable global style (the Visual panel)
+// is what an inheriting world uses.
+#define WORLD_STYLE_INHERIT 0
+#define WORLD_STYLE_COUNT (1 + POSTFX_STYLE_COUNT)
+
+// Name of a world style id ("inherit", "off", "16bit", "8bit"), or NULL when out of range. Used by the scene file.
+const char *PostFX_WorldStyleName(int style_id);
+
+// The id of a world style name (the same names, lower case). Returns false when the name is unknown.
+bool PostFX_WorldStyleFromName(const char *name, int *out_style_id);
+
+// Switch the open scene to the effective style of the world about to be drawn (an id from Universe_ResolveWorldStyle; 0
+// means the global style). When it differs from the style of the layer being drawn, that layer is presented to the screen
+// and a new one begins at the new style's pixel size, so everything drawn afterwards uses it. Call it between the worlds of
+// a draw, and with WORLD_STYLE_INHERIT afterwards to return to the global style. Does nothing outside a scene.
+void PostFX_SelectWorldStyle(int style_id);
+
 // Begin drawing the world layer into the window-pixel rectangle from `pixel_origin` to `pixel_end`
 // (pass the game viewport's pixel_origin / pixel_end).
 // The scene is rendered at 1/pixel_size of the region's resolution, but callers keep drawing in

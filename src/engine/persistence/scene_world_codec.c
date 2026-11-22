@@ -16,6 +16,7 @@
 #include "math/coordinate_space.h"
 #include "persistence/scene_internal.h"
 #include "world/world.h"
+#include "system/post_process.h" // World style names (PostFX_WorldStyleName / FromName)
 
 // Distinct cell kinds allowed in one world's palette (palette indices are stored as uint16_t).
 #define SCENE_MAX_PALETTE 4096
@@ -220,6 +221,12 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World2d *world, bool is_root)
     const char *mode_name = WorldMode_ToName(world->mode);
     SceneWrite_Printf(ctx, ",\"mode\":");
     SceneWrite_String(ctx, mode_name ? mode_name : "paused");
+    // The render style is written only when the world has its own (the default, inherit, is left out).
+    if (world->style_id != WORLD_STYLE_INHERIT && PostFX_WorldStyleName(world->style_id))
+    {
+        SceneWrite_Printf(ctx, ",\"style\":");
+        SceneWrite_String(ctx, PostFX_WorldStyleName(world->style_id));
+    }
 
     SceneWrite_Printf(ctx, ",\"fill\":");
     SceneWrite_Colour(ctx, world->grid_space.colour_fill);
@@ -603,6 +610,15 @@ static void SceneWorld_ApplyCommon(SceneLoadCtx *ctx, const cJSON *world_json, W
         mode = PAUSED;
     }
     world->mode = mode;
+
+    // Render style: absent means inherit; an unknown name warns and inherits.
+    world->style_id = WORLD_STYLE_INHERIT;
+    const char *style_name = SceneJson_String(world_json, "style");
+    if (style_name && !PostFX_WorldStyleFromName(style_name, &world->style_id))
+    {
+        SceneLoad_Warn(ctx, "Unknown world style '%s'; the world inherits its style", style_name);
+        world->style_id = WORLD_STYLE_INHERIT;
+    }
 
     const cJSON *container = SceneJson_Item(world_json, "container");
     float restitution = world->grid_space.object.restitution;

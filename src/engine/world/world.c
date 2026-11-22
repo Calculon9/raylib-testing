@@ -371,6 +371,7 @@ bool CreateWorld(GridSpace2d space_obj, float gravity, struct Universe *universe
     out_world->gravity = gravity;
     out_world->universe = universe;
     out_world->flags = WORLD_FLAG_VISIBLE | WORLD_FLAG_DRAGGABLE;
+    out_world->style_id = 0; // Inherit the parent's (or the global) render style
     out_world->grid_space.object.id = EntityRegistry_AllocateId();
 
     if (out_world->grid_space.object.id == INVALID_ENTITY_ID)

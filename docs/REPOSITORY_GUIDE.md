@@ -361,6 +361,14 @@ The camera lifts a point with a `height column` (`Camera_GetHeightColumn` in vie
 
 Prefab: `{ "components": { "extrusion": { "height": 2.5 } } }` (positive, finite). COMP view: an EXTRUSION section with a Height field (default 2.0 when added).
 
+### Per-world render style
+
+The world layer is drawn through a low-res pass (`system/post_process.h`): a small render target at `pixel_size` window pixels per retro pixel, enlarged with point filtering and quantised / dithered by `resources/shaders/post_process.fs`. The global style (Visual panel, STYLE tab) is the default. A world can carry its own: `World2d.style_id` is 0 to inherit (the parent world's style, else the global one) or 1 + a preset (1 OFF, 2 16-BIT, 3 8-BIT); `Universe_ResolveWorldStyle` returns the effective id. Set it in the World Manager, FLAGS tab, Render Style chips (applies to every selected world; the root world has no style).
+
+**Layers.** `PostFX_BeginScene` opens a layer at the global style. `Universe_Draw` calls `PostFX_SelectWorldStyle` before each world: when the effective style differs from the open layer's, that layer is presented to the screen and a new one starts at the new style's pixel size, and after the last world the global style is selected again so the camera marker, overlays and selection highlights use it. Worlds draw in depth-first order, so each layer covers the ones before it, in order. A layer that is OFF draws straight to the screen. The backend keeps up to four render targets, one per size, so switching layers allocates nothing per frame. Cost: one clear and one full-region present per layer. Limits: a styled world's layer covers earlier layers inside the whole viewport rectangle (transparent where nothing is drawn, so only drawn pixels show), and the pixel grids of different layers are not aligned to each other.
+
+Scene file: a world with its own style writes `"style": "16bit"` (inherit is left out); an unknown name warns and inherits.
+
 ### Light component (the sun)
 
 A `LightComponent` (`entities/light.h`, `ENTITY_COMPONENT_LIGHT`) makes an entity a directional light that shades the walls of extruded buildings: `heading` (direction TOWARD the sun in world space, radians counter-clockwise from +x; the COMP field is in degrees), `strength` (extra brightness 0 to 1 for a wall facing the sun) and `ambient` (brightness 0 to 1 for a wall facing away). A wall's brightness is `ambient + strength * max(0, n . toward_sun)`, applied to the entity's fill colour; the roof stays the plain fill colour.

@@ -18,6 +18,7 @@ UNIVERSE MODULE
 #include "entities/entity_registry.h"
 #include "entities/health.h"
 #include "world/lighting.h"
+#include "system/post_process.h" // PostFX_SelectWorldStyle (per-world render styles)
 
 void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d height_column, const SceneLight *light);
 
@@ -1430,6 +1431,23 @@ bool Universe_IsWorldVisible(const Universe *u, const World2d *world)
     return true;
 }
 
+// The render style a world is drawn with: its own style id when it has one, else the nearest ancestor's, else 0 (inherit),
+// which the renderer treats as the global style. Same ancestor walk as Universe_IsWorldVisible.
+int Universe_ResolveWorldStyle(const Universe *u, const World2d *world)
+{
+    (void)u; // The ancestor chain is reached through world->universe.
+    const World2d *current = world;
+    for (int hops = 0; current && hops <= UNIVERSE_MAX_WORLD_DEPTH; hops++)
+    {
+        if (current->style_id != 0)
+        {
+            return current->style_id;
+        }
+        current = ParentIfNested(current);
+    }
+    return 0;
+}
+
 // Move a ROOT-LEVEL world by writing its origin in universe space, then rebind its whole subtree. A hosted world is
 // refused: it moves only through Universe_ReparentWorld (drag release).
 bool Universe_SetWorldOrigin(Universe *u, EntityId world_id, Vector2d origin_in_parent)
@@ -1766,9 +1784,13 @@ void Universe_Draw(Universe *u)
         World2d *w = Universe_GetWorldById(u, draw_order[i]);
         if (w && Universe_IsWorldVisible(u, w)) // A hidden world (VISIBLE cleared) and its nested worlds draw nothing
         {
+            // A world with its own render style is drawn in its own layer (own pixel size and colour levels).
+            PostFX_SelectWorldStyle(Universe_ResolveWorldStyle(u, w));
             DrawWorldRegion(w, &u->camera);
         }
     }
+    // Back to the global style, so what the caller draws next (the camera marker, overlays, selection highlights) uses it.
+    PostFX_SelectWorldStyle(WORLD_STYLE_INHERIT);
 }
 
 // ---------------------------------------------------------------------------

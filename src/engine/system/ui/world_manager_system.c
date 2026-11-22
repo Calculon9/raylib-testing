@@ -14,6 +14,7 @@
 #include "world/universe.h"
 #include "world/target_resolver.h"               // TargetRef (selection payload)
 #include "ui/binding.h"                          // BindingValue / BIND_*
+#include "system/post_process.h"                 // WORLD_STYLE_* (per-world render style)
 
 // ============================================================================
 // Module State
@@ -74,6 +75,10 @@ static bool s_wm_signature_valid = false;
 static int s_wm_action_create_world = BUTTON_ACTION_CREATE_WORLD;
 static const TargetKind s_wm_chip_kinds[2] = { TARGET_KIND_WORLD, TARGET_KIND_CELL };
 
+// Render-style chips: one per world style id (0 inherit, 1 off, 2 16-bit, 3 8-bit); each chip's user data is its id.
+static const int s_wm_style_ids[WORLD_STYLE_COUNT] = { 0, 1, 2, 3 };
+static int s_wm_shown_style = -2;      // Style id whose chip colours were last applied (-2 = never, -1 = no world shown)
+
 // UIElement references owned by the World Manager.
 typedef struct WorldManagerUI
 {
@@ -82,6 +87,7 @@ typedef struct WorldManagerUI
     UIElement *kind_chip[2];        // WORLDS / CELLS chips (index matches s_wm_chip_kinds)
     UIElement *tab_container;       // the ViewSelector's container (hidden for a CELL kind)
     UIElement *delete_button;       // wm_delete_world (label reflects the shown worlds)
+    UIElement *style_chip[WORLD_STYLE_COUNT]; // Render-style chips in the FLAGS view (index == world style id)
     UIElement *note[3];             // "values: primary only" notes: PROPS, GRID, CELL
     UIElement *world_fields[5];     // gravity, restitution, friction, basis u, basis v (lockable)
     UIElement *cell_fields[2];      // warp u, warp v (lockable)
@@ -642,6 +648,48 @@ static void HandleKindChipClick(UIElement *chip)
     }
 }
 
+// Click a render-style chip: set that style on every shown world (the selected worlds, or the context world when none is
+// selected). The chip colours follow on the next draw. The root world has no style and is never in the list.
+static void HandleStyleChipClick(UIElement *chip)
+{
+    if (!chip || !chip->interaction_user_data)
+    {
+        return;
+    }
+    int style_id = *(const int *)chip->interaction_user_data;
+    int indices[UNIVERSE_MAX_WORLDS];
+    int count = WorldManager_CollectDeletableWorlds(&s_wm_targets, indices, UNIVERSE_MAX_WORLDS);
+    for (int i = 0; i < count; i++)
+    {
+        World2d *world = Universe_GetWorld(&G_Universe, indices[i]);
+        if (world)
+        {
+            world->style_id = style_id;
+        }
+    }
+}
+
+// Highlight the chip of the shown world's style (ACTIVE amber) and dim the rest (INACTIVE teal). Re-applied only when the
+// style changes, so a click shows on the next frame and nothing is rewritten per frame.
+static void WorldManager_RefreshStyleChips(void)
+{
+    World2d *world = WorldManager_PrimaryWorld(&s_wm_targets);
+    int style_id = world ? world->style_id : -1;
+    if (style_id == s_wm_shown_style || !s_wm_panel)
+    {
+        return;
+    }
+    s_wm_shown_style = style_id;
+    for (int i = 0; i < WORLD_STYLE_COUNT; i++)
+    {
+        if (s_wm_ui.style_chip[i])
+        {
+            UIElement_ApplyRoleColours(s_wm_ui.style_chip[i], s_wm_panel->palette,
+                                       i == style_id ? UI_ROLE_ACTIVE : UI_ROLE_INACTIVE);
+        }
+    }
+}
+
 // DELETE WORLD: enqueue deletes for the shown worlds by id (shared with the DELETE key). The selection is left alone; the delete command clears it as the DELETE key's does.
 static void HandleDeleteWorldsClick(UIElement *button)
 {
@@ -734,6 +782,19 @@ static void WorldManager_RegisterElements(UIElement *root)
     // --- Flag buttons: acquire + wire handler + user_data + query SOURCE per family ---
     PanelShared_WireFlags(root, s_wm_world_flags, ARRAY_COUNT(s_wm_world_flags), FLAG_FAMILY_WORLD);
     PanelShared_WireFlags(root, s_wm_cell_flags, ARRAY_COUNT(s_wm_cell_flags), FLAG_FAMILY_CELL);
+
+    // --- Render-style chips (FLAGS view) ---
+    static const char *style_chip_ids[WORLD_STYLE_COUNT] = {"wm_style_inherit", "wm_style_off", "wm_style_16bit", "wm_style_8bit"};
+    for (int i = 0; i < WORLD_STYLE_COUNT; i++)
+    {
+        s_wm_ui.style_chip[i] = WorldManager_Find(root, style_chip_ids[i]);
+        if (s_wm_ui.style_chip[i])
+        {
+            s_wm_ui.style_chip[i]->on_click = HandleStyleChipClick;
+            s_wm_ui.style_chip[i]->interaction_user_data = (void *)&s_wm_style_ids[i];
+        }
+    }
+    s_wm_shown_style = -2; // Force the chip colours to be applied on the next draw.
 
     // --- DELETE WORLD and NEW WORLD ---
     s_wm_ui.delete_button = WorldManager_Find(root, "wm_delete_world");
@@ -932,6 +993,7 @@ void DrawWorldManagerSystem(void)
         WorldManager_ApplyLayout(&s_wm_targets, signature.deletable);
     }
 
+    WorldManager_RefreshStyleChips();
     ViewHostSystem_Draw(s_wm_panel);
 }
 

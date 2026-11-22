@@ -66,6 +66,17 @@
                 <Button type="simple" id="wm_world_drag" text="DRAG" />
             </Container>
         </Container>
+        <!-- Render style: INHERIT uses the parent world's style (else the global one); OFF / 16-BIT / 8-BIT draw this world
+             in its own layer with that look. The chip for the shown world's style is amber; wired in C by id. -->
+        <Container id="wm_world_style" style="section">
+            <Label text="Render Style" style="title" />
+            <Container id="wm_world_style_grid" width="fill" height="hug" style="chip-grid">
+                <Button type="simple" id="wm_style_inherit" text="INHERIT" />
+                <Button type="simple" id="wm_style_off" text="OFF" />
+                <Button type="simple" id="wm_style_16bit" text="16-BIT" />
+                <Button type="simple" id="wm_style_8bit" text="8-BIT" />
+            </Container>
+        </Container>
     </View>
 
     <!-- ================= GRID view ================= -->
