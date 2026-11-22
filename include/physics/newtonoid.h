@@ -29,6 +29,10 @@ NEWTONOID MODULE
 
 // 2D Object with Newtonian properties; mass, position, velocity, acceleration, momentum
 // CACHE-OPTIMIZED LAYOUT: Hot fields (physics update) grouped at start for L1 cache efficiency
+// Downward acceleration (units/sec^2) of an airborne body's height. Separate from the world's in-plane gravity, which
+// pulls along the ground plane (a side-view world) rather than up and down.
+#define NEWTONOID_HEIGHT_GRAVITY 9.8f
+
 typedef struct Newtonoid2d
 {
     // ============================================================================
@@ -43,6 +47,10 @@ typedef struct Newtonoid2d
     float restitution;      // Normal contact coefficient in the inclusive range [0, 1]
     float friction;         // Tangential contact coefficient, zero or greater
     float sleep_timer;      // Tracks consecutive frames where kinetic energy is below a threshold
+    // Height above the ground (2.5D). Collision stays 2D on the footprint; z and the entity's visual height only decide
+    // whether two overlapping footprints are at the same height (see DetectCollisionPair). 0 = on the ground, as before.
+    float z;                // Height of the body's base above the ground (world units, >= 0)
+    float vz;               // Vertical speed (units/sec, + = up). Airborne bodies fall at NEWTONOID_HEIGHT_GRAVITY
 
     // ============================================================================
     // WARM FIELDS - Bounds, Rotation, Collision (~96 bytes)

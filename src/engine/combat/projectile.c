@@ -69,6 +69,7 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
         return INVALID_ENTITY_ID;
     }
 
+    projectile.vz = params->vertical_speed; // An arcing shot leaves the ground; IntegrateHeight brings it down
     projectile.rotation = VectorRadians_2d(direction);
     SyncNewtonoidRotation(&projectile);
     Newtonoid_ConfigureMetadata(&projectile, ENTITY_ROLE_PROJECTILE,
@@ -125,7 +126,8 @@ float Projectile_DefaultMuzzleDistance(const Newtonoid2d *shooter)
 // Spawn a projectile of the given type along a direction, muzzle_distance from the shooter's anchor.
 // The projectile leaves at launch_speed along direction, plus inherited_velocity (the muzzle-point velocity).
 EntityId Projectile_FireAlong(World2d *world, const Newtonoid2d *shooter, ProjectileType type,
-                              Vector2d direction, float launch_speed, float muzzle_distance, Vector2d inherited_velocity)
+                              Vector2d direction, float launch_speed, float muzzle_distance, Vector2d inherited_velocity,
+                              float vertical_speed)
 {
     if (!world || !shooter)
     {
@@ -145,6 +147,7 @@ EntityId Projectile_FireAlong(World2d *world, const Newtonoid2d *shooter, Projec
         .position = VectorSum_2d(shooter->anchor_position, VectorScale_2d(direction, muzzle_distance)),
         .direction = direction,
         .launch_speed = launch_speed,
-        .inherited_velocity = inherited_velocity};
+        .inherited_velocity = inherited_velocity,
+        .vertical_speed = vertical_speed};
     return SpawnProjectile(world, &params);
 }

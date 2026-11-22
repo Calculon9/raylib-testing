@@ -14,7 +14,8 @@ LauncherComponentParams LauncherComponent_DefaultParams(void)
         .cooldown = 0.0f,
         .recoil_factor = LAUNCHER_DEFAULT_RECOIL_FACTOR,
         .muzzle_energy = LAUNCHER_DEFAULT_MUZZLE_ENERGY,
-        .target_id = INVALID_ENTITY_ID};
+        .target_id = INVALID_ENTITY_ID,
+        .elevation = 0.0f}; // Flat shot
 }
 
 // Initialise a launcher from params (runtime cooldown starts at zero). Returns false when the params are invalid.
@@ -34,7 +35,8 @@ bool LauncherComponent_Initialise(LauncherComponent *component, const LauncherCo
         .cooldown_remaining = 0.0f,
         .recoil_factor = params->recoil_factor, // Validated, not clamped: an out-of-range value is a caller bug
         .muzzle_energy = params->muzzle_energy, // Validated: must be > 0 and finite
-        .target_id = params->target_id};
+        .target_id = params->target_id,
+        .elevation = params->elevation};
     if (!LauncherComponent_IsValid(&candidate))
     {
         return false;
@@ -57,5 +59,6 @@ bool LauncherComponent_IsValid(const LauncherComponent *component)
            // A factor above 1 would create momentum; below 0 would pull the shooter towards the shot.
            isfinite(component->recoil_factor) && component->recoil_factor >= 0.0f && component->recoil_factor <= 1.0f &&
            // Zero or negative energy gives no launch speed (and a negative one has no real square root).
-           isfinite(component->muzzle_energy) && component->muzzle_energy > 0.0f;
+           isfinite(component->muzzle_energy) && component->muzzle_energy > 0.0f &&
+           isfinite(component->elevation) && component->elevation >= 0.0f && component->elevation <= LAUNCHER_MAX_ELEVATION;
 }

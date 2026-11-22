@@ -595,6 +595,17 @@ static bool ParseLauncherComponent(const cJSON *launcher, LauncherComponentParam
 			result.muzzle_energy = (float)muzzle_energy->valuedouble;
 		}
 	}
+	// elevation_degrees: optional launch angle above the ground plane (0 = flat, the default; 45 = a mortar arc).
+	if (cJSON_GetObjectItemCaseSensitive(launcher, "elevation_degrees"))
+	{
+		float elevation_degrees = 0.0f;
+		if (!ReadPrefabFloatMember(launcher, "elevation_degrees", 0.0, 85.0, &elevation_degrees))
+		{
+			return false;
+		}
+		result.elevation = elevation_degrees * (3.14159265358979f / 180.0f);
+	}
+
 	// target_id is a runtime entity id and cannot be authored.
 	if (cJSON_GetObjectItemCaseSensitive(launcher, "target_id"))
 	{

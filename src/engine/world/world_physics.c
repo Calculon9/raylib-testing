@@ -443,6 +443,28 @@ static void DispatchSensorTrigger(World2d *world, Newtonoid2d *sensor, Newtonoid
     // Additional sensor types (hazards, checkpoints, pickups) can be dispatched here by component type.
 }
 
+// The visual height of an entity, which is also its vertical extent for collisions: an extrusion's height, else a standing
+// (upright) sprite's height, else 0 (a flat body). Reuses the data the renderer already draws from.
+static float EntityVisualHeight(const Newtonoid2d *entity)
+{
+    const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
+    if (extrusion)
+    {
+        return extrusion->height;
+    }
+    const SpriteComponent *sprite = EntityRegistry_GetSprite(entity->id);
+    return (sprite && sprite->upright) ? sprite->size.y : 0.0f;
+}
+
+// Do two bodies occupy a common height? Each spans [z, z + visual height]; the ends count as touching, so two bodies on
+// the ground (both z = 0, the default) always overlap and every existing scene collides exactly as before.
+static bool VerticalExtentsOverlap(const Newtonoid2d *a, const Newtonoid2d *b)
+{
+    float a_top = a->z + EntityVisualHeight(a);
+    float b_top = b->z + EntityVisualHeight(b);
+    return a->z <= b_top && b->z <= a_top;
+}
+
 // DETECT half of one candidate pair from the spatial broad phase: gates, SAT, the sensor callback and
 // the projectile hit queue (each fires once per pair per frame), then ONE cached contact for the solver. No impulse or
 // position change happens here; ContactSolver_* applies the response after every pair has been detected.
@@ -481,6 +503,15 @@ bool DetectCollisionPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, i
     // Treat this as a defensive boundary in case a stale or future indexing
     // path supplies an effect or dead entity to the pair resolver.
     if (!EntityIsEligbleForSpatialMap(a) || !EntityIsEligbleForSpatialMap(b))
+    {
+        return false;
+    }
+
+    // Height gate (2.5D): footprints that overlap on the ground plane only collide when the bodies are also at a common
+    // height, so a shell arcing over a low wall, or landing behind something drawn over its cell, does not touch it. It
+    // runs before SAT and every gameplay hook (sensors, damage, sleep carry), so a pair apart in height is as if it
+    // never met.
+    if (!VerticalExtentsOverlap(a, b))
     {
         return false;
     }

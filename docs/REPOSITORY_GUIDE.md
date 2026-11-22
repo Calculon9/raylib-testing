@@ -361,6 +361,16 @@ The camera lifts a point with a `height column` (`Camera_GetHeightColumn` in vie
 
 Prefab: `{ "components": { "extrusion": { "height": 2.5 } } }` (positive, finite). COMP view: an EXTRUSION section with a Height field (default 2.0 when added).
 
+### Height gate (2.5D collisions)
+
+Collision stays 2D on the footprint polygons. Each body also has a height: `Newtonoid2d.z` (base above the ground, >= 0) and `vz` (vertical speed). A body spans `[z, z + visual height]`, where the visual height is its extrusion height, else its upright sprite's `size.y`, else 0. `DetectCollisionPair` rejects a pair whose spans do not overlap, before SAT and every gameplay hook (sensors, damage, sleep carry), so a pair apart in height is as if it never met. Ends count as touching, so bodies on the ground (`z = 0`, the default) always overlap and existing scenes behave exactly as before. Container walls and solid cells are full height.
+
+**Motion.** `CalcVectors` integrates an airborne body's height (`IntegrateHeight`) under `NEWTONOID_HEIGHT_GRAVITY` (9.8), separate from the world's in-plane gravity. Reaching `z = 0` stops the vertical motion and sets the transient `ENTITY_STATUS_FLAG_LANDED` for that step; an airborne body never falls asleep. Pinned and static bodies do not move in height.
+
+**Arcing shots.** `LauncherComponent.elevation` (radians, 0 to `LAUNCHER_MAX_ELEVATION`; prefab key `elevation_degrees`, scene key `elevation`) splits the launch speed into `ground = v cos(e)` along the aim and `vz = v sin(e)`. A projectile that lands is consumed by `ProjectileSystem_Update` through `DamageSystem_ConsumeSource`, the same rule as a hit or an expiry. `mortar_0` is a static launcher firing bolts at 45 degrees (about 6.5 units of range at the default energy).
+
+Not done yet: drawing a body raised by `z` with a ground shadow, PHYS / LAUNCHER fields for z, vz and elevation, saving `z` and `vz` in the scene file.
+
 ### Per-world render style
 
 The world layer is drawn through a low-res pass (`system/post_process.h`): a small render target at `pixel_size` window pixels per retro pixel, enlarged with point filtering and quantised / dithered by `resources/shaders/post_process.fs`. The global style (Visual panel, STYLE tab) is the default. A world can carry its own: `World2d.style_id` is 0 to inherit (the parent world's style, else the global one) or 1 + a preset (1 OFF, 2 16-BIT, 3 8-BIT); `Universe_ResolveWorldStyle` returns the effective id. Set it in the World Manager, FLAGS tab, Render Style chips (applies to every selected world; the root world has no style).

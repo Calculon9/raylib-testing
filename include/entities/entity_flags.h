@@ -28,6 +28,8 @@ typedef enum EntityStatusFlags
                                             // stays selectable, and its selection highlight still draws, so it can be found and edited.
     ENTITY_STATUS_FLAG_SELECTABLE = 1 << 4, // Pickable by click, hover and marquee. Clear for scenery that should not grab clicks
                                             // (programmatic selection and the entity tree still work).
+    ENTITY_STATUS_FLAG_LANDED = 1 << 5,     // Transient: an airborne body reached the ground (z = 0) this physics step. Set and
+                                            // cleared by CalcVectors; a projectile that lands is consumed (ProjectileSystem_Update).
 } EntityStatusFlags;
 
 // The presentation flags every newly created entity starts with. Newtonoid_ConfigureMetadata ORs these into the

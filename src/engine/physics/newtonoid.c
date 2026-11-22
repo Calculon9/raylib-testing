@@ -527,6 +527,27 @@ void Newtonoid_RefreshMassProperties(Newtonoid2d *obj)
    }
 }
 
+// Advance an airborne body's height under NEWTONOID_HEIGHT_GRAVITY (the same constant-acceleration step the planar motion
+// uses: z += vz * dt - g dt^2 / 2, then vz -= g dt). Reaching the ground clamps z to 0, stops the vertical motion and
+// flags the body LANDED for this step. A body already on the ground and not moving up does nothing.
+static void IntegrateHeight(Newtonoid2d *obj, float delta_time)
+{
+   if (obj->z <= 0.0f && obj->vz <= 0.0f)
+   {
+      obj->z = 0.0f;
+      obj->vz = 0.0f;
+      return;
+   }
+   obj->z += (obj->vz * delta_time) - (0.5f * NEWTONOID_HEIGHT_GRAVITY * delta_time * delta_time);
+   obj->vz -= NEWTONOID_HEIGHT_GRAVITY * delta_time;
+   if (obj->z <= 0.0f)
+   {
+      obj->z = 0.0f;
+      obj->vz = 0.0f;
+      obj->status_flags |= ENTITY_STATUS_FLAG_LANDED;
+   }
+}
+
 // Advance an object's linear and angular state for one simulation step.
 void CalcVectors(Newtonoid2d *obj, float delta_time)
 {
@@ -534,6 +555,9 @@ void CalcVectors(Newtonoid2d *obj, float delta_time)
    {
       return;
    }
+
+   // LANDED only lasts the step it was set in.
+   obj->status_flags &= ~ENTITY_STATUS_FLAG_LANDED;
 
    // STATIC scenery is fully immovable: no translation, no rotation, no integration and no sleep timer. The
    // inverses are rewritten each step so clearing the flag later restores a normal body (the dynamic path
@@ -555,7 +579,8 @@ void CalcVectors(Newtonoid2d *obj, float delta_time)
    // A sleeper (a static body in the solver) wakes here only if something outside the contact solver set
    // its velocity or torque (toolbar nudge, rotor drive). The solver itself never moves a sleeper.
    float linear_speed_sq = (obj->velocity.x * obj->velocity.x) + (obj->velocity.y * obj->velocity.y);
-   bool below_linear_tolerance = linear_speed_sq < SLEEP_LINEAR_SPEED_SQ;
+   // An airborne body is never at rest (it would freeze in mid-air), and setting vz wakes a sleeper.
+   bool below_linear_tolerance = linear_speed_sq < SLEEP_LINEAR_SPEED_SQ && obj->z <= 0.0f && obj->vz == 0.0f;
    bool below_angular_tolerance = fabsf(obj->angular_velocity) < SLEEP_ANGULAR_SPEED &&
                                    fabsf(obj->torque) <= 0.001f;
 
@@ -615,6 +640,9 @@ void CalcVectors(Newtonoid2d *obj, float delta_time)
       // from the displacement calculation makes the time-step convention explicit.
       obj->velocity.x += obj->acceleration.x * delta_time;
       obj->velocity.y += obj->acceleration.y * delta_time;
+
+      // Height (2.5D): only bodies that can translate move up and down.
+      IntegrateHeight(obj, delta_time);
 
       // Linear momentum is p = m * v. Store it as a derived value so systems that
       // inspect momentum do not need to reconstruct it from mass and velocity.

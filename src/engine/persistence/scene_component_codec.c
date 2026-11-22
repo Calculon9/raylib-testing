@@ -40,7 +40,7 @@ _Static_assert(sizeof(HealthComponent) == 8, "HealthComponent changed: update th
 _Static_assert(sizeof(SpriteComponent) == 28, "SpriteComponent changed: update the scene codec");
 _Static_assert(sizeof(DamageComponent) == 8, "DamageComponent changed: update the scene codec");
 _Static_assert(sizeof(ProjectileComponent) == 32, "ProjectileComponent changed: update the scene codec");
-_Static_assert(sizeof(LauncherComponent) == 36, "LauncherComponent changed: update the scene codec");
+_Static_assert(sizeof(LauncherComponent) == 40, "LauncherComponent changed: update the scene codec");
 _Static_assert(sizeof(ExtrusionComponent) == 4, "ExtrusionComponent changed: update the scene codec");
 _Static_assert(sizeof(LightComponent) == 12, "LightComponent changed: update the scene codec");
 
@@ -464,6 +464,8 @@ static void Scene_WriteLauncher(SceneWriteCtx *ctx, const void *data)
     SceneWrite_Float(ctx, launcher->recoil_factor);
     SceneWrite_Printf(ctx, ",\"muzzle_energy\":");
     SceneWrite_Float(ctx, launcher->muzzle_energy);
+    SceneWrite_Printf(ctx, ",\"elevation\":");
+    SceneWrite_Float(ctx, launcher->elevation);
     SceneWrite_Printf(ctx, ",\"target\":%d}", SceneSid_Of(ctx, launcher->target_id));
 }
 
@@ -481,6 +483,7 @@ static SceneParseResult Scene_ParseLauncher(SceneLoadCtx *ctx, const cJSON *json
     SCENE_REQUIRE(SceneJson_Float(json, "cooldown_remaining", &cooldown_remaining, 0.0f));
     SCENE_REQUIRE(SceneJson_Float(json, "recoil_factor", &params.recoil_factor, params.recoil_factor));
     SCENE_REQUIRE(SceneJson_Float(json, "muzzle_energy", &params.muzzle_energy, params.muzzle_energy));
+    SCENE_REQUIRE(SceneJson_Float(json, "elevation", &params.elevation, params.elevation)); // absent = flat (older files)
     SCENE_REQUIRE(SceneJson_Int(json, "target", &target, 0, 0, SCENE_MAX_SID));
     const cJSON *mode_item = SceneJson_Item(json, "aim_mode");
     const cJSON *template_item = SceneJson_Item(json, "template");

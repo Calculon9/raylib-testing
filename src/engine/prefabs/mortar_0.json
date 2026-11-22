@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "name": "",
+  "prefab_id": "mortar_0",
+  "preset": "standard",
+  "flags": {
+    "constraints": ["static"]
+  },
+  "components": {
+    "physics": {
+      "width": 1.0,
+      "height": 1.0,
+      "mass": 1.0,
+      "restitution": 0.2,
+      "friction": 0.6,
+      "velocity": [0.0, 0.0],
+      "acceleration": [0.0, 0.0]
+    },
+    "launcher": {
+      "aim_mode": "local",
+      "aim_angle": 0.0,
+      "muzzle_distance": 0.0,
+      "projectile": "bolt",
+      "cooldown": 0.5,
+      "recoil_factor": 0.0,
+      "muzzle_energy": 0.32,
+      "elevation_degrees": 45.0
+    }
+  }
+}

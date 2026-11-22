@@ -58,6 +58,7 @@ typedef struct ProjectileSpawnParams
     Vector2d direction;
     float launch_speed;          // Speed along direction (m/s), from the launcher energy (Projectile_LaunchSpeed)
     Vector2d inherited_velocity; // Added to launch_velocity (the shooter's muzzle-point velocity)
+    float vertical_speed;        // Initial vz (units/sec, + = up). 0 = a flat shot that never leaves the ground
 } ProjectileSpawnParams;
 
 // Return whether an entity is configured as a projectile.
@@ -97,8 +98,10 @@ float Projectile_DefaultMuzzleDistance(const Newtonoid2d *shooter);
 
 // Spawn a projectile along a direction, muzzle_distance from the shooter's anchor, adding inherited_velocity.
 // The projectile leaves at launch_speed (m/s) along direction, plus the shooter's muzzle-point velocity.
+// vertical_speed is the initial vz (0 = a flat shot along the ground; > 0 = an arcing shot that falls and lands).
 // The aim, cooldown and recoil rules live in combat/launcher.h (Launcher_Fire).
 EntityId Projectile_FireAlong(World2d *world, const Newtonoid2d *shooter, ProjectileType type,
-                              Vector2d direction, float launch_speed, float muzzle_distance, Vector2d inherited_velocity);
+                              Vector2d direction, float launch_speed, float muzzle_distance, Vector2d inherited_velocity,
+                              float vertical_speed);
 
 #endif

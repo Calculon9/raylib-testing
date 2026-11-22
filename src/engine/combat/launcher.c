@@ -211,12 +211,16 @@ EntityId Launcher_Fire(World2d *world, Newtonoid2d *shooter, bool cursor_valid, 
     float muzzle_distance = Launcher_MuzzleDistance(shooter, launcher);
     Vector2d muzzle_offset = VectorScale_2d(direction, muzzle_distance);
     Vector2d inherited_velocity = CalcVelocityAtPoint(shooter, muzzle_offset);
-    Vector2d launch_velocity = VectorScale_2d(direction, launch_speed);
+    // Elevation splits the launch speed into a part along the ground and a part straight up (vz), so the same energy
+    // gives a flat shot at 0 and an arc at 45 degrees. Recoil follows the ground part: the shooter cannot move up.
+    const float ground_speed = launch_speed * cosf(launcher->elevation);
+    const float vertical_speed = launch_speed * sinf(launcher->elevation);
+    Vector2d launch_velocity = VectorScale_2d(direction, ground_speed);
     // Copy now: `launcher` may be stale after the spawn.
     const float recoil_factor = launcher->recoil_factor;
 
-    EntityId projectile_id = Projectile_FireAlong(world, shooter, type, direction, launch_speed, muzzle_distance,
-                                                  inherited_velocity);
+    EntityId projectile_id = Projectile_FireAlong(world, shooter, type, direction, ground_speed, muzzle_distance,
+                                                  inherited_velocity, vertical_speed);
     if (projectile_id == INVALID_ENTITY_ID)
     {
         return INVALID_ENTITY_ID;

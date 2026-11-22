@@ -21,6 +21,9 @@ typedef enum LauncherAimMode
 // E = 1/2 * m_bolt * v^2 = 0.5 * 0.01 kg * (8 m/s)^2 = 0.32 J, so sqrt(2E / m_bolt) = 8 m/s.
 #define LAUNCHER_DEFAULT_MUZZLE_ENERGY 0.32f
 
+// Highest launch elevation (radians, just under straight up, so a shot always travels along the ground).
+#define LAUNCHER_MAX_ELEVATION 1.5f
+
 // Held by entities that can fire projectiles. A shooter without one fires nothing.
 typedef struct LauncherComponent
 {
@@ -33,6 +36,7 @@ typedef struct LauncherComponent
     float recoil_factor;           // Fraction [0, 1] of the physical reaction impulse applied to the shooter (1 = full, 0 = recoilless)
     float muzzle_energy;           // Joules (> 0, finite) given to each projectile: launch speed = sqrt(2 * muzzle_energy / projectile mass)
     EntityId target_id;            // TARGET mode: the entity aimed at (INVALID_ENTITY_ID = none)
+    float elevation;               // Radians above the ground plane, 0 .. LAUNCHER_MAX_ELEVATION. 0 = a flat shot (as before); > 0 = an arcing shot
 } LauncherComponent;
 
 typedef struct LauncherComponentParams
@@ -45,6 +49,7 @@ typedef struct LauncherComponentParams
     float recoil_factor; // [0, 1]; use LAUNCHER_DEFAULT_RECOIL_FACTOR for full recoil (0 removes recoil)
     float muzzle_energy; // Joules, > 0 and finite; use LAUNCHER_DEFAULT_MUZZLE_ENERGY for the original bolt speed
     EntityId target_id;
+    float elevation;     // Radians, 0 .. LAUNCHER_MAX_ELEVATION (0 = flat)
 } LauncherComponentParams;
 
 // Return the single source of default launcher params (LOCAL aim, no offset, automatic muzzle, bolt,
