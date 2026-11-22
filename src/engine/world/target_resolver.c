@@ -195,6 +195,11 @@ static Newtonoid2d *PickUprightSpriteAt(Universe *u, Vector2d pixel_coords)
             {
                 continue;
             }
+            // An airborne entity is drawn raised by its z, so it is picked where it is drawn.
+            Vector3d height_column = ResolveWorldHeightColumn(world, &u->camera);
+            Matrix3x3 entity_to_pixel = (entity->z > 0.0f)
+                                            ? RaiseMatrix(world_to_pixel, HeightColumnForDrawing(world_to_pixel, height_column), entity->z)
+                                            : world_to_pixel;
             const SpriteComponent *sprite = EntityRegistry_GetSprite(entity->id);
             bool has_sprite = sprite && sprite->texture_id != INVALID_TEXTURE_ID;
             if (!has_sprite)
@@ -214,8 +219,8 @@ static Newtonoid2d *PickUprightSpriteAt(Universe *u, Vector2d pixel_coords)
                 }
                 Newtonoid_TransformVertices(entity, footprint, footprint_count);
                 float solid_depth = 0.0f;
-                if (ExtrudedPolygonHitTest(footprint, footprint_count, extrusion->height, world_to_pixel,
-                                           ResolveWorldHeightColumn(world, &u->camera), pixel_coords, &solid_depth) &&
+                if (ExtrudedPolygonHitTest(footprint, footprint_count, extrusion->height, entity_to_pixel,
+                                           height_column, pixel_coords, &solid_depth) &&
                     (!best || solid_depth < best_depth))
                 {
                     best = entity;
@@ -235,7 +240,7 @@ static Newtonoid2d *PickUprightSpriteAt(Universe *u, Vector2d pixel_coords)
             Vector2d rect_min;
             Vector2d rect_max;
             float depth;
-            if (!GetUprightSpriteScreenRect(feet, sprite->size, world_to_pixel, &rect_min, &rect_max, &depth))
+            if (!GetUprightSpriteScreenRect(feet, sprite->size, entity_to_pixel, &rect_min, &rect_max, &depth))
             {
                 continue;
             }

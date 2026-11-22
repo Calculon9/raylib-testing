@@ -485,6 +485,17 @@ Matrix3x3 RaiseMatrix(Matrix3x3 matrix, Vector3d up_column, float height)
     return matrix;
 }
 
+Vector3d HeightColumnForDrawing(Matrix3x3 matrix, Vector3d height_column)
+{
+    if (MatrixIsProjective(matrix))
+    {
+        return height_column;
+    }
+    // Affine: one world unit along the matrix's x axis, in pixels, straight up the screen (y down).
+    float pixels_per_unit = sqrtf((matrix.col1.x * matrix.col1.x) + (matrix.col1.y * matrix.col1.y));
+    return (Vector3d){0.0f, -pixels_per_unit, 0.0f};
+}
+
 // Project one point, refusing anything on or behind the near plane. Returns the pixel and the depth (w).
 static bool ProjectExtrudedPoint(Matrix3x3 matrix, Vector2d point, Vector2d *out_pixel, float *out_depth)
 {

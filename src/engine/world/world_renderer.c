@@ -1047,6 +1047,9 @@ void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
 
 // A standing sprite waiting to be drawn once every flat thing is down. Standing sprites can hide each
 // other, so they are sorted back to front by `depth` (the matrix w of the feet: larger = further).
+// Colour of the shadow an airborne body (z > 0) casts: its footprint on the ground, dark and translucent.
+static const ColourRgba entity_shadow_colour = {0, 0, 0, 70};
+
 // Length, in world units, of the arrow a light entity draws toward its sun.
 #define SUN_GIZMO_LENGTH 1.5f
 
@@ -1060,6 +1063,7 @@ typedef struct UprightSpriteDraw
     float rotation;
     const Newtonoid2d *building; // Non-NULL: draw this entity as a solid of `height` instead of a sprite
     float height;
+    float z;                     // The entity's height above the ground (2.5D): the item is drawn raised by it
 } UprightSpriteDraw;
 
 // Per-call capacity of the standing-sprite queue. A sprite past the cap is drawn at once (unsorted)
@@ -1080,6 +1084,12 @@ static int CompareUprightSpriteDepth(const void *a, const void *b)
 static void DrawStandingItem(const UprightSpriteDraw *draw, Matrix3x3 space_to_pixel_mtx, Vector3d height_column,
                              const SceneLight *light)
 {
+    // An airborne item is drawn from a base raised by its height (its shadow was drawn on the ground already).
+    if (draw->z > 0.0f)
+    {
+        space_to_pixel_mtx = RaiseMatrix(space_to_pixel_mtx, HeightColumnForDrawing(space_to_pixel_mtx, height_column), draw->z);
+    }
+
     if (!draw->building)
     {
         DrawUprightSpriteInWorld(draw->texture_id, draw->ground_position, draw->size, space_to_pixel_mtx, draw->tint,
@@ -1144,6 +1154,18 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
             continue;
         }
 
+        // Height (2.5D): an airborne body casts its footprint as a shadow on the ground and is drawn raised by z. Its
+        // collider, gizmos and selection stay on the ground, where physics tests them.
+        Matrix3x3 body_mtx = space_to_pixel_mtx;
+        if (newtonoid->z > 0.0f)
+        {
+            DrawRotatedObjectVertices(surf_vectors.items, surf_vectors.count, obj_center_coords,
+                                      newtonoid->local_axis_x, newtonoid->local_axis_y, space_to_pixel_mtx,
+                                      entity_shadow_colour, entity_shadow_colour);
+            body_mtx = RaiseMatrix(space_to_pixel_mtx, HeightColumnForDrawing(space_to_pixel_mtx, height_column),
+                                   newtonoid->z);
+        }
+
         if (sprite != NULL && sprite->texture_id != INVALID_TEXTURE_ID)
         {
             // Sprite centre = anchor + offset rotated into the entity's basis (local_axis_x/y) —
@@ -1162,20 +1184,21 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
                     .ground_position = world_centre,
                     .size = sprite->size,
                     .tint = sprite->tint,
-                    .rotation = newtonoid->rotation};
+                    .rotation = newtonoid->rotation,
+                    .z = newtonoid->z};
             }
             else if (sprite->upright)
             {
                 // Flat top-down (falls back to the flat draw) or a full queue (drawn unsorted).
                 DrawUprightSpriteInWorld(sprite->texture_id, world_centre, sprite->size,
-                                         space_to_pixel_mtx, sprite->tint, newtonoid->rotation);
+                                         body_mtx, sprite->tint, newtonoid->rotation);
             }
             else
             {
                 // Pass the entity's own rotation (radians) so the texture spins WITH the entity, in the
                 // same direction its vertices rotate (both compose entity rotation then the camera matrix).
                 DrawTextureInWorld(sprite->texture_id, world_centre, sprite->size,
-                                   space_to_pixel_mtx, sprite->tint, newtonoid->rotation);
+                                   body_mtx, sprite->tint, newtonoid->rotation);
             }
         }
         else if (defer_upright && (extrusion = EntityRegistry_GetExtrusion(newtonoid->id)) != NULL)
@@ -1184,7 +1207,8 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
             UprightSpriteDraw building = {
                 .depth = MatrixW_3x3_Vector2d(space_to_pixel_mtx, newtonoid->anchor_position),
                 .building = newtonoid,
-                .height = extrusion->height};
+                .height = extrusion->height,
+                .z = newtonoid->z};
             if (upright_count < UPRIGHT_SPRITE_QUEUE_CAPACITY)
             {
                 upright_sprite_queue[upright_count++] = building;
@@ -1198,7 +1222,7 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
         {
             DrawRotatedObjectVertices(surf_vectors.items, surf_vectors.count, obj_center_coords,
                                       newtonoid->local_axis_x, newtonoid->local_axis_y,
-                                      space_to_pixel_mtx, newtonoid->line_colour,
+                                      body_mtx, newtonoid->line_colour,
                                       newtonoid->fill_colour);
         }
         // A light entity (the sun) shows which way it points: an arrow from the entity toward the light, so the

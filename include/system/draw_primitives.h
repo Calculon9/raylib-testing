@@ -52,6 +52,11 @@ void DrawUprightSpriteInWorld(TextureId texture_id, Vector2d ground_position, Ve
 // Drawing the flat footprint with the raised matrix draws the ROOF.
 Matrix3x3 RaiseMatrix(Matrix3x3 matrix, Vector3d up_column, float height);
 
+// The up column to raise things with under `matrix`: the camera's `height_column` under a tilted (projective) camera, and
+// straight up the screen by one world unit's length in pixels under a flat top-down one (the Isaac-style view, where a
+// raised body is drawn above its shadow). Used to draw airborne bodies (z > 0) under either camera.
+Vector3d HeightColumnForDrawing(Matrix3x3 matrix, Vector3d height_column);
+
 // Draw the WALLS of the footprint `vertices` (world-local, `count` of them, in the same space as `matrix`) from the
 // ground up to `height`, far to near, each shaded by the directional `light` (ambient for a wall facing away, plus
 // strength for one facing the sun) and outlined in `line`. Draw the roof afterwards with RaiseMatrix. Does nothing under an affine (flat top-down) matrix, where the footprint is just

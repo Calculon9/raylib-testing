@@ -369,7 +369,9 @@ Collision stays 2D on the footprint polygons. Each body also has a height: `Newt
 
 **Arcing shots.** `LauncherComponent.elevation` (radians, 0 to `LAUNCHER_MAX_ELEVATION`; prefab key `elevation_degrees`, scene key `elevation`) splits the launch speed into `ground = v cos(e)` along the aim and `vz = v sin(e)`. A projectile that lands is consumed by `ProjectileSystem_Update` through `DamageSystem_ConsumeSource`, the same rule as a hit or an expiry. `mortar_0` is a static launcher firing bolts at 45 degrees (about 6.5 units of range at the default energy).
 
-Not done yet: drawing a body raised by `z` with a ground shadow, PHYS / LAUNCHER fields for z, vz and elevation, saving `z` and `vz` in the scene file.
+**Drawing.** An airborne body (`z > 0`) draws its footprint as a translucent shadow on the ground, then its polygon or sprite raised by `z`: `RaiseMatrix` with `HeightColumnForDrawing`, which is the camera's height column under a tilted camera and straight up the screen under a flat one. Standing sprites and extruded bodies carry `z` through the depth-sorted queue. The collider, gizmos and selection highlight stay on the ground, where physics tests them. The standing-sprite and extrusion picker test the raised shape; a flat raised body is picked by its footprint.
+
+**Editing and saving.** PHYS shows Height (`z`) and Vert. vel. (`vz`), both editable; setting a height drops the body unless it is pinned or static. LAUNCHER shows Elevation in degrees (clamped 0 to `LAUNCHER_MAX_ELEVATION`). The scene file writes `z` and `vz` only for a body off the ground or moving vertically; older files read them as 0.
 
 ### Per-world render style
 

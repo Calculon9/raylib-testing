@@ -127,6 +127,8 @@ typedef struct StateManagerUI
     UIElement *accel_tbox;
     UIElement *moment_tbox;
     UIElement *angular_velocity_tbox;
+    UIElement *height_tbox;             // z: height above the ground (2.5D)
+    UIElement *vertical_velocity_tbox;  // vz: vertical speed (2.5D)
     UIElement *angular_acceleration_tbox;
 
     // Geometry readouts
@@ -156,6 +158,7 @@ typedef struct StateManagerUI
     UIElement *launcher_template_tbox;  // Projectile template index
     UIElement *launcher_template_name_tbox; // Read-only name of the selected template
     UIElement *launcher_target_tbox;    // Target entity id (shown only in TARGET mode)
+    UIElement *launcher_elevation_tbox; // Launch elevation above the ground (degrees; 0 = flat)
 
     // Sprite fields (SPRITE body of the COMP view); binding-owned (dynamic query/write)
     UIElement *sprite_size_tbox;        // Sprite size in world units (width, height)
@@ -624,6 +627,7 @@ enum
     LAUNCHER_FIELD_ENERGY = 6,   // muzzle_energy (J, > 0)
     LAUNCHER_FIELD_SPEED = 7,    // derived launch speed sqrt(2E / m) of the current template (read-only)
     LAUNCHER_FIELD_TEMPLATE_NAME = 8, // name of the current template (read-only text)
+    LAUNCHER_FIELD_ELEVATION = 9, // elevation, shown in degrees (stored in radians), 0 .. LAUNCHER_MAX_ELEVATION
 };
 
 // DYNAMIC read for one field of the selected object's launcher. Returns BIND_NONE when there is no
@@ -660,6 +664,8 @@ static BindingValue StateManager_QueryLauncherField(int key)
         return (BindingValue){ .type = BIND_STRING, .as.s = Projectile_TemplateName(launcher->projectile_type) };
     case LAUNCHER_FIELD_TARGET:
         return (BindingValue){ .type = BIND_INT, .as.i = (int)launcher->target_id };
+    case LAUNCHER_FIELD_ELEVATION:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->elevation * (180.0f / 3.14159265358979f) };
     default:
         return (BindingValue){ .type = BIND_NONE };
     }
@@ -736,6 +742,17 @@ static bool StateManager_WriteLauncherField(int key, BindingValue value)
         }
         launcher->target_id = (value.as.i < 0) ? INVALID_ENTITY_ID : (EntityId)value.as.i;
         return true;
+    case LAUNCHER_FIELD_ELEVATION:
+    {
+        // Entered in degrees and clamped into the valid range (0 = a flat shot); non-finite input reverts.
+        if (value.type != BIND_FLOAT || !isfinite(value.as.f))
+        {
+            return false;
+        }
+        float elevation = value.as.f * (3.14159265358979f / 180.0f);
+        launcher->elevation = fminf(fmaxf(elevation, 0.0f), LAUNCHER_MAX_ELEVATION);
+        return true;
+    }
     default:
         return false;
     }
@@ -1466,6 +1483,8 @@ static void StateManager_RegisterElements(UIElement *root)
     s_sm_ui.accel_tbox                = StateManager_Find(root, "sm_accel");
     s_sm_ui.moment_tbox               = StateManager_Find(root, "sm_moment");
     s_sm_ui.angular_velocity_tbox     = StateManager_Find(root, "sm_angvel");
+    s_sm_ui.height_tbox               = StateManager_Find(root, "sm_height");
+    s_sm_ui.vertical_velocity_tbox    = StateManager_Find(root, "sm_vvel");
     s_sm_ui.angular_acceleration_tbox = StateManager_Find(root, "sm_angaccel");
 
     s_sm_ui.pos_tl_tbox          = StateManager_Find(root, "sm_bounds_min");
@@ -1504,6 +1523,7 @@ static void StateManager_RegisterElements(UIElement *root)
         {&s_sm_ui.launcher_template_tbox, "sm_launcher_template", BIND_INT, 0, LAUNCHER_FIELD_TEMPLATE},
         {&s_sm_ui.launcher_template_name_tbox, "sm_launcher_template_name", BIND_STRING, 0, LAUNCHER_FIELD_TEMPLATE_NAME},
         {&s_sm_ui.launcher_target_tbox, "sm_launcher_target", BIND_INT, 0, LAUNCHER_FIELD_TARGET},
+        {&s_sm_ui.launcher_elevation_tbox, "sm_launcher_elevation", BIND_FLOAT, 1, LAUNCHER_FIELD_ELEVATION},
     };
     for (size_t i = 0; i < ARRAY_COUNT(s_launcher_fields); i++)
     {
@@ -1748,6 +1768,8 @@ static void RefreshPhysView(Newtonoid2d *object)
         {s_sm_ui.accel_tbox, VECTOR2D, object ? (void *)&object->acceleration : NULL, 0, UI_NO_VALUE_TEXT},
         {s_sm_ui.moment_tbox, VECTOR2D, object ? (void *)&object->momentum : NULL, 0, UI_NO_VALUE_TEXT},
         {s_sm_ui.angular_velocity_tbox, FLOAT, object ? (void *)&object->angular_velocity : NULL, 2, UI_NO_VALUE_TEXT},
+        {s_sm_ui.height_tbox, FLOAT, object ? (void *)&object->z : NULL, 2, UI_NO_VALUE_TEXT},
+        {s_sm_ui.vertical_velocity_tbox, FLOAT, object ? (void *)&object->vz : NULL, 2, UI_NO_VALUE_TEXT},
         {s_sm_ui.angular_acceleration_tbox, FLOAT, object ? (void *)&object->angular_acceleration : NULL, 2, UI_NO_VALUE_TEXT},
 
         {s_sm_ui.health_tbox, FLOAT, health ? (void *)&health->current_health : NULL, 2, UI_NO_VALUE_TEXT},
@@ -1786,7 +1808,8 @@ static void RefreshPhysView(Newtonoid2d *object)
         UIElement *launcher_fields[] = {
             s_sm_ui.launcher_angle_tbox, s_sm_ui.launcher_muzzle_tbox, s_sm_ui.launcher_cooldown_tbox,
             s_sm_ui.launcher_recoil_tbox, s_sm_ui.launcher_energy_tbox, s_sm_ui.launcher_speed_tbox,
-            s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_template_name_tbox, s_sm_ui.launcher_target_tbox};
+            s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_template_name_tbox, s_sm_ui.launcher_target_tbox,
+            s_sm_ui.launcher_elevation_tbox};
         for (size_t i = 0; i < ARRAY_COUNT(launcher_fields); i++)
         {
             WriteTextboxText(launcher_fields[i], UI_NO_VALUE_TEXT);
@@ -2066,13 +2089,14 @@ static void StateManager_ApplyLayout(void)
     UIElement *fields[] = {
         s_sm_ui.mass_tbox, s_sm_ui.restitution_tbox, s_sm_ui.friction_tbox, s_sm_ui.pos_c_tbox,
         s_sm_ui.vel_tbox, s_sm_ui.accel_tbox, s_sm_ui.moment_tbox, s_sm_ui.angular_velocity_tbox,
+        s_sm_ui.height_tbox, s_sm_ui.vertical_velocity_tbox,
         s_sm_ui.rotation_tbox, s_sm_ui.basis_u_tbox, s_sm_ui.basis_v_tbox,
         s_sm_ui.health_tbox, s_sm_ui.max_health_tbox, s_sm_ui.damage_tbox,
         s_sm_ui.projectile_owner_tbox, s_sm_ui.projectile_pierce_tbox, s_sm_ui.projectile_lifetime_tbox,
         s_sm_ui.comp_portal_cooldown_tbox, s_sm_ui.comp_portal_target_tbox,
         s_sm_ui.launcher_angle_tbox, s_sm_ui.launcher_muzzle_tbox, s_sm_ui.launcher_cooldown_tbox,
         s_sm_ui.launcher_recoil_tbox, s_sm_ui.launcher_energy_tbox, s_sm_ui.launcher_speed_tbox,
-        s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_target_tbox,
+        s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_target_tbox, s_sm_ui.launcher_elevation_tbox,
         s_sm_ui.sprite_size_tbox, s_sm_ui.sprite_offset_tbox, s_sm_ui.extrusion_height_tbox,
         s_sm_ui.light_heading_tbox, s_sm_ui.light_strength_tbox, s_sm_ui.light_ambient_tbox,
     };

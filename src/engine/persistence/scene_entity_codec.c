@@ -75,6 +75,14 @@ void SceneEntityCodec_Write(SceneWriteCtx *ctx, const Newtonoid2d *entity, int s
     SceneWrite_Float(ctx, entity->rotation);
     SceneWrite_Printf(ctx, ",\"ang_vel\":");
     SceneWrite_Float(ctx, entity->angular_velocity);
+    // Height (2.5D): written only for a body off the ground or moving up / down, so ground scenes are unchanged.
+    if (entity->z != 0.0f || entity->vz != 0.0f)
+    {
+        SceneWrite_Printf(ctx, ",\"z\":");
+        SceneWrite_Float(ctx, entity->z);
+        SceneWrite_Printf(ctx, ",\"vz\":");
+        SceneWrite_Float(ctx, entity->vz);
+    }
     SceneWrite_Printf(ctx, ",\"mass\":");
     SceneWrite_Float(ctx, entity->mass);
     SceneWrite_Printf(ctx, ",\"restitution\":");
@@ -320,6 +328,8 @@ bool SceneEntityCodec_Parse(SceneLoadCtx *ctx, const cJSON *json, SceneEntityRec
     ok = ok && SceneJson_Vec2(json, "parent_offset", &out->parent_offset, ZERO_VECTOR_2D);
     ok = ok && SceneJson_Float(json, "rot", &out->rotation, 0.0f);
     ok = ok && SceneJson_Float(json, "ang_vel", &out->angular_velocity, 0.0f);
+    ok = ok && SceneJson_Float(json, "z", &out->z, 0.0f);   // absent = on the ground (older files)
+    ok = ok && SceneJson_Float(json, "vz", &out->vz, 0.0f);
     ok = ok && SceneJson_Float(json, "mass", &out->mass, 1.0f);
     ok = ok && SceneJson_Float(json, "restitution", &out->restitution, 0.5f);
     ok = ok && SceneJson_Float(json, "friction", &out->friction, 0.5f);
@@ -423,6 +433,8 @@ bool SceneEntityCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_i
     entity.shape_type = record->shape;
     entity.rotation = record->rotation;
     entity.angular_velocity = record->angular_velocity;
+    entity.z = fmaxf(record->z, 0.0f); // A body below the ground is placed on it
+    entity.vz = record->vz;
     Newtonoid_ConfigureRestitution(&entity, record->restitution);
     Newtonoid_ConfigureFriction(&entity, record->friction);
     entity.parent_offset = record->parent_offset;

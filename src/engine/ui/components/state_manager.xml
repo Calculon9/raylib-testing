@@ -69,6 +69,9 @@
             <TextField id="sm_moment" label="Momentum" type="vector2" io="safe" />
             <TextField id="sm_angvel" label="Ang. vel." type="float" io="safe" />
             <TextField id="sm_angaccel" label="Ang. accel." type="float" io="readonly" />
+            <!-- Height above the ground and vertical speed (2.5D): bodies only collide at a common height. -->
+            <TextField id="sm_height" label="Height" type="float" io="safe" />
+            <TextField id="sm_vvel" label="Vert. vel." type="float" io="safe" />
         </Container>
 
         <Container id="transform" style="card">
@@ -242,6 +245,7 @@
                     <TextField id="sm_launcher_cooldown" label="Cooldown" type="float" io="safe" unit="s" />
                     <TextField id="sm_launcher_recoil" label="Recoil" type="float" io="safe" />
                     <TextField id="sm_launcher_energy" label="Energy" type="float" io="safe" unit="J" />
+                    <TextField id="sm_launcher_elevation" label="Elevation" type="float" io="safe" unit="deg" />
                     <TextField id="sm_launcher_speed" label="Muzzle speed" type="float" io="readonly" />
                     <TextField id="sm_launcher_template" label="Template" type="integer" io="safe" />
                     <TextField id="sm_launcher_template_name" label="Template name" type="integer" io="readonly" />
