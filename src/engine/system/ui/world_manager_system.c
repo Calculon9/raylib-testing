@@ -657,16 +657,18 @@ static void HandleStyleChipClick(UIElement *chip)
         return;
     }
     int style_id = *(const int *)chip->interaction_user_data;
-    int indices[UNIVERSE_MAX_WORLDS];
-    int count = WorldManager_CollectDeletableWorlds(&s_wm_targets, indices, UNIVERSE_MAX_WORLDS);
+    // The collector returns world IDS (stable entity ids), not array indices, so they are resolved by id.
+    EntityId world_ids[UNIVERSE_MAX_WORLDS];
+    int count = WorldManager_CollectDeletableWorlds(&s_wm_targets, world_ids, UNIVERSE_MAX_WORLDS);
     for (int i = 0; i < count; i++)
     {
-        World2d *world = Universe_GetWorld(&G_Universe, indices[i]);
+        World2d *world = Universe_GetWorldById(&G_Universe, world_ids[i]);
         if (world)
         {
             world->style_id = style_id;
         }
     }
+    s_wm_shown_style = -2; // Re-apply the chip colours on the next draw, even if the shown world did not change.
 }
 
 // Highlight the chip of the shown world's style (ACTIVE amber) and dim the rest (INACTIVE teal). Re-applied only when the
