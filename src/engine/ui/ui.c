@@ -101,6 +101,8 @@ static float ResolveMeasurementAxisAvailable(AxisSizeMode mode, float authored_d
     }
 }
 
+static float ResolveOffsetToFixed(float offset, float content_extent, OffsetMode mode); // Defined below
+
 // Resolve the width available to an element during the measurement pass.
 static float ResolveMeasurementWidth(const UIElement *element, float parent_content_width)
 {
@@ -113,6 +115,17 @@ static float ResolveMeasurementWidth(const UIElement *element, float parent_cont
     float avail = ResolveMeasurementAxisAvailable(element->size.width_mode,
                                                   element->size.dimensions.x,
                                                   parent_content_width);
+    // A FILL width in a stacked parent is laid out as the content width MINUS its own x offset (the box pass sizes
+    // it to the space left after shifting in), so measure it against that same width. Otherwise an indented fill
+    // child (for example a COMP section body, offset="14,0") measures wider than it is drawn, and a two-column chip
+    // grid inside it sizes its chips for the wider row, so the second chip wraps out of sight.
+    if (element->size.width_mode == AXIS_FILL && element->parent &&
+        element->parent->child_spacing.flow == FLOW_STACKED)
+    {
+        float offset_x = ResolveOffsetToFixed(element->authored_offset.offset.x, parent_content_width,
+                                              element->authored_offset.offset_mode);
+        avail = fmaxf(0.0f, avail - offset_x);
+    }
     // Preserve the old SIZE_CONTENT_MAX width behaviour: an authored hug cap clamps the
     // available width during measurement too (the height site never did this).
     if (element->size.width_mode == AXIS_HUG && element->size.dimensions.x > 0.0f)
