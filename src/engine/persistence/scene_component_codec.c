@@ -37,7 +37,7 @@ _Static_assert(sizeof(RotorComponent) == 8, "RotorComponent changed: update the 
 _Static_assert(sizeof(GearComponent) == 60, "GearComponent changed: update the scene codec");
 _Static_assert(sizeof(RelationComponent) == 12, "RelationComponent changed: update the scene codec");
 _Static_assert(sizeof(HealthComponent) == 8, "HealthComponent changed: update the scene codec");
-_Static_assert(sizeof(SpriteComponent) == 28, "SpriteComponent changed: update the scene codec");
+_Static_assert(sizeof(SpriteComponent) == 32, "SpriteComponent changed: update the scene codec");
 _Static_assert(sizeof(DamageComponent) == 8, "DamageComponent changed: update the scene codec");
 _Static_assert(sizeof(ProjectileComponent) == 32, "ProjectileComponent changed: update the scene codec");
 _Static_assert(sizeof(LauncherComponent) == 40, "LauncherComponent changed: update the scene codec");
@@ -309,16 +309,22 @@ static SceneParseResult Scene_ParseHealth(SceneLoadCtx *ctx, const cJSON *json, 
 // Sprite
 //----------------------------------------------------------------------------------
 
-// Write a sprite body. Only the texture PATH is saved: texture handles are per run.
+// Write a sprite body. Only the texture PATH is saved: texture handles are per run. A sprite with no texture writes an
+// empty path, which loads back as a sprite with no texture.
 static void Scene_WriteSprite(SceneWriteCtx *ctx, const void *data)
 {
     const SpriteComponent *sprite = (const SpriteComponent *)data;
     const char *path = TextureRegistry_GetPath(sprite->texture_id);
     if (!path)
     {
-        ctx->warnings++; // The load will drop a sprite with an empty path.
+        if (SpriteComponent_HasTexture(sprite))
+        {
+            ctx->warnings++; // A loaded texture with no recorded path: it cannot be restored.
+        }
         path = "";
     }
+    const char *mode_name = SpriteMode_ToName((SpriteMode)sprite->mode);
+    const char *mapping_name = SpriteMapping_ToName((SpriteMapping)sprite->mapping);
     SceneWrite_Printf(ctx, "{\"texture\":");
     SceneWrite_String(ctx, path);
     SceneWrite_Printf(ctx, ",\"size\":");
@@ -327,7 +333,13 @@ static void Scene_WriteSprite(SceneWriteCtx *ctx, const void *data)
     SceneWrite_Vec2(ctx, sprite->offset);
     SceneWrite_Printf(ctx, ",\"tint\":");
     SceneWrite_Colour(ctx, sprite->tint);
-    SceneWrite_Printf(ctx, ",\"upright\":%s}", SceneBoolText(sprite->upright));
+    SceneWrite_Printf(ctx, ",\"upright\":%s,\"mode\":", SceneBoolText(sprite->upright));
+    SceneWrite_String(ctx, mode_name ? mode_name : "rect");
+    SceneWrite_Printf(ctx, ",\"mapping\":");
+    SceneWrite_String(ctx, mapping_name ? mapping_name : "stretch");
+    SceneWrite_Printf(ctx, ",\"tile_size\":");
+    SceneWrite_Float(ctx, sprite->tile_size);
+    SceneWrite_Printf(ctx, "}");
 }
 
 // Parse a sprite into its params (the texture is loaded later, by the binder).
@@ -343,16 +355,38 @@ static SceneParseResult Scene_ParseSprite(SceneLoadCtx *ctx, const cJSON *json, 
     SCENE_REQUIRE(SceneJson_Vec2(json, "offset", &params->offset, (Vector2d){0.0f, 0.0f}));
     SCENE_REQUIRE(SceneJson_Colour(json, "tint", &params->tint, (ColourRgba){255, 255, 255, 255}));
     SCENE_REQUIRE(SceneJson_Bool(json, "upright", &params->upright, false));
-    if (!path || path[0] == '\0' || strlen(path) >= sizeof params->texture_path)
+    // mode, mapping and tile_size are absent in older files: a rect sprite, stretched, one-unit tiles.
+    params->tile_size = SPRITE_DEFAULT_TILE_SIZE;
+    SCENE_REQUIRE(SceneJson_Float(json, "tile_size", &params->tile_size, params->tile_size));
+    const cJSON *mode_item = SceneJson_Item(json, "mode");
+    const cJSON *mapping_item = SceneJson_Item(json, "mapping");
+    SCENE_REQUIRE(mode_item == NULL || cJSON_IsString(mode_item));
+    SCENE_REQUIRE(mapping_item == NULL || cJSON_IsString(mapping_item));
+    if (mode_item && !SpriteMode_FromName(mode_item->valuestring, &params->mode))
     {
-        SceneLoad_Warn(ctx, "A sprite has no usable texture path; dropped");
+        SceneLoad_Warn(ctx, "Unknown sprite mode '%s'; using rect", mode_item->valuestring);
+    }
+    if (mapping_item && !SpriteMapping_FromName(mapping_item->valuestring, &params->mapping))
+    {
+        SceneLoad_Warn(ctx, "Unknown sprite mapping '%s'; using stretch", mapping_item->valuestring);
+    }
+    if (!(params->tile_size > 0.0f))
+    {
+        SceneLoad_Warn(ctx, "A sprite tile size must be positive; using %.1f", SPRITE_DEFAULT_TILE_SIZE);
+        params->tile_size = SPRITE_DEFAULT_TILE_SIZE;
+    }
+    // An empty (or absent) path is a sprite with no texture yet, kept as such; an over-long one cannot be stored.
+    if (path && strlen(path) >= sizeof params->texture_path)
+    {
+        SceneLoad_Warn(ctx, "A sprite texture path is too long; dropped");
         return SCENE_PARSE_DROP;
     }
-    snprintf(params->texture_path, sizeof params->texture_path, "%s", path);
+    snprintf(params->texture_path, sizeof params->texture_path, "%s", path ? path : "");
     return SCENE_PARSE_OK;
 }
 
-// Load the sprite's texture through the registry and build the component. A missing texture drops the sprite.
+// Load the sprite's texture through the registry and build the component. A texture that fails to load drops the
+// sprite; a sprite with no texture path is kept without one.
 static bool Scene_BindSprite(SceneLoadCtx *ctx, SceneComponentSet *set, EntityComponent *component)
 {
     if (!SpriteComponent_Initialise(&component->data.sprite, &set->sprite_params) ||

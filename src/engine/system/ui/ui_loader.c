@@ -576,6 +576,8 @@ static DataType UILoader_ParseFieldDataType(const char *type_attr)
             return FLOAT;
         else if (!strcmp(type_attr, "vector2"))
             return VECTOR2D;
+        else if (!strcmp(type_attr, "text"))
+            return STRING64; // Free text (for example a file path); up to 63 characters
     }
     return FLOAT;  // Default data type
 }

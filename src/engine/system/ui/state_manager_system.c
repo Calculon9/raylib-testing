@@ -53,6 +53,7 @@ static ViewSelector *s_sm_selector = NULL;   // The entity tab selector (NULL if
 static int s_sm_entity_tab = 0;              // Entity tab remembered across empty selections.
 static int s_sm_shown_view = SM_SHOWN_UNKNOWN; // View currently shown.
 static bool s_sm_fields_locked = false;      // Cached lock state, so types only change on a flip.
+static bool s_sm_rect_fields_locked = false; // Same, for the RECT-only sprite fields (also locked in FILL mode).
 
 // COMP action button widths: Buttons cannot hug their caption, so the REMOVE / ADD widths are the
 // shared UI_ACTION_*_WIDTH_PX constants (markup uses size="action-remove" / "action-add" for the
@@ -163,6 +164,8 @@ typedef struct StateManagerUI
     // Sprite fields (SPRITE body of the COMP view); binding-owned (dynamic query/write)
     UIElement *sprite_size_tbox;        // Sprite size in world units (width, height)
     UIElement *sprite_offset_tbox;      // Offset of the sprite from the anchor (world units)
+    UIElement *sprite_texture_tbox;     // Texture path ("" = no texture: the polygon keeps drawing)
+    UIElement *sprite_tile_size_tbox;   // FILL + TILE: world units per tile (> 0)
 
     // Extrusion field (EXTRUSION body of the COMP view); binding-owned (dynamic query/write)
     UIElement *extrusion_height_tbox;   // Visual height of the footprint (world units, > 0)
@@ -824,8 +827,10 @@ static SpriteComponent *StateManager_SelectedSprite(void)
 // Sprite field keys for the shared sprite query/write pair below.
 enum
 {
-    SPRITE_FIELD_SIZE = 0,   // size (world units, both > 0)
-    SPRITE_FIELD_OFFSET = 1, // offset from the anchor (world units)
+    SPRITE_FIELD_SIZE = 0,      // size (world units, both > 0)
+    SPRITE_FIELD_OFFSET = 1,    // offset from the anchor (world units)
+    SPRITE_FIELD_TEXTURE = 2,   // texture path ("" = none)
+    SPRITE_FIELD_TILE_SIZE = 3, // world units per tile (> 0)
 };
 
 // DYNAMIC read for one field of the selected object's sprite. BIND_NONE when there is no sprite.
@@ -842,35 +847,140 @@ static BindingValue StateManager_QuerySpriteField(int key)
         return (BindingValue){ .type = BIND_VECTOR2D, .as.v = sprite->size };
     case SPRITE_FIELD_OFFSET:
         return (BindingValue){ .type = BIND_VECTOR2D, .as.v = sprite->offset };
+    case SPRITE_FIELD_TEXTURE:
+    {
+        // The registry owns the path string; a sprite with no texture shows an empty field.
+        const char *path = TextureRegistry_GetPath(sprite->texture_id);
+        return (BindingValue){ .type = BIND_STRING, .as.s = path ? path : "" };
+    }
+    case SPRITE_FIELD_TILE_SIZE:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = sprite->tile_size };
     default:
         return (BindingValue){ .type = BIND_NONE };
     }
 }
 
-// DYNAMIC write: validate and store a committed sprite field. Rejects (false, the caller reverts)
-// when there is no sprite, the value is not a finite vector, or the size has a non-positive side
-// (SpriteComponent_IsValid would then refuse the sprite and it would stop drawing).
+// DYNAMIC write: validate and store a committed sprite field. Rejects (false, the caller reverts) when there is no
+// sprite or the value would make the sprite invalid: a non-finite vector, a size with a non-positive side, a tile size
+// that is not positive, or a texture path that cannot be loaded. An empty path removes the texture, so the entity goes
+// back to drawing its polygon.
 static bool StateManager_WriteSpriteField(int key, BindingValue value)
 {
     SpriteComponent *sprite = StateManager_SelectedSprite();
-    if (!sprite || value.type != BIND_VECTOR2D || !isfinite(value.as.v.x) || !isfinite(value.as.v.y))
+    if (!sprite)
     {
         return false;
     }
     switch (key)
     {
     case SPRITE_FIELD_SIZE:
+    case SPRITE_FIELD_OFFSET:
+        if (value.type != BIND_VECTOR2D || !isfinite(value.as.v.x) || !isfinite(value.as.v.y))
+        {
+            return false;
+        }
+        if (key == SPRITE_FIELD_OFFSET)
+        {
+            sprite->offset = value.as.v;
+            return true;
+        }
         if (value.as.v.x <= 0.0f || value.as.v.y <= 0.0f)
         {
             return false;
         }
         sprite->size = value.as.v;
         return true;
-    case SPRITE_FIELD_OFFSET:
-        sprite->offset = value.as.v;
+    case SPRITE_FIELD_TEXTURE:
+    {
+        if (value.type != BIND_STRING || !value.as.s)
+        {
+            return false;
+        }
+        if (value.as.s[0] == '\0')
+        {
+            sprite->texture_id = INVALID_TEXTURE_ID;
+            return true;
+        }
+        // Load-once through the registry (which logs a failure); a path that does not load is rejected.
+        TextureId texture_id = TextureRegistry_LoadOrGet(value.as.s);
+        if (texture_id == INVALID_TEXTURE_ID)
+        {
+            return false;
+        }
+        sprite->texture_id = texture_id;
+        return true;
+    }
+    case SPRITE_FIELD_TILE_SIZE:
+        if (value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f <= 0.0f)
+        {
+            return false;
+        }
+        sprite->tile_size = value.as.f;
         return true;
     default:
         return false;
+    }
+}
+
+// Sprite chip keys: which setting a chip sets, packed with the value it sets (key = setting * 16 + value), so one
+// query and one click handler serve the mode and mapping chips.
+enum
+{
+    SPRITE_CHIP_MODE = 0,    // value is a SpriteMode
+    SPRITE_CHIP_MAPPING = 1, // value is a SpriteMapping
+};
+#define SPRITE_CHIP_KEY(setting, value) (((setting) * 16) + (value))
+
+// DYNAMIC read for one sprite chip: 1 when the primary entity's sprite uses that chip's value, so the active chip is
+// amber (0 with no selection or no sprite).
+static BindingValue StateManager_QuerySpriteChip(int chip_key)
+{
+    const SpriteComponent *sprite = StateManager_SelectedSprite();
+    int setting = chip_key / 16;
+    int value = chip_key % 16;
+    int current = !sprite ? -1 : (setting == SPRITE_CHIP_MODE ? sprite->mode : sprite->mapping);
+    return (BindingValue){ .type = BIND_INT, .as.i = (current == value) ? 1 : 0 };
+}
+
+// Click on a sprite mode or mapping chip: set that value on every selected entity that has a sprite (a bulk edit, like
+// the aim-mode chips). The packed chip key arrives through interaction_user_data.
+static void HandleSpriteChipClick(UIElement *button)
+{
+    if (!button)
+    {
+        return;
+    }
+    int chip_key = (int)(intptr_t)button->interaction_user_data;
+    int setting = chip_key / 16;
+    int value = chip_key % 16;
+    if ((setting == SPRITE_CHIP_MODE && value >= SPRITE_MODE_COUNT) ||
+        (setting == SPRITE_CHIP_MAPPING && value >= SPRITE_MAPPING_COUNT))
+    {
+        return;
+    }
+
+    int count = SelectionSet_Count();
+    for (int i = 0; i < count; i++)
+    {
+        TargetRef ref;
+        if (!SelectionSet_Get(i, &ref) || ref.kind != TARGET_KIND_ENTITY)
+        {
+            continue;
+        }
+        Newtonoid2d *object = PanelShared_ResolveEntityRef(ref);
+        SpriteComponent *sprite = (object && object->id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(object->id) : NULL;
+        if (!sprite)
+        {
+            continue;
+        }
+        if (setting == SPRITE_CHIP_MODE)
+        {
+            sprite->mode = (uint8_t)value;
+        }
+        else
+        {
+            sprite->mapping = (uint8_t)value;
+        }
     }
 }
 
@@ -1226,14 +1336,16 @@ static bool StateManager_BuildDefaultComponent(EntityComponentType type, EntityC
     }
     case ENTITY_COMPONENT_SPRITE:
     {
-        // A placeholder sprite: the stock smiley, one world unit square, untinted and flat. The
-        // texture path is a default only (there is no texture picker yet); the registry loads it once.
+        // A blank sprite: no texture (so the entity keeps its look until one is entered in COMP SPRITE), a RECT
+        // sprite one world unit square (resized to each entity's bounds when attached), untinted and flat.
         SpriteComponentParams sprite_params = {
             .size = {1.0f, 1.0f},
             .offset = {0.0f, 0.0f},
             .tint = {255, 255, 255, 255},
-            .upright = false};
-        snprintf(sprite_params.texture_path, sizeof(sprite_params.texture_path), "%s", "resources/sum_guy_0.png");
+            .upright = false,
+            .mode = SPRITE_MODE_RECT,
+            .mapping = SPRITE_MAPPING_STRETCH,
+            .tile_size = SPRITE_DEFAULT_TILE_SIZE};
         if (!SpriteComponent_Initialise(&comp.data.sprite, &sprite_params))
         {
             return false;
@@ -1332,7 +1444,13 @@ static void StateManager_ApplyComponentToSelection(EntityComponentType type, boo
         }
         if (present)
         {
-            EnqueueAttachComponent(o->id, &comp);
+            // A new sprite covers its entity: its size is the entity's bounds, so a texture entered later fits the shape.
+            EntityComponent entity_comp = comp;
+            if (type == ENTITY_COMPONENT_SPRITE && o->bounds_size.x > 0.0f && o->bounds_size.y > 0.0f)
+            {
+                entity_comp.data.sprite.size = o->bounds_size;
+            }
+            EnqueueAttachComponent(o->id, &entity_comp);
         }
         else
         {
@@ -1548,6 +1666,46 @@ static void StateManager_RegisterElements(UIElement *root)
     {
         BindTextboxDynamic(s_sm_ui.sprite_offset_tbox, BIND_VECTOR2D, 2,
                            StateManager_QuerySpriteField, StateManager_WriteSpriteField, SPRITE_FIELD_OFFSET);
+    }
+    s_sm_ui.sprite_texture_tbox = StateManager_Find(root, "sm_sprite_texture");
+    if (s_sm_ui.sprite_texture_tbox)
+    {
+        BindTextboxDynamic(s_sm_ui.sprite_texture_tbox, BIND_STRING, 0,
+                           StateManager_QuerySpriteField, StateManager_WriteSpriteField, SPRITE_FIELD_TEXTURE);
+    }
+    s_sm_ui.sprite_tile_size_tbox = StateManager_Find(root, "sm_sprite_tile_size");
+    if (s_sm_ui.sprite_tile_size_tbox)
+    {
+        BindTextboxDynamic(s_sm_ui.sprite_tile_size_tbox, BIND_FLOAT, 2,
+                           StateManager_QuerySpriteField, StateManager_WriteSpriteField, SPRITE_FIELD_TILE_SIZE);
+    }
+
+    // Sprite mode and mapping chips: the packed chip key rides in interaction_user_data and keys the query, exactly
+    // like the aim-mode chips below.
+    static const struct
+    {
+        const char *id;
+        int key;
+    } s_sprite_chips[] = {
+        {"sm_sprite_mode_rect", SPRITE_CHIP_KEY(SPRITE_CHIP_MODE, SPRITE_MODE_RECT)},
+        {"sm_sprite_mode_fill", SPRITE_CHIP_KEY(SPRITE_CHIP_MODE, SPRITE_MODE_FILL)},
+        {"sm_sprite_mapping_stretch", SPRITE_CHIP_KEY(SPRITE_CHIP_MAPPING, SPRITE_MAPPING_STRETCH)},
+        {"sm_sprite_mapping_tile", SPRITE_CHIP_KEY(SPRITE_CHIP_MAPPING, SPRITE_MAPPING_TILE)},
+    };
+    for (size_t i = 0; i < ARRAY_COUNT(s_sprite_chips); i++)
+    {
+        UIElement *chip = StateManager_Find(root, s_sprite_chips[i].id);
+        if (!chip)
+        {
+            continue;
+        }
+        chip->on_click = HandleSpriteChipClick;
+        chip->interaction_user_data = (void *)(intptr_t)s_sprite_chips[i].key;
+        Binding binding = {
+            .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT,
+                        .query = StateManager_QuerySpriteChip, .query_key = s_sprite_chips[i].key},
+        };
+        chip->data.button.binding = Binding_Create(binding);
     }
 
     // Light fields: float query/write pairs over the selected object's light (heading in degrees, strength, ambient).
@@ -1816,11 +1974,21 @@ static void RefreshPhysView(Newtonoid2d *object)
         }
         WriteTextboxText(s_sm_ui.sprite_size_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.sprite_offset_tbox, UI_NO_VALUE_TEXT);
+        WriteTextboxText(s_sm_ui.sprite_texture_tbox, UI_NO_VALUE_TEXT);
+        WriteTextboxText(s_sm_ui.sprite_tile_size_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.extrusion_height_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.light_heading_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.light_strength_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.light_ambient_tbox, UI_NO_VALUE_TEXT);
     }
+
+    // The RECT-only sprite fields (Size, Offset) are locked whenever the others are, and also while the primary
+    // entity's sprite is FILL, where they have no effect. Checked every frame because a chip click changes the mode
+    // without changing the layout; the cached state makes it a no-op unless it flips.
+    const SpriteComponent *sprite = StateManager_SelectedSprite();
+    UIElement *rect_fields[] = {s_sm_ui.sprite_size_tbox, s_sm_ui.sprite_offset_tbox};
+    PanelShared_SetFieldsLocked(rect_fields, ARRAY_COUNT(rect_fields), &s_sm_rect_fields_locked,
+                                s_sm_fields_locked || (sprite && sprite->mode == SPRITE_MODE_FILL));
 
     // Refresh the component value fields (portal, relation).
     RefreshComponentsSection(object);
@@ -2097,7 +2265,8 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.launcher_angle_tbox, s_sm_ui.launcher_muzzle_tbox, s_sm_ui.launcher_cooldown_tbox,
         s_sm_ui.launcher_recoil_tbox, s_sm_ui.launcher_energy_tbox, s_sm_ui.launcher_speed_tbox,
         s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_target_tbox, s_sm_ui.launcher_elevation_tbox,
-        s_sm_ui.sprite_size_tbox, s_sm_ui.sprite_offset_tbox, s_sm_ui.extrusion_height_tbox,
+        s_sm_ui.sprite_texture_tbox, s_sm_ui.sprite_tile_size_tbox,
+        s_sm_ui.extrusion_height_tbox,
         s_sm_ui.light_heading_tbox, s_sm_ui.light_strength_tbox, s_sm_ui.light_ambient_tbox,
     };
     // (The template name fields are always read-only, so they are deliberately not in this list.)
@@ -2270,6 +2439,7 @@ void DestroyStateManagerSystem(void)
     s_sm_entity_tab = 0;
     s_sm_shown_view = SM_SHOWN_UNKNOWN;
     s_sm_fields_locked = false;
+    s_sm_rect_fields_locked = false;
     s_sm_layout_signature_valid = false;
     s_sm_geometry_rows_enabled = STATE_MANAGER_GEOMETRY_ROW_COUNT;
 }

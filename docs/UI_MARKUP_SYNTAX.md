@@ -266,7 +266,7 @@ internally, without a label or row wrapper.
 
 | Attribute | Values | Meaning |
 | --- | --- | --- |
-| `type` | `integer` \| `float` (default) \| `vector2` | How the value is parsed/formatted. |
+| `type` | `integer` \| `float` (default) \| `vector2` \| `text` | How the value is parsed/formatted. |
 | `io` | `readonly` \| `safe` \| `raw` (default) | Read-only, edit-with-validation, or raw-editable. |
 | `binding` | resolver name | Value source (and optionally a write sink for editable fields). |
 | `value` | string | Optional initial value. Parsed per `type` and seeded into the bound target (when the binding has a writable address) and shown in the field. |
@@ -286,7 +286,7 @@ sugar for a label + input laid out side by side. Roughly equivalent to:
 | Attribute | Values | Meaning |
 | --- | --- | --- |
 | `label` | string | The field label (left side). |
-| `type` | `integer` \| `float` (default) \| `vector2` | Value parse/format type. |
+| `type` | `integer` \| `float` (default) \| `vector2` \| `text` | Value parse/format type. `text` is free text up to 63 characters (for example a file path). |
 | `io` | `readonly` \| `safe` \| `raw` (default) | Input editability. |
 | `binding` | resolver name | Value source (and optional write sink). |
 | `value` | string | Optional initial value. Parsed per `type` and seeded into the bound target (when the binding has a writable address) and shown in the field. |

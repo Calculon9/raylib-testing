@@ -44,6 +44,14 @@ void DrawTextureInWorld(TextureId texture_id, Vector2d world_centre, Vector2d wo
 void DrawUprightSpriteInWorld(TextureId texture_id, Vector2d ground_position, Vector2d world_size,
                               Matrix3x3 space_to_pixel_mtx, ColourRgba tint, float world_rotation_radians);
 
+// Fill the polygon `world_vertices` (`count` of them, any winding, convex or concave) with a texture: vertex i takes
+// texture coordinate `uvs[i]` (0..1 covers the texture once; larger values repeat it). The polygon is ear-clipped into
+// triangles; under a projective (tilted camera) matrix each triangle is split into smaller ones where its depth varies,
+// so the texture does not warp, and pieces on or behind the near plane are skipped. Transparent texels show what is
+// already drawn. No-op if `texture_id` resolves to no texture.
+void DrawTexturedPolygonInWorld(TextureId texture_id, const Vector2d *world_vertices, const Vector2d *uvs, int count,
+                                Matrix3x3 space_to_pixel_mtx, ColourRgba tint);
+
 // ---- Extruded polygons ----------------------------------------------------------------------------
 // A footprint polygon drawn as a solid under a tilted (projective) camera. `up_column` is the world's height column
 // (ResolveWorldHeightColumn); with it, a point lifted by h projects from  M*(x, y, 1) + h * up_column.

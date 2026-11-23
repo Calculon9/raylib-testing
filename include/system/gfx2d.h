@@ -53,6 +53,14 @@ void Gfx_DrawTexturedQuad(TextureId texture, Vector2d top_left, Vector2d bottom_
                           Vector2d bottom_right, Vector2d top_right,
                           float u0, float v0, float u1, float v1, ColourRgba tint);
 
+// A textured triangle with pixel corners a, b, c and their texture coordinates uv_a, uv_b, uv_c (0..1 covers the
+// texture once; values outside repeat it, as the texture wraps). Winding matters exactly as for Gfx_DrawTriangle:
+// counter-clockwise on screen (y down) or it is culled. Texture coordinates interpolate linearly across the triangle,
+// so callers split a strongly foreshortened surface into smaller triangles. Silently does nothing when `texture` is
+// unset or unknown.
+void Gfx_DrawTexturedTriangle(TextureId texture, Vector2d a, Vector2d b, Vector2d c,
+                              Vector2d uv_a, Vector2d uv_b, Vector2d uv_c, ColourRgba tint);
+
 // Debug text in the engine's default font with its top-left at `position`. `size` is the glyph
 // height in pixels and `spacing` the extra gap between glyphs. Embedded '\n' starts a new line.
 void Gfx_DrawText(const char *text, Vector2d position, float size, float spacing, ColourRgba colour);

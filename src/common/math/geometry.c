@@ -642,6 +642,98 @@ float Polygon_SignedArea(const Vector2d *vertices, int vertex_count)
     return (float)(twice_area * 0.5);
 }
 
+// Whether point p lies inside (or on) triangle a, b, c, for a polygon whose winding has sign winding_sign.
+static bool PointInTriangleWithWinding(Vector2d p, Vector2d a, Vector2d b, Vector2d c, float winding_sign)
+{
+    const float epsilon = 0.000001f;
+    return (CrossOfThree(a, b, p) * winding_sign >= -epsilon) && (CrossOfThree(b, c, p) * winding_sign >= -epsilon) &&
+           (CrossOfThree(c, a, p) * winding_sign >= -epsilon);
+}
+
+// Ear clipping: repeatedly cut off a corner ("ear") that turns with the polygon's winding and holds no other vertex,
+// until three vertices remain. O(n^3) in the worst case, which is fine for MAX_SHAPE_VERTICES.
+int Polygon_Triangulate(const Vector2d *vertices, int vertex_count, int *out_indices)
+{
+    const float epsilon = 0.000001f;
+    if (!vertices || !out_indices || vertex_count < 3 || vertex_count > MAX_SHAPE_VERTICES)
+    {
+        return 0;
+    }
+
+    // The signed area gives the winding, so the convex-corner test works for either vertex order.
+    float signed_area = Polygon_SignedArea(vertices, vertex_count);
+    if (fabsf(signed_area) <= epsilon)
+    {
+        return 0;
+    }
+    float winding_sign = signed_area > 0.0f ? 1.0f : -1.0f;
+
+    // Indices of the vertices not yet cut away, in polygon order.
+    int remaining[MAX_SHAPE_VERTICES];
+    for (int i = 0; i < vertex_count; i++)
+    {
+        remaining[i] = i;
+    }
+
+    int triangle_count = 0;
+    int remaining_count = vertex_count;
+    int iterations_left = vertex_count * vertex_count;
+    while (remaining_count > 3 && iterations_left-- > 0)
+    {
+        bool ear_found = false;
+        for (int position = 0; position < remaining_count; position++)
+        {
+            int previous = remaining[(position + remaining_count - 1) % remaining_count];
+            int current = remaining[position];
+            int next = remaining[(position + 1) % remaining_count];
+
+            // An ear must turn with the winding: a reflex corner would spill outside the outline.
+            if (CrossOfThree(vertices[previous], vertices[current], vertices[next]) * winding_sign <= epsilon)
+            {
+                continue;
+            }
+            // ...and must hold no other remaining vertex, or its triangle would overlap the rest of a concave shape.
+            bool holds_vertex = false;
+            for (int test = 0; test < remaining_count && !holds_vertex; test++)
+            {
+                int index = remaining[test];
+                holds_vertex = index != previous && index != current && index != next &&
+                               PointInTriangleWithWinding(vertices[index], vertices[previous], vertices[current],
+                                                          vertices[next], winding_sign);
+            }
+            if (holds_vertex)
+            {
+                continue;
+            }
+
+            out_indices[(triangle_count * 3) + 0] = previous;
+            out_indices[(triangle_count * 3) + 1] = current;
+            out_indices[(triangle_count * 3) + 2] = next;
+            triangle_count++;
+            for (int shift = position; shift < remaining_count - 1; shift++)
+            {
+                remaining[shift] = remaining[shift + 1];
+            }
+            remaining_count--;
+            ear_found = true;
+            break;
+        }
+        if (!ear_found)
+        {
+            return triangle_count; // A self-crossing outline has no valid ear: stop rather than escape its boundary.
+        }
+    }
+
+    if (remaining_count == 3)
+    {
+        out_indices[(triangle_count * 3) + 0] = remaining[0];
+        out_indices[(triangle_count * 3) + 1] = remaining[1];
+        out_indices[(triangle_count * 3) + 2] = remaining[2];
+        triangle_count++;
+    }
+    return triangle_count;
+}
+
 // Area centroid: each fan triangle (v0, v[i], v[i+1]) has centroid (v0 + v[i] + v[i+1]) / 3 and weight equal to its
 // signed area, so the polygon centroid is the area-weighted mean (exact for any simple polygon, convex or not).
 Vector2d Polygon_AreaCentroid(const Vector2d *vertices, int vertex_count)

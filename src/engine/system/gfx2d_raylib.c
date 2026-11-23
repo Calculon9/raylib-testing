@@ -109,6 +109,34 @@ void Gfx_DrawTexturedQuad(TextureId texture_id, Vector2d top_left, Vector2d bott
     rlSetTexture(0);
 }
 
+void Gfx_DrawTexturedTriangle(TextureId texture_id, Vector2d a, Vector2d b, Vector2d c,
+                              Vector2d uv_a, Vector2d uv_b, Vector2d uv_c, ColourRgba tint)
+{
+    const Texture2D *texture = TextureRegistry_Get(texture_id);
+    if (texture == NULL)
+    {
+        return; // Unset/unknown texture: silent, as in Gfx_DrawTexture.
+    }
+
+    // Submitted as a QUAD whose last corner repeats the third, the trick raylib's own textured triangles use. A
+    // separate RL_TRIANGLES draw would not work: rlBegin starts a new draw call when the primitive mode changes, and
+    // that call takes the default (white) texture, discarding the rlSetTexture above, so the triangle would be white.
+    rlSetTexture(texture->id);
+    rlBegin(RL_QUADS);
+    rlColor4ub(tint.r, tint.g, tint.b, tint.a);
+    rlNormal3f(0.0f, 0.0f, 1.0f);
+    rlTexCoord2f((float)uv_a.x, (float)uv_a.y);
+    rlVertex2f((float)a.x, (float)a.y);
+    rlTexCoord2f((float)uv_b.x, (float)uv_b.y);
+    rlVertex2f((float)b.x, (float)b.y);
+    rlTexCoord2f((float)uv_c.x, (float)uv_c.y);
+    rlVertex2f((float)c.x, (float)c.y);
+    rlTexCoord2f((float)uv_c.x, (float)uv_c.y);
+    rlVertex2f((float)c.x, (float)c.y);
+    rlEnd();
+    rlSetTexture(0);
+}
+
 void Gfx_DrawText(const char *text, Vector2d position, float size, float spacing, ColourRgba colour)
 {
     DrawTextEx(font, text, ToVector2(position), size, spacing, ToColor(colour));

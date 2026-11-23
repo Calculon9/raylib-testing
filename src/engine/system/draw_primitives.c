@@ -322,6 +322,114 @@ static void DrawTexturedGroundQuad(TextureId texture_id, Vector2d top_left, Vect
     }
 }
 
+// Project one world-space triangle and submit it textured, flipped if needed so it is counter-clockwise on screen
+// (y down) and survives face culling: the triangulator keeps the polygon's own winding, which can be either.
+static void SubmitTexturedTriangle(TextureId texture_id, const Vector2d world[3], const Vector2d uv[3],
+                                   Matrix3x3 tfrm_mtx, ColourRgba tint)
+{
+    Vector2d a = TransformCoordinates(tfrm_mtx, world[0]);
+    Vector2d b = TransformCoordinates(tfrm_mtx, world[1]);
+    Vector2d c = TransformCoordinates(tfrm_mtx, world[2]);
+    float cross = ((b.x - a.x) * (c.y - a.y)) - ((b.y - a.y) * (c.x - a.x));
+    if (cross < 0.0f)
+    {
+        Gfx_DrawTexturedTriangle(texture_id, a, b, c, uv[0], uv[1], uv[2], tint);
+    }
+    else if (cross > 0.0f)
+    {
+        Gfx_DrawTexturedTriangle(texture_id, a, c, b, uv[0], uv[2], uv[1], tint);
+    }
+}
+
+// Draw one world-space textured triangle. Under a projective matrix it is split into an n x n grid of smaller
+// triangles (n grows with the relative depth change across it, as for DrawTexturedGroundQuad), because texture
+// coordinates only interpolate linearly on screen; pieces with a corner on or behind the near plane are skipped.
+static void DrawTexturedWorldTriangle(TextureId texture_id, const Vector2d world[3], const Vector2d uv[3],
+                                      Matrix3x3 tfrm_mtx, ColourRgba tint)
+{
+    if (!MatrixIsProjective(tfrm_mtx))
+    {
+        SubmitTexturedTriangle(texture_id, world, uv, tfrm_mtx, tint);
+        return;
+    }
+
+    const float near_w = CAMERA_NEAR_DEPTH_RATIO;
+    const int max_subdivisions = 8;
+    float w0 = MatrixW_3x3_Vector2d(tfrm_mtx, world[0]);
+    float w1 = MatrixW_3x3_Vector2d(tfrm_mtx, world[1]);
+    float w2 = MatrixW_3x3_Vector2d(tfrm_mtx, world[2]);
+    float w_min = fminf(w0, fminf(w1, w2));
+    float w_max = fmaxf(w0, fmaxf(w1, w2));
+    if (w_max < near_w)
+    {
+        return; // Entirely behind the near plane.
+    }
+    int n = (w_min < near_w) ? max_subdivisions : 1 + (int)(((w_max - w_min) / w_min) * 6.0f);
+    if (n > max_subdivisions)
+    {
+        n = max_subdivisions;
+    }
+
+    // Grid point (i, j) = corner 0 + i/n along edge 0->1 + j/n along edge 0->2 (barycentric steps), the same for the
+    // texture coordinates. Each grid cell holds an "upright" triangle and, except on the diagonal, an inverted one.
+    Vector2d edge_1 = {(world[1].x - world[0].x) / (float)n, (world[1].y - world[0].y) / (float)n};
+    Vector2d edge_2 = {(world[2].x - world[0].x) / (float)n, (world[2].y - world[0].y) / (float)n};
+    Vector2d uv_1 = {(uv[1].x - uv[0].x) / (float)n, (uv[1].y - uv[0].y) / (float)n};
+    Vector2d uv_2 = {(uv[2].x - uv[0].x) / (float)n, (uv[2].y - uv[0].y) / (float)n};
+    for (int i = 0; i < n; i++)
+    {
+        for (int j = 0; i + j < n; j++)
+        {
+            // The (up to) two triangles of this cell, as grid offsets from (i, j).
+            static const int cell_triangles[2][3][2] = {{{0, 0}, {1, 0}, {0, 1}}, {{1, 0}, {1, 1}, {0, 1}}};
+            int triangle_total = (i + j < n - 1) ? 2 : 1;
+            for (int t = 0; t < triangle_total; t++)
+            {
+                Vector2d piece[3];
+                Vector2d piece_uv[3];
+                bool in_front = true;
+                for (int k = 0; k < 3; k++)
+                {
+                    float gi = (float)(i + cell_triangles[t][k][0]);
+                    float gj = (float)(j + cell_triangles[t][k][1]);
+                    piece[k] = (Vector2d){world[0].x + (edge_1.x * gi) + (edge_2.x * gj),
+                                          world[0].y + (edge_1.y * gi) + (edge_2.y * gj)};
+                    piece_uv[k] = (Vector2d){uv[0].x + (uv_1.x * gi) + (uv_2.x * gj),
+                                             uv[0].y + (uv_1.y * gi) + (uv_2.y * gj)};
+                    in_front = in_front && MatrixW_3x3_Vector2d(tfrm_mtx, piece[k]) >= near_w;
+                }
+                if (in_front)
+                {
+                    SubmitTexturedTriangle(texture_id, piece, piece_uv, tfrm_mtx, tint);
+                }
+            }
+        }
+    }
+}
+
+void DrawTexturedPolygonInWorld(TextureId texture_id, const Vector2d *world_vertices, const Vector2d *uvs, int count,
+                                Matrix3x3 space_to_pixel_mtx, ColourRgba tint)
+{
+    if (!world_vertices || !uvs || count < 3 || count > MAX_SHAPE_VERTICES || texture_id == INVALID_TEXTURE_ID)
+    {
+        return;
+    }
+
+    int triangles[3 * (MAX_SHAPE_VERTICES - 2)];
+    int triangle_count = Polygon_Triangulate(world_vertices, count, triangles);
+    for (int i = 0; i < triangle_count; i++)
+    {
+        Vector2d world[3];
+        Vector2d uv[3];
+        for (int k = 0; k < 3; k++)
+        {
+            world[k] = world_vertices[triangles[(i * 3) + k]];
+            uv[k] = uvs[triangles[(i * 3) + k]];
+        }
+        DrawTexturedWorldTriangle(texture_id, world, uv, space_to_pixel_mtx, tint);
+    }
+}
+
 // Draw a whole texture as a world-space quad (see the A3-limitation note on the declaration in
 // draw_primitives.h). Under an affine matrix it decomposes the world->pixel matrix into the position +
 // per-axis size + single-rotation model Gfx_DrawTexture understands, then issues one Gfx_DrawTexture

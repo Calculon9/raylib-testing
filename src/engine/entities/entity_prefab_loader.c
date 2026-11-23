@@ -384,7 +384,8 @@ static bool ParseHealthComponent(const cJSON *health, HealthComponentParams *out
 // Parse a "sprite" block (shared with the projectile templates through prefab_json.h). Reads a
 // required non-empty "texture_path" string, a positive two-element "size" array, an optional
 // two-element "offset" array (default {0,0}), an optional four-element RGBA "tint" array
-// (0-255 ints, default white) and an optional boolean "upright" (default false). "size" is required when default_size is NULL; otherwise an absent
+// (0-255 ints, default white), an optional boolean "upright" (default false), and optional "mode" ("rect" / "fill"),
+// "mapping" ("stretch" / "tile") and positive "tile_size" (default 1). "size" is required when default_size is NULL; otherwise an absent
 // "size" takes *default_size (a present but malformed size is still an error). The path is copied
 // into the inline buffer so the resulting params retain no pointer into the parsed cJSON document
 // (which is freed before the catalogue uses them).
@@ -471,6 +472,25 @@ bool ParsePrefabSprite(const cJSON *sprite, const Vector2d *default_size, Sprite
 			return false;
 		}
 		result.upright = cJSON_IsTrue(upright);
+	}
+
+	// mode / mapping: optional names ("rect" or "fill", "stretch" or "tile"); an unknown name is an error.
+	const cJSON *mode = cJSON_GetObjectItemCaseSensitive(sprite, "mode");
+	if (mode && !SpriteMode_FromName(cJSON_GetStringValue(mode), &result.mode))
+	{
+		return false;
+	}
+	const cJSON *mapping = cJSON_GetObjectItemCaseSensitive(sprite, "mapping");
+	if (mapping && !SpriteMapping_FromName(cJSON_GetStringValue(mapping), &result.mapping))
+	{
+		return false;
+	}
+	// tile_size: optional positive world units per tile (FILL + TILE); default SPRITE_DEFAULT_TILE_SIZE.
+	result.tile_size = SPRITE_DEFAULT_TILE_SIZE;
+	const cJSON *tile_size = cJSON_GetObjectItemCaseSensitive(sprite, "tile_size");
+	if (tile_size && (!ReadPrefabFloat(tile_size, 0.0, 1000.0, &result.tile_size) || result.tile_size <= 0.0f))
+	{
+		return false;
 	}
 
 	*out_params = result;

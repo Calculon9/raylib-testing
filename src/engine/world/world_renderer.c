@@ -107,7 +107,7 @@ static bool NewtonoidIsPotentiallyVisible(const Newtonoid2d *newtonoid, const Sp
     // Anchor-to-furthest-vertex distance is bounded by the sum of the AABB extents; the bounding
     // radius is added as a second safeguard against a stale AABB.
     float half_extent = newtonoid->bounds_size.x + newtonoid->bounds_size.y + newtonoid->radius;
-    if (sprite != NULL && sprite->texture_id != INVALID_TEXTURE_ID)
+    if (SpriteComponent_DrawsRect(sprite))
     {
         half_extent += (float)VectorMagnitude_2d(sprite->offset) + (float)VectorMagnitude_2d(sprite->size);
     }
@@ -131,27 +131,6 @@ static bool NewtonoidIsPotentiallyVisible(const Newtonoid2d *newtonoid, const Sp
     return (centre.x + half_extent >= view_min.x) && (centre.x - half_extent <= view_max.x) &&
            (centre.y + half_extent >= view_min.y) && (centre.y - half_extent <= view_max.y);
 }
-
-static float CalculatePolygonCross(Vector2d point_a, Vector2d point_b, Vector2d point_c)
-{
-    Vector2d edge_ab = VectorDiff_2d(point_b, point_a);
-    Vector2d edge_ac = VectorDiff_2d(point_c, point_a);
-    return (edge_ab.x * edge_ac.y) - (edge_ab.y * edge_ac.x);
-}
-
-static bool PointIsInsideTriangle(Vector2d point, Vector2d point_a, Vector2d point_b,
-                                  Vector2d point_c, float winding_sign)
-{
-    const float epsilon = 0.000001f;
-    float cross_ab = CalculatePolygonCross(point_a, point_b, point);
-    float cross_bc = CalculatePolygonCross(point_b, point_c, point);
-    float cross_ca = CalculatePolygonCross(point_c, point_a, point);
-
-    return (cross_ab * winding_sign >= -epsilon) &&
-           (cross_bc * winding_sign >= -epsilon) &&
-           (cross_ca * winding_sign >= -epsilon);
-}
-
 
 // Convex hull of world-space vertices for the hull gizmo. Delegates to the shared geometry-module hull.
 static int BuildConvexHull(Vector2d *vertices, int vertices_count, Vector2d *out_hull)
@@ -415,120 +394,46 @@ void WorldRenderer_DrawMarquee(void)
     Gfx_DrawRectOutline((Vector2d){x, y}, (Vector2d){w, h}, 1.0f, marquee_line_colour);
 }
 
-// Fill a simple polygon with ear-clipped triangles so concave outlines remain
-// inside their authored boundary instead of relying on a crossing fan.
+// Fill a simple polygon with ear-clipped triangles (Polygon_Triangulate) so concave outlines remain inside their
+// authored boundary instead of relying on a crossing fan. A malformed outline fills only the triangles found before
+// the failure. Each triangle is submitted reversed (a, c, b), exactly as the fill always has, which keeps the
+// polygon's triangles front-facing on screen.
 static void DrawPolygonFill(Vector2d *vertices, int vertices_count, Vector2d offset,
                             Matrix3x3 space_to_pixel_mtx, ColourRgba fill)
 {
-    const float epsilon = 0.000001f;
     if (!vertices || vertices_count < 3)
     {
         return;
     }
-
     if (vertices_count > MAX_SHAPE_VERTICES)
     {
         vertices_count = MAX_SHAPE_VERTICES;
     }
 
-    // The signed area identifies the polygon winding so convex-ear tests work
-    // for both clockwise and counter-clockwise vertex orderings.
-    float signed_area = Polygon_SignedArea(vertices, vertices_count);
-    if (fabsf(signed_area) <= epsilon)
+    int triangles[3 * (MAX_SHAPE_VERTICES - 2)];
+    int triangle_count = Polygon_Triangulate(vertices, vertices_count, triangles);
+    for (int i = 0; i < triangle_count; i++)
     {
-        return;
-    }
-
-    // Keep the caller's vertex order unchanged while removing ears from this
-    // local list of active polygon vertices.
-    int remaining_indices[MAX_SHAPE_VERTICES];
-    for (int vertex_index = 0; vertex_index < vertices_count; vertex_index++)
-    {
-        remaining_indices[vertex_index] = vertex_index;
-    }
-
-    float winding_sign = signed_area > 0.0f ? 1.0f : -1.0f;
-    int remaining_count = vertices_count;
-    int iterations_remaining = vertices_count * vertices_count;
-    while (remaining_count > 3 && iterations_remaining-- > 0)
-    {
-        bool ear_found = false;
-        for (int current_position = 0; current_position < remaining_count; current_position++)
-        {
-            int previous_position = (current_position + remaining_count - 1) % remaining_count;
-            int next_position = (current_position + 1) % remaining_count;
-            int previous_index = remaining_indices[previous_position];
-            int current_index = remaining_indices[current_position];
-            int next_index = remaining_indices[next_position];
-
-            Vector2d point_previous = vertices[previous_index];
-            Vector2d point_current = vertices[current_index];
-            Vector2d point_next = vertices[next_index];
-
-            // An ear must turn with the polygon winding; reflex corners cannot be removed without extending the fill outside the outline.
-            float corner_cross = CalculatePolygonCross(point_previous, point_current, point_next);
-            if (corner_cross * winding_sign <= epsilon)
-            {
-                continue;
-            }
-
-            // Reject candidate ears containing another active polygon vertex - prevents overlapping triangles inside concave regions.
-            bool contains_vertex = false;
-            for (int test_position = 0; test_position < remaining_count; test_position++)
-            {
-                int test_index = remaining_indices[test_position];
-                if (test_index == previous_index || test_index == current_index || test_index == next_index)
-                {
-                    continue;
-                }
-
-                if (PointIsInsideTriangle(vertices[test_index], point_previous,
-                                          point_current, point_next, winding_sign))
-                {
-                    contains_vertex = true;
-                    break;
-                }
-            }
-
-            if (contains_vertex)
-            {
-                continue;
-            }
-
-            // Submit the accepted triangle; it is transformed (and, under a tilted camera, clipped to
-            // the near plane) on its way to pixel space.
-            Vector2d world_previous = VectorSum_2d(point_previous, offset);
-            Vector2d world_current = VectorSum_2d(point_current, offset);
-            Vector2d world_next = VectorSum_2d(point_next, offset);
-            DrawTransformedTriangleFill(world_previous, world_next, world_current, space_to_pixel_mtx, fill);
-
-            for (int shift_position = current_position; shift_position < remaining_count - 1; shift_position++)
-            {
-                remaining_indices[shift_position] = remaining_indices[shift_position + 1];
-            }
-            remaining_count--;
-            ear_found = true;
-            break;
-        }
-
-        if (!ear_found)
-        {
-            // A malformed or self-intersecting outline has no valid ear; stop
-            // rather than drawing triangles that could escape its boundary.
-            return;
-        }
-    }
-
-    if (remaining_count == 3)
-    {
-        // The final three active vertices form the last triangle in the fill.
-        Vector2d point_a = VectorSum_2d(vertices[remaining_indices[0]], offset);
-        Vector2d point_b = VectorSum_2d(vertices[remaining_indices[1]], offset);
-        Vector2d point_c = VectorSum_2d(vertices[remaining_indices[2]], offset);
-        DrawTransformedTriangleFill(point_a, point_c, point_b, space_to_pixel_mtx, fill);
+        // Transformed (and, under a tilted camera, clipped to the near plane) on the way to pixel space.
+        Vector2d a = VectorSum_2d(vertices[triangles[(i * 3) + 0]], offset);
+        Vector2d b = VectorSum_2d(vertices[triangles[(i * 3) + 1]], offset);
+        Vector2d c = VectorSum_2d(vertices[triangles[(i * 3) + 2]], offset);
+        DrawTransformedTriangleFill(a, c, b, space_to_pixel_mtx, fill);
     }
 }
 
+// Draw the closed outline of a polygon (vertices plus offset) in `line_colour`.
+static void DrawPolygonOutline(const Vector2d *vertices, int vertices_count, Vector2d offset,
+                               Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour)
+{
+    for (int i = 0; i < vertices_count; i++)
+    {
+        Vector2d start = VectorSum_2d(vertices[i], offset);
+        Vector2d end = VectorSum_2d(vertices[(i + 1) % vertices_count], offset);
+        DrawTransformedLineV(start, end, space_to_pixel_mtx, line_colour);
+    }
+}
+// Draw a polygon (vertices plus offset): the ear-clipped fill, then the closed outline over it.
 static void DrawObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
                         Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
                         ColourRgba fill_colour)
@@ -537,23 +442,9 @@ static void DrawObjectVertices(Vector2d *local_vertices, int vertices_count, Vec
     {
         return;
     }
-
-    Vector2d vertice_start = VectorSum_2d(local_vertices[0], offset);
-    Vector2d vertice_start_cache = vertice_start;
-    DrawPolygonFill(local_vertices, vertices_count, offset,
-                    space_to_pixel_mtx, fill_colour);
-
-    for (int i = 1; i < vertices_count; i++)
-    {
-        Vector2d vertice_end = VectorSum_2d(local_vertices[i], offset);
-        DrawTransformedLineV(vertice_start, vertice_end, space_to_pixel_mtx, line_colour);
-
-        vertice_start = vertice_end;
-    }
-
-    DrawTransformedLineV(vertice_start, vertice_start_cache, space_to_pixel_mtx, line_colour);
+    DrawPolygonFill(local_vertices, vertices_count, offset, space_to_pixel_mtx, fill_colour);
+    DrawPolygonOutline(local_vertices, vertices_count, offset, space_to_pixel_mtx, line_colour);
 }
-
 static void DrawRotatedObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
                                Vector2d axis_x, Vector2d axis_y,
                                Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
@@ -1068,7 +959,8 @@ typedef enum EntityDrawKind
     ENTITY_DRAW_POLYGON = 0,     // The filled, outlined footprint polygon
     ENTITY_DRAW_FLAT_SPRITE,     // A texture lying on the ground, turning with the entity
     ENTITY_DRAW_UPRIGHT_SPRITE,  // A texture standing up off the ground (a billboard under a tilted camera)
-    ENTITY_DRAW_BUILDING         // An extruded solid: walls far to near, then the roof (tilted camera only)
+    ENTITY_DRAW_BUILDING,        // An extruded solid: walls far to near, then the roof (tilted camera only)
+    ENTITY_DRAW_TEXTURED_POLYGON // A FILL sprite: the polygon filled with the texture, then its outline
 } EntityDrawKind;
 
 // One entity's body, resolved once so it can be drawn at once or queued and drawn later in depth order. Everything
@@ -1080,11 +972,13 @@ typedef struct EntityDrawItem
     float z;                    // Height above the ground (2.5D): the body is drawn raised by it
     EntityDrawKind kind;
     const Newtonoid2d *entity;  // Source of the polygon, colours and rotation
-    TextureId texture_id;       // Sprite kinds only
+    TextureId texture_id;       // Sprite and textured-polygon kinds
     Vector2d sprite_centre;     // Sprite kinds only: the sprite's ground position (anchor plus rotated offset)
     Vector2d sprite_size;       // Sprite kinds only
-    ColourRgba tint;            // Sprite kinds only
+    ColourRgba tint;            // Sprite and textured-polygon kinds
     float height;               // Building only: the extrusion height
+    SpriteMapping mapping;      // Textured polygon only: stretch over the bounds, or tile
+    float tile_size;            // Textured polygon only: world units per tile
 } EntityDrawItem;
 
 // Per-call capacity of the depth queue. An item past the cap is drawn at once (unsorted) rather than dropped.
@@ -1113,7 +1007,9 @@ static EntityDrawItem ResolveEntityDrawItem(const Newtonoid2d *newtonoid, const 
     EntityDrawItem item = {.z = newtonoid->z, .kind = ENTITY_DRAW_POLYGON, .entity = newtonoid};
     Vector2d ground_point = newtonoid->anchor_position;
 
-    if (sprite != NULL && sprite->texture_id != INVALID_TEXTURE_ID)
+    // A FILL sprite keeps the polygon as the body (its texture is mapped onto it), so only a RECT sprite becomes a
+    // sprite item.
+    if (SpriteComponent_DrawsRect(sprite))
     {
         // Sprite centre = anchor + offset rotated into the entity's basis (local_axis_x/y), the SAME basis the polygon
         // uses, so the sprite rides the entity's rotation identically.
@@ -1131,6 +1027,14 @@ static EntityDrawItem ResolveEntityDrawItem(const Newtonoid2d *newtonoid, const 
         item.kind = ENTITY_DRAW_BUILDING;
         item.height = extrusion->height;
     }
+    else if (SpriteComponent_HasTexture(sprite) && sprite->mode == SPRITE_MODE_FILL)
+    {
+        item.kind = ENTITY_DRAW_TEXTURED_POLYGON;
+        item.texture_id = sprite->texture_id;
+        item.tint = sprite->tint;
+        item.mapping = (SpriteMapping)sprite->mapping;
+        item.tile_size = sprite->tile_size;
+    }
 
     item.depth = MatrixW_3x3_Vector2d(space_to_pixel_mtx, ground_point);
     return item;
@@ -1146,6 +1050,37 @@ static bool EntityDrawItemIsDeferred(const EntityDrawItem *item, bool projective
         return true;
     }
     return projective && (item->kind == ENTITY_DRAW_UPRIGHT_SPRITE || item->kind == ENTITY_DRAW_BUILDING);
+}
+
+// Texture coordinates for a FILL sprite, from the entity's LOCAL vertices (before rotation and placement), so the
+// texture is fixed to the body and moves and turns with it. STRETCH maps the local bounds onto the whole texture once;
+// TILE repeats it every tile_size world units from the entity's origin. u runs along local +x and v along local +y, as
+// for a RECT sprite.
+static void ResolveFillTextureCoords(const Vector2d *local_vertices, int count, SpriteMapping mapping, float tile_size,
+                                     Vector2d *out_uvs)
+{
+    Vector2d local_min = local_vertices[0];
+    Vector2d local_max = local_vertices[0];
+    for (int i = 1; i < count; i++)
+    {
+        local_min = (Vector2d){fminf(local_min.x, local_vertices[i].x), fminf(local_min.y, local_vertices[i].y)};
+        local_max = (Vector2d){fmaxf(local_max.x, local_vertices[i].x), fmaxf(local_max.y, local_vertices[i].y)};
+    }
+    float width = local_max.x - local_min.x;
+    float height = local_max.y - local_min.y;
+
+    for (int i = 0; i < count; i++)
+    {
+        if (mapping == SPRITE_MAPPING_TILE && tile_size > 0.0f)
+        {
+            out_uvs[i] = (Vector2d){local_vertices[i].x / tile_size, local_vertices[i].y / tile_size};
+        }
+        else
+        {
+            out_uvs[i] = (Vector2d){width > 0.0f ? (local_vertices[i].x - local_min.x) / width : 0.0f,
+                                    height > 0.0f ? (local_vertices[i].y - local_min.y) / height : 0.0f};
+        }
+    }
 }
 
 // Draw one entity's body. An airborne body is drawn from a base raised by its height (its shadow is already on the
@@ -1189,6 +1124,27 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
                                   entity->anchor_position, entity->local_axis_x, entity->local_axis_y,
                                   RaiseMatrix(body_mtx, height_column, item->height), entity->line_colour,
                                   entity->fill_colour);
+        break;
+    }
+    case ENTITY_DRAW_TEXTURED_POLYGON:
+    {
+        // The texture fills the polygon (transparent texels show what is beneath), then the outline goes on top.
+        int vertices_count = (int)entity->surface.surface_vectors.count;
+        if (vertices_count < 3)
+        {
+            break;
+        }
+        if (vertices_count > MAX_SHAPE_VERTICES)
+        {
+            vertices_count = MAX_SHAPE_VERTICES;
+        }
+        const Vector2d *local_vertices = (const Vector2d *)entity->surface.surface_vectors.items;
+        Vector2d world_vertices[MAX_SHAPE_VERTICES];
+        Vector2d uvs[MAX_SHAPE_VERTICES];
+        Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
+        ResolveFillTextureCoords(local_vertices, vertices_count, item->mapping, item->tile_size, uvs);
+        DrawTexturedPolygonInWorld(item->texture_id, world_vertices, uvs, vertices_count, body_mtx, item->tint);
+        DrawPolygonOutline(world_vertices, vertices_count, ZERO_VECTOR_2D, body_mtx, entity->line_colour);
         break;
     }
     case ENTITY_DRAW_POLYGON:
@@ -1262,10 +1218,9 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
             continue;
         }
 
-        // A sprite replaces the polygon, so the extrusion only matters for sprite-less entities.
+        // A RECT sprite replaces the polygon, so the extrusion only matters for entities drawn as their polygon.
         SpriteComponent *sprite = EntityRegistry_GetSprite(newtonoid->id);
-        bool has_sprite = (sprite != NULL && sprite->texture_id != INVALID_TEXTURE_ID);
-        const ExtrusionComponent *extrusion = has_sprite ? NULL : EntityRegistry_GetExtrusion(newtonoid->id);
+        const ExtrusionComponent *extrusion = SpriteComponent_DrawsRect(sprite) ? NULL : EntityRegistry_GetExtrusion(newtonoid->id);
 
         // View culling, including how far the body reaches up off the ground: its height plus, under a tilted
         // camera, a building's walls.

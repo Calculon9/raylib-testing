@@ -259,7 +259,20 @@
                     <Button type="simple" id="comp_btn_sprite" text="REMOVE" surface="danger" size="action-remove" />
                 </Container>
                 <Container id="comp_body_sprite" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
-                    <!-- UPRIGHT chip: amber while the sprite stands on the ground (tilted camera only). -->
+                    <!-- Texture path (empty = none: the entity keeps drawing its polygon). -->
+                    <TextField id="sm_sprite_texture" label="Texture" type="text" io="safe" />
+                    <!-- Mode chips: RECT draws its own rectangle instead of the polygon; FILL maps the texture onto the polygon. -->
+                    <Container id="sm_sprite_mode_grid" width="fill" height="hug" style="chip-grid">
+                        <Button type="simple" id="sm_sprite_mode_rect" text="RECT" />
+                        <Button type="simple" id="sm_sprite_mode_fill" text="FILL" />
+                    </Container>
+                    <!-- Mapping chips (FILL): one stretched copy, or tiles of Tile size world units. -->
+                    <Container id="sm_sprite_mapping_grid" width="fill" height="hug" style="chip-grid">
+                        <Button type="simple" id="sm_sprite_mapping_stretch" text="STRETCH" />
+                        <Button type="simple" id="sm_sprite_mapping_tile" text="TILE" />
+                    </Container>
+                    <TextField id="sm_sprite_tile_size" label="Tile size" type="float" io="safe" />
+                    <!-- RECT only: UPRIGHT (stands on the ground under a tilted camera), size and offset. -->
                     <Container id="sm_sprite_chip_grid" width="fill" height="hug" style="chip-grid">
                         <Button type="simple" id="sm_sprite_upright" text="UPRIGHT" />
                     </Container>
