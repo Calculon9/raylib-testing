@@ -322,6 +322,22 @@ static void DrawTexturedGroundQuad(TextureId texture_id, Vector2d top_left, Vect
     }
 }
 
+// Submit one textured triangle given in PIXELS, flipped if needed so it is counter-clockwise on screen (y down) and
+// survives face culling: callers' triangles can wind either way.
+static void SubmitPixelTexturedTriangle(TextureId texture_id, Vector2d a, Vector2d b, Vector2d c, Vector2d uv_a,
+                                        Vector2d uv_b, Vector2d uv_c, ColourRgba tint)
+{
+    float cross = ((b.x - a.x) * (c.y - a.y)) - ((b.y - a.y) * (c.x - a.x));
+    if (cross < 0.0f)
+    {
+        Gfx_DrawTexturedTriangle(texture_id, a, b, c, uv_a, uv_b, uv_c, tint);
+    }
+    else if (cross > 0.0f)
+    {
+        Gfx_DrawTexturedTriangle(texture_id, a, c, b, uv_a, uv_c, uv_b, tint);
+    }
+}
+
 // Project one world-space triangle and submit it textured, flipped if needed so it is counter-clockwise on screen
 // (y down) and survives face culling: the triangulator keeps the polygon's own winding, which can be either.
 static void SubmitTexturedTriangle(TextureId texture_id, const Vector2d world[3], const Vector2d uv[3],
@@ -663,8 +679,57 @@ static unsigned char ShadeChannel(unsigned char channel, float shade)
     return (unsigned char)(value < 0.0f ? 0.0f : (value > 255.0f ? 255.0f : value));
 }
 
+// Draw one wall with a texture: the wall from footprint point `start` to `end`, ground to `height`, is cut into an
+// n x n grid in (along the edge, up the wall) and every grid point is projected on its own (a point at height h
+// projects through the matrix raised by h), so the texture stays perspective-correct. n grows with the depth change
+// across the wall, as for DrawTexturedGroundQuad. u runs from u_start to u_end along the edge and v from v_ground at
+// the ground to v_top at the top. Callers have already rejected walls with a corner behind the near plane.
+static void DrawTexturedWall(const ExtrusionTexture *texture, Vector2d start, Vector2d end, float height, Matrix3x3 matrix,
+                             Vector3d up_column, float u_start, float u_end, float v_ground, float v_top, ColourRgba tint)
+{
+    const int max_subdivisions = 8;
+    Matrix3x3 roof = RaiseMatrix(matrix, up_column, height);
+    float w[4] = {MatrixW_3x3_Vector2d(matrix, start), MatrixW_3x3_Vector2d(matrix, end),
+                  MatrixW_3x3_Vector2d(roof, start), MatrixW_3x3_Vector2d(roof, end)};
+    float w_min = fminf(fminf(w[0], w[1]), fminf(w[2], w[3]));
+    float w_max = fmaxf(fmaxf(w[0], w[1]), fmaxf(w[2], w[3]));
+    int n = (w_min > 0.0f) ? 1 + (int)(((w_max - w_min) / w_min) * 6.0f) : max_subdivisions;
+    if (n > max_subdivisions)
+    {
+        n = max_subdivisions;
+    }
+
+    // Grid points: column c along the edge, row r up the wall, projected through the matrix raised to that row's height.
+    Vector2d pixels[9][9];
+    for (int r = 0; r <= n; r++)
+    {
+        Matrix3x3 row_matrix = RaiseMatrix(matrix, up_column, height * (float)r / (float)n);
+        for (int c = 0; c <= n; c++)
+        {
+            float t = (float)c / (float)n;
+            Vector2d point = {start.x + ((end.x - start.x) * t), start.y + ((end.y - start.y) * t)};
+            pixels[r][c] = TransformCoordinates(row_matrix, point);
+        }
+    }
+    for (int r = 0; r < n; r++)
+    {
+        float v0 = v_ground + ((v_top - v_ground) * (float)r / (float)n);
+        float v1 = v_ground + ((v_top - v_ground) * (float)(r + 1) / (float)n);
+        for (int c = 0; c < n; c++)
+        {
+            float u0 = u_start + ((u_end - u_start) * (float)c / (float)n);
+            float u1 = u_start + ((u_end - u_start) * (float)(c + 1) / (float)n);
+            // Two triangles per cell: (bottom-left, bottom-right, top-right) and (bottom-left, top-right, top-left).
+            SubmitPixelTexturedTriangle(texture->texture_id, pixels[r][c], pixels[r][c + 1], pixels[r + 1][c + 1],
+                                        (Vector2d){u0, v0}, (Vector2d){u1, v0}, (Vector2d){u1, v1}, tint);
+            SubmitPixelTexturedTriangle(texture->texture_id, pixels[r][c], pixels[r + 1][c + 1], pixels[r + 1][c],
+                                        (Vector2d){u0, v0}, (Vector2d){u1, v1}, (Vector2d){u0, v1}, tint);
+        }
+    }
+}
+
 void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix3x3 matrix, Vector3d up_column,
-                       ColourRgba fill, ColourRgba line, const SceneLight *light)
+                       ColourRgba fill, ColourRgba line, const SceneLight *light, const ExtrusionTexture *texture)
 {
     if (!vertices || count < 3 || count > MAX_SHAPE_VERTICES || !(height > 0.0f) || !MatrixIsProjective(matrix))
     {
@@ -699,6 +764,19 @@ void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix
 
     // The footprint's winding (the sign of its area) tells which side of each edge is outside.
     float orientation = Polygon_SignedArea(vertices, count) >= 0.0f ? 1.0f : -1.0f;
+
+    // Textured walls only: where each wall starts along the perimeter (world units), so tiles run on round corners.
+    bool textured = texture && texture->texture_id != INVALID_TEXTURE_ID;
+    bool tile = textured && texture->tile && texture->tile_size > 0.0f;
+    float perimeter_start[MAX_SHAPE_VERTICES];
+    float perimeter = 0.0f;
+    for (int i = 0; i < count; i++)
+    {
+        perimeter_start[i] = perimeter;
+        int next = (i + 1) % count;
+        perimeter += sqrtf(((vertices[next].x - vertices[i].x) * (vertices[next].x - vertices[i].x)) +
+                           ((vertices[next].y - vertices[i].y) * (vertices[next].y - vertices[i].y)));
+    }
     float line_width = 1.0f;
     for (int k = 0; k < count; k++)
     {
@@ -725,8 +803,25 @@ void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix
         ColourRgba wall_colour = {ShadeChannel(fill.r, shade), ShadeChannel(fill.g, shade), ShadeChannel(fill.b, shade),
                                   fill.a};
 
-        Vector2d quad[4] = {ground[i], ground[next], top[next], top[i]};
-        FillScreenPolygon(quad, 4, wall_colour);
+        if (textured)
+        {
+            // The texture, darkened by the same shade a plain wall gets. STRETCH: one copy per wall (u 0..1, v 1 at
+            // the ground to 0 at the top, so the image stands upright). TILE: u in tiles along the perimeter and v in
+            // tiles up from the ground (negative going up, so each tile's top is its upper edge; the texture repeats).
+            ColourRgba tint = {ShadeChannel(texture->tint.r, shade), ShadeChannel(texture->tint.g, shade),
+                               ShadeChannel(texture->tint.b, shade), texture->tint.a};
+            float u_start = tile ? perimeter_start[i] / texture->tile_size : 0.0f;
+            float u_end = tile ? (perimeter_start[i] + edge_length) / texture->tile_size : 1.0f;
+            float v_ground = tile ? 0.0f : 1.0f;
+            float v_top = tile ? -height / texture->tile_size : 0.0f;
+            DrawTexturedWall(texture, vertices[i], vertices[next], height, matrix, up_column, u_start, u_end, v_ground,
+                             v_top, tint);
+        }
+        else
+        {
+            Vector2d quad[4] = {ground[i], ground[next], top[next], top[i]};
+            FillScreenPolygon(quad, 4, wall_colour);
+        }
 
         // Outline: the base of the wall and its near vertical edge, in the entity's line colour.
         Gfx_DrawLine(ground[i], ground[next], line_width, line);
