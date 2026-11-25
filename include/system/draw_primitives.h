@@ -72,12 +72,19 @@ Vector3d HeightColumnForDrawing(Matrix3x3 matrix, Vector3d height_column);
 //
 // With `texture` non-NULL the walls are textured instead of filled with `fill`: STRETCH shows one copy on each wall,
 // TILE repeats it every tile_size world units, u running along the perimeter (so tiles continue round corners) and v
-// up from the ground. The texture is tinted by texture->tint times the wall's shade.
+// up from the ground, and WRAP stretches one copy once round the whole perimeter and up the full height (its seam is
+// at the first vertex). The texture is tinted by texture->tint times the wall's shade.
+typedef enum ExtrusionTextureMapping
+{
+    EXTRUSION_TEXTURE_STRETCH = 0,
+    EXTRUSION_TEXTURE_TILE,
+    EXTRUSION_TEXTURE_WRAP
+} ExtrusionTextureMapping;
 typedef struct ExtrusionTexture
 {
     TextureId texture_id;
     ColourRgba tint;
-    bool tile;       // false: one copy per wall; true: tiles of tile_size world units
+    ExtrusionTextureMapping mapping;
     float tile_size; // TILE only, > 0
 } ExtrusionTexture;
 void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix3x3 matrix, Vector3d up_column,

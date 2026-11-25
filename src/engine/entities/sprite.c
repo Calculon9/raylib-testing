@@ -61,7 +61,7 @@ bool SpriteComponent_DrawsRect(const SpriteComponent *component)
 
 // Name tables, indexed by the enum value.
 static const char *const s_mode_names[SPRITE_MODE_COUNT] = {"rect", "fill"};
-static const char *const s_mapping_names[SPRITE_MAPPING_COUNT] = {"stretch", "tile"};
+static const char *const s_mapping_names[SPRITE_MAPPING_COUNT] = {"stretch", "tile", "wrap"};
 
 const char *SpriteMode_ToName(SpriteMode mode)
 {

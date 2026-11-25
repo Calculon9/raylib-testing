@@ -1691,6 +1691,7 @@ static void StateManager_RegisterElements(UIElement *root)
         {"sm_sprite_mode_fill", SPRITE_CHIP_KEY(SPRITE_CHIP_MODE, SPRITE_MODE_FILL)},
         {"sm_sprite_mapping_stretch", SPRITE_CHIP_KEY(SPRITE_CHIP_MAPPING, SPRITE_MAPPING_STRETCH)},
         {"sm_sprite_mapping_tile", SPRITE_CHIP_KEY(SPRITE_CHIP_MAPPING, SPRITE_MAPPING_TILE)},
+        {"sm_sprite_mapping_wrap", SPRITE_CHIP_KEY(SPRITE_CHIP_MAPPING, SPRITE_MAPPING_WRAP)},
     };
     for (size_t i = 0; i < ARRAY_COUNT(s_sprite_chips); i++)
     {

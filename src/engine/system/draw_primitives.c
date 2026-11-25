@@ -767,7 +767,8 @@ void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix
 
     // Textured walls only: where each wall starts along the perimeter (world units), so tiles run on round corners.
     bool textured = texture && texture->texture_id != INVALID_TEXTURE_ID;
-    bool tile = textured && texture->tile && texture->tile_size > 0.0f;
+    bool tile = textured && texture->mapping == EXTRUSION_TEXTURE_TILE && texture->tile_size > 0.0f;
+    bool wrap = textured && texture->mapping == EXTRUSION_TEXTURE_WRAP;
     float perimeter_start[MAX_SHAPE_VERTICES];
     float perimeter = 0.0f;
     for (int i = 0; i < count; i++)
@@ -808,10 +809,21 @@ void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix
             // The texture, darkened by the same shade a plain wall gets. STRETCH: one copy per wall (u 0..1, v 1 at
             // the ground to 0 at the top, so the image stands upright). TILE: u in tiles along the perimeter and v in
             // tiles up from the ground (negative going up, so each tile's top is its upper edge; the texture repeats).
+            // WRAP: u is the fraction of the perimeter walked, so one copy goes round the building; v as STRETCH.
             ColourRgba tint = {ShadeChannel(texture->tint.r, shade), ShadeChannel(texture->tint.g, shade),
                                ShadeChannel(texture->tint.b, shade), texture->tint.a};
-            float u_start = tile ? perimeter_start[i] / texture->tile_size : 0.0f;
-            float u_end = tile ? (perimeter_start[i] + edge_length) / texture->tile_size : 1.0f;
+            float u_start = 0.0f;
+            float u_end = 1.0f;
+            if (tile)
+            {
+                u_start = perimeter_start[i] / texture->tile_size;
+                u_end = (perimeter_start[i] + edge_length) / texture->tile_size;
+            }
+            else if (wrap && perimeter > 0.0f)
+            {
+                u_start = perimeter_start[i] / perimeter;
+                u_end = (perimeter_start[i] + edge_length) / perimeter;
+            }
             float v_ground = tile ? 0.0f : 1.0f;
             float v_top = tile ? -height / texture->tile_size : 0.0f;
             DrawTexturedWall(texture, vertices[i], vertices[next], height, matrix, up_column, u_start, u_end, v_ground,

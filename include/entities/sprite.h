@@ -22,6 +22,7 @@ typedef enum SpriteMapping
 {
     SPRITE_MAPPING_STRETCH = 0, // One copy fills the polygon's bounds
     SPRITE_MAPPING_TILE,        // The texture repeats every `tile_size` world units
+    SPRITE_MAPPING_WRAP,        // Buildings: one copy round the whole perimeter (a label on a can); flat faces as STRETCH
     SPRITE_MAPPING_COUNT
 } SpriteMapping;
 
@@ -62,7 +63,7 @@ typedef struct SpriteComponentParams
     ColourRgba    tint;
     bool          upright;   // See SpriteComponent.upright (prefab key "upright", default false).
     SpriteMode    mode;      // Prefab / scene key "mode": "rect" (default) or "fill"
-    SpriteMapping mapping;   // Prefab / scene key "mapping": "stretch" (default) or "tile"
+    SpriteMapping mapping;   // Prefab / scene key "mapping": "stretch" (default), "tile" or "wrap"
     float         tile_size; // Prefab / scene key "tile_size"; <= 0 means SPRITE_DEFAULT_TILE_SIZE
 } SpriteComponentParams;
 
@@ -82,7 +83,7 @@ bool SpriteComponent_HasTexture(const SpriteComponent *component);
 // culling, picking and the upright height all key off this; a FILL sprite keeps the polygon as the shape.
 bool SpriteComponent_DrawsRect(const SpriteComponent *component);
 
-// Name tables for the scene file and prefabs ("rect" / "fill", "stretch" / "tile"). ToName returns
+// Name tables for the scene file and prefabs ("rect" / "fill", "stretch" / "tile" / "wrap"). ToName returns
 // NULL for an out-of-range value; FromName returns false (leaving *out untouched) for an unknown name.
 const char *SpriteMode_ToName(SpriteMode mode);
 bool SpriteMode_FromName(const char *name, SpriteMode *out);

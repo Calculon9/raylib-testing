@@ -266,10 +266,11 @@
                         <Button type="simple" id="sm_sprite_mode_rect" text="RECT" />
                         <Button type="simple" id="sm_sprite_mode_fill" text="FILL" />
                     </Container>
-                    <!-- Mapping chips (FILL): one stretched copy, or tiles of Tile size world units. -->
+                    <!-- Mapping chips (FILL): one stretched copy, tiles of Tile size world units, or (buildings) one copy round the walls. -->
                     <Container id="sm_sprite_mapping_grid" width="fill" height="hug" style="chip-grid">
                         <Button type="simple" id="sm_sprite_mapping_stretch" text="STRETCH" />
                         <Button type="simple" id="sm_sprite_mapping_tile" text="TILE" />
+                        <Button type="simple" id="sm_sprite_mapping_wrap" text="WRAP" />
                     </Container>
                     <TextField id="sm_sprite_tile_size" label="Tile size" type="float" io="safe" />
                     <!-- RECT only: UPRIGHT (stands on the ground under a tilted camera), size and offset. -->

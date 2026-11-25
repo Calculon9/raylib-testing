@@ -1063,7 +1063,7 @@ static bool EntityDrawItemIsDeferred(const EntityDrawItem *item, bool projective
 // texture is fixed to the body and moves and turns with it. STRETCH maps the local bounds onto the whole texture once;
 // TILE repeats it every tile_size world units from the corner of the local bounds (not the centre, which would split
 // the first tile: a 1 x 1 body with 1-unit tiles would show four quarter tiles). u runs along local +x and v along local +y, as
-// for a RECT sprite.
+// for a RECT sprite. WRAP has nothing to wrap round on a flat face, so it maps as STRETCH.
 static void ResolveFillTextureCoords(const Vector2d *local_vertices, int count, SpriteMapping mapping, float tile_size,
                                      Vector2d *out_uvs)
 {
@@ -1146,8 +1146,11 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
 
         // A building with a FILL sprite: the texture wraps round the walls (shaded by the light) and fills the roof,
         // which is the textured footprint drawn with the raised matrix, exactly as a flat FILL body.
-        ExtrusionTexture wall_texture = {.texture_id = item->texture_id, .tint = item->tint,
-                                         .tile = item->mapping == SPRITE_MAPPING_TILE, .tile_size = item->tile_size};
+        ExtrusionTextureMapping wall_mapping = (item->mapping == SPRITE_MAPPING_TILE)   ? EXTRUSION_TEXTURE_TILE
+                                               : (item->mapping == SPRITE_MAPPING_WRAP) ? EXTRUSION_TEXTURE_WRAP
+                                                                                        : EXTRUSION_TEXTURE_STRETCH;
+        ExtrusionTexture wall_texture = {.texture_id = item->texture_id, .tint = item->tint, .mapping = wall_mapping,
+                                         .tile_size = item->tile_size};
         DrawExtrudedWalls(world_vertices, vertices_count, item->height, body_mtx, height_column, entity->fill_colour,
                           entity->line_colour, light, &wall_texture);
         const Vector2d *local_vertices = (const Vector2d *)entity->surface.surface_vectors.items;
