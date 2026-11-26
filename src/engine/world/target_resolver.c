@@ -109,6 +109,7 @@ static void Target_ComposeComponents(char *out, size_t out_bytes, EntityId id)
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_LAUNCHER)) Target_AppendToken(out, out_bytes, &used, &written, "LAUNCHER");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_EXTRUSION)) Target_AppendToken(out, out_bytes, &used, &written, "EXTRUSION");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_LIGHT)) Target_AppendToken(out, out_bytes, &used, &written, "LIGHT");
+    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_MATERIAL)) Target_AppendToken(out, out_bytes, &used, &written, "MATERIAL");
 
     if (!written)
     {
@@ -201,7 +202,7 @@ static Newtonoid2d *PickUprightSpriteAt(Universe *u, Vector2d pixel_coords)
                                             ? RaiseMatrix(world_to_pixel, HeightColumnForDrawing(world_to_pixel, height_column), entity->z)
                                             : world_to_pixel;
             const SpriteComponent *sprite = EntityRegistry_GetSprite(entity->id);
-            bool has_sprite = SpriteComponent_DrawsRect(sprite); // A FILL sprite keeps the polygon (and any solid)
+            bool has_sprite = SpriteComponent_HasTexture(sprite); // A textured sprite replaces the polygon (and any solid)
             if (!has_sprite)
             {
                 // An extruded entity without a sprite is drawn as a solid (see DrawNewtonoids): hit-test the roof and

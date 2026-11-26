@@ -70,7 +70,8 @@ Vector3d HeightColumnForDrawing(Matrix3x3 matrix, Vector3d height_column);
 // strength for one facing the sun) and outlined in `line`. Draw the roof afterwards with RaiseMatrix. Does nothing under an affine (flat top-down) matrix, where the footprint is just
 // drawn flat. Wall visibility relies on drawing order, which is exact for convex footprints.
 //
-// With `texture` non-NULL the walls are textured instead of filled with `fill`: STRETCH shows one copy on each wall,
+// `wall_textures` (may be NULL) holds one entry per wall: wall i runs from vertices[i] to vertices[i + 1]. A non-NULL entry
+// textures that wall instead of filling it with `fill`: STRETCH shows one copy on the wall,
 // TILE repeats it every tile_size world units, u running along the perimeter (so tiles continue round corners) and v
 // up from the ground, and WRAP stretches one copy once round the whole perimeter and up the full height (its seam is
 // at the first vertex). The texture is tinted by texture->tint times the wall's shade.
@@ -88,7 +89,8 @@ typedef struct ExtrusionTexture
     float tile_size; // TILE only, > 0
 } ExtrusionTexture;
 void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix3x3 matrix, Vector3d up_column,
-                       ColourRgba fill, ColourRgba line, const SceneLight *light, const ExtrusionTexture *texture);
+                       ColourRgba fill, ColourRgba line, const SceneLight *light,
+                       const ExtrusionTexture *const *wall_textures);
 
 // True when the screen pixel lies on the roof or any wall of the extruded footprint (the exact shape
 // DrawExtrudedWalls plus the roof draw). `out_depth` receives the average ground depth (matrix w; smaller = nearer).

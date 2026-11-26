@@ -59,6 +59,7 @@ typedef struct EntityRegistry
     ComponentStore launcher_components;
     ComponentStore extrusion_components;
     ComponentStore light_components;
+    ComponentStore material_components;
     bool is_initialised;        // Initialisation state flag.
 } EntityRegistry;
 
@@ -292,7 +293,8 @@ void EntityRegistry_Init(void)
         ComponentStore_Init(&registry.projectile_components, sizeof(ProjectileComponent), 8) &&
         ComponentStore_Init(&registry.launcher_components, sizeof(LauncherComponent), 8) &&
         ComponentStore_Init(&registry.extrusion_components, sizeof(ExtrusionComponent), 8) &&
-        ComponentStore_Init(&registry.light_components, sizeof(LightComponent), 8);
+        ComponentStore_Init(&registry.light_components, sizeof(LightComponent), 8) &&
+        ComponentStore_Init(&registry.material_components, sizeof(MaterialComponent), 8);
 
     if (!component_stores_ready)
     {
@@ -309,6 +311,7 @@ void EntityRegistry_Init(void)
         ComponentStore_Clear(&registry.launcher_components);
         ComponentStore_Clear(&registry.extrusion_components);
         ComponentStore_Clear(&registry.light_components);
+        ComponentStore_Clear(&registry.material_components);
         ClearSlotMap(&registry.id_slots);
         return;
     }
@@ -337,6 +340,7 @@ void EntityRegistry_Shutdown(void)
     ComponentStore_Clear(&registry.launcher_components);
     ComponentStore_Clear(&registry.extrusion_components);
     ComponentStore_Clear(&registry.light_components);
+    ComponentStore_Clear(&registry.material_components);
     registry.is_initialised = false;
 }
 
@@ -549,6 +553,8 @@ bool EntityRegistry_AttachComponent(EntityId entity_id, EntityComponentType type
         return EntityRegistry_AttachExtrusion(entity_id, (const ExtrusionComponent *)component_data);
     case ENTITY_COMPONENT_LIGHT:
         return EntityRegistry_AttachLight(entity_id, (const LightComponent *)component_data);
+    case ENTITY_COMPONENT_MATERIAL:
+        return EntityRegistry_AttachMaterial(entity_id, (const MaterialComponent *)component_data);
     case ENTITY_COMPONENT_NONE:
     default:
         return false;
@@ -584,6 +590,8 @@ void *EntityRegistry_GetComponent(EntityId entity_id, EntityComponentType type)
         return (void *)EntityRegistry_GetExtrusion(entity_id);
     case ENTITY_COMPONENT_LIGHT:
         return (void *)EntityRegistry_GetLight(entity_id);
+    case ENTITY_COMPONENT_MATERIAL:
+        return (void *)EntityRegistry_GetMaterial(entity_id);
     case ENTITY_COMPONENT_NONE:
     default:
         return NULL;
@@ -619,6 +627,8 @@ bool EntityRegistry_RemoveComponent(EntityId entity_id, EntityComponentType type
         return EntityRegistry_RemoveExtrusion(entity_id);
     case ENTITY_COMPONENT_LIGHT:
         return EntityRegistry_RemoveLight(entity_id);
+    case ENTITY_COMPONENT_MATERIAL:
+        return EntityRegistry_RemoveMaterial(entity_id);
     case ENTITY_COMPONENT_NONE:
     default:
         return false;
@@ -1294,6 +1304,39 @@ bool EntityRegistry_RemoveLight(EntityId entity_id)
         return false;
     }
     return ComponentStore_Remove(&registry.light_components, entity_id);
+}
+
+// ============================================================================
+// Component Accessors - Material Component
+// ============================================================================
+
+// Attach a MaterialComponent to an EntityId. Returns false if invalid or already attached.
+// No lifecycle hook: a material is plain visual data and sets no capability flag.
+bool EntityRegistry_AttachMaterial(EntityId entity_id, const MaterialComponent *material)
+{
+    return registry.is_initialised && MaterialComponent_IsValid(material) &&
+           EntityRegistry_IsIdActive(entity_id) &&
+           ComponentStore_Attach(&registry.material_components, entity_id, material);
+}
+
+// Retrieve the MaterialComponent attached to an EntityId, or NULL if not attached.
+MaterialComponent *EntityRegistry_GetMaterial(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return NULL;
+    }
+    return (MaterialComponent *)ComponentStore_Get(&registry.material_components, entity_id);
+}
+
+// Remove the MaterialComponent from an EntityId. Returns false if none was attached.
+bool EntityRegistry_RemoveMaterial(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return false;
+    }
+    return ComponentStore_Remove(&registry.material_components, entity_id);
 }
 
 // Copy the ids of every entity that carries a light into out_ids (up to capacity) and return how many there are in

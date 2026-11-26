@@ -187,6 +187,7 @@ typedef struct SceneComponentSet
     unsigned present;                              // Bit (1 << EntityComponentType) per parsed component.
     EntityComponent items[ENTITY_COMPONENT_MAX + 1];
     SpriteComponentParams sprite_params;           // Texture path and placement; the sprite component holds only a handle.
+    MaterialComponentParams material_params;       // Slot texture paths and settings; the component holds only handles.
 } SceneComponentSet;
 
 // Parse the "components" object of an entity (NULL = none). No live state is touched. False when malformed.

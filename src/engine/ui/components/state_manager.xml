@@ -261,19 +261,7 @@
                 <Container id="comp_body_sprite" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
                     <!-- Texture path (empty = none: the entity keeps drawing its polygon). -->
                     <TextField id="sm_sprite_texture" label="Texture" type="text" io="safe" />
-                    <!-- Mode chips: RECT draws its own rectangle instead of the polygon; FILL maps the texture onto the polygon. -->
-                    <Container id="sm_sprite_mode_grid" width="fill" height="hug" style="chip-grid">
-                        <Button type="simple" id="sm_sprite_mode_rect" text="RECT" />
-                        <Button type="simple" id="sm_sprite_mode_fill" text="FILL" />
-                    </Container>
-                    <!-- Mapping chips (FILL): one stretched copy, tiles of Tile size world units, or (buildings) one copy round the walls. -->
-                    <Container id="sm_sprite_mapping_grid" width="fill" height="hug" style="chip-grid">
-                        <Button type="simple" id="sm_sprite_mapping_stretch" text="STRETCH" />
-                        <Button type="simple" id="sm_sprite_mapping_tile" text="TILE" />
-                        <Button type="simple" id="sm_sprite_mapping_wrap" text="WRAP" />
-                    </Container>
-                    <TextField id="sm_sprite_tile_size" label="Tile size" type="float" io="safe" />
-                    <!-- RECT only: UPRIGHT (stands on the ground under a tilted camera), size and offset. -->
+                    <!-- UPRIGHT: the sprite stands on the ground under a tilted camera. -->
                     <Container id="sm_sprite_chip_grid" width="fill" height="hug" style="chip-grid">
                         <Button type="simple" id="sm_sprite_upright" text="UPRIGHT" />
                     </Container>
@@ -304,6 +292,94 @@
                     <TextField id="sm_light_strength" label="Strength" type="float" io="safe" />
                     <TextField id="sm_light_ambient" label="Ambient" type="float" io="safe" />
                     <Textbox id="comp_note_light" io="readonly" surface="transparent" enabled="false" />
+                </Container>
+            </Container>
+            <Container id="comp_sec_material" style="card">
+                <Container id="comp_hdr_material" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                    <Button type="simple" id="comp_tgl_material" text="> MATERIAL" surface="transparent" width="fill" />
+                    <Button type="simple" id="comp_btn_material" text="REMOVE" surface="danger" size="action-remove" />
+                </Container>
+                <Container id="comp_body_material" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
+                    <!-- Up to four texture slots. Each covers TOP (the roof / flat face), ALL WALLS and/or the walls listed -->
+                    <!-- in Walls ("0, 2-3"); where slots overlap the last one wins. Uncovered surfaces keep the fill colour. -->
+                    <!-- Slot 1 (shown while the material has at least 1 slots). -->
+                    <Container id="sm_mat_slot0" width="fill" height="hug" layout="stack" padding="0" enabled="false">
+                        <Container id="sm_mat_slot0_hdr" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                            <Label id="sm_mat_slot0_title" text="Slot 1" style="title" width="fill" />
+                            <Button type="simple" id="sm_mat_slot0_remove" text="REMOVE" surface="danger" size="action-remove" />
+                        </Container>
+                        <TextField id="sm_mat_slot0_texture" label="Texture" type="text" io="safe" />
+                        <Container id="sm_mat_slot0_mapping" width="fill" height="hug" style="chip-grid">
+                            <Button type="simple" id="sm_mat_slot0_stretch" text="STRETCH" />
+                            <Button type="simple" id="sm_mat_slot0_tile" text="TILE" />
+                            <Button type="simple" id="sm_mat_slot0_wrap" text="WRAP" />
+                        </Container>
+                        <TextField id="sm_mat_slot0_tile_size" label="Tile size" type="float" io="safe" />
+                        <Container id="sm_mat_slot0_covers" width="fill" height="hug" style="chip-grid">
+                            <Button type="simple" id="sm_mat_slot0_top" text="TOP" />
+                            <Button type="simple" id="sm_mat_slot0_all_walls" text="ALL WALLS" />
+                        </Container>
+                        <TextField id="sm_mat_slot0_walls" label="Walls" type="text" io="safe" />
+                    </Container>
+                    <!-- Slot 2 (shown while the material has at least 2 slots). -->
+                    <Container id="sm_mat_slot1" width="fill" height="hug" layout="stack" padding="0" enabled="false">
+                        <Container id="sm_mat_slot1_hdr" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                            <Label id="sm_mat_slot1_title" text="Slot 2" style="title" width="fill" />
+                            <Button type="simple" id="sm_mat_slot1_remove" text="REMOVE" surface="danger" size="action-remove" />
+                        </Container>
+                        <TextField id="sm_mat_slot1_texture" label="Texture" type="text" io="safe" />
+                        <Container id="sm_mat_slot1_mapping" width="fill" height="hug" style="chip-grid">
+                            <Button type="simple" id="sm_mat_slot1_stretch" text="STRETCH" />
+                            <Button type="simple" id="sm_mat_slot1_tile" text="TILE" />
+                            <Button type="simple" id="sm_mat_slot1_wrap" text="WRAP" />
+                        </Container>
+                        <TextField id="sm_mat_slot1_tile_size" label="Tile size" type="float" io="safe" />
+                        <Container id="sm_mat_slot1_covers" width="fill" height="hug" style="chip-grid">
+                            <Button type="simple" id="sm_mat_slot1_top" text="TOP" />
+                            <Button type="simple" id="sm_mat_slot1_all_walls" text="ALL WALLS" />
+                        </Container>
+                        <TextField id="sm_mat_slot1_walls" label="Walls" type="text" io="safe" />
+                    </Container>
+                    <!-- Slot 3 (shown while the material has at least 3 slots). -->
+                    <Container id="sm_mat_slot2" width="fill" height="hug" layout="stack" padding="0" enabled="false">
+                        <Container id="sm_mat_slot2_hdr" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                            <Label id="sm_mat_slot2_title" text="Slot 3" style="title" width="fill" />
+                            <Button type="simple" id="sm_mat_slot2_remove" text="REMOVE" surface="danger" size="action-remove" />
+                        </Container>
+                        <TextField id="sm_mat_slot2_texture" label="Texture" type="text" io="safe" />
+                        <Container id="sm_mat_slot2_mapping" width="fill" height="hug" style="chip-grid">
+                            <Button type="simple" id="sm_mat_slot2_stretch" text="STRETCH" />
+                            <Button type="simple" id="sm_mat_slot2_tile" text="TILE" />
+                            <Button type="simple" id="sm_mat_slot2_wrap" text="WRAP" />
+                        </Container>
+                        <TextField id="sm_mat_slot2_tile_size" label="Tile size" type="float" io="safe" />
+                        <Container id="sm_mat_slot2_covers" width="fill" height="hug" style="chip-grid">
+                            <Button type="simple" id="sm_mat_slot2_top" text="TOP" />
+                            <Button type="simple" id="sm_mat_slot2_all_walls" text="ALL WALLS" />
+                        </Container>
+                        <TextField id="sm_mat_slot2_walls" label="Walls" type="text" io="safe" />
+                    </Container>
+                    <!-- Slot 4 (shown while the material has at least 4 slots). -->
+                    <Container id="sm_mat_slot3" width="fill" height="hug" layout="stack" padding="0" enabled="false">
+                        <Container id="sm_mat_slot3_hdr" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                            <Label id="sm_mat_slot3_title" text="Slot 4" style="title" width="fill" />
+                            <Button type="simple" id="sm_mat_slot3_remove" text="REMOVE" surface="danger" size="action-remove" />
+                        </Container>
+                        <TextField id="sm_mat_slot3_texture" label="Texture" type="text" io="safe" />
+                        <Container id="sm_mat_slot3_mapping" width="fill" height="hug" style="chip-grid">
+                            <Button type="simple" id="sm_mat_slot3_stretch" text="STRETCH" />
+                            <Button type="simple" id="sm_mat_slot3_tile" text="TILE" />
+                            <Button type="simple" id="sm_mat_slot3_wrap" text="WRAP" />
+                        </Container>
+                        <TextField id="sm_mat_slot3_tile_size" label="Tile size" type="float" io="safe" />
+                        <Container id="sm_mat_slot3_covers" width="fill" height="hug" style="chip-grid">
+                            <Button type="simple" id="sm_mat_slot3_top" text="TOP" />
+                            <Button type="simple" id="sm_mat_slot3_all_walls" text="ALL WALLS" />
+                        </Container>
+                        <TextField id="sm_mat_slot3_walls" label="Walls" type="text" io="safe" />
+                    </Container>
+                    <Button type="simple" id="sm_mat_add_slot" text="+ ADD SLOT" surface="button" width="fill" />
+                    <Textbox id="comp_note_material" io="readonly" surface="transparent" enabled="false" />
                 </Container>
             </Container>
             </Container>
@@ -351,6 +427,10 @@
             <Container id="comp_avail_light" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
                 <Label id="comp_avail_name_light" text="  LIGHT" padding="0" width="fill" />
                 <Button type="simple" id="comp_avail_btn_light" text="ADD" surface="button" size="action-add" />
+            </Container>
+            <Container id="comp_avail_material" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
+                <Label id="comp_avail_name_material" text="  MATERIAL" padding="0" width="fill" />
+                <Button type="simple" id="comp_avail_btn_material" text="ADD" surface="button" size="action-add" />
             </Container>
             </Container>
         </Container>

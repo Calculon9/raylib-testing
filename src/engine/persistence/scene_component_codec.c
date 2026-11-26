@@ -37,18 +37,21 @@ _Static_assert(sizeof(RotorComponent) == 8, "RotorComponent changed: update the 
 _Static_assert(sizeof(GearComponent) == 60, "GearComponent changed: update the scene codec");
 _Static_assert(sizeof(RelationComponent) == 12, "RelationComponent changed: update the scene codec");
 _Static_assert(sizeof(HealthComponent) == 8, "HealthComponent changed: update the scene codec");
-_Static_assert(sizeof(SpriteComponent) == 32, "SpriteComponent changed: update the scene codec");
+_Static_assert(sizeof(SpriteComponent) == 28, "SpriteComponent changed: update the scene codec");
 _Static_assert(sizeof(DamageComponent) == 8, "DamageComponent changed: update the scene codec");
 _Static_assert(sizeof(ProjectileComponent) == 32, "ProjectileComponent changed: update the scene codec");
 _Static_assert(sizeof(LauncherComponent) == 40, "LauncherComponent changed: update the scene codec");
 _Static_assert(sizeof(ExtrusionComponent) == 4, "ExtrusionComponent changed: update the scene codec");
 _Static_assert(sizeof(LightComponent) == 12, "LightComponent changed: update the scene codec");
+_Static_assert(sizeof(MaterialSlot) == 24, "MaterialSlot changed: update the scene codec");
+_Static_assert(sizeof(MaterialComponent) == 104, "MaterialComponent changed: update the scene codec");
 
 // Outcome of parsing one component object.
 typedef enum SceneParseResult
 {
     SCENE_PARSE_OK = 0, // Parsed and usable.
     SCENE_PARSE_DROP,   // Well formed but unusable (invalid values): warned, the component is skipped.
+    SCENE_PARSE_CONVERTED, // Read as a different component (an old FILL sprite becomes a material): skipped silently.
     SCENE_PARSE_BAD     // Malformed JSON: the whole file is rejected.
 } SceneParseResult;
 
@@ -323,8 +326,6 @@ static void Scene_WriteSprite(SceneWriteCtx *ctx, const void *data)
         }
         path = "";
     }
-    const char *mode_name = SpriteMode_ToName((SpriteMode)sprite->mode);
-    const char *mapping_name = SpriteMapping_ToName((SpriteMapping)sprite->mapping);
     SceneWrite_Printf(ctx, "{\"texture\":");
     SceneWrite_String(ctx, path);
     SceneWrite_Printf(ctx, ",\"size\":");
@@ -333,58 +334,68 @@ static void Scene_WriteSprite(SceneWriteCtx *ctx, const void *data)
     SceneWrite_Vec2(ctx, sprite->offset);
     SceneWrite_Printf(ctx, ",\"tint\":");
     SceneWrite_Colour(ctx, sprite->tint);
-    SceneWrite_Printf(ctx, ",\"upright\":%s,\"mode\":", SceneBoolText(sprite->upright));
-    SceneWrite_String(ctx, mode_name ? mode_name : "rect");
-    SceneWrite_Printf(ctx, ",\"mapping\":");
-    SceneWrite_String(ctx, mapping_name ? mapping_name : "stretch");
-    SceneWrite_Printf(ctx, ",\"tile_size\":");
-    SceneWrite_Float(ctx, sprite->tile_size);
-    SceneWrite_Printf(ctx, "}");
+    SceneWrite_Printf(ctx, ",\"upright\":%s}", SceneBoolText(sprite->upright));
+}
+
+// Copy a texture path into an inline params buffer. Returns false (with a warning) when it is too long to store.
+static bool SceneCopyTexturePath(SceneLoadCtx *ctx, const char *path, char *out, size_t out_bytes, const char *what)
+{
+    if (path && strlen(path) >= out_bytes)
+    {
+        SceneLoad_Warn(ctx, "A %s texture path is too long; dropped", what);
+        return false;
+    }
+    snprintf(out, out_bytes, "%s", path ? path : "");
+    return true;
 }
 
 // Parse a sprite into its params (the texture is loaded later, by the binder).
+//
+// Files saved while sprites had a FILL mode may hold "mode": "fill". That look is now a MATERIAL, so such a sprite is
+// converted: one material slot (its texture, tint, mapping and tile size) covering TOP and ALL WALLS, and no sprite.
+// An explicit "material" in the same entity is parsed afterwards and replaces it.
 static SceneParseResult Scene_ParseSprite(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
                                           EntityComponent *out)
 {
     (void)out;
-    SpriteComponentParams *params = &set->sprite_params;
-    *params = (SpriteComponentParams){0};
     const char *path = SceneJson_String(json, "texture");
     SCENE_REQUIRE(SceneJson_Item(json, "texture") == NULL || path != NULL);
+    const cJSON *mode_item = SceneJson_Item(json, "mode");
+    SCENE_REQUIRE(mode_item == NULL || cJSON_IsString(mode_item));
+
+    if (mode_item && strcmp(mode_item->valuestring, "fill") == 0)
+    {
+        MaterialSlotParams slot = MaterialSlot_DefaultParams();
+        SCENE_REQUIRE(SceneJson_Colour(json, "tint", &slot.tint, slot.tint));
+        SCENE_REQUIRE(SceneJson_Float(json, "tile_size", &slot.tile_size, slot.tile_size));
+        const cJSON *mapping_item = SceneJson_Item(json, "mapping");
+        SCENE_REQUIRE(mapping_item == NULL || cJSON_IsString(mapping_item));
+        if (mapping_item && !MaterialMapping_FromName(mapping_item->valuestring, &slot.mapping))
+        {
+            SceneLoad_Warn(ctx, "Unknown sprite mapping '%s'; using stretch", mapping_item->valuestring);
+        }
+        if (!SceneCopyTexturePath(ctx, path, slot.texture_path, sizeof slot.texture_path, "sprite"))
+        {
+            return SCENE_PARSE_DROP;
+        }
+        set->material_params = (MaterialComponentParams){.slot_count = 1};
+        set->material_params.slots[0] = slot;
+        set->items[ENTITY_COMPONENT_MATERIAL].type = ENTITY_COMPONENT_MATERIAL;
+        set->present |= 1u << ENTITY_COMPONENT_MATERIAL;
+        return SCENE_PARSE_CONVERTED;
+    }
+
+    SpriteComponentParams *params = &set->sprite_params;
+    *params = (SpriteComponentParams){0};
     SCENE_REQUIRE(SceneJson_Vec2(json, "size", &params->size, (Vector2d){1.0f, 1.0f}));
     SCENE_REQUIRE(SceneJson_Vec2(json, "offset", &params->offset, (Vector2d){0.0f, 0.0f}));
     SCENE_REQUIRE(SceneJson_Colour(json, "tint", &params->tint, (ColourRgba){255, 255, 255, 255}));
     SCENE_REQUIRE(SceneJson_Bool(json, "upright", &params->upright, false));
-    // mode, mapping and tile_size are absent in older files: a rect sprite, stretched, one-unit tiles.
-    params->tile_size = SPRITE_DEFAULT_TILE_SIZE;
-    SCENE_REQUIRE(SceneJson_Float(json, "tile_size", &params->tile_size, params->tile_size));
-    const cJSON *mode_item = SceneJson_Item(json, "mode");
-    const cJSON *mapping_item = SceneJson_Item(json, "mapping");
-    SCENE_REQUIRE(mode_item == NULL || cJSON_IsString(mode_item));
-    SCENE_REQUIRE(mapping_item == NULL || cJSON_IsString(mapping_item));
-    if (mode_item && !SpriteMode_FromName(mode_item->valuestring, &params->mode))
-    {
-        SceneLoad_Warn(ctx, "Unknown sprite mode '%s'; using rect", mode_item->valuestring);
-    }
-    if (mapping_item && !SpriteMapping_FromName(mapping_item->valuestring, &params->mapping))
-    {
-        SceneLoad_Warn(ctx, "Unknown sprite mapping '%s'; using stretch", mapping_item->valuestring);
-    }
-    if (!(params->tile_size > 0.0f))
-    {
-        SceneLoad_Warn(ctx, "A sprite tile size must be positive; using %.1f", SPRITE_DEFAULT_TILE_SIZE);
-        params->tile_size = SPRITE_DEFAULT_TILE_SIZE;
-    }
     // An empty (or absent) path is a sprite with no texture yet, kept as such; an over-long one cannot be stored.
-    if (path && strlen(path) >= sizeof params->texture_path)
-    {
-        SceneLoad_Warn(ctx, "A sprite texture path is too long; dropped");
-        return SCENE_PARSE_DROP;
-    }
-    snprintf(params->texture_path, sizeof params->texture_path, "%s", path ? path : "");
-    return SCENE_PARSE_OK;
+    return SceneCopyTexturePath(ctx, path, params->texture_path, sizeof params->texture_path, "sprite")
+               ? SCENE_PARSE_OK
+               : SCENE_PARSE_DROP;
 }
-
 // Load the sprite's texture through the registry and build the component. A texture that fails to load drops the
 // sprite; a sprite with no texture path is kept without one.
 static bool Scene_BindSprite(SceneLoadCtx *ctx, SceneComponentSet *set, EntityComponent *component)
@@ -394,6 +405,145 @@ static bool Scene_BindSprite(SceneLoadCtx *ctx, SceneComponentSet *set, EntityCo
     {
         SceneLoad_Warn(ctx, "Sprite texture '%s' could not be loaded; sprite dropped", set->sprite_params.texture_path);
         return false;
+    }
+    return true;
+}
+
+//----------------------------------------------------------------------------------
+// Material
+//----------------------------------------------------------------------------------
+
+// Write a material: one object per slot. Texture PATHS are saved (handles are per run); a slot with no texture writes
+// an empty path and loads back without one.
+static void Scene_WriteMaterial(SceneWriteCtx *ctx, const void *data)
+{
+    const MaterialComponent *material = (const MaterialComponent *)data;
+    SceneWrite_Printf(ctx, "{\"slots\":[");
+    for (int i = 0; i < material->slot_count; i++)
+    {
+        const MaterialSlot *slot = &material->slots[i];
+        const char *path = TextureRegistry_GetPath(slot->texture_id);
+        if (!path)
+        {
+            if (slot->texture_id != INVALID_TEXTURE_ID)
+            {
+                ctx->warnings++; // A loaded texture with no recorded path: it cannot be restored.
+            }
+            path = "";
+        }
+        const char *mapping_name = MaterialMapping_ToName((MaterialMapping)slot->mapping);
+        SceneWrite_Printf(ctx, "%s{\"texture\":", i > 0 ? "," : "");
+        SceneWrite_String(ctx, path);
+        SceneWrite_Printf(ctx, ",\"mapping\":");
+        SceneWrite_String(ctx, mapping_name ? mapping_name : "stretch");
+        SceneWrite_Printf(ctx, ",\"tile_size\":");
+        SceneWrite_Float(ctx, slot->tile_size);
+        SceneWrite_Printf(ctx, ",\"tint\":");
+        SceneWrite_Colour(ctx, slot->tint);
+        SceneWrite_Printf(ctx, ",\"top\":%s,\"all_walls\":%s,\"walls\":[",
+                          SceneBoolText((slot->covers & MATERIAL_COVERS_TOP) != 0),
+                          SceneBoolText((slot->covers & MATERIAL_COVERS_ALL_WALLS) != 0));
+        bool first_wall = true;
+        for (int wall = 0; wall < 64; wall++)
+        {
+            if ((slot->walls >> wall) & 1u)
+            {
+                SceneWrite_Printf(ctx, first_wall ? "%d" : ",%d", wall);
+                first_wall = false;
+            }
+        }
+        SceneWrite_Printf(ctx, "]}");
+    }
+    SceneWrite_Printf(ctx, "]}");
+}
+
+// Parse one material slot object into params. Every key is optional; an unknown mapping warns and uses STRETCH, and a
+// wall number outside 0 .. 63 warns and is ignored.
+static SceneParseResult Scene_ParseMaterialSlot(SceneLoadCtx *ctx, const cJSON *json, MaterialSlotParams *out)
+{
+    SCENE_REQUIRE(cJSON_IsObject(json));
+    MaterialSlotParams slot = MaterialSlot_DefaultParams();
+    const char *path = SceneJson_String(json, "texture");
+    SCENE_REQUIRE(SceneJson_Item(json, "texture") == NULL || path != NULL);
+    SCENE_REQUIRE(SceneJson_Colour(json, "tint", &slot.tint, slot.tint));
+    SCENE_REQUIRE(SceneJson_Float(json, "tile_size", &slot.tile_size, slot.tile_size));
+    bool top = true;
+    bool all_walls = true;
+    SCENE_REQUIRE(SceneJson_Bool(json, "top", &top, true));
+    SCENE_REQUIRE(SceneJson_Bool(json, "all_walls", &all_walls, true));
+    slot.covers = (uint8_t)((top ? MATERIAL_COVERS_TOP : 0u) | (all_walls ? MATERIAL_COVERS_ALL_WALLS : 0u));
+
+    const cJSON *mapping_item = SceneJson_Item(json, "mapping");
+    SCENE_REQUIRE(mapping_item == NULL || cJSON_IsString(mapping_item));
+    if (mapping_item && !MaterialMapping_FromName(mapping_item->valuestring, &slot.mapping))
+    {
+        SceneLoad_Warn(ctx, "Unknown material mapping '%s'; using stretch", mapping_item->valuestring);
+    }
+
+    const cJSON *walls_item = SceneJson_Item(json, "walls");
+    SCENE_REQUIRE(walls_item == NULL || cJSON_IsArray(walls_item));
+    const cJSON *wall_item = NULL;
+    cJSON_ArrayForEach(wall_item, walls_item)
+    {
+        SCENE_REQUIRE(cJSON_IsNumber(wall_item));
+        double wall = wall_item->valuedouble;
+        if (wall < 0.0 || wall > 63.0 || wall != floor(wall))
+        {
+            SceneLoad_Warn(ctx, "A material wall number must be a whole number 0 to 63; ignored");
+            continue;
+        }
+        slot.walls |= (uint64_t)1u << (int)wall;
+    }
+
+    if (!SceneCopyTexturePath(ctx, path, slot.texture_path, sizeof slot.texture_path, "material"))
+    {
+        return SCENE_PARSE_DROP;
+    }
+    *out = slot;
+    return SCENE_PARSE_OK;
+}
+
+// Parse a material into its params (the textures are loaded later, by the binder). Slots past MATERIAL_MAX_SLOTS are
+// dropped with a warning; a slot with an over-long path drops the whole material.
+static SceneParseResult Scene_ParseMaterial(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
+                                            EntityComponent *out)
+{
+    (void)out;
+    const cJSON *slots = SceneJson_Item(json, "slots");
+    SCENE_REQUIRE(slots == NULL || cJSON_IsArray(slots));
+    MaterialComponentParams params = {0};
+    const cJSON *slot_json = NULL;
+    cJSON_ArrayForEach(slot_json, slots)
+    {
+        if (params.slot_count == MATERIAL_MAX_SLOTS)
+        {
+            SceneLoad_Warn(ctx, "A material has more than %d slots; the rest were dropped", MATERIAL_MAX_SLOTS);
+            break;
+        }
+        SceneParseResult result = Scene_ParseMaterialSlot(ctx, slot_json, &params.slots[params.slot_count]);
+        if (result != SCENE_PARSE_OK)
+        {
+            return result;
+        }
+        params.slot_count++;
+    }
+    set->material_params = params;
+    return SCENE_PARSE_OK;
+}
+
+// Load the slots' textures through the registry and build the component. A texture that fails to load keeps its slot
+// (and settings) without a texture, with a warning.
+static bool Scene_BindMaterial(SceneLoadCtx *ctx, SceneComponentSet *set, EntityComponent *component)
+{
+    int failed = 0;
+    if (!MaterialComponent_Initialise(&component->data.material, &set->material_params, &failed))
+    {
+        SceneLoad_Warn(ctx, "A material could not be built; dropped");
+        return false;
+    }
+    if (failed > 0)
+    {
+        SceneLoad_Warn(ctx, "%d material texture(s) could not be loaded; those slots have no texture", failed);
     }
     return true;
 }
@@ -620,6 +770,7 @@ static const SceneComponentCodec s_codecs[] = {
     [ENTITY_COMPONENT_LAUNCHER] = {"launcher", Scene_WriteLauncher, Scene_ParseLauncher, Scene_BindLauncher},
     [ENTITY_COMPONENT_EXTRUSION] = {"extrusion", Scene_WriteExtrusion, Scene_ParseExtrusion, NULL},
     [ENTITY_COMPONENT_LIGHT] = {"light", Scene_WriteLight, Scene_ParseLight, NULL},
+    [ENTITY_COMPONENT_MATERIAL] = {"material", Scene_WriteMaterial, Scene_ParseMaterial, Scene_BindMaterial},
 };
 // Every component type needs a row (a new type added to the enum fails the build here until it has one).
 _Static_assert(sizeof(s_codecs) / sizeof(s_codecs[0]) == ENTITY_COMPONENT_MAX + 1,
@@ -691,6 +842,10 @@ bool SceneComponentCodec_Parse(SceneLoadCtx *ctx, const cJSON *components, Scene
         {
             SceneLoad_Warn(ctx, "The %s component has invalid values and was dropped", codec->key);
             continue;
+        }
+        if (result == SCENE_PARSE_CONVERTED)
+        {
+            continue; // The parser stored it as another component and set that one's present bit.
         }
         out->present |= 1u << type;
     }

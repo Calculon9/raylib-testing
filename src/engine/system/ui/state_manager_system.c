@@ -53,7 +53,6 @@ static ViewSelector *s_sm_selector = NULL;   // The entity tab selector (NULL if
 static int s_sm_entity_tab = 0;              // Entity tab remembered across empty selections.
 static int s_sm_shown_view = SM_SHOWN_UNKNOWN; // View currently shown.
 static bool s_sm_fields_locked = false;      // Cached lock state, so types only change on a flip.
-static bool s_sm_rect_fields_locked = false; // Same, for the RECT-only sprite fields (also locked in FILL mode).
 
 // COMP action button widths: Buttons cannot hug their caption, so the REMOVE / ADD widths are the
 // shared UI_ACTION_*_WIDTH_PX constants (markup uses size="action-remove" / "action-add" for the
@@ -93,7 +92,7 @@ typedef struct StateManagerComponentSection
 } StateManagerComponentSection;
 
 // Number of attachable component types listed in the COMP view.
-#define SM_COMP_SECTION_COUNT 10
+#define SM_COMP_SECTION_COUNT 11
 
 // Fixed GEOMETRY-view vertex-row slot count. One row per potential surface vector, so a selection
 // with more than this many vertices is capped (rows beyond the pool are not shown); matches the
@@ -165,7 +164,13 @@ typedef struct StateManagerUI
     UIElement *sprite_size_tbox;        // Sprite size in world units (width, height)
     UIElement *sprite_offset_tbox;      // Offset of the sprite from the anchor (world units)
     UIElement *sprite_texture_tbox;     // Texture path ("" = no texture: the polygon keeps drawing)
-    UIElement *sprite_tile_size_tbox;   // FILL + TILE: world units per tile (> 0)
+
+    // Material section (MATERIAL body of the COMP view): one card per slot, shown while the material has that slot
+    UIElement *material_slot[MATERIAL_MAX_SLOTS];            // sm_mat_slot<i>: the slot's card
+    UIElement *material_texture_tbox[MATERIAL_MAX_SLOTS];    // Texture path
+    UIElement *material_tile_size_tbox[MATERIAL_MAX_SLOTS];  // Tile size
+    UIElement *material_walls_tbox[MATERIAL_MAX_SLOTS];      // Specific walls ("0, 2-3")
+    UIElement *material_add_button;                          // + ADD SLOT
 
     // Extrusion field (EXTRUSION body of the COMP view); binding-owned (dynamic query/write)
     UIElement *extrusion_height_tbox;   // Visual height of the footprint (world units, > 0)
@@ -830,7 +835,6 @@ enum
     SPRITE_FIELD_SIZE = 0,      // size (world units, both > 0)
     SPRITE_FIELD_OFFSET = 1,    // offset from the anchor (world units)
     SPRITE_FIELD_TEXTURE = 2,   // texture path ("" = none)
-    SPRITE_FIELD_TILE_SIZE = 3, // world units per tile (> 0)
 };
 
 // DYNAMIC read for one field of the selected object's sprite. BIND_NONE when there is no sprite.
@@ -853,16 +857,14 @@ static BindingValue StateManager_QuerySpriteField(int key)
         const char *path = TextureRegistry_GetPath(sprite->texture_id);
         return (BindingValue){ .type = BIND_STRING, .as.s = path ? path : "" };
     }
-    case SPRITE_FIELD_TILE_SIZE:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = sprite->tile_size };
     default:
         return (BindingValue){ .type = BIND_NONE };
     }
 }
 
 // DYNAMIC write: validate and store a committed sprite field. Rejects (false, the caller reverts) when there is no
-// sprite or the value would make the sprite invalid: a non-finite vector, a size with a non-positive side, a tile size
-// that is not positive, or a texture path that cannot be loaded. An empty path removes the texture, so the entity goes
+// sprite or the value would make the sprite invalid: a non-finite vector, a size with a non-positive side, or a texture
+// path that cannot be loaded. An empty path removes the texture, so the entity goes
 // back to drawing its polygon.
 static bool StateManager_WriteSpriteField(int key, BindingValue value)
 {
@@ -910,77 +912,219 @@ static bool StateManager_WriteSpriteField(int key, BindingValue value)
         sprite->texture_id = texture_id;
         return true;
     }
-    case SPRITE_FIELD_TILE_SIZE:
-        if (value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f <= 0.0f)
-        {
-            return false;
-        }
-        sprite->tile_size = value.as.f;
-        return true;
     default:
         return false;
     }
 }
 
-// Sprite chip keys: which setting a chip sets, packed with the value it sets (key = setting * 16 + value), so one
-// query and one click handler serve the mode and mapping chips.
+// ============================================================================
+// MATERIAL section: slot fields, chips and the add / remove buttons
+// ============================================================================
+// Every slot control carries a key packing its slot index and what it edits: key = slot * 16 + item. The fields and
+// chips edit the PRIMARY entity's material only (slots differ per entity, so a bulk edit has no clear meaning); the
+// fields lock in multi-select like every other value field.
+
+// What a slot key's low nibble names.
 enum
 {
-    SPRITE_CHIP_MODE = 0,    // value is a SpriteMode
-    SPRITE_CHIP_MAPPING = 1, // value is a SpriteMapping
+    MAT_ITEM_TEXTURE = 0,   // Texture path field
+    MAT_ITEM_TILE_SIZE = 1, // Tile size field
+    MAT_ITEM_WALLS = 2,     // Walls field
+    MAT_ITEM_STRETCH = 3,   // Mapping chips: STRETCH, TILE, WRAP (in MaterialMapping order)
+    MAT_ITEM_TILE = 4,
+    MAT_ITEM_WRAP = 5,
+    MAT_ITEM_TOP = 6,       // Coverage chips
+    MAT_ITEM_ALL_WALLS = 7,
 };
-#define SPRITE_CHIP_KEY(setting, value) (((setting) * 16) + (value))
+#define MAT_KEY(slot, item) (((slot) * 16) + (item))
 
-// DYNAMIC read for one sprite chip: 1 when the primary entity's sprite uses that chip's value, so the active chip is
-// amber (0 with no selection or no sprite).
-static BindingValue StateManager_QuerySpriteChip(int chip_key)
+// The primary entity's material, or NULL when there is no selection or no material.
+static MaterialComponent *StateManager_SelectedMaterial(void)
 {
-    const SpriteComponent *sprite = StateManager_SelectedSprite();
-    int setting = chip_key / 16;
-    int value = chip_key % 16;
-    int current = !sprite ? -1 : (setting == SPRITE_CHIP_MODE ? sprite->mode : sprite->mapping);
-    return (BindingValue){ .type = BIND_INT, .as.i = (current == value) ? 1 : 0 };
+    Newtonoid2d *object = StateManager_SelectedObject();
+    return object ? EntityRegistry_GetMaterial(object->id) : NULL;
 }
 
-// Click on a sprite mode or mapping chip: set that value on every selected entity that has a sprite (a bulk edit, like
-// the aim-mode chips). The packed chip key arrives through interaction_user_data.
-static void HandleSpriteChipClick(UIElement *button)
+// The slot a key addresses on the primary entity's material, or NULL when that slot does not exist.
+static MaterialSlot *StateManager_MaterialSlotForKey(int key)
+{
+    MaterialComponent *material = StateManager_SelectedMaterial();
+    int slot = key / 16;
+    return (material && slot >= 0 && slot < material->slot_count) ? &material->slots[slot] : NULL;
+}
+
+// Display text of each slot's Walls field. The binding core copies a string value straight away, so one static buffer
+// per slot is enough for the non-owning string the query returns.
+static char s_sm_material_walls_text[MATERIAL_MAX_SLOTS][64];
+
+// DYNAMIC read for one slot field. BIND_NONE when the slot does not exist.
+static BindingValue StateManager_QueryMaterialField(int key)
+{
+    const MaterialSlot *slot = StateManager_MaterialSlotForKey(key);
+    if (!slot)
+    {
+        return (BindingValue){ .type = BIND_NONE };
+    }
+    switch (key % 16)
+    {
+    case MAT_ITEM_TEXTURE:
+    {
+        // The registry owns the path string; a slot with no texture shows an empty field.
+        const char *path = TextureRegistry_GetPath(slot->texture_id);
+        return (BindingValue){ .type = BIND_STRING, .as.s = path ? path : "" };
+    }
+    case MAT_ITEM_TILE_SIZE:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = slot->tile_size };
+    case MAT_ITEM_WALLS:
+    {
+        char *text = s_sm_material_walls_text[key / 16];
+        Material_FormatWalls(slot->walls, text, sizeof s_sm_material_walls_text[0]);
+        return (BindingValue){ .type = BIND_STRING, .as.s = text };
+    }
+    default:
+        return (BindingValue){ .type = BIND_NONE };
+    }
+}
+
+// DYNAMIC write for one slot field. Rejects (false, the field reverts) a texture path that cannot be loaded, a tile size
+// that is not positive and finite, or wall text that does not parse ("0, 2-3"). An empty texture path clears the
+// texture, so the slot's surfaces go back to the fill colour.
+static bool StateManager_WriteMaterialField(int key, BindingValue value)
+{
+    MaterialSlot *slot = StateManager_MaterialSlotForKey(key);
+    if (!slot)
+    {
+        return false;
+    }
+    switch (key % 16)
+    {
+    case MAT_ITEM_TEXTURE:
+    {
+        if (value.type != BIND_STRING || !value.as.s)
+        {
+            return false;
+        }
+        if (value.as.s[0] == '\0')
+        {
+            slot->texture_id = INVALID_TEXTURE_ID;
+            return true;
+        }
+        TextureId texture_id = TextureRegistry_LoadOrGet(value.as.s); // Logs a failure itself
+        if (texture_id == INVALID_TEXTURE_ID)
+        {
+            return false;
+        }
+        slot->texture_id = texture_id;
+        return true;
+    }
+    case MAT_ITEM_TILE_SIZE:
+        if (value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f <= 0.0f)
+        {
+            return false;
+        }
+        slot->tile_size = value.as.f;
+        return true;
+    case MAT_ITEM_WALLS:
+    {
+        uint64_t walls = 0;
+        if (value.type != BIND_STRING || !Material_ParseWalls(value.as.s, &walls))
+        {
+            return false;
+        }
+        slot->walls = walls;
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+// DYNAMIC read for one slot chip: 1 (amber) when the slot uses that mapping or has that coverage flag, else 0.
+static BindingValue StateManager_QueryMaterialChip(int key)
+{
+    const MaterialSlot *slot = StateManager_MaterialSlotForKey(key);
+    int item = key % 16;
+    bool on = false;
+    if (slot && item >= MAT_ITEM_STRETCH && item <= MAT_ITEM_WRAP)
+    {
+        on = slot->mapping == (uint8_t)(item - MAT_ITEM_STRETCH);
+    }
+    else if (slot && item == MAT_ITEM_TOP)
+    {
+        on = (slot->covers & MATERIAL_COVERS_TOP) != 0;
+    }
+    else if (slot && item == MAT_ITEM_ALL_WALLS)
+    {
+        on = (slot->covers & MATERIAL_COVERS_ALL_WALLS) != 0;
+    }
+    return (BindingValue){ .type = BIND_INT, .as.i = on ? 1 : 0 };
+}
+
+// Click on a slot chip: a mapping chip selects that mapping; a coverage chip toggles its flag. The packed key arrives
+// through interaction_user_data.
+static void HandleMaterialChipClick(UIElement *button)
 {
     if (!button)
     {
         return;
     }
-    int chip_key = (int)(intptr_t)button->interaction_user_data;
-    int setting = chip_key / 16;
-    int value = chip_key % 16;
-    if ((setting == SPRITE_CHIP_MODE && value >= SPRITE_MODE_COUNT) ||
-        (setting == SPRITE_CHIP_MAPPING && value >= SPRITE_MAPPING_COUNT))
+    int key = (int)(intptr_t)button->interaction_user_data;
+    MaterialSlot *slot = StateManager_MaterialSlotForKey(key);
+    int item = key % 16;
+    if (!slot)
     {
         return;
     }
-
-    int count = SelectionSet_Count();
-    for (int i = 0; i < count; i++)
+    if (item >= MAT_ITEM_STRETCH && item <= MAT_ITEM_WRAP)
     {
-        TargetRef ref;
-        if (!SelectionSet_Get(i, &ref) || ref.kind != TARGET_KIND_ENTITY)
-        {
-            continue;
-        }
-        Newtonoid2d *object = PanelShared_ResolveEntityRef(ref);
-        SpriteComponent *sprite = (object && object->id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(object->id) : NULL;
-        if (!sprite)
-        {
-            continue;
-        }
-        if (setting == SPRITE_CHIP_MODE)
-        {
-            sprite->mode = (uint8_t)value;
-        }
-        else
-        {
-            sprite->mapping = (uint8_t)value;
-        }
+        slot->mapping = (uint8_t)(item - MAT_ITEM_STRETCH);
+    }
+    else if (item == MAT_ITEM_TOP)
+    {
+        slot->covers ^= MATERIAL_COVERS_TOP;
+    }
+    else if (item == MAT_ITEM_ALL_WALLS)
+    {
+        slot->covers ^= MATERIAL_COVERS_ALL_WALLS;
+    }
+}
+
+// Click on a slot's REMOVE: drop that slot from the primary entity's material, moving the later slots up one place
+// (so their order, and which one wins an overlap, is kept). The slot index arrives through interaction_user_data.
+static void HandleMaterialRemoveSlotClick(UIElement *button)
+{
+    MaterialComponent *material = StateManager_SelectedMaterial();
+    if (!button || !material)
+    {
+        return;
+    }
+    int slot = (int)(intptr_t)button->interaction_user_data;
+    if (slot < 0 || slot >= material->slot_count)
+    {
+        return;
+    }
+    for (int i = slot; i + 1 < material->slot_count; i++)
+    {
+        material->slots[i] = material->slots[i + 1];
+    }
+    material->slot_count--;
+    material->slots[material->slot_count] = (MaterialSlot){0};
+}
+
+// Click on ADD SLOT: append a blank slot (no texture, covering TOP and ALL WALLS) to the primary entity's material, up
+// to MATERIAL_MAX_SLOTS. Being last, it wins every surface it covers until it is narrowed down.
+static void HandleMaterialAddSlotClick(UIElement *button)
+{
+    (void)button;
+    MaterialComponent *material = StateManager_SelectedMaterial();
+    if (!material || material->slot_count >= MATERIAL_MAX_SLOTS)
+    {
+        return;
+    }
+    MaterialSlotParams params = MaterialSlot_DefaultParams();
+    if (MaterialSlot_Initialise(&material->slots[material->slot_count], &params, NULL))
+    {
+        material->slot_count++;
     }
 }
 
@@ -1336,16 +1480,13 @@ static bool StateManager_BuildDefaultComponent(EntityComponentType type, EntityC
     }
     case ENTITY_COMPONENT_SPRITE:
     {
-        // A blank sprite: no texture (so the entity keeps its look until one is entered in COMP SPRITE), a RECT
-        // sprite one world unit square (resized to each entity's bounds when attached), untinted and flat.
+        // A blank sprite: no texture (so the entity keeps its look until one is entered in COMP SPRITE), one world
+        // unit square (resized to each entity's bounds when attached), untinted and flat.
         SpriteComponentParams sprite_params = {
             .size = {1.0f, 1.0f},
             .offset = {0.0f, 0.0f},
             .tint = {255, 255, 255, 255},
-            .upright = false,
-            .mode = SPRITE_MODE_RECT,
-            .mapping = SPRITE_MAPPING_STRETCH,
-            .tile_size = SPRITE_DEFAULT_TILE_SIZE};
+            .upright = false};
         if (!SpriteComponent_Initialise(&comp.data.sprite, &sprite_params))
         {
             return false;
@@ -1367,6 +1508,17 @@ static bool StateManager_BuildDefaultComponent(EntityComponentType type, EntityC
         // The sun's default values (a world with no light entity is unlit instead).
         LightComponentParams light_params = LightComponent_DefaultParams();
         if (!LightComponent_Initialise(&comp.data.light, &light_params))
+        {
+            return false;
+        }
+        break;
+    }
+    case ENTITY_COMPONENT_MATERIAL:
+    {
+        // One blank slot covering TOP and ALL WALLS, so entering a texture textures the whole entity.
+        MaterialComponentParams material_params = {.slot_count = 1};
+        material_params.slots[0] = MaterialSlot_DefaultParams();
+        if (!MaterialComponent_Initialise(&comp.data.material, &material_params, NULL))
         {
             return false;
         }
@@ -1412,6 +1564,8 @@ static const char *ComponentTypeName(EntityComponentType type)
         return "EXTRUSION";
     case ENTITY_COMPONENT_LIGHT:
         return "LIGHT";
+    case ENTITY_COMPONENT_MATERIAL:
+        return "MATERIAL";
     default:
         return "?"; // defensive: NONE/WORLD never reach here
     }
@@ -1539,6 +1693,7 @@ static void StateManager_RegisterComponentSections(UIElement *root)
         {ENTITY_COMPONENT_SPRITE, "sprite", true},
         {ENTITY_COMPONENT_EXTRUSION, "extrusion", true},
         {ENTITY_COMPONENT_LIGHT, "light", true},
+        {ENTITY_COMPONENT_MATERIAL, "material", true},
     };
 
     s_sm_ui.comp_attached_empty = StateManager_Find(root, "comp_attached_empty");
@@ -1673,43 +1828,77 @@ static void StateManager_RegisterElements(UIElement *root)
         BindTextboxDynamic(s_sm_ui.sprite_texture_tbox, BIND_STRING, 0,
                            StateManager_QuerySpriteField, StateManager_WriteSpriteField, SPRITE_FIELD_TEXTURE);
     }
-    s_sm_ui.sprite_tile_size_tbox = StateManager_Find(root, "sm_sprite_tile_size");
-    if (s_sm_ui.sprite_tile_size_tbox)
-    {
-        BindTextboxDynamic(s_sm_ui.sprite_tile_size_tbox, BIND_FLOAT, 2,
-                           StateManager_QuerySpriteField, StateManager_WriteSpriteField, SPRITE_FIELD_TILE_SIZE);
-    }
 
-    // Sprite mode and mapping chips: the packed chip key rides in interaction_user_data and keys the query, exactly
-    // like the aim-mode chips below.
-    static const struct
+    // Material slots: per slot, three dynamic fields, five chips and a REMOVE button, all keyed MAT_KEY(slot, item).
+    for (int slot = 0; slot < MATERIAL_MAX_SLOTS; slot++)
     {
-        const char *id;
-        int key;
-    } s_sprite_chips[] = {
-        {"sm_sprite_mode_rect", SPRITE_CHIP_KEY(SPRITE_CHIP_MODE, SPRITE_MODE_RECT)},
-        {"sm_sprite_mode_fill", SPRITE_CHIP_KEY(SPRITE_CHIP_MODE, SPRITE_MODE_FILL)},
-        {"sm_sprite_mapping_stretch", SPRITE_CHIP_KEY(SPRITE_CHIP_MAPPING, SPRITE_MAPPING_STRETCH)},
-        {"sm_sprite_mapping_tile", SPRITE_CHIP_KEY(SPRITE_CHIP_MAPPING, SPRITE_MAPPING_TILE)},
-        {"sm_sprite_mapping_wrap", SPRITE_CHIP_KEY(SPRITE_CHIP_MAPPING, SPRITE_MAPPING_WRAP)},
-    };
-    for (size_t i = 0; i < ARRAY_COUNT(s_sprite_chips); i++)
-    {
-        UIElement *chip = StateManager_Find(root, s_sprite_chips[i].id);
-        if (!chip)
+        char id[48];
+        snprintf(id, sizeof id, "sm_mat_slot%d", slot);
+        s_sm_ui.material_slot[slot] = StateManager_Find(root, id);
+
+        static const struct
         {
-            continue;
-        }
-        chip->on_click = HandleSpriteChipClick;
-        chip->interaction_user_data = (void *)(intptr_t)s_sprite_chips[i].key;
-        Binding binding = {
-            .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT,
-                        .query = StateManager_QuerySpriteChip, .query_key = s_sprite_chips[i].key},
+            const char *suffix;
+            BindingValueType type;
+            int precision;
+            int item;
+        } s_fields[] = {
+            {"texture", BIND_STRING, 0, MAT_ITEM_TEXTURE},
+            {"tile_size", BIND_FLOAT, 2, MAT_ITEM_TILE_SIZE},
+            {"walls", BIND_STRING, 0, MAT_ITEM_WALLS},
         };
-        chip->data.button.binding = Binding_Create(binding);
-    }
+        UIElement **field_slots[] = {&s_sm_ui.material_texture_tbox[slot], &s_sm_ui.material_tile_size_tbox[slot],
+                                     &s_sm_ui.material_walls_tbox[slot]};
+        for (size_t f = 0; f < ARRAY_COUNT(s_fields); f++)
+        {
+            snprintf(id, sizeof id, "sm_mat_slot%d_%s", slot, s_fields[f].suffix);
+            *field_slots[f] = StateManager_Find(root, id);
+            if (*field_slots[f])
+            {
+                BindTextboxDynamic(*field_slots[f], s_fields[f].type, s_fields[f].precision,
+                                   StateManager_QueryMaterialField, StateManager_WriteMaterialField,
+                                   MAT_KEY(slot, s_fields[f].item));
+            }
+        }
 
-    // Light fields: float query/write pairs over the selected object's light (heading in degrees, strength, ambient).
+        static const struct
+        {
+            const char *suffix;
+            int item;
+        } s_chips[] = {
+            {"stretch", MAT_ITEM_STRETCH}, {"tile", MAT_ITEM_TILE}, {"wrap", MAT_ITEM_WRAP},
+            {"top", MAT_ITEM_TOP},         {"all_walls", MAT_ITEM_ALL_WALLS},
+        };
+        for (size_t c = 0; c < ARRAY_COUNT(s_chips); c++)
+        {
+            snprintf(id, sizeof id, "sm_mat_slot%d_%s", slot, s_chips[c].suffix);
+            UIElement *chip = StateManager_Find(root, id);
+            if (!chip)
+            {
+                continue;
+            }
+            chip->on_click = HandleMaterialChipClick;
+            chip->interaction_user_data = (void *)(intptr_t)MAT_KEY(slot, s_chips[c].item);
+            Binding binding = {
+                .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT,
+                            .query = StateManager_QueryMaterialChip, .query_key = MAT_KEY(slot, s_chips[c].item)},
+            };
+            chip->data.button.binding = Binding_Create(binding);
+        }
+
+        snprintf(id, sizeof id, "sm_mat_slot%d_remove", slot);
+        UIElement *remove = StateManager_Find(root, id);
+        if (remove)
+        {
+            remove->on_click = HandleMaterialRemoveSlotClick;
+            remove->interaction_user_data = (void *)(intptr_t)slot;
+        }
+    }
+    s_sm_ui.material_add_button = StateManager_Find(root, "sm_mat_add_slot");
+    if (s_sm_ui.material_add_button)
+    {
+        s_sm_ui.material_add_button->on_click = HandleMaterialAddSlotClick;
+    }    // Light fields: float query/write pairs over the selected object's light (heading in degrees, strength, ambient).
     static const struct
     {
         UIElement **tbox;
@@ -1976,20 +2165,26 @@ static void RefreshPhysView(Newtonoid2d *object)
         WriteTextboxText(s_sm_ui.sprite_size_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.sprite_offset_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.sprite_texture_tbox, UI_NO_VALUE_TEXT);
-        WriteTextboxText(s_sm_ui.sprite_tile_size_tbox, UI_NO_VALUE_TEXT);
+        for (int slot = 0; slot < MATERIAL_MAX_SLOTS; slot++)
+        {
+            WriteTextboxText(s_sm_ui.material_texture_tbox[slot], UI_NO_VALUE_TEXT);
+            WriteTextboxText(s_sm_ui.material_tile_size_tbox[slot], UI_NO_VALUE_TEXT);
+            WriteTextboxText(s_sm_ui.material_walls_tbox[slot], UI_NO_VALUE_TEXT);
+        }
         WriteTextboxText(s_sm_ui.extrusion_height_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.light_heading_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.light_strength_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.light_ambient_tbox, UI_NO_VALUE_TEXT);
     }
 
-    // The RECT-only sprite fields (Size, Offset) are locked whenever the others are, and also while the primary
-    // entity's sprite is FILL, where they have no effect. Checked every frame because a chip click changes the mode
-    // without changing the layout; the cached state makes it a no-op unless it flips.
-    const SpriteComponent *sprite = StateManager_SelectedSprite();
-    UIElement *rect_fields[] = {s_sm_ui.sprite_size_tbox, s_sm_ui.sprite_offset_tbox};
-    PanelShared_SetFieldsLocked(rect_fields, ARRAY_COUNT(rect_fields), &s_sm_rect_fields_locked,
-                                s_sm_fields_locked || (sprite && sprite->mode == SPRITE_MODE_FILL));
+    // Material: show one card per existing slot, and ADD SLOT while there is room for another.
+    const MaterialComponent *material = object ? EntityRegistry_GetMaterial(object->id) : NULL;
+    int material_slots = material ? material->slot_count : 0;
+    for (int slot = 0; slot < MATERIAL_MAX_SLOTS; slot++)
+    {
+        SetEnabledState(s_sm_ui.material_slot[slot], slot < material_slots);
+    }
+    SetEnabledState(s_sm_ui.material_add_button, material && material_slots < MATERIAL_MAX_SLOTS);
 
     // Refresh the component value fields (portal, relation).
     RefreshComponentsSection(object);
@@ -2266,7 +2461,11 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.launcher_angle_tbox, s_sm_ui.launcher_muzzle_tbox, s_sm_ui.launcher_cooldown_tbox,
         s_sm_ui.launcher_recoil_tbox, s_sm_ui.launcher_energy_tbox, s_sm_ui.launcher_speed_tbox,
         s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_target_tbox, s_sm_ui.launcher_elevation_tbox,
-        s_sm_ui.sprite_texture_tbox, s_sm_ui.sprite_tile_size_tbox,
+        s_sm_ui.sprite_size_tbox, s_sm_ui.sprite_offset_tbox, s_sm_ui.sprite_texture_tbox,
+        s_sm_ui.material_texture_tbox[0], s_sm_ui.material_texture_tbox[1], s_sm_ui.material_texture_tbox[2],
+        s_sm_ui.material_texture_tbox[3], s_sm_ui.material_tile_size_tbox[0], s_sm_ui.material_tile_size_tbox[1],
+        s_sm_ui.material_tile_size_tbox[2], s_sm_ui.material_tile_size_tbox[3], s_sm_ui.material_walls_tbox[0],
+        s_sm_ui.material_walls_tbox[1], s_sm_ui.material_walls_tbox[2], s_sm_ui.material_walls_tbox[3],
         s_sm_ui.extrusion_height_tbox,
         s_sm_ui.light_heading_tbox, s_sm_ui.light_strength_tbox, s_sm_ui.light_ambient_tbox,
     };
@@ -2440,7 +2639,6 @@ void DestroyStateManagerSystem(void)
     s_sm_entity_tab = 0;
     s_sm_shown_view = SM_SHOWN_UNKNOWN;
     s_sm_fields_locked = false;
-    s_sm_rect_fields_locked = false;
     s_sm_layout_signature_valid = false;
     s_sm_geometry_rows_enabled = STATE_MANAGER_GEOMETRY_ROW_COUNT;
 }

@@ -6,7 +6,9 @@
 #include "raylib.h"
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>  // snprintf (wall-number labels)
 #include <stdlib.h> // qsort (standing-sprite depth sort)
+#include <string.h> // strlen (wall-number labels)
 #include "common/common.h"
 #include "colour/colour.h"
 #include "editor/geometry_editor.h"
@@ -30,6 +32,7 @@
 #include "input/drag_interaction.h"
 #include "system/frame_profiler.h" // PROFILER
 #include "system/gfx2d.h"          // Gfx_* world drawing API
+#include "ui/text_region.h"           // DrawTextCustom (wall-number labels in the UI's bitmap font)
 
 //----------------------------------------------------------------------------------
 // Module Variables Definition (local)
@@ -107,7 +110,7 @@ static bool NewtonoidIsPotentiallyVisible(const Newtonoid2d *newtonoid, const Sp
     // Anchor-to-furthest-vertex distance is bounded by the sum of the AABB extents; the bounding
     // radius is added as a second safeguard against a stale AABB.
     float half_extent = newtonoid->bounds_size.x + newtonoid->bounds_size.y + newtonoid->radius;
-    if (SpriteComponent_DrawsRect(sprite))
+    if (SpriteComponent_HasTexture(sprite))
     {
         half_extent += (float)VectorMagnitude_2d(sprite->offset) + (float)VectorMagnitude_2d(sprite->size);
     }
@@ -226,6 +229,71 @@ static void DrawLauncherAimIndicator(const Newtonoid2d *entity, const World2d *o
     DrawTransformedArrowV(entity->anchor_position, tip, space_to_pixel, selection_highlight_colour);
 }
 
+// Wall-number labels: the dark translucent plate drawn behind each number, and its margin round the text in pixels.
+static const ColourRgba wall_number_plate_colour = {20, 30, 35, 200};
+#define WALL_NUMBER_PLATE_MARGIN_PX 3.0f
+
+// Number each wall of a selected entity that has a MATERIAL, so the Walls field of its slots can be filled in: wall i
+// is labelled at the middle of footprint edge i (vertex i to vertex i + 1). On a building under a tilted camera the
+// label sits half way up the wall; otherwise on the edge itself, raised by the body's height above the ground (z).
+// Labels on or behind the near plane are skipped.
+static void DrawMaterialWallNumbers(const Newtonoid2d *entity, const World2d *owning_world, const Camera2d *camera,
+                                    Matrix3x3 space_to_pixel)
+{
+    if (!EntityRegistry_GetMaterial(entity->id))
+    {
+        return;
+    }
+    int count = (int)entity->surface.surface_vectors.count;
+    if (count < 3)
+    {
+        return;
+    }
+    if (count > MAX_SHAPE_VERTICES)
+    {
+        count = MAX_SHAPE_VERTICES;
+    }
+
+    // How high the labels sit: half the wall under a tilted camera (where walls are drawn), plus the body's own height.
+    const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
+    bool projective = MatrixIsProjective(space_to_pixel);
+    float lift = entity->z + ((extrusion && projective) ? extrusion->height * 0.5f : 0.0f);
+    Matrix3x3 label_mtx = space_to_pixel;
+    if (lift > 0.0f)
+    {
+        Vector3d height_column = ResolveWorldHeightColumn(owning_world, camera);
+        label_mtx = RaiseMatrix(space_to_pixel, HeightColumnForDrawing(space_to_pixel, height_column), lift);
+    }
+
+    Vector2d world_vertices[MAX_SHAPE_VERTICES];
+    Newtonoid_TransformVertices(entity, world_vertices, count);
+    for (int wall = 0; wall < count; wall++)
+    {
+        Vector2d start = world_vertices[wall];
+        Vector2d end = world_vertices[(wall + 1) % count];
+        Vector2d middle = {(start.x + end.x) * 0.5f, (start.y + end.y) * 0.5f};
+        if (projective && MatrixW_3x3_Vector2d(label_mtx, middle) < CAMERA_NEAR_DEPTH_RATIO)
+        {
+            continue;
+        }
+        Vector2d pixel = TransformCoordinates(label_mtx, middle);
+
+        char text[4];
+        snprintf(text, sizeof text, "%d", wall);
+        // The UI's bitmap font, so the labels match the panels. Its run is n glyph advances, less the negative spacing
+        // trimmed from the last glyph (the same width DrawTextCustom returns); the plate and text centre on the edge.
+        Bitmap_Font label_font = FONT_BASIC_WITH_COLOUR(selection_highlight_colour);
+        float text_width = ((float)strlen(text) * (float)BitmapFont_GetGlyphAdvance(&label_font)) -
+                           ((float)label_font.scale * label_font.spacing);
+        float text_height = (float)BitmapFont_GetRowHeight(&label_font);
+        Vector2d text_origin = {floorf(pixel.x - (text_width * 0.5f)), floorf(pixel.y - (text_height * 0.5f))};
+        Gfx_DrawRect((Vector2d){text_origin.x - WALL_NUMBER_PLATE_MARGIN_PX, text_origin.y - WALL_NUMBER_PLATE_MARGIN_PX},
+                     (Vector2d){text_width + (2.0f * WALL_NUMBER_PLATE_MARGIN_PX), text_height + (2.0f * WALL_NUMBER_PLATE_MARGIN_PX)},
+                     wall_number_plate_colour);
+        DrawTextCustom(text, text_origin, label_font.scale, label_font, selection_highlight_colour);
+    }
+}
+
 // Draw an axis-aligned box outline (min corner + size) in a given space using the selection
 // highlight colour. Shares the four-corner / four-line math with DrawNewtonoidAABB but is not
 // gizmo-gated and takes an explicit colour.
@@ -247,7 +315,7 @@ static void DrawSelectionHighlightAABB(Vector2d min_corner, Vector2d size, Matri
 // CELL members are skipped in Stage 1 (documented limitation) as the draw path does not already
 // expose cell geometry; cells still participate in the set and the info-strip count. Unresolved
 // members (deleted entity, invalid world, or invalid bounds) are skipped silently. A selected entity
-// with a Launcher also gets its aim line (see DrawLauncherAimIndicator).
+// with a Launcher also gets its aim line (see DrawLauncherAimIndicator), and one with a Material its wall numbers.
 void WorldRenderer_DrawSelectionHighlights(Universe *universe)
 {
     if (!universe)
@@ -277,6 +345,7 @@ void WorldRenderer_DrawSelectionHighlights(Universe *universe)
                 DrawSelectionHighlightAABB(entity->bounds_origin, entity->bounds_size,
                                            space_to_pixel, selection_highlight_colour);
                 DrawLauncherAimIndicator(entity, owning_world, space_to_pixel);
+                DrawMaterialWallNumbers(entity, owning_world, &universe->camera, space_to_pixel);
                 break;
             }
             case TARGET_KIND_WORLD:
@@ -972,14 +1041,14 @@ typedef struct EntityDrawItem
     float z;                    // Height above the ground (2.5D): the body is drawn raised by it
     EntityDrawKind kind;
     const Newtonoid2d *entity;  // Source of the polygon, colours and rotation
-    TextureId texture_id;       // Sprite and textured-polygon kinds, and a building with a FILL sprite
-                                // (INVALID_TEXTURE_ID: a plain building)
+    TextureId texture_id;       // Sprite kinds only
     Vector2d sprite_centre;     // Sprite kinds only: the sprite's ground position (anchor plus rotated offset)
     Vector2d sprite_size;       // Sprite kinds only
-    ColourRgba tint;            // Sprite and textured-polygon kinds
+    ColourRgba tint;            // Sprite kinds only
     float height;               // Building only: the extrusion height
-    SpriteMapping mapping;      // Textured polygon or building: stretch, or tile
-    float tile_size;            // Textured polygon or building: world units per tile
+    // The entity's MATERIAL (textured polygon and building kinds), or NULL. A pointer into the registry's store: no
+    // component is attached or removed while one DrawNewtonoids call runs, so it stays valid until the queue is drawn.
+    const MaterialComponent *material;
 } EntityDrawItem;
 
 // Per-call capacity of the depth queue. An item past the cap is drawn at once (unsorted) rather than dropped.
@@ -999,28 +1068,28 @@ static int CompareEntityDrawDepth(const void *a, const void *b)
     return (item_a->z > item_b->z) - (item_a->z < item_b->z);
 }
 
+// The material slot that textures a surface, or NULL when the surface draws in the entity's fill colour (no material,
+// no covering slot, or a covering slot with no texture yet).
+static const MaterialSlot *TexturedSlotForSurface(const MaterialComponent *material, MaterialSurface surface,
+                                                  int wall_index)
+{
+    const MaterialSlot *slot = Material_SlotForSurface(material, surface, wall_index);
+    return (slot && slot->texture_id != INVALID_TEXTURE_ID) ? slot : NULL;
+}
+
 // Classify one visible entity's body into a draw item. `extrusion` is the entity's ExtrusionComponent (NULL when it has
 // none or draws a sprite instead); it only makes a building under a tilted camera, since top-down shows the plain
-// footprint.
+// footprint. `material` is its MaterialComponent or NULL; a sprite with a texture hides it (the sprite replaces the
+// whole body).
 static EntityDrawItem ResolveEntityDrawItem(const Newtonoid2d *newtonoid, const SpriteComponent *sprite,
-                                            const ExtrusionComponent *extrusion, Matrix3x3 space_to_pixel_mtx)
+                                            const ExtrusionComponent *extrusion, const MaterialComponent *material,
+                                            Matrix3x3 space_to_pixel_mtx)
 {
     EntityDrawItem item = {.z = newtonoid->z, .kind = ENTITY_DRAW_POLYGON, .entity = newtonoid,
-                           .texture_id = INVALID_TEXTURE_ID};
-    // A FILL sprite with a texture: its look, used by the textured polygon and by a building's walls and roof.
-    bool fill_texture = SpriteComponent_HasTexture(sprite) && sprite->mode == SPRITE_MODE_FILL;
-    if (fill_texture)
-    {
-        item.texture_id = sprite->texture_id;
-        item.tint = sprite->tint;
-        item.mapping = (SpriteMapping)sprite->mapping;
-        item.tile_size = sprite->tile_size;
-    }
+                           .texture_id = INVALID_TEXTURE_ID, .material = material};
     Vector2d ground_point = newtonoid->anchor_position;
 
-    // A FILL sprite keeps the polygon as the body (its texture is mapped onto it), so only a RECT sprite becomes a
-    // sprite item.
-    if (SpriteComponent_DrawsRect(sprite))
+    if (SpriteComponent_HasTexture(sprite))
     {
         // Sprite centre = anchor + offset rotated into the entity's basis (local_axis_x/y), the SAME basis the polygon
         // uses, so the sprite rides the entity's rotation identically.
@@ -1031,6 +1100,7 @@ static EntityDrawItem ResolveEntityDrawItem(const Newtonoid2d *newtonoid, const 
                                                        VectorScale_2d(newtonoid->local_axis_y, sprite->offset.y)));
         item.sprite_size = sprite->size;
         item.tint = sprite->tint;
+        item.material = NULL;
         ground_point = item.sprite_centre;
     }
     else if (extrusion != NULL && MatrixIsProjective(space_to_pixel_mtx))
@@ -1038,7 +1108,7 @@ static EntityDrawItem ResolveEntityDrawItem(const Newtonoid2d *newtonoid, const 
         item.kind = ENTITY_DRAW_BUILDING;
         item.height = extrusion->height;
     }
-    else if (fill_texture)
+    else if (TexturedSlotForSurface(material, MATERIAL_SURFACE_TOP, 0))
     {
         item.kind = ENTITY_DRAW_TEXTURED_POLYGON;
     }
@@ -1059,13 +1129,13 @@ static bool EntityDrawItemIsDeferred(const EntityDrawItem *item, bool projective
     return projective && (item->kind == ENTITY_DRAW_UPRIGHT_SPRITE || item->kind == ENTITY_DRAW_BUILDING);
 }
 
-// Texture coordinates for a FILL sprite, from the entity's LOCAL vertices (before rotation and placement), so the
-// texture is fixed to the body and moves and turns with it. STRETCH maps the local bounds onto the whole texture once;
-// TILE repeats it every tile_size world units from the corner of the local bounds (not the centre, which would split
-// the first tile: a 1 x 1 body with 1-unit tiles would show four quarter tiles). u runs along local +x and v along local +y, as
-// for a RECT sprite. WRAP has nothing to wrap round on a flat face, so it maps as STRETCH.
-static void ResolveFillTextureCoords(const Vector2d *local_vertices, int count, SpriteMapping mapping, float tile_size,
-                                     Vector2d *out_uvs)
+// Texture coordinates for a textured TOP surface, from the entity's LOCAL vertices (before rotation and placement), so
+// the texture is fixed to the body and moves and turns with it. STRETCH maps the local bounds onto the whole texture
+// once; TILE repeats it every tile_size world units from the corner of the local bounds (not the centre, which would
+// split the first tile: a 1 x 1 body with 1-unit tiles would show four quarter tiles). u runs along local +x and v
+// along local +y, as for a sprite. WRAP has nothing to wrap round on a flat face, so it maps as STRETCH.
+static void ResolveTopTextureCoords(const Vector2d *local_vertices, int count, const MaterialSlot *slot,
+                                    Vector2d *out_uvs)
 {
     Vector2d local_min = local_vertices[0];
     Vector2d local_max = local_vertices[0];
@@ -1076,13 +1146,14 @@ static void ResolveFillTextureCoords(const Vector2d *local_vertices, int count, 
     }
     float width = local_max.x - local_min.x;
     float height = local_max.y - local_min.y;
+    bool tile = slot->mapping == MATERIAL_MAPPING_TILE && slot->tile_size > 0.0f;
 
     for (int i = 0; i < count; i++)
     {
-        if (mapping == SPRITE_MAPPING_TILE && tile_size > 0.0f)
+        if (tile)
         {
-            out_uvs[i] = (Vector2d){(local_vertices[i].x - local_min.x) / tile_size,
-                                    (local_vertices[i].y - local_min.y) / tile_size};
+            out_uvs[i] = (Vector2d){(local_vertices[i].x - local_min.x) / slot->tile_size,
+                                    (local_vertices[i].y - local_min.y) / slot->tile_size};
         }
         else
         {
@@ -1092,9 +1163,52 @@ static void ResolveFillTextureCoords(const Vector2d *local_vertices, int count, 
     }
 }
 
+// Draw an entity's TOP surface (its footprint polygon) through `mtx`: textured from `slot` when it has one, otherwise
+// filled with the entity's fill colour; the outline goes on top either way.
+static void DrawEntityTop(const Newtonoid2d *entity, const MaterialSlot *slot, Matrix3x3 mtx)
+{
+    int vertices_count = (int)entity->surface.surface_vectors.count;
+    if (!slot || vertices_count < 3)
+    {
+        DrawRotatedObjectVertices(entity->surface.surface_vectors.items, entity->surface.surface_vectors.count,
+                                  entity->anchor_position, entity->local_axis_x, entity->local_axis_y, mtx,
+                                  entity->line_colour, entity->fill_colour);
+        return;
+    }
+    if (vertices_count > MAX_SHAPE_VERTICES)
+    {
+        vertices_count = MAX_SHAPE_VERTICES;
+    }
+
+    // The texture fills the polygon (transparent texels show what is beneath), then the outline goes on top.
+    const Vector2d *local_vertices = (const Vector2d *)entity->surface.surface_vectors.items;
+    Vector2d world_vertices[MAX_SHAPE_VERTICES];
+    Vector2d uvs[MAX_SHAPE_VERTICES];
+    Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
+    ResolveTopTextureCoords(local_vertices, vertices_count, slot, uvs);
+    DrawTexturedPolygonInWorld(slot->texture_id, world_vertices, uvs, vertices_count, mtx, slot->tint);
+    DrawPolygonOutline(world_vertices, vertices_count, ZERO_VECTOR_2D, mtx, entity->line_colour);
+}
+
+// The wall-drawing form of a material slot (the same mapping values, in the drawing layer's own type).
+static ExtrusionTexture ExtrusionTextureFromSlot(const MaterialSlot *slot)
+{
+    ExtrusionTextureMapping mapping = EXTRUSION_TEXTURE_STRETCH;
+    if (slot->mapping == MATERIAL_MAPPING_TILE)
+    {
+        mapping = EXTRUSION_TEXTURE_TILE;
+    }
+    else if (slot->mapping == MATERIAL_MAPPING_WRAP)
+    {
+        mapping = EXTRUSION_TEXTURE_WRAP;
+    }
+    return (ExtrusionTexture){.texture_id = slot->texture_id, .tint = slot->tint, .mapping = mapping,
+                              .tile_size = slot->tile_size};
+}
+
 // Draw one entity's body. An airborne body is drawn from a base raised by its height (its shadow is already on the
-// ground). A building is its walls far to near, then the roof: the flat footprint drawn with a matrix raised by the
-// building's height.
+// ground). A building is its walls far to near, then the roof: the TOP surface drawn with a matrix raised by the
+// building's height. Each surface takes its texture from the entity's material (see Material_SlotForSurface).
 static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_mtx, Vector3d height_column,
                            const SceneLight *light)
 {
@@ -1131,60 +1245,34 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
         }
         Vector2d world_vertices[MAX_SHAPE_VERTICES];
         Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
-        Matrix3x3 roof_mtx = RaiseMatrix(body_mtx, height_column, item->height);
 
-        if (item->texture_id == INVALID_TEXTURE_ID)
+        // Each wall resolves its own slot; a wall with none (or a slot with no texture) keeps the shaded fill colour.
+        ExtrusionTexture wall_storage[MAX_SHAPE_VERTICES];
+        const ExtrusionTexture *wall_textures[MAX_SHAPE_VERTICES];
+        bool any_wall_texture = false;
+        for (int wall = 0; wall < vertices_count; wall++)
         {
-            // A plain building: shaded walls in the fill colour, then the flat footprint as the roof.
-            DrawExtrudedWalls(world_vertices, vertices_count, item->height, body_mtx, height_column,
-                              entity->fill_colour, entity->line_colour, light, NULL);
-            DrawRotatedObjectVertices(entity->surface.surface_vectors.items, entity->surface.surface_vectors.count,
-                                      entity->anchor_position, entity->local_axis_x, entity->local_axis_y, roof_mtx,
-                                      entity->line_colour, entity->fill_colour);
-            break;
+            const MaterialSlot *slot = TexturedSlotForSurface(item->material, MATERIAL_SURFACE_WALL, wall);
+            wall_textures[wall] = NULL;
+            if (slot)
+            {
+                wall_storage[wall] = ExtrusionTextureFromSlot(slot);
+                wall_textures[wall] = &wall_storage[wall];
+                any_wall_texture = true;
+            }
         }
-
-        // A building with a FILL sprite: the texture wraps round the walls (shaded by the light) and fills the roof,
-        // which is the textured footprint drawn with the raised matrix, exactly as a flat FILL body.
-        ExtrusionTextureMapping wall_mapping = (item->mapping == SPRITE_MAPPING_TILE)   ? EXTRUSION_TEXTURE_TILE
-                                               : (item->mapping == SPRITE_MAPPING_WRAP) ? EXTRUSION_TEXTURE_WRAP
-                                                                                        : EXTRUSION_TEXTURE_STRETCH;
-        ExtrusionTexture wall_texture = {.texture_id = item->texture_id, .tint = item->tint, .mapping = wall_mapping,
-                                         .tile_size = item->tile_size};
         DrawExtrudedWalls(world_vertices, vertices_count, item->height, body_mtx, height_column, entity->fill_colour,
-                          entity->line_colour, light, &wall_texture);
-        const Vector2d *local_vertices = (const Vector2d *)entity->surface.surface_vectors.items;
-        Vector2d uvs[MAX_SHAPE_VERTICES];
-        ResolveFillTextureCoords(local_vertices, vertices_count, item->mapping, item->tile_size, uvs);
-        DrawTexturedPolygonInWorld(item->texture_id, world_vertices, uvs, vertices_count, roof_mtx, item->tint);
-        DrawPolygonOutline(world_vertices, vertices_count, ZERO_VECTOR_2D, roof_mtx, entity->line_colour);
-        break;
-    }    case ENTITY_DRAW_TEXTURED_POLYGON:
-    {
-        // The texture fills the polygon (transparent texels show what is beneath), then the outline goes on top.
-        int vertices_count = (int)entity->surface.surface_vectors.count;
-        if (vertices_count < 3)
-        {
-            break;
-        }
-        if (vertices_count > MAX_SHAPE_VERTICES)
-        {
-            vertices_count = MAX_SHAPE_VERTICES;
-        }
-        const Vector2d *local_vertices = (const Vector2d *)entity->surface.surface_vectors.items;
-        Vector2d world_vertices[MAX_SHAPE_VERTICES];
-        Vector2d uvs[MAX_SHAPE_VERTICES];
-        Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
-        ResolveFillTextureCoords(local_vertices, vertices_count, item->mapping, item->tile_size, uvs);
-        DrawTexturedPolygonInWorld(item->texture_id, world_vertices, uvs, vertices_count, body_mtx, item->tint);
-        DrawPolygonOutline(world_vertices, vertices_count, ZERO_VECTOR_2D, body_mtx, entity->line_colour);
+                          entity->line_colour, light, any_wall_texture ? wall_textures : NULL);
+        DrawEntityTop(entity, TexturedSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0),
+                      RaiseMatrix(body_mtx, height_column, item->height));
         break;
     }
+    case ENTITY_DRAW_TEXTURED_POLYGON:
+        DrawEntityTop(entity, TexturedSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), body_mtx);
+        break;
     case ENTITY_DRAW_POLYGON:
     default:
-        DrawRotatedObjectVertices(entity->surface.surface_vectors.items, entity->surface.surface_vectors.count,
-                                  entity->anchor_position, entity->local_axis_x, entity->local_axis_y, body_mtx,
-                                  entity->line_colour, entity->fill_colour);
+        DrawEntityTop(entity, NULL, body_mtx);
         break;
     }
 }
@@ -1253,7 +1341,8 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
 
         // A RECT sprite replaces the polygon, so the extrusion only matters for entities drawn as their polygon.
         SpriteComponent *sprite = EntityRegistry_GetSprite(newtonoid->id);
-        const ExtrusionComponent *extrusion = SpriteComponent_DrawsRect(sprite) ? NULL : EntityRegistry_GetExtrusion(newtonoid->id);
+        const ExtrusionComponent *extrusion = SpriteComponent_HasTexture(sprite) ? NULL : EntityRegistry_GetExtrusion(newtonoid->id);
+        const MaterialComponent *material = EntityRegistry_GetMaterial(newtonoid->id);
 
         // View culling, including how far the body reaches up off the ground: its height plus, under a tilted
         // camera, a building's walls.
@@ -1268,7 +1357,7 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
             DrawEntityShadow(newtonoid, space_to_pixel_mtx); // Before the body, which may be drawn at once
         }
 
-        EntityDrawItem item = ResolveEntityDrawItem(newtonoid, sprite, extrusion, space_to_pixel_mtx);
+        EntityDrawItem item = ResolveEntityDrawItem(newtonoid, sprite, extrusion, material, space_to_pixel_mtx);
         if (EntityDrawItemIsDeferred(&item, projective) && queued_count < ENTITY_DEPTH_QUEUE_CAPACITY)
         {
             entity_depth_queue[queued_count++] = item;

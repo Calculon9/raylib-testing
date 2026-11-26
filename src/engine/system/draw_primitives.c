@@ -729,7 +729,8 @@ static void DrawTexturedWall(const ExtrusionTexture *texture, Vector2d start, Ve
 }
 
 void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix3x3 matrix, Vector3d up_column,
-                       ColourRgba fill, ColourRgba line, const SceneLight *light, const ExtrusionTexture *texture)
+                       ColourRgba fill, ColourRgba line, const SceneLight *light,
+                       const ExtrusionTexture *const *wall_textures)
 {
     if (!vertices || count < 3 || count > MAX_SHAPE_VERTICES || !(height > 0.0f) || !MatrixIsProjective(matrix))
     {
@@ -765,10 +766,8 @@ void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix
     // The footprint's winding (the sign of its area) tells which side of each edge is outside.
     float orientation = Polygon_SignedArea(vertices, count) >= 0.0f ? 1.0f : -1.0f;
 
-    // Textured walls only: where each wall starts along the perimeter (world units), so tiles run on round corners.
-    bool textured = texture && texture->texture_id != INVALID_TEXTURE_ID;
-    bool tile = textured && texture->mapping == EXTRUSION_TEXTURE_TILE && texture->tile_size > 0.0f;
-    bool wrap = textured && texture->mapping == EXTRUSION_TEXTURE_WRAP;
+    // Where each wall starts along the perimeter (world units), so TILE and WRAP stay continuous round the corners,
+    // even when neighbouring walls use different textures.
     float perimeter_start[MAX_SHAPE_VERTICES];
     float perimeter = 0.0f;
     for (int i = 0; i < count; i++)
@@ -804,6 +803,11 @@ void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix
         ColourRgba wall_colour = {ShadeChannel(fill.r, shade), ShadeChannel(fill.g, shade), ShadeChannel(fill.b, shade),
                                   fill.a};
 
+        // This wall's texture, if any (wall_textures[i] NULL, or no array at all, is the plain fill colour).
+        const ExtrusionTexture *texture = wall_textures ? wall_textures[i] : NULL;
+        bool textured = texture && texture->texture_id != INVALID_TEXTURE_ID;
+        bool tile = textured && texture->mapping == EXTRUSION_TEXTURE_TILE && texture->tile_size > 0.0f;
+        bool wrap = textured && texture->mapping == EXTRUSION_TEXTURE_WRAP;
         if (textured)
         {
             // The texture, darkened by the same shade a plain wall gets. STRETCH: one copy per wall (u 0..1, v 1 at

@@ -20,6 +20,7 @@ typedef enum EntityCreationComponentFlags
     CREATION_COMPONENT_LAUNCHER = (1U << 5),
     CREATION_COMPONENT_EXTRUSION = (1U << 6),
     CREATION_COMPONENT_LIGHT = (1U << 7),
+    CREATION_COMPONENT_MATERIAL = (1U << 8),
 } EntityCreationComponentFlags;
 
 // Optional overrides of the entity-level metadata a new entity starts with (roles, collision mask, capabilities,
@@ -50,6 +51,7 @@ typedef struct EntityCreateParams
     LauncherComponentParams launcher_params;
     ExtrusionComponentParams extrusion_params;
     LightComponentParams light_params;
+    MaterialComponentParams material_params;
     EntityMetadataParams metadata;   // Optional entity-level flag overrides (prefab "flags" block)
     // Bitmask indicating which components to attach (EntityCreationComponentFlags).
     unsigned int component_flags;

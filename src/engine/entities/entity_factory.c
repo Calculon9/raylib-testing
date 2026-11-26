@@ -165,6 +165,15 @@ Newtonoid2d *EntityFactory_Create(const EntityCreateParams *params)
                              EntityRegistry_AttachLight(id, &light);
     }
 
+    if (component_attached && (params->component_flags & CREATION_COMPONENT_MATERIAL))
+    {
+        // A material is plain visual data (no lifecycle hook). A slot texture that fails to load keeps the slot
+        // without a texture (the registry has logged it), so the entity is still created.
+        MaterialComponent material = {0};
+        component_attached = MaterialComponent_Initialise(&material, &params->material_params, NULL) &&
+                             EntityRegistry_AttachMaterial(id, &material);
+    }
+
     if (!component_attached)
     {
         FreeAllocatedEntity(entity);

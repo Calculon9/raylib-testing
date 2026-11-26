@@ -204,6 +204,15 @@ LightComponent *EntityRegistry_GetLight(EntityId entity_id);
 // Remove the LightComponent from an EntityId. Returns false if none was attached.
 bool EntityRegistry_RemoveLight(EntityId entity_id);
 
+// Attach a MaterialComponent to an EntityId. Returns false if invalid or already attached.
+bool EntityRegistry_AttachMaterial(EntityId entity_id, const MaterialComponent *material);
+
+// Retrieve the MaterialComponent attached to an EntityId, or NULL if not attached.
+MaterialComponent *EntityRegistry_GetMaterial(EntityId entity_id);
+
+// Remove the MaterialComponent from an EntityId. Returns false if none was attached.
+bool EntityRegistry_RemoveMaterial(EntityId entity_id);
+
 // Copy the ids of every entity carrying a light into out_ids (up to capacity); returns the total count, which can exceed
 // capacity. Used to find the light that applies to a world.
 int EntityRegistry_GetLightEntities(EntityId *out_ids, int capacity);

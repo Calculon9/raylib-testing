@@ -453,7 +453,7 @@ static float EntityVisualHeight(const Newtonoid2d *entity)
         return extrusion->height;
     }
     const SpriteComponent *sprite = EntityRegistry_GetSprite(entity->id);
-    return (SpriteComponent_DrawsRect(sprite) && sprite->upright) ? sprite->size.y : 0.0f;
+    return (SpriteComponent_HasTexture(sprite) && sprite->upright) ? sprite->size.y : 0.0f;
 }
 
 // Do two bodies occupy a common height? Each spans [z, z + visual height]; the ends count as touching, so two bodies on
