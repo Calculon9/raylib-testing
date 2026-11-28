@@ -75,6 +75,11 @@ Newtonoid2d *EntityFactory_Create(const EntityCreateParams *params)
     }
 
     entity->id = id;
+    // A prefab may set how strongly gravity pulls this body (absent keeps the default of 1 set when it was built).
+    if (params->physics.has_gravity_scale)
+    {
+        entity->gravity_scale = params->physics.gravity_scale;
+    }
     bool component_attached = true;
 
     // Entity-level metadata overrides (prefab "flags" block), applied before the components attach so a

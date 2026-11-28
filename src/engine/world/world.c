@@ -369,6 +369,7 @@ bool CreateWorld(GridSpace2d space_obj, float gravity, struct Universe *universe
     // before the iterative solver; the value stays user-editable per world in the state manager.
     Newtonoid_ConfigureRestitution(&out_world->grid_space.object, WORLD_CONTAINER_DEFAULT_RESTITUTION);
     out_world->gravity = gravity;
+    out_world->height_gravity = NEWTONOID_HEIGHT_GRAVITY; // Airborne bodies fall back down unless the world says otherwise
     out_world->universe = universe;
     out_world->flags = WORLD_FLAG_VISIBLE | WORLD_FLAG_DRAGGABLE;
     out_world->style_id = 0; // Inherit the parent's (or the global) render style

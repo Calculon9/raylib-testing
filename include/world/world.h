@@ -58,7 +58,8 @@ typedef struct World2d
     CellOccupancy cell_occupancy; // Sparse per-cell entity lists (occupied cells only); rebuilt every tick and by RefreshWorldSpatialMap.
     FlatMapInt resolved_collisions;
     LArray scheduled_world_cmds;
-    float gravity;
+    float gravity;        // In-plane gravity: pulls along +y on the ground plane (a side-view world; 0 for top-down)
+    float height_gravity; // Pulls airborne bodies (z > 0) back down to the ground (default NEWTONOID_HEIGHT_GRAVITY)
     WorldFlags flags;
     WorldMode mode;
     int style_id; // Render style of this world: 0 inherits (the parent world's style, else the global one), else a PostFX world style id (see post_process.h).

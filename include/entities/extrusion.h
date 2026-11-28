@@ -25,7 +25,7 @@ typedef enum ExtrusionProfile
 
 // Curved profiles are drawn as this many bands of flat faces (more is smoother but costs more faces).
 #define EXTRUSION_MIN_SEGMENTS 2
-#define EXTRUSION_MAX_SEGMENTS 12
+#define EXTRUSION_MAX_SEGMENTS 32
 #define EXTRUSION_DEFAULT_SEGMENTS 6
 // Top scale a new TAPER starts with (half the footprint).
 #define EXTRUSION_DEFAULT_TOP_SCALE 0.5f

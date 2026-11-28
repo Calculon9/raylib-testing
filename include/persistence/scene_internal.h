@@ -205,6 +205,7 @@ typedef struct SceneEntityRecord
     Vector2d position, velocity, acceleration, parent_offset;
     float rotation, angular_velocity, mass, restitution, friction, sleep_timer;
     float z, vz; // Height above the ground and vertical speed (2.5D)
+    float gravity_scale; // How strongly both gravities pull the body (1 when absent)
     ColourRgba line_colour, fill_colour;
     EntityRoleFlags roles, collides_with;
     EntityCapabilityFlags capabilities;

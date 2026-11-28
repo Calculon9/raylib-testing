@@ -72,6 +72,8 @@
             <!-- Height above the ground and vertical speed (2.5D): bodies only collide at a common height. -->
             <TextField id="sm_height" label="Height" type="float" io="safe" />
             <TextField id="sm_vvel" label="Vert. vel." type="float" io="safe" />
+            <!-- Scales both gravities for this body: 1 normal, 0 none, 0.5 floaty, negative reversed. -->
+            <TextField id="sm_gravity_scale" label="Grav. scale" type="float" io="safe" />
         </Container>
 
         <Container id="transform" style="card">

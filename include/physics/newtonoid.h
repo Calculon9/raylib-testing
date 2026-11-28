@@ -29,8 +29,8 @@ NEWTONOID MODULE
 
 // 2D Object with Newtonian properties; mass, position, velocity, acceleration, momentum
 // CACHE-OPTIMIZED LAYOUT: Hot fields (physics update) grouped at start for L1 cache efficiency
-// Downward acceleration (units/sec^2) of an airborne body's height. Separate from the world's in-plane gravity, which
-// pulls along the ground plane (a side-view world) rather than up and down.
+// Default downward acceleration (units/sec^2) of an airborne body's height: a new world's height_gravity. Separate from
+// the world's in-plane gravity, which pulls along the ground plane (a side-view world) rather than up and down.
 #define NEWTONOID_HEIGHT_GRAVITY 9.8f
 
 typedef struct Newtonoid2d
@@ -50,7 +50,10 @@ typedef struct Newtonoid2d
     // Height above the ground (2.5D). Collision stays 2D on the footprint; z and the entity's visual height only decide
     // whether two overlapping footprints are at the same height (see DetectCollisionPair). 0 = on the ground, as before.
     float z;                // Height of the body's base above the ground (world units, >= 0)
-    float vz;               // Vertical speed (units/sec, + = up). Airborne bodies fall at NEWTONOID_HEIGHT_GRAVITY
+    float vz;               // Vertical speed (units/sec, + = up). Airborne bodies fall at their world's height_gravity
+    // Multiplies both gravities this body feels (the world's plane gravity and its height gravity): 1 = normal, 0 = none
+    // (a balloon or a straight-flying dart), 0.5 = floaty, negative = pulled the other way. Set to 1 by every creation path.
+    float gravity_scale;
 
     // ============================================================================
     // WARM FIELDS - Bounds, Rotation, Collision (~96 bytes)
@@ -100,6 +103,10 @@ typedef struct Newtonoid2dParams
     float height;
     PolygonShape hitbox; // Authored local-space polygon (count 0 = none). Inline, so params stay copyable by value
     int vertice_count;
+    // Gravity scale (see Newtonoid2d.gravity_scale). Applied only when has_gravity_scale is set, so zero-initialised
+    // params keep the default of 1.
+    bool has_gravity_scale;
+    float gravity_scale;
     ShapeType shape_type;
     ColourRgba line_colour;
     ColourRgba fill_colour;
@@ -147,7 +154,8 @@ Newtonoid2d CreateNewtonoid2d_Primitive(ShapeType shape_type, NewtonoidPrimitive
 void RebuildNewtonoidGeometry(Newtonoid2d *object);
 void SyncNewtonoidRotation(Newtonoid2d *object);
 Vector2d CalcVelocityAtPoint(const Newtonoid2d *body, Vector2d radius);
-void CalcVectors(Newtonoid2d *object, float deltaTime);
+// Advance one step. height_gravity is the body's world's height gravity (before the body's own gravity_scale).
+void CalcVectors(Newtonoid2d *object, float deltaTime, float height_gravity);
 void Newtonoid_RefreshMassProperties(Newtonoid2d *object);
 float CalcMomentOfInertia(float mass, LArray *surface_vectors);
 void Newtonoid_TransformVertices(const Newtonoid2d *object, Vector2d *out_world_vertices, int max_vertices);

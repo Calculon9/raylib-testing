@@ -46,6 +46,7 @@
         .collision_role_mask = ENTITY_ROLE_WALL | ENTITY_ROLE_NEWTONOID,                          \
         .capabilities = ENTITY_CAPABILITY_NONE,                                                   \
         .constraints = ENTITY_CONSTRAINT_NONE,                                                    \
+        .gravity_scale = 1.0f,                                                                    \
         .line_colour = COLOUR_GAME_INK_RGBA,                                                      \
         .fill_colour = COLOUR_GAME_TERRACOTTA_RGBA                                                \
     }
@@ -116,7 +117,7 @@ static const ColourName s_colour_names[] = {
 // Known keys, used to warn about anything else (a typo would otherwise be silently ignored).
 static const char *const s_top_keys[] = {"schema_version", "name", "shape", "mass", "damage", "pierce",
                                          "lifetime_seconds", "collides_with", "capabilities", "constraints", "visible", "selectable",
-                                         "line_colour", "fill_colour", "sprite"};
+                                         "line_colour", "fill_colour", "sprite", "gravity_scale"};
 static const char *const s_shape_keys[] = {"type", "radius", "vertices"};
 static const char *const s_damage_keys[] = {"amount", "type"};
 
@@ -412,6 +413,14 @@ static bool DecodeTemplate(const cJSON *root, const char *file_path, ProjectileD
     else
     {
         LOG_WARN("Projectile template '%s': visible and selectable must be booleans; ignored.\n", file_path);
+    }
+    // Optional "gravity_scale" (default 1): 0 makes a shot fly flat even from an elevated launcher. Invalid warns and
+    // keeps the default, like the other optional fields.
+    if (cJSON_GetObjectItemCaseSensitive(root, "gravity_scale") &&
+        !ReadPrefabFloatMember(root, "gravity_scale", -100.0, 100.0, &result.gravity_scale))
+    {
+        LOG_WARN("Projectile template '%s': gravity_scale must be a number from -100 to 100; using 1.\n", file_path);
+        result.gravity_scale = 1.0f;
     }
     ReadTemplateColour(root, "line_colour", file_path, &result.line_colour);
     ReadTemplateColour(root, "fill_colour", file_path, &result.fill_colour);

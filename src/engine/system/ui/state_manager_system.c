@@ -129,6 +129,7 @@ typedef struct StateManagerUI
     UIElement *angular_velocity_tbox;
     UIElement *height_tbox;             // z: height above the ground (2.5D)
     UIElement *vertical_velocity_tbox;  // vz: vertical speed (2.5D)
+    UIElement *gravity_scale_tbox;      // How strongly gravity pulls the body (1 = normal)
     UIElement *angular_acceleration_tbox;
 
     // Geometry readouts
@@ -1843,6 +1844,7 @@ static void StateManager_RegisterElements(UIElement *root)
     s_sm_ui.angular_velocity_tbox     = StateManager_Find(root, "sm_angvel");
     s_sm_ui.height_tbox               = StateManager_Find(root, "sm_height");
     s_sm_ui.vertical_velocity_tbox    = StateManager_Find(root, "sm_vvel");
+    s_sm_ui.gravity_scale_tbox        = StateManager_Find(root, "sm_gravity_scale");
     s_sm_ui.angular_acceleration_tbox = StateManager_Find(root, "sm_angaccel");
 
     s_sm_ui.pos_tl_tbox          = StateManager_Find(root, "sm_bounds_min");
@@ -2246,6 +2248,7 @@ static void RefreshPhysView(Newtonoid2d *object)
         {s_sm_ui.angular_velocity_tbox, FLOAT, object ? (void *)&object->angular_velocity : NULL, 2, UI_NO_VALUE_TEXT},
         {s_sm_ui.height_tbox, FLOAT, object ? (void *)&object->z : NULL, 2, UI_NO_VALUE_TEXT},
         {s_sm_ui.vertical_velocity_tbox, FLOAT, object ? (void *)&object->vz : NULL, 2, UI_NO_VALUE_TEXT},
+        {s_sm_ui.gravity_scale_tbox, FLOAT, object ? (void *)&object->gravity_scale : NULL, 2, UI_NO_VALUE_TEXT},
         {s_sm_ui.angular_acceleration_tbox, FLOAT, object ? (void *)&object->angular_acceleration : NULL, 2, UI_NO_VALUE_TEXT},
 
         {s_sm_ui.health_tbox, FLOAT, health ? (void *)&health->current_health : NULL, 2, UI_NO_VALUE_TEXT},
@@ -2583,7 +2586,7 @@ static void StateManager_ApplyLayout(void)
     UIElement *fields[] = {
         s_sm_ui.mass_tbox, s_sm_ui.restitution_tbox, s_sm_ui.friction_tbox, s_sm_ui.pos_c_tbox,
         s_sm_ui.vel_tbox, s_sm_ui.accel_tbox, s_sm_ui.moment_tbox, s_sm_ui.angular_velocity_tbox,
-        s_sm_ui.height_tbox, s_sm_ui.vertical_velocity_tbox,
+        s_sm_ui.height_tbox, s_sm_ui.vertical_velocity_tbox, s_sm_ui.gravity_scale_tbox,
         s_sm_ui.rotation_tbox, s_sm_ui.basis_u_tbox, s_sm_ui.basis_v_tbox,
         s_sm_ui.health_tbox, s_sm_ui.max_health_tbox, s_sm_ui.damage_tbox,
         s_sm_ui.projectile_owner_tbox, s_sm_ui.projectile_pierce_tbox, s_sm_ui.projectile_lifetime_tbox,

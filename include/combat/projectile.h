@@ -44,6 +44,7 @@ typedef struct ProjectileDefinition
     EntityCapabilityFlags capabilities;
     EntityConstraintFlags constraints;
     EntityStatusFlags status_clear; // Status bits cleared on each spawned projectile (ENTITY_STATUS_FLAG_VISIBLE / _SELECTABLE)
+    float gravity_scale;            // How strongly gravity pulls each spawned projectile (1 = normal, 0 = flies flat)
     ColourRgba line_colour;
     ColourRgba fill_colour;
     bool has_sprite;        // True when the template has a usable texture (otherwise the coloured triangle is drawn)

@@ -266,6 +266,16 @@ static bool ParsePhysicsComponent(const cJSON *physics, Newtonoid2dParams *out_p
 		}
 	}
 
+	// Optional gravity_scale: how strongly both gravities pull the body (1 = normal, 0 = none, negative = reversed).
+	if (cJSON_GetObjectItemCaseSensitive(physics, "gravity_scale"))
+	{
+		if (!ReadPrefabFloatMember(physics, "gravity_scale", -100.0, 100.0, &result.gravity_scale))
+		{
+			return false;
+		}
+		result.has_gravity_scale = true;
+	}
+
 	*out_physics = result;
 	return true;
 }

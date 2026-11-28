@@ -70,6 +70,7 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
     }
 
     projectile.vz = params->vertical_speed; // An arcing shot leaves the ground; IntegrateHeight brings it down
+    projectile.gravity_scale = definition->gravity_scale; // A template may fly flat (0) or float (below 1)
     projectile.rotation = VectorRadians_2d(direction);
     SyncNewtonoidRotation(&projectile);
     Newtonoid_ConfigureMetadata(&projectile, ENTITY_ROLE_PROJECTILE,

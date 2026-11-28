@@ -83,6 +83,12 @@ void SceneEntityCodec_Write(SceneWriteCtx *ctx, const Newtonoid2d *entity, int s
         SceneWrite_Printf(ctx, ",\"vz\":");
         SceneWrite_Float(ctx, entity->vz);
     }
+    // Gravity scale: written only when it differs from the default of 1, so ordinary scenes are unchanged.
+    if (entity->gravity_scale != 1.0f)
+    {
+        SceneWrite_Printf(ctx, ",\"gravity_scale\":");
+        SceneWrite_Float(ctx, entity->gravity_scale);
+    }
     SceneWrite_Printf(ctx, ",\"mass\":");
     SceneWrite_Float(ctx, entity->mass);
     SceneWrite_Printf(ctx, ",\"restitution\":");
@@ -330,6 +336,7 @@ bool SceneEntityCodec_Parse(SceneLoadCtx *ctx, const cJSON *json, SceneEntityRec
     ok = ok && SceneJson_Float(json, "ang_vel", &out->angular_velocity, 0.0f);
     ok = ok && SceneJson_Float(json, "z", &out->z, 0.0f);   // absent = on the ground (older files)
     ok = ok && SceneJson_Float(json, "vz", &out->vz, 0.0f);
+    ok = ok && SceneJson_Float(json, "gravity_scale", &out->gravity_scale, 1.0f); // absent = full gravity
     ok = ok && SceneJson_Float(json, "mass", &out->mass, 1.0f);
     ok = ok && SceneJson_Float(json, "restitution", &out->restitution, 0.5f);
     ok = ok && SceneJson_Float(json, "friction", &out->friction, 0.5f);
@@ -435,6 +442,7 @@ bool SceneEntityCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_i
     entity.angular_velocity = record->angular_velocity;
     entity.z = fmaxf(record->z, 0.0f); // A body below the ground is placed on it
     entity.vz = record->vz;
+    entity.gravity_scale = record->gravity_scale;
     Newtonoid_ConfigureRestitution(&entity, record->restitution);
     Newtonoid_ConfigureFriction(&entity, record->friction);
     entity.parent_offset = record->parent_offset;

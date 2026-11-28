@@ -89,7 +89,7 @@ typedef struct WorldManagerUI
     UIElement *delete_button;       // wm_delete_world (label reflects the shown worlds)
     UIElement *style_chip[WORLD_STYLE_COUNT]; // Render-style chips in the FLAGS view (index == world style id)
     UIElement *note[3];             // "values: primary only" notes: PROPS, GRID, CELL
-    UIElement *world_fields[5];     // gravity, restitution, friction, basis u, basis v (lockable)
+    UIElement *world_fields[6];     // plane gravity, height gravity, restitution, friction, basis u, basis v (lockable)
     UIElement *cell_fields[2];      // warp u, warp v (lockable)
 } WorldManagerUI;
 
@@ -225,6 +225,7 @@ typedef enum WMField
     WM_FIELD_RES,
     WM_FIELD_OBJECTS,
     WM_FIELD_GRAVITY,
+    WM_FIELD_HEIGHT_GRAVITY,
     WM_FIELD_RESTITUTION,
     WM_FIELD_FRICTION,
     WM_FIELD_BASIS_U,
@@ -378,6 +379,8 @@ static BindingValue WorldManager_QueryWorldField(const WMTargets *targets, WMFie
         return WorldManager_Text(s_wm_res_text);
     case WM_FIELD_GRAVITY:
         return (BindingValue){ .type = BIND_FLOAT, .as.f = world->gravity };
+    case WM_FIELD_HEIGHT_GRAVITY:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = world->height_gravity };
     case WM_FIELD_RESTITUTION:
         return (BindingValue){ .type = BIND_FLOAT, .as.f = world->grid_space.object.restitution };
     case WM_FIELD_FRICTION:
@@ -499,6 +502,7 @@ static bool WorldManager_Write(int key, BindingValue value)
     switch (field)
     {
     case WM_FIELD_GRAVITY:
+    case WM_FIELD_HEIGHT_GRAVITY:
     case WM_FIELD_RESTITUTION:
     case WM_FIELD_FRICTION:
         if (value.type != BIND_FLOAT)
@@ -508,6 +512,10 @@ static bool WorldManager_Write(int key, BindingValue value)
         if (field == WM_FIELD_GRAVITY)
         {
             world->gravity = value.as.f;
+        }
+        else if (field == WM_FIELD_HEIGHT_GRAVITY)
+        {
+            world->height_gravity = value.as.f; // 0 lets airborne bodies drift; negative pulls them up
         }
         else if (field == WM_FIELD_RESTITUTION)
         {
@@ -604,6 +612,7 @@ static UIBinding WorldManager_ResolveBinding(const char *binding_string, UILoade
         {"wm.world.res",          WM_FIELD_RES,            BIND_STRING,   false},
         {"wm.world.objects",      WM_FIELD_OBJECTS,        BIND_INT,      false},
         {"wm.world.gravity",      WM_FIELD_GRAVITY,        BIND_FLOAT,    true},
+        {"wm.world.height_gravity", WM_FIELD_HEIGHT_GRAVITY, BIND_FLOAT,    true},
         {"wm.world.restitution",  WM_FIELD_RESTITUTION,    BIND_FLOAT,    true},
         {"wm.world.friction",     WM_FIELD_FRICTION,       BIND_FLOAT,    true},
         {"wm.world.basis_u",      WM_FIELD_BASIS_U,        BIND_VECTOR2D, true},
@@ -766,13 +775,13 @@ static void WorldManager_RegisterElements(UIElement *root)
 
     // --- Lockable editable fields. Their bindings (query + write) come from the markup; floats
     //     need a display precision of 2 as the old panel used. ---
-    static const char *world_field_ids[5] = {"wm_gravity", "wm_restitution", "wm_friction",
+    static const char *world_field_ids[6] = {"wm_gravity", "wm_height_gravity", "wm_restitution", "wm_friction",
                                              "wm_basis_u", "wm_basis_v"};
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < 6; i++)
     {
         s_wm_ui.world_fields[i] = WorldManager_Find(root, world_field_ids[i]);
     }
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 4; i++) // The four float fields (the bases are vectors)
     {
         WorldManager_SetPrecision(s_wm_ui.world_fields[i], 2);
     }

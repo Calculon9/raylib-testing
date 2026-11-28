@@ -139,7 +139,7 @@ void PhysicsUpdateJob(void *context, int start, int end)
         Vector2d authored_acceleration = obj->acceleration;
         if (!(obj->constraints & (ENTITY_CONSTRAINT_PINNED | ENTITY_CONSTRAINT_STATIC)))
         {
-            obj->acceleration.y += world->gravity;
+            obj->acceleration.y += world->gravity * obj->gravity_scale; // The body's own scale (0 = ignores gravity)
         }
 
         // Kinematic LEVEL-2 cell warp: a cell carrying a non-identity warp_basis
@@ -168,7 +168,7 @@ void PhysicsUpdateJob(void *context, int start, int end)
             obj->acceleration = WarpApplyBasis(warp_cell->warp_basis, obj->acceleration);
         }
 
-        CalcVectors(obj, physics_dt);
+        CalcVectors(obj, physics_dt, world->height_gravity);
 
         // Restore the authored acceleration always (gravity/warp were per-step only). Restore
         // velocity ONLY when warped, so a non-warped entity keeps CalcVectors' v += a*dt.

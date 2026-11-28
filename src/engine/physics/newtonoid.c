@@ -262,6 +262,7 @@ static bool BuildNewtonoid2d(Newtonoid2d *out_object, ShapeType shape_type,
    out_object->mass = mass;
    out_object->restitution = default_restitution;
    out_object->friction = default_friction;
+   out_object->gravity_scale = 1.0f; // Every creation path builds through here, so every body starts with full gravity
    // Inverse mass is used by collision response to distribute movement and
    // impulses. Zero mass represents an immovable body, so its inverse is zero
    // rather than an IEEE infinity that could contaminate later calculations.
@@ -527,19 +528,21 @@ void Newtonoid_RefreshMassProperties(Newtonoid2d *obj)
    }
 }
 
-// Advance an airborne body's height under NEWTONOID_HEIGHT_GRAVITY (the same constant-acceleration step the planar motion
-// uses: z += vz * dt - g dt^2 / 2, then vz -= g dt). Reaching the ground clamps z to 0, stops the vertical motion and
-// flags the body LANDED for this step. A body already on the ground and not moving up does nothing.
-static void IntegrateHeight(Newtonoid2d *obj, float delta_time)
+// Advance an airborne body's height under gravity g = the world's height gravity times the body's gravity_scale (the
+// same constant-acceleration step the planar motion uses: z += vz * dt - g dt^2 / 2, then vz -= g dt). Reaching the
+// ground clamps z to 0, stops the vertical motion and flags the body LANDED for this step. A body already on the ground
+// and not moving up does nothing. With g = 0 an airborne body keeps its vertical speed (it drifts).
+static void IntegrateHeight(Newtonoid2d *obj, float delta_time, float height_gravity)
 {
+   const float gravity = height_gravity * obj->gravity_scale;
    if (obj->z <= 0.0f && obj->vz <= 0.0f)
    {
       obj->z = 0.0f;
       obj->vz = 0.0f;
       return;
    }
-   obj->z += (obj->vz * delta_time) - (0.5f * NEWTONOID_HEIGHT_GRAVITY * delta_time * delta_time);
-   obj->vz -= NEWTONOID_HEIGHT_GRAVITY * delta_time;
+   obj->z += (obj->vz * delta_time) - (0.5f * gravity * delta_time * delta_time);
+   obj->vz -= gravity * delta_time;
    if (obj->z <= 0.0f)
    {
       obj->z = 0.0f;
@@ -549,7 +552,7 @@ static void IntegrateHeight(Newtonoid2d *obj, float delta_time)
 }
 
 // Advance an object's linear and angular state for one simulation step.
-void CalcVectors(Newtonoid2d *obj, float delta_time)
+void CalcVectors(Newtonoid2d *obj, float delta_time, float height_gravity)
 {
    if (!obj)
    {
@@ -642,7 +645,7 @@ void CalcVectors(Newtonoid2d *obj, float delta_time)
       obj->velocity.y += obj->acceleration.y * delta_time;
 
       // Height (2.5D): only bodies that can translate move up and down.
-      IntegrateHeight(obj, delta_time);
+      IntegrateHeight(obj, delta_time, height_gravity);
 
       // Linear momentum is p = m * v. Store it as a derived value so systems that
       // inspect momentum do not need to reconstruct it from mass and velocity.

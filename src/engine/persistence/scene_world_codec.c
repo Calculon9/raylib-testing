@@ -213,6 +213,8 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World2d *world, bool is_root)
     }
     SceneWrite_Printf(ctx, ",\"gravity\":");
     SceneWrite_Float(ctx, world->gravity);
+    SceneWrite_Printf(ctx, ",\"height_gravity\":");
+    SceneWrite_Float(ctx, world->height_gravity);
 
     size_t flag_count = WorldFlags_ToNames(world->flags, names, sizeof names / sizeof names[0]);
     SceneWrite_Printf(ctx, ",\"flags\":");
@@ -481,10 +483,12 @@ bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool i
 
     // Scalars and colours.
     float gravity = 0.0f;
+    float height_gravity = NEWTONOID_HEIGHT_GRAVITY;
     unsigned flags = 0u;
     int unknown = 0, parent = 0;
     ColourRgba fill = {0}, line = {0};
     if (!SceneJson_Float(world_json, "gravity", &gravity, 0.0f) ||
+        !SceneJson_Float(world_json, "height_gravity", &height_gravity, NEWTONOID_HEIGHT_GRAVITY) ||
         !SceneJson_Flags(world_json, "flags", SceneFlag_World, 0u, &flags, &unknown) ||
         !SceneJson_Colour(world_json, "fill", &fill, fill) || !SceneJson_Colour(world_json, "line", &line, line) ||
         !SceneJson_Int(world_json, "parent", &parent, 1, 0, SCENE_MAX_SID))
@@ -641,6 +645,9 @@ void SceneWorldCodec_ApplyRoot(SceneLoadCtx *ctx, const cJSON *world_json, World
 
     root->gravity = 0.0f;
     SceneJson_Float(world_json, "gravity", &root->gravity, 0.0f);
+    // Height gravity: absent in older files, which fell at the old fixed value.
+    root->height_gravity = NEWTONOID_HEIGHT_GRAVITY;
+    SceneJson_Float(world_json, "height_gravity", &root->height_gravity, NEWTONOID_HEIGHT_GRAVITY);
     SceneJson_Colour(world_json, "fill", &root->grid_space.colour_fill, root->grid_space.colour_fill);
     SceneJson_Colour(world_json, "line", &root->grid_space.colour_line, root->grid_space.colour_line);
     SceneWorld_ApplyCommon(ctx, world_json, root);
@@ -693,6 +700,9 @@ bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World2d 
         ClearLArray(&space_grid.object.surface.surface_vectors);
         return SceneLoad_Fail(ctx, "A world could not be created");
     }
+    // Height gravity: absent in older files, which fell at the old fixed value (validated with the other fields).
+    world->height_gravity = NEWTONOID_HEIGHT_GRAVITY;
+    SceneJson_Float(world_json, "height_gravity", &world->height_gravity, NEWTONOID_HEIGHT_GRAVITY);
     SceneWorld_ApplyCommon(ctx, world_json, world);
     *out_world = world;
     return true;
