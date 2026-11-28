@@ -24,14 +24,16 @@ void PostFXBackend_Shutdown(void);
 
 // Start drawing into an off-screen target of `width` x `height` (recreated if the size changed) and
 // clear it to transparent. Subsequent drawing keeps using window-pixel coordinates: they are mapped
-// onto the target by translating by -region_origin and dividing by `scale`.
-void PostFXBackend_BeginTarget(int width, int height, int scale, Vector2d region_origin);
+// onto the target by translating by -region_origin and dividing by `scale` (window pixels per texel: a whole number
+// above 1 for a low-res layer, a fraction below 1 for a supersampled one). `smooth` selects bilinear filtering when the
+// target is presented (supersampling) instead of point filtering (sharp retro pixels).
+void PostFXBackend_BeginTarget(int width, int height, float scale, Vector2d region_origin, bool smooth);
 
 // Stop drawing into the target and restore normal drawing.
 void PostFXBackend_EndTarget(void);
 
-// Draw the finished target enlarged `scale` times from `region_origin`, through the shader with
-// `params`, cropped to the region of `region_size` (window pixels).
-void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, int scale, const PostFxParams *params);
+// Draw the finished target resized `scale` times from `region_origin`, through the shader with `params` (NULL: no
+// shader, a plain copy), cropped to the region of `region_size` (window pixels).
+void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float scale, const PostFxParams *params);
 
 #endif // POST_PROCESS_BACKEND_H

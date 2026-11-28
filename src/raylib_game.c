@@ -278,7 +278,7 @@ int main(void)
 #if defined(PLATFORM_WEB)
     emscripten_set_main_loop(UpdateDrawFrame, 60, 1);
 #else
-    GraphicsSettings_ApplyLive(); // FPS cap from the graphics settings (60 by default)
+    GraphicsSettings_ApplyLive(); // FPS cap, render style and render scale from the graphics settings
     while (!WindowShouldClose()) // Detect window close button or ESC key
     {
         UpdateDrawFrame();
@@ -463,7 +463,7 @@ void UpdateGameplayScreen(void)
         // Backtick cycles the world render style: none -> 16-bit -> 8-bit -> none.
         if (IsKeyPressed(KEY_GRAVE))
         {
-            PostFX_CycleStyle();
+            GraphicsSettings_SetRenderStyle(PostFX_NextStyle()); // Next preset, remembered for the next run
         }
     }
 

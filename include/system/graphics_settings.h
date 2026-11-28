@@ -5,15 +5,17 @@ GRAPHICS SETTINGS MODULE
 The player's graphics options, kept in one struct and persisted to settings.json beside the
 executable (resolved against the working directory, like resources/). Start-up order:
 GraphicsSettings_Load, then GraphicsSettings_ApplyWindowFlags BEFORE InitWindow (options that are
-fixed when the window is created, such as MSAA), then GraphicsSettings_ApplyLive AFTER it (options
-that can change at any time, such as VSync and the FPS cap). Each setter saves the file when the
-value changes; live options also take effect at once, restart-only options on the next run.
+fixed when the window is created, such as MSAA), then GraphicsSettings_ApplyLive AFTER it and after
+PostFX_Init (options that can change at any time: VSync, the FPS cap, the render style and render
+scale). Each setter saves the file when the value changes; live options also take effect at once,
+restart-only options on the next run.
 *
 **********************************************************************************************/
 #ifndef GRAPHICS_SETTINGS_H
 #define GRAPHICS_SETTINGS_H
 
 #include <stdbool.h>
+#include "system/post_process.h" // PostFxStyle
 
 // Where the settings are saved (relative to the working directory, i.e. beside the executable).
 #define GRAPHICS_SETTINGS_PATH "settings.json"
@@ -23,22 +25,31 @@ value changes; live options also take effect at once, restart-only options on th
 #define GRAPHICS_FPS_CAP_MAX 1000
 #define GRAPHICS_FPS_CAP_UNLIMITED 0
 
+// The thinnest an entity outline is drawn when zoomed out, in pixels (the "Min line" option).
+#define GRAPHICS_MIN_LINE_WIDTH_MIN 1.0f
+#define GRAPHICS_MIN_LINE_WIDTH_MAX 4.0f
+
 typedef struct GraphicsSettings
 {
-    bool msaa;   // 4x multisample anti-aliasing of the window (restart to apply)
-    bool vsync;  // Wait for the display's refresh before showing a frame (live)
-    int fps_cap; // Target frames per second, GRAPHICS_FPS_CAP_UNLIMITED for none (live)
+    bool msaa;                // 4x multisample anti-aliasing of the window (restart to apply)
+    bool vsync;               // Wait for the display's refresh before showing a frame (live)
+    int fps_cap;              // Target frames per second, GRAPHICS_FPS_CAP_UNLIMITED for none (live)
+    PostFxStyle render_style; // Global world render style preset (OFF / 16-BIT / 8-BIT), set from the STYLE tab (live)
+    float render_scale;       // Supersampling of OFF-style layers: 1 (off) or 2 (live)
+    float min_line_width;     // Floor of an entity outline's on-screen width, in pixels (live)
 } GraphicsSettings;
 
 // Read settings.json into the live settings. A missing file, or a missing or invalid key, keeps the default for that
-// option (MSAA on, VSync off, 60 FPS). Call once, before GraphicsSettings_ApplyWindowFlags.
+// option (MSAA on, VSync off, 60 FPS, style OFF, render scale 1, min line 1). Call once, before
+// GraphicsSettings_ApplyWindowFlags.
 void GraphicsSettings_Load(void);
 
 // Set the window-creation flags (MSAA, and VSync's starting state) and remember them as the running values. Call once,
 // immediately before InitWindow.
 void GraphicsSettings_ApplyWindowFlags(void);
 
-// Apply the options that can change at run time (the FPS cap). Call once after InitWindow.
+// Apply the options that can change at run time (FPS cap, render style, render scale). Call once after InitWindow and
+// PostFX_Init.
 void GraphicsSettings_ApplyLive(void);
 
 // The live settings (read-only; change them with the setters below).
@@ -48,6 +59,12 @@ const GraphicsSettings *GraphicsSettings_Get(void);
 void GraphicsSettings_SetMsaa(bool enabled);
 void GraphicsSettings_SetVsync(bool enabled);
 void GraphicsSettings_SetFpsCap(int fps_cap);
+// Apply a render style preset (PostFX_SetStyle) and remember it as the start-up style. A custom look (edited Pixel /
+// Levels / Dither values) is not saved; the last preset is.
+void GraphicsSettings_SetRenderStyle(PostFxStyle style);
+// Snapped to 1 (off) or 2 (see SnapRenderScale in graphics_settings.c).
+void GraphicsSettings_SetRenderScale(float render_scale);
+void GraphicsSettings_SetMinLineWidth(float min_line_width);
 
 // True when a restart-only option differs from the value the window was created with (so the UI can say a restart is
 // needed for it to take effect).

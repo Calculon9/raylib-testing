@@ -12,7 +12,8 @@ CAMERA: the universe camera's state and the perspective ground view. Editable fi
 distance) are cam.* query/write shims that go through the camera controller, so its smoothing targets
 stay in step; the read-only fields (focus, mode, horizon, far limit, visible ground box, pointer ground
 point and depth) are text that Visual_RefreshCamera formats each frame, only while the tab is shown.
-GRAPHICS: the saved graphics options (system/graphics_settings.h). MSAA and VSYNC chips (clicks wired in C, highlight from gfx.* bindings),
+GRAPHICS: the saved graphics options (system/graphics_settings.h). MSAA, VSYNC and render scale chips (clicks wired in C,
+highlight from gfx.* bindings), the Min line field,
 the FPS cap field (gfx.fps_cap query/write shim) and the restart note, which takes the DANGER role while a restart-only
 option is waiting for a restart.
 *
@@ -105,7 +106,7 @@ static void Visual_HandleStyleChipClick(UIElement *chip)
 {
     if (chip && chip->interaction_user_data)
     {
-        PostFX_SetStyle(*(const PostFxStyle *)chip->interaction_user_data);
+        GraphicsSettings_SetRenderStyle(*(const PostFxStyle *)chip->interaction_user_data); // Applied and saved
     }
 }
 
@@ -365,14 +366,52 @@ typedef enum VisualGraphicsChip
 {
     VISUAL_GFX_MSAA,
     VISUAL_GFX_VSYNC,
+    VISUAL_GFX_SCALE_1,   // Render scale OFF
+    VISUAL_GFX_SCALE_2,   // 2x
 } VisualGraphicsChip;
 
-// Query for an option chip's highlight: 1 while the option is on (ACTIVE), else 0 (INACTIVE).
+// The render scale each scale chip selects, indexed from VISUAL_GFX_SCALE_1 (also the chips' click user data).
+static const float visual_gfx_scale_values[2] = {1.0f, 2.0f};
+
+// Query for an option chip's highlight: 1 while the option is on (or the scale is the chip's), else 0.
 static BindingValue Visual_QueryGraphicsChip(int key)
 {
     const GraphicsSettings *settings = GraphicsSettings_Get();
-    bool on = (key == VISUAL_GFX_MSAA) ? settings->msaa : settings->vsync;
+    bool on = false;
+    switch ((VisualGraphicsChip)key)
+    {
+    case VISUAL_GFX_MSAA: on = settings->msaa; break;
+    case VISUAL_GFX_VSYNC: on = settings->vsync; break;
+    default: on = settings->render_scale == visual_gfx_scale_values[key - VISUAL_GFX_SCALE_1]; break;
+    }
     return (BindingValue){ .type = BIND_INT, .as.i = on ? 1 : 0 };
+}
+
+// A render scale chip was clicked: select the scale it carries (applied at once and saved).
+static void Visual_HandleScaleChipClick(UIElement *chip)
+{
+    if (chip && chip->interaction_user_data)
+    {
+        GraphicsSettings_SetRenderScale(*(const float *)chip->interaction_user_data);
+    }
+}
+
+// Query / write for the Min line field (pixels). The setter clamps to 1 .. 4 and the field re-reads the clamped value.
+static BindingValue Visual_QueryMinLine(int key)
+{
+    (void)key;
+    return (BindingValue){ .type = BIND_FLOAT, .as.f = GraphicsSettings_Get()->min_line_width };
+}
+
+static bool Visual_WriteMinLine(int key, BindingValue value)
+{
+    (void)key;
+    if (value.type != BIND_FLOAT)
+    {
+        return false; // Reject: the field reverts.
+    }
+    GraphicsSettings_SetMinLineWidth(value.as.f);
+    return true;
 }
 
 // Chip clicks: flip the option (the setter applies it if live and saves settings.json).
@@ -418,6 +457,21 @@ static void Visual_RegisterGraphicsElements(UIElement *root)
     if (vsync_chip)
     {
         vsync_chip->on_click = Visual_HandleVsyncChipClick;
+    }
+    static const char *scale_chip_ids[2] = {"gfx_scale_1", "gfx_scale_2"};
+    for (int i = 0; i < 2; i++)
+    {
+        UIElement *chip = PanelShared_Find(root, "VisualPanel", scale_chip_ids[i]);
+        if (chip)
+        {
+            chip->on_click = Visual_HandleScaleChipClick;
+            chip->interaction_user_data = (void *)&visual_gfx_scale_values[i];
+        }
+    }
+    UIElement *min_line = PanelShared_Find(root, "VisualPanel", "gfx_min_line");
+    if (min_line && min_line->data.textbox.binding)
+    {
+        min_line->data.textbox.binding->precision = 1; // Show 1.5, not 2
     }
     visual_gfx_restart_note = PanelShared_Find(root, "VisualPanel", "gfx_restart_note");
     if (visual_gfx_restart_note)
@@ -484,6 +538,8 @@ static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderConte
         {"postfx.style.8bit", POSTFX_STYLE_8BIT, Visual_QueryStyleChip},
         {"gfx.msaa", VISUAL_GFX_MSAA, Visual_QueryGraphicsChip},
         {"gfx.vsync", VISUAL_GFX_VSYNC, Visual_QueryGraphicsChip},
+        {"gfx.scale.1", VISUAL_GFX_SCALE_1, Visual_QueryGraphicsChip},
+        {"gfx.scale.2", VISUAL_GFX_SCALE_2, Visual_QueryGraphicsChip},
     };
     for (size_t i = 0; binding_string && i < ARRAY_COUNT(chip_sources); i++)
     {
@@ -497,6 +553,15 @@ static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderConte
                 .value_type = BIND_INT,
             };
         }
+    }
+    if (binding_string && !strcmp(binding_string, "gfx.min_line"))
+    {
+        return (UIBinding){
+            .kind = UI_BIND_SRC_QUERY,
+            .query = Visual_QueryMinLine,
+            .value_type = BIND_FLOAT,
+            .write = Visual_WriteMinLine,
+        };
     }
     if (binding_string && !strcmp(binding_string, "gfx.fps_cap"))
     {

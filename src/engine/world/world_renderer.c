@@ -32,6 +32,7 @@
 #include "input/drag_interaction.h"
 #include "system/frame_profiler.h" // PROFILER
 #include "system/gfx2d.h"          // Gfx_* world drawing API
+#include "system/graphics_settings.h" // Min line (the zoomed-out outline floor)
 #include "ui/text_region.h"           // DrawTextCustom (wall-number labels in the UI's bitmap font)
 
 //----------------------------------------------------------------------------------
@@ -1261,13 +1262,15 @@ static ExtrusionFace ExtrusionFaceFromSlot(const MaterialSlot *slot)
                            .tile_size = slot->tile_size, .colour = slot->colour};
 }
 
-// How far an outline may grow past its authored width when zoomed in (the width never drops below 1 px when zoomed out).
+// How far an outline may grow past its authored width when zoomed in (zoomed out, it never drops below the Min line
+// graphics option).
 #define LINE_WIDTH_MAX_GROWTH 2.0f
 
 // An entity's outline width on screen. Line Width is authored in pixels at the reference scale (zoom 1, on the ground at
 // the camera's focus), and scales with how large the entity is drawn: zooming out or moving away from the camera thins
-// the line in step with the object, so it keeps its share of the shape. Clamped so it never falls below 1 px (an
-// authored width under 1 px is kept) and never grows past LINE_WIDTH_MAX_GROWTH times the authored width.
+// the line in step with the object, so it keeps its share of the shape. Clamped so it never grows past
+// LINE_WIDTH_MAX_GROWTH times the authored width and never falls below the Min line graphics option (1 px by default),
+// which wins over the growth limit when it is the larger.
 //
 // "How large it is drawn" is ScreenScaleAtPoint at the entity's anchor, the same measure that sizes standing sprites:
 // it includes the camera zoom, the world's own scale and, under a tilted camera, the depth, and is taken along the line
@@ -1286,9 +1289,8 @@ static float EntityLineWidthOnScreen(float authored_width, const Newtonoid2d *en
     {
         return authored_width; // Behind the camera or a degenerate matrix: keep the authored width
     }
-    float width = authored_width * (stretch / reference);
-    float smallest = fminf(authored_width, 1.0f);
-    return fminf(fmaxf(width, smallest), authored_width * LINE_WIDTH_MAX_GROWTH);
+    float width = fminf(authored_width * (stretch / reference), authored_width * LINE_WIDTH_MAX_GROWTH);
+    return fmaxf(width, GraphicsSettings_Get()->min_line_width);
 }
 
 // Draw one entity's body. An airborne body is drawn from a base raised by its height (its shadow is already on the

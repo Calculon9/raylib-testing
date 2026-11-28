@@ -48,8 +48,18 @@ void PostFX_Shutdown(void);
 // parameters and enables it. Out-of-range values are treated as NONE.
 void PostFX_SetStyle(PostFxStyle style);
 
-// Step to the next preset (wraps around, NONE included). From a custom look this goes to NONE.
-void PostFX_CycleStyle(void);
+// The preset after the current one (wraps around, NONE included); from a custom look, NONE. The style hotkey applies it
+// through GraphicsSettings_SetRenderStyle, so the choice is saved.
+PostFxStyle PostFX_NextStyle(void);
+
+// Supersampling of layers that have no retro style (OFF): 1 draws them straight to the screen; above 1 (at most
+// POSTFX_MAX_RENDER_SCALE) they are drawn into a target that many times the region's size and scaled back down with
+// smooth filtering, which anti-aliases every edge (lines, polygons, texture borders) at the cost of render_scale^2 the
+// pixels. The target is not multisampled, so this replaces the window's MSAA for those layers. Whole scales resample
+// cleanly (at 2x each window pixel is the mean of four texels); the settings only offer 2. Retro layers are unaffected
+// (they are pixelated on purpose).
+#define POSTFX_MAX_RENDER_SCALE 2.0f
+void PostFX_SetRenderScale(float render_scale);
 
 // The preset whose values the live parameters currently equal, NONE while disabled, or CUSTOM when
 // enabled with values that match no preset.

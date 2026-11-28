@@ -40,9 +40,11 @@ typedef struct LayerStyle
 // run of consecutive draws that share a style: the global style, or a world's own (PostFX_SelectWorldStyle). Each layer
 // is drawn into a target at its own pixel size and presented to the screen when the next layer starts or the scene ends.
 static bool scene_open = false;      // BeginScene has run and EndScene has not
-static bool layer_active = false;     // The open layer draws into a low-res target (false: straight to the screen)
+static bool layer_active = false;     // The open layer draws into a target (false: straight to the screen)
+static bool layer_retro = false;      // ... a low-res retro target (false: a supersampled one)
 static LayerStyle layer_style = {0};  // Style of the open layer
-static int layer_scale = 1;           // Window pixels per retro pixel of the open layer's target
+static float layer_scale = 1.0f;      // Window pixels per texel of the open layer's target (< 1 when supersampled)
+static float render_scale = 1.0f;     // Supersampling of OFF layers (PostFX_SetRenderScale); 1 = none
 static Vector2d scene_origin = {0};   // Window-pixel top-left of the scene region
 static Vector2d scene_size = {0};     // Window-pixel size of the scene region
 
@@ -114,12 +116,17 @@ PostFxStyle PostFX_GetStyle(void)
     return POSTFX_STYLE_CUSTOM;
 }
 
-void PostFX_CycleStyle(void)
+PostFxStyle PostFX_NextStyle(void)
 {
     PostFxStyle current = PostFX_GetStyle();
     // CUSTOM steps to NONE; presets step to the next (wrapping back to NONE).
-    PostFX_SetStyle(current == POSTFX_STYLE_CUSTOM ? POSTFX_STYLE_NONE
-                                                   : (PostFxStyle)((current + 1) % POSTFX_STYLE_COUNT));
+    return current == POSTFX_STYLE_CUSTOM ? POSTFX_STYLE_NONE : (PostFxStyle)((current + 1) % POSTFX_STYLE_COUNT);
+}
+
+void PostFX_SetRenderScale(float scale)
+{
+    // At least 1 (no supersampling), at most the limit; a non-number keeps none.
+    render_scale = (scale >= 1.0f) ? fminf(scale, POSTFX_MAX_RENDER_SCALE) : 1.0f;
 }
 
 void PostFX_SetEnabled(bool enabled)
@@ -210,37 +217,41 @@ static bool LayerStylesEqual(const LayerStyle *a, const LayerStyle *b)
     return !a->enabled || ParamsEqual(&a->params, &b->params);
 }
 
-// Start drawing the layer described by layer_style: into a low-res target when it is enabled, otherwise straight to the
-// screen. How a low-res layer works: the world is drawn into a small target (the region divided by the scale) under a
-// transform that maps window-pixel coordinates onto it. Every draw call keeps using window-pixel coordinates, so layout,
-// camera and mouse picking are untouched, yet drawing lands on the coarse pixel grid. The layer is later enlarged N times
-// with point filtering. This is how real low-res hardware behaves: one retro pixel is exactly one texel, so nothing is
-// lost between samples and moving things snap to the grid.
+// Start drawing the layer described by layer_style. A layer with a retro style is drawn into a low-res target; one without
+// is supersampled when the render scale is above 1, and otherwise drawn straight to the screen.
+//
+// How a target layer works: the world is drawn into a target of the region's size divided by the scale, under a transform
+// that maps window-pixel coordinates onto it. Every draw call keeps using window-pixel coordinates, so layout, camera and
+// mouse picking are untouched. A retro layer (scale a whole number above 1) is later enlarged with point filtering: one
+// retro pixel is exactly one texel, so moving things snap to the grid, as on real low-res hardware. A supersampled layer
+// (scale below 1) is drawn at more texels than window pixels and shrunk back with smooth filtering, which averages
+// several texels into each window pixel and so smooths every edge.
 static void OpenLayer(void)
 {
     layer_active = false;
-    if (!layer_style.enabled)
+    layer_retro = layer_style.enabled && post_loaded; // A retro style needs the shader; without it the layer is plain
+    float scale = layer_retro ? (float)ScaleForParams(&layer_style.params) : 1.0f / render_scale;
+    if (!layer_retro && render_scale <= 1.0f)
     {
-        return;
+        return; // Plain layer, no supersampling: straight to the screen.
     }
 
-    int scale = ScaleForParams(&layer_style.params);
-    int width = (int)ceilf((float)scene_size.x / (float)scale);
-    int height = (int)ceilf((float)scene_size.y / (float)scale);
+    int width = (int)ceilf(scene_size.x / scale);
+    int height = (int)ceilf(scene_size.y / scale);
     if (width < 1 || height < 1)
     {
         return; // Degenerate region: nothing to draw into, so draw straight to the screen.
     }
 
-    PostFXBackend_BeginTarget(width, height, scale, scene_origin);
+    PostFXBackend_BeginTarget(width, height, scale, scene_origin, !layer_retro);
     layer_scale = scale;
     layer_active = true;
     // Inside a low-res layer a line thinner than one retro pixel would fall between pixel centres and vanish, so every
-    // line and outline is widened to at least one retro pixel (scale window pixels) until the layer closes.
-    Gfx_SetMinLineWidth((float)scale);
+    // line and outline is widened to at least one retro pixel (scale window pixels) until the layer closes. A
+    // supersampled layer needs no floor: the transform widens a line by the render scale, so it shrinks back exactly.
+    Gfx_SetMinLineWidth(layer_retro ? scale : 0.0f);
 }
-
-// Finish the open layer: enlarge its target into the region through the shader. A no-op for a layer drawn straight to the
+// Finish the open layer: resize its target into the region (a retro layer through the shader, a supersampled one as a plain smooth copy). A no-op for a layer drawn straight to the
 // screen.
 static void CloseLayer(void)
 {
@@ -251,17 +262,12 @@ static void CloseLayer(void)
     layer_active = false;
     Gfx_SetMinLineWidth(0.0f); // Draws after this point are no longer low-res: lines keep their own width.
     PostFXBackend_EndTarget();
-    PostFXBackend_Present(scene_origin, scene_size, layer_scale, &layer_style.params);
+    PostFXBackend_Present(scene_origin, scene_size, layer_scale, layer_retro ? &layer_style.params : NULL);
 }
 
 void PostFX_BeginScene(Vector2d pixel_origin, Vector2d pixel_end)
 {
-    scene_open = false;
-    if (!post_loaded)
-    {
-        return; // No shader: every layer draws straight to the screen.
-    }
-
+    // The scene opens even without the shader: retro layers then draw plain, but supersampling still works.
     scene_origin = pixel_origin;
     scene_size = (Vector2d){pixel_end.x - pixel_origin.x, pixel_end.y - pixel_origin.y};
     scene_open = true;

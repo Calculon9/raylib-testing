@@ -128,15 +128,17 @@ static void EnsureTarget(int width, int height)
         UnloadRenderTexture(backend_targets[slot]);
     }
     backend_targets[slot] = LoadRenderTexture(width, height);
-    // Point filtering keeps the enlarged pixels sharp; clamping stops edge rows wrapping round.
-    SetTextureFilter(backend_targets[slot].texture, TEXTURE_FILTER_POINT);
+    // Clamping stops edge rows wrapping round; the filter is set per layer in BeginTarget.
     SetTextureWrap(backend_targets[slot].texture, TEXTURE_WRAP_CLAMP);
     backend_current_slot = slot;
 }
 
-void PostFXBackend_BeginTarget(int width, int height, int scale, Vector2d region_origin)
+void PostFXBackend_BeginTarget(int width, int height, float scale, Vector2d region_origin, bool smooth)
 {
     EnsureTarget(width, height);
+    // Point filtering keeps enlarged retro pixels sharp; bilinear averages a supersampled target's texels as it is
+    // shrunk (at 2x, each window pixel samples exactly between four texels, so it is their mean).
+    SetTextureFilter(backend_targets[backend_current_slot].texture, smooth ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT);
     // The scissor stays on across a render-target switch, and the viewport clip is in window pixels,
     // which do not line up with the smaller target. So lift it while drawing into the target (the target
     // is sized to the region, which bounds the drawing anyway); Present puts it back.
@@ -145,7 +147,7 @@ void PostFXBackend_BeginTarget(int width, int height, int scale, Vector2d region
     ClearBackground(BLANK); // Transparent: only the presented region is ever shown
 
     // Matrix calls apply to later vertices in reverse order, so this translates first, then scales.
-    rlScalef(1.0f / (float)scale, 1.0f / (float)scale, 1.0f);
+    rlScalef(1.0f / scale, 1.0f / scale, 1.0f);
     rlTranslatef(-(float)region_origin.x, -(float)region_origin.y, 0.0f);
 }
 void PostFXBackend_EndTarget(void)
@@ -153,7 +155,7 @@ void PostFXBackend_EndTarget(void)
     EndTextureMode(); // Flushes the batch with the scale transform still applied, then resets it.
 }
 
-void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, int scale, const PostFxParams *params)
+void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float scale, const PostFxParams *params)
 {
     if (backend_current_slot < 0 || !IsRenderTextureValid(backend_targets[backend_current_slot]))
     {
@@ -163,20 +165,28 @@ void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, int sca
     float width = (float)target_texture->width;
     float height = (float)target_texture->height;
 
-    float tex_size[2] = {width, height};
-    SetShaderValue(backend_shader, loc_tex_size, tex_size, SHADER_UNIFORM_VEC2);
-    SetShaderValue(backend_shader, loc_levels, &params->colour_levels, SHADER_UNIFORM_FLOAT);
-    SetShaderValue(backend_shader, loc_dither, &params->dither_strength, SHADER_UNIFORM_FLOAT);
-
-    // Enlarge the whole texture `scale` times from the region's top-left. Render textures are stored
-    // upside down, so the source height is negated to flip it back. The enlarged image can overshoot
-    // the region by up to scale-1 pixels on the right and bottom, so a scissor crops it.
+    // Resize the whole texture `scale` times from the region's top-left. Render textures are stored
+    // upside down, so the source height is negated to flip it back. The resized image can overshoot
+    // the region by up to one target texel on the right and bottom, so a scissor crops it.
     Rectangle source = {0.0f, 0.0f, width, -height};
-    Rectangle dest = {(float)region_origin.x, (float)region_origin.y, width * (float)scale, height * (float)scale};
+    Rectangle dest = {(float)region_origin.x, (float)region_origin.y, width * scale, height * scale};
     BeginScissorMode((int)region_origin.x, (int)region_origin.y, (int)region_size.x, (int)region_size.y);
-    BeginShaderMode(backend_shader);
-    DrawTexturePro(*target_texture, source, dest, (Vector2){0.0f, 0.0f}, 0.0f, WHITE);
-    EndShaderMode();
+    if (params)
+    {
+        // Retro layer: through the quantise / dither shader.
+        float tex_size[2] = {width, height};
+        SetShaderValue(backend_shader, loc_tex_size, tex_size, SHADER_UNIFORM_VEC2);
+        SetShaderValue(backend_shader, loc_levels, &params->colour_levels, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(backend_shader, loc_dither, &params->dither_strength, SHADER_UNIFORM_FLOAT);
+        BeginShaderMode(backend_shader);
+        DrawTexturePro(*target_texture, source, dest, (Vector2){0.0f, 0.0f}, 0.0f, WHITE);
+        EndShaderMode();
+    }
+    else
+    {
+        // Supersampled layer: a plain filtered copy.
+        DrawTexturePro(*target_texture, source, dest, (Vector2){0.0f, 0.0f}, 0.0f, WHITE);
+    }
     EndScissorMode();
     Gfx_ResumeClip(); // Restore the viewport clip lifted in BeginTarget (or replaced by the crop above).
 }
