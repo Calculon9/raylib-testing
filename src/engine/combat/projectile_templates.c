@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "colour/colour.h" // Colour_ParseText (palette names and hex)
 #include "combat/projectile.h"
 #include "common/common.h"
 #include "entities/prefab_json.h"
@@ -67,11 +68,7 @@ typedef struct ShapeName
     ShapeType shape;
 } ShapeName;
 
-typedef struct ColourName
-{
-    const char *name;
-    ColourRgba colour;
-} ColourName;
+
 
 // Shapes a template may use that are sized by "radius" (the equilateral triangle); add a row here and its
 // parameters in ParseShape to support another. "polygon" (authored vertices) is handled separately in ParseShape.
@@ -102,17 +99,6 @@ static bool LookupConstraintBit(const char *lower_name, int *out_bit)
     return true;
 }
 
-// Named game palette colours (the COLOUR_GAME_* set plus the two greys).
-static const ColourName s_colour_names[] = {
-    {"ink", COLOUR_GAME_INK_RGBA},
-    {"parchment", COLOUR_GAME_PARCHMENT_RGBA},
-    {"olive", COLOUR_GAME_OLIVE_RGBA},
-    {"terracotta", COLOUR_GAME_TERRACOTTA_RGBA},
-    {"teal", COLOUR_GAME_TEAL_RGBA},
-    {"axis_x", COLOUR_GAME_AXIS_X_RGBA},
-    {"axis_y", COLOUR_GAME_AXIS_Y_RGBA},
-    {"light_grey", LIGHTGRAY_RGBA},
-    {"grey", GRAY_RGBA}};
 
 // Known keys, used to warn about anything else (a typo would otherwise be silently ignored).
 static const char *const s_top_keys[] = {"schema_version", "name", "shape", "mass", "damage", "pierce",
@@ -175,7 +161,7 @@ static bool IsValidTemplateName(const char *name)
     return true;
 }
 
-// Parse an optional colour member: a palette name string or an [r, g, b, a] array of 0-255 (the
+// Parse an optional colour member: a palette name or hex string (Colour_ParseText), or an [r, g, b, a] array of 0-255 (the
 // form the prefab sprite tint uses). Absent keeps *colour (the built-in default). A present but
 // invalid colour warns and also keeps the default.
 static void ReadTemplateColour(const cJSON *root, const char *key, const char *file_path, ColourRgba *colour)
@@ -188,17 +174,10 @@ static void ReadTemplateColour(const cJSON *root, const char *key, const char *f
 
     if (cJSON_IsString(value))
     {
-        char lower[PROJECTILE_TEMPLATE_NAME_SIZE];
-        if (CopyLowercase(value->valuestring, lower, sizeof lower))
+        // A palette name or "#RRGGBB[AA]" (the shared colour text the editor's colour fields also accept).
+        if (Colour_ParseText(value->valuestring, colour))
         {
-            for (size_t i = 0; i < sizeof s_colour_names / sizeof s_colour_names[0]; i++)
-            {
-                if (strcmp(lower, s_colour_names[i].name) == 0)
-                {
-                    *colour = s_colour_names[i].colour;
-                    return;
-                }
-            }
+            return;
         }
     }
     else if (cJSON_IsArray(value) && cJSON_GetArraySize(value) == PROJECTILE_COLOUR_CHANNEL_COUNT)

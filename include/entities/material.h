@@ -12,7 +12,8 @@
 //   - TOP is the footprint polygon (a building's roof, or the only face of a flat body);
 //   - WALL i is the wall along footprint edge i (vertex i to vertex i + 1), on entities with an EXTRUSION.
 // When several slots cover the same surface the LAST one wins, so a later slot layers over an earlier one (brick on
-// every wall, then a door on wall 0). A surface no slot covers keeps the entity's fill colour.
+// every wall, then a door on wall 0). A surface no slot covers keeps the entity's fill colour (its base look). A slot
+// with no texture paints its surfaces in its own colour, or leaves the fill colour when it has none.
 //
 // The slots are stored inline (a fixed array and a count), so the component is a plain struct like every other one: it is
 // copied byte for byte on spawn, copy and save, with no heap to duplicate or free. The registry owns the textures.
@@ -39,8 +40,9 @@ typedef enum MaterialMapping
 // One texture slot.
 typedef struct MaterialSlot
 {
-    TextureId  texture_id; // INVALID_TEXTURE_ID: the slot still covers its surfaces, which draw in the fill colour
-    ColourRgba tint;       // {255,255,255,255} = untinted
+    TextureId  texture_id; // INVALID_TEXTURE_ID: the slot paints its surfaces in `colour` (or the entity's fill colour)
+    ColourRgba tint;       // Texture colouring; {255,255,255,255} = untinted
+    ColourRgba colour;     // Flat colour of an untextured slot's surfaces; alpha 0 = none (the entity's fill colour)
     float      tile_size;  // TILE only: world units per tile (> 0)
     uint8_t    mapping;    // MaterialMapping (stored narrow to keep the slot small)
     uint8_t    covers;     // MATERIAL_COVERS_* flags
@@ -59,6 +61,7 @@ typedef struct MaterialSlotParams
 {
     char            texture_path[TEXTURE_REGISTRY_PATH_MAX]; // "" = no texture
     ColourRgba      tint;
+    ColourRgba      colour; // Alpha 0 = none (see MaterialSlot.colour)
     float           tile_size; // <= 0 means MATERIAL_DEFAULT_TILE_SIZE
     MaterialMapping mapping;
     uint8_t         covers;
@@ -103,6 +106,9 @@ const MaterialSlot *Material_SlotForSurface(const MaterialComponent *component, 
 // Whether the component textures anything at all (some slot has a texture). Lets the renderer skip the material
 // path for a blank MATERIAL.
 bool Material_HasAnyTexture(const MaterialComponent *component);
+
+// Whether a slot changes how its surfaces look: it has a texture, or a colour (alpha above zero).
+bool MaterialSlot_HasLook(const MaterialSlot *slot);
 
 // Mapping names for the scene file and prefabs ("stretch", "tile", "wrap"). ToName returns NULL for an out-of-range
 // value; FromName returns false (leaving *out untouched) for an unknown name.

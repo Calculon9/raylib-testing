@@ -779,7 +779,7 @@ static bool ProfileFaceIsFront(const ProfileMesh *mesh, int r, int i, Vector2d c
 // position, height and texture coordinate, and projected on its own through the matrix raised to its height, so the
 // texture stays perspective-correct; n grows with the depth change across the face, as for DrawTexturedGroundQuad.
 // corner order is A, B, C, D (see the section comment); uv likewise.
-static void DrawTexturedProfileFace(const ExtrusionTexture *texture, const Vector2d world[4], const float heights[4],
+static void DrawTexturedProfileFace(const ExtrusionFace *texture, const Vector2d world[4], const float heights[4],
                                     const Vector2d uv[4], const float depths[4], Matrix3x3 matrix, Vector3d up_column,
                                     ColourRgba tint)
 {
@@ -860,6 +860,7 @@ static float ProfileFaceShade(Vector3d normal, const SceneLight *light)
 // Static working storage for the profile functions (a mesh holds hundreds of points; nothing here re-enters).
 static ProfileMesh s_profile_mesh;
 static ProfileFace s_profile_faces[(EXTRUSION_MAX_RINGS - 1) * MAX_SHAPE_VERTICES];
+static bool s_profile_front[EXTRUSION_MAX_RINGS - 1][MAX_SHAPE_VERTICES]; // Face (r, i) was drawn (front-facing)
 
 void ExtrudedProfileRing(const Vector2d *vertices, int count, float scale, Vector2d *out)
 {
@@ -871,9 +872,78 @@ void ExtrudedProfileRing(const Vector2d *vertices, int count, float scale, Vecto
     }
 }
 
+// Draw a profile solid's edges, AFTER all of its faces, so no later face paints over half a line (drawn between the
+// faces, a line shared by two faces lost alternate pixels to the nearer face's fill and came out dashed).
+//
+// Outline (wireframe false): an edge is drawn when it is on the silhouette (a drawn face on one side, a culled face or
+// the open bottom on the other), or when it is a crease between two drawn faces of a straight-sided solid (two rings:
+// BOX, TAPER). A curved profile's inner edges are left out so it does not read as a wire mesh. The top ring's edges
+// are the roof's outline, which the caller draws with the roof; a top ring that closes to a point has zero length.
+//
+// Wireframe (true): every edge of the mesh, front or back, top ring included; it relies only on the mesh, so it can
+// be drawn without the face pass (it does not read s_profile_front).
+static void DrawProfileEdges(const ProfileMesh *mesh, bool wireframe, ColourRgba colour)
+{
+    const float line_width = 1.0f;
+    const int count = mesh->count;
+    const bool straight = (mesh->ring_count == 2);
+    const int bands = mesh->ring_count - 1;
+
+    // Column edges: the edge up from vertex v, between faces (r, v - 1) and (r, v).
+    for (int r = 0; r < bands; r++)
+    {
+        for (int v = 0; v < count; v++)
+        {
+            bool draw = wireframe;
+            if (!wireframe)
+            {
+                bool left = s_profile_front[r][(v + count - 1) % count];
+                bool right = s_profile_front[r][v];
+                draw = (left || right) && (straight || left != right);
+            }
+            if (draw && mesh->visible[r][v] && mesh->visible[r + 1][v])
+            {
+                Gfx_DrawLine(mesh->pixel[r][v], mesh->pixel[r + 1][v], line_width, colour);
+            }
+        }
+    }
+
+    // Ring edges: the edge along ring r between vertices i and i + 1, between face (r - 1, i) below and (r, i) above.
+    // The outline stops below the top ring (left to the roof); the wireframe includes it.
+    const int last_ring = wireframe ? mesh->ring_count : bands;
+    for (int r = 0; r < last_ring; r++)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            int next = (i + 1) % count;
+            bool draw = wireframe;
+            if (!wireframe)
+            {
+                bool below = (r > 0) && s_profile_front[r - 1][i];
+                bool above = s_profile_front[r][i];
+                draw = below != above; // One side drawn, the other culled (or the open base)
+            }
+            if (draw && mesh->visible[r][i] && mesh->visible[r][next])
+            {
+                Gfx_DrawLine(mesh->pixel[r][i], mesh->pixel[r][next], line_width, colour);
+            }
+        }
+    }
+}
+
+void DrawExtrudedProfileWireframe(const Vector2d *vertices, int count, const ExtrusionRing *rings, int ring_count,
+                                  Matrix3x3 matrix, Vector3d up_column, ColourRgba colour)
+{
+    ProfileMesh *mesh = &s_profile_mesh;
+    if (BuildProfileMesh(mesh, vertices, count, rings, ring_count, matrix, up_column))
+    {
+        DrawProfileEdges(mesh, true, colour);
+    }
+}
+
 void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRing *rings, int ring_count,
                          Matrix3x3 matrix, Vector3d up_column, ColourRgba fill, ColourRgba line,
-                         const SceneLight *light, const ExtrusionTexture *const *wall_textures)
+                         const SceneLight *light, const ExtrusionFace *const *wall_faces)
 {
     ProfileMesh *mesh = &s_profile_mesh;
     if (!light || !BuildProfileMesh(mesh, vertices, count, rings, ring_count, matrix, up_column))
@@ -909,14 +979,16 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
     }
     float arc_total = arc[ring_count - 1] > 0.0f ? arc[ring_count - 1] : 1.0f;
 
-    // Queue every front face, then draw far to near. With back faces culled a convex solid is exact.
+    // Queue every front face, then draw far to near. With back faces culled a convex solid is exact. Which faces are
+    // front is also kept for the outline pass below.
     int face_count = 0;
     for (int r = 0; r + 1 < ring_count; r++)
     {
         for (int i = 0; i < count; i++)
         {
             Vector2d corners[4];
-            if (!ProfileFaceIsFront(mesh, r, i, corners))
+            s_profile_front[r][i] = ProfileFaceIsFront(mesh, r, i, corners);
+            if (!s_profile_front[r][i])
             {
                 continue;
             }
@@ -933,10 +1005,6 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
         qsort(s_profile_faces, (size_t)face_count, sizeof s_profile_faces[0], CompareProfileFaceDepth);
     }
 
-    // Faces are outlined only on a straight-sided solid (two rings: BOX, TAPER), where every edge is a real crease; a
-    // curved profile would read as a wire mesh, so it is outlined round its base only.
-    bool straight = (ring_count == 2);
-    float line_width = 1.0f;
     for (int k = 0; k < face_count; k++)
     {
         int r = s_profile_faces[k].ring;
@@ -968,7 +1036,7 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
         }
         float shade = ProfileFaceShade(normal, light);
 
-        const ExtrusionTexture *texture = wall_textures ? wall_textures[i] : NULL;
+        const ExtrusionFace *texture = wall_faces ? wall_faces[i] : NULL;
         if (texture && texture->texture_id != INVALID_TEXTURE_ID)
         {
             // u: STRETCH 0 .. 1 across the column; TILE in tiles along the perimeter; WRAP the fraction of the
@@ -1002,21 +1070,15 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
         }
         else
         {
-            ColourRgba face_colour = {ShadeChannel(fill.r, shade), ShadeChannel(fill.g, shade),
-                                      ShadeChannel(fill.b, shade), fill.a};
+            // A face with its own colour (an untextured material slot) is painted in it, otherwise in the solid's fill.
+            ColourRgba base = (texture && texture->colour.a > 0) ? texture->colour : fill;
+            ColourRgba face_colour = {ShadeChannel(base.r, shade), ShadeChannel(base.g, shade),
+                                      ShadeChannel(base.b, shade), base.a};
             FillScreenPolygon(corners, 4, face_colour);
         }
-
-        // Outline: the base of the solid and, on a straight-sided one, each face's left edge (a vertical crease).
-        if (r == 0 && rings[0].scale > 0.0f)
-        {
-            Gfx_DrawLine(corners[0], corners[1], line_width, line);
-        }
-        if (straight)
-        {
-            Gfx_DrawLine(corners[0], corners[3], line_width, line);
-        }
     }
+
+    DrawProfileEdges(mesh, false, line);
 }
 
 bool ExtrudedProfileHitTest(const Vector2d *vertices, int count, const ExtrusionRing *rings, int ring_count,

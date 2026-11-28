@@ -1,4 +1,5 @@
 #include "system/ui/state_manager_system.h"
+#include "colour/colour.h" // Colour_ParseText / Colour_FormatText (LOOK and slot colour fields)
 #include "system/ui/panel_shared.h"            // Flag families, header block, field lock, selection helpers
 #include <string.h>
 #include <stdint.h>                              // intptr_t (aim-mode chip user data)
@@ -171,6 +172,10 @@ typedef struct StateManagerUI
     UIElement *material_texture_tbox[MATERIAL_MAX_SLOTS];    // Texture path
     UIElement *material_tile_size_tbox[MATERIAL_MAX_SLOTS];  // Tile size
     UIElement *material_walls_tbox[MATERIAL_MAX_SLOTS];      // Specific walls ("0, 2-3")
+    UIElement *material_colour_tbox[MATERIAL_MAX_SLOTS];     // Flat colour of an untextured slot (empty = none)
+    UIElement *material_tint_tbox[MATERIAL_MAX_SLOTS];       // Texture tint
+    UIElement *look_fill_tbox;                               // LOOK: the entity's base fill colour
+    UIElement *look_line_tbox;                               // LOOK: the entity's base outline colour
     UIElement *material_add_button;                          // + ADD SLOT
 
     // Extrusion field (EXTRUSION body of the COMP view); binding-owned (dynamic query/write)
@@ -938,6 +943,8 @@ enum
     MAT_ITEM_WRAP = 5,
     MAT_ITEM_TOP = 6,       // Coverage chips
     MAT_ITEM_ALL_WALLS = 7,
+    MAT_ITEM_COLOUR = 8,    // Flat colour field (empty = none)
+    MAT_ITEM_TINT = 9,      // Texture tint field
 };
 #define MAT_KEY(slot, item) (((slot) * 16) + (item))
 
@@ -959,6 +966,8 @@ static MaterialSlot *StateManager_MaterialSlotForKey(int key)
 // Display text of each slot's Walls field. The binding core copies a string value straight away, so one static buffer
 // per slot is enough for the non-owning string the query returns.
 static char s_sm_material_walls_text[MATERIAL_MAX_SLOTS][64];
+// Display text of each slot's Colour and Tint fields (same reasoning as the Walls text).
+static char s_sm_material_colour_text[MATERIAL_MAX_SLOTS][2][16];
 
 // DYNAMIC read for one slot field. BIND_NONE when the slot does not exist.
 static BindingValue StateManager_QueryMaterialField(int key)
@@ -982,6 +991,23 @@ static BindingValue StateManager_QueryMaterialField(int key)
     {
         char *text = s_sm_material_walls_text[key / 16];
         Material_FormatWalls(slot->walls, text, sizeof s_sm_material_walls_text[0]);
+        return (BindingValue){ .type = BIND_STRING, .as.s = text };
+    }
+    case MAT_ITEM_COLOUR:
+    case MAT_ITEM_TINT:
+    {
+        // A slot colour with no alpha is "none" (the LOOK fill shows), shown as an empty field.
+        bool is_colour = (key % 16) == MAT_ITEM_COLOUR;
+        char *text = s_sm_material_colour_text[key / 16][is_colour ? 0 : 1];
+        ColourRgba value = is_colour ? slot->colour : slot->tint;
+        if (is_colour && value.a == 0)
+        {
+            text[0] = '\0';
+        }
+        else
+        {
+            Colour_FormatText(value, text, sizeof s_sm_material_colour_text[0][0]);
+        }
         return (BindingValue){ .type = BIND_STRING, .as.s = text };
     }
     default:
@@ -1037,9 +1063,91 @@ static bool StateManager_WriteMaterialField(int key, BindingValue value)
         slot->walls = walls;
         return true;
     }
+    case MAT_ITEM_COLOUR:
+    case MAT_ITEM_TINT:
+    {
+        if (value.type != BIND_STRING || !value.as.s)
+        {
+            return false;
+        }
+        bool is_colour = (key % 16) == MAT_ITEM_COLOUR;
+        // An empty Colour (or "none") clears it, so the surfaces show the LOOK fill again; Tint always needs a colour.
+        const char *text = value.as.s;
+        while (*text == ' ')
+        {
+            text++;
+        }
+        if (is_colour && (text[0] == '\0' || strcmp(text, "none") == 0))
+        {
+            slot->colour = (ColourRgba){0, 0, 0, 0};
+            return true;
+        }
+        ColourRgba parsed;
+        if (!Colour_ParseText(text, &parsed))
+        {
+            return false;
+        }
+        if (is_colour)
+        {
+            slot->colour = parsed;
+        }
+        else
+        {
+            slot->tint = parsed;
+        }
+        return true;
+    }
     default:
         return false;
     }
+}
+
+// LOOK field keys: the entity's base colours.
+enum
+{
+    LOOK_FIELD_FILL = 0,
+    LOOK_FIELD_LINE = 1,
+};
+
+// Display text of the LOOK fields (the binding core copies a string value straight away).
+static char s_sm_look_text[2][16];
+
+// DYNAMIC read of a base colour of the selected entity, as "#RRGGBB" (or "#RRGGBBAA"). BIND_NONE with no selection.
+static BindingValue StateManager_QueryLookField(int key)
+{
+    Newtonoid2d *object = StateManager_SelectedObject();
+    if (!object || key < LOOK_FIELD_FILL || key > LOOK_FIELD_LINE)
+    {
+        return (BindingValue){ .type = BIND_NONE };
+    }
+    Colour_FormatText(key == LOOK_FIELD_FILL ? object->fill_colour : object->line_colour, s_sm_look_text[key],
+                      sizeof s_sm_look_text[0]);
+    return (BindingValue){ .type = BIND_STRING, .as.s = s_sm_look_text[key] };
+}
+
+// DYNAMIC write of a base colour. Accepts "#RRGGBB", "#RRGGBBAA" or a palette name; anything else is refused and the
+// field reverts.
+static bool StateManager_WriteLookField(int key, BindingValue value)
+{
+    Newtonoid2d *object = StateManager_SelectedObject();
+    ColourRgba parsed;
+    if (!object || value.type != BIND_STRING || !Colour_ParseText(value.as.s, &parsed))
+    {
+        return false;
+    }
+    if (key == LOOK_FIELD_FILL)
+    {
+        object->fill_colour = parsed;
+    }
+    else if (key == LOOK_FIELD_LINE)
+    {
+        object->line_colour = parsed;
+    }
+    else
+    {
+        return false;
+    }
+    return true;
 }
 
 // DYNAMIC read for one slot chip: 1 (amber) when the slot uses that mapping or has that coverage flag, else 0.
@@ -1933,9 +2041,12 @@ static void StateManager_RegisterElements(UIElement *root)
             {"texture", BIND_STRING, 0, MAT_ITEM_TEXTURE},
             {"tile_size", BIND_FLOAT, 2, MAT_ITEM_TILE_SIZE},
             {"walls", BIND_STRING, 0, MAT_ITEM_WALLS},
+            {"colour", BIND_STRING, 0, MAT_ITEM_COLOUR},
+            {"tint", BIND_STRING, 0, MAT_ITEM_TINT},
         };
         UIElement **field_slots[] = {&s_sm_ui.material_texture_tbox[slot], &s_sm_ui.material_tile_size_tbox[slot],
-                                     &s_sm_ui.material_walls_tbox[slot]};
+                                     &s_sm_ui.material_walls_tbox[slot], &s_sm_ui.material_colour_tbox[slot],
+                                     &s_sm_ui.material_tint_tbox[slot]};
         for (size_t f = 0; f < ARRAY_COUNT(s_fields); f++)
         {
             snprintf(id, sizeof id, "sm_mat_slot%d_%s", slot, s_fields[f].suffix);
@@ -1981,6 +2092,14 @@ static void StateManager_RegisterElements(UIElement *root)
             remove->interaction_user_data = (void *)(intptr_t)slot;
         }
     }
+    // LOOK: the entity's base fill and outline colours (colour text fields).
+    s_sm_ui.look_fill_tbox = StateManager_Find(root, "sm_look_fill");
+    s_sm_ui.look_line_tbox = StateManager_Find(root, "sm_look_line");
+    BindTextboxDynamic(s_sm_ui.look_fill_tbox, BIND_STRING, 0, StateManager_QueryLookField, StateManager_WriteLookField,
+                       LOOK_FIELD_FILL);
+    BindTextboxDynamic(s_sm_ui.look_line_tbox, BIND_STRING, 0, StateManager_QueryLookField, StateManager_WriteLookField,
+                       LOOK_FIELD_LINE);
+
     s_sm_ui.material_add_button = StateManager_Find(root, "sm_mat_add_slot");
     if (s_sm_ui.material_add_button)
     {
@@ -2301,7 +2420,11 @@ static void RefreshPhysView(Newtonoid2d *object)
             WriteTextboxText(s_sm_ui.material_texture_tbox[slot], UI_NO_VALUE_TEXT);
             WriteTextboxText(s_sm_ui.material_tile_size_tbox[slot], UI_NO_VALUE_TEXT);
             WriteTextboxText(s_sm_ui.material_walls_tbox[slot], UI_NO_VALUE_TEXT);
+            WriteTextboxText(s_sm_ui.material_colour_tbox[slot], UI_NO_VALUE_TEXT);
+            WriteTextboxText(s_sm_ui.material_tint_tbox[slot], UI_NO_VALUE_TEXT);
         }
+        WriteTextboxText(s_sm_ui.look_fill_tbox, UI_NO_VALUE_TEXT);
+        WriteTextboxText(s_sm_ui.look_line_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.extrusion_height_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.extrusion_top_scale_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.extrusion_segments_tbox, UI_NO_VALUE_TEXT);
@@ -2599,6 +2722,9 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.material_texture_tbox[3], s_sm_ui.material_tile_size_tbox[0], s_sm_ui.material_tile_size_tbox[1],
         s_sm_ui.material_tile_size_tbox[2], s_sm_ui.material_tile_size_tbox[3], s_sm_ui.material_walls_tbox[0],
         s_sm_ui.material_walls_tbox[1], s_sm_ui.material_walls_tbox[2], s_sm_ui.material_walls_tbox[3],
+        s_sm_ui.material_colour_tbox[0], s_sm_ui.material_colour_tbox[1], s_sm_ui.material_colour_tbox[2],
+        s_sm_ui.material_colour_tbox[3], s_sm_ui.material_tint_tbox[0], s_sm_ui.material_tint_tbox[1],
+        s_sm_ui.material_tint_tbox[2], s_sm_ui.material_tint_tbox[3], s_sm_ui.look_fill_tbox, s_sm_ui.look_line_tbox,
         s_sm_ui.extrusion_height_tbox, s_sm_ui.extrusion_top_scale_tbox, s_sm_ui.extrusion_segments_tbox,
         s_sm_ui.light_heading_tbox, s_sm_ui.light_strength_tbox, s_sm_ui.light_ambient_tbox,
     };

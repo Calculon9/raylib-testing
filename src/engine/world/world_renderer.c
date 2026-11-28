@@ -1081,13 +1081,13 @@ static int CompareEntityDrawDepth(const void *a, const void *b)
     return (item_a->z > item_b->z) - (item_a->z < item_b->z);
 }
 
-// The material slot that textures a surface, or NULL when the surface draws in the entity's fill colour (no material,
-// no covering slot, or a covering slot with no texture yet).
-static const MaterialSlot *TexturedSlotForSurface(const MaterialComponent *material, MaterialSurface surface,
-                                                  int wall_index)
+// The material slot that changes how a surface looks (a texture or a colour), or NULL when the surface draws in the
+// entity's fill colour (no material, no covering slot, or a covering slot with neither).
+static const MaterialSlot *LookSlotForSurface(const MaterialComponent *material, MaterialSurface surface,
+                                              int wall_index)
 {
     const MaterialSlot *slot = Material_SlotForSurface(material, surface, wall_index);
-    return (slot && slot->texture_id != INVALID_TEXTURE_ID) ? slot : NULL;
+    return MaterialSlot_HasLook(slot) ? slot : NULL;
 }
 
 // Classify one visible entity's body into a draw item. `extrusion` is the entity's ExtrusionComponent (NULL when it has
@@ -1122,7 +1122,7 @@ static EntityDrawItem ResolveEntityDrawItem(const Newtonoid2d *newtonoid, const 
         item.height = extrusion->height;
         item.extrusion = extrusion;
     }
-    else if (TexturedSlotForSurface(material, MATERIAL_SURFACE_TOP, 0))
+    else if (LookSlotForSurface(material, MATERIAL_SURFACE_TOP, 0))
     {
         item.kind = ENTITY_DRAW_TEXTURED_POLYGON;
     }
@@ -1177,16 +1177,18 @@ static void ResolveTopTextureCoords(const Vector2d *local_vertices, int count, c
     }
 }
 
-// Draw an entity's TOP surface (its footprint polygon) through `mtx`: textured from `slot` when it has one, otherwise
-// filled with the entity's fill colour; the outline goes on top either way.
+// Draw an entity's TOP surface (its footprint polygon) through `mtx`: textured from `slot` when it has a texture,
+// filled with the slot's colour when it has one of those instead, otherwise with the entity's fill colour; the outline
+// goes on top either way.
 static void DrawEntityTop(const Newtonoid2d *entity, const MaterialSlot *slot, Matrix3x3 mtx)
 {
     int vertices_count = (int)entity->surface.surface_vectors.count;
-    if (!slot || vertices_count < 3)
+    if (!slot || slot->texture_id == INVALID_TEXTURE_ID || vertices_count < 3)
     {
+        ColourRgba fill = (slot && slot->colour.a > 0) ? slot->colour : entity->fill_colour;
         DrawRotatedObjectVertices(entity->surface.surface_vectors.items, entity->surface.surface_vectors.count,
                                   entity->anchor_position, entity->local_axis_x, entity->local_axis_y, mtx,
-                                  entity->line_colour, entity->fill_colour);
+                                  entity->line_colour, fill);
         return;
     }
     if (vertices_count > MAX_SHAPE_VERTICES)
@@ -1206,7 +1208,8 @@ static void DrawEntityTop(const Newtonoid2d *entity, const MaterialSlot *slot, M
 
 // Draw a building's roof: the entity's footprint scaled about its centroid by `scale` (the top ring of its profile),
 // through the matrix raised to the roof's height. Textured from `slot` when it has one (the texture still covers the
-// whole roof: the coordinates come from the unscaled local vertices), otherwise the fill colour; outlined on top.
+// whole roof: the coordinates come from the unscaled local vertices), else the slot's colour, else the entity's fill
+// colour; outlined on top.
 static void DrawEntityRoof(const Newtonoid2d *entity, const MaterialSlot *slot, float scale, Matrix3x3 roof_mtx)
 {
     int vertices_count = (int)entity->surface.surface_vectors.count;
@@ -1222,10 +1225,10 @@ static void DrawEntityRoof(const Newtonoid2d *entity, const MaterialSlot *slot, 
     Vector2d roof_vertices[MAX_SHAPE_VERTICES];
     Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
     ExtrudedProfileRing(world_vertices, vertices_count, scale, roof_vertices);
-    if (!slot)
+    if (!slot || slot->texture_id == INVALID_TEXTURE_ID)
     {
-        DrawObjectVertices(roof_vertices, vertices_count, ZERO_VECTOR_2D, roof_mtx, entity->line_colour,
-                           entity->fill_colour);
+        ColourRgba fill = (slot && slot->colour.a > 0) ? slot->colour : entity->fill_colour;
+        DrawObjectVertices(roof_vertices, vertices_count, ZERO_VECTOR_2D, roof_mtx, entity->line_colour, fill);
         return;
     }
     Vector2d uvs[MAX_SHAPE_VERTICES];
@@ -1235,7 +1238,7 @@ static void DrawEntityRoof(const Newtonoid2d *entity, const MaterialSlot *slot, 
 }
 
 // The wall-drawing form of a material slot (the same mapping values, in the drawing layer's own type).
-static ExtrusionTexture ExtrusionTextureFromSlot(const MaterialSlot *slot)
+static ExtrusionFace ExtrusionFaceFromSlot(const MaterialSlot *slot)
 {
     ExtrusionTextureMapping mapping = EXTRUSION_TEXTURE_STRETCH;
     if (slot->mapping == MATERIAL_MAPPING_TILE)
@@ -1246,8 +1249,8 @@ static ExtrusionTexture ExtrusionTextureFromSlot(const MaterialSlot *slot)
     {
         mapping = EXTRUSION_TEXTURE_WRAP;
     }
-    return (ExtrusionTexture){.texture_id = slot->texture_id, .tint = slot->tint, .mapping = mapping,
-                              .tile_size = slot->tile_size};
+    return (ExtrusionFace){.texture_id = slot->texture_id, .tint = slot->tint, .mapping = mapping,
+                           .tile_size = slot->tile_size, .colour = slot->colour};
 }
 
 // Draw one entity's body. An airborne body is drawn from a base raised by its height (its shadow is already on the
@@ -1291,18 +1294,18 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
         Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
 
         // Each wall resolves its own slot; a wall with none (or a slot with no texture) keeps the shaded fill colour.
-        ExtrusionTexture wall_storage[MAX_SHAPE_VERTICES];
-        const ExtrusionTexture *wall_textures[MAX_SHAPE_VERTICES];
-        bool any_wall_texture = false;
+        ExtrusionFace wall_storage[MAX_SHAPE_VERTICES];
+        const ExtrusionFace *wall_faces[MAX_SHAPE_VERTICES];
+        bool any_wall_face = false;
         for (int wall = 0; wall < vertices_count; wall++)
         {
-            const MaterialSlot *slot = TexturedSlotForSurface(item->material, MATERIAL_SURFACE_WALL, wall);
-            wall_textures[wall] = NULL;
+            const MaterialSlot *slot = LookSlotForSurface(item->material, MATERIAL_SURFACE_WALL, wall);
+            wall_faces[wall] = NULL;
             if (slot)
             {
-                wall_storage[wall] = ExtrusionTextureFromSlot(slot);
-                wall_textures[wall] = &wall_storage[wall];
-                any_wall_texture = true;
+                wall_storage[wall] = ExtrusionFaceFromSlot(slot);
+                wall_faces[wall] = &wall_storage[wall];
+                any_wall_face = true;
             }
         }
         // The sides follow the extrusion's profile (box, taper, dome, sphere); the roof is the top ring, when it has
@@ -1314,17 +1317,23 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
             break;
         }
         DrawExtrudedProfile(world_vertices, vertices_count, rings, ring_count, body_mtx, height_column,
-                            entity->fill_colour, entity->line_colour, light, any_wall_texture ? wall_textures : NULL);
+                            entity->fill_colour, entity->line_colour, light, any_wall_face ? wall_faces : NULL);
         const ExtrusionRing *top = &rings[ring_count - 1];
         if (top->scale > 0.0f)
         {
-            DrawEntityRoof(entity, TexturedSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), top->scale,
+            DrawEntityRoof(entity, LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), top->scale,
                            RaiseMatrix(body_mtx, height_column, top->height));
+        }
+        // In the geometry editor the selected solid also shows its whole mesh, over the roof so no edge is hidden.
+        if (GeometryEditor_ShowsWireframe(entity))
+        {
+            DrawExtrudedProfileWireframe(world_vertices, vertices_count, rings, ring_count, body_mtx, height_column,
+                                         GEOMETRY_EDITOR_WIREFRAME_COLOUR);
         }
         break;
     }
     case ENTITY_DRAW_TEXTURED_POLYGON:
-        DrawEntityTop(entity, TexturedSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), body_mtx);
+        DrawEntityTop(entity, LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), body_mtx);
         break;
     case ENTITY_DRAW_POLYGON:
     default:

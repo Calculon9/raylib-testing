@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "colour/colour.h" // Colour_ParseText (colour names and hex)
 #include "common/flag_names.h" // FlagName tables and lookups
 #include "combat/projectile.h" // Projectile_TypeFromName
 #include "entities/entity_prefab.h"
@@ -487,14 +488,18 @@ bool ParsePrefabSprite(const cJSON *sprite, const Vector2d *default_size, Sprite
 	return true;
 }
 
-// Read an optional four-element RGBA array (0-255 each) member into *out. Absent leaves *out unchanged; present but
-// malformed returns false.
+// Read an optional colour member into *out: a four-element RGBA array (0-255 each), or a palette name or "#RRGGBB[AA]"
+// string. Absent leaves *out unchanged; present but malformed returns false.
 static bool ReadPrefabTint(const cJSON *object, const char *name, ColourRgba *out)
 {
 	const cJSON *tint = cJSON_GetObjectItemCaseSensitive(object, name);
 	if (!tint)
 	{
 		return true;
+	}
+	if (cJSON_IsString(tint))
+	{
+		return Colour_ParseText(tint->valuestring, out); // A palette name or "#RRGGBB[AA]"
 	}
 	if (!cJSON_IsArray(tint) || cJSON_GetArraySize(tint) != 4)
 	{
@@ -542,7 +547,7 @@ static bool ReadPrefabTexturePath(const cJSON *object, char *out, size_t out_byt
 }
 
 // Parse one material slot object. Every key is optional: "texture_path" (string), "mapping" ("stretch" / "tile" /
-// "wrap"), "tile_size" (positive), "tint" (RGBA), "top" and "all_walls" (booleans, default true) and "walls" (an array
+// "wrap"), "tile_size" (positive), "tint" and "colour" (RGBA array, palette name or hex; colour absent = none), "top" and "all_walls" (booleans, default true) and "walls" (an array
 // of wall numbers 0 to 63). Any present key of the wrong type or range is an error. Only reads JSON.
 static bool ParsePrefabMaterialSlot(const cJSON *slot_json, MaterialSlotParams *out)
 {
@@ -554,7 +559,8 @@ static bool ParsePrefabMaterialSlot(const cJSON *slot_json, MaterialSlotParams *
 	const cJSON *mapping = cJSON_GetObjectItemCaseSensitive(slot_json, "mapping");
 	if (!ReadPrefabTexturePath(slot_json, slot.texture_path, sizeof slot.texture_path) ||
 		(mapping && !MaterialMapping_FromName(cJSON_GetStringValue(mapping), &slot.mapping)) ||
-		!ReadPrefabTileSize(slot_json, &slot.tile_size) || !ReadPrefabTint(slot_json, "tint", &slot.tint))
+		!ReadPrefabTileSize(slot_json, &slot.tile_size) || !ReadPrefabTint(slot_json, "tint", &slot.tint) ||
+		!ReadPrefabTint(slot_json, "colour", &slot.colour))
 	{
 		return false;
 	}

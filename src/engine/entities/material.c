@@ -13,6 +13,7 @@ MaterialSlotParams MaterialSlot_DefaultParams(void)
     return (MaterialSlotParams){
         .texture_path = "",
         .tint = {255, 255, 255, 255},
+        .colour = {0, 0, 0, 0}, // None: the entity's fill colour
         .tile_size = MATERIAL_DEFAULT_TILE_SIZE,
         .mapping = MATERIAL_MAPPING_STRETCH,
         .covers = MATERIAL_COVERS_TOP | MATERIAL_COVERS_ALL_WALLS,
@@ -46,6 +47,7 @@ bool MaterialSlot_Initialise(MaterialSlot *slot, const MaterialSlotParams *param
     *slot = (MaterialSlot){
         .texture_id = texture_id,
         .tint = params->tint,
+        .colour = params->colour,
         .tile_size = tile_ok ? params->tile_size : MATERIAL_DEFAULT_TILE_SIZE,
         .mapping = (uint8_t)params->mapping,
         .covers = (uint8_t)(params->covers & (MATERIAL_COVERS_TOP | MATERIAL_COVERS_ALL_WALLS)),
@@ -137,6 +139,11 @@ bool Material_HasAnyTexture(const MaterialComponent *component)
         }
     }
     return false;
+}
+
+bool MaterialSlot_HasLook(const MaterialSlot *slot)
+{
+    return slot && (slot->texture_id != INVALID_TEXTURE_ID || slot->colour.a > 0);
 }
 
 // Mapping name table, indexed by the enum value.

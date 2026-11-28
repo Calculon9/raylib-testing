@@ -163,6 +163,13 @@
     <!-- carries no text here; C writes 'values: primary only' once. comp_attached_empty /             -->
     <!-- comp_avail_empty are the empty-state lines.                                                   -->
     <View id="components_view" type="STATE_MANAGER_COMPONENTS_VIEW" scroll="y" style="sheet">
+        <!-- LOOK: the entity's base colours, shown for every entity. A MATERIAL (below) overrides surfaces on top of them. -->
+        <!-- Colours are typed as #RRGGBB, #RRGGBBAA or a palette name (ink, parchment, olive, terracotta, teal, grey...). -->
+        <Container id="comp_look" style="section">
+            <Label text="Look" style="title" />
+            <TextField id="sm_look_fill" label="Fill" type="text" io="safe" />
+            <TextField id="sm_look_line" label="Line" type="text" io="safe" />
+        </Container>
         <Container id="comp_attached" style="section">
             <Label text="Attached" style="title" />
             <Container id="comp_attached_list" width="fill" height="hug" layout="stack" gap="0,3" padding="0">
@@ -312,7 +319,8 @@
                 </Container>
                 <Container id="comp_body_material" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
                     <!-- Up to four texture slots. Each covers TOP (the roof / flat face), ALL WALLS and/or the walls listed -->
-                    <!-- in Walls ("0, 2-3"); where slots overlap the last one wins. Uncovered surfaces keep the fill colour. -->
+                    <!-- in Walls ("0, 2-3"); where slots overlap the last one wins. Uncovered surfaces keep the LOOK fill. A slot with no -->
+                    <!-- texture paints its surfaces in its Colour (empty = the LOOK fill); Tint colours a texture. -->
                     <!-- Slot 1 (shown while the material has at least 1 slots). -->
                     <Container id="sm_mat_slot0" width="fill" height="hug" layout="stack" padding="0" enabled="false">
                         <Container id="sm_mat_slot0_hdr" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
@@ -320,6 +328,8 @@
                             <Button type="simple" id="sm_mat_slot0_remove" text="REMOVE" surface="danger" size="action-remove" />
                         </Container>
                         <TextField id="sm_mat_slot0_texture" label="Texture" type="text" io="safe" />
+                        <TextField id="sm_mat_slot0_colour" label="Colour" type="text" io="safe" />
+                        <TextField id="sm_mat_slot0_tint" label="Tint" type="text" io="safe" />
                         <Container id="sm_mat_slot0_mapping" width="fill" height="hug" style="chip-grid">
                             <Button type="simple" id="sm_mat_slot0_stretch" text="STRETCH" />
                             <Button type="simple" id="sm_mat_slot0_tile" text="TILE" />
@@ -339,6 +349,8 @@
                             <Button type="simple" id="sm_mat_slot1_remove" text="REMOVE" surface="danger" size="action-remove" />
                         </Container>
                         <TextField id="sm_mat_slot1_texture" label="Texture" type="text" io="safe" />
+                        <TextField id="sm_mat_slot1_colour" label="Colour" type="text" io="safe" />
+                        <TextField id="sm_mat_slot1_tint" label="Tint" type="text" io="safe" />
                         <Container id="sm_mat_slot1_mapping" width="fill" height="hug" style="chip-grid">
                             <Button type="simple" id="sm_mat_slot1_stretch" text="STRETCH" />
                             <Button type="simple" id="sm_mat_slot1_tile" text="TILE" />
@@ -358,6 +370,8 @@
                             <Button type="simple" id="sm_mat_slot2_remove" text="REMOVE" surface="danger" size="action-remove" />
                         </Container>
                         <TextField id="sm_mat_slot2_texture" label="Texture" type="text" io="safe" />
+                        <TextField id="sm_mat_slot2_colour" label="Colour" type="text" io="safe" />
+                        <TextField id="sm_mat_slot2_tint" label="Tint" type="text" io="safe" />
                         <Container id="sm_mat_slot2_mapping" width="fill" height="hug" style="chip-grid">
                             <Button type="simple" id="sm_mat_slot2_stretch" text="STRETCH" />
                             <Button type="simple" id="sm_mat_slot2_tile" text="TILE" />
@@ -377,6 +391,8 @@
                             <Button type="simple" id="sm_mat_slot3_remove" text="REMOVE" surface="danger" size="action-remove" />
                         </Container>
                         <TextField id="sm_mat_slot3_texture" label="Texture" type="text" io="safe" />
+                        <TextField id="sm_mat_slot3_colour" label="Colour" type="text" io="safe" />
+                        <TextField id="sm_mat_slot3_tint" label="Tint" type="text" io="safe" />
                         <Container id="sm_mat_slot3_mapping" width="fill" height="hug" style="chip-grid">
                             <Button type="simple" id="sm_mat_slot3_stretch" text="STRETCH" />
                             <Button type="simple" id="sm_mat_slot3_tile" text="TILE" />

@@ -43,8 +43,8 @@ _Static_assert(sizeof(ProjectileComponent) == 32, "ProjectileComponent changed: 
 _Static_assert(sizeof(LauncherComponent) == 40, "LauncherComponent changed: update the scene codec");
 _Static_assert(sizeof(ExtrusionComponent) == 12, "ExtrusionComponent changed: update the scene codec");
 _Static_assert(sizeof(LightComponent) == 12, "LightComponent changed: update the scene codec");
-_Static_assert(sizeof(MaterialSlot) == 24, "MaterialSlot changed: update the scene codec");
-_Static_assert(sizeof(MaterialComponent) == 104, "MaterialComponent changed: update the scene codec");
+_Static_assert(sizeof(MaterialSlot) == 32, "MaterialSlot changed: update the scene codec");
+_Static_assert(sizeof(MaterialComponent) == 136, "MaterialComponent changed: update the scene codec");
 
 // Outcome of parsing one component object.
 typedef enum SceneParseResult
@@ -440,6 +440,11 @@ static void Scene_WriteMaterial(SceneWriteCtx *ctx, const void *data)
         SceneWrite_Float(ctx, slot->tile_size);
         SceneWrite_Printf(ctx, ",\"tint\":");
         SceneWrite_Colour(ctx, slot->tint);
+        if (slot->colour.a > 0) // A slot with no colour writes none (it shows the entity's fill colour)
+        {
+            SceneWrite_Printf(ctx, ",\"colour\":");
+            SceneWrite_Colour(ctx, slot->colour);
+        }
         SceneWrite_Printf(ctx, ",\"top\":%s,\"all_walls\":%s,\"walls\":[",
                           SceneBoolText((slot->covers & MATERIAL_COVERS_TOP) != 0),
                           SceneBoolText((slot->covers & MATERIAL_COVERS_ALL_WALLS) != 0));
@@ -466,6 +471,7 @@ static SceneParseResult Scene_ParseMaterialSlot(SceneLoadCtx *ctx, const cJSON *
     const char *path = SceneJson_String(json, "texture");
     SCENE_REQUIRE(SceneJson_Item(json, "texture") == NULL || path != NULL);
     SCENE_REQUIRE(SceneJson_Colour(json, "tint", &slot.tint, slot.tint));
+    SCENE_REQUIRE(SceneJson_Colour(json, "colour", &slot.colour, slot.colour)); // absent = none
     SCENE_REQUIRE(SceneJson_Float(json, "tile_size", &slot.tile_size, slot.tile_size));
     bool top = true;
     bool all_walls = true;

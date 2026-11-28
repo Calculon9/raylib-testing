@@ -219,6 +219,13 @@ InputRouteResult UpdateGeometryEditor(World2d *world, const InputFrame *input)
     return INPUT_ROUTE_IGNORED;
 }
 
+bool GeometryEditor_ShowsWireframe(const Newtonoid2d *entity)
+{
+    // Same gate as the vertex handles: editing on and this is the selection (a NULL entity never matches).
+    return entity != NULL && GeometryEditor_IsEnabled(NULL, (Newtonoid2d *)entity) &&
+           UIState_GetSelectedObject() == entity;
+}
+
 void GeometryEditor_DrawHandles(const World2d *world, Camera2d *universe_camera)
 {
     Newtonoid2d *object = UIState_GetSelectedObject();
