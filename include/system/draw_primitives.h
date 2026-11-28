@@ -12,6 +12,7 @@ DRAW PRIMITIVES MODULE
 #include "math/cvectors.h"
 #include "system/texture_registry.h" // TextureId
 #include "entities/light.h"            // SceneLight
+#include "entities/extrusion.h"        // ExtrusionRing
 
 Color ToRaylibColor(ColourRgba colour);
 
@@ -65,16 +66,7 @@ Matrix3x3 RaiseMatrix(Matrix3x3 matrix, Vector3d up_column, float height);
 // raised body is drawn above its shadow). Used to draw airborne bodies (z > 0) under either camera.
 Vector3d HeightColumnForDrawing(Matrix3x3 matrix, Vector3d height_column);
 
-// Draw the WALLS of the footprint `vertices` (world-local, `count` of them, in the same space as `matrix`) from the
-// ground up to `height`, far to near, each shaded by the directional `light` (ambient for a wall facing away, plus
-// strength for one facing the sun) and outlined in `line`. Draw the roof afterwards with RaiseMatrix. Does nothing under an affine (flat top-down) matrix, where the footprint is just
-// drawn flat. Wall visibility relies on drawing order, which is exact for convex footprints.
-//
-// `wall_textures` (may be NULL) holds one entry per wall: wall i runs from vertices[i] to vertices[i + 1]. A non-NULL entry
-// textures that wall instead of filling it with `fill`: STRETCH shows one copy on the wall,
-// TILE repeats it every tile_size world units, u running along the perimeter (so tiles continue round corners) and v
-// up from the ground, and WRAP stretches one copy once round the whole perimeter and up the full height (its seam is
-// at the first vertex). The texture is tinted by texture->tint times the wall's shade.
+// How a face of an extruded solid takes a texture (see DrawExtrudedProfile).
 typedef enum ExtrusionTextureMapping
 {
     EXTRUSION_TEXTURE_STRETCH = 0,
@@ -88,16 +80,33 @@ typedef struct ExtrusionTexture
     ExtrusionTextureMapping mapping;
     float tile_size; // TILE only, > 0
 } ExtrusionTexture;
-void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix3x3 matrix, Vector3d up_column,
-                       ColourRgba fill, ColourRgba line, const SceneLight *light,
-                       const ExtrusionTexture *const *wall_textures);
 
-// True when the screen pixel lies on the roof or any wall of the extruded footprint (the exact shape
-// DrawExtrudedWalls plus the roof draw). `out_depth` receives the average ground depth (matrix w; smaller = nearer).
+// Draw the SIDES of an extruded solid: the footprint `vertices` (world-local, `count` of them, in the same space as
+// `matrix`) stacked as `rings` (Extrusion_BuildRings: each the footprint scaled about its centroid and lifted to a height),
+// with a face joining each ring to the next along every footprint edge. Back faces are culled and the rest drawn far to
+// near, which is exact for a convex solid. Each face is shaded by the directional `light` (a vertical face: ambient,
+// plus strength when it faces the sun; an upward face blends toward the plain fill colour) and filled with `fill`, or
+// textured. Straight-sided solids (two rings) are outlined on every crease in `line`; curved ones round the base only.
+// Draw the roof afterwards (the top ring, ExtrudedProfileRing, with the matrix raised to its height). Does nothing under
+// an affine (flat top-down) matrix, where the footprint is just drawn flat.
+//
+// `wall_textures` (may be NULL) holds one entry per footprint edge; entry i textures every face above edge i (wall i)
+// instead of filling it: STRETCH one copy per wall, TILE every tile_size world units with u along the perimeter (tiles
+// continue round corners) and v up the profile, WRAP one copy once round the perimeter (seam at the first vertex) and up
+// the full profile. The texture is tinted by texture->tint times the face's shade.
+void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRing *rings, int ring_count,
+                         Matrix3x3 matrix, Vector3d up_column, ColourRgba fill, ColourRgba line,
+                         const SceneLight *light, const ExtrusionTexture *const *wall_textures);
+
+// True when the screen pixel lies on the roof or any front face of the extruded solid (exactly the shape
+// DrawExtrudedProfile plus the roof draw). `out_depth` receives the average ground depth (matrix w; smaller = nearer).
 // False under an affine matrix, where nothing is extruded.
-bool ExtrudedPolygonHitTest(const Vector2d *vertices, int count, float height, Matrix3x3 matrix, Vector3d up_column,
-                            Vector2d pixel, float *out_depth);
+bool ExtrudedProfileHitTest(const Vector2d *vertices, int count, const ExtrusionRing *rings, int ring_count,
+                            Matrix3x3 matrix, Vector3d up_column, Vector2d pixel, float *out_depth);
 
+// The footprint scaled about its area centroid by `scale`, into out (count entries): one ring of the solid, used to
+// draw the roof (the top ring) the same way the sides are built.
+void ExtrudedProfileRing(const Vector2d *vertices, int count, float scale, Vector2d *out);
 // The screen rectangle (pixels, min = top-left, max = bottom-right) a standing sprite occupies under a
 // projective matrix, plus its depth (matrix w; smaller = nearer). Exactly what DrawUprightSpriteInWorld
 // draws, so picking uses the same footprint. Returns false under an affine matrix (nothing stands up) or

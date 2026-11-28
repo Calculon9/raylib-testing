@@ -220,7 +220,9 @@ static Newtonoid2d *PickUprightSpriteAt(Universe *u, Vector2d pixel_coords)
                 }
                 Newtonoid_TransformVertices(entity, footprint, footprint_count);
                 float solid_depth = 0.0f;
-                if (ExtrudedPolygonHitTest(footprint, footprint_count, extrusion->height, entity_to_pixel,
+                ExtrusionRing rings[EXTRUSION_MAX_RINGS];
+                int ring_count = Extrusion_BuildRings(extrusion, rings, EXTRUSION_MAX_RINGS);
+                if (ExtrudedProfileHitTest(footprint, footprint_count, rings, ring_count, entity_to_pixel,
                                            height_column, pixel_coords, &solid_depth) &&
                     (!best || solid_depth < best_depth))
                 {

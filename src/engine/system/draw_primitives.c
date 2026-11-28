@@ -6,6 +6,7 @@ DRAW PRIMITIVES MODULE
 #include "system/draw_primitives.h"
 
 #include <math.h> // atan2f
+#include <stdlib.h> // qsort (profile faces far to near)
 
 #include "raylib.h"
 #include "camera/camera.h"
@@ -632,24 +633,6 @@ static bool ProjectExtrudedPoint(Matrix3x3 matrix, Vector2d point, Vector2d *out
     return true;
 }
 
-// Project every footprint vertex at ground level and at the roof (the matrix raised by height). A vertex is visible
-// only when both of its projections are in front of the near plane. Fills ground, top, depth (the ground w) and
-// visible, one entry per vertex, and returns true when every vertex is visible.
-static bool ProjectExtrudedFootprint(const Vector2d *vertices, int count, float height, Matrix3x3 matrix,
-                                     Vector3d up_column, Vector2d *ground, Vector2d *top, float *depth, bool *visible)
-{
-    Matrix3x3 roof = RaiseMatrix(matrix, up_column, height);
-    bool all_visible = true;
-    for (int i = 0; i < count; i++)
-    {
-        float top_depth = 0.0f;
-        visible[i] = ProjectExtrudedPoint(matrix, vertices[i], &ground[i], &depth[i]) &&
-                     ProjectExtrudedPoint(roof, vertices[i], &top[i], &top_depth);
-        all_visible = all_visible && visible[i];
-    }
-    return all_visible;
-}
-
 // Fill a convex screen-space polygon, fanning it into triangles and flipping each triangle that is clockwise on
 // screen so the rasteriser's face culling keeps it. Walls can face either way, so winding cannot be assumed.
 static void FillScreenPolygon(const Vector2d *points, int count, ColourRgba colour)
@@ -679,211 +662,403 @@ static unsigned char ShadeChannel(unsigned char channel, float shade)
     return (unsigned char)(value < 0.0f ? 0.0f : (value > 255.0f ? 255.0f : value));
 }
 
-// Draw one wall with a texture: the wall from footprint point `start` to `end`, ground to `height`, is cut into an
-// n x n grid in (along the edge, up the wall) and every grid point is projected on its own (a point at height h
-// projects through the matrix raised by h), so the texture stays perspective-correct. n grows with the depth change
-// across the wall, as for DrawTexturedGroundQuad. u runs from u_start to u_end along the edge and v from v_ground at
-// the ground to v_top at the top. Callers have already rejected walls with a corner behind the near plane.
-static void DrawTexturedWall(const ExtrusionTexture *texture, Vector2d start, Vector2d end, float height, Matrix3x3 matrix,
-                             Vector3d up_column, float u_start, float u_end, float v_ground, float v_top, ColourRgba tint)
+// ----------------------------------------------------------------------------------------
+// Extruded profiles: the mesh of rings shared by drawing and picking
+// ----------------------------------------------------------------------------------------
+// Ring r is the footprint scaled about its area centroid by rings[r].scale and lifted to rings[r].height. Face (r, i)
+// joins ring r to ring r + 1 along footprint edge i, with corners A = (r, i), B = (r, i + 1), C = (r + 1, i + 1) and
+// D = (r + 1, i). For a footprint wound counter-clockwise (seen from above) that order runs counter-clockwise about the
+// face's outward normal, the same way the ground footprint runs about its upward normal; so a face is FRONT-facing
+// exactly when its on-screen winding matches the ground footprint's (the camera is always above the ground, which
+// therefore always faces it). That one comparison is the back-face test for every profile, whichever way the footprint
+// is wound.
+
+typedef struct ProfileMesh
+{
+    int ring_count;
+    int count;                                                 // Footprint vertices (corners per ring)
+    Vector2d centre;                                           // Area centroid the rings are scaled about
+    Vector2d world[EXTRUSION_MAX_RINGS][MAX_SHAPE_VERTICES];   // Ring corners, world-local x, y
+    Vector2d pixel[EXTRUSION_MAX_RINGS][MAX_SHAPE_VERTICES];   // ... projected
+    float depth[EXTRUSION_MAX_RINGS][MAX_SHAPE_VERTICES];      // ... their matrix w (larger = further)
+    bool visible[EXTRUSION_MAX_RINGS][MAX_SHAPE_VERTICES];     // ... in front of the near plane
+    Matrix3x3 ring_matrix[EXTRUSION_MAX_RINGS];                // The draw matrix raised to each ring's height
+    float ground_sign;                                         // Screen winding of the ground footprint; 0 = unknown
+} ProfileMesh;
+
+// Signed area (times two) of a screen polygon; its sign is the polygon's on-screen winding.
+static float ScreenTwiceArea(const Vector2d *points, int count)
+{
+    float twice_area = 0.0f;
+    for (int i = 0; i < count; i++)
+    {
+        const Vector2d *a = &points[i];
+        const Vector2d *b = &points[(i + 1) % count];
+        twice_area += (a->x * b->y) - (b->x * a->y);
+    }
+    return twice_area;
+}
+
+// Build and project the ring mesh. Returns false when there is nothing to draw (bad input, or an affine matrix: a flat
+// top-down camera draws the plain footprint instead). The mesh is large, so callers keep it static rather than on the
+// stack; nothing here re-enters.
+static bool BuildProfileMesh(ProfileMesh *mesh, const Vector2d *vertices, int count, const ExtrusionRing *rings,
+                             int ring_count, Matrix3x3 matrix, Vector3d up_column)
+{
+    if (!vertices || !rings || count < 3 || count > MAX_SHAPE_VERTICES || ring_count < 2 ||
+        ring_count > EXTRUSION_MAX_RINGS || !MatrixIsProjective(matrix))
+    {
+        return false;
+    }
+
+    mesh->ring_count = ring_count;
+    mesh->count = count;
+    mesh->centre = Polygon_AreaCentroid(vertices, count);
+    for (int r = 0; r < ring_count; r++)
+    {
+        mesh->ring_matrix[r] = RaiseMatrix(matrix, up_column, rings[r].height);
+        for (int i = 0; i < count; i++)
+        {
+            Vector2d *point = &mesh->world[r][i];
+            point->x = mesh->centre.x + ((vertices[i].x - mesh->centre.x) * rings[r].scale);
+            point->y = mesh->centre.y + ((vertices[i].y - mesh->centre.y) * rings[r].scale);
+            mesh->visible[r][i] = ProjectExtrudedPoint(mesh->ring_matrix[r], *point, &mesh->pixel[r][i], &mesh->depth[r][i]);
+        }
+    }
+
+    // The ground footprint's screen winding, for the back-face test. Unknown (0) when part of it is behind the near
+    // plane; every face is then drawn, in depth order, as before back-face culling existed.
+    mesh->ground_sign = 0.0f;
+    Vector2d ground[MAX_SHAPE_VERTICES];
+    bool ground_visible = true;
+    for (int i = 0; i < count && ground_visible; i++)
+    {
+        float ground_depth = 0.0f;
+        ground_visible = ProjectExtrudedPoint(matrix, vertices[i], &ground[i], &ground_depth);
+    }
+    if (ground_visible)
+    {
+        float area = ScreenTwiceArea(ground, count);
+        mesh->ground_sign = (area > 0.0f) ? 1.0f : (area < 0.0f ? -1.0f : 0.0f);
+    }
+    return true;
+}
+
+// The four projected corners of face (r, i), in A, B, C, D order. False when a corner is behind the near plane.
+static bool ProfileFaceCorners(const ProfileMesh *mesh, int r, int i, Vector2d out[4])
+{
+    int next = (i + 1) % mesh->count;
+    if (!mesh->visible[r][i] || !mesh->visible[r][next] || !mesh->visible[r + 1][next] || !mesh->visible[r + 1][i])
+    {
+        return false;
+    }
+    out[0] = mesh->pixel[r][i];
+    out[1] = mesh->pixel[r][next];
+    out[2] = mesh->pixel[r + 1][next];
+    out[3] = mesh->pixel[r + 1][i];
+    return true;
+}
+
+// Whether face (r, i) should be drawn: its corners are in front of the camera and it faces the camera (or the facing is
+// unknown). Edge-on faces (no area on screen) are skipped.
+static bool ProfileFaceIsFront(const ProfileMesh *mesh, int r, int i, Vector2d corners[4])
+{
+    if (!ProfileFaceCorners(mesh, r, i, corners))
+    {
+        return false;
+    }
+    float area = ScreenTwiceArea(corners, 4);
+    if (mesh->ground_sign == 0.0f)
+    {
+        return area != 0.0f;
+    }
+    return (area * mesh->ground_sign) > 0.0f;
+}
+
+// Draw one textured face. The face is cut into an n x n grid, each grid point bilinear between the four corners in
+// position, height and texture coordinate, and projected on its own through the matrix raised to its height, so the
+// texture stays perspective-correct; n grows with the depth change across the face, as for DrawTexturedGroundQuad.
+// corner order is A, B, C, D (see the section comment); uv likewise.
+static void DrawTexturedProfileFace(const ExtrusionTexture *texture, const Vector2d world[4], const float heights[4],
+                                    const Vector2d uv[4], const float depths[4], Matrix3x3 matrix, Vector3d up_column,
+                                    ColourRgba tint)
 {
     const int max_subdivisions = 8;
-    Matrix3x3 roof = RaiseMatrix(matrix, up_column, height);
-    float w[4] = {MatrixW_3x3_Vector2d(matrix, start), MatrixW_3x3_Vector2d(matrix, end),
-                  MatrixW_3x3_Vector2d(roof, start), MatrixW_3x3_Vector2d(roof, end)};
-    float w_min = fminf(fminf(w[0], w[1]), fminf(w[2], w[3]));
-    float w_max = fmaxf(fmaxf(w[0], w[1]), fmaxf(w[2], w[3]));
+    float w_min = fminf(fminf(depths[0], depths[1]), fminf(depths[2], depths[3]));
+    float w_max = fmaxf(fmaxf(depths[0], depths[1]), fmaxf(depths[2], depths[3]));
     int n = (w_min > 0.0f) ? 1 + (int)(((w_max - w_min) / w_min) * 6.0f) : max_subdivisions;
     if (n > max_subdivisions)
     {
         n = max_subdivisions;
     }
 
-    // Grid points: column c along the edge, row r up the wall, projected through the matrix raised to that row's height.
+    // Grid point (column c along A -> B, row r up A -> D): bilinear in the four corners.
     Vector2d pixels[9][9];
-    for (int r = 0; r <= n; r++)
+    Vector2d coords[9][9];
+    for (int row = 0; row <= n; row++)
     {
-        Matrix3x3 row_matrix = RaiseMatrix(matrix, up_column, height * (float)r / (float)n);
-        for (int c = 0; c <= n; c++)
+        float t = (float)row / (float)n;
+        for (int col = 0; col <= n; col++)
         {
-            float t = (float)c / (float)n;
-            Vector2d point = {start.x + ((end.x - start.x) * t), start.y + ((end.y - start.y) * t)};
-            pixels[r][c] = TransformCoordinates(row_matrix, point);
+            float s = (float)col / (float)n;
+            float wa = (1.0f - s) * (1.0f - t); // weight of A
+            float wb = s * (1.0f - t);          // B
+            float wc = s * t;                   // C
+            float wd = (1.0f - s) * t;          // D
+            Vector2d point = {(world[0].x * wa) + (world[1].x * wb) + (world[2].x * wc) + (world[3].x * wd),
+                              (world[0].y * wa) + (world[1].y * wb) + (world[2].y * wc) + (world[3].y * wd)};
+            float height = (heights[0] * wa) + (heights[1] * wb) + (heights[2] * wc) + (heights[3] * wd);
+            pixels[row][col] = TransformCoordinates(RaiseMatrix(matrix, up_column, height), point);
+            coords[row][col] = (Vector2d){(uv[0].x * wa) + (uv[1].x * wb) + (uv[2].x * wc) + (uv[3].x * wd),
+                                          (uv[0].y * wa) + (uv[1].y * wb) + (uv[2].y * wc) + (uv[3].y * wd)};
         }
     }
-    for (int r = 0; r < n; r++)
+    for (int row = 0; row < n; row++)
     {
-        float v0 = v_ground + ((v_top - v_ground) * (float)r / (float)n);
-        float v1 = v_ground + ((v_top - v_ground) * (float)(r + 1) / (float)n);
-        for (int c = 0; c < n; c++)
+        for (int col = 0; col < n; col++)
         {
-            float u0 = u_start + ((u_end - u_start) * (float)c / (float)n);
-            float u1 = u_start + ((u_end - u_start) * (float)(c + 1) / (float)n);
             // Two triangles per cell: (bottom-left, bottom-right, top-right) and (bottom-left, top-right, top-left).
-            SubmitPixelTexturedTriangle(texture->texture_id, pixels[r][c], pixels[r][c + 1], pixels[r + 1][c + 1],
-                                        (Vector2d){u0, v0}, (Vector2d){u1, v0}, (Vector2d){u1, v1}, tint);
-            SubmitPixelTexturedTriangle(texture->texture_id, pixels[r][c], pixels[r + 1][c + 1], pixels[r + 1][c],
-                                        (Vector2d){u0, v0}, (Vector2d){u1, v1}, (Vector2d){u0, v1}, tint);
+            SubmitPixelTexturedTriangle(texture->texture_id, pixels[row][col], pixels[row][col + 1],
+                                        pixels[row + 1][col + 1], coords[row][col], coords[row][col + 1],
+                                        coords[row + 1][col + 1], tint);
+            SubmitPixelTexturedTriangle(texture->texture_id, pixels[row][col], pixels[row + 1][col + 1],
+                                        pixels[row + 1][col], coords[row][col], coords[row + 1][col + 1],
+                                        coords[row + 1][col], tint);
         }
     }
 }
 
-void DrawExtrudedWalls(const Vector2d *vertices, int count, float height, Matrix3x3 matrix, Vector3d up_column,
-                       ColourRgba fill, ColourRgba line, const SceneLight *light,
-                       const ExtrusionTexture *const *wall_textures)
+// A face queued for drawing, sorted far to near.
+typedef struct ProfileFace
 {
-    if (!vertices || count < 3 || count > MAX_SHAPE_VERTICES || !(height > 0.0f) || !MatrixIsProjective(matrix))
+    float depth; // Average matrix w of its corners
+    int ring;
+    int edge;
+} ProfileFace;
+
+// qsort comparator: furthest face first.
+static int CompareProfileFaceDepth(const void *a, const void *b)
+{
+    float depth_a = ((const ProfileFace *)a)->depth;
+    float depth_b = ((const ProfileFace *)b)->depth;
+    return (depth_a < depth_b) - (depth_a > depth_b);
+}
+
+// Brightness of a face from its outward unit normal: a vertical face gets the wall shade (ambient, plus strength when
+// it faces the sun), an upward face blends toward full brightness (the roof's plain fill colour), so with no light
+// (ambient 1, strength 0) every face keeps the plain fill colour, as a plain building does.
+static float ProfileFaceShade(Vector3d normal, const SceneLight *light)
+{
+    float horizontal = sqrtf((normal.x * normal.x) + (normal.y * normal.y));
+    float facing = (horizontal > 0.000001f)
+                       ? ((normal.x * light->toward_sun.x) + (normal.y * light->toward_sun.y)) / horizontal
+                       : 0.0f;
+    float side = light->ambient + (light->strength * fmaxf(0.0f, facing));
+    return side + ((1.0f - side) * fmaxf(0.0f, normal.z));
+}
+
+// Static working storage for the profile functions (a mesh holds hundreds of points; nothing here re-enters).
+static ProfileMesh s_profile_mesh;
+static ProfileFace s_profile_faces[(EXTRUSION_MAX_RINGS - 1) * MAX_SHAPE_VERTICES];
+
+void ExtrudedProfileRing(const Vector2d *vertices, int count, float scale, Vector2d *out)
+{
+    Vector2d centre = Polygon_AreaCentroid(vertices, count);
+    for (int i = 0; i < count; i++)
+    {
+        out[i] = (Vector2d){centre.x + ((vertices[i].x - centre.x) * scale),
+                            centre.y + ((vertices[i].y - centre.y) * scale)};
+    }
+}
+
+void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRing *rings, int ring_count,
+                         Matrix3x3 matrix, Vector3d up_column, ColourRgba fill, ColourRgba line,
+                         const SceneLight *light, const ExtrusionTexture *const *wall_textures)
+{
+    ProfileMesh *mesh = &s_profile_mesh;
+    if (!light || !BuildProfileMesh(mesh, vertices, count, rings, ring_count, matrix, up_column))
     {
         return; // Flat top-down (or nothing to draw): the caller draws the plain footprint.
     }
 
-    Vector2d ground[MAX_SHAPE_VERTICES];
-    Vector2d top[MAX_SHAPE_VERTICES];
-    float depth[MAX_SHAPE_VERTICES] = {0};
-    bool visible[MAX_SHAPE_VERTICES];
-    ProjectExtrudedFootprint(vertices, count, height, matrix, up_column, ground, top, depth, visible);
-
-    // Walls far to near (the nearest drawn last). For a convex footprint the roof and the near walls then cover every
-    // wall that faces away, so no back-face test is needed; the roof itself is drawn by the caller afterwards.
-    int order[MAX_SHAPE_VERTICES];
-    for (int i = 0; i < count; i++)
-    {
-        order[i] = i;
-    }
-    for (int i = 1; i < count; i++) // Insertion sort, descending by the average depth of the wall's ground ends.
-    {
-        int wall = order[i];
-        float wall_depth = depth[wall] + depth[(wall + 1) % count];
-        int j = i - 1;
-        while (j >= 0 && (depth[order[j]] + depth[(order[j] + 1) % count]) < wall_depth)
-        {
-            order[j + 1] = order[j];
-            j--;
-        }
-        order[j + 1] = wall;
-    }
-
-    // The footprint's winding (the sign of its area) tells which side of each edge is outside.
-    float orientation = Polygon_SignedArea(vertices, count) >= 0.0f ? 1.0f : -1.0f;
-
-    // Where each wall starts along the perimeter (world units), so TILE and WRAP stay continuous round the corners,
+    // Along the perimeter: where each column starts (world units), so TILE and WRAP stay continuous round the corners
     // even when neighbouring walls use different textures.
     float perimeter_start[MAX_SHAPE_VERTICES];
     float perimeter = 0.0f;
+    float mean_radius = 0.0f;
     for (int i = 0; i < count; i++)
     {
         perimeter_start[i] = perimeter;
         int next = (i + 1) % count;
         perimeter += sqrtf(((vertices[next].x - vertices[i].x) * (vertices[next].x - vertices[i].x)) +
                            ((vertices[next].y - vertices[i].y) * (vertices[next].y - vertices[i].y)));
+        mean_radius += sqrtf(((vertices[i].x - mesh->centre.x) * (vertices[i].x - mesh->centre.x)) +
+                             ((vertices[i].y - mesh->centre.y) * (vertices[i].y - mesh->centre.y)));
     }
-    float line_width = 1.0f;
-    for (int k = 0; k < count; k++)
+    mean_radius /= (float)count;
+
+    // Up the profile: the length walked from the ground to each ring, measured on a footprint of the mean radius, so a
+    // texture is spread evenly over a curved profile (a box's walls just measure their height).
+    float arc[EXTRUSION_MAX_RINGS];
+    arc[0] = 0.0f;
+    for (int r = 1; r < ring_count; r++)
     {
-        int i = order[k];
+        float rise = rings[r].height - rings[r - 1].height;
+        float inset = (rings[r].scale - rings[r - 1].scale) * mean_radius;
+        arc[r] = arc[r - 1] + sqrtf((rise * rise) + (inset * inset));
+    }
+    float arc_total = arc[ring_count - 1] > 0.0f ? arc[ring_count - 1] : 1.0f;
+
+    // Queue every front face, then draw far to near. With back faces culled a convex solid is exact.
+    int face_count = 0;
+    for (int r = 0; r + 1 < ring_count; r++)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            Vector2d corners[4];
+            if (!ProfileFaceIsFront(mesh, r, i, corners))
+            {
+                continue;
+            }
+            int next = (i + 1) % count;
+            s_profile_faces[face_count++] = (ProfileFace){
+                .depth = (mesh->depth[r][i] + mesh->depth[r][next] + mesh->depth[r + 1][next] + mesh->depth[r + 1][i]) *
+                         0.25f,
+                .ring = r,
+                .edge = i};
+        }
+    }
+    if (face_count > 1)
+    {
+        qsort(s_profile_faces, (size_t)face_count, sizeof s_profile_faces[0], CompareProfileFaceDepth);
+    }
+
+    // Faces are outlined only on a straight-sided solid (two rings: BOX, TAPER), where every edge is a real crease; a
+    // curved profile would read as a wire mesh, so it is outlined round its base only.
+    bool straight = (ring_count == 2);
+    float line_width = 1.0f;
+    for (int k = 0; k < face_count; k++)
+    {
+        int r = s_profile_faces[k].ring;
+        int i = s_profile_faces[k].edge;
         int next = (i + 1) % count;
-        if (!visible[i] || !visible[next])
-        {
-            continue;
-        }
+        Vector2d corners[4] = {mesh->pixel[r][i], mesh->pixel[r][next], mesh->pixel[r + 1][next], mesh->pixel[r + 1][i]};
 
-        // Outward edge normal (for either winding), then a simple one-light shade.
-        float edge_x = vertices[next].x - vertices[i].x;
-        float edge_y = vertices[next].y - vertices[i].y;
-        float edge_length = sqrtf((edge_x * edge_x) + (edge_y * edge_y));
-        float facing = 0.0f;
-        if (edge_length > 0.000001f)
+        // Outward unit normal from the cross product of the face's diagonals (robust when a ring closes to a point),
+        // turned to point away from the vertical axis through the centre.
+        Vector3d a = {mesh->world[r][i].x, mesh->world[r][i].y, rings[r].height};
+        Vector3d b = {mesh->world[r][next].x, mesh->world[r][next].y, rings[r].height};
+        Vector3d c = {mesh->world[r + 1][next].x, mesh->world[r + 1][next].y, rings[r + 1].height};
+        Vector3d d = {mesh->world[r + 1][i].x, mesh->world[r + 1][i].y, rings[r + 1].height};
+        Vector3d diag_1 = {c.x - a.x, c.y - a.y, c.z - a.z};
+        Vector3d diag_2 = {d.x - b.x, d.y - b.y, d.z - b.z};
+        Vector3d normal = {(diag_1.y * diag_2.z) - (diag_1.z * diag_2.y), (diag_1.z * diag_2.x) - (diag_1.x * diag_2.z),
+                           (diag_1.x * diag_2.y) - (diag_1.y * diag_2.x)};
+        float face_x = ((a.x + b.x + c.x + d.x) * 0.25f) - mesh->centre.x;
+        float face_y = ((a.y + b.y + c.y + d.y) * 0.25f) - mesh->centre.y;
+        float face_z = ((a.z + b.z + c.z + d.z) * 0.25f) - ((rings[r].height + rings[r + 1].height) * 0.5f);
+        if ((normal.x * face_x) + (normal.y * face_y) + (normal.z * face_z) < 0.0f)
         {
-            float normal_x = orientation * edge_y / edge_length;
-            float normal_y = -orientation * edge_x / edge_length;
-            facing = (normal_x * light->toward_sun.x) + (normal_y * light->toward_sun.y);
+            normal = (Vector3d){-normal.x, -normal.y, -normal.z};
         }
-        // One directional light: a wall facing away gets the ambient level, a wall facing the sun gains strength.
-        float shade = light->ambient + (light->strength * fmaxf(0.0f, facing));
-        ColourRgba wall_colour = {ShadeChannel(fill.r, shade), ShadeChannel(fill.g, shade), ShadeChannel(fill.b, shade),
-                                  fill.a};
+        float length = sqrtf((normal.x * normal.x) + (normal.y * normal.y) + (normal.z * normal.z));
+        if (length > 0.000001f)
+        {
+            normal = (Vector3d){normal.x / length, normal.y / length, normal.z / length};
+        }
+        float shade = ProfileFaceShade(normal, light);
 
-        // This wall's texture, if any (wall_textures[i] NULL, or no array at all, is the plain fill colour).
         const ExtrusionTexture *texture = wall_textures ? wall_textures[i] : NULL;
-        bool textured = texture && texture->texture_id != INVALID_TEXTURE_ID;
-        bool tile = textured && texture->mapping == EXTRUSION_TEXTURE_TILE && texture->tile_size > 0.0f;
-        bool wrap = textured && texture->mapping == EXTRUSION_TEXTURE_WRAP;
-        if (textured)
+        if (texture && texture->texture_id != INVALID_TEXTURE_ID)
         {
-            // The texture, darkened by the same shade a plain wall gets. STRETCH: one copy per wall (u 0..1, v 1 at
-            // the ground to 0 at the top, so the image stands upright). TILE: u in tiles along the perimeter and v in
-            // tiles up from the ground (negative going up, so each tile's top is its upper edge; the texture repeats).
-            // WRAP: u is the fraction of the perimeter walked, so one copy goes round the building; v as STRETCH.
-            ColourRgba tint = {ShadeChannel(texture->tint.r, shade), ShadeChannel(texture->tint.g, shade),
-                               ShadeChannel(texture->tint.b, shade), texture->tint.a};
-            float u_start = 0.0f;
-            float u_end = 1.0f;
+            // u: STRETCH 0 .. 1 across the column; TILE in tiles along the perimeter; WRAP the fraction of the
+            // perimeter walked. v: STRETCH / WRAP 1 at the ground to 0 at the top (the image stands upright); TILE in
+            // tiles up the profile (negative going up, so each tile's top is its upper edge; the texture repeats).
+            bool tile = texture->mapping == EXTRUSION_TEXTURE_TILE && texture->tile_size > 0.0f;
+            bool wrap = texture->mapping == EXTRUSION_TEXTURE_WRAP && perimeter > 0.0f;
+            float edge_length = (next == 0 ? perimeter : perimeter_start[next]) - perimeter_start[i];
+            float u0 = 0.0f;
+            float u1 = 1.0f;
             if (tile)
             {
-                u_start = perimeter_start[i] / texture->tile_size;
-                u_end = (perimeter_start[i] + edge_length) / texture->tile_size;
+                u0 = perimeter_start[i] / texture->tile_size;
+                u1 = (perimeter_start[i] + edge_length) / texture->tile_size;
             }
-            else if (wrap && perimeter > 0.0f)
+            else if (wrap)
             {
-                u_start = perimeter_start[i] / perimeter;
-                u_end = (perimeter_start[i] + edge_length) / perimeter;
+                u0 = perimeter_start[i] / perimeter;
+                u1 = (perimeter_start[i] + edge_length) / perimeter;
             }
-            float v_ground = tile ? 0.0f : 1.0f;
-            float v_top = tile ? -height / texture->tile_size : 0.0f;
-            DrawTexturedWall(texture, vertices[i], vertices[next], height, matrix, up_column, u_start, u_end, v_ground,
-                             v_top, tint);
+            float v0 = tile ? -arc[r] / texture->tile_size : 1.0f - (arc[r] / arc_total);
+            float v1 = tile ? -arc[r + 1] / texture->tile_size : 1.0f - (arc[r + 1] / arc_total);
+
+            ColourRgba tint = {ShadeChannel(texture->tint.r, shade), ShadeChannel(texture->tint.g, shade),
+                               ShadeChannel(texture->tint.b, shade), texture->tint.a};
+            Vector2d world[4] = {mesh->world[r][i], mesh->world[r][next], mesh->world[r + 1][next], mesh->world[r + 1][i]};
+            float heights[4] = {rings[r].height, rings[r].height, rings[r + 1].height, rings[r + 1].height};
+            Vector2d uv[4] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
+            float depths[4] = {mesh->depth[r][i], mesh->depth[r][next], mesh->depth[r + 1][next], mesh->depth[r + 1][i]};
+            DrawTexturedProfileFace(texture, world, heights, uv, depths, matrix, up_column, tint);
         }
         else
         {
-            Vector2d quad[4] = {ground[i], ground[next], top[next], top[i]};
-            FillScreenPolygon(quad, 4, wall_colour);
+            ColourRgba face_colour = {ShadeChannel(fill.r, shade), ShadeChannel(fill.g, shade),
+                                      ShadeChannel(fill.b, shade), fill.a};
+            FillScreenPolygon(corners, 4, face_colour);
         }
 
-        // Outline: the base of the wall and its near vertical edge, in the entity's line colour.
-        Gfx_DrawLine(ground[i], ground[next], line_width, line);
-        Gfx_DrawLine(ground[i], top[i], line_width, line);
+        // Outline: the base of the solid and, on a straight-sided one, each face's left edge (a vertical crease).
+        if (r == 0 && rings[0].scale > 0.0f)
+        {
+            Gfx_DrawLine(corners[0], corners[1], line_width, line);
+        }
+        if (straight)
+        {
+            Gfx_DrawLine(corners[0], corners[3], line_width, line);
+        }
     }
 }
 
-bool ExtrudedPolygonHitTest(const Vector2d *vertices, int count, float height, Matrix3x3 matrix, Vector3d up_column,
-                            Vector2d pixel, float *out_depth)
+bool ExtrudedProfileHitTest(const Vector2d *vertices, int count, const ExtrusionRing *rings, int ring_count,
+                            Matrix3x3 matrix, Vector3d up_column, Vector2d pixel, float *out_depth)
 {
-    if (!vertices || count < 3 || count > MAX_SHAPE_VERTICES || !(height > 0.0f) || !MatrixIsProjective(matrix))
+    ProfileMesh *mesh = &s_profile_mesh;
+    if (!BuildProfileMesh(mesh, vertices, count, rings, ring_count, matrix, up_column))
     {
         return false;
     }
 
-    Vector2d ground[MAX_SHAPE_VERTICES];
-    Vector2d top[MAX_SHAPE_VERTICES];
-    float depth[MAX_SHAPE_VERTICES] = {0};
-    bool visible[MAX_SHAPE_VERTICES];
-    bool all_visible = ProjectExtrudedFootprint(vertices, count, height, matrix, up_column, ground, top, depth, visible);
-    float depth_sum = 0.0f;
-    for (int i = 0; i < count; i++)
-    {
-        depth_sum += depth[i];
-    }
-
     bool hit = false;
-    // The roof: every vertex must project, otherwise part of the building is behind the camera and is skipped.
-    if (all_visible && IsPointInPolygon(pixel, top, ZERO_VECTOR_2D, count))
+    // The roof (the top ring, when it has any size): every corner must project, otherwise part of it is behind the
+    // camera and it is skipped.
+    int top = ring_count - 1;
+    if (rings[top].scale > 0.0f)
     {
-        hit = true;
-    }
-    // Each wall quad.
-    for (int i = 0; i < count && !hit; i++)
-    {
-        int next = (i + 1) % count;
-        if (!visible[i] || !visible[next])
+        bool all_visible = true;
+        for (int i = 0; i < count; i++)
         {
-            continue;
+            all_visible = all_visible && mesh->visible[top][i];
         }
-        Vector2d quad[4] = {ground[i], ground[next], top[next], top[i]};
-        hit = IsPointInPolygon(pixel, quad, ZERO_VECTOR_2D, 4);
+        hit = all_visible && IsPointInPolygon(pixel, mesh->pixel[top], ZERO_VECTOR_2D, count);
+    }
+    // Each front face: the shape picked is exactly the shape drawn.
+    for (int r = 0; r + 1 < ring_count && !hit; r++)
+    {
+        for (int i = 0; i < count && !hit; i++)
+        {
+            Vector2d corners[4];
+            hit = ProfileFaceIsFront(mesh, r, i, corners) && IsPointInPolygon(pixel, corners, ZERO_VECTOR_2D, 4);
+        }
     }
 
     if (hit && out_depth)
     {
+        // The average ground depth (smaller is nearer), as the box hit test always reported.
+        float depth_sum = 0.0f;
+        for (int i = 0; i < count; i++)
+        {
+            depth_sum += MatrixW_3x3_Vector2d(matrix, vertices[i]);
+        }
         *out_depth = depth_sum / (float)count;
     }
     return hit;

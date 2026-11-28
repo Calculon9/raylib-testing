@@ -41,7 +41,7 @@ _Static_assert(sizeof(SpriteComponent) == 28, "SpriteComponent changed: update t
 _Static_assert(sizeof(DamageComponent) == 8, "DamageComponent changed: update the scene codec");
 _Static_assert(sizeof(ProjectileComponent) == 32, "ProjectileComponent changed: update the scene codec");
 _Static_assert(sizeof(LauncherComponent) == 40, "LauncherComponent changed: update the scene codec");
-_Static_assert(sizeof(ExtrusionComponent) == 4, "ExtrusionComponent changed: update the scene codec");
+_Static_assert(sizeof(ExtrusionComponent) == 12, "ExtrusionComponent changed: update the scene codec");
 _Static_assert(sizeof(LightComponent) == 12, "LightComponent changed: update the scene codec");
 _Static_assert(sizeof(MaterialSlot) == 24, "MaterialSlot changed: update the scene codec");
 _Static_assert(sizeof(MaterialComponent) == 104, "MaterialComponent changed: update the scene codec");
@@ -702,22 +702,40 @@ static bool Scene_BindLauncher(SceneLoadCtx *ctx, SceneComponentSet *set, Entity
 // Extrusion
 //----------------------------------------------------------------------------------
 
-// Write an extrusion body.
+// Write an extrusion body: its height and profile (box, taper, dome, sphere) with the taper's top scale and the curved
+// profiles' segment count.
 static void Scene_WriteExtrusion(SceneWriteCtx *ctx, const void *data)
 {
+    const ExtrusionComponent *extrusion = (const ExtrusionComponent *)data;
+    const char *profile_name = ExtrusionProfile_ToName((ExtrusionProfile)extrusion->profile);
     SceneWrite_Printf(ctx, "{\"height\":");
-    SceneWrite_Float(ctx, ((const ExtrusionComponent *)data)->height);
-    SceneWrite_Printf(ctx, "}");
+    SceneWrite_Float(ctx, extrusion->height);
+    SceneWrite_Printf(ctx, ",\"profile\":");
+    SceneWrite_String(ctx, profile_name ? profile_name : "box");
+    SceneWrite_Printf(ctx, ",\"top_scale\":");
+    SceneWrite_Float(ctx, extrusion->top_scale);
+    SceneWrite_Printf(ctx, ",\"segments\":%d}", (int)extrusion->segments);
 }
 
-// Parse an extrusion.
+// Parse an extrusion. Older files hold only the height: they load as a BOX (straight walls), as they always drew. An
+// unknown profile name warns and uses BOX.
 static SceneParseResult Scene_ParseExtrusion(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
                                              EntityComponent *out)
 {
-    (void)ctx;
     (void)set;
-    ExtrusionComponentParams params = {0};
+    ExtrusionComponentParams params = {.top_scale = EXTRUSION_DEFAULT_TOP_SCALE,
+                                       .profile = EXTRUSION_PROFILE_BOX,
+                                       .segments = EXTRUSION_DEFAULT_SEGMENTS};
     SCENE_REQUIRE(SceneJson_Float(json, "height", &params.height, 0.0f));
+    SCENE_REQUIRE(SceneJson_Float(json, "top_scale", &params.top_scale, params.top_scale));
+    SCENE_REQUIRE(SceneJson_Int(json, "segments", &params.segments, params.segments, EXTRUSION_MIN_SEGMENTS,
+                                EXTRUSION_MAX_SEGMENTS));
+    const cJSON *profile_item = SceneJson_Item(json, "profile");
+    SCENE_REQUIRE(profile_item == NULL || cJSON_IsString(profile_item));
+    if (profile_item && !ExtrusionProfile_FromName(profile_item->valuestring, &params.profile))
+    {
+        SceneLoad_Warn(ctx, "Unknown extrusion profile '%s'; using box", profile_item->valuestring);
+    }
     return ExtrusionComponent_Initialise(&out->data.extrusion, &params) ? SCENE_PARSE_OK : SCENE_PARSE_DROP;
 }
 

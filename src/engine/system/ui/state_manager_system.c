@@ -174,6 +174,8 @@ typedef struct StateManagerUI
 
     // Extrusion field (EXTRUSION body of the COMP view); binding-owned (dynamic query/write)
     UIElement *extrusion_height_tbox;   // Visual height of the footprint (world units, > 0)
+    UIElement *extrusion_top_scale_tbox; // TAPER: top size relative to the footprint (0 .. 1)
+    UIElement *extrusion_segments_tbox;  // DOME / SPHERE: bands of faces
 
     // Light fields (LIGHT body of the COMP view); binding-owned (dynamic query/write)
     UIElement *light_heading_tbox;      // Direction toward the sun (degrees)
@@ -1135,30 +1137,109 @@ static ExtrusionComponent *StateManager_SelectedExtrusion(void)
     return object ? EntityRegistry_GetExtrusion(object->id) : NULL;
 }
 
-// DYNAMIC read of the extrusion height. BIND_NONE when there is no extrusion.
-static BindingValue StateManager_QueryExtrusionHeight(int unused_key)
+// Extrusion field keys for the shared query/write pair below.
+enum
 {
-    (void)unused_key;
+    EXTRUSION_FIELD_HEIGHT = 0,    // world units, > 0
+    EXTRUSION_FIELD_TOP_SCALE = 1, // TAPER: 0 .. 1
+    EXTRUSION_FIELD_SEGMENTS = 2,  // DOME / SPHERE: EXTRUSION_MIN_SEGMENTS .. EXTRUSION_MAX_SEGMENTS
+};
+
+// DYNAMIC read for one extrusion field. BIND_NONE when there is no extrusion.
+static BindingValue StateManager_QueryExtrusionField(int key)
+{
     const ExtrusionComponent *extrusion = StateManager_SelectedExtrusion();
     if (!extrusion)
     {
         return (BindingValue){ .type = BIND_NONE };
     }
-    return (BindingValue){ .type = BIND_FLOAT, .as.f = extrusion->height };
+    switch (key)
+    {
+    case EXTRUSION_FIELD_HEIGHT:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = extrusion->height };
+    case EXTRUSION_FIELD_TOP_SCALE:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = extrusion->top_scale };
+    case EXTRUSION_FIELD_SEGMENTS:
+        return (BindingValue){ .type = BIND_INT, .as.i = extrusion->segments };
+    default:
+        return (BindingValue){ .type = BIND_NONE };
+    }
 }
 
-// DYNAMIC write of the extrusion height. Rejects (false, the field reverts) a non-finite or non-positive value,
-// which ExtrusionComponent_IsValid would refuse.
-static bool StateManager_WriteExtrusionHeight(int unused_key, BindingValue value)
+// DYNAMIC write for one extrusion field. Rejects (false, the field reverts) anything ExtrusionComponent_IsValid would
+// refuse: a height that is not finite and positive, a top scale outside 0 .. 1, or a segment count out of range.
+static bool StateManager_WriteExtrusionField(int key, BindingValue value)
 {
-    (void)unused_key;
     ExtrusionComponent *extrusion = StateManager_SelectedExtrusion();
-    if (!extrusion || value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f <= 0.0f)
+    if (!extrusion)
     {
         return false;
     }
-    extrusion->height = value.as.f;
-    return true;
+    switch (key)
+    {
+    case EXTRUSION_FIELD_HEIGHT:
+        if (value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f <= 0.0f)
+        {
+            return false;
+        }
+        extrusion->height = value.as.f;
+        return true;
+    case EXTRUSION_FIELD_TOP_SCALE:
+        if (value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f < 0.0f || value.as.f > 1.0f)
+        {
+            return false;
+        }
+        extrusion->top_scale = value.as.f;
+        return true;
+    case EXTRUSION_FIELD_SEGMENTS:
+        if (value.type != BIND_INT || value.as.i < EXTRUSION_MIN_SEGMENTS || value.as.i > EXTRUSION_MAX_SEGMENTS)
+        {
+            return false;
+        }
+        extrusion->segments = (uint8_t)value.as.i;
+        return true;
+    default:
+        return false;
+    }
+}
+
+// DYNAMIC read for one profile chip (key = ExtrusionProfile): 1 (amber) when the primary entity's extrusion uses it.
+static BindingValue StateManager_QueryExtrusionProfile(int profile_key)
+{
+    const ExtrusionComponent *extrusion = StateManager_SelectedExtrusion();
+    return (BindingValue){ .type = BIND_INT, .as.i = (extrusion && (int)extrusion->profile == profile_key) ? 1 : 0 };
+}
+
+// Click on a profile chip: set that profile on every selected entity that has an extrusion (a bulk edit, like the
+// aim-mode chips). The profile arrives through interaction_user_data.
+static void HandleExtrusionProfileClick(UIElement *button)
+{
+    if (!button)
+    {
+        return;
+    }
+    int profile = (int)(intptr_t)button->interaction_user_data;
+    if (profile < 0 || profile >= EXTRUSION_PROFILE_COUNT)
+    {
+        return;
+    }
+    int count = SelectionSet_Count();
+    for (int i = 0; i < count; i++)
+    {
+        TargetRef ref;
+        if (!SelectionSet_Get(i, &ref) || ref.kind != TARGET_KIND_ENTITY)
+        {
+            continue;
+        }
+        Newtonoid2d *object = PanelShared_ResolveEntityRef(ref);
+        ExtrusionComponent *extrusion = (object && object->id != INVALID_ENTITY_ID)
+                                            ? EntityRegistry_GetExtrusion(object->id)
+                                            : NULL;
+        if (extrusion)
+        {
+            extrusion->profile = (uint8_t)profile;
+        }
+    }
 }
 
 // The selected object's attached light, or NULL when there is no selection or no light.
@@ -1495,8 +1576,12 @@ static bool StateManager_BuildDefaultComponent(EntityComponentType type, EntityC
     }
     case ENTITY_COMPONENT_EXTRUSION:
     {
-        // Default: two world units tall, a little taller than the standard 1 x 1 box.
-        ExtrusionComponentParams extrusion_params = {.height = 1.0f};
+        // Default: a BOX one world unit tall (the standard 1 x 1 footprint becomes a cube); the taper and curved
+        // profiles start from their usual top scale and segment count when chosen.
+        ExtrusionComponentParams extrusion_params = {.height = 1.0f,
+                                                     .top_scale = EXTRUSION_DEFAULT_TOP_SCALE,
+                                                     .profile = EXTRUSION_PROFILE_BOX,
+                                                     .segments = EXTRUSION_DEFAULT_SEGMENTS};
         if (!ExtrusionComponent_Initialise(&comp.data.extrusion, &extrusion_params))
         {
             return false;
@@ -1920,12 +2005,55 @@ static void StateManager_RegisterElements(UIElement *root)
         }
     }
 
-    // Extrusion height: a float query/write pair over the selected object's extrusion.
-    s_sm_ui.extrusion_height_tbox = StateManager_Find(root, "sm_extrusion_height");
-    if (s_sm_ui.extrusion_height_tbox)
+    // Extrusion fields: query/write pairs over the selected object's extrusion (height, top scale, segments).
+    static const struct
     {
-        BindTextboxDynamic(s_sm_ui.extrusion_height_tbox, BIND_FLOAT, 2,
-                           StateManager_QueryExtrusionHeight, StateManager_WriteExtrusionHeight, 0);
+        UIElement **tbox;
+        const char *id;
+        BindingValueType type;
+        int precision;
+        int key;
+    } s_extrusion_fields[] = {
+        {&s_sm_ui.extrusion_height_tbox, "sm_extrusion_height", BIND_FLOAT, 2, EXTRUSION_FIELD_HEIGHT},
+        {&s_sm_ui.extrusion_top_scale_tbox, "sm_extrusion_top_scale", BIND_FLOAT, 2, EXTRUSION_FIELD_TOP_SCALE},
+        {&s_sm_ui.extrusion_segments_tbox, "sm_extrusion_segments", BIND_INT, 0, EXTRUSION_FIELD_SEGMENTS},
+    };
+    for (size_t i = 0; i < ARRAY_COUNT(s_extrusion_fields); i++)
+    {
+        *s_extrusion_fields[i].tbox = StateManager_Find(root, s_extrusion_fields[i].id);
+        if (*s_extrusion_fields[i].tbox)
+        {
+            BindTextboxDynamic(*s_extrusion_fields[i].tbox, s_extrusion_fields[i].type, s_extrusion_fields[i].precision,
+                               StateManager_QueryExtrusionField, StateManager_WriteExtrusionField,
+                               s_extrusion_fields[i].key);
+        }
+    }
+
+    // Profile chips: the profile rides in interaction_user_data and keys the query, like the aim-mode chips.
+    static const struct
+    {
+        const char *id;
+        ExtrusionProfile profile;
+    } s_profile_chips[] = {
+        {"sm_extrusion_box", EXTRUSION_PROFILE_BOX},
+        {"sm_extrusion_taper", EXTRUSION_PROFILE_TAPER},
+        {"sm_extrusion_dome", EXTRUSION_PROFILE_DOME},
+        {"sm_extrusion_sphere", EXTRUSION_PROFILE_SPHERE},
+    };
+    for (size_t i = 0; i < ARRAY_COUNT(s_profile_chips); i++)
+    {
+        UIElement *chip = StateManager_Find(root, s_profile_chips[i].id);
+        if (!chip)
+        {
+            continue;
+        }
+        chip->on_click = HandleExtrusionProfileClick;
+        chip->interaction_user_data = (void *)(intptr_t)s_profile_chips[i].profile;
+        Binding binding = {
+            .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT,
+                        .query = StateManager_QueryExtrusionProfile, .query_key = (int)s_profile_chips[i].profile},
+        };
+        chip->data.button.binding = Binding_Create(binding);
     }
 
     // UPRIGHT chip: amber while the primary entity's sprite stands up (query source); the click
@@ -2172,6 +2300,8 @@ static void RefreshPhysView(Newtonoid2d *object)
             WriteTextboxText(s_sm_ui.material_walls_tbox[slot], UI_NO_VALUE_TEXT);
         }
         WriteTextboxText(s_sm_ui.extrusion_height_tbox, UI_NO_VALUE_TEXT);
+        WriteTextboxText(s_sm_ui.extrusion_top_scale_tbox, UI_NO_VALUE_TEXT);
+        WriteTextboxText(s_sm_ui.extrusion_segments_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.light_heading_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.light_strength_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.light_ambient_tbox, UI_NO_VALUE_TEXT);
@@ -2466,7 +2596,7 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.material_texture_tbox[3], s_sm_ui.material_tile_size_tbox[0], s_sm_ui.material_tile_size_tbox[1],
         s_sm_ui.material_tile_size_tbox[2], s_sm_ui.material_tile_size_tbox[3], s_sm_ui.material_walls_tbox[0],
         s_sm_ui.material_walls_tbox[1], s_sm_ui.material_walls_tbox[2], s_sm_ui.material_walls_tbox[3],
-        s_sm_ui.extrusion_height_tbox,
+        s_sm_ui.extrusion_height_tbox, s_sm_ui.extrusion_top_scale_tbox, s_sm_ui.extrusion_segments_tbox,
         s_sm_ui.light_heading_tbox, s_sm_ui.light_strength_tbox, s_sm_ui.light_ambient_tbox,
     };
     // (The template name fields are always read-only, so they are deliberately not in this list.)

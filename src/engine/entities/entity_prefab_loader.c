@@ -636,6 +636,43 @@ static bool ConvertPrefabFillSprite(const cJSON *sprite, MaterialComponentParams
 	return true;
 }
 
+// Parse an "extrusion" block: a required positive "height", and optional "profile" ("box" / "taper" / "dome" /
+// "sphere", default box), "top_scale" (0 to 1, the taper's top size, default 0.5) and "segments" (a whole number of
+// bands for a dome or sphere, 2 to 12, default 6). Any present key of the wrong type or range is an error.
+static bool ParsePrefabExtrusion(const cJSON *extrusion, ExtrusionComponentParams *out)
+{
+	ExtrusionComponentParams params = {.top_scale = EXTRUSION_DEFAULT_TOP_SCALE,
+	                                   .profile = EXTRUSION_PROFILE_BOX,
+	                                   .segments = EXTRUSION_DEFAULT_SEGMENTS};
+	if (!cJSON_IsObject(extrusion) || !ReadPrefabFloatMember(extrusion, "height", 0.0, FLT_MAX, &params.height) ||
+		params.height <= 0.0f)
+	{
+		return false;
+	}
+	const cJSON *profile = cJSON_GetObjectItemCaseSensitive(extrusion, "profile");
+	if (profile && !ExtrusionProfile_FromName(cJSON_GetStringValue(profile), &params.profile))
+	{
+		return false;
+	}
+	if (cJSON_GetObjectItemCaseSensitive(extrusion, "top_scale") &&
+		!ReadPrefabFloatMember(extrusion, "top_scale", 0.0, 1.0, &params.top_scale))
+	{
+		return false;
+	}
+	if (cJSON_GetObjectItemCaseSensitive(extrusion, "segments"))
+	{
+		float segments = 0.0f;
+		if (!ReadPrefabFloatMember(extrusion, "segments", EXTRUSION_MIN_SEGMENTS, EXTRUSION_MAX_SEGMENTS, &segments) ||
+			segments != floorf(segments))
+		{
+			return false;
+		}
+		params.segments = (int)segments;
+	}
+	*out = params;
+	return true;
+}
+
 // Copy a string into a lower-case buffer so names can be matched case-insensitively with strcmp.
 // Returns false when the source does not fit (so an over-long name is treated as unknown).
 bool CopyLowercase(const char *source, char *out_buffer, size_t buffer_size)
@@ -1222,11 +1259,10 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 	const cJSON *extrusion = cJSON_GetObjectItemCaseSensitive(components, "extrusion");
 	if (extrusion)
 	{
-		if (!cJSON_IsObject(extrusion) ||
-			!ReadPrefabFloatMember(extrusion, "height", 0.0, FLT_MAX, &params.extrusion_params.height) ||
-			params.extrusion_params.height <= 0.0f)
+		if (!ParsePrefabExtrusion(extrusion, &params.extrusion_params))
 		{
-			LOG_WARN("Prefab '%s': extrusion needs a positive \"height\"; prefab rejected.\n", prefab_id->valuestring);
+			LOG_WARN("Prefab '%s': invalid extrusion (a positive \"height\" and an optional \"profile\", \"top_scale\" and \"segments\"); prefab rejected.\n",
+					 prefab_id->valuestring);
 			return false;
 		}
 		params.component_flags |= CREATION_COMPONENT_EXTRUSION;

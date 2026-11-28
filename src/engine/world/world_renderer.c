@@ -254,10 +254,20 @@ static void DrawMaterialWallNumbers(const Newtonoid2d *entity, const World2d *ow
         count = MAX_SHAPE_VERTICES;
     }
 
-    // How high the labels sit: half the wall under a tilted camera (where walls are drawn), plus the body's own height.
+    // How high the labels sit: half way up the solid under a tilted camera (where walls are drawn), plus the body's own
+    // height; at that height the profile may have narrowed (a taper or dome), so the labels are pulled in to match.
     const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
     bool projective = MatrixIsProjective(space_to_pixel);
-    float lift = entity->z + ((extrusion && projective) ? extrusion->height * 0.5f : 0.0f);
+    bool on_solid = extrusion && projective;
+    float label_height = on_solid ? extrusion->height * 0.5f : 0.0f;
+    float label_scale = 1.0f;
+    if (on_solid)
+    {
+        ExtrusionRing rings[EXTRUSION_MAX_RINGS];
+        int ring_count = Extrusion_BuildRings(extrusion, rings, EXTRUSION_MAX_RINGS);
+        label_scale = Extrusion_ScaleAtHeight(rings, ring_count, label_height);
+    }
+    float lift = entity->z + label_height;
     Matrix3x3 label_mtx = space_to_pixel;
     if (lift > 0.0f)
     {
@@ -265,8 +275,10 @@ static void DrawMaterialWallNumbers(const Newtonoid2d *entity, const World2d *ow
         label_mtx = RaiseMatrix(space_to_pixel, HeightColumnForDrawing(space_to_pixel, height_column), lift);
     }
 
+    Vector2d footprint[MAX_SHAPE_VERTICES];
     Vector2d world_vertices[MAX_SHAPE_VERTICES];
-    Newtonoid_TransformVertices(entity, world_vertices, count);
+    Newtonoid_TransformVertices(entity, footprint, count);
+    ExtrudedProfileRing(footprint, count, label_scale, world_vertices);
     for (int wall = 0; wall < count; wall++)
     {
         Vector2d start = world_vertices[wall];
@@ -1046,6 +1058,7 @@ typedef struct EntityDrawItem
     Vector2d sprite_size;       // Sprite kinds only
     ColourRgba tint;            // Sprite kinds only
     float height;               // Building only: the extrusion height
+    const ExtrusionComponent *extrusion; // Building only: its profile (a registry pointer, valid for this call)
     // The entity's MATERIAL (textured polygon and building kinds), or NULL. A pointer into the registry's store: no
     // component is attached or removed while one DrawNewtonoids call runs, so it stays valid until the queue is drawn.
     const MaterialComponent *material;
@@ -1107,6 +1120,7 @@ static EntityDrawItem ResolveEntityDrawItem(const Newtonoid2d *newtonoid, const 
     {
         item.kind = ENTITY_DRAW_BUILDING;
         item.height = extrusion->height;
+        item.extrusion = extrusion;
     }
     else if (TexturedSlotForSurface(material, MATERIAL_SURFACE_TOP, 0))
     {
@@ -1190,6 +1204,36 @@ static void DrawEntityTop(const Newtonoid2d *entity, const MaterialSlot *slot, M
     DrawPolygonOutline(world_vertices, vertices_count, ZERO_VECTOR_2D, mtx, entity->line_colour);
 }
 
+// Draw a building's roof: the entity's footprint scaled about its centroid by `scale` (the top ring of its profile),
+// through the matrix raised to the roof's height. Textured from `slot` when it has one (the texture still covers the
+// whole roof: the coordinates come from the unscaled local vertices), otherwise the fill colour; outlined on top.
+static void DrawEntityRoof(const Newtonoid2d *entity, const MaterialSlot *slot, float scale, Matrix3x3 roof_mtx)
+{
+    int vertices_count = (int)entity->surface.surface_vectors.count;
+    if (vertices_count < 3)
+    {
+        return;
+    }
+    if (vertices_count > MAX_SHAPE_VERTICES)
+    {
+        vertices_count = MAX_SHAPE_VERTICES;
+    }
+    Vector2d world_vertices[MAX_SHAPE_VERTICES];
+    Vector2d roof_vertices[MAX_SHAPE_VERTICES];
+    Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
+    ExtrudedProfileRing(world_vertices, vertices_count, scale, roof_vertices);
+    if (!slot)
+    {
+        DrawObjectVertices(roof_vertices, vertices_count, ZERO_VECTOR_2D, roof_mtx, entity->line_colour,
+                           entity->fill_colour);
+        return;
+    }
+    Vector2d uvs[MAX_SHAPE_VERTICES];
+    ResolveTopTextureCoords((const Vector2d *)entity->surface.surface_vectors.items, vertices_count, slot, uvs);
+    DrawTexturedPolygonInWorld(slot->texture_id, roof_vertices, uvs, vertices_count, roof_mtx, slot->tint);
+    DrawPolygonOutline(roof_vertices, vertices_count, ZERO_VECTOR_2D, roof_mtx, entity->line_colour);
+}
+
 // The wall-drawing form of a material slot (the same mapping values, in the drawing layer's own type).
 static ExtrusionTexture ExtrusionTextureFromSlot(const MaterialSlot *slot)
 {
@@ -1261,10 +1305,22 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
                 any_wall_texture = true;
             }
         }
-        DrawExtrudedWalls(world_vertices, vertices_count, item->height, body_mtx, height_column, entity->fill_colour,
-                          entity->line_colour, light, any_wall_texture ? wall_textures : NULL);
-        DrawEntityTop(entity, TexturedSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0),
-                      RaiseMatrix(body_mtx, height_column, item->height));
+        // The sides follow the extrusion's profile (box, taper, dome, sphere); the roof is the top ring, when it has
+        // any size left (a pyramid, dome or sphere closes to a point and has none).
+        ExtrusionRing rings[EXTRUSION_MAX_RINGS];
+        int ring_count = Extrusion_BuildRings(item->extrusion, rings, EXTRUSION_MAX_RINGS);
+        if (ring_count < 2)
+        {
+            break;
+        }
+        DrawExtrudedProfile(world_vertices, vertices_count, rings, ring_count, body_mtx, height_column,
+                            entity->fill_colour, entity->line_colour, light, any_wall_texture ? wall_textures : NULL);
+        const ExtrusionRing *top = &rings[ring_count - 1];
+        if (top->scale > 0.0f)
+        {
+            DrawEntityRoof(entity, TexturedSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), top->scale,
+                           RaiseMatrix(body_mtx, height_column, top->height));
+        }
         break;
     }
     case ENTITY_DRAW_TEXTURED_POLYGON:

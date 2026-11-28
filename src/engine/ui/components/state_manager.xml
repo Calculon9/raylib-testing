@@ -276,8 +276,17 @@
                     <Button type="simple" id="comp_btn_extrusion" text="REMOVE" surface="danger" size="action-remove" />
                 </Container>
                 <Container id="comp_body_extrusion" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
-                    <!-- Visual height of the footprint under a tilted camera (walls and a raised roof). -->
+                    <!-- The solid's profile under a tilted camera: straight walls, sloping walls, a dome or a sphere. -->
+                    <Container id="sm_extrusion_profile_grid" width="fill" height="hug" style="chip-grid">
+                        <Button type="simple" id="sm_extrusion_box" text="BOX" />
+                        <Button type="simple" id="sm_extrusion_taper" text="TAPER" />
+                        <Button type="simple" id="sm_extrusion_dome" text="DOME" />
+                        <Button type="simple" id="sm_extrusion_sphere" text="SPHERE" />
+                    </Container>
                     <TextField id="sm_extrusion_height" label="Height" type="float" io="safe" />
+                    <!-- TAPER: top size relative to the footprint (0 is a pyramid). DOME / SPHERE: bands of faces. -->
+                    <TextField id="sm_extrusion_top_scale" label="Top scale" type="float" io="safe" />
+                    <TextField id="sm_extrusion_segments" label="Segments" type="integer" io="safe" />
                     <Textbox id="comp_note_extrusion" io="readonly" surface="transparent" enabled="false" />
                 </Container>
             </Container>
