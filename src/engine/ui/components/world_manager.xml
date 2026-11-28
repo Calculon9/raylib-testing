@@ -69,16 +69,33 @@
                 <Button type="simple" id="wm_world_drag" text="DRAG" />
             </Container>
         </Container>
-        <!-- Render style: INHERIT uses the parent world's style (else the global one); OFF / 16-BIT / 8-BIT draw this world
-             in its own layer with that look. The chip for the shown world's style is amber; wired in C by id. -->
+        <!-- Render style: INHERIT uses the parent world's style (else the global one); any other style draws this world
+             in its own layer with that look. One slot per world style id (INHERIT, OFF, then up to 16 catalogue styles):
+             C fills the labels, wires the clicks and a binding that highlights the shown world's style, and hides the
+             unused slots. -->
         <Container id="wm_world_style" style="section">
             <Label text="Render Style" style="title" />
             <Container id="wm_world_style_grid" width="fill" height="hug" style="chip-grid">
-                <Button type="simple" id="wm_style_inherit" text="INHERIT" />
-                <Button type="simple" id="wm_style_off" text="OFF" />
-                <Button type="simple" id="wm_style_16bit" text="16-BIT" />
-                <Button type="simple" id="wm_style_8bit" text="8-BIT" />
+                <Button type="simple" id="wm_style_0" text="" />
+                <Button type="simple" id="wm_style_1" text="" />
+                <Button type="simple" id="wm_style_2" text="" />
+                <Button type="simple" id="wm_style_3" text="" />
+                <Button type="simple" id="wm_style_4" text="" />
+                <Button type="simple" id="wm_style_5" text="" />
+                <Button type="simple" id="wm_style_6" text="" />
+                <Button type="simple" id="wm_style_7" text="" />
+                <Button type="simple" id="wm_style_8" text="" />
+                <Button type="simple" id="wm_style_9" text="" />
+                <Button type="simple" id="wm_style_10" text="" />
+                <Button type="simple" id="wm_style_11" text="" />
+                <Button type="simple" id="wm_style_12" text="" />
+                <Button type="simple" id="wm_style_13" text="" />
+                <Button type="simple" id="wm_style_14" text="" />
+                <Button type="simple" id="wm_style_15" text="" />
+                <Button type="simple" id="wm_style_16" text="" />
+                <Button type="simple" id="wm_style_17" text="" />
             </Container>
+
         </Container>
     </View>
 

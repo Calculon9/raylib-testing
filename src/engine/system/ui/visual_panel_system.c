@@ -5,7 +5,7 @@ VISUAL PANEL SYSTEM MODULE (implementation)
 Loads visual_panel.xml (STYLE, CAMERA and GRAPHICS tabs) and mounts it on the visual viewport (bottom of the
 left column) through the shared panel builder.
 *
-STYLE: three preset chips (OFF / 16-BIT / 8-BIT; clicks wired in C, highlight from postfx.style.* bindings) and three editable
+STYLE: one chip per style catalogue entry (filled, wired and bound from C; see Visual_RegisterStyleElements) and three editable
 post-process fields bound to the live PostFxParams through postfx.* query/write shims.
 *
 CAMERA: the universe camera's state and the perspective ground view. Editable fields (zoom, yaw, tilt,
@@ -30,6 +30,7 @@ Like the utility panel it owns no C-built elements.
 #include "camera/camera.h"
 #include "system/post_process.h"
 #include "system/graphics_settings.h"
+#include "system/style_catalogue.h"
 #include "system/ui/panel_shared.h"
 #include "system/ui/ui_loader.h"
 #include "system/universe_system.h"
@@ -47,10 +48,10 @@ static ViewHostSystem *visual_panel = NULL;
 // STYLE tab
 // ----------------------------------------------------------------------------------------
 
-// The preset chips: their ids and the preset each one applies (also its click user data).
-#define VISUAL_STYLE_CHIP_COUNT 3
-static const PostFxStyle visual_style_chip_style[VISUAL_STYLE_CHIP_COUNT] = {
-    POSTFX_STYLE_NONE, POSTFX_STYLE_16BIT, POSTFX_STYLE_8BIT};
+// The style chip slots in the markup (style_0 .. style_16): one per possible catalogue entry. Slot i applies style i;
+// visual_style_chip_style[i] == i is its click user data.
+#define VISUAL_STYLE_CHIP_COUNT STYLE_CATALOGUE_MAX
+static int visual_style_chip_style[VISUAL_STYLE_CHIP_COUNT];
 
 // Keys carried by the postfx.* bindings.
 typedef enum VisualPostFxField
@@ -94,8 +95,8 @@ static bool Visual_WritePostFx(int key, BindingValue value)
     return true;
 }
 
-// Query for a preset chip's highlight (postfx.style.* bindings; the key is the preset): 1 while it is the live style,
-// which the binding refresh shows as ACTIVE, else 0 (INACTIVE).
+// Query for a style chip's highlight (the key is its catalogue index): 1 while it is the live style, which the binding
+// refresh shows as ACTIVE, else 0 (INACTIVE).
 static BindingValue Visual_QueryStyleChip(int key)
 {
     return (BindingValue){ .type = BIND_INT, .as.i = ((int)PostFX_GetStyle() == key) ? 1 : 0 };
@@ -106,23 +107,28 @@ static void Visual_HandleStyleChipClick(UIElement *chip)
 {
     if (chip && chip->interaction_user_data)
     {
-        GraphicsSettings_SetRenderStyle(*(const PostFxStyle *)chip->interaction_user_data); // Applied and saved
+        GraphicsSettings_SetRenderStyle(*(const int *)chip->interaction_user_data); // Applied and saved
     }
 }
 
-// Acquire the STYLE tab's elements by id, wire the chip clicks and set the float display precision
-// (the loader attaches bindings with precision 0, which would show 0.5 as a whole number).
+// Acquire the STYLE tab's elements by id: fill one chip slot per catalogue style (label, click, highlight binding) and
+// hide the rest, and set the float display precision (the loader attaches bindings with precision 0, which would show
+// 0.5 as a whole number).
 static void Visual_RegisterStyleElements(UIElement *root)
 {
-    static const char *chip_ids[VISUAL_STYLE_CHIP_COUNT] = {"style_none", "style_16bit", "style_8bit"};
+    int style_count = StyleCatalogue_Count();
     for (int i = 0; i < VISUAL_STYLE_CHIP_COUNT; i++)
     {
-        UIElement *chip = PanelShared_Find(root, "VisualPanel", chip_ids[i]);
-        if (chip)
+        char chip_id[16];
+        snprintf(chip_id, sizeof chip_id, "style_%d", i);
+        UIElement *chip = PanelShared_Find(root, "VisualPanel", chip_id);
+        visual_style_chip_style[i] = i;
+        if (i < style_count)
         {
-            chip->on_click = Visual_HandleStyleChipClick;
-            chip->interaction_user_data = (void *)&visual_style_chip_style[i];
+            PanelShared_SetupBoundChip(chip, StyleCatalogue_Get(i)->label, Visual_HandleStyleChipClick,
+                                       &visual_style_chip_style[i], Visual_QueryStyleChip, i);
         }
+        SetEnabledState(chip, i < style_count);
     }
 
     static const char *field_ids[3] = {"style_pixel", "style_levels", "style_dither"};
@@ -533,9 +539,6 @@ static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderConte
         {"cam.depth", VISUAL_CAM_DEPTH, false},
     };
     static const struct { const char *name; int key; BindingQueryFn query; } chip_sources[] = {
-        {"postfx.style.none", POSTFX_STYLE_NONE, Visual_QueryStyleChip},
-        {"postfx.style.16bit", POSTFX_STYLE_16BIT, Visual_QueryStyleChip},
-        {"postfx.style.8bit", POSTFX_STYLE_8BIT, Visual_QueryStyleChip},
         {"gfx.msaa", VISUAL_GFX_MSAA, Visual_QueryGraphicsChip},
         {"gfx.vsync", VISUAL_GFX_VSYNC, Visual_QueryGraphicsChip},
         {"gfx.scale.1", VISUAL_GFX_SCALE_1, Visual_QueryGraphicsChip},

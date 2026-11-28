@@ -28,6 +28,9 @@ static bool backend_shader_loaded = false;
 static int loc_tex_size = -1;
 static int loc_levels = -1;
 static int loc_dither = -1;
+static int loc_palette = -1;      // uPalette[16] (vec3)
+static int loc_palette_size = -1; // uPaletteSize: colours in use, 0 = no palette
+static int loc_palette_mode = -1; // uPaletteMode: 0 nearest, 1 ramp
 
 // Build the full fragment shader (platform header + body) and compile it. The header declares the
 // version, the in/out variables and the FRAG_TEXCOORD / OUT_COLOUR #defines the body is written
@@ -73,6 +76,9 @@ bool PostFXBackend_Init(const char *shader_body)
     loc_tex_size = GetShaderLocation(backend_shader, "uTexSize");
     loc_levels = GetShaderLocation(backend_shader, "uLevels");
     loc_dither = GetShaderLocation(backend_shader, "uDither");
+    loc_palette = GetShaderLocation(backend_shader, "uPalette");
+    loc_palette_size = GetShaderLocation(backend_shader, "uPaletteSize");
+    loc_palette_mode = GetShaderLocation(backend_shader, "uPaletteMode");
     backend_shader_loaded = true;
     return true;
 }
@@ -178,6 +184,15 @@ void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float s
         SetShaderValue(backend_shader, loc_tex_size, tex_size, SHADER_UNIFORM_VEC2);
         SetShaderValue(backend_shader, loc_levels, &params->colour_levels, SHADER_UNIFORM_FLOAT);
         SetShaderValue(backend_shader, loc_dither, &params->dither_strength, SHADER_UNIFORM_FLOAT);
+        float palette_size = (float)params->palette_count;
+        float palette_mode = (float)params->palette_mode;
+        SetShaderValue(backend_shader, loc_palette_size, &palette_size, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(backend_shader, loc_palette_mode, &palette_mode, SHADER_UNIFORM_FLOAT);
+        if (params->palette_count > 0)
+        {
+            // The array is sent as consecutive vec3 values from element 0 (only the colours in use).
+            SetShaderValueV(backend_shader, loc_palette, params->palette, SHADER_UNIFORM_VEC3, params->palette_count);
+        }
         BeginShaderMode(backend_shader);
         DrawTexturePro(*target_texture, source, dest, (Vector2){0.0f, 0.0f}, 0.0f, WHITE);
         EndShaderMode();

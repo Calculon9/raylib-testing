@@ -10,6 +10,9 @@ uniform sampler2D texture0;
 uniform vec2 uTexSize;   // Render texture size in pixels
 uniform float uLevels;   // Levels per colour channel; <= 1 disables quantising
 uniform float uDither;   // Ordered dither strength (0 = off, ~1 = one full level of noise)
+uniform vec3 uPalette[16]; // Palette colours (RGB 0..1); only the first uPaletteSize are used
+uniform float uPaletteSize; // Colours in the palette; < 2 means no palette (uLevels quantises instead)
+uniform float uPaletteMode; // 0 = nearest colour, 1 = ramp (brightness along the palette)
 
 // 2x2 Bayer matrix [[0,2],[3,1]] / 4, evaluated arithmetically because GLSL ES 100 has no
 // array initialisers.
@@ -26,6 +29,52 @@ float bayer4(vec2 p)
     return (4.0 * bayer2(p) + bayer2(floor(p / 2.0))) / 4.0;
 }
 
+// The palette colour closest to `colour` (squared distance weighted towards green, as the eye is most sensitive to it).
+// The loop bound must be a constant in GLSL ES 100, so it runs to 16 and stops at the palette size.
+vec3 nearestPaletteColour(vec3 colour)
+{
+    vec3 best = uPalette[0];
+    float best_distance = 1.0e9;
+    for (int i = 0; i < 16; i++)
+    {
+        if (float(i) >= uPaletteSize)
+        {
+            break;
+        }
+        vec3 difference = (colour - uPalette[i]) * vec3(0.30, 0.59, 0.11);
+        float squared = dot(difference, difference); // (not "distance": that is a built-in function)
+        if (squared < best_distance)
+        {
+            best_distance = squared;
+            best = uPalette[i];
+        }
+    }
+    return best;
+}
+
+// Map brightness `t` (0..1) along the palette in list order, blending between neighbouring colours.
+vec3 rampPaletteColour(float t)
+{
+    float position = clamp(t, 0.0, 1.0) * (uPaletteSize - 1.0);
+    float lower = floor(min(position, uPaletteSize - 1.001)); // The last segment's lower colour at most
+    float blend = position - lower;
+    vec3 from = uPalette[0];
+    vec3 to = uPalette[0];
+    for (int i = 0; i < 16; i++)
+    {
+        // A loop index is the only index GLSL ES 100 allows into a uniform array, so the two colours are picked here.
+        if (float(i) == lower)
+        {
+            from = uPalette[i];
+        }
+        if (float(i) == lower + 1.0)
+        {
+            to = uPalette[i];
+        }
+    }
+    return mix(from, to, blend);
+}
+
 void main()
 {
     // The texture is already at retro resolution (one texel = one retro pixel, enlarged with point
@@ -33,7 +82,22 @@ void main()
     vec4 colour = texture2D(texture0, FRAG_TEXCOORD);
     vec2 block = floor(FRAG_TEXCOORD * uTexSize);
 
-    if (uLevels > 1.0)
+    if (uPaletteSize >= 2.0)
+    {
+        // Palette styles: the Bayer threshold, scaled to about one step between palette colours, offsets the colour
+        // before it is mapped, so areas between two palette colours turn into a dither pattern of both.
+        float threshold = (bayer4(block) - 0.5) * uDither / (uPaletteSize - 1.0);
+        if (uPaletteMode > 0.5)
+        {
+            float brightness = dot(colour.rgb, vec3(0.299, 0.587, 0.114));
+            colour.rgb = rampPaletteColour(brightness + threshold);
+        }
+        else
+        {
+            colour.rgb = nearestPaletteColour(colour.rgb + vec3(threshold));
+        }
+    }
+    else if (uLevels > 1.0)
     {
         // Ordered dithering: offset by a Bayer threshold before rounding to the nearest level, which
         // trades banding for the cross-hatch pattern of 8/16-bit hardware.

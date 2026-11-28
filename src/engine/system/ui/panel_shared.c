@@ -381,6 +381,27 @@ void PanelShared_SetFieldsLocked(UIElement **fields, size_t count, bool *cached,
     }
 }
 
+// Set up a data-driven chip: label, click and a query binding for its ACTIVE / INACTIVE highlight (see the header).
+void PanelShared_SetupBoundChip(UIElement *chip, const char *label, UIEventHandler on_click, void *user_data,
+                                BindingQueryFn query, int key)
+{
+    if (!chip)
+    {
+        return;
+    }
+    PanelShared_SetButtonText(chip, label);
+    chip->on_click = on_click;
+    chip->interaction_user_data = user_data;
+    if (chip->data.button.binding)
+    {
+        Binding_Destroy(&chip->data.button.binding);
+    }
+    Binding binding = {
+        .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT, .query = query, .query_key = key },
+    };
+    chip->data.button.binding = Binding_Create(binding); // Freed with the element (DisposeUIElement)
+}
+
 // Set a button's authored and drawn text together (chips and DELETE carry no binding).
 void PanelShared_SetButtonText(UIElement *button, const char *text)
 {

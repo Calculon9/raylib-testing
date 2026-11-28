@@ -16,6 +16,8 @@ this module only remembers the choices.
 #include "cJSON.h"
 #include "filesystem/filesystem.h" // FS_ReadFileText / FS_FreeFileText / FS_WriteFileText
 #include "common/log.h"            // LOG_WARN
+#include "system/post_process.h"   // PostFX_SetStyle / PostFX_SetRenderScale
+#include "system/style_catalogue.h" // Style names <-> indices
 
 // JSON keys (one per option; the file is a flat object).
 #define KEY_MSAA "msaa"
@@ -29,7 +31,7 @@ this module only remembers the choices.
 static GraphicsSettings s_settings = {.msaa = true,
                                       .vsync = false,
                                       .fps_cap = 60,
-                                      .render_style = POSTFX_STYLE_NONE,
+                                      .render_style = POSTFX_STYLE_OFF,
                                       .render_scale = 1.0f,
                                       .min_line_width = 1.0f};
 
@@ -68,11 +70,11 @@ static float ClampMinLineWidth(float min_line_width)
     return fminf(fmaxf(min_line_width, GRAPHICS_MIN_LINE_WIDTH_MIN), GRAPHICS_MIN_LINE_WIDTH_MAX);
 }
 
-// The settings-file name of a render style preset. The names are the per-world style names ("off", "16bit", "8bit"),
-// whose ids are 1 + the preset, so the scene file and settings.json spell styles the same way.
-static const char *RenderStyleName(PostFxStyle style)
+// The settings-file name of a render style: its catalogue name, the same name the scene file uses.
+static const char *RenderStyleName(int style)
 {
-    return PostFX_WorldStyleName((int)style + 1);
+    const RenderStyle *entry = StyleCatalogue_Get(style);
+    return entry ? entry->name : "off";
 }
 
 // Write the live settings to settings.json. A failure is logged and otherwise ignored (the options still apply).
@@ -133,12 +135,11 @@ void GraphicsSettings_Load(void)
         {
             s_settings.fps_cap = ClampFpsCap(fps_cap->valueint);
         }
-        // A style name maps to a world style id (1 + preset); "inherit" (id 0) or an unknown name keeps the default.
-        int style_id = 0;
-        if (cJSON_IsString(render_style) && PostFX_WorldStyleFromName(render_style->valuestring, &style_id) &&
-            style_id > WORLD_STYLE_INHERIT)
+        // A style is stored by name; an unknown name (a style removed from the catalogue) keeps the default.
+        int style_index = cJSON_IsString(render_style) ? StyleCatalogue_FindByName(render_style->valuestring) : -1;
+        if (style_index >= 0)
         {
-            s_settings.render_style = (PostFxStyle)(style_id - 1);
+            s_settings.render_style = style_index;
         }
         if (cJSON_IsNumber(render_scale))
         {
@@ -222,11 +223,11 @@ void GraphicsSettings_SetFpsCap(int fps_cap)
     SaveSettings();
 }
 
-void GraphicsSettings_SetRenderStyle(PostFxStyle style)
+void GraphicsSettings_SetRenderStyle(int style)
 {
-    if (style < POSTFX_STYLE_NONE || style >= POSTFX_STYLE_COUNT)
+    if (!StyleCatalogue_Get(style))
     {
-        style = POSTFX_STYLE_NONE;
+        style = POSTFX_STYLE_OFF;
     }
     // Always applied (clicking the active preset resets edited values to it), saved only when the preset changed.
     PostFX_SetStyle(style);

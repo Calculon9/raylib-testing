@@ -105,6 +105,12 @@ void PanelShared_SetFieldsLocked(UIElement **fields, size_t count, bool *cached,
 // Set a button's authored and drawn text together (no binding on the button).
 void PanelShared_SetButtonText(UIElement *button, const char *text);
 
+// Set up one chip of a list built from data (a markup slot filled from C): its label, its click handler with
+// `user_data`, and a BIND_INT `query` (keyed by `key`) that the view host's binding refresh reads every frame to show
+// the chip ACTIVE (1) or INACTIVE (0). Any binding already on the chip is replaced. NULL-safe.
+void PanelShared_SetupBoundChip(UIElement *chip, const char *label, UIEventHandler on_click, void *user_data,
+                                BindingQueryFn query, int key);
+
 // Show exactly one of a host's views by index (-1 shows none).
 void PanelShared_ShowOnlyView(ViewHostSystem *host, int view_index);
 

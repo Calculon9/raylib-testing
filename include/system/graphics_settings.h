@@ -15,7 +15,6 @@ restart-only options on the next run.
 #define GRAPHICS_SETTINGS_H
 
 #include <stdbool.h>
-#include "system/post_process.h" // PostFxStyle
 
 // Where the settings are saved (relative to the working directory, i.e. beside the executable).
 #define GRAPHICS_SETTINGS_PATH "settings.json"
@@ -34,7 +33,7 @@ typedef struct GraphicsSettings
     bool msaa;                // 4x multisample anti-aliasing of the window (restart to apply)
     bool vsync;               // Wait for the display's refresh before showing a frame (live)
     int fps_cap;              // Target frames per second, GRAPHICS_FPS_CAP_UNLIMITED for none (live)
-    PostFxStyle render_style; // Global world render style preset (OFF / 16-BIT / 8-BIT), set from the STYLE tab (live)
+    int render_style;         // Global world render style (a style catalogue index; 0 = OFF), set from the STYLE tab (live)
     float render_scale;       // Supersampling of OFF-style layers: 1 (off) or 2 (live)
     float min_line_width;     // Floor of an entity outline's on-screen width, in pixels (live)
 } GraphicsSettings;
@@ -61,7 +60,7 @@ void GraphicsSettings_SetVsync(bool enabled);
 void GraphicsSettings_SetFpsCap(int fps_cap);
 // Apply a render style preset (PostFX_SetStyle) and remember it as the start-up style. A custom look (edited Pixel /
 // Levels / Dither values) is not saved; the last preset is.
-void GraphicsSettings_SetRenderStyle(PostFxStyle style);
+void GraphicsSettings_SetRenderStyle(int style);
 // Snapped to 1 (off) or 2 (see SnapRenderScale in graphics_settings.c).
 void GraphicsSettings_SetRenderScale(float render_scale);
 void GraphicsSettings_SetMinLineWidth(float min_line_width);

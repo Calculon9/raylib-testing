@@ -2,7 +2,7 @@
     <!-- Describes the Visual panel (bottom of the left column); runtime wiring is in visual_panel_system.c. -->
     <!-- Look-and-feel controls that are not tied to a selection. Tabs: STYLE (world render style), CAMERA  -->
     <!-- (the universe camera and its perspective ground view) and GRAPHICS (saved graphics options).      -->
-    <!-- STYLE: preset chips (bound for their highlight, clicks wired in C by id) and three editable fields   -->
+    <!-- STYLE: style chips built from the style catalogue (bound for their highlight) and three editable fields -->
     <!-- post-process parameters (postfx.* bindings, query + write sink).                                   -->
     <!-- CAMERA: three cards. VIEW (focus, zoom, yaw), PERSPECTIVE (FLAT / RESET chips, tilt, distance,    -->
     <!-- and read-only mode, horizon and far limit) and PROBE (read-only visible ground box and the ground  -->
@@ -19,13 +19,29 @@
     <View id="style_view" scroll="y" style="sheet">
         <Container id="style_card" style="card">
             <Label text="World Style" style="title" />
-            <!-- Preset chips: each binding reads 1 while its preset is the live style, so the binding refresh -->
-            <!-- highlights it (none highlighted = custom values). Clicks are wired in C by id.                 -->
+            <!-- Style chips: one slot per style catalogue entry (OFF + up to 16 from resources/styles.json). C fills the -->
+            <!-- labels, wires the clicks and a binding that highlights the live style (none = custom values), and hides -->
+            <!-- the unused slots (a disabled element takes no space).                                                 -->
             <Container id="style_chips" width="fill" height="hug" style="chip-grid" columns="3">
-                <Button type="simple" id="style_none" text="OFF" binding="postfx.style.none" />
-                <Button type="simple" id="style_16bit" text="16-BIT" binding="postfx.style.16bit" />
-                <Button type="simple" id="style_8bit" text="8-BIT" binding="postfx.style.8bit" />
+                <Button type="simple" id="style_0" text="" />
+                <Button type="simple" id="style_1" text="" />
+                <Button type="simple" id="style_2" text="" />
+                <Button type="simple" id="style_3" text="" />
+                <Button type="simple" id="style_4" text="" />
+                <Button type="simple" id="style_5" text="" />
+                <Button type="simple" id="style_6" text="" />
+                <Button type="simple" id="style_7" text="" />
+                <Button type="simple" id="style_8" text="" />
+                <Button type="simple" id="style_9" text="" />
+                <Button type="simple" id="style_10" text="" />
+                <Button type="simple" id="style_11" text="" />
+                <Button type="simple" id="style_12" text="" />
+                <Button type="simple" id="style_13" text="" />
+                <Button type="simple" id="style_14" text="" />
+                <Button type="simple" id="style_15" text="" />
+                <Button type="simple" id="style_16" text="" />
             </Container>
+
             <TextField id="style_pixel" label="Pixel" type="float" io="safe" binding="postfx.pixel_size" />
             <TextField id="style_levels" label="Levels" type="float" io="safe" binding="postfx.levels" />
             <TextField id="style_dither" label="Dither" type="float" io="safe" binding="postfx.dither" />

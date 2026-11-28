@@ -9,21 +9,17 @@
 **********************************************************************************************/
 #include <math.h>
 #include <stdbool.h>
+#include <string.h> // memcmp (palette compare)
 #include "common/common.h" // LOG_*
 #include "filesystem/filesystem.h" // FS_ReadFileText / FS_FreeFileText
 #include "system/post_process.h"
 #include "system/post_process_backend.h"
 #include "system/gfx2d.h" // Gfx_SetMinLineWidth (keeps thin lines visible in a low-res layer)
+#include "system/style_catalogue.h" // The style presets and names
 
 // Shader body location, relative to the working directory (resources/ is copied beside the exe).
 #define POST_SHADER_PATH "resources/shaders/post_process.fs"
 
-// Preset table, indexed by PostFxStyle (NONE's row is unused: it only switches the pass off).
-static const PostFxParams style_presets[POSTFX_STYLE_COUNT] = {
-    [POSTFX_STYLE_NONE] = {1.0f, 0.0f, 0.0f},
-    [POSTFX_STYLE_16BIT] = {3.0f, 8.0f, 0.5f},
-    [POSTFX_STYLE_8BIT] = {5.0f, 4.0f, 0.9f},
-};
 
 static bool post_loaded = false;                       // Shader compiled and ready
 static bool post_enabled = false;                      // Pass on/off
@@ -79,48 +75,53 @@ void PostFX_Shutdown(void)
     layer_active = false;
 }
 
-// True when two parameter sets are equal (exact compare is fine: presets copy the same literals).
+// True when two parameter sets are equal (exact compare is fine: presets copy the same values). Only the palette
+// colours in use are compared.
 static bool ParamsEqual(const PostFxParams *a, const PostFxParams *b)
 {
     return a->pixel_size == b->pixel_size && a->colour_levels == b->colour_levels &&
-           a->dither_strength == b->dither_strength;
+           a->dither_strength == b->dither_strength && a->palette_count == b->palette_count &&
+           a->palette_mode == b->palette_mode &&
+           memcmp(a->palette, b->palette, sizeof a->palette[0] * (size_t)a->palette_count) == 0;
 }
 
-void PostFX_SetStyle(PostFxStyle style)
+void PostFX_SetStyle(int style)
 {
-    if (style <= POSTFX_STYLE_NONE || style >= POSTFX_STYLE_COUNT)
+    const RenderStyle *preset = (style > POSTFX_STYLE_OFF) ? StyleCatalogue_Get(style) : NULL;
+    if (!preset)
     {
-        post_enabled = false; // NONE (or invalid): off, live values kept so the tab keeps showing them.
+        post_enabled = false; // OFF (or invalid): off, live values kept so the tab keeps showing them.
     }
     else
     {
-        live_params = style_presets[style];
+        live_params = preset->params;
         post_enabled = true;
     }
     LOG_INFO("POSTFX: style %d (shader loaded: %s)", (int)PostFX_GetStyle(), post_loaded ? "yes" : "NO");
 }
 
-PostFxStyle PostFX_GetStyle(void)
+int PostFX_GetStyle(void)
 {
     if (!post_enabled)
     {
-        return POSTFX_STYLE_NONE;
+        return POSTFX_STYLE_OFF;
     }
-    for (int i = POSTFX_STYLE_NONE + 1; i < POSTFX_STYLE_COUNT; i++)
+    int count = StyleCatalogue_Count();
+    for (int i = POSTFX_STYLE_OFF + 1; i < count; i++)
     {
-        if (ParamsEqual(&live_params, &style_presets[i]))
+        if (ParamsEqual(&live_params, &StyleCatalogue_Get(i)->params))
         {
-            return (PostFxStyle)i;
+            return i;
         }
     }
     return POSTFX_STYLE_CUSTOM;
 }
 
-PostFxStyle PostFX_NextStyle(void)
+int PostFX_NextStyle(void)
 {
-    PostFxStyle current = PostFX_GetStyle();
-    // CUSTOM steps to NONE; presets step to the next (wrapping back to NONE).
-    return current == POSTFX_STYLE_CUSTOM ? POSTFX_STYLE_NONE : (PostFxStyle)((current + 1) % POSTFX_STYLE_COUNT);
+    int current = PostFX_GetStyle();
+    // CUSTOM steps to OFF; styles step to the next (wrapping back to OFF).
+    return current == POSTFX_STYLE_CUSTOM ? POSTFX_STYLE_OFF : (current + 1) % StyleCatalogue_Count();
 }
 
 void PostFX_SetRenderScale(float scale)
@@ -175,38 +176,53 @@ static LayerStyle GlobalLayerStyle(void)
 }
 
 // ---- Per-world styles ------------------------------------------------------------------------
-// A world's style id is 0 (inherit) or 1 + a PostFxStyle: 1 = OFF, 2 = 16-BIT, 3 = 8-BIT.
-static const char *const world_style_names[WORLD_STYLE_COUNT] = {"inherit", "off", "16bit", "8bit"};
+// A world's style id is 0 (inherit) or 1 + a catalogue index: 1 = OFF, 2 = the first file style, ...
+
+int PostFX_WorldStyleCount(void)
+{
+    return 1 + StyleCatalogue_Count();
+}
 
 const char *PostFX_WorldStyleName(int style_id)
 {
-    return (style_id >= 0 && style_id < WORLD_STYLE_COUNT) ? world_style_names[style_id] : NULL;
+    if (style_id == WORLD_STYLE_INHERIT)
+    {
+        return "inherit";
+    }
+    const RenderStyle *style = StyleCatalogue_Get(style_id - 1);
+    return style ? style->name : NULL;
 }
 
 bool PostFX_WorldStyleFromName(const char *name, int *out_style_id)
 {
-    for (int i = 0; name && out_style_id && i < WORLD_STYLE_COUNT; i++)
+    if (!name || !out_style_id)
     {
-        if (strcmp(name, world_style_names[i]) == 0)
-        {
-            *out_style_id = i;
-            return true;
-        }
+        return false;
     }
-    return false;
+    if (!strcmp(name, "inherit"))
+    {
+        *out_style_id = WORLD_STYLE_INHERIT;
+        return true;
+    }
+    int index = StyleCatalogue_FindByName(name);
+    if (index < 0)
+    {
+        return false;
+    }
+    *out_style_id = 1 + index;
+    return true;
 }
 
 // The layer style a world style id selects. Inherit (or an unknown id) means the global style.
 static LayerStyle StyleForWorldId(int style_id)
 {
-    if (style_id <= WORLD_STYLE_INHERIT || style_id >= WORLD_STYLE_COUNT)
+    const RenderStyle *style = (style_id > WORLD_STYLE_INHERIT) ? StyleCatalogue_Get(style_id - 1) : NULL;
+    if (!style)
     {
         return GlobalLayerStyle();
     }
-    PostFxStyle preset = (PostFxStyle)(style_id - 1);
-    return (LayerStyle){.enabled = (preset != POSTFX_STYLE_NONE), .params = style_presets[preset]};
+    return (LayerStyle){.enabled = (style_id - 1 != POSTFX_STYLE_OFF), .params = style->params};
 }
-
 // Two layer styles draw identically when both are off, or both are on with the same parameters.
 static bool LayerStylesEqual(const LayerStyle *a, const LayerStyle *b)
 {
