@@ -503,8 +503,8 @@ static void DrawPolygonFill(Vector2d *vertices, int vertices_count, Vector2d off
     }
 }
 
-// Draw the closed outline of a polygon (vertices plus offset) in `line_colour`, `line_width` screen pixels wide. A width
-// of 0 (or less) draws no outline.
+// Draw the closed outline of a polygon (vertices plus offset) in `line_colour`, `line_width` screen pixels wide, with
+// round joins so thick corners close. A width of 0 (or less) draws no outline.
 static void DrawPolygonOutline(const Vector2d *vertices, int vertices_count, Vector2d offset,
                                Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour, float line_width)
 {
@@ -516,7 +516,7 @@ static void DrawPolygonOutline(const Vector2d *vertices, int vertices_count, Vec
     {
         Vector2d start = VectorSum_2d(vertices[i], offset);
         Vector2d end = VectorSum_2d(vertices[(i + 1) % vertices_count], offset);
-        DrawTransformedLineEx(start, end, space_to_pixel_mtx, line_width, line_colour);
+        DrawTransformedJoinedLine(start, end, space_to_pixel_mtx, line_width, line_colour);
     }
 }
 // Draw a polygon (vertices plus offset): the ear-clipped fill, then the closed outline (line_width pixels) over it.

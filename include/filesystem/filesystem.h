@@ -74,6 +74,9 @@ bool FS_ReplaceFile(const char *tmp_path, const char *final_path);
 // True when `path` names an existing file or directory.
 bool FS_FileExists(const char *path);
 
+// Write the last-modified time of `path` (seconds since the epoch) to *out_time. False when the path cannot be read.
+bool FS_FileModifiedTime(const char *path, long long *out_time);
+
 // Write the filename of `path` without its directory and without its extension into the
 // caller-provided buffer `out` (NUL-terminated, truncated to out_size). For example
 // "prefabs/gear_0.json" becomes "gear_0". A path with no extension copies the whole filename; a

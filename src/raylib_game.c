@@ -33,6 +33,7 @@
 #include "system/post_process.h"   // PostFX_* world-layer render styles
 #include "system/gfx2d.h"          // Gfx_BeginClip / Gfx_EndClip around the world layer
 #include "system/graphics_settings.h" // GraphicsSettings_* (settings.json: MSAA, VSync, FPS cap)
+#include "persistence/scene_io.h"     // SceneIO_RequestLoadLatest (reopen the last save at start-up)
 #include "system/ui/confirm_dialog.h" // ConfirmDialog_IsOpen (modal hotkey gate)
 #include <stddef.h>
 #if defined(PLATFORM_WEB)
@@ -261,6 +262,9 @@ int main(void)
     // Setup and init first screen
     currentScreen = GAMEPLAY;
     InitGameplayScreen();
+    // Reopen the most recent save, if there is one: queued now, loaded at the first frame's scene service point (the
+    // same safe point as Ctrl+O). With no save the default start-up scene stays.
+    SceneIO_RequestLoadLatest();
 
     frame_counter = InitFrameCounter();
 

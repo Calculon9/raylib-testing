@@ -717,6 +717,43 @@ void SceneIO_RequestLoad(const char *slot_name)
     s_load_requested = true;
 }
 
+// Queue a load of the most recently written save (the newest saves/*.json by modification time; .bak and .tmp files
+// do not match). Used at start-up, so it loads without asking. Returns false, queuing nothing, when there is no save
+// or the newest file's name is not a valid slot name.
+bool SceneIO_RequestLoadLatest(void)
+{
+#if defined(PLATFORM_WEB)
+    return false; // No save files on Web
+#endif
+    FS_FileList saves = FS_ListDirectoryFiles(SCENE_SAVE_DIRECTORY, ".json");
+    const char *latest = NULL;
+    long long latest_time = 0;
+    for (int i = 0; i < saves.count; i++)
+    {
+        long long modified = 0;
+        if (FS_FileModifiedTime(saves.paths[i], &modified) && (!latest || modified > latest_time))
+        {
+            latest = saves.paths[i];
+            latest_time = modified;
+        }
+    }
+
+    // The slot is the file name without its directory and extension ("saves/quicksave.json" -> "quicksave");
+    // SceneIO_RequestLoad checks it is a safe slot name.
+    char slot[SCENE_SLOT_NAME_MAX] = "";
+    if (latest)
+    {
+        FS_FileStem(latest, slot, sizeof slot);
+    }
+    FS_FreeFileList(&saves);
+    if (slot[0] == '\0' || !SceneIO_CopySlot(slot, s_load_slot, sizeof s_load_slot))
+    {
+        return false;
+    }
+    s_load_requested = true;
+    return true;
+}
+
 // Slot the open load prompt will load. The dialog copies its strings but only hands back a pointer, so the slot name
 // lives here (static storage); only one prompt can be open at a time.
 static char s_prompt_slot[SCENE_SLOT_NAME_MAX] = SCENE_QUICK_SLOT;

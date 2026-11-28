@@ -152,7 +152,9 @@ void DrawTransformedQuadFill(Vector2d c0, Vector2d c1, Vector2d c2, Vector2d c3,
     FillTransformedPolygon(points, 4, tfrm_mtx, colour, true);
 }
 
-void DrawTransformedLineEx(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, float line_width, ColourRgba line_colour)
+// Project a world segment (clipped to the near plane) and draw it, with round joins when `joined` (Gfx_DrawJoinedLine).
+static void DrawTransformedSegment(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, float line_width,
+                                   ColourRgba line_colour, bool joined)
 {
     Vector2d line_pixel_origin = {0};
     Vector2d line_pixel_end = {0};
@@ -161,7 +163,25 @@ void DrawTransformedLineEx(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, flo
         return; // Entirely behind the camera.
     }
 
-    Gfx_DrawLine(line_pixel_origin, line_pixel_end, line_width, line_colour);
+    if (joined)
+    {
+        Gfx_DrawJoinedLine(line_pixel_origin, line_pixel_end, line_width, line_colour);
+    }
+    else
+    {
+        Gfx_DrawLine(line_pixel_origin, line_pixel_end, line_width, line_colour);
+    }
+}
+
+void DrawTransformedLineEx(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, float line_width, ColourRgba line_colour)
+{
+    DrawTransformedSegment(start, end, tfrm_mtx, line_width, line_colour, false);
+}
+
+void DrawTransformedJoinedLine(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, float line_width,
+                               ColourRgba line_colour)
+{
+    DrawTransformedSegment(start, end, tfrm_mtx, line_width, line_colour, true);
 }
 
 void DrawTransformedLineV(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, ColourRgba line_colour)
@@ -890,7 +910,8 @@ void ExtrudedProfileRing(const Vector2d *vertices, int count, float scale, Vecto
 // Wireframe (true): every edge of the mesh, front or back, top ring included; it relies only on the mesh, so it can
 // be drawn without the face pass (it does not read s_profile_front).
 //
-// Lines are line_width screen pixels wide; a width of 0 (or less) draws nothing.
+// Lines are line_width screen pixels wide, with round joins so thick edges meet without gaps; a width of 0 (or less)
+// draws nothing.
 static void DrawProfileEdges(const ProfileMesh *mesh, bool wireframe, ColourRgba colour, float line_width)
 {
     if (line_width <= 0.0f)
@@ -915,7 +936,7 @@ static void DrawProfileEdges(const ProfileMesh *mesh, bool wireframe, ColourRgba
             }
             if (draw && mesh->visible[r][v] && mesh->visible[r + 1][v])
             {
-                Gfx_DrawLine(mesh->pixel[r][v], mesh->pixel[r + 1][v], line_width, colour);
+                Gfx_DrawJoinedLine(mesh->pixel[r][v], mesh->pixel[r + 1][v], line_width, colour);
             }
         }
     }
@@ -937,7 +958,7 @@ static void DrawProfileEdges(const ProfileMesh *mesh, bool wireframe, ColourRgba
             }
             if (draw && mesh->visible[r][i] && mesh->visible[r][next])
             {
-                Gfx_DrawLine(mesh->pixel[r][i], mesh->pixel[r][next], line_width, colour);
+                Gfx_DrawJoinedLine(mesh->pixel[r][i], mesh->pixel[r][next], line_width, colour);
             }
         }
     }

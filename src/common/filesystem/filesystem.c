@@ -131,6 +131,18 @@ bool FS_FileExists(const char *path)
     return path && stat(path, &info) == 0;
 }
 
+// Last-modified time of `path` (seconds since the epoch, from stat). False when the path cannot be read.
+bool FS_FileModifiedTime(const char *path, long long *out_time)
+{
+    struct stat info;
+    if (!path || !out_time || stat(path, &info) != 0)
+    {
+        return false;
+    }
+    *out_time = (long long)info.st_mtime;
+    return true;
+}
+
 // Create a single directory level. Returns true when it already exists or was created.
 bool FS_MakeDirectory(const char *path)
 {

@@ -39,6 +39,10 @@ typedef struct SceneIOResult
 void SceneIO_RequestSave(const char *slot_name);
 void SceneIO_RequestLoad(const char *slot_name);
 
+// Queue a load of the most recently written save file (newest saves/*.json), without confirmation: the start-up load.
+// Returns false, queuing nothing, when there is no save (or on Web).
+bool SceneIO_RequestLoadLatest(void);
+
 // Load with confirmation: opens the confirmation dialog, and only its LOAD button calls SceneIO_RequestLoad. When the
 // slot has no save file it sets the status text ("No quick save found") and opens nothing. Hotkey and toolbar use
 // this; the Ctrl+Alt+R self-check bypasses it.

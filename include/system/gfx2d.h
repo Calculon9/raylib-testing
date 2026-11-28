@@ -21,6 +21,13 @@
 // A line of `width` pixels from `start` to `end` (never thinner than the floor set by Gfx_SetMinLineWidth).
 void Gfx_DrawLine(Vector2d start, Vector2d end, float width, ColourRgba colour);
 
+// As Gfx_DrawLine, plus a round join: a filled dot as wide as the line at each end. A thick line is a flat-ended
+// rectangle, so where two of them meet at an angle the outside of the corner is left open; the dots fill it whatever
+// the angle and whichever pass drew the neighbouring line. Lines thinner than GFX_ROUND_JOIN_MIN_WIDTH get no dots
+// (the gap is not visible there). For outlines; a translucent colour would show the overlaps darker.
+#define GFX_ROUND_JOIN_MIN_WIDTH 1.5f
+void Gfx_DrawJoinedLine(Vector2d start, Vector2d end, float width, ColourRgba colour);
+
 // A filled triangle. Winding matters: vertices must be counter-clockwise on screen (y down) or the
 // triangle is culled, exactly as the underlying rasteriser behaves. Callers already order theirs.
 void Gfx_DrawTriangle(Vector2d a, Vector2d b, Vector2d c, ColourRgba colour);

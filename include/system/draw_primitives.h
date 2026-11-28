@@ -136,6 +136,10 @@ void ExtrudedProfileRing(const Vector2d *vertices, int count, float scale, Vecto
 // when the sprite is on or behind the near plane. Any output pointer may be NULL.
 bool GetUprightSpriteScreenRect(Vector2d ground_position, Vector2d world_size, Matrix3x3 space_to_pixel_mtx,
                                 Vector2d *out_min, Vector2d *out_max, float *out_depth);
+
+// As DrawTransformedLineEx, with round joins (Gfx_DrawJoinedLine): for outlines whose thick edges must meet cleanly.
+void DrawTransformedJoinedLine(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, float line_width,
+                               ColourRgba line_colour);
 void DrawTransformedLineEx(Vector2d start, Vector2d end, Matrix3x3 world_to_pixel_mtx, float line_width, ColourRgba line_colour);
 void DrawTransformedLineV(Vector2d start, Vector2d end, Matrix3x3 world_to_pixel_mtx, ColourRgba line_colour);
 // As DrawTransformedLineEx, but transforms the endpoints to pixel space, clips the

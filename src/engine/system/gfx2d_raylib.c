@@ -37,6 +37,18 @@ void Gfx_DrawLine(Vector2d start, Vector2d end, float width, ColourRgba colour)
     DrawLineEx(ToVector2(start), ToVector2(end), fmaxf(width, min_line_width), ToColor(colour));
 }
 
+void Gfx_DrawJoinedLine(Vector2d start, Vector2d end, float width, ColourRgba colour)
+{
+    float drawn_width = fmaxf(width, min_line_width); // The same width the line itself is drawn at
+    Color drawn_colour = ToColor(colour);
+    DrawLineEx(ToVector2(start), ToVector2(end), drawn_width, drawn_colour);
+    if (drawn_width >= GFX_ROUND_JOIN_MIN_WIDTH)
+    {
+        DrawCircleV(ToVector2(start), drawn_width * 0.5f, drawn_colour);
+        DrawCircleV(ToVector2(end), drawn_width * 0.5f, drawn_colour);
+    }
+}
+
 void Gfx_DrawTriangle(Vector2d a, Vector2d b, Vector2d c, ColourRgba colour)
 {
     DrawTriangle(ToVector2(a), ToVector2(b), ToVector2(c), ToColor(colour));
