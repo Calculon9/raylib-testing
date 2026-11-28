@@ -263,6 +263,7 @@ static bool BuildNewtonoid2d(Newtonoid2d *out_object, ShapeType shape_type,
    out_object->restitution = default_restitution;
    out_object->friction = default_friction;
    out_object->gravity_scale = 1.0f; // Every creation path builds through here, so every body starts with full gravity
+   out_object->line_width = NEWTONOID_DEFAULT_LINE_WIDTH; // ... and with the standard hairline outline
    // Inverse mass is used by collision response to distribute movement and
    // impulses. Zero mass represents an immovable body, so its inverse is zero
    // rather than an IEEE infinity that could contaminate later calculations.
@@ -883,3 +884,13 @@ Matrix2x2 UpdateEntityBounds(Newtonoid2d *object, Vector2d out_world_vertices[MA
 //    }
 //    return box_coords;
 // }
+
+// Clamp an outline width into [0, NEWTONOID_MAX_LINE_WIDTH]; a non-finite value (a bad file or field) gives the default.
+float Newtonoid_ClampLineWidth(float line_width)
+{
+   if (!isfinite(line_width))
+   {
+      return NEWTONOID_DEFAULT_LINE_WIDTH;
+   }
+   return fminf(fmaxf(line_width, 0.0f), NEWTONOID_MAX_LINE_WIDTH);
+}

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
     <!-- Describes the Visual panel (bottom of the left column); runtime wiring is in visual_panel_system.c. -->
-    <!-- Look-and-feel controls that are not tied to a selection. Tabs: STYLE (world render style) and      -->
-    <!-- CAMERA (the universe camera and its perspective ground view).                                      -->
-    <!-- STYLE: preset chips (wired in C by id) and three editable fields bound to the live                 -->
+    <!-- Look-and-feel controls that are not tied to a selection. Tabs: STYLE (world render style), CAMERA  -->
+    <!-- (the universe camera and its perspective ground view) and GRAPHICS (saved graphics options).      -->
+    <!-- STYLE: preset chips (bound for their highlight, clicks wired in C by id) and three editable fields   -->
     <!-- post-process parameters (postfx.* bindings, query + write sink).                                   -->
     <!-- CAMERA: three cards. VIEW (focus, zoom, yaw), PERSPECTIVE (FLAT / RESET chips, tilt, distance,    -->
     <!-- and read-only mode, horizon and far limit) and PROBE (read-only visible ground box and the ground  -->
@@ -13,16 +13,18 @@
     <ViewSelector id="visual_panel_views" type="enumerate" layout="inline_wrap" gap="0,0" width="fill" height="hug">
         <Option text="STYLE" view="style_view" width="hug" />
         <Option text="CAMERA" view="camera_view" width="hug" />
+        <Option text="GRAPHICS" view="graphics_view" width="hug" />
     </ViewSelector>
 
     <View id="style_view" scroll="y" style="sheet">
         <Container id="style_card" style="card">
             <Label text="World Style" style="title" />
-            <!-- Preset chips: the active one is highlighted from C (none highlighted = custom values). -->
+            <!-- Preset chips: each binding reads 1 while its preset is the live style, so the binding refresh -->
+            <!-- highlights it (none highlighted = custom values). Clicks are wired in C by id.                 -->
             <Container id="style_chips" width="fill" height="hug" style="chip-grid" columns="3">
-                <Button type="simple" id="style_none" text="OFF" />
-                <Button type="simple" id="style_16bit" text="16-BIT" />
-                <Button type="simple" id="style_8bit" text="8-BIT" />
+                <Button type="simple" id="style_none" text="OFF" binding="postfx.style.none" />
+                <Button type="simple" id="style_16bit" text="16-BIT" binding="postfx.style.16bit" />
+                <Button type="simple" id="style_8bit" text="8-BIT" binding="postfx.style.8bit" />
             </Container>
             <TextField id="style_pixel" label="Pixel" type="float" io="safe" binding="postfx.pixel_size" />
             <TextField id="style_levels" label="Levels" type="float" io="safe" binding="postfx.levels" />
@@ -56,6 +58,21 @@
             <TextField id="cam_visible_max" label="Vis. max" io="readonly" binding="cam.visible_max" />
             <TextField id="cam_pointer" label="Pointer" io="readonly" binding="cam.pointer" />
             <TextField id="cam_depth" label="Depth" io="readonly" binding="cam.depth" />
+        </Container>
+    </View>
+
+    <!-- GRAPHICS: the player's graphics options (system/graphics_settings.h), saved to settings.json on   -->
+    <!-- every change. A chip or field marked * is restart-only; the note under them turns DANGER coral   -->
+    <!-- while such a change is waiting for a restart. FPS cap 0 means unlimited.                          -->
+    <View id="graphics_view" enabled="false" scroll="y" style="sheet">
+        <Container id="gfx_card" style="card">
+            <Label text="Graphics" style="title" />
+            <Container id="gfx_chips" width="fill" height="hug" style="chip-grid">
+                <Button type="simple" id="gfx_msaa" text="MSAA *" binding="gfx.msaa" />
+                <Button type="simple" id="gfx_vsync" text="VSYNC" binding="gfx.vsync" />
+            </Container>
+            <TextField id="gfx_fps_cap" label="FPS cap" type="integer" io="safe" unit="fps" binding="gfx.fps_cap" />
+            <Label id="gfx_restart_note" text="* applies after restart" width="fill" height="fixed" />
         </Container>
     </View>
 </ViewHost>

@@ -32,6 +32,7 @@
 #include "system/frame_profiler.h" // PROFILER
 #include "system/post_process.h"   // PostFX_* world-layer render styles
 #include "system/gfx2d.h"          // Gfx_BeginClip / Gfx_EndClip around the world layer
+#include "system/graphics_settings.h" // GraphicsSettings_* (settings.json: MSAA, VSync, FPS cap)
 #include "system/ui/confirm_dialog.h" // ConfirmDialog_IsOpen (modal hotkey gate)
 #include <stddef.h>
 #if defined(PLATFORM_WEB)
@@ -241,6 +242,9 @@ int main(void)
     Log_InitFromEnvironment();
     LogBridge_Install();
 
+    // Graphics options: read settings.json, then set the flags fixed at window creation (MSAA, starting VSync).
+    GraphicsSettings_Load();
+    GraphicsSettings_ApplyWindowFlags();
     InitWindow(screenWidth, screenHeight, "raylib game template");
 
     InitAudioDevice(); // Initialize audio device
@@ -270,7 +274,7 @@ int main(void)
 #if defined(PLATFORM_WEB)
     emscripten_set_main_loop(UpdateDrawFrame, 60, 1);
 #else
-    SetTargetFPS(60);            // Set our game to run at 60 frames-per-second
+    GraphicsSettings_ApplyLive(); // FPS cap from the graphics settings (60 by default)
     while (!WindowShouldClose()) // Detect window close button or ESC key
     {
         UpdateDrawFrame();

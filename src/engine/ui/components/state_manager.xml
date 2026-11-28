@@ -169,6 +169,8 @@
             <Label text="Look" style="title" />
             <TextField id="sm_look_fill" label="Fill" type="text" io="safe" />
             <TextField id="sm_look_line" label="Line" type="text" io="safe" />
+            <!-- Outline width in screen pixels (0 = no outline, up to 8); the default hairline is 1. -->
+            <TextField id="sm_look_line_width" label="Line width" type="float" io="safe" unit="px" />
         </Container>
         <Container id="comp_attached" style="section">
             <Label text="Attached" style="title" />

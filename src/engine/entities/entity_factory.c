@@ -80,6 +80,11 @@ Newtonoid2d *EntityFactory_Create(const EntityCreateParams *params)
     {
         entity->gravity_scale = params->physics.gravity_scale;
     }
+    // ... and its outline width (absent keeps the default hairline).
+    if (params->physics.has_line_width)
+    {
+        entity->line_width = Newtonoid_ClampLineWidth(params->physics.line_width);
+    }
     bool component_attached = true;
 
     // Entity-level metadata overrides (prefab "flags" block), applied before the components attach so a

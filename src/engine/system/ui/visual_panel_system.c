@@ -2,16 +2,20 @@
 *
 VISUAL PANEL SYSTEM MODULE (implementation)
 *
-Loads visual_panel.xml (STYLE and CAMERA tabs) and mounts it on the visual viewport (bottom of the
+Loads visual_panel.xml (STYLE, CAMERA and GRAPHICS tabs) and mounts it on the visual viewport (bottom of the
 left column) through the shared panel builder.
 *
-STYLE: three preset chips (OFF / 16-BIT / 8-BIT, wired and highlighted from C) and three editable
+STYLE: three preset chips (OFF / 16-BIT / 8-BIT; clicks wired in C, highlight from postfx.style.* bindings) and three editable
 post-process fields bound to the live PostFxParams through postfx.* query/write shims.
 *
 CAMERA: the universe camera's state and the perspective ground view. Editable fields (zoom, yaw, tilt,
 distance) are cam.* query/write shims that go through the camera controller, so its smoothing targets
 stay in step; the read-only fields (focus, mode, horizon, far limit, visible ground box, pointer ground
 point and depth) are text that Visual_RefreshCamera formats each frame, only while the tab is shown.
+GRAPHICS: the saved graphics options (system/graphics_settings.h). MSAA and VSYNC chips (clicks wired in C, highlight from gfx.* bindings),
+the FPS cap field (gfx.fps_cap query/write shim) and the restart note, which takes the DANGER role while a restart-only
+option is waiting for a restart.
+*
 Like the utility panel it owns no C-built elements.
 *
 **********************************************************************************************/
@@ -24,6 +28,7 @@ Like the utility panel it owns no C-built elements.
 #include "raylib.h" // GetMousePosition (the pointer probe)
 #include "camera/camera.h"
 #include "system/post_process.h"
+#include "system/graphics_settings.h"
 #include "system/ui/panel_shared.h"
 #include "system/ui/ui_loader.h"
 #include "system/universe_system.h"
@@ -41,13 +46,10 @@ static ViewHostSystem *visual_panel = NULL;
 // STYLE tab
 // ----------------------------------------------------------------------------------------
 
-// The preset chips (one per preset below), the preset each one applies, and the style whose chip
-// colours were last applied (so roles are only re-applied on change).
+// The preset chips: their ids and the preset each one applies (also its click user data).
 #define VISUAL_STYLE_CHIP_COUNT 3
-static UIElement *visual_style_chip[VISUAL_STYLE_CHIP_COUNT] = {NULL};
 static const PostFxStyle visual_style_chip_style[VISUAL_STYLE_CHIP_COUNT] = {
     POSTFX_STYLE_NONE, POSTFX_STYLE_16BIT, POSTFX_STYLE_8BIT};
-static int visual_shown_style = -1; // -1 = chip colours never applied yet
 
 // Keys carried by the postfx.* bindings.
 typedef enum VisualPostFxField
@@ -91,6 +93,13 @@ static bool Visual_WritePostFx(int key, BindingValue value)
     return true;
 }
 
+// Query for a preset chip's highlight (postfx.style.* bindings; the key is the preset): 1 while it is the live style,
+// which the binding refresh shows as ACTIVE, else 0 (INACTIVE).
+static BindingValue Visual_QueryStyleChip(int key)
+{
+    return (BindingValue){ .type = BIND_INT, .as.i = ((int)PostFX_GetStyle() == key) ? 1 : 0 };
+}
+
 // A preset chip was clicked: apply the preset it carries (OFF turns the pass off).
 static void Visual_HandleStyleChipClick(UIElement *chip)
 {
@@ -107,11 +116,11 @@ static void Visual_RegisterStyleElements(UIElement *root)
     static const char *chip_ids[VISUAL_STYLE_CHIP_COUNT] = {"style_none", "style_16bit", "style_8bit"};
     for (int i = 0; i < VISUAL_STYLE_CHIP_COUNT; i++)
     {
-        visual_style_chip[i] = PanelShared_Find(root, "VisualPanel", chip_ids[i]);
-        if (visual_style_chip[i])
+        UIElement *chip = PanelShared_Find(root, "VisualPanel", chip_ids[i]);
+        if (chip)
         {
-            visual_style_chip[i]->on_click = Visual_HandleStyleChipClick;
-            visual_style_chip[i]->interaction_user_data = (void *)&visual_style_chip_style[i];
+            chip->on_click = Visual_HandleStyleChipClick;
+            chip->interaction_user_data = (void *)&visual_style_chip_style[i];
         }
     }
 
@@ -122,27 +131,6 @@ static void Visual_RegisterStyleElements(UIElement *root)
         if (field && field->data.textbox.binding)
         {
             field->data.textbox.binding->precision = (i == 2) ? 2 : 1;
-        }
-    }
-    visual_shown_style = -1; // Force the chip colours to be applied on the next draw.
-}
-
-// Highlight the chip for the active style (ACTIVE amber) and dim the rest (INACTIVE teal). Custom
-// values highlight no chip. Only re-applied when the style changes.
-static void Visual_RefreshStyleChips(void)
-{
-    int style = (int)PostFX_GetStyle();
-    if (style == visual_shown_style || !visual_panel)
-    {
-        return;
-    }
-    visual_shown_style = style;
-    for (int i = 0; i < VISUAL_STYLE_CHIP_COUNT; i++)
-    {
-        if (visual_style_chip[i])
-        {
-            UIElement_ApplyRoleColours(visual_style_chip[i], visual_panel->palette,
-                                       (int)visual_style_chip_style[i] == style ? UI_ROLE_ACTIVE : UI_ROLE_INACTIVE);
         }
     }
 }
@@ -360,10 +348,113 @@ static void Visual_RegisterCameraElements(UIElement *root)
 }
 
 // ----------------------------------------------------------------------------------------
-// Binding resolver and panel lifecycle
+// GRAPHICS tab
 // ----------------------------------------------------------------------------------------
 
-// Resolve the panel's binding names ("postfx.*" style parameters and "cam.*" camera fields) to the
+// The restart note and its own (transparent) colours, restored when no restart is pending, plus whether the DANGER
+// role was last applied (-1 = never), so the colours only change when the pending state does. The chips need no state:
+// their gfx.* bindings read the option and the binding refresh highlights them.
+static UIElement *visual_gfx_restart_note = NULL;
+static ColourRgba visual_gfx_note_fill;
+static ColourRgba visual_gfx_note_border;
+static ColourRgba visual_gfx_note_text;
+static int visual_gfx_shown_pending = -1;
+
+// Keys carried by the gfx.* chip bindings.
+typedef enum VisualGraphicsChip
+{
+    VISUAL_GFX_MSAA,
+    VISUAL_GFX_VSYNC,
+} VisualGraphicsChip;
+
+// Query for an option chip's highlight: 1 while the option is on (ACTIVE), else 0 (INACTIVE).
+static BindingValue Visual_QueryGraphicsChip(int key)
+{
+    const GraphicsSettings *settings = GraphicsSettings_Get();
+    bool on = (key == VISUAL_GFX_MSAA) ? settings->msaa : settings->vsync;
+    return (BindingValue){ .type = BIND_INT, .as.i = on ? 1 : 0 };
+}
+
+// Chip clicks: flip the option (the setter applies it if live and saves settings.json).
+static void Visual_HandleMsaaChipClick(UIElement *chip)
+{
+    (void)chip;
+    GraphicsSettings_SetMsaa(!GraphicsSettings_Get()->msaa);
+}
+
+static void Visual_HandleVsyncChipClick(UIElement *chip)
+{
+    (void)chip;
+    GraphicsSettings_SetVsync(!GraphicsSettings_Get()->vsync);
+}
+
+// Query / write for the FPS cap field. The setter clamps (0 = unlimited) and the field re-reads the clamped value.
+static BindingValue Visual_QueryFpsCap(int key)
+{
+    (void)key;
+    return (BindingValue){ .type = BIND_INT, .as.i = GraphicsSettings_Get()->fps_cap };
+}
+
+static bool Visual_WriteFpsCap(int key, BindingValue value)
+{
+    (void)key;
+    if (value.type != BIND_INT)
+    {
+        return false; // Reject: the field reverts.
+    }
+    GraphicsSettings_SetFpsCap(value.as.i);
+    return true;
+}
+
+// Acquire the GRAPHICS tab's elements by id, wire the chip clicks and keep the note's own colours for restoring.
+static void Visual_RegisterGraphicsElements(UIElement *root)
+{
+    UIElement *msaa_chip = PanelShared_Find(root, "VisualPanel", "gfx_msaa");
+    if (msaa_chip)
+    {
+        msaa_chip->on_click = Visual_HandleMsaaChipClick;
+    }
+    UIElement *vsync_chip = PanelShared_Find(root, "VisualPanel", "gfx_vsync");
+    if (vsync_chip)
+    {
+        vsync_chip->on_click = Visual_HandleVsyncChipClick;
+    }
+    visual_gfx_restart_note = PanelShared_Find(root, "VisualPanel", "gfx_restart_note");
+    if (visual_gfx_restart_note)
+    {
+        visual_gfx_note_fill = visual_gfx_restart_note->colour_fill;
+        visual_gfx_note_border = visual_gfx_restart_note->colour_border;
+        visual_gfx_note_text = visual_gfx_restart_note->data.label.font.colour;
+    }
+    visual_gfx_shown_pending = -1; // Force the note colours to be applied on the next draw.
+}
+
+// Show the restart note in DANGER while a restart-only change is pending, in its own colours otherwise. Only re-applied
+// when the pending state changes.
+static void Visual_RefreshRestartNote(void)
+{
+    int pending = GraphicsSettings_RestartPending() ? 1 : 0;
+    if (pending == visual_gfx_shown_pending || !visual_panel || !visual_gfx_restart_note)
+    {
+        return;
+    }
+    visual_gfx_shown_pending = pending;
+    if (pending)
+    {
+        UIElement_ApplyRoleColours(visual_gfx_restart_note, visual_panel->palette, UI_ROLE_DANGER);
+    }
+    else
+    {
+        visual_gfx_restart_note->colour_fill = visual_gfx_note_fill;
+        visual_gfx_restart_note->colour_border = visual_gfx_note_border;
+        visual_gfx_restart_note->data.label.font.colour = visual_gfx_note_text;
+    }
+}
+// ----------------------------------------------------------------------------------------
+// Binding resolver and panel lifecycle
+// ----------------------------------------------------------------------------------------
+// Resolve the panel's binding names ("postfx.*" style parameters and preset chips, "cam.*" camera fields and "gfx.*"
+// graphics options) to the
 // query / write shims above; anything else is unresolved.
 static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderContext *ctx)
 {
@@ -387,6 +478,35 @@ static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderConte
         {"cam.pointer", VISUAL_CAM_POINTER, false},
         {"cam.depth", VISUAL_CAM_DEPTH, false},
     };
+    static const struct { const char *name; int key; BindingQueryFn query; } chip_sources[] = {
+        {"postfx.style.none", POSTFX_STYLE_NONE, Visual_QueryStyleChip},
+        {"postfx.style.16bit", POSTFX_STYLE_16BIT, Visual_QueryStyleChip},
+        {"postfx.style.8bit", POSTFX_STYLE_8BIT, Visual_QueryStyleChip},
+        {"gfx.msaa", VISUAL_GFX_MSAA, Visual_QueryGraphicsChip},
+        {"gfx.vsync", VISUAL_GFX_VSYNC, Visual_QueryGraphicsChip},
+    };
+    for (size_t i = 0; binding_string && i < ARRAY_COUNT(chip_sources); i++)
+    {
+        // A chip's highlight: a read-only BIND_INT query (its click is wired in C).
+        if (!strcmp(binding_string, chip_sources[i].name))
+        {
+            return (UIBinding){
+                .kind = UI_BIND_SRC_QUERY,
+                .query = chip_sources[i].query,
+                .query_key = chip_sources[i].key,
+                .value_type = BIND_INT,
+            };
+        }
+    }
+    if (binding_string && !strcmp(binding_string, "gfx.fps_cap"))
+    {
+        return (UIBinding){
+            .kind = UI_BIND_SRC_QUERY,
+            .query = Visual_QueryFpsCap,
+            .value_type = BIND_INT,
+            .write = Visual_WriteFpsCap,
+        };
+    }
     if (binding_string)
     {
         for (size_t i = 0; i < ARRAY_COUNT(postfx_sources); i++)
@@ -450,6 +570,7 @@ void InitVisualPanel(void)
     }
     Visual_RegisterStyleElements(root);
     Visual_RegisterCameraElements(root);
+    Visual_RegisterGraphicsElements(root);
     UpdateUISpace(visual_panel->root, visual_panel->seed_box);
 }
 
@@ -460,24 +581,22 @@ void DestroyVisualPanel(void)
     visual_panel = NULL;
     ViewHostSystem_Destroy(panel);
 
-    for (int i = 0; i < VISUAL_STYLE_CHIP_COUNT; i++)
-    {
-        visual_style_chip[i] = NULL;
-    }
     visual_camera_view = NULL;
+    visual_gfx_restart_note = NULL;
     for (int i = 0; i < VISUAL_CAM_FIELD_COUNT; i++)
     {
         visual_camera_text[i][0] = '\0';
     }
 }
 
-// Refresh the STYLE chip highlights and (while shown) the CAMERA readouts, then draw the panel.
+// Refresh (while shown) the CAMERA readouts and the GRAPHICS restart note, then draw the panel (the chips are bound, so
+// the view host's binding refresh highlights them).
 void DrawVisualPanel(void)
 {
     if (visual_panel)
     {
-        Visual_RefreshStyleChips();
         Visual_RefreshCamera();
+        Visual_RefreshRestartNote();
         ViewHostSystem_Draw(visual_panel);
     }
 }

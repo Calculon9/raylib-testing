@@ -496,14 +496,32 @@ void DrawTextureInWorld(TextureId texture_id, Vector2d world_centre, Vector2d wo
     Gfx_DrawTexture(texture_id, pixel_centre, (Vector2d){pixel_w, pixel_h}, angle_deg, tint);
 }
 
+// Pixels per world unit at a point. Along an ISO-DEPTH ground direction (one perpendicular to the gradient of w, which
+// is the screen-horizontal direction) the projection is just a scale of 1/w, so the screen distance between two ground
+// points a unit apart on that line is the scale, unaffected by the foreshortening along the view direction.
+float ScreenScaleAtPoint(Matrix3x3 matrix, Vector2d point)
+{
+    if (MatrixIsProjective(matrix) && MatrixW_3x3_Vector2d(matrix, point) <= 0.0f)
+    {
+        return 0.0f; // Behind the camera: no meaningful scale
+    }
+    // Unit vector along the iso-depth line: perpendicular to the w gradient (col1.z, col2.z). An affine matrix has no
+    // gradient, so the world's x axis is used (as HeightColumnForDrawing does).
+    Vector2d gradient = {matrix.col1.z, matrix.col2.z};
+    float gradient_length = VectorMagnitude_2d(gradient);
+    Vector2d iso_direction = gradient_length > 0.000001f
+                                 ? (Vector2d){-gradient.y / gradient_length, gradient.x / gradient_length}
+                                 : (Vector2d){1.0f, 0.0f};
+    // The screen distance between two points a unit apart along that line, centred on the point.
+    Vector2d side_a = TransformCoordinates(matrix, VectorSum_2d(point, VectorScale_2d(iso_direction, 0.5f)));
+    Vector2d side_b = TransformCoordinates(matrix, VectorSum_2d(point, VectorScale_2d(iso_direction, -0.5f)));
+    return VectorMagnitude_2d(VectorDiff_2d(side_a, side_b));
+}
+
 // Work out where a standing sprite lands on screen under a PROJECTIVE (tilted camera) matrix: the
 // projected feet, the sprite's pixel size and its depth. Returns false for an affine matrix (no
 // depth, nothing stands up) or a sprite on/behind the near plane. Shared by drawing and picking so
-// the two can never disagree about where a sprite is.
-//
-// Pixels per world unit at depth: along an ISO-DEPTH ground direction (one perpendicular to the
-// gradient of w, which is the screen-horizontal direction) the projection is just a scale of 1/w, so
-// the screen distance between two ground points a unit apart on that line is the scale we want.
+// the two can never disagree about where a sprite is. Its pixel size is its world size times ScreenScaleAtPoint.
 static bool ResolveUprightSpriteOnScreen(Vector2d ground_position, Vector2d world_size,
                                          Matrix3x3 space_to_pixel_mtx, Vector2d *out_feet,
                                          Vector2d *out_pixel_size, float *out_depth)
@@ -519,18 +537,7 @@ static bool ResolveUprightSpriteOnScreen(Vector2d ground_position, Vector2d worl
         return false; // On or behind the near plane.
     }
 
-    // Unit vector along the iso-depth line: perpendicular to the w gradient (col1.z, col2.z).
-    Vector2d gradient = {space_to_pixel_mtx.col1.z, space_to_pixel_mtx.col2.z};
-    float gradient_length = VectorMagnitude_2d(gradient);
-    Vector2d iso_direction = gradient_length > 0.000001f
-                                 ? (Vector2d){-gradient.y / gradient_length, gradient.x / gradient_length}
-                                 : (Vector2d){1.0f, 0.0f};
-
-    Vector2d side_a = TransformCoordinates(space_to_pixel_mtx,
-                                           VectorSum_2d(ground_position, VectorScale_2d(iso_direction, 0.5f)));
-    Vector2d side_b = TransformCoordinates(space_to_pixel_mtx,
-                                           VectorSum_2d(ground_position, VectorScale_2d(iso_direction, -0.5f)));
-    float pixels_per_unit = VectorMagnitude_2d(VectorDiff_2d(side_a, side_b));
+    float pixels_per_unit = ScreenScaleAtPoint(space_to_pixel_mtx, ground_position);
 
     *out_feet = TransformCoordinates(space_to_pixel_mtx, ground_position);
     *out_pixel_size = (Vector2d){world_size.x * pixels_per_unit, world_size.y * pixels_per_unit};
@@ -882,9 +889,14 @@ void ExtrudedProfileRing(const Vector2d *vertices, int count, float scale, Vecto
 //
 // Wireframe (true): every edge of the mesh, front or back, top ring included; it relies only on the mesh, so it can
 // be drawn without the face pass (it does not read s_profile_front).
-static void DrawProfileEdges(const ProfileMesh *mesh, bool wireframe, ColourRgba colour)
+//
+// Lines are line_width screen pixels wide; a width of 0 (or less) draws nothing.
+static void DrawProfileEdges(const ProfileMesh *mesh, bool wireframe, ColourRgba colour, float line_width)
 {
-    const float line_width = 1.0f;
+    if (line_width <= 0.0f)
+    {
+        return;
+    }
     const int count = mesh->count;
     const bool straight = (mesh->ring_count == 2);
     const int bands = mesh->ring_count - 1;
@@ -937,16 +949,15 @@ void DrawExtrudedProfileWireframe(const Vector2d *vertices, int count, const Ext
     ProfileMesh *mesh = &s_profile_mesh;
     if (BuildProfileMesh(mesh, vertices, count, rings, ring_count, matrix, up_column))
     {
-        DrawProfileEdges(mesh, true, colour);
+        DrawProfileEdges(mesh, true, colour, 1.0f); // The editor's wireframe is always a hairline
     }
 }
 
 void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRing *rings, int ring_count,
-                         Matrix3x3 matrix, Vector3d up_column, ColourRgba fill, ColourRgba line,
-                         const SceneLight *light, const ExtrusionFace *const *wall_faces)
+                         Matrix3x3 matrix, Vector3d up_column, const ExtrusionLook *look)
 {
     ProfileMesh *mesh = &s_profile_mesh;
-    if (!light || !BuildProfileMesh(mesh, vertices, count, rings, ring_count, matrix, up_column))
+    if (!look || !look->light || !BuildProfileMesh(mesh, vertices, count, rings, ring_count, matrix, up_column))
     {
         return; // Flat top-down (or nothing to draw): the caller draws the plain footprint.
     }
@@ -1034,9 +1045,9 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
         {
             normal = (Vector3d){normal.x / length, normal.y / length, normal.z / length};
         }
-        float shade = ProfileFaceShade(normal, light);
+        float shade = ProfileFaceShade(normal, look->light);
 
-        const ExtrusionFace *texture = wall_faces ? wall_faces[i] : NULL;
+        const ExtrusionFace *texture = look->wall_faces ? look->wall_faces[i] : NULL;
         if (texture && texture->texture_id != INVALID_TEXTURE_ID)
         {
             // u: STRETCH 0 .. 1 across the column; TILE in tiles along the perimeter; WRAP the fraction of the
@@ -1071,14 +1082,14 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
         else
         {
             // A face with its own colour (an untextured material slot) is painted in it, otherwise in the solid's fill.
-            ColourRgba base = (texture && texture->colour.a > 0) ? texture->colour : fill;
+            ColourRgba base = (texture && texture->colour.a > 0) ? texture->colour : look->fill;
             ColourRgba face_colour = {ShadeChannel(base.r, shade), ShadeChannel(base.g, shade),
                                       ShadeChannel(base.b, shade), base.a};
             FillScreenPolygon(corners, 4, face_colour);
         }
     }
 
-    DrawProfileEdges(mesh, false, line);
+    DrawProfileEdges(mesh, false, look->line, look->line_width);
 }
 
 bool ExtrudedProfileHitTest(const Vector2d *vertices, int count, const ExtrusionRing *rings, int ring_count,

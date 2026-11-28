@@ -48,6 +48,7 @@
         .capabilities = ENTITY_CAPABILITY_NONE,                                                   \
         .constraints = ENTITY_CONSTRAINT_NONE,                                                    \
         .gravity_scale = 1.0f,                                                                    \
+        .line_width = NEWTONOID_DEFAULT_LINE_WIDTH,                                               \
         .line_colour = COLOUR_GAME_INK_RGBA,                                                      \
         .fill_colour = COLOUR_GAME_TERRACOTTA_RGBA                                                \
     }
@@ -103,7 +104,7 @@ static bool LookupConstraintBit(const char *lower_name, int *out_bit)
 // Known keys, used to warn about anything else (a typo would otherwise be silently ignored).
 static const char *const s_top_keys[] = {"schema_version", "name", "shape", "mass", "damage", "pierce",
                                          "lifetime_seconds", "collides_with", "capabilities", "constraints", "visible", "selectable",
-                                         "line_colour", "fill_colour", "sprite", "gravity_scale"};
+                                         "line_colour", "fill_colour", "line_width", "sprite", "gravity_scale"};
 static const char *const s_shape_keys[] = {"type", "radius", "vertices"};
 static const char *const s_damage_keys[] = {"amount", "type"};
 
@@ -400,6 +401,14 @@ static bool DecodeTemplate(const cJSON *root, const char *file_path, ProjectileD
     {
         LOG_WARN("Projectile template '%s': gravity_scale must be a number from -100 to 100; using 1.\n", file_path);
         result.gravity_scale = 1.0f;
+    }
+    // Optional "line_width" (default 1, 0 = no outline). Invalid warns and keeps the default.
+    if (cJSON_GetObjectItemCaseSensitive(root, "line_width") &&
+        !ReadPrefabFloatMember(root, "line_width", 0.0, NEWTONOID_MAX_LINE_WIDTH, &result.line_width))
+    {
+        LOG_WARN("Projectile template '%s': line_width must be a number from 0 to %.0f; using 1.\n", file_path,
+                 (double)NEWTONOID_MAX_LINE_WIDTH);
+        result.line_width = NEWTONOID_DEFAULT_LINE_WIDTH;
     }
     ReadTemplateColour(root, "line_colour", file_path, &result.line_colour);
     ReadTemplateColour(root, "fill_colour", file_path, &result.fill_colour);

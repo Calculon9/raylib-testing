@@ -101,6 +101,12 @@ void SceneEntityCodec_Write(SceneWriteCtx *ctx, const Newtonoid2d *entity, int s
     SceneWrite_Colour(ctx, entity->line_colour);
     SceneWrite_Printf(ctx, ",\"fill\":");
     SceneWrite_Colour(ctx, entity->fill_colour);
+    // Line width: written only when it differs from the default, so ordinary scenes are unchanged.
+    if (entity->line_width != NEWTONOID_DEFAULT_LINE_WIDTH)
+    {
+        SceneWrite_Printf(ctx, ",\"line_width\":");
+        SceneWrite_Float(ctx, entity->line_width);
+    }
 
     // Roles, collision mask, capabilities and constraints as the same lower-case names the prefabs use.
     size_t count = EntityRoleFlags_ToNames(entity->roles, names, sizeof names / sizeof names[0]);
@@ -343,6 +349,7 @@ bool SceneEntityCodec_Parse(SceneLoadCtx *ctx, const cJSON *json, SceneEntityRec
     ok = ok && SceneJson_Float(json, "sleep_timer", &out->sleep_timer, 0.0f);
     ok = ok && SceneJson_Colour(json, "line", &out->line_colour, COLOUR_LINE_DEFAULT);
     ok = ok && SceneJson_Colour(json, "fill", &out->fill_colour, COLOUR_FILL_DEFAULT);
+    ok = ok && SceneJson_Float(json, "line_width", &out->line_width, NEWTONOID_DEFAULT_LINE_WIDTH); // absent = hairline
     ok = ok && SceneJson_Flags(json, "roles", SceneFlag_Role, ENTITY_ROLE_NEWTONOID, &roles, &unknown);
     ok = ok && SceneJson_Flags(json, "collides_with", SceneFlag_Role, ENTITY_DEFAULT_COLLISION_ROLE_MASK,
                                &collides_with, &unknown);
@@ -448,6 +455,7 @@ bool SceneEntityCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_i
     entity.parent_offset = record->parent_offset;
     entity.line_colour = record->line_colour;
     entity.fill_colour = record->fill_colour;
+    entity.line_width = Newtonoid_ClampLineWidth(record->line_width);
     entity.roles = record->roles;
     entity.collision_role_mask = record->collides_with;
     entity.capabilities = record->capabilities;

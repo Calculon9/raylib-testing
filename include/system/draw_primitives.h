@@ -66,6 +66,11 @@ Matrix3x3 RaiseMatrix(Matrix3x3 matrix, Vector3d up_column, float height);
 // raised body is drawn above its shadow). Used to draw airborne bodies (z > 0) under either camera.
 Vector3d HeightColumnForDrawing(Matrix3x3 matrix, Vector3d height_column);
 
+// How many pixels one world unit covers at `point` under `matrix`, measured along the line of constant depth (the
+// direction the ground is not foreshortened), so it includes the zoom, the world's scale and, under a projective
+// matrix, the point's depth. Used to size standing sprites and to scale outline widths. 0 behind the camera.
+float ScreenScaleAtPoint(Matrix3x3 matrix, Vector2d point);
+
 // How a face of an extruded solid is painted (see DrawExtrudedProfile): a texture, or a flat colour.
 typedef enum ExtrusionTextureMapping
 {
@@ -82,23 +87,34 @@ typedef struct ExtrusionFace
     ColourRgba colour; // Used when there is no texture: the face's flat colour (alpha 0 = the solid's fill colour)
 } ExtrusionFace;
 
+// How an extruded solid is painted (everything DrawExtrudedProfile needs besides its shape and matrix), so a new look
+// option is one field here rather than another parameter on every call.
+typedef struct ExtrusionLook
+{
+    ColourRgba fill;                        // Face colour (shaded per face) where a wall has no face of its own
+    ColourRgba line;                        // Outline colour
+    float line_width;                       // Outline width in screen pixels; 0 = no outline
+    const SceneLight *light;                // Directional light that shades the faces (required)
+    const ExtrusionFace *const *wall_faces; // One entry per footprint edge, or NULL (see DrawExtrudedProfile)
+} ExtrusionLook;
+
 // Draw the SIDES of an extruded solid: the footprint `vertices` (world-local, `count` of them, in the same space as
 // `matrix`) stacked as `rings` (Extrusion_BuildRings: each the footprint scaled about its centroid and lifted to a height),
-// with a face joining each ring to the next along every footprint edge. Back faces are culled and the rest drawn far to
-// near, which is exact for a convex solid. Each face is shaded by the directional `light` (a vertical face: ambient,
-// plus strength when it faces the sun; an upward face blends toward the plain fill colour) and filled with `fill`, or
-// textured. After the faces, the silhouette is outlined in `line`, plus every crease of a straight-sided solid (two
-// rings); a curved solid's inner edges are not outlined.
+// with a face joining each ring to the next along every footprint edge, painted as `look` says. Back faces are culled
+// and the rest drawn far to near, which is exact for a convex solid. Each face is shaded by the directional light (a
+// vertical face: ambient, plus strength when it faces the sun; an upward face blends toward the plain fill colour) and
+// filled with the fill colour, or textured. After the faces, the silhouette is outlined in the line colour and width,
+// plus every crease of a straight-sided solid (two rings); a curved solid's inner edges are not outlined.
 // Draw the roof afterwards (the top ring, ExtrudedProfileRing, with the matrix raised to its height). Does nothing under
 // an affine (flat top-down) matrix, where the footprint is just drawn flat.
 //
-// `wall_faces` (may be NULL) holds one entry per footprint edge; entry i paints every face above edge i (wall i): in
-// its own flat colour when it has no texture (still shaded), otherwise textured instead of filled: STRETCH one copy per wall, TILE every tile_size world units with u along the perimeter (tiles
-// continue round corners) and v up the profile, WRAP one copy once round the perimeter (seam at the first vertex) and up
-// the full profile. The texture is tinted by texture->tint times the face's shade.
+// `look->wall_faces` (may be NULL) holds one entry per footprint edge; entry i paints every face above edge i (wall i):
+// in its own flat colour when it has no texture (still shaded), otherwise textured instead of filled: STRETCH one copy
+// per wall, TILE every tile_size world units with u along the perimeter (tiles continue round corners) and v up the
+// profile, WRAP one copy once round the perimeter (seam at the first vertex) and up the full profile. The texture is
+// tinted by texture->tint times the face's shade.
 void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRing *rings, int ring_count,
-                         Matrix3x3 matrix, Vector3d up_column, ColourRgba fill, ColourRgba line,
-                         const SceneLight *light, const ExtrusionFace *const *wall_faces);
+                         Matrix3x3 matrix, Vector3d up_column, const ExtrusionLook *look);
 
 // Draw every edge of the extruded solid's ring mesh (front and back faces, top ring included) in `colour`, as a
 // wireframe over the drawn solid: the geometry editor's view of the selected entity. Nothing under an affine matrix.

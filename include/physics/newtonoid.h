@@ -78,6 +78,7 @@ typedef struct Newtonoid2d
     Vector2d parent_offset;   // Relative to parent (only used for child entities)
     ColourRgba line_colour;  // Outline color
     ColourRgba fill_colour;  // Fill color
+    float line_width;        // Outline width in screen pixels (NEWTONOID_DEFAULT_LINE_WIDTH; 0 = no outline)
     ShapeType shape_type;    // Shape classification for collision algorithms
     int edge_count;          // Cached edge count
     EntityRoleFlags roles;                         // Semantic roles assigned to this entity
@@ -107,6 +108,9 @@ typedef struct Newtonoid2dParams
     // params keep the default of 1.
     bool has_gravity_scale;
     float gravity_scale;
+    // Outline width in pixels (see Newtonoid2d.line_width). Applied only when has_line_width is set, like gravity_scale.
+    bool has_line_width;
+    float line_width;
     ShapeType shape_type;
     ColourRgba line_colour;
     ColourRgba fill_colour;
@@ -153,6 +157,12 @@ Newtonoid2d CreateNewtonoid2d_Primitive(ShapeType shape_type, NewtonoidPrimitive
                                          float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration);
 void RebuildNewtonoidGeometry(Newtonoid2d *object);
 void SyncNewtonoidRotation(Newtonoid2d *object);
+
+// Outline width (Newtonoid2d.line_width), in screen pixels: the default hairline and the widest allowed.
+#define NEWTONOID_DEFAULT_LINE_WIDTH 2.0f
+#define NEWTONOID_MAX_LINE_WIDTH 32.0f
+// Clamp an outline width into [0, NEWTONOID_MAX_LINE_WIDTH]; a non-finite value gives the default.
+float Newtonoid_ClampLineWidth(float line_width);
 Vector2d CalcVelocityAtPoint(const Newtonoid2d *body, Vector2d radius);
 // Advance one step. height_gravity is the body's world's height gravity (before the body's own gravity_scale).
 void CalcVectors(Newtonoid2d *object, float deltaTime, float height_gravity);

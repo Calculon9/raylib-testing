@@ -1149,6 +1149,19 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 		return false;
 	}
 
+	// Optional top-level "line_width": the outline width in screen pixels (0 = no outline, up to
+	// NEWTONOID_MAX_LINE_WIDTH). Absent keeps the default hairline; any other value rejects the prefab.
+	if (cJSON_GetObjectItemCaseSensitive(root, "line_width"))
+	{
+		if (!ReadPrefabFloatMember(root, "line_width", 0.0, NEWTONOID_MAX_LINE_WIDTH, &params.physics.line_width))
+		{
+			LOG_WARN("Prefab '%s': line_width must be a number from 0 to %.0f; prefab rejected.\n", prefab_id->valuestring,
+					 (double)NEWTONOID_MAX_LINE_WIDTH);
+			return false;
+		}
+		params.physics.has_line_width = true;
+	}
+
 	// Detect and parse portal component if present.
 	const cJSON *portal = cJSON_GetObjectItemCaseSensitive(components, "portal");
 	if (cJSON_IsObject(portal))

@@ -1,7 +1,8 @@
-﻿{
+{
   "schema_version": 1,
   "name": "",
   "prefab_id": "hex_wedge_0",
+  "line_width": 2.0,
   "preset": "standard",
   "components": {
     "physics": {

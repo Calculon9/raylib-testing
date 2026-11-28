@@ -47,6 +47,7 @@ typedef struct ProjectileDefinition
     float gravity_scale;            // How strongly gravity pulls each spawned projectile (1 = normal, 0 = flies flat)
     ColourRgba line_colour;
     ColourRgba fill_colour;
+    float line_width;               // Outline width of each spawned projectile, in pixels (default 1)
     bool has_sprite;        // True when the template has a usable texture (otherwise the coloured triangle is drawn)
     SpriteComponent sprite; // Resolved at load: TextureId handle plus size, offset and tint. Visual only (the collider stays the shape). Valid only when has_sprite
 } ProjectileDefinition;

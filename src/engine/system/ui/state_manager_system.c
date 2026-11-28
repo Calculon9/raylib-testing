@@ -176,6 +176,7 @@ typedef struct StateManagerUI
     UIElement *material_tint_tbox[MATERIAL_MAX_SLOTS];       // Texture tint
     UIElement *look_fill_tbox;                               // LOOK: the entity's base fill colour
     UIElement *look_line_tbox;                               // LOOK: the entity's base outline colour
+    UIElement *look_line_width_tbox;                         // LOOK: the entity's outline width (pixels)
     UIElement *material_add_button;                          // + ADD SLOT
 
     // Extrusion field (EXTRUSION body of the COMP view); binding-owned (dynamic query/write)
@@ -1150,6 +1151,32 @@ static bool StateManager_WriteLookField(int key, BindingValue value)
     return true;
 }
 
+// DYNAMIC read of the selected entity's outline width (pixels). BIND_NONE with no selection.
+static BindingValue StateManager_QueryLookLineWidth(int key)
+{
+    (void)key;
+    Newtonoid2d *object = StateManager_SelectedObject();
+    if (!object)
+    {
+        return (BindingValue){ .type = BIND_NONE };
+    }
+    return (BindingValue){ .type = BIND_FLOAT, .as.f = object->line_width };
+}
+
+// DYNAMIC write of the outline width. Clamped to [0, NEWTONOID_MAX_LINE_WIDTH] (the field re-reads the clamped value);
+// anything that is not a number is refused and the field reverts.
+static bool StateManager_WriteLookLineWidth(int key, BindingValue value)
+{
+    (void)key;
+    Newtonoid2d *object = StateManager_SelectedObject();
+    if (!object || value.type != BIND_FLOAT || !isfinite(value.as.f))
+    {
+        return false;
+    }
+    object->line_width = Newtonoid_ClampLineWidth(value.as.f);
+    return true;
+}
+
 // DYNAMIC read for one slot chip: 1 (amber) when the slot uses that mapping or has that coverage flag, else 0.
 static BindingValue StateManager_QueryMaterialChip(int key)
 {
@@ -2099,6 +2126,9 @@ static void StateManager_RegisterElements(UIElement *root)
                        LOOK_FIELD_FILL);
     BindTextboxDynamic(s_sm_ui.look_line_tbox, BIND_STRING, 0, StateManager_QueryLookField, StateManager_WriteLookField,
                        LOOK_FIELD_LINE);
+    s_sm_ui.look_line_width_tbox = StateManager_Find(root, "sm_look_line_width");
+    BindTextboxDynamic(s_sm_ui.look_line_width_tbox, BIND_FLOAT, 1, StateManager_QueryLookLineWidth,
+                       StateManager_WriteLookLineWidth, 0);
 
     s_sm_ui.material_add_button = StateManager_Find(root, "sm_mat_add_slot");
     if (s_sm_ui.material_add_button)
@@ -2425,6 +2455,7 @@ static void RefreshPhysView(Newtonoid2d *object)
         }
         WriteTextboxText(s_sm_ui.look_fill_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.look_line_tbox, UI_NO_VALUE_TEXT);
+        WriteTextboxText(s_sm_ui.look_line_width_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.extrusion_height_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.extrusion_top_scale_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.extrusion_segments_tbox, UI_NO_VALUE_TEXT);
@@ -2725,6 +2756,7 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.material_colour_tbox[0], s_sm_ui.material_colour_tbox[1], s_sm_ui.material_colour_tbox[2],
         s_sm_ui.material_colour_tbox[3], s_sm_ui.material_tint_tbox[0], s_sm_ui.material_tint_tbox[1],
         s_sm_ui.material_tint_tbox[2], s_sm_ui.material_tint_tbox[3], s_sm_ui.look_fill_tbox, s_sm_ui.look_line_tbox,
+        s_sm_ui.look_line_width_tbox,
         s_sm_ui.extrusion_height_tbox, s_sm_ui.extrusion_top_scale_tbox, s_sm_ui.extrusion_segments_tbox,
         s_sm_ui.light_heading_tbox, s_sm_ui.light_strength_tbox, s_sm_ui.light_ambient_tbox,
     };

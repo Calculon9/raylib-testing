@@ -17,14 +17,14 @@ typedef struct
 
 static VertexHandleTarget vertex_handle_target = {0};
 
-static bool GeometryEditor_IsEnabled(const World2d *world, const Newtonoid2d *selected_object)
+// Whether the geometry editor acts on selected_object: the toolbar toggle is on and there is a selection.
+static bool GeometryEditor_IsEnabled(const Newtonoid2d *selected_object)
 {
     // Geometry editing is gated on the independent UIState flag (driven by the toolbar toggle)
     // AND a live selection: the editor only ever operates on the selected object, so a NULL
     // selection can never be edited. selected_object is already existence-validated by
     // UIState_GetSelectedObject at the call sites, so a NULL check here is equivalent to (and far
     // cheaper than) a universe-wide entity scan.
-    (void)world;
     return UIState_IsGeometryEditActive() && (selected_object != NULL);
 }
 
@@ -39,7 +39,7 @@ static void RefreshObjectGeometry(World2d *world, Newtonoid2d *object,
 
 static bool GeometryEditor_TryBeginDrag(World2d *world, Vector2d pixel_coords, Newtonoid2d *object)
 {
-    if (!GeometryEditor_IsEnabled(world, object) || !object ||
+    if (!GeometryEditor_IsEnabled(object) ||
         object->surface.surface_vectors.count == 0)
     {
         LOG_INFO("Geometry editor hit-test skipped: world=%p object=%p mode=%d view=%d\n",
@@ -78,7 +78,7 @@ static bool GeometryEditor_TryBeginDrag(World2d *world, Vector2d pixel_coords, N
 static bool GeometryEditor_UpdateDrag(World2d *world, Vector2d pixel_coords, Newtonoid2d *selected_object)
 {
     DragInteractionState *drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
-    if (!GeometryEditor_IsEnabled(world, selected_object))
+    if (!GeometryEditor_IsEnabled(selected_object))
     {
         DragInteraction_ClearCapture(drag_ctx);
         return false;
@@ -148,7 +148,7 @@ InputRouteResult UpdateGeometryEditor(World2d *world, const InputFrame *input)
     {
         LOG_INFO("Editor input begin: down=%d enabled=%d kind=%d target=%p capture=%d hold=%d mouse=(%.1f,%.1f)\n",
                  input->left_down,
-                 GeometryEditor_IsEnabled(world, selected_object),
+                 GeometryEditor_IsEnabled(selected_object),
                  drag_ctx->target_kind,
                  drag_ctx->target,
                  drag_ctx->has_capture,
@@ -157,7 +157,7 @@ InputRouteResult UpdateGeometryEditor(World2d *world, const InputFrame *input)
                  pixel_coords.y);
     }
 
-    if (!GeometryEditor_IsEnabled(world, selected_object))
+    if (!GeometryEditor_IsEnabled(selected_object))
     {
         if (drag_ctx->has_capture && drag_ctx->target_kind == DRAG_TARGET_VERTEX_HANDLE)
         {
@@ -221,15 +221,15 @@ InputRouteResult UpdateGeometryEditor(World2d *world, const InputFrame *input)
 
 bool GeometryEditor_ShowsWireframe(const Newtonoid2d *entity)
 {
-    // Same gate as the vertex handles: editing on and this is the selection (a NULL entity never matches).
-    return entity != NULL && GeometryEditor_IsEnabled(NULL, (Newtonoid2d *)entity) &&
+    // Same gate as the vertex handles: editing on and this is the selection (the gate rejects a NULL entity).
+    return GeometryEditor_IsEnabled(entity) &&
            UIState_GetSelectedObject() == entity;
 }
 
 void GeometryEditor_DrawHandles(const World2d *world, Camera2d *universe_camera)
 {
     Newtonoid2d *object = UIState_GetSelectedObject();
-    if (!GeometryEditor_IsEnabled(world, object) || object == NULL ||
+    if (!GeometryEditor_IsEnabled(object) ||
         object->surface.surface_vectors.count == 0)
     {
         return;
