@@ -31,6 +31,7 @@ static int loc_dither = -1;
 static int loc_palette = -1;      // uPalette[16] (vec3)
 static int loc_palette_size = -1; // uPaletteSize: colours in use, 0 = no palette
 static int loc_palette_mode = -1; // uPaletteMode: 0 nearest, 1 ramp
+static int loc_crt = -1;          // uCrt: the CRT effect strengths (curve, scanline, grille, vignette)
 
 // Build the full fragment shader (platform header + body) and compile it. The header declares the
 // version, the in/out variables and the FRAG_TEXCOORD / OUT_COLOUR #defines the body is written
@@ -79,6 +80,7 @@ bool PostFXBackend_Init(const char *shader_body)
     loc_palette = GetShaderLocation(backend_shader, "uPalette");
     loc_palette_size = GetShaderLocation(backend_shader, "uPaletteSize");
     loc_palette_mode = GetShaderLocation(backend_shader, "uPaletteMode");
+    loc_crt = GetShaderLocation(backend_shader, "uCrt");
     backend_shader_loaded = true;
     return true;
 }
@@ -161,7 +163,8 @@ void PostFXBackend_EndTarget(void)
     EndTextureMode(); // Flushes the batch with the scale transform still applied, then resets it.
 }
 
-void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float scale, const PostFxParams *params)
+void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float scale, const PostFxParams *params,
+                           const PostFxCrt *crt)
 {
     if (backend_current_slot < 0 || !IsRenderTextureValid(backend_targets[backend_current_slot]))
     {
@@ -177,9 +180,19 @@ void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float s
     Rectangle source = {0.0f, 0.0f, width, -height};
     Rectangle dest = {(float)region_origin.x, (float)region_origin.y, width * scale, height * scale};
     BeginScissorMode((int)region_origin.x, (int)region_origin.y, (int)region_size.x, (int)region_size.y);
-    if (params)
+    static const PostFxParams neutral = {0}; // No levels, palette or dither: the shader leaves the colours alone
+    if (params || crt)
     {
-        // Retro layer: through the quantise / dither shader.
+        // Retro layer and / or the CRT effect: through the shader.
+        params = params ? params : &neutral;
+        float crt_value[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        if (crt)
+        {
+            crt_value[0] = crt->curve;
+            crt_value[1] = crt->scanline;
+            crt_value[2] = crt->grille;
+            crt_value[3] = crt->vignette;
+        }
         float tex_size[2] = {width, height};
         SetShaderValue(backend_shader, loc_tex_size, tex_size, SHADER_UNIFORM_VEC2);
         SetShaderValue(backend_shader, loc_levels, &params->colour_levels, SHADER_UNIFORM_FLOAT);
@@ -188,6 +201,7 @@ void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float s
         float palette_mode = (float)params->palette_mode;
         SetShaderValue(backend_shader, loc_palette_size, &palette_size, SHADER_UNIFORM_FLOAT);
         SetShaderValue(backend_shader, loc_palette_mode, &palette_mode, SHADER_UNIFORM_FLOAT);
+        SetShaderValue(backend_shader, loc_crt, crt_value, SHADER_UNIFORM_VEC4);
         if (params->palette_count > 0)
         {
             // The array is sent as consecutive vec3 values from element 0 (only the colours in use).

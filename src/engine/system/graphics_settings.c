@@ -26,6 +26,9 @@ this module only remembers the choices.
 #define KEY_RENDER_STYLE "render_style"
 #define KEY_RENDER_SCALE "render_scale"
 #define KEY_MIN_LINE_WIDTH "min_line_width"
+#define KEY_CRT_LEGACY "crt" // Older files: one CRT switch, read as every CRT effect
+#define KEY_CEL "cel"
+#define KEY_CEL_BANDS "cel_bands"
 
 // Live settings, starting at the defaults used when there is no settings file.
 static GraphicsSettings s_settings = {.msaa = true,
@@ -33,7 +36,9 @@ static GraphicsSettings s_settings = {.msaa = true,
                                       .fps_cap = 60,
                                       .render_style = POSTFX_STYLE_OFF,
                                       .render_scale = 1.0f,
-                                      .min_line_width = 1.0f};
+                                      .min_line_width = 1.0f,
+                                      .cel = false,
+                                      .cel_bands = 3};
 
 // The restart-only values the window was created with (set by GraphicsSettings_ApplyWindowFlags).
 static bool s_window_msaa = true;
@@ -70,6 +75,28 @@ static float ClampMinLineWidth(float min_line_width)
     return fminf(fmaxf(min_line_width, GRAPHICS_MIN_LINE_WIDTH_MIN), GRAPHICS_MIN_LINE_WIDTH_MAX);
 }
 
+// settings.json key of each CRT effect, indexed by GraphicsCrtPart.
+static const char *const s_crt_keys[GRAPHICS_CRT_PART_COUNT] = {"crt_curve", "crt_scanlines", "crt_grille",
+                                                                "crt_vignette"};
+
+// Hand the CRT effects to the post-process pass: each on at its standard strength, off at 0.
+static void ApplyCrt(void)
+{
+    PostFX_SetCrt((PostFxCrt){
+        .curve = s_settings.crt[GRAPHICS_CRT_CURVE] ? POSTFX_CRT_CURVE : 0.0f,
+        .scanline = s_settings.crt[GRAPHICS_CRT_SCANLINES] ? POSTFX_CRT_SCANLINE : 0.0f,
+        .grille = s_settings.crt[GRAPHICS_CRT_GRILLE] ? POSTFX_CRT_GRILLE : 0.0f,
+        .vignette = s_settings.crt[GRAPHICS_CRT_VIGNETTE] ? POSTFX_CRT_VIGNETTE : 0.0f,
+    });
+}
+
+// Clamp a cel band count into [MIN, MAX].
+static int ClampCelBands(int bands)
+{
+    return bands < GRAPHICS_CEL_BANDS_MIN ? GRAPHICS_CEL_BANDS_MIN
+                                          : (bands > GRAPHICS_CEL_BANDS_MAX ? GRAPHICS_CEL_BANDS_MAX : bands);
+}
+
 // The settings-file name of a render style: its catalogue name, the same name the scene file uses.
 static const char *RenderStyleName(int style)
 {
@@ -91,6 +118,12 @@ static void SaveSettings(void)
     cJSON_AddStringToObject(root, KEY_RENDER_STYLE, RenderStyleName(s_settings.render_style));
     cJSON_AddNumberToObject(root, KEY_RENDER_SCALE, s_settings.render_scale);
     cJSON_AddNumberToObject(root, KEY_MIN_LINE_WIDTH, s_settings.min_line_width);
+    for (int part = 0; part < GRAPHICS_CRT_PART_COUNT; part++)
+    {
+        cJSON_AddBoolToObject(root, s_crt_keys[part], s_settings.crt[part]);
+    }
+    cJSON_AddBoolToObject(root, KEY_CEL, s_settings.cel);
+    cJSON_AddNumberToObject(root, KEY_CEL_BANDS, s_settings.cel_bands);
 
     char *text = cJSON_Print(root); // Formatted, so the file is easy to read and edit by hand
     if (!text || !FS_WriteFileText(GRAPHICS_SETTINGS_PATH, text))
@@ -123,6 +156,9 @@ void GraphicsSettings_Load(void)
         const cJSON *render_style = cJSON_GetObjectItemCaseSensitive(root, KEY_RENDER_STYLE);
         const cJSON *render_scale = cJSON_GetObjectItemCaseSensitive(root, KEY_RENDER_SCALE);
         const cJSON *min_line_width = cJSON_GetObjectItemCaseSensitive(root, KEY_MIN_LINE_WIDTH);
+        const cJSON *crt_legacy = cJSON_GetObjectItemCaseSensitive(root, KEY_CRT_LEGACY);
+        const cJSON *cel = cJSON_GetObjectItemCaseSensitive(root, KEY_CEL);
+        const cJSON *cel_bands = cJSON_GetObjectItemCaseSensitive(root, KEY_CEL_BANDS);
         if (cJSON_IsBool(msaa))
         {
             s_settings.msaa = cJSON_IsTrue(msaa);
@@ -148,6 +184,27 @@ void GraphicsSettings_Load(void)
         if (cJSON_IsNumber(min_line_width))
         {
             s_settings.min_line_width = ClampMinLineWidth((float)min_line_width->valuedouble);
+        }
+        // The older single switch sets every CRT effect; the per-effect keys (newer files) then override it.
+        for (int part = 0; part < GRAPHICS_CRT_PART_COUNT; part++)
+        {
+            const cJSON *value = cJSON_GetObjectItemCaseSensitive(root, s_crt_keys[part]);
+            if (cJSON_IsBool(value))
+            {
+                s_settings.crt[part] = cJSON_IsTrue(value);
+            }
+            else if (cJSON_IsBool(crt_legacy))
+            {
+                s_settings.crt[part] = cJSON_IsTrue(crt_legacy);
+            }
+        }
+        if (cJSON_IsBool(cel))
+        {
+            s_settings.cel = cJSON_IsTrue(cel);
+        }
+        if (cJSON_IsNumber(cel_bands))
+        {
+            s_settings.cel_bands = ClampCelBands(cel_bands->valueint);
         }
     }
     cJSON_Delete(root); // Safe on NULL
@@ -175,6 +232,7 @@ void GraphicsSettings_ApplyLive(void)
     SetTargetFPS(s_settings.fps_cap); // raylib treats a target of 0 as "no limit"
     PostFX_SetStyle(s_settings.render_style);
     PostFX_SetRenderScale(s_settings.render_scale);
+    ApplyCrt();
 }
 
 const GraphicsSettings *GraphicsSettings_Get(void)
@@ -259,6 +317,43 @@ void GraphicsSettings_SetMinLineWidth(float min_line_width)
     }
     s_settings.min_line_width = min_line_width; // Read by the renderer every frame
     SaveSettings();
+}
+
+void GraphicsSettings_SetCrtPart(GraphicsCrtPart part, bool enabled)
+{
+    if (part < 0 || part >= GRAPHICS_CRT_PART_COUNT || s_settings.crt[part] == enabled)
+    {
+        return;
+    }
+    s_settings.crt[part] = enabled;
+    ApplyCrt();
+    SaveSettings();
+}
+
+void GraphicsSettings_SetCel(bool enabled)
+{
+    if (s_settings.cel == enabled)
+    {
+        return;
+    }
+    s_settings.cel = enabled; // Read by the renderer every frame (GraphicsSettings_ActiveCelBands)
+    SaveSettings();
+}
+
+void GraphicsSettings_SetCelBands(int bands)
+{
+    bands = ClampCelBands(bands);
+    if (s_settings.cel_bands == bands)
+    {
+        return;
+    }
+    s_settings.cel_bands = bands;
+    SaveSettings();
+}
+
+int GraphicsSettings_ActiveCelBands(void)
+{
+    return s_settings.cel ? s_settings.cel_bands : 0;
 }
 
 bool GraphicsSettings_RestartPending(void)

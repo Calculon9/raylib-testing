@@ -46,6 +46,20 @@
             <TextField id="style_levels" label="Levels" type="float" io="safe" binding="postfx.levels" />
             <TextField id="style_dither" label="Dither" type="float" io="safe" binding="postfx.dither" />
         </Container>
+        <!-- Effects: independent of the style above and combinable with any of it (saved in settings.json). CURVE bends -->
+        <!-- the screen edges (with rounded corners), SCANLINES darkens every third row, GRILLE adds RGB column stripes,  -->
+        <!-- VIGNETTE darkens the edges (together, an old CRT screen); CEL snaps the shading of solids to Cel bands tones. -->
+        <Container id="effects_card" style="card">
+            <Label text="Effects" style="title" />
+            <Container id="effects_chips" width="fill" height="hug" style="chip-grid">
+                <Button type="simple" id="fx_curve" text="CURVE" binding="gfx.crt.curve" />
+                <Button type="simple" id="fx_scanlines" text="SCANLINES" binding="gfx.crt.scanlines" />
+                <Button type="simple" id="fx_grille" text="GRILLE" binding="gfx.crt.grille" />
+                <Button type="simple" id="fx_vignette" text="VIGNETTE" binding="gfx.crt.vignette" />
+                <Button type="simple" id="fx_cel" text="CEL" binding="gfx.cel" />
+            </Container>
+            <TextField id="fx_cel_bands" label="Cel bands" type="integer" io="safe" binding="gfx.cel_bands" />
+        </Container>
     </View>
 
     <View id="camera_view" enabled="false" scroll="y" style="sheet">

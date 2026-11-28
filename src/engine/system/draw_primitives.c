@@ -874,6 +874,9 @@ static int CompareProfileFaceDepth(const void *a, const void *b)
 // Brightness of a face from its outward unit normal: a vertical face gets the wall shade (ambient, plus strength when
 // it faces the sun), an upward face blends toward full brightness (the roof's plain fill colour), so with no light
 // (ambient 1, strength 0) every face keeps the plain fill colour, as a plain building does.
+//
+// Cel shading (light->shade_bands >= 2): the shade snaps to that many evenly spaced tones between the darkest a face can
+// be (ambient) and full brightness, so a curved solid shows hard bands instead of a gradient.
 static float ProfileFaceShade(Vector3d normal, const SceneLight *light)
 {
     float horizontal = sqrtf((normal.x * normal.x) + (normal.y * normal.y));
@@ -881,7 +884,18 @@ static float ProfileFaceShade(Vector3d normal, const SceneLight *light)
                        ? ((normal.x * light->toward_sun.x) + (normal.y * light->toward_sun.y)) / horizontal
                        : 0.0f;
     float side = light->ambient + (light->strength * fmaxf(0.0f, facing));
-    return side + ((1.0f - side) * fmaxf(0.0f, normal.z));
+    float shade = side + ((1.0f - side) * fmaxf(0.0f, normal.z));
+
+    float range = 1.0f - light->ambient; // Darkest to brightest; 0 when unlit (every face is already full brightness)
+    if (light->shade_bands >= 2 && range > 0.0001f)
+    {
+        int bands = light->shade_bands;
+        float position = fminf(fmaxf((shade - light->ambient) / range, 0.0f), 1.0f); // 0 darkest .. 1 brightest
+        int band = (int)(position * (float)bands);
+        band = band >= bands ? bands - 1 : band;
+        shade = light->ambient + (range * ((float)band / (float)(bands - 1)));
+    }
+    return shade;
 }
 
 // Static working storage for the profile functions (a mesh holds hundreds of points; nothing here re-enters).

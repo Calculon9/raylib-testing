@@ -41,6 +41,8 @@ static bool layer_retro = false;      // ... a low-res retro target (false: a su
 static LayerStyle layer_style = {0};  // Style of the open layer
 static float layer_scale = 1.0f;      // Window pixels per texel of the open layer's target (< 1 when supersampled)
 static float render_scale = 1.0f;     // Supersampling of OFF layers (PostFX_SetRenderScale); 1 = none
+static PostFxCrt crt_effects = {0};   // The CRT effects (PostFX_SetCrt), on top of every layer; all 0 = none
+static bool layer_crt = false;        // The open layer is presented with them (fixed when it opens)
 static Vector2d scene_origin = {0};   // Window-pixel top-left of the scene region
 static Vector2d scene_size = {0};     // Window-pixel size of the scene region
 
@@ -124,6 +126,18 @@ int PostFX_NextStyle(void)
     return current == POSTFX_STYLE_CUSTOM ? POSTFX_STYLE_OFF : (current + 1) % StyleCatalogue_Count();
 }
 
+void PostFX_SetCrt(PostFxCrt crt)
+{
+    crt_effects = crt;
+}
+
+// True when any CRT effect is on.
+static bool AnyCrtEffect(void)
+{
+    return crt_effects.curve > 0.0f || crt_effects.scanline > 0.0f || crt_effects.grille > 0.0f ||
+           crt_effects.vignette > 0.0f;
+}
+
 void PostFX_SetRenderScale(float scale)
 {
     // At least 1 (no supersampling), at most the limit; a non-number keeps none.
@@ -177,6 +191,7 @@ static LayerStyle GlobalLayerStyle(void)
 
 // ---- Per-world styles ------------------------------------------------------------------------
 // A world's style id is 0 (inherit) or 1 + a catalogue index: 1 = OFF, 2 = the first file style, ...
+
 
 int PostFX_WorldStyleCount(void)
 {
@@ -246,10 +261,11 @@ static void OpenLayer(void)
 {
     layer_active = false;
     layer_retro = layer_style.enabled && post_loaded; // A retro style needs the shader; without it the layer is plain
+    layer_crt = AnyCrtEffect() && post_loaded;        // So do the CRT effects
     float scale = layer_retro ? (float)ScaleForParams(&layer_style.params) : 1.0f / render_scale;
-    if (!layer_retro && render_scale <= 1.0f)
+    if (!layer_retro && !layer_crt && render_scale <= 1.0f)
     {
-        return; // Plain layer, no supersampling: straight to the screen.
+        return; // Plain layer, no supersampling and no CRT effect: straight to the screen.
     }
 
     int width = (int)ceilf(scene_size.x / scale);
@@ -278,7 +294,8 @@ static void CloseLayer(void)
     layer_active = false;
     Gfx_SetMinLineWidth(0.0f); // Draws after this point are no longer low-res: lines keep their own width.
     PostFXBackend_EndTarget();
-    PostFXBackend_Present(scene_origin, scene_size, layer_scale, layer_retro ? &layer_style.params : NULL);
+    PostFXBackend_Present(scene_origin, scene_size, layer_scale, layer_retro ? &layer_style.params : NULL,
+                          layer_crt ? &crt_effects : NULL);
 }
 
 void PostFX_BeginScene(Vector2d pixel_origin, Vector2d pixel_end)

@@ -16,6 +16,7 @@ UNIVERSE RENDERER MODULE
 #include "world/world_internal.h"     // ResolveWorldToPixelMatrix, ResolveWorldHeightColumn
 #include "world/lighting.h"           // Lighting_ResolveForWorld
 #include "editor/geometry_editor.h"   // GeometryEditor_DrawHandles
+#include "system/graphics_settings.h" // GraphicsSettings_ActiveCelBands (the cel shading effect)
 #include "system/post_process.h"      // PostFX_SelectWorldStyle (per-world render styles)
 
 static int universe_grid_cells_x = 500;
@@ -152,6 +153,7 @@ static void DrawUniverseWorlds(Universe *u)
     // Root world's local space is universe space, so the universe->pixel matrix applies directly.
     Matrix3x3 universe_to_pixel_mtx = ResolveWorldToPixelMatrix(&u->root_world, &u->camera);
     SceneLight root_light = Lighting_ResolveForWorld(u, &u->root_world);
+    root_light.shade_bands = GraphicsSettings_ActiveCelBands(); // Cel shading effect (0 = smooth)
     DrawNewtonoids(&u->root_world.objects, universe_to_pixel_mtx, ResolveWorldHeightColumn(&u->root_world, &u->camera), &root_light);
     GeometryEditor_DrawHandles(&u->root_world, &u->camera);
 

@@ -374,7 +374,13 @@ typedef enum VisualGraphicsChip
     VISUAL_GFX_VSYNC,
     VISUAL_GFX_SCALE_1,   // Render scale OFF
     VISUAL_GFX_SCALE_2,   // 2x
+    VISUAL_GFX_CEL,       // Cel shading effect (STYLE tab, Effects card)
+    VISUAL_GFX_CRT_FIRST, // The CRT effect chips follow, one per GraphicsCrtPart (CURVE, SCANLINES, GRILLE, VIGNETTE)
 } VisualGraphicsChip;
+
+// The CRT effect each CRT chip toggles (also the chips' click user data), indexed by GraphicsCrtPart.
+static const GraphicsCrtPart visual_crt_parts[GRAPHICS_CRT_PART_COUNT] = {
+    GRAPHICS_CRT_CURVE, GRAPHICS_CRT_SCANLINES, GRAPHICS_CRT_GRILLE, GRAPHICS_CRT_VIGNETTE};
 
 // The render scale each scale chip selects, indexed from VISUAL_GFX_SCALE_1 (also the chips' click user data).
 static const float visual_gfx_scale_values[2] = {1.0f, 2.0f};
@@ -388,9 +394,46 @@ static BindingValue Visual_QueryGraphicsChip(int key)
     {
     case VISUAL_GFX_MSAA: on = settings->msaa; break;
     case VISUAL_GFX_VSYNC: on = settings->vsync; break;
-    default: on = settings->render_scale == visual_gfx_scale_values[key - VISUAL_GFX_SCALE_1]; break;
+    case VISUAL_GFX_CEL: on = settings->cel; break;
+    case VISUAL_GFX_SCALE_1:
+    case VISUAL_GFX_SCALE_2: on = settings->render_scale == visual_gfx_scale_values[key - VISUAL_GFX_SCALE_1]; break;
+    default: on = settings->crt[key - VISUAL_GFX_CRT_FIRST]; break; // A CRT effect chip
     }
     return (BindingValue){ .type = BIND_INT, .as.i = on ? 1 : 0 };
+}
+
+// Effect chip clicks: flip the effect (applied at once and saved).
+static void Visual_HandleCrtChipClick(UIElement *chip)
+{
+    if (chip && chip->interaction_user_data)
+    {
+        GraphicsCrtPart part = *(const GraphicsCrtPart *)chip->interaction_user_data;
+        GraphicsSettings_SetCrtPart(part, !GraphicsSettings_Get()->crt[part]);
+    }
+}
+
+static void Visual_HandleCelChipClick(UIElement *chip)
+{
+    (void)chip;
+    GraphicsSettings_SetCel(!GraphicsSettings_Get()->cel);
+}
+
+// Query / write for the Cel bands field. The setter clamps to 2 .. 8 and the field re-reads the clamped value.
+static BindingValue Visual_QueryCelBands(int key)
+{
+    (void)key;
+    return (BindingValue){ .type = BIND_INT, .as.i = GraphicsSettings_Get()->cel_bands };
+}
+
+static bool Visual_WriteCelBands(int key, BindingValue value)
+{
+    (void)key;
+    if (value.type != BIND_INT)
+    {
+        return false; // Reject: the field reverts.
+    }
+    GraphicsSettings_SetCelBands(value.as.i);
+    return true;
 }
 
 // A render scale chip was clicked: select the scale it carries (applied at once and saved).
@@ -474,6 +517,21 @@ static void Visual_RegisterGraphicsElements(UIElement *root)
             chip->interaction_user_data = (void *)&visual_gfx_scale_values[i];
         }
     }
+    static const char *crt_chip_ids[GRAPHICS_CRT_PART_COUNT] = {"fx_curve", "fx_scanlines", "fx_grille", "fx_vignette"};
+    for (int i = 0; i < GRAPHICS_CRT_PART_COUNT; i++)
+    {
+        UIElement *crt_chip = PanelShared_Find(root, "VisualPanel", crt_chip_ids[i]);
+        if (crt_chip)
+        {
+            crt_chip->on_click = Visual_HandleCrtChipClick;
+            crt_chip->interaction_user_data = (void *)&visual_crt_parts[i];
+        }
+    }
+    UIElement *cel_chip = PanelShared_Find(root, "VisualPanel", "fx_cel");
+    if (cel_chip)
+    {
+        cel_chip->on_click = Visual_HandleCelChipClick;
+    }
     UIElement *min_line = PanelShared_Find(root, "VisualPanel", "gfx_min_line");
     if (min_line && min_line->data.textbox.binding)
     {
@@ -543,6 +601,11 @@ static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderConte
         {"gfx.vsync", VISUAL_GFX_VSYNC, Visual_QueryGraphicsChip},
         {"gfx.scale.1", VISUAL_GFX_SCALE_1, Visual_QueryGraphicsChip},
         {"gfx.scale.2", VISUAL_GFX_SCALE_2, Visual_QueryGraphicsChip},
+        {"gfx.crt.curve", VISUAL_GFX_CRT_FIRST + GRAPHICS_CRT_CURVE, Visual_QueryGraphicsChip},
+        {"gfx.crt.scanlines", VISUAL_GFX_CRT_FIRST + GRAPHICS_CRT_SCANLINES, Visual_QueryGraphicsChip},
+        {"gfx.crt.grille", VISUAL_GFX_CRT_FIRST + GRAPHICS_CRT_GRILLE, Visual_QueryGraphicsChip},
+        {"gfx.crt.vignette", VISUAL_GFX_CRT_FIRST + GRAPHICS_CRT_VIGNETTE, Visual_QueryGraphicsChip},
+        {"gfx.cel", VISUAL_GFX_CEL, Visual_QueryGraphicsChip},
     };
     for (size_t i = 0; binding_string && i < ARRAY_COUNT(chip_sources); i++)
     {
@@ -556,6 +619,15 @@ static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderConte
                 .value_type = BIND_INT,
             };
         }
+    }
+    if (binding_string && !strcmp(binding_string, "gfx.cel_bands"))
+    {
+        return (UIBinding){
+            .kind = UI_BIND_SRC_QUERY,
+            .query = Visual_QueryCelBands,
+            .value_type = BIND_INT,
+            .write = Visual_WriteCelBands,
+        };
     }
     if (binding_string && !strcmp(binding_string, "gfx.min_line"))
     {

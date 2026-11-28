@@ -13,6 +13,11 @@ uniform float uDither;   // Ordered dither strength (0 = off, ~1 = one full leve
 uniform vec3 uPalette[16]; // Palette colours (RGB 0..1); only the first uPaletteSize are used
 uniform float uPaletteSize; // Colours in the palette; < 2 means no palette (uLevels quantises instead)
 uniform float uPaletteMode; // 0 = nearest colour, 1 = ramp (brightness along the palette)
+// CRT effect strengths, each 0 = off (set from C: POSTFX_CRT_* in post_process.h):
+//   x curve (barrel bulge, with rounded corners), y scanline darkening, z grille, w vignette.
+uniform vec4 uCrt;
+
+const float CRT_CORNER = 0.05; // Rounded screen corner radius (fraction of the screen), used with the curve
 
 // 2x2 Bayer matrix [[0,2],[3,1]] / 4, evaluated arithmetically because GLSL ES 100 has no
 // array initialisers.
@@ -77,10 +82,25 @@ vec3 rampPaletteColour(float t)
 
 void main()
 {
+    // A CRT screen bulges: sample through a barrel distortion (the centre stays put, the edges are pulled in), and
+    // black out what falls outside the rounded screen.
+    vec2 uv = FRAG_TEXCOORD;
+    float screen_mask = 1.0;
+    if (uCrt.x > 0.0)
+    {
+        vec2 offset = uv - 0.5;
+        uv = 0.5 + offset * (1.0 + uCrt.x * dot(offset, offset));
+        vec2 corner = max(abs(uv - 0.5) - (0.5 - CRT_CORNER), 0.0);
+        if (length(corner) > CRT_CORNER)
+        {
+            screen_mask = 0.0;
+        }
+    }
+
     // The texture is already at retro resolution (one texel = one retro pixel, enlarged with point
     // filtering by the caller), so no pixelation is needed here. The texel index drives the dither.
-    vec4 colour = texture2D(texture0, FRAG_TEXCOORD);
-    vec2 block = floor(FRAG_TEXCOORD * uTexSize);
+    vec4 colour = texture2D(texture0, uv);
+    vec2 block = floor(uv * uTexSize);
 
     if (uPaletteSize >= 2.0)
     {
@@ -106,6 +126,29 @@ void main()
         colour.rgb = floor(colour.rgb * steps + 0.5 + threshold * uDither) / steps;
         colour.rgb = clamp(colour.rgb, 0.0, 1.0);
     }
+
+    // The other CRT effects, each on its own. Scanlines and the grille follow WINDOW pixels (gl_FragCoord), not retro
+    // pixels, as on a real tube.
+    if (uCrt.y > 0.0 && mod(gl_FragCoord.y, 3.0) < 1.0)
+    {
+        colour.rgb *= 1.0 - uCrt.y;
+    }
+    if (uCrt.z > 0.0)
+    {
+        float column = mod(gl_FragCoord.x, 3.0);
+        float g = uCrt.z;
+        colour.rgb *= (column < 1.0)   ? vec3(1.0 + g, 1.0 - g, 1.0 - g)
+                      : (column < 2.0) ? vec3(1.0 - g, 1.0 + g, 1.0 - g)
+                                       : vec3(1.0 - g, 1.0 - g, 1.0 + g);
+    }
+    if (uCrt.w > 0.0)
+    {
+        vec2 from_centre = FRAG_TEXCOORD - 0.5;
+        colour.rgb *= clamp(1.0 - dot(from_centre, from_centre) * uCrt.w, 0.0, 1.0);
+    }
+    // Outside the curved screen the colour goes to black but keeps its alpha, so a transparent part of a layer stays
+    // transparent (a world drawn in its own layer does not paint over the others).
+    colour.rgb = clamp(colour.rgb * screen_mask, 0.0, 1.0);
 
     OUT_COLOUR = colour;
 }

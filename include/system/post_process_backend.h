@@ -32,8 +32,10 @@ void PostFXBackend_BeginTarget(int width, int height, float scale, Vector2d regi
 // Stop drawing into the target and restore normal drawing.
 void PostFXBackend_EndTarget(void);
 
-// Draw the finished target resized `scale` times from `region_origin`, through the shader with `params` (NULL: no
-// shader, a plain copy), cropped to the region of `region_size` (window pixels).
-void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float scale, const PostFxParams *params);
+// Draw the finished target resized `scale` times from `region_origin`, cropped to the region of `region_size` (window
+// pixels). Through the shader when there are retro `params` or CRT effects (`crt` non-NULL; NULL params with CRT effects:
+// colours unchanged, only the effects); otherwise a plain copy.
+void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float scale, const PostFxParams *params,
+                           const PostFxCrt *crt);
 
 #endif // POST_PROCESS_BACKEND_H

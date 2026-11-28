@@ -28,6 +28,20 @@ restart-only options on the next run.
 #define GRAPHICS_MIN_LINE_WIDTH_MIN 1.0f
 #define GRAPHICS_MIN_LINE_WIDTH_MAX 4.0f
 
+// The CRT effects, toggled one by one (Effects card); see PostFxCrt for what each does.
+typedef enum GraphicsCrtPart
+{
+    GRAPHICS_CRT_CURVE = 0,
+    GRAPHICS_CRT_SCANLINES,
+    GRAPHICS_CRT_GRILLE,
+    GRAPHICS_CRT_VIGNETTE,
+    GRAPHICS_CRT_PART_COUNT
+} GraphicsCrtPart;
+
+// Cel shading tones (the "Cel bands" field).
+#define GRAPHICS_CEL_BANDS_MIN 2
+#define GRAPHICS_CEL_BANDS_MAX 8
+
 typedef struct GraphicsSettings
 {
     bool msaa;                // 4x multisample anti-aliasing of the window (restart to apply)
@@ -36,10 +50,13 @@ typedef struct GraphicsSettings
     int render_style;         // Global world render style (a style catalogue index; 0 = OFF), set from the STYLE tab (live)
     float render_scale;       // Supersampling of OFF-style layers: 1 (off) or 2 (live)
     float min_line_width;     // Floor of an entity outline's on-screen width, in pixels (live)
+    bool crt[GRAPHICS_CRT_PART_COUNT]; // Each CRT effect on the world layer, on top of any style (live)
+    bool cel;                 // Cel shading of solids (live)
+    int cel_bands;            // Tones when cel shading is on, GRAPHICS_CEL_BANDS_MIN .. MAX (kept while it is off)
 } GraphicsSettings;
 
 // Read settings.json into the live settings. A missing file, or a missing or invalid key, keeps the default for that
-// option (MSAA on, VSync off, 60 FPS, style OFF, render scale 1, min line 1). Call once, before
+// option (MSAA on, VSync off, 60 FPS, style OFF, render scale 1, min line 1, CRT effects and cel off, 3 bands). Call once, before
 // GraphicsSettings_ApplyWindowFlags.
 void GraphicsSettings_Load(void);
 
@@ -47,7 +64,7 @@ void GraphicsSettings_Load(void);
 // immediately before InitWindow.
 void GraphicsSettings_ApplyWindowFlags(void);
 
-// Apply the options that can change at run time (FPS cap, render style, render scale). Call once after InitWindow and
+// Apply the options that can change at run time (FPS cap, render style, render scale, CRT effects). Call once after InitWindow and
 // PostFX_Init.
 void GraphicsSettings_ApplyLive(void);
 
@@ -64,6 +81,13 @@ void GraphicsSettings_SetRenderStyle(int style);
 // Snapped to 1 (off) or 2 (see SnapRenderScale in graphics_settings.c).
 void GraphicsSettings_SetRenderScale(float render_scale);
 void GraphicsSettings_SetMinLineWidth(float min_line_width);
+// The effects, independent of the render style (STYLE tab, Effects card).
+void GraphicsSettings_SetCrtPart(GraphicsCrtPart part, bool enabled);
+void GraphicsSettings_SetCel(bool enabled);
+void GraphicsSettings_SetCelBands(int bands);
+
+// The cel shading band count the renderer uses: 0 (smooth shading) while cel shading is off, else cel_bands.
+int GraphicsSettings_ActiveCelBands(void);
 
 // True when a restart-only option differs from the value the window was created with (so the UI can say a restart is
 // needed for it to take effect).

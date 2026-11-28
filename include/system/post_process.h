@@ -67,6 +67,24 @@ int PostFX_NextStyle(void);
 #define POSTFX_MAX_RENDER_SCALE 2.0f
 void PostFX_SetRenderScale(float render_scale);
 
+// The CRT effects, independent of the style: they apply on top of whatever every layer looks like, OFF included (an OFF
+// layer is then drawn through the shader at full resolution while any is on). Each is a strength; 0 turns it off.
+typedef struct PostFxCrt
+{
+    float curve;    // Barrel bulge of the screen edges, with rounded black corners
+    float scanline; // How much every third window row is darkened
+    float grille;   // How much each window column favours its red, green or blue channel
+    float vignette; // Edge darkening
+} PostFxCrt;
+
+// The strength each CRT effect has when it is on (the settings only toggle them).
+#define POSTFX_CRT_CURVE 0.10f
+#define POSTFX_CRT_SCANLINE 0.22f
+#define POSTFX_CRT_GRILLE 0.05f
+#define POSTFX_CRT_VIGNETTE 1.6f
+
+void PostFX_SetCrt(PostFxCrt crt);
+
 // The style whose values the live parameters currently equal, OFF while disabled, or POSTFX_STYLE_CUSTOM when
 // enabled with values that match no style.
 int PostFX_GetStyle(void);
@@ -86,6 +104,7 @@ void PostFX_SetDitherStrength(float dither_strength);
 // style index selects that style for the world (1 = OFF, 2 = the catalogue's first style, ...). The editable global style
 // (the Visual panel) is what an inheriting world uses. Ids are only meaningful while the program runs; files store names.
 #define WORLD_STYLE_INHERIT 0
+
 
 // Number of world style ids: inherit plus every catalogue style.
 int PostFX_WorldStyleCount(void);

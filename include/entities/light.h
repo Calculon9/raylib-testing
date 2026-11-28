@@ -36,6 +36,7 @@ typedef struct SceneLight
     Vector2d toward_sun; // Unit vector, world space
     float strength;
     float ambient;
+    int shade_bands; // Cel shading: 0 = smooth, else the face shade snaps to this many tones (the cel shading effect)
 } SceneLight;
 
 // The lighting of a world with no light entity anywhere above it: NONE. Ambient is 1 and strength 0, so every wall keeps the

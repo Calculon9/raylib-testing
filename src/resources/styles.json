@@ -5,7 +5,16 @@
     "pico8": ["#000000", "#1D2B53", "#7E2553", "#008751", "#AB5236", "#5F574F", "#C2C3C7", "#FFF1E8",
               "#FF004D", "#FFA300", "#FFEC27", "#00E436", "#29ADFF", "#83769C", "#FF77A8", "#FFCCAA"],
     "cga": ["#000000", "#55FFFF", "#FF55FF", "#FFFFFF"],
-    "sepia": ["#2B1D0E", "#704214", "#C8A165", "#F4E4C1"]
+    "sepia": ["#2B1D0E", "#704214", "#C8A165", "#F4E4C1"],
+    "mono": ["#000000", "#FFFFFF"],
+    "amber": ["#0B0700", "#A86A00", "#FFB000", "#FFE7A0"],
+    "phosphor": ["#021A06", "#0F6B23", "#33FF66", "#CCFFD9"],
+    "blueprint": ["#0B2447", "#19376D", "#576CBC", "#EAF2FF"],
+    "virtualboy": ["#000000", "#550000", "#A30000", "#FF0000"],
+    "thermal": ["#0A0A40", "#4B0082", "#C00040", "#FF6000", "#FFE000", "#FFFFFF"],
+    "c64": ["#000000", "#FFFFFF", "#68372B", "#70A4B2", "#6F3D86", "#588D43", "#352879", "#B8C76F",
+            "#6F4F25", "#433900", "#9A6759", "#444444", "#6C6C6C", "#9AD284", "#6C5EB5", "#959595"],
+    "duotone": ["#1F4E5A", "#F2E6C9"]
   },
   "styles": [
     { "name": "16bit", "label": "16-BIT", "pixel": 3, "levels": 8, "dither": 0.5 },
@@ -13,6 +22,14 @@
     { "name": "gameboy", "label": "GAMEBOY", "pixel": 4, "dither": 0.6, "palette": "gameboy" },
     { "name": "pico8", "label": "PICO-8", "pixel": 3, "dither": 0.4, "palette": "pico8" },
     { "name": "cga", "label": "CGA", "pixel": 3, "dither": 0.8, "palette": "cga" },
-    { "name": "sepia", "label": "SEPIA", "pixel": 1, "palette": "sepia", "palette_mode": "ramp" }
+    { "name": "sepia", "label": "SEPIA", "pixel": 1, "palette": "sepia", "palette_mode": "ramp" },
+    { "name": "1bit", "label": "1-BIT", "pixel": 2, "dither": 1.2, "palette": "mono" },
+    { "name": "amber", "label": "AMBER", "pixel": 2, "dither": 0.3, "palette": "amber", "palette_mode": "ramp" },
+    { "name": "phosphor", "label": "PHOSPHOR", "pixel": 2, "dither": 0.3, "palette": "phosphor", "palette_mode": "ramp" },
+    { "name": "blueprint", "label": "BLUEPRINT", "pixel": 1, "palette": "blueprint", "palette_mode": "ramp" },
+    { "name": "virtualboy", "label": "VIRTUAL BOY", "pixel": 2, "dither": 0.4, "palette": "virtualboy", "palette_mode": "ramp" },
+    { "name": "thermal", "label": "THERMAL", "pixel": 1, "palette": "thermal", "palette_mode": "ramp" },
+    { "name": "c64", "label": "C64", "pixel": 3, "dither": 0.5, "palette": "c64" },
+    { "name": "duotone", "label": "DUOTONE", "pixel": 1, "palette": "duotone", "palette_mode": "ramp" }
   ]
 }
