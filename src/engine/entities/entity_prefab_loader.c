@@ -1254,7 +1254,7 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 		params.component_flags |= CREATION_COMPONENT_SPRITE;
 	}
 
-	// Parse a light (the sun) only when the prefab declares the component. Every key is optional and defaults to the
+	// Parse a light (a sun, or a point light) only when the prefab declares the component. Every key is optional and defaults to the
 	// built-in sun: "heading_degrees" (direction toward the sun, counter-clockwise from +x), "strength" and "ambient"
 	// (both 0 to 1). A present key of the wrong type or range rejects the prefab.
 	const cJSON *light = cJSON_GetObjectItemCaseSensitive(components, "light");
@@ -1275,6 +1275,25 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 		if (valid && cJSON_GetObjectItemCaseSensitive(light, "ambient"))
 		{
 			valid = ReadPrefabFloatMember(light, "ambient", 0.0, 1.0, &params.light_params.ambient);
+		}
+		// Point lights: "type": "point" with "colour" (RGBA array, palette name or hex), "radius" (world units) and
+		// "intensity" (0 to LIGHT_INTENSITY_MAX). Absent keys keep the defaults; a light with no type is a sun.
+		const cJSON *light_type = cJSON_GetObjectItemCaseSensitive(light, "type");
+		if (valid && light_type)
+		{
+			valid = cJSON_IsString(light_type) && LightType_FromName(light_type->valuestring, &params.light_params.type);
+		}
+		if (valid && cJSON_GetObjectItemCaseSensitive(light, "colour"))
+		{
+			valid = ReadPrefabTint(light, "colour", &params.light_params.colour);
+		}
+		if (valid && cJSON_GetObjectItemCaseSensitive(light, "radius"))
+		{
+			valid = ReadPrefabFloatMember(light, "radius", 0.01, LIGHT_RADIUS_MAX, &params.light_params.radius);
+		}
+		if (valid && cJSON_GetObjectItemCaseSensitive(light, "intensity"))
+		{
+			valid = ReadPrefabFloatMember(light, "intensity", 0.0, LIGHT_INTENSITY_MAX, &params.light_params.intensity);
 		}
 		if (!valid)
 		{

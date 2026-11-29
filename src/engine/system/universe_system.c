@@ -705,6 +705,11 @@ void DrawUniverse(void)
     UniverseRenderer_Draw(&G_Universe, camera_view, camera_to_pixel);
 }
 
+void DrawUniverseLighting(void)
+{
+    UniverseRenderer_DrawLighting(&G_Universe);
+}
+
 void DrawUniverseOverlays(void)
 {
     // Overlay the selection highlight pass on top of the drawn worlds/entities, in world space.

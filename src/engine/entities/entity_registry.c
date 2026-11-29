@@ -60,6 +60,7 @@ typedef struct EntityRegistry
     ComponentStore extrusion_components;
     ComponentStore light_components;
     ComponentStore material_components;
+    ComponentStore ambience_components;
     bool is_initialised;        // Initialisation state flag.
 } EntityRegistry;
 
@@ -294,7 +295,8 @@ void EntityRegistry_Init(void)
         ComponentStore_Init(&registry.launcher_components, sizeof(LauncherComponent), 8) &&
         ComponentStore_Init(&registry.extrusion_components, sizeof(ExtrusionComponent), 8) &&
         ComponentStore_Init(&registry.light_components, sizeof(LightComponent), 8) &&
-        ComponentStore_Init(&registry.material_components, sizeof(MaterialComponent), 8);
+        ComponentStore_Init(&registry.material_components, sizeof(MaterialComponent), 8) &&
+        ComponentStore_Init(&registry.ambience_components, sizeof(AmbienceComponent), 4);
 
     if (!component_stores_ready)
     {
@@ -312,6 +314,7 @@ void EntityRegistry_Init(void)
         ComponentStore_Clear(&registry.extrusion_components);
         ComponentStore_Clear(&registry.light_components);
         ComponentStore_Clear(&registry.material_components);
+        ComponentStore_Clear(&registry.ambience_components);
         ClearSlotMap(&registry.id_slots);
         return;
     }
@@ -341,6 +344,7 @@ void EntityRegistry_Shutdown(void)
     ComponentStore_Clear(&registry.extrusion_components);
     ComponentStore_Clear(&registry.light_components);
     ComponentStore_Clear(&registry.material_components);
+    ComponentStore_Clear(&registry.ambience_components);
     registry.is_initialised = false;
 }
 
@@ -519,12 +523,24 @@ EntityDescription EntityRegistry_Describe(const Newtonoid2d *object)
 // Generic Component Dispatchers
 // ============================================================================
 
-// Attach component data of the specified EntityComponentType to an EntityId.
+// Attach component data of the specified EntityComponentType to an EntityId. A component that does not apply to the
+// id's kind (a world, which carries the WORLD tag, or a plain entity; see EntityComponent_AppliesTo) is refused. The
+// WORLD tag itself is attached directly by world creation and is exempt.
 bool EntityRegistry_AttachComponent(EntityId entity_id, EntityComponentType type, const void *component_data)
 {
     if (!component_data)
     {
         return false;
+    }
+    if (type != ENTITY_COMPONENT_WORLD)
+    {
+        EntityComponentTarget kind = EntityRegistry_HasComponent(entity_id, ENTITY_COMPONENT_WORLD)
+                                         ? COMPONENT_TARGET_WORLD
+                                         : COMPONENT_TARGET_ENTITY;
+        if (!(EntityComponent_AppliesTo(type) & kind))
+        {
+            return false;
+        }
     }
 
     switch (type)
@@ -555,6 +571,8 @@ bool EntityRegistry_AttachComponent(EntityId entity_id, EntityComponentType type
         return EntityRegistry_AttachLight(entity_id, (const LightComponent *)component_data);
     case ENTITY_COMPONENT_MATERIAL:
         return EntityRegistry_AttachMaterial(entity_id, (const MaterialComponent *)component_data);
+    case ENTITY_COMPONENT_AMBIENCE:
+        return EntityRegistry_AttachAmbience(entity_id, (const AmbienceComponent *)component_data);
     case ENTITY_COMPONENT_NONE:
     default:
         return false;
@@ -592,6 +610,8 @@ void *EntityRegistry_GetComponent(EntityId entity_id, EntityComponentType type)
         return (void *)EntityRegistry_GetLight(entity_id);
     case ENTITY_COMPONENT_MATERIAL:
         return (void *)EntityRegistry_GetMaterial(entity_id);
+    case ENTITY_COMPONENT_AMBIENCE:
+        return (void *)EntityRegistry_GetAmbience(entity_id);
     case ENTITY_COMPONENT_NONE:
     default:
         return NULL;
@@ -629,6 +649,8 @@ bool EntityRegistry_RemoveComponent(EntityId entity_id, EntityComponentType type
         return EntityRegistry_RemoveLight(entity_id);
     case ENTITY_COMPONENT_MATERIAL:
         return EntityRegistry_RemoveMaterial(entity_id);
+    case ENTITY_COMPONENT_AMBIENCE:
+        return EntityRegistry_RemoveAmbience(entity_id);
     case ENTITY_COMPONENT_NONE:
     default:
         return false;
@@ -1337,6 +1359,38 @@ bool EntityRegistry_RemoveMaterial(EntityId entity_id)
         return false;
     }
     return ComponentStore_Remove(&registry.material_components, entity_id);
+}
+
+// ============================================================================
+// Component Accessors - Ambience Component
+// ============================================================================
+
+// Attach an AmbienceComponent to an EntityId (a world's). Returns false if invalid or already attached.
+// No lifecycle hook: an ambience is plain visual data.
+bool EntityRegistry_AttachAmbience(EntityId entity_id, const AmbienceComponent *ambience)
+{
+    return registry.is_initialised && AmbienceComponent_IsValid(ambience) && EntityRegistry_IsIdActive(entity_id) &&
+           ComponentStore_Attach(&registry.ambience_components, entity_id, ambience);
+}
+
+// Retrieve the AmbienceComponent attached to an EntityId, or NULL if not attached.
+AmbienceComponent *EntityRegistry_GetAmbience(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return NULL;
+    }
+    return (AmbienceComponent *)ComponentStore_Get(&registry.ambience_components, entity_id);
+}
+
+// Remove the AmbienceComponent from an EntityId. Returns false if none was attached.
+bool EntityRegistry_RemoveAmbience(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return false;
+    }
+    return ComponentStore_Remove(&registry.ambience_components, entity_id);
 }
 
 // Copy the ids of every entity that carries a light into out_ids (up to capacity) and return how many there are in

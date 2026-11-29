@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "name": "",
+  "prefab_id": "lamp_0",
+  "line_width": 2.0,
+  "preset": "standard",
+  "flags": {
+    "roles": [],
+    "collides_with": [],
+    "constraints": ["static", "no_contact_response"]
+  },
+  "components": {
+    "light": {
+      "type": "point",
+      "colour": "#FFC870",
+      "radius": 6.0,
+      "intensity": 1.0
+    },
+    "physics": {
+      "width": 0.4,
+      "height": 0.4,
+      "mass": 1.0,
+      "restitution": 0.0,
+      "friction": 0.0,
+      "vertice_count": 12,
+      "velocity": [0.0, 0.0],
+      "acceleration": [0.0, 0.0]
+    }
+  }
+}

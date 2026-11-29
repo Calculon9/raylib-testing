@@ -2,31 +2,61 @@
 #define LIGHT_COMPONENT_H
 #include <stdbool.h>
 #include "math/cvectors.h" // Vector2d
+#include "colour/colour.h" // ColourRgba
 
-// A directional light (the sun). An entity carrying one lights the extruded buildings of its world, and of every world
-// nested inside it that has no light of its own (see Lighting_ResolveForWorld). It is purely visual: the entity that
-// carries it should take no part in physics (the sun_0 prefab has no roles, no collision mask and is static).
+// What kind of light an entity carries.
+typedef enum LightType
+{
+    LIGHT_TYPE_SUN = 0, // Directional: shades the extruded walls of its world (heading, strength, ambient)
+    LIGHT_TYPE_POINT,   // A pool of coloured light around the entity (colour, radius, intensity), seen where the world
+                        // is dark (an AMBIENCE component, see UniverseRenderer_DrawLighting)
+    LIGHT_TYPE_COUNT
+} LightType;
+
+// Limits of a point light.
+#define LIGHT_RADIUS_MAX 200.0f  // World units
+#define LIGHT_INTENSITY_MAX 4.0f // 1 = the light's colour at the centre; above 1 brighter (each channel saturates)
+
+// A light. A SUN lights the extruded buildings of its world, and of every world nested inside it that has no sun of its
+// own (see Lighting_ResolveForWorld). A POINT light adds a pool of light around its entity in the light map. Attached to
+// a world itself (see EntityComponent_AppliesTo), a light is that world's global light: a SUN whatever its type. It is
+// purely visual: an entity that carries one should take no part in physics (sun_0 and lamp_0 have no roles, no
+// collision mask and are static).
 typedef struct LightComponent
 {
-    float heading;  // Direction TOWARD the sun in world space, radians counter-clockwise from +x.
-    float strength; // Extra brightness (0 .. 1) of a wall that faces the sun squarely.
-    float ambient;  // Brightness (0 .. 1) of a wall that faces directly away from the sun.
+    int type;          // LightType
+    float heading;     // SUN: direction TOWARD the sun in world space, radians counter-clockwise from +x.
+    float strength;    // SUN: extra brightness (0 .. 1) of a wall that faces the sun squarely.
+    float ambient;     // SUN: brightness (0 .. 1) of a wall that faces directly away from the sun.
+    ColourRgba colour; // POINT: colour of the light
+    float radius;      // POINT: reach in world units of its world (> 0, at most LIGHT_RADIUS_MAX)
+    float intensity;   // POINT: brightness at the centre (0 .. LIGHT_INTENSITY_MAX)
 } LightComponent;
 
 typedef struct LightComponentParams
 {
+    int type;
     float heading;
     float strength;
     float ambient;
+    ColourRgba colour;
+    float radius;
+    float intensity;
 } LightComponentParams;
+
+// The settings-file / scene name of a light type ("sun", "point"), or NULL when out of range; and the reverse (false for
+// an unknown name).
+const char *LightType_ToName(int type);
+bool LightType_FromName(const char *name, int *out_type);
 
 // The values a new light starts with: the shading the fixed sun used before lights were entities.
 LightComponentParams LightComponent_DefaultParams(void);
 
-// Initialise a light from params. Returns false when a value is not finite or strength / ambient is outside 0 .. 1.
+// Initialise a light from params. Returns false when the type is unknown, a value is not finite, strength / ambient is
+// outside 0 .. 1, the radius is not in (0, LIGHT_RADIUS_MAX] or the intensity not in [0, LIGHT_INTENSITY_MAX].
 bool LightComponent_Initialise(LightComponent *component, const LightComponentParams *params);
 
-// Return whether the component holds finite values with strength and ambient in 0 .. 1.
+// Return whether the component holds values LightComponent_Initialise would accept.
 bool LightComponent_IsValid(const LightComponent *component);
 
 // The lighting a draw actually uses: a unit vector toward the sun plus the two brightness levels. Resolved once per world

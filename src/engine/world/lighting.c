@@ -36,7 +36,13 @@ EntityId Lighting_FindLightEntity(const Universe *universe, const World2d *world
                 continue;
             }
             const Newtonoid2d *entity = EntityRegistry_GetEntity(light_entities[i]);
-            if (entity && (entity->status_flags & ENTITY_STATUS_FLAG_ALIVE))
+            const LightComponent *light = EntityRegistry_GetLight(light_entities[i]);
+            // A LIGHT carried by the world itself is the world's global light: a sun whatever its type. Otherwise only a
+            // live SUN entity shades the walls; point lights work through the light map (UniverseRenderer_DrawLighting).
+            bool world_light = light_entities[i] == world_id;
+            bool sun_entity = entity && (entity->status_flags & ENTITY_STATUS_FLAG_ALIVE) && light &&
+                              light->type == LIGHT_TYPE_SUN;
+            if (light && (world_light || sun_entity))
             {
                 return light_entities[i];
             }

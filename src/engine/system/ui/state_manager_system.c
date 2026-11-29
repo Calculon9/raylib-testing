@@ -188,6 +188,9 @@ typedef struct StateManagerUI
     UIElement *light_heading_tbox;      // Direction toward the sun (degrees)
     UIElement *light_strength_tbox;     // Extra brightness of a wall facing the sun (0 .. 1)
     UIElement *light_ambient_tbox;      // Brightness of a wall facing away from the sun (0 .. 1)
+    UIElement *light_colour_tbox;       // POINT: colour (colour text)
+    UIElement *light_radius_tbox;       // POINT: reach in world units
+    UIElement *light_intensity_tbox;    // POINT: brightness at the centre (0 .. LIGHT_INTENSITY_MAX)
 
     // Component readouts (portal fields live in the PORTAL body; the relation line is in the TREE view)
     UIElement *comp_portal_cooldown_tbox;   // Editable; binding-owned, no String64
@@ -1391,6 +1394,8 @@ enum
     LIGHT_FIELD_HEADING = 0,  // direction toward the sun, shown in degrees (stored in radians)
     LIGHT_FIELD_STRENGTH = 1, // 0 .. 1
     LIGHT_FIELD_AMBIENT = 2,  // 0 .. 1
+    LIGHT_FIELD_RADIUS = 3,   // POINT: world units, (0, LIGHT_RADIUS_MAX]
+    LIGHT_FIELD_INTENSITY = 4, // POINT: 0 .. LIGHT_INTENSITY_MAX
 };
 
 // Radians to degrees for the heading field.
@@ -1412,6 +1417,10 @@ static BindingValue StateManager_QueryLightField(int key)
         return (BindingValue){ .type = BIND_FLOAT, .as.f = light->strength };
     case LIGHT_FIELD_AMBIENT:
         return (BindingValue){ .type = BIND_FLOAT, .as.f = light->ambient };
+    case LIGHT_FIELD_RADIUS:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = light->radius };
+    case LIGHT_FIELD_INTENSITY:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = light->intensity };
     default:
         return (BindingValue){ .type = BIND_NONE };
     }
@@ -1445,8 +1454,74 @@ static bool StateManager_WriteLightField(int key, BindingValue value)
         }
         light->ambient = value.as.f;
         return true;
+    case LIGHT_FIELD_RADIUS:
+        if (value.as.f <= 0.0f || value.as.f > LIGHT_RADIUS_MAX)
+        {
+            return false;
+        }
+        light->radius = value.as.f;
+        return true;
+    case LIGHT_FIELD_INTENSITY:
+        if (value.as.f < 0.0f || value.as.f > LIGHT_INTENSITY_MAX)
+        {
+            return false;
+        }
+        light->intensity = value.as.f;
+        return true;
     default:
         return false;
+    }
+}
+
+// Display text of the light Colour field (the binding core copies a string value straight away).
+static char s_sm_light_colour_text[16];
+
+// DYNAMIC read of the selected light's colour as "#RRGGBB" (or "#RRGGBBAA"). BIND_NONE when there is no light.
+static BindingValue StateManager_QueryLightColour(int key)
+{
+    (void)key;
+    const LightComponent *light = StateManager_SelectedLight();
+    if (!light)
+    {
+        return (BindingValue){ .type = BIND_NONE };
+    }
+    Colour_FormatText(light->colour, s_sm_light_colour_text, sizeof s_sm_light_colour_text);
+    return (BindingValue){ .type = BIND_STRING, .as.s = s_sm_light_colour_text };
+}
+
+// DYNAMIC write of the light colour: "#RRGGBB", "#RRGGBBAA" or a palette name; anything else reverts the field.
+static bool StateManager_WriteLightColour(int key, BindingValue value)
+{
+    (void)key;
+    LightComponent *light = StateManager_SelectedLight();
+    ColourRgba parsed;
+    if (!light || value.type != BIND_STRING || !Colour_ParseText(value.as.s, &parsed))
+    {
+        return false;
+    }
+    light->colour = parsed;
+    return true;
+}
+
+// DYNAMIC read for one light type chip (key = LightType): 1 (amber) when the selected light is of that type.
+static BindingValue StateManager_QueryLightType(int type_key)
+{
+    const LightComponent *light = StateManager_SelectedLight();
+    return (BindingValue){ .type = BIND_INT, .as.i = (light && light->type == type_key) ? 1 : 0 };
+}
+
+// Click on a light type chip: make the selected light a SUN or a POINT (its other values are kept, so switching back
+// restores them). The type arrives through interaction_user_data.
+static void HandleLightTypeClick(UIElement *button)
+{
+    LightComponent *light = StateManager_SelectedLight();
+    if (button && light)
+    {
+        int type = (int)(intptr_t)button->interaction_user_data;
+        if (type >= 0 && type < LIGHT_TYPE_COUNT)
+        {
+            light->type = type;
+        }
     }
 }
 
@@ -1787,6 +1862,8 @@ static const char *ComponentTypeName(EntityComponentType type)
         return "LIGHT";
     case ENTITY_COMPONENT_MATERIAL:
         return "MATERIAL";
+    case ENTITY_COMPONENT_AMBIENCE:
+        return "AMBIENCE";
     default:
         return "?"; // defensive: NONE/WORLD never reach here
     }
@@ -2145,6 +2222,8 @@ static void StateManager_RegisterElements(UIElement *root)
         {&s_sm_ui.light_heading_tbox, "sm_light_heading", 1, LIGHT_FIELD_HEADING},
         {&s_sm_ui.light_strength_tbox, "sm_light_strength", 2, LIGHT_FIELD_STRENGTH},
         {&s_sm_ui.light_ambient_tbox, "sm_light_ambient", 2, LIGHT_FIELD_AMBIENT},
+        {&s_sm_ui.light_radius_tbox, "sm_light_radius", 1, LIGHT_FIELD_RADIUS},
+        {&s_sm_ui.light_intensity_tbox, "sm_light_intensity", 2, LIGHT_FIELD_INTENSITY},
     };
     for (size_t i = 0; i < ARRAY_COUNT(s_light_fields); i++)
     {
@@ -2154,6 +2233,30 @@ static void StateManager_RegisterElements(UIElement *root)
             BindTextboxDynamic(*s_light_fields[i].tbox, BIND_FLOAT, s_light_fields[i].precision,
                                StateManager_QueryLightField, StateManager_WriteLightField, s_light_fields[i].key);
         }
+    }
+    s_sm_ui.light_colour_tbox = StateManager_Find(root, "sm_light_colour");
+    BindTextboxDynamic(s_sm_ui.light_colour_tbox, BIND_STRING, 0, StateManager_QueryLightColour,
+                       StateManager_WriteLightColour, 0);
+    // Light type chips (SUN / POINT): click sets the selected light's type; the binding highlights the current one.
+    static const struct
+    {
+        const char *id;
+        int type;
+    } s_light_type_chips[] = {{"sm_light_sun", LIGHT_TYPE_SUN}, {"sm_light_point", LIGHT_TYPE_POINT}};
+    for (size_t i = 0; i < ARRAY_COUNT(s_light_type_chips); i++)
+    {
+        UIElement *chip = StateManager_Find(root, s_light_type_chips[i].id);
+        if (!chip)
+        {
+            continue;
+        }
+        chip->on_click = HandleLightTypeClick;
+        chip->interaction_user_data = (void *)(intptr_t)s_light_type_chips[i].type;
+        Binding binding = {
+            .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT,
+                        .query = StateManager_QueryLightType, .query_key = s_light_type_chips[i].type},
+        };
+        chip->data.button.binding = Binding_Create(binding);
     }
 
     // Extrusion fields: query/write pairs over the selected object's extrusion (height, top scale, segments).
@@ -2462,6 +2565,9 @@ static void RefreshPhysView(Newtonoid2d *object)
         WriteTextboxText(s_sm_ui.light_heading_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.light_strength_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.light_ambient_tbox, UI_NO_VALUE_TEXT);
+        WriteTextboxText(s_sm_ui.light_colour_tbox, UI_NO_VALUE_TEXT);
+        WriteTextboxText(s_sm_ui.light_radius_tbox, UI_NO_VALUE_TEXT);
+        WriteTextboxText(s_sm_ui.light_intensity_tbox, UI_NO_VALUE_TEXT);
     }
 
     // Material: show one card per existing slot, and ADD SLOT while there is room for another.
@@ -2759,6 +2865,7 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.look_line_width_tbox,
         s_sm_ui.extrusion_height_tbox, s_sm_ui.extrusion_top_scale_tbox, s_sm_ui.extrusion_segments_tbox,
         s_sm_ui.light_heading_tbox, s_sm_ui.light_strength_tbox, s_sm_ui.light_ambient_tbox,
+        s_sm_ui.light_colour_tbox, s_sm_ui.light_radius_tbox, s_sm_ui.light_intensity_tbox,
     };
     // (The template name fields are always read-only, so they are deliberately not in this list.)
     PanelShared_SetFieldsLocked(fields, ARRAY_COUNT(fields), &s_sm_fields_locked, multi || !has_target);

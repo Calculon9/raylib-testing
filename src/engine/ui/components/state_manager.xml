@@ -307,10 +307,19 @@
                     <Button type="simple" id="comp_btn_light" text="REMOVE" surface="danger" size="action-remove" />
                 </Container>
                 <Container id="comp_body_light" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
-                    <!-- A directional light (the sun): shades extruded walls in this world and the worlds nested in it. -->
+                    <!-- SUN: a directional light that shades extruded walls in this world and the worlds nested in it    -->
+                    <!-- (Heading, Strength, Ambient). POINT: a pool of coloured light around the entity, seen when the   -->
+                    <!-- root world's Darkness is above 0 (Colour, Radius in world units, Intensity 0 .. 4).            -->
+                    <Container id="sm_light_type_grid" width="fill" height="hug" style="chip-grid">
+                        <Button type="simple" id="sm_light_sun" text="SUN" />
+                        <Button type="simple" id="sm_light_point" text="POINT" />
+                    </Container>
                     <TextField id="sm_light_heading" label="Heading" type="float" io="safe" unit="deg" />
                     <TextField id="sm_light_strength" label="Strength" type="float" io="safe" />
                     <TextField id="sm_light_ambient" label="Ambient" type="float" io="safe" />
+                    <TextField id="sm_light_colour" label="Colour" type="text" io="safe" />
+                    <TextField id="sm_light_radius" label="Radius" type="float" io="safe" unit="u" />
+                    <TextField id="sm_light_intensity" label="Intensity" type="float" io="safe" />
                     <Textbox id="comp_note_light" io="readonly" surface="transparent" enabled="false" />
                 </Container>
             </Container>

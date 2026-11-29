@@ -32,6 +32,11 @@ void Gfx_DrawJoinedLine(Vector2d start, Vector2d end, float width, ColourRgba co
 // triangle is culled, exactly as the underlying rasteriser behaves. Callers already order theirs.
 void Gfx_DrawTriangle(Vector2d a, Vector2d b, Vector2d c, ColourRgba colour);
 
+// A filled triangle whose colour blends smoothly between the colours at its three corners. Either winding is accepted
+// (a clockwise triangle is turned round), so callers need not order the corners.
+void Gfx_DrawTriangleColours(Vector2d a, Vector2d b, Vector2d c, ColourRgba colour_a, ColourRgba colour_b,
+                             ColourRgba colour_c);
+
 // An axis-aligned filled rectangle with its top-left corner at `origin`.
 void Gfx_DrawRect(Vector2d origin, Vector2d size, ColourRgba colour);
 

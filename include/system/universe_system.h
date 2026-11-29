@@ -31,6 +31,10 @@ InputRouteResult UpdateUniverseSystem(const InputFrame *input, InputRouteResult 
 void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport);
 // Draw the universe and its worlds (inside the post-process scene, so render styles apply).
 void DrawUniverse(void);
+// Light the drawn universe with the worlds' AMBIENCE and the point lights while a drawn world is dark (UniverseRenderer_DrawLighting).
+// Called after the post-process scene and before the editor overlays, which stay unlit.
+void DrawUniverseLighting(void);
+
 // Draw the editor overlays on top of the drawn universe: selection highlights, the world drop ghost and the marquee.
 // Called after the post-process scene, so they stay sharp at native resolution whatever the render style.
 void DrawUniverseOverlays(void);

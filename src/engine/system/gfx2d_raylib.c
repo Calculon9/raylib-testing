@@ -54,6 +54,35 @@ void Gfx_DrawTriangle(Vector2d a, Vector2d b, Vector2d c, ColourRgba colour)
     DrawTriangle(ToVector2(a), ToVector2(b), ToVector2(c), ToColor(colour));
 }
 
+void Gfx_DrawTriangleColours(Vector2d a, Vector2d b, Vector2d c, ColourRgba colour_a, ColourRgba colour_b,
+                             ColourRgba colour_c)
+{
+    // Counter-clockwise on screen (y down) has a negative cross product; turn a clockwise triangle round so the
+    // rasteriser's face culling keeps it.
+    float cross = (float)(((b.x - a.x) * (c.y - a.y)) - ((b.y - a.y) * (c.x - a.x)));
+    if (cross == 0.0f)
+    {
+        return; // No area
+    }
+    if (cross > 0.0f)
+    {
+        Vector2d point = b;
+        b = c;
+        c = point;
+        ColourRgba colour = colour_b;
+        colour_b = colour_c;
+        colour_c = colour;
+    }
+    rlBegin(RL_TRIANGLES);
+    rlColor4ub(colour_a.r, colour_a.g, colour_a.b, colour_a.a);
+    rlVertex2f((float)a.x, (float)a.y);
+    rlColor4ub(colour_b.r, colour_b.g, colour_b.b, colour_b.a);
+    rlVertex2f((float)b.x, (float)b.y);
+    rlColor4ub(colour_c.r, colour_c.g, colour_c.b, colour_c.a);
+    rlVertex2f((float)c.x, (float)c.y);
+    rlEnd();
+}
+
 void Gfx_DrawRect(Vector2d origin, Vector2d size, ColourRgba colour)
 {
     DrawRectangleV(ToVector2(origin), ToVector2(size), ToColor(colour));

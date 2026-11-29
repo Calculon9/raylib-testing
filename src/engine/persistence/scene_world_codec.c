@@ -17,6 +17,7 @@
 #include "persistence/scene_internal.h"
 #include "world/world.h"
 #include "system/post_process.h" // World style names (PostFX_WorldStyleName / FromName)
+#include "entities/entity_registry.h" // EntityRegistry_RemoveComponent (the root's previous world components)
 
 // Distinct cell kinds allowed in one world's palette (palette indices are stored as uint16_t).
 #define SCENE_MAX_PALETTE 4096
@@ -215,6 +216,8 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World2d *world, bool is_root)
     SceneWrite_Float(ctx, world->gravity);
     SceneWrite_Printf(ctx, ",\"height_gravity\":");
     SceneWrite_Float(ctx, world->height_gravity);
+    // The world's own components (AMBIENCE, LIGHT ...), keyed by its id like an entity's. Nothing when it has none.
+    SceneComponentCodec_Write(ctx, world->grid_space.object.id);
 
     size_t flag_count = WorldFlags_ToNames(world->flags, names, sizeof names / sizeof names[0]);
     SceneWrite_Printf(ctx, ",\"flags\":");
@@ -542,6 +545,20 @@ bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool i
         return false;
     }
 
+    // The world's own components: parsed into a scratch set only to reject malformed JSON (nothing is attached here).
+    // The set is large (it holds one of every component), so it is heap allocated for the check.
+    SceneComponentSet *component_check = (SceneComponentSet *)AllocateBytes(sizeof *component_check);
+    if (!component_check)
+    {
+        return SceneLoad_Fail(ctx, "Out of memory checking world %d", sid);
+    }
+    bool components_ok = SceneComponentCodec_Parse(ctx, SceneJson_Item(world_json, "components"), component_check);
+    Deallocate((void **)&component_check, sizeof *component_check);
+    if (!components_ok)
+    {
+        return false;
+    }
+
     // Entities: parse each into a scratch record (heavy, so heap allocated once per world) and register its sid.
     const cJSON *entities = SceneJson_Item(world_json, "entities");
     if (!cJSON_IsArray(entities))
@@ -633,8 +650,33 @@ static void SceneWorld_ApplyCommon(SceneLoadCtx *ctx, const cJSON *world_json, W
     Newtonoid_ConfigureFriction(&world->grid_space.object, friction);
 }
 
-// Apply the saved root world onto the freshly reset root: flags, mode, colours, grid extents and cells. The root's
-// frame stays the identity universe frame created by Universe_Init.
+// Parse a world's "components" and attach them to the world's id. Validation already checked the JSON, so a parse
+// failure here only warns. An older file's root "darkness" (0 .. 1, before ambience was a component) becomes an AMBIENCE
+// on the root world when the file has none.
+static void SceneWorld_AttachComponents(SceneLoadCtx *ctx, const cJSON *world_json, World2d *world)
+{
+    SceneComponentSet set;
+    if (!SceneComponentCodec_Parse(ctx, SceneJson_Item(world_json, "components"), &set))
+    {
+        return;
+    }
+    float legacy_darkness = 0.0f;
+    if (!(set.present & (1u << ENTITY_COMPONENT_AMBIENCE)) && SceneJson_Float(world_json, "darkness", &legacy_darkness, 0.0f) &&
+        legacy_darkness > 0.0f)
+    {
+        AmbienceComponentParams params = AmbienceComponent_DefaultParams();
+        params.darkness = fminf(legacy_darkness, 1.0f);
+        if (AmbienceComponent_Initialise(&set.items[ENTITY_COMPONENT_AMBIENCE].data.ambience, &params))
+        {
+            set.items[ENTITY_COMPONENT_AMBIENCE].type = ENTITY_COMPONENT_AMBIENCE;
+            set.present |= 1u << ENTITY_COMPONENT_AMBIENCE;
+        }
+    }
+    SceneComponentCodec_Attach(ctx, world->grid_space.object.id, &set);
+}
+
+// Apply the saved root world onto the freshly reset root: flags, mode, colours, grid extents, components and cells. The
+// root's frame stays the identity universe frame created by Universe_Init.
 void SceneWorldCodec_ApplyRoot(SceneLoadCtx *ctx, const cJSON *world_json, World2d *root)
 {
     Frame2d frame = {0};
@@ -648,9 +690,20 @@ void SceneWorldCodec_ApplyRoot(SceneLoadCtx *ctx, const cJSON *world_json, World
     // Height gravity: absent in older files, which fell at the old fixed value.
     root->height_gravity = NEWTONOID_HEIGHT_GRAVITY;
     SceneJson_Float(world_json, "height_gravity", &root->height_gravity, NEWTONOID_HEIGHT_GRAVITY);
+
     SceneJson_Colour(world_json, "fill", &root->grid_space.colour_fill, root->grid_space.colour_fill);
     SceneJson_Colour(world_json, "line", &root->grid_space.colour_line, root->grid_space.colour_line);
     SceneWorld_ApplyCommon(ctx, world_json, root);
+    // The root keeps its id across loads, so the previous scene's world components are removed before the file's
+    // are attached (the WORLD tag stays).
+    for (int type = 1; type <= ENTITY_COMPONENT_MAX; type++)
+    {
+        if (type != ENTITY_COMPONENT_WORLD)
+        {
+            EntityRegistry_RemoveComponent(root->grid_space.object.id, (EntityComponentType)type);
+        }
+    }
+    SceneWorld_AttachComponents(ctx, world_json, root);
 
     const Space2d *space = &root->grid_space.space;
     SceneWorld_ParseCells(ctx, SceneJson_Item(world_json, "cells"), (size_t)space->columns * (size_t)space->rows,
@@ -704,6 +757,7 @@ bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World2d 
     world->height_gravity = NEWTONOID_HEIGHT_GRAVITY;
     SceneJson_Float(world_json, "height_gravity", &world->height_gravity, NEWTONOID_HEIGHT_GRAVITY);
     SceneWorld_ApplyCommon(ctx, world_json, world);
+    SceneWorld_AttachComponents(ctx, world_json, world); // The world's own components (AMBIENCE, LIGHT ...)
     *out_world = world;
     return true;
 }

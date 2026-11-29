@@ -13,6 +13,7 @@
 #include "entities/extrusion.h"
 #include "entities/light.h"
 #include "entities/material.h"
+#include "entities/ambience.h"
 #include "entities/entity_id.h"
 
 // ============================================================================
@@ -91,11 +92,38 @@ typedef enum EntityComponentType
     ENTITY_COMPONENT_LAUNCHER = 10, // Fires projectiles: aim mode, muzzle, template, cooldown (see LauncherComponent).
     ENTITY_COMPONENT_EXTRUSION = 11, // Visual height: a tilted camera draws the footprint as a solid (see ExtrusionComponent).
     ENTITY_COMPONENT_LIGHT = 12, // A directional light (the sun) that shades extruded walls (see LightComponent).
-    ENTITY_COMPONENT_MATERIAL = 13 // Texture slots covering the entity's surfaces (see MaterialComponent).
+    ENTITY_COMPONENT_MATERIAL = 13, // Texture slots covering the entity's surfaces (see MaterialComponent).
+    ENTITY_COMPONENT_AMBIENCE = 14  // A world's ambient light: darkness and colour (see AmbienceComponent).
 } EntityComponentType;
 
 // Highest valid component type, for iteration bounds (e.g. EntityRegistry_Describe).
-#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_MATERIAL
+#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_AMBIENCE
+
+// What a component can be attached to: a plain entity, a world (its EntityId), or both.
+typedef enum EntityComponentTarget
+{
+    COMPONENT_TARGET_ENTITY = 1 << 0,
+    COMPONENT_TARGET_WORLD = 1 << 1,
+    COMPONENT_TARGET_BOTH = COMPONENT_TARGET_ENTITY | COMPONENT_TARGET_WORLD
+} EntityComponentTarget;
+
+// Which targets a component type applies to. Worlds are entities too (their id carries the WORLD tag), so a world can
+// hold components; this table keeps each kind to what makes sense for it. LIGHT on a world is the world's own global
+// light (a SUN); AMBIENCE is a world's ambient light. The COMP views list only what applies to their target, and
+// EntityRegistry_AttachComponent refuses the rest.
+static inline EntityComponentTarget EntityComponent_AppliesTo(EntityComponentType type)
+{
+    switch (type)
+    {
+    case ENTITY_COMPONENT_WORLD:
+    case ENTITY_COMPONENT_AMBIENCE:
+        return COMPONENT_TARGET_WORLD;
+    case ENTITY_COMPONENT_LIGHT:
+        return COMPONENT_TARGET_BOTH;
+    default:
+        return COMPONENT_TARGET_ENTITY;
+    }
+}
 
 // Runtime component payload used by command_system to route attachments to registry stores.
 typedef struct EntityComponent
@@ -116,6 +144,7 @@ typedef struct EntityComponent
         ExtrusionComponent extrusion;
         LightComponent light;
         MaterialComponent material;
+        AmbienceComponent ambience;
     } data;
 } EntityComponent;
 

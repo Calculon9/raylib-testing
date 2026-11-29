@@ -18,6 +18,9 @@ UNIVERSE RENDERER MODULE
 #include "editor/geometry_editor.h"   // GeometryEditor_DrawHandles
 #include "system/graphics_settings.h" // GraphicsSettings_ActiveCelBands (the cel shading effect)
 #include "system/post_process.h"      // PostFX_SelectWorldStyle (per-world render styles)
+#include "system/light_map.h"     // The point-light pass (UniverseRenderer_DrawLighting)
+#include "entities/entity_registry.h" // EntityRegistry_GetLightEntities / GetLight / GetEntity / GetEntityWorldId
+#include "entities/entity_flags.h"    // ENTITY_STATUS_FLAG_ALIVE
 
 static int universe_grid_cells_x = 500;
 static int universe_grid_cells_y = 500;
@@ -175,6 +178,150 @@ static void DrawUniverseWorlds(Universe *u)
     PostFX_SelectWorldStyle(WORLD_STYLE_INHERIT);
 }
 
+// ---- Point lights ----------------------------------------------------------------------------
+
+#define LIGHTING_MAX_LIGHTS 64    // Light entities considered per frame (more are ignored)
+#define LIGHT_DISC_SEGMENTS 32    // Edges of a light's disc
+#define LIGHT_DISC_INNER 0.45f    // Radius fraction of the inner ring ...
+#define LIGHT_DISC_INNER_LEVEL 0.55f // ... and the share of the centre brightness it gets (falls to 0 at the rim)
+
+// One colour channel scaled by a brightness, saturating at 255.
+static unsigned char LightChannel(unsigned char channel, float scale)
+{
+    float value = (float)channel * scale;
+    return (unsigned char)(value > 255.0f ? 255.0f : (value < 0.0f ? 0.0f : value));
+}
+
+// Add one point light to the light map: a disc of the light's radius around `centre` (world-local), on the ground of its
+// world, drawn through `world_to_pixel`. The brightness runs from the light's colour times its intensity at the centre,
+// through LIGHT_DISC_INNER_LEVEL of that at the inner ring, to nothing at the rim, so the falloff is soft without a
+// texture. A light whose disc reaches behind the camera is skipped.
+static void DrawPointLight(Matrix3x3 world_to_pixel, Vector2d centre, const LightComponent *light)
+{
+    Vector2d inner[LIGHT_DISC_SEGMENTS];
+    Vector2d outer[LIGHT_DISC_SEGMENTS];
+    for (int i = 0; i < LIGHT_DISC_SEGMENTS; i++)
+    {
+        float angle = (6.2831853f * (float)i) / (float)LIGHT_DISC_SEGMENTS;
+        Vector2d direction = {cosf(angle), sinf(angle)};
+        Vector2d inner_point = {centre.x + (direction.x * light->radius * LIGHT_DISC_INNER),
+                                centre.y + (direction.y * light->radius * LIGHT_DISC_INNER)};
+        Vector2d outer_point = {centre.x + (direction.x * light->radius), centre.y + (direction.y * light->radius)};
+        if (MatrixW_3x3_Vector2d(world_to_pixel, outer_point) < CAMERA_NEAR_DEPTH_RATIO)
+        {
+            return; // Part of the disc is behind the camera
+        }
+        inner[i] = TransformCoordinates(world_to_pixel, inner_point);
+        outer[i] = TransformCoordinates(world_to_pixel, outer_point);
+    }
+    Vector2d middle = TransformCoordinates(world_to_pixel, centre);
+
+    ColourRgba full = {LightChannel(light->colour.r, light->intensity), LightChannel(light->colour.g, light->intensity),
+                       LightChannel(light->colour.b, light->intensity), 255};
+    float inner_scale = light->intensity * LIGHT_DISC_INNER_LEVEL;
+    ColourRgba ring = {LightChannel(light->colour.r, inner_scale), LightChannel(light->colour.g, inner_scale),
+                       LightChannel(light->colour.b, inner_scale), 255};
+    const ColourRgba none = {0, 0, 0, 255}; // Adds nothing
+    for (int i = 0; i < LIGHT_DISC_SEGMENTS; i++)
+    {
+        int next = (i + 1) % LIGHT_DISC_SEGMENTS;
+        Gfx_DrawTriangleColours(middle, inner[i], inner[next], full, ring, ring);              // Centre fan
+        Gfx_DrawTriangleColours(inner[i], outer[i], outer[next], ring, none, none);           // Outer band, half 1
+        Gfx_DrawTriangleColours(inner[i], outer[next], inner[next], ring, none, ring);        // Outer band, half 2
+    }
+}
+
+// The ambience of a drawn world, or NULL when it has none (or is not drawn).
+static const AmbienceComponent *DrawnWorldAmbience(Universe *u, World2d *world)
+{
+    if (!world || (world != &u->root_world && !Universe_IsWorldVisible(u, world)))
+    {
+        return NULL;
+    }
+    return EntityRegistry_GetAmbience(world->grid_space.object.id);
+}
+
+// Lay a world's ambient light over its grid area in the light map (it replaces what is below: the light map is not yet
+// in its additive phase). The area is the world's grid extent, drawn through its own matrix, so it follows the world's
+// placement, rotation, shear and the tilted camera.
+static void DrawWorldAmbience(Universe *u, World2d *world, const AmbienceComponent *ambience)
+{
+    Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(world, &u->camera);
+    Vector2d low = world->grid_space.space.frame.local_min;
+    Vector2d high = world->grid_space.space.frame.local_max;
+    DrawTransformedQuadFill(low, (Vector2d){high.x, low.y}, high, (Vector2d){low.x, high.y}, world_to_pixel,
+                            AmbienceComponent_AmbientLight(ambience));
+}
+
+void UniverseRenderer_DrawLighting(Universe *u)
+{
+    if (!u)
+    {
+        return;
+    }
+    EntityId draw_order[UNIVERSE_MAX_WORLDS];
+    int draw_count = Universe_GetDrawOrder(u, draw_order, UNIVERSE_MAX_WORLDS);
+
+    // Nothing to do unless some drawn world is dark (a fully lit scene skips the light map altogether).
+    const AmbienceComponent *root_ambience = DrawnWorldAmbience(u, &u->root_world);
+    bool any_dark = root_ambience && root_ambience->darkness > 0.0f;
+    for (int i = 0; !any_dark && i < draw_count; i++)
+    {
+        const AmbienceComponent *ambience = DrawnWorldAmbience(u, Universe_GetWorldById(u, draw_order[i]));
+        any_dark = ambience && ambience->darkness > 0.0f;
+    }
+    if (!any_dark)
+    {
+        return;
+    }
+
+    Vector2d origin = game_viewport.pixel_origin;
+    Vector2d size = {game_viewport.pixel_end.x - game_viewport.pixel_origin.x,
+                     game_viewport.pixel_end.y - game_viewport.pixel_origin.y};
+    ColourRgba base = root_ambience ? AmbienceComponent_AmbientLight(root_ambience) : (ColourRgba){255, 255, 255, 255};
+    if (!LightMap_Begin(origin, size, base))
+    {
+        return;
+    }
+
+    // Each nested world's own ambience over its area, in draw order (parents before children).
+    for (int i = 0; i < draw_count; i++)
+    {
+        World2d *world = Universe_GetWorldById(u, draw_order[i]);
+        const AmbienceComponent *ambience = DrawnWorldAmbience(u, world);
+        if (ambience)
+        {
+            DrawWorldAmbience(u, world, ambience);
+        }
+    }
+
+    // Every live point light whose world is drawn, each through its own world's matrix, added on top. A light carried by
+    // a world itself is that world's global light (a SUN), so it is not drawn here.
+    LightMap_BeginLights();
+    EntityId light_ids[LIGHTING_MAX_LIGHTS];
+    int light_count = EntityRegistry_GetLightEntities(light_ids, LIGHTING_MAX_LIGHTS);
+    light_count = light_count > LIGHTING_MAX_LIGHTS ? LIGHTING_MAX_LIGHTS : light_count;
+    for (int i = 0; i < light_count; i++)
+    {
+        const LightComponent *light = EntityRegistry_GetLight(light_ids[i]);
+        const Newtonoid2d *entity = EntityRegistry_GetEntity(light_ids[i]);
+        if (!light || light->type != LIGHT_TYPE_POINT || light->intensity <= 0.0f || !entity ||
+            !(entity->status_flags & ENTITY_STATUS_FLAG_ALIVE) ||
+            EntityRegistry_HasComponent(light_ids[i], ENTITY_COMPONENT_WORLD))
+        {
+            continue;
+        }
+        World2d *world = Universe_GetWorldById(u, EntityRegistry_GetEntityWorldId(light_ids[i]));
+        if (!world || (world != &u->root_world && !Universe_IsWorldVisible(u, world)))
+        {
+            continue;
+        }
+        DrawPointLight(ResolveWorldToPixelMatrix(world, &u->camera), entity->anchor_position, light);
+    }
+
+    LightMap_End();
+    LightMap_Apply();
+}
 void UniverseRenderer_Draw(Universe *universe, CameraViewBox camera_view, Matrix3x3 camera_to_pixel_mtx)
 {
     if (!universe)

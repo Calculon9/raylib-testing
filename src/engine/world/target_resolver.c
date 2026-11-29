@@ -110,6 +110,7 @@ static void Target_ComposeComponents(char *out, size_t out_bytes, EntityId id)
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_EXTRUSION)) Target_AppendToken(out, out_bytes, &used, &written, "EXTRUSION");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_LIGHT)) Target_AppendToken(out, out_bytes, &used, &written, "LIGHT");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_MATERIAL)) Target_AppendToken(out, out_bytes, &used, &written, "MATERIAL");
+    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_AMBIENCE)) Target_AppendToken(out, out_bytes, &used, &written, "AMBIENCE");
 
     if (!written)
     {

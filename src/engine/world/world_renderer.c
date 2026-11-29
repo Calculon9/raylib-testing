@@ -1396,14 +1396,29 @@ static void DrawEntityShadow(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pi
                               space_to_pixel_mtx, entity_shadow_colour, entity_shadow_colour, 1.0f);
 }
 
-// Draw an entity's editor marks: the sun arrow of a light entity and the debug gizmos (hull, AABB, axes). They stay on
-// the ground, where physics tests the body.
+// Draw an entity's editor marks: the sun arrow or point-light reach of a light entity, and the debug gizmos (hull, AABB,
+// axes). They stay on the ground, where physics tests the body.
 static void DrawEntityGizmos(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx)
 {
-    // A light entity (the sun) shows which way it points: an arrow from the entity toward the light, so the heading
-    // can be read and aimed in the editor.
+    // A sun shows which way it points: an arrow from the entity toward the light, so the heading can be read and aimed
+    // in the editor. A point light shows how far it reaches: a circle of its radius in its own colour.
     const LightComponent *entity_light = EntityRegistry_GetLight(newtonoid->id);
-    if (entity_light)
+    if (entity_light && entity_light->type == LIGHT_TYPE_POINT)
+    {
+        const int segments = 48;
+        ColourRgba reach_colour = {entity_light->colour.r, entity_light->colour.g, entity_light->colour.b, 160};
+        for (int i = 0; i < segments; i++)
+        {
+            float a0 = (6.2831853f * (float)i) / (float)segments;
+            float a1 = (6.2831853f * (float)(i + 1)) / (float)segments;
+            Vector2d p0 = {newtonoid->anchor_position.x + (cosf(a0) * entity_light->radius),
+                           newtonoid->anchor_position.y + (sinf(a0) * entity_light->radius)};
+            Vector2d p1 = {newtonoid->anchor_position.x + (cosf(a1) * entity_light->radius),
+                           newtonoid->anchor_position.y + (sinf(a1) * entity_light->radius)};
+            DrawTransformedLineV(p0, p1, space_to_pixel_mtx, reach_colour);
+        }
+    }
+    else if (entity_light)
     {
         Vector2d sun_tip = {newtonoid->anchor_position.x + (cosf(entity_light->heading) * SUN_GIZMO_LENGTH),
                             newtonoid->anchor_position.y + (sinf(entity_light->heading) * SUN_GIZMO_LENGTH)};

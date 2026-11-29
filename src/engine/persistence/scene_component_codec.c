@@ -42,9 +42,10 @@ _Static_assert(sizeof(DamageComponent) == 8, "DamageComponent changed: update th
 _Static_assert(sizeof(ProjectileComponent) == 32, "ProjectileComponent changed: update the scene codec");
 _Static_assert(sizeof(LauncherComponent) == 40, "LauncherComponent changed: update the scene codec");
 _Static_assert(sizeof(ExtrusionComponent) == 12, "ExtrusionComponent changed: update the scene codec");
-_Static_assert(sizeof(LightComponent) == 12, "LightComponent changed: update the scene codec");
+_Static_assert(sizeof(LightComponent) == 28, "LightComponent changed: update the scene codec");
 _Static_assert(sizeof(MaterialSlot) == 32, "MaterialSlot changed: update the scene codec");
 _Static_assert(sizeof(MaterialComponent) == 136, "MaterialComponent changed: update the scene codec");
+_Static_assert(sizeof(AmbienceComponent) == 8, "AmbienceComponent changed: update the scene codec");
 
 // Outcome of parsing one component object.
 typedef enum SceneParseResult
@@ -749,16 +750,26 @@ static SceneParseResult Scene_ParseExtrusion(SceneLoadCtx *ctx, const cJSON *jso
 // Light
 //----------------------------------------------------------------------------------
 
-// Write a light body (heading in radians, as stored).
+// Write a light body (heading in radians, as stored). Every field is written whatever the type, so switching a light's
+// type in the editor and back keeps its values.
 static void Scene_WriteLight(SceneWriteCtx *ctx, const void *data)
 {
     const LightComponent *light = (const LightComponent *)data;
-    SceneWrite_Printf(ctx, "{\"heading\":");
+    const char *type_name = LightType_ToName(light->type);
+    SceneWrite_Printf(ctx, "{\"type\":");
+    SceneWrite_String(ctx, type_name ? type_name : "sun");
+    SceneWrite_Printf(ctx, ",\"heading\":");
     SceneWrite_Float(ctx, light->heading);
     SceneWrite_Printf(ctx, ",\"strength\":");
     SceneWrite_Float(ctx, light->strength);
     SceneWrite_Printf(ctx, ",\"ambient\":");
     SceneWrite_Float(ctx, light->ambient);
+    SceneWrite_Printf(ctx, ",\"colour\":");
+    SceneWrite_Colour(ctx, light->colour);
+    SceneWrite_Printf(ctx, ",\"radius\":");
+    SceneWrite_Float(ctx, light->radius);
+    SceneWrite_Printf(ctx, ",\"intensity\":");
+    SceneWrite_Float(ctx, light->intensity);
     SceneWrite_Printf(ctx, "}");
 }
 
@@ -772,14 +783,47 @@ static SceneParseResult Scene_ParseLight(SceneLoadCtx *ctx, const cJSON *json, S
     SCENE_REQUIRE(SceneJson_Float(json, "heading", &params.heading, params.heading));
     SCENE_REQUIRE(SceneJson_Float(json, "strength", &params.strength, params.strength));
     SCENE_REQUIRE(SceneJson_Float(json, "ambient", &params.ambient, params.ambient));
+    // Point-light fields and the type: absent in older files, whose lights are all suns.
+    const char *type_name = SceneJson_String(json, "type");
+    if (type_name && !LightType_FromName(type_name, &params.type))
+    {
+        return SCENE_PARSE_DROP;
+    }
+    SCENE_REQUIRE(SceneJson_Colour(json, "colour", &params.colour, params.colour));
+    SCENE_REQUIRE(SceneJson_Float(json, "radius", &params.radius, params.radius));
+    SCENE_REQUIRE(SceneJson_Float(json, "intensity", &params.intensity, params.intensity));
     return LightComponent_Initialise(&out->data.light, &params) ? SCENE_PARSE_OK : SCENE_PARSE_DROP;
+}
+
+// Write an ambience body (a world's ambient light).
+static void Scene_WriteAmbience(SceneWriteCtx *ctx, const void *data)
+{
+    const AmbienceComponent *ambience = (const AmbienceComponent *)data;
+    SceneWrite_Printf(ctx, "{\"darkness\":");
+    SceneWrite_Float(ctx, ambience->darkness);
+    SceneWrite_Printf(ctx, ",\"colour\":");
+    SceneWrite_Colour(ctx, ambience->colour);
+    SceneWrite_Printf(ctx, "}");
+}
+
+// Parse an ambience. A missing key takes the default; a darkness outside 0 .. 1 drops the component.
+static SceneParseResult Scene_ParseAmbience(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
+                                            EntityComponent *out)
+{
+    (void)ctx;
+    (void)set;
+    AmbienceComponentParams params = AmbienceComponent_DefaultParams();
+    SCENE_REQUIRE(SceneJson_Float(json, "darkness", &params.darkness, params.darkness));
+    SCENE_REQUIRE(SceneJson_Colour(json, "colour", &params.colour, params.colour));
+    return AmbienceComponent_Initialise(&out->data.ambience, &params) ? SCENE_PARSE_OK : SCENE_PARSE_DROP;
 }
 
 //----------------------------------------------------------------------------------
 // Table
 //----------------------------------------------------------------------------------
 
-// Codec per component type. NONE and WORLD are not saved per entity (a world's tag is recreated with the world).
+// Codec per component type. NONE and WORLD are not saved (a world's tag is recreated with the world). The same table
+// serves entity records and world records (a world's components are keyed by its id).
 static const SceneComponentCodec s_codecs[] = {
     [ENTITY_COMPONENT_NONE] = {NULL, NULL, NULL, NULL},
     [ENTITY_COMPONENT_PORTAL] = {"portal", Scene_WritePortal, Scene_ParsePortal, Scene_BindPortal},
@@ -795,6 +839,7 @@ static const SceneComponentCodec s_codecs[] = {
     [ENTITY_COMPONENT_EXTRUSION] = {"extrusion", Scene_WriteExtrusion, Scene_ParseExtrusion, NULL},
     [ENTITY_COMPONENT_LIGHT] = {"light", Scene_WriteLight, Scene_ParseLight, NULL},
     [ENTITY_COMPONENT_MATERIAL] = {"material", Scene_WriteMaterial, Scene_ParseMaterial, Scene_BindMaterial},
+    [ENTITY_COMPONENT_AMBIENCE] = {"ambience", Scene_WriteAmbience, Scene_ParseAmbience, NULL},
 };
 // Every component type needs a row (a new type added to the enum fails the build here until it has one).
 _Static_assert(sizeof(s_codecs) / sizeof(s_codecs[0]) == ENTITY_COMPONENT_MAX + 1,
@@ -804,7 +849,7 @@ _Static_assert(sizeof(s_codecs) / sizeof(s_codecs[0]) == ENTITY_COMPONENT_MAX + 
 // Public entry points
 //----------------------------------------------------------------------------------
 
-// Write ,"components":{...} for the entity with `id`, or nothing when it has no serialised component.
+// Write ,"components":{...} for the entity or world with `id`, or nothing when it has no serialised component.
 void SceneComponentCodec_Write(SceneWriteCtx *ctx, EntityId id)
 {
     bool first = true;
@@ -841,7 +886,7 @@ bool SceneComponentCodec_Parse(SceneLoadCtx *ctx, const cJSON *components, Scene
     }
     if (!cJSON_IsObject(components))
     {
-        return SceneLoad_Fail(ctx, "An entity's components value is not an object");
+        return SceneLoad_Fail(ctx, "A components value is not an object");
     }
     for (int type = 1; type <= ENTITY_COMPONENT_MAX; type++)
     {
