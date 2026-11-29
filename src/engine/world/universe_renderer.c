@@ -150,29 +150,46 @@ static void DrawUniverseGrid(const Universe *universe, CameraViewBox camera_view
     }
 }
 
-// Draw every world: the root world's entities first, then each visible nested world at its universe position.
+// Draw every world in two passes: first the ground of each visible nested world, then the root world's entities and
+// each nested world's entities. Worlds are flat on the ground and entities stand on it, so drawing all ground first
+// means a nested world never covers a solid in front of it. (Entities of different worlds are still not depth-sorted
+// against each other: each world's entities are sorted on their own.)
 static void DrawUniverseWorlds(Universe *u)
 {
-    // Root world's local space is universe space, so the universe->pixel matrix applies directly.
+    // Depth-first order draws each parent before the worlds it hosts, so a child is never hidden behind its parent
+    // regardless of array order. Without hosted worlds this is exactly array order. A hidden world (VISIBLE cleared)
+    // and its nested worlds are left out.
+    EntityId draw_order[UNIVERSE_MAX_WORLDS];
+    int draw_count = Universe_GetDrawOrder(u, draw_order, UNIVERSE_MAX_WORLDS);
+    World2d *worlds[UNIVERSE_MAX_WORLDS];
+    int world_count = 0;
+    for (int i = 0; i < draw_count; i++)
+    {
+        World2d *w = Universe_GetWorldById(u, draw_order[i]);
+        if (w && Universe_IsWorldVisible(u, w))
+        {
+            worlds[world_count++] = w;
+        }
+    }
+
+    // Pass 1: the ground. A world with its own render style is drawn in its own layer (own pixel size and colour levels).
+    for (int i = 0; i < world_count; i++)
+    {
+        PostFX_SelectWorldStyle(Universe_ResolveWorldStyle(u, worlds[i]));
+        DrawWorldGround(worlds[i], &u->camera);
+    }
+
+    // Pass 2: the entities, the root world's (in the global style; its local space is universe space) first.
+    PostFX_SelectWorldStyle(WORLD_STYLE_INHERIT);
     Matrix3x3 universe_to_pixel_mtx = ResolveWorldToPixelMatrix(&u->root_world, &u->camera);
     SceneLight root_light = Lighting_ResolveForWorld(u, &u->root_world);
     root_light.shade_bands = GraphicsSettings_ActiveCelBands(); // Cel shading effect (0 = smooth)
     DrawNewtonoids(&u->root_world.objects, universe_to_pixel_mtx, ResolveWorldHeightColumn(&u->root_world, &u->camera), &root_light);
     GeometryEditor_DrawHandles(&u->root_world, &u->camera);
-
-    // Depth-first order draws each parent before the worlds it hosts, so a child is never hidden behind its parent
-    // regardless of array order. Without hosted worlds this is exactly array order.
-    EntityId draw_order[UNIVERSE_MAX_WORLDS];
-    int draw_count = Universe_GetDrawOrder(u, draw_order, UNIVERSE_MAX_WORLDS);
-    for (int i = 0; i < draw_count; i++)
+    for (int i = 0; i < world_count; i++)
     {
-        World2d *w = Universe_GetWorldById(u, draw_order[i]);
-        if (w && Universe_IsWorldVisible(u, w)) // A hidden world (VISIBLE cleared) and its nested worlds draw nothing
-        {
-            // A world with its own render style is drawn in its own layer (own pixel size and colour levels).
-            PostFX_SelectWorldStyle(Universe_ResolveWorldStyle(u, w));
-            DrawWorldRegion(w, &u->camera);
-        }
+        PostFX_SelectWorldStyle(Universe_ResolveWorldStyle(u, worlds[i]));
+        DrawWorldEntities(worlds[i], &u->camera);
     }
     // Back to the global style, so what is drawn next (the camera marker and debug overlays) uses it.
     PostFX_SelectWorldStyle(WORLD_STYLE_INHERIT);
@@ -233,6 +250,101 @@ static void DrawPointLight(Matrix3x3 world_to_pixel, Vector2d centre, const Ligh
     }
 }
 
+// ---- Shadows of point lights -------------------------------------------------------------------
+// A solid (an entity drawn with an extrusion) in a light's reach blocks it on the ground. The light is treated as
+// standing on the ground, so every solid casts a shadow to the edge of the light's reach whatever its height (the flat
+// 2D look); a light inside a footprint casts none from it.
+
+#define LIGHT_SHADOW_ARC_STEP 0.3927f // Radians (pi / 8) between the points of a shadow's far arc
+#define LIGHT_SHADOW_MAX_POINTS 16    // An edge's region: its 2 corners and at most 10 arc points (a sweep up to pi)
+
+// The footprint (world-local, written to out_vertices) of `entity` when it casts a shadow from a light at `centre` with
+// `radius`, else 0: it must be visible, drawn as a solid, within reach and not around the light.
+static int ShadowCasterFootprint(const Newtonoid2d *entity, Vector2d centre, float radius, Vector2d *out_vertices)
+{
+    if (!(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE) || !EntityRegistry_GetExtrusion(entity->id) ||
+        SpriteComponent_HasTexture(EntityRegistry_GetSprite(entity->id)))
+    {
+        return 0;
+    }
+    // Cheap reach test first: the light against a circle round the footprint's bounding box.
+    float reach = radius + (0.5f * (float)VectorMagnitude_2d(entity->bounds_size));
+    Vector2d offset = {entity->anchor_position.x - centre.x, entity->anchor_position.y - centre.y};
+    int count = (int)entity->surface.surface_vectors.count;
+    if (count < 3 || (offset.x * offset.x) + (offset.y * offset.y) > reach * reach)
+    {
+        return 0;
+    }
+    count = count > MAX_SHAPE_VERTICES ? MAX_SHAPE_VERTICES : count;
+    Newtonoid_TransformVertices(entity, out_vertices, count);
+    return IsPointInPolygon(centre, out_vertices, ZERO_VECTOR_2D, count) ? 0 : count;
+}
+
+// True when some solid in `world` casts a shadow from the light (so it needs the shadowed path).
+static bool LightHasShadows(const World2d *world, Vector2d centre, float radius)
+{
+    Vector2d footprint[MAX_SHAPE_VERTICES];
+    Newtonoid2d *entity;
+    LArray_ForEach((LArray *)&world->objects, Newtonoid2d *, entity)
+    {
+        if (ShadowCasterFootprint(entity, centre, radius, footprint) > 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Paint the shadows of the solids in `world` black, for a light at `centre`. Each footprint edge casts the region
+// behind it, out of the light's reach: the edge's two corners, then an arc at twice the radius from one corner's
+// direction round to the other's. That region is convex (inside the wedge from the light, beyond the edge, within the
+// circle), so it is drawn as a fan. The edges facing the light also cast, over the footprint itself, which the solid
+// covers anyway. Points behind the camera end the shadow (it then leaks a little rather than smearing across the view).
+static void DrawLightShadows(const World2d *world, Matrix3x3 world_to_pixel, Vector2d centre, float radius)
+{
+    const ColourRgba black = {0, 0, 0, 255};
+    const float far = 2.0f * radius;
+    Vector2d footprint[MAX_SHAPE_VERTICES];
+    Newtonoid2d *entity;
+    LArray_ForEach((LArray *)&world->objects, Newtonoid2d *, entity)
+    {
+        int count = ShadowCasterFootprint(entity, centre, radius, footprint);
+        for (int i = 0; i < count; i++)
+        {
+            Vector2d a = footprint[i];
+            Vector2d b = footprint[(i + 1) % count];
+            float angle_a = atan2f(a.y - centre.y, a.x - centre.x);
+            float angle_b = atan2f(b.y - centre.y, b.x - centre.x);
+            float sweep = remainderf(angle_a - angle_b, 6.2831853f); // b round to a the short way, -pi .. pi
+            int steps = 1 + (int)(fabsf(sweep) / LIGHT_SHADOW_ARC_STEP);
+
+            // The region's points in order: a, b, then the far arc from b's direction to a's.
+            Vector2d region[LIGHT_SHADOW_MAX_POINTS];
+            int points = 0;
+            region[points++] = a;
+            region[points++] = b;
+            for (int s = 0; s <= steps; s++)
+            {
+                float angle = angle_b + (sweep * (float)s / (float)steps);
+                region[points++] = (Vector2d){centre.x + (far * cosf(angle)), centre.y + (far * sinf(angle))};
+            }
+
+            // Project, stopping at the first point behind the camera.
+            Vector2d pixels[LIGHT_SHADOW_MAX_POINTS];
+            int shown = 0;
+            while (shown < points && MatrixW_3x3_Vector2d(world_to_pixel, region[shown]) >= CAMERA_NEAR_DEPTH_RATIO)
+            {
+                pixels[shown] = TransformCoordinates(world_to_pixel, region[shown]);
+                shown++;
+            }
+            for (int k = 1; k + 1 < shown; k++)
+            {
+                Gfx_DrawTriangleColours(pixels[0], pixels[k], pixels[k + 1], black, black, black);
+            }
+        }
+    }
+}
+
 // The ambience of a drawn world, or NULL when it has none (or is not drawn).
 static const AmbienceComponent *DrawnWorldAmbience(Universe *u, World2d *world)
 {
@@ -281,11 +393,7 @@ void UniverseRenderer_DrawLighting(Universe *u)
     int drawn_lights = 0;
     for (int i = 0; i < light_count; i++)
     {
-        const LightComponent *light = EntityRegistry_GetLight(light_ids[i]);
-        const Newtonoid2d *entity = EntityRegistry_GetEntity(light_ids[i]);
-        if (!light || light->type != LIGHT_TYPE_POINT || light->intensity <= 0.0f || !entity ||
-            !(entity->status_flags & ENTITY_STATUS_FLAG_ALIVE) ||
-            EntityRegistry_HasComponent(light_ids[i], ENTITY_COMPONENT_WORLD))
+        if (!Lighting_IsLivePointLight(light_ids[i], NULL, NULL))
         {
             continue;
         }
@@ -324,13 +432,26 @@ void UniverseRenderer_DrawLighting(Universe *u)
         }
     }
 
-    // Every drawn point light, each through its own world's matrix, added on top.
+    // Every drawn point light, each through its own world's matrix, added on top. A light with solids in reach is drawn
+    // with its shadows on its own first (LightMap_BeginShadowedLight); the others go straight into the map.
     LightMap_BeginLights();
     for (int i = 0; i < drawn_lights; i++)
     {
         World2d *world = Universe_GetWorldById(u, EntityRegistry_GetEntityWorldId(light_ids[i]));
-        DrawPointLight(ResolveWorldToPixelMatrix(world, &u->camera), EntityRegistry_GetEntity(light_ids[i])->anchor_position,
-                       EntityRegistry_GetLight(light_ids[i]));
+        Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(world, &u->camera);
+        Vector2d centre = EntityRegistry_GetEntity(light_ids[i])->anchor_position;
+        const LightComponent *light = EntityRegistry_GetLight(light_ids[i]);
+        bool shadowed = LightHasShadows(world, centre, light->radius);
+        if (shadowed)
+        {
+            LightMap_BeginShadowedLight();
+        }
+        DrawPointLight(world_to_pixel, centre, light);
+        if (shadowed)
+        {
+            DrawLightShadows(world, world_to_pixel, centre, light->radius);
+            LightMap_EndShadowedLight();
+        }
     }
 
     LightMap_End();
@@ -346,6 +467,7 @@ void UniverseRenderer_Draw(Universe *universe, CameraViewBox camera_view, Matrix
     // Resolve the world colours once per frame; background first so everything else draws over it. The root world's
     // LOOK colours, when set (alpha above 0), replace the palette's background and universe grid line, so a scene can
     // carry its own; unset (the default, and every older scene) they follow the UI palette.
+    LightMap_ClearMasks(); // The walls drawn below add this frame's masks (UniverseRenderer_DrawLighting uses them)
     UIWorldColours world_colours = UIPalette_GetWorldColours(NULL);
     const GridSpace2d *root_grid = &universe->root_world.grid_space;
     if (root_grid->colour_fill.a > 0)

@@ -38,7 +38,7 @@
 //----------------------------------------------------------------------------------
 // Module Variables Definition (local)
 //----------------------------------------------------------------------------------
-void DrawCollisions(LArray *collisions, Matrix3x3 space_to_pixel_mtx); // Debug: unused unless re-enabled in DrawWorldRegion
+void DrawCollisions(LArray *collisions, Matrix3x3 space_to_pixel_mtx); // Debug: unused unless re-enabled in DrawWorldEntities
 static void DrawObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
                         Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
                         ColourRgba fill_colour, float line_width);
@@ -581,12 +581,17 @@ static void DrawNewtonoidAxes(const Newtonoid2d *newtonoid, Matrix3x3 space_to_p
     DrawTransformedArrowV(center, y_axis_end, space_to_pixel_mtx, COLOUR_GAME_AXIS_Y_RGBA);
 }
 
-void DrawWorldRegion(World2d *world, Camera2d *universe_camera)
+void DrawWorldGround(World2d *world, Camera2d *universe_camera)
+{
+    PROFILE_BEGIN(PROF_WORLDREGION); // PROFILER
+    DrawGridSpace(&world->grid_space, ResolveWorldToPixelMatrix(world, universe_camera));
+    PROFILE_END(PROF_WORLDREGION); // PROFILER
+}
+
+void DrawWorldEntities(World2d *world, Camera2d *universe_camera)
 {
     PROFILE_BEGIN(PROF_WORLDREGION); // PROFILER
     Matrix3x3 world_to_pixel_mtx = ResolveWorldToPixelMatrix(world, universe_camera);
-
-    DrawGridSpace(&world->grid_space, world_to_pixel_mtx);
     SceneLight world_light = Lighting_ResolveForWorld(world->universe, world);
     world_light.shade_bands = GraphicsSettings_ActiveCelBands(); // Cel shading effect (0 = smooth)
     DrawNewtonoids(&world->objects, world_to_pixel_mtx, ResolveWorldHeightColumn(world, universe_camera), &world_light);

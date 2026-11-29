@@ -39,6 +39,13 @@ bool LightMap_Begin(Vector2d origin, Vector2d size, ColourRgba ambient);
 // saturates at full brightness).
 void LightMap_BeginLights(void);
 
+// A light that casts shadows, drawn between these two (after LightMap_BeginLights): its light, then its shadows in
+// black, each replacing what is under it in a scratch image cleared to black; LightMap_EndShadowedLight then adds that
+// image to the map. So a shadow takes away only this light, never the ambient or the other lights. Costs one clear and
+// one full-region draw per shadowed light.
+void LightMap_BeginShadowedLight(void);
+void LightMap_EndShadowedLight(void);
+
 // Stop drawing into the light map and restore the viewport clip.
 void LightMap_End(void);
 
@@ -47,5 +54,13 @@ void LightMap_Apply(void);
 
 // Release the image. Call before CloseWindow; safe when nothing was made.
 void LightMap_Shutdown(void);
+
+// Wall masks: window-pixel polygons (the drawn walls of solids) where the light map is left at "unchanged", so the
+// ground's pool of light behind a wall does not show on it. The walls light themselves instead (their shading takes the
+// world's darkness and the point lights; see DrawExtrudedProfile). The world draw adds them (LightMap_AddMask, convex
+// polygons of up to 8 points), LightMap_End lays them into the map, and LightMap_ClearMasks empties the list at the
+// start of each frame's world draw. Masks past the capacity are dropped.
+void LightMap_ClearMasks(void);
+void LightMap_AddMask(const Vector2d *points, int count);
 
 #endif // LIGHT_MAP_H

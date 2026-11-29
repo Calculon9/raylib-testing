@@ -25,7 +25,7 @@ typedef enum
     PROF_GRIDFILL,  // DrawGridSpace fill pass (includes textured cells)
     PROF_GRIDLINES, // DrawGridSpace line pass
     PROF_GRIDLABELS,// DrawGridSpace debug label pass
-    PROF_WORLDREGION, // Whole DrawWorldRegion call
+    PROF_WORLDREGION, // DrawWorldGround + DrawWorldEntities calls
     PROF_COUNT
 } ProfilePhase;
 

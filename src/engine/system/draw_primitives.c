@@ -13,6 +13,7 @@ DRAW PRIMITIVES MODULE
 #include "math/geometry.h"
 #include "system/texture_registry.h" // TextureRegistry_Get
 #include "system/gfx2d.h"           // Gfx_* world drawing API (no direct raylib draw calls here)
+#include "system/light_map.h"       // LightMap_AddMask: walls keep the light map's pool off themselves
 
 Color ToRaylibColor(ColourRgba colour)
 {
@@ -898,10 +899,94 @@ static float ProfileFaceShade(Vector3d normal, const SceneLight *light)
     return shade;
 }
 
+// How the point lights shade a solid's walls, on top of the light map's pool (which lights everything under the disc the
+// same, whichever way it faces). Per light, a face's "amount" is reach x facing: reach falls linearly from 1 at the
+// light to 0 at its radius (the light map's disc has the same value, 0.55, at its inner ring), facing is the cosine
+// between the face's outward horizontal normal and the direction to the light (1 facing it, -1 turned away).
+#define POINT_WALL_GAIN 0.6f   // A face turned to a light brightens by this x amount x the light's colour
+#define POINT_WALL_SHADOW 0.3f // A face turned away darkens by this x amount x the light's mean brightness
+#define POINT_RIM_GAIN 0.8f    // A lit face's outline edges move toward the light's colour by this x amount
+
+// Light of each colour channel (0 = none, 1 = the light's full colour; can exceed 1 with intensity above 1).
+typedef struct FaceLight
+{
+    float red;
+    float green;
+    float blue;
+} FaceLight;
+
+// The point lights' effect on one face, from its outward unit normal and its centre (world-local x, y): `out_add` is
+// added to the face's shade per channel (lit side brighter in the lights' colour, far side darker), `out_rim` is how
+// much of each light colour its outline edges take. A roof-like face (no horizontal normal) gets neither. With cel
+// shading each light's amount snaps down to steps of 1 / shade_bands, so the pools on the walls band like the sun shade.
+static void ProfileFacePointLight(Vector3d normal, Vector2d centre, const SceneLight *light, FaceLight *out_add,
+                                  FaceLight *out_rim)
+{
+    *out_add = (FaceLight){0};
+    *out_rim = (FaceLight){0};
+    float horizontal = sqrtf((normal.x * normal.x) + (normal.y * normal.y));
+    if (horizontal < 0.000001f)
+    {
+        return;
+    }
+    float normal_x = normal.x / horizontal;
+    float normal_y = normal.y / horizontal;
+    float shadow = 0.0f;
+    for (int i = 0; i < light->point_count; i++)
+    {
+        const ScenePointLight *point = &light->points[i];
+        float to_x = point->position.x - centre.x;
+        float to_y = point->position.y - centre.y;
+        float distance = sqrtf((to_x * to_x) + (to_y * to_y));
+        if (distance >= point->radius || distance < 0.000001f)
+        {
+            continue; // Out of reach, or the light stands at the face itself (no direction)
+        }
+        float reach = 1.0f - (distance / point->radius);
+        float amount = reach * (((normal_x * to_x) + (normal_y * to_y)) / distance);
+        if (light->shade_bands >= 2)
+        {
+            amount = copysignf(floorf(fabsf(amount) * (float)light->shade_bands) / (float)light->shade_bands, amount);
+        }
+        if (amount > 0.0f)
+        {
+            out_rim->red += point->red * amount;
+            out_rim->green += point->green * amount;
+            out_rim->blue += point->blue * amount;
+        }
+        else
+        {
+            shadow -= amount * ((point->red + point->green + point->blue) / 3.0f);
+        }
+    }
+    out_add->red = (POINT_WALL_GAIN * out_rim->red) - (POINT_WALL_SHADOW * shadow);
+    out_add->green = (POINT_WALL_GAIN * out_rim->green) - (POINT_WALL_SHADOW * shadow);
+    out_add->blue = (POINT_WALL_GAIN * out_rim->blue) - (POINT_WALL_SHADOW * shadow);
+}
+
+// One channel of a rim-lit edge: the outline's channel moved toward full by the rim light (clamped to 255).
+static unsigned char RimChannel(unsigned char channel, float rim)
+{
+    float value = (float)channel + (255.0f * POINT_RIM_GAIN * rim);
+    return (unsigned char)(value > 255.0f ? 255.0f : value);
+}
+
 // Static working storage for the profile functions (a mesh holds hundreds of points; nothing here re-enters).
 static ProfileMesh s_profile_mesh;
 static ProfileFace s_profile_faces[(EXTRUSION_MAX_RINGS - 1) * MAX_SHAPE_VERTICES];
 static bool s_profile_front[EXTRUSION_MAX_RINGS - 1][MAX_SHAPE_VERTICES]; // Face (r, i) was drawn (front-facing)
+static FaceLight s_profile_rim[EXTRUSION_MAX_RINGS - 1][MAX_SHAPE_VERTICES]; // Face (r, i)'s rim light (0 when culled)
+
+// The colour of an outline edge between two faces: the outline colour, rim-lit by the brighter of the two faces' rim
+// light per channel (a culled face or the open base has none).
+static ColourRgba RimEdgeColour(ColourRgba colour, const FaceLight *a, const FaceLight *b)
+{
+    FaceLight none = {0};
+    a = a ? a : &none;
+    b = b ? b : &none;
+    return (ColourRgba){RimChannel(colour.r, fmaxf(a->red, b->red)), RimChannel(colour.g, fmaxf(a->green, b->green)),
+                        RimChannel(colour.b, fmaxf(a->blue, b->blue)), colour.a};
+}
 
 void ExtrudedProfileRing(const Vector2d *vertices, int count, float scale, Vector2d *out)
 {
@@ -950,7 +1035,11 @@ static void DrawProfileEdges(const ProfileMesh *mesh, bool wireframe, ColourRgba
             }
             if (draw && mesh->visible[r][v] && mesh->visible[r + 1][v])
             {
-                Gfx_DrawJoinedLine(mesh->pixel[r][v], mesh->pixel[r + 1][v], line_width, colour);
+                // The outline is rim-lit by the faces either side (the wireframe keeps its own colour).
+                ColourRgba edge = wireframe ? colour
+                                            : RimEdgeColour(colour, &s_profile_rim[r][(v + count - 1) % count],
+                                                            &s_profile_rim[r][v]);
+                Gfx_DrawJoinedLine(mesh->pixel[r][v], mesh->pixel[r + 1][v], line_width, edge);
             }
         }
     }
@@ -972,7 +1061,11 @@ static void DrawProfileEdges(const ProfileMesh *mesh, bool wireframe, ColourRgba
             }
             if (draw && mesh->visible[r][i] && mesh->visible[r][next])
             {
-                Gfx_DrawJoinedLine(mesh->pixel[r][i], mesh->pixel[r][next], line_width, colour);
+                // Rim-lit by the faces below and above (the outline never reaches the top ring, so r is a face row).
+                ColourRgba edge = wireframe ? colour
+                                            : RimEdgeColour(colour, r > 0 ? &s_profile_rim[r - 1][i] : NULL,
+                                                            &s_profile_rim[r][i]);
+                Gfx_DrawJoinedLine(mesh->pixel[r][i], mesh->pixel[r][next], line_width, edge);
             }
         }
     }
@@ -1034,6 +1127,7 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
         {
             Vector2d corners[4];
             s_profile_front[r][i] = ProfileFaceIsFront(mesh, r, i, corners);
+            s_profile_rim[r][i] = (FaceLight){0}; // Set by the face pass for drawn faces
             if (!s_profile_front[r][i])
             {
                 continue;
@@ -1080,7 +1174,17 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
         {
             normal = (Vector3d){normal.x / length, normal.y / length, normal.z / length};
         }
+        // The sun's shade, then each colour channel's own from the point lights (and the edges' rim light).
         float shade = ProfileFaceShade(normal, look->light);
+        FaceLight point_add;
+        ProfileFacePointLight(normal, (Vector2d){face_x + mesh->centre.x, face_y + mesh->centre.y}, look->light,
+                              &point_add, &s_profile_rim[r][i]);
+        // The light map leaves walls alone (LightMap_AddMask below), so a wall takes its world's darkness here: the sun
+        // shade is scaled by the ambient light, then the point lights add on top (they light a wall in a dark world).
+        const SceneLight *scene = look->light;
+        float shade_red = fmaxf(0.0f, (shade * scene->ambient_red) + point_add.red);
+        float shade_green = fmaxf(0.0f, (shade * scene->ambient_green) + point_add.green);
+        float shade_blue = fmaxf(0.0f, (shade * scene->ambient_blue) + point_add.blue);
 
         const ExtrusionFace *texture = look->wall_faces ? look->wall_faces[i] : NULL;
         if (texture && texture->texture_id != INVALID_TEXTURE_ID)
@@ -1106,8 +1210,8 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
             float v0 = tile ? -arc[r] / texture->tile_size : 1.0f - (arc[r] / arc_total);
             float v1 = tile ? -arc[r + 1] / texture->tile_size : 1.0f - (arc[r + 1] / arc_total);
 
-            ColourRgba tint = {ShadeChannel(texture->tint.r, shade), ShadeChannel(texture->tint.g, shade),
-                               ShadeChannel(texture->tint.b, shade), texture->tint.a};
+            ColourRgba tint = {ShadeChannel(texture->tint.r, shade_red), ShadeChannel(texture->tint.g, shade_green),
+                               ShadeChannel(texture->tint.b, shade_blue), texture->tint.a};
             Vector2d world[4] = {mesh->world[r][i], mesh->world[r][next], mesh->world[r + 1][next], mesh->world[r + 1][i]};
             float heights[4] = {rings[r].height, rings[r].height, rings[r + 1].height, rings[r + 1].height};
             Vector2d uv[4] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
@@ -1118,10 +1222,12 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
         {
             // A face with its own colour (an untextured material slot) is painted in it, otherwise in the solid's fill.
             ColourRgba base = (texture && texture->colour.a > 0) ? texture->colour : look->fill;
-            ColourRgba face_colour = {ShadeChannel(base.r, shade), ShadeChannel(base.g, shade),
-                                      ShadeChannel(base.b, shade), base.a};
+            ColourRgba face_colour = {ShadeChannel(base.r, shade_red), ShadeChannel(base.g, shade_green),
+                                      ShadeChannel(base.b, shade_blue), base.a};
             FillScreenPolygon(corners, 4, face_colour);
         }
+        // The wall lights itself (above), so the light map's ground pool is kept off it.
+        LightMap_AddMask(corners, 4);
     }
 
     DrawProfileEdges(mesh, false, look->line, look->line_width);

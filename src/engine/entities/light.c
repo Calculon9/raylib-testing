@@ -90,7 +90,12 @@ bool LightComponent_IsValid(const LightComponent *component)
 // LightComponent_DefaultParams, used when a light is added.)
 SceneLight SceneLight_Unlit(void)
 {
-    return (SceneLight){.toward_sun = {0.0f, 0.0f}, .strength = 0.0f, .ambient = 1.0f};
+    return (SceneLight){.toward_sun = {0.0f, 0.0f},
+                        .strength = 0.0f,
+                        .ambient = 1.0f,
+                        .ambient_red = 1.0f, // Fully lit until Lighting_ResolveForWorld applies an AMBIENCE
+                        .ambient_green = 1.0f,
+                        .ambient_blue = 1.0f};
 }
 
 // Build the render lighting from a component.
@@ -99,5 +104,8 @@ SceneLight SceneLight_FromComponent(const LightComponent *component)
     return (SceneLight){
         .toward_sun = {cosf(component->heading), sinf(component->heading)},
         .strength = component->strength,
-        .ambient = component->ambient};
+        .ambient = component->ambient,
+        .ambient_red = 1.0f, // Fully lit until Lighting_ResolveForWorld applies an AMBIENCE
+        .ambient_green = 1.0f,
+        .ambient_blue = 1.0f};
 }

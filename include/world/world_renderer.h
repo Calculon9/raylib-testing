@@ -4,7 +4,7 @@
 *
 *   Draws one world (its grid space and entities) and the editor overlays that sit on top of the
 *   drawn worlds. Implemented in world_renderer.c; the universe renderer (universe_renderer.c)
-*   calls DrawWorldRegion and DrawNewtonoids for every visible world in draw order.
+*   calls DrawWorldGround, then DrawNewtonoids / DrawWorldEntities, for every visible world in draw order.
 *
 **********************************************************************************************/
 #ifndef WORLD_RENDERER_H
@@ -15,9 +15,11 @@
 #include "world/universe.h"
 #include "world/world.h"
 
-// Draw one nested world: its grid space, its entities (lit by the world's resolved light) and the
-// geometry editor's handles for it.
-void DrawWorldRegion(World2d *world, Camera2d *universe_camera);
+// Draw one nested world in two parts: its ground (grid space and cells) and, separately, its entities (lit by the
+// world's resolved light) with the geometry editor's handles for it. The universe renderer draws every world's ground
+// before any world's entities, so a flat world never covers a solid that stands in front of it.
+void DrawWorldGround(World2d *world, Camera2d *universe_camera);
+void DrawWorldEntities(World2d *world, Camera2d *universe_camera);
 
 // Draw a world's entities through `space_to_pixel_mtx`. `height_column` is the world's
 // ResolveWorldHeightColumn (zero under a flat camera): entities with an ExtrusionComponent are drawn

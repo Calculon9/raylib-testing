@@ -8,8 +8,8 @@
 typedef enum LightType
 {
     LIGHT_TYPE_SUN = 0, // Directional: shades the extruded walls of its world (heading, strength, ambient)
-    LIGHT_TYPE_POINT,   // A pool of coloured light around the entity (colour, radius, intensity), seen where the world
-                        // is dark (an AMBIENCE component, see UniverseRenderer_DrawLighting)
+    LIGHT_TYPE_POINT,   // A pool of coloured light around the entity (colour, radius, intensity) in the light map
+                        // (UniverseRenderer_DrawLighting), which also shades and rim-lights the walls of its world
     LIGHT_TYPE_COUNT
 } LightType;
 
@@ -59,14 +59,37 @@ bool LightComponent_Initialise(LightComponent *component, const LightComponentPa
 // Return whether the component holds values LightComponent_Initialise would accept.
 bool LightComponent_IsValid(const LightComponent *component);
 
-// The lighting a draw actually uses: a unit vector toward the sun plus the two brightness levels. Resolved once per world
-// per frame (Lighting_ResolveForWorld) and handed to the renderer, which never touches components.
+// Point lights that shade one world's walls in a frame (more in the same world are ignored by the wall shading; the
+// light map still draws them).
+#define SCENE_MAX_POINT_LIGHTS 8
+
+// A point light as the wall shading uses it: where it is in its world and how much light of each colour it gives at its
+// centre (colour 0 .. 1 times intensity, so up to LIGHT_INTENSITY_MAX).
+typedef struct ScenePointLight
+{
+    Vector2d position; // World-local position of the light's entity
+    float radius;      // Reach in world units
+    float red;
+    float green;
+    float blue;
+} ScenePointLight;
+
+// The lighting a draw actually uses: a unit vector toward the sun plus the two brightness levels, and the point lights
+// of the world. Resolved once per world per frame (Lighting_ResolveForWorld) and handed to the renderer, which never
+// touches components.
 typedef struct SceneLight
 {
     Vector2d toward_sun; // Unit vector, world space
     float strength;
     float ambient;
     int shade_bands; // Cel shading: 0 = smooth, else the face shade snaps to this many tones (the cel shading effect)
+    // The world's ambient light per channel (its AMBIENCE, or the nearest ancestor's: colour x (1 - darkness), 0 .. 1;
+    // 1 with none). Walls are kept out of the light map, so their shading applies the darkness itself.
+    float ambient_red;
+    float ambient_green;
+    float ambient_blue;
+    int point_count; // Point lights in `points` (lights in the same world as the walls)
+    ScenePointLight points[SCENE_MAX_POINT_LIGHTS];
 } SceneLight;
 
 // The lighting of a world with no light entity anywhere above it: NONE. Ambient is 1 and strength 0, so every wall keeps the

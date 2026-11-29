@@ -1,6 +1,7 @@
 #include "world/lighting.h"
 #include "entities/entity_flags.h"
 #include "entities/entity_registry.h"
+#include "entities/ambience.h" // AmbienceComponent_AmbientLight
 #include "physics/newtonoid.h"
 
 // Room for the lights a scene is expected to hold (one per world, a handful of worlds). A scene with more lights than
@@ -52,9 +53,77 @@ EntityId Lighting_FindLightEntity(const Universe *universe, const World2d *world
     return INVALID_ENTITY_ID;
 }
 
+bool Lighting_IsLivePointLight(EntityId light_id, const LightComponent **out_light, const Newtonoid2d **out_entity)
+{
+    const LightComponent *light = EntityRegistry_GetLight(light_id);
+    const Newtonoid2d *entity = EntityRegistry_GetEntity(light_id);
+    bool live = light && light->type == LIGHT_TYPE_POINT && light->intensity > 0.0f && entity &&
+                (entity->status_flags & ENTITY_STATUS_FLAG_ALIVE) &&
+                !EntityRegistry_HasComponent(light_id, ENTITY_COMPONENT_WORLD);
+    if (out_light)
+    {
+        *out_light = light;
+    }
+    if (out_entity)
+    {
+        *out_entity = entity;
+    }
+    return live;
+}
+
+// Add the live point lights that sit in `world_id` to `scene` (up to SCENE_MAX_POINT_LIGHTS), for the wall shading. A
+// light in another world is in other coordinates, so it does not shade these walls.
+static void CollectWorldPointLights(EntityId world_id, SceneLight *scene)
+{
+    EntityId light_entities[MAX_LIGHT_CANDIDATES];
+    int light_count = EntityRegistry_GetLightEntities(light_entities, MAX_LIGHT_CANDIDATES);
+    light_count = light_count > MAX_LIGHT_CANDIDATES ? MAX_LIGHT_CANDIDATES : light_count;
+    scene->point_count = 0;
+    for (int i = 0; i < light_count && scene->point_count < SCENE_MAX_POINT_LIGHTS; i++)
+    {
+        const LightComponent *light = NULL;
+        const Newtonoid2d *entity = NULL;
+        if (EntityRegistry_GetEntityWorldId(light_entities[i]) != world_id ||
+            !Lighting_IsLivePointLight(light_entities[i], &light, &entity))
+        {
+            continue;
+        }
+        // Colour from 0 .. 255 to 0 .. 1, times the intensity, once here rather than per face.
+        float scale = light->intensity / 255.0f;
+        scene->points[scene->point_count++] = (ScenePointLight){.position = entity->anchor_position,
+                                                                .radius = light->radius,
+                                                                .red = (float)light->colour.r * scale,
+                                                                .green = (float)light->colour.g * scale,
+                                                                .blue = (float)light->colour.b * scale};
+    }
+}
+
 SceneLight Lighting_ResolveForWorld(const Universe *universe, const World2d *world)
 {
     EntityId light_entity = Lighting_FindLightEntity(universe, world);
     const LightComponent *light = (light_entity != INVALID_ENTITY_ID) ? EntityRegistry_GetLight(light_entity) : NULL;
-    return light ? SceneLight_FromComponent(light) : SceneLight_Unlit();
+    SceneLight scene = light ? SceneLight_FromComponent(light) : SceneLight_Unlit();
+    if (!universe)
+    {
+        return scene;
+    }
+    EntityId world_id = world ? world->grid_space.object.id : Universe_GetRootWorldId(universe);
+    CollectWorldPointLights(world_id, &scene);
+
+    // The ambient light: the world's own AMBIENCE, else the nearest ancestor's (as the light map lays them down), else
+    // none (fully lit). The hop cap turns a corrupt chain into "none".
+    for (int hops = 0; hops <= UNIVERSE_MAX_WORLD_DEPTH + 1 && world_id != INVALID_ENTITY_ID; hops++)
+    {
+        const AmbienceComponent *ambience = EntityRegistry_GetAmbience(world_id);
+        if (ambience)
+        {
+            ColourRgba ambient = AmbienceComponent_AmbientLight(ambience);
+            scene.ambient_red = (float)ambient.r / 255.0f;
+            scene.ambient_green = (float)ambient.g / 255.0f;
+            scene.ambient_blue = (float)ambient.b / 255.0f;
+            break;
+        }
+        world_id = Universe_GetWorldParentId(universe, world_id);
+    }
+    return scene;
 }
