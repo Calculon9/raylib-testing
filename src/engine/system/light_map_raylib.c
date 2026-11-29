@@ -3,7 +3,7 @@
 LIGHT MAP (raylib implementation)
 *
 Implements light_map.h with a raylib render texture and blend modes: additive while lights are
-drawn into it, multiplied when it is laid over the viewport.
+drawn into it, a doubled multiply when it is laid over the viewport (the map is stored at half scale).
 *
 **********************************************************************************************/
 #include "system/light_map.h"
@@ -18,6 +18,17 @@ static Vector2d s_origin = {0}; // Window-pixel region the image covers
 static int s_width = 0;
 static int s_height = 0;
 static bool s_adding = false; // LightMap_BeginLights has switched to additive blending
+
+// Scale one channel to the map's half scale, rounding to nearest so full white stores as 128 (exactly "unchanged").
+static unsigned char EncodeChannel(unsigned char channel)
+{
+    return (unsigned char)((float)channel * LIGHT_MAP_SCALE + 0.5f);
+}
+
+ColourRgba LightMap_Encode(ColourRgba light)
+{
+    return (ColourRgba){EncodeChannel(light.r), EncodeChannel(light.g), EncodeChannel(light.b), 255};
+}
 
 bool LightMap_Begin(Vector2d origin, Vector2d size, ColourRgba ambient)
 {
@@ -78,9 +89,12 @@ void LightMap_Apply(void)
     {
         return;
     }
-    // Multiplied blending: the result is the viewport's colour times the light map's. Render textures are stored upside
+    // Doubled multiply: with source factor DST_COLOR and destination factor SRC_COLOR the blend gives
+    // src * dst + dst * src = 2 * light * pixel, which decodes the half-scale map (128 = unchanged, 255 = 2x) in the
+    // same single pass. The doubled alpha saturates, which is harmless on the screen. Render textures are stored upside
     // down, so the source height is negated to flip it back.
-    BeginBlendMode(BLEND_MULTIPLIED);
+    rlSetBlendFactors(RL_DST_COLOR, RL_SRC_COLOR, RL_FUNC_ADD);
+    BeginBlendMode(BLEND_CUSTOM);
     DrawTexturePro(s_target.texture, (Rectangle){0.0f, 0.0f, (float)s_width, -(float)s_height},
                    (Rectangle){(float)s_origin.x, (float)s_origin.y, (float)s_width, (float)s_height},
                    (Vector2){0.0f, 0.0f}, 0.0f, WHITE);

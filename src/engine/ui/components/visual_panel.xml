@@ -98,6 +98,13 @@
     <View id="graphics_view" enabled="false" scroll="y" style="sheet">
         <Container id="gfx_card" style="card">
             <Label text="Graphics" style="title" />
+            <!-- Window: the size the game opens with. FULL is a borderless window the monitor's size. -->
+            <Label text="Window *" />
+            <Container id="gfx_window_chips" width="fill" height="hug" style="chip-grid">
+                <Button type="simple" id="gfx_window_0" text="1800X900" binding="gfx.window.0" />
+                <Button type="simple" id="gfx_window_1" text="1920X1080" binding="gfx.window.1" />
+                <Button type="simple" id="gfx_window_2" text="FULL" binding="gfx.window.2" />
+            </Container>
             <Container id="gfx_chips" width="fill" height="hug" style="chip-grid">
                 <Button type="simple" id="gfx_msaa" text="MSAA *" binding="gfx.msaa" />
                 <Button type="simple" id="gfx_vsync" text="VSYNC" binding="gfx.vsync" />

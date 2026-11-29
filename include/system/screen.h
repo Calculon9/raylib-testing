@@ -20,8 +20,8 @@ UI SYSTEM MODULE
 // Types and Structures Definition
 //----------------------------------------------------------------------------------
 // Coordinate Space Properties
-extern const int screenWidth;// = 1920;
-extern const int screenHeight;// = 1080;
+extern int screenWidth;  // Window size in pixels, set at start-up from the saved window mode (read-only after)
+extern int screenHeight;
 
 // Logical->pixel-space conversion properties
 // extern Vector2d lpanel_pixel_u;// = {75, 0};

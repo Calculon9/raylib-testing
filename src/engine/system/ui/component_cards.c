@@ -1,0 +1,455 @@
+/**********************************************************************************************
+*
+COMPONENT CARDS MODULE (implementation)
+*
+Every card binding carries a key packing the card's OWNER (the panel, through its target getter)
+and the FIELD: key = owner * CARD_KEY_STRIDE + field. A query or write first resolves the owner's
+target id, then the component on it, so the same functions serve every panel.
+*
+**********************************************************************************************/
+#include "system/ui/component_cards.h"
+
+#include <math.h>   // isfinite
+#include <stdint.h> // intptr_t (chip user data)
+#include <stdio.h>  // snprintf (element ids)
+#include <string.h> // memset
+#include "colour/colour.h"            // Colour_ParseText / Colour_FormatText
+#include "entities/entity_registry.h" // EntityRegistry_GetLight / GetAmbience
+#include "system/systems.h"           // BindTextboxDynamic
+#include "system/ui/panel_shared.h"   // PanelShared_Find
+
+#define CARD_KEY_STRIDE 16 // Fields per card owner in a packed key (every card has fewer)
+
+static ComponentCardTargetFn s_owner_targets[COMPONENT_CARDS_MAX_OWNERS];
+static int s_owner_count = 0;
+
+// Colour field text per owner and card (the binding core copies a string value straight away).
+static char s_light_colour_text[COMPONENT_CARDS_MAX_OWNERS][16];
+static char s_ambience_colour_text[COMPONENT_CARDS_MAX_OWNERS][16];
+
+int ComponentCards_AddTarget(ComponentCardTargetFn target)
+{
+    for (int i = 0; i < s_owner_count; i++)
+    {
+        if (s_owner_targets[i] == target)
+        {
+            return i;
+        }
+    }
+    if (!target || s_owner_count >= COMPONENT_CARDS_MAX_OWNERS)
+    {
+        return -1;
+    }
+    s_owner_targets[s_owner_count] = target;
+    return s_owner_count++;
+}
+
+// The id the cards of `owner` act on, or INVALID_ENTITY_ID.
+static EntityId OwnerTarget(int owner)
+{
+    return (owner >= 0 && owner < s_owner_count && s_owner_targets[owner]) ? s_owner_targets[owner]()
+                                                                          : INVALID_ENTITY_ID;
+}
+
+// Split a packed key into its owner and field.
+static int KeyOwner(int key) { return key / CARD_KEY_STRIDE; }
+static int KeyField(int key) { return key % CARD_KEY_STRIDE; }
+
+// ============================================================================
+// Defaults and names
+// ============================================================================
+
+bool ComponentCards_BuildDefault(EntityComponentType type, EntityComponent *out)
+{
+    if (!out)
+    {
+        return false;
+    }
+
+    EntityComponent comp = {.type = type};
+    switch (type)
+    {
+    case ENTITY_COMPONENT_PORTAL:
+    {
+        PortalComponentParams portal_params = {
+            .entrant_roles = ENTITY_ROLE_NEWTONOID | ENTITY_ROLE_PROJECTILE,
+            .cooldown_frames = 30};
+        PortalComponent_Initialise(&comp.data.portal, &portal_params);
+        break;
+    }
+    case ENTITY_COMPONENT_ROTOR:
+        memset(&comp.data.rotor, 0, sizeof(comp.data.rotor)); // Zero defaults, as before the cards were shared
+        break;
+    case ENTITY_COMPONENT_GEAR:
+        memset(&comp.data.gear, 0, sizeof(comp.data.gear));
+        break;
+    case ENTITY_COMPONENT_HEALTH:
+        if (!HealthComponent_InitialiseDefault(&comp.data.health))
+        {
+            return false;
+        }
+        break;
+    case ENTITY_COMPONENT_DAMAGE:
+    {
+        // Default damage matches the bolt definition (1.0, physical).
+        DamageComponentParams damage_params = {.amount = 1.0f, .type = DAMAGE_TYPE_PHYSICAL};
+        if (!DamageComponent_Initialise(&comp.data.damage, &damage_params))
+        {
+            return false;
+        }
+        break;
+    }
+    case ENTITY_COMPONENT_PROJECTILE:
+    {
+        // Default: no pierce and no owner (the owner is set when a projectile is fired).
+        ProjectileComponentParams projectile_params = {.owner_id = INVALID_ENTITY_ID, .pierce_count = 0};
+        if (!ProjectileComponent_Initialise(&comp.data.projectile, &projectile_params))
+        {
+            return false;
+        }
+        break;
+    }
+    case ENTITY_COMPONENT_LAUNCHER:
+    {
+        // Shared defaults (also used by the prefab loader) so the two paths cannot drift.
+        LauncherComponentParams launcher_params = LauncherComponent_DefaultParams();
+        if (!LauncherComponent_Initialise(&comp.data.launcher, &launcher_params))
+        {
+            return false;
+        }
+        break;
+    }
+    case ENTITY_COMPONENT_SPRITE:
+    {
+        // A blank sprite: no texture (so the entity keeps its look until one is entered in COMP SPRITE), one world
+        // unit square (resized to each entity's bounds when attached), untinted and flat.
+        SpriteComponentParams sprite_params = {
+            .size = {1.0f, 1.0f},
+            .offset = {0.0f, 0.0f},
+            .tint = {255, 255, 255, 255},
+            .upright = false};
+        if (!SpriteComponent_Initialise(&comp.data.sprite, &sprite_params))
+        {
+            return false;
+        }
+        break;
+    }
+    case ENTITY_COMPONENT_EXTRUSION:
+    {
+        // Default: a BOX one world unit tall (the standard 1 x 1 footprint becomes a cube); the taper and curved
+        // profiles start from their usual top scale and segment count when chosen.
+        ExtrusionComponentParams extrusion_params = {.height = 1.0f,
+                                                     .top_scale = EXTRUSION_DEFAULT_TOP_SCALE,
+                                                     .profile = EXTRUSION_PROFILE_BOX,
+                                                     .segments = EXTRUSION_DEFAULT_SEGMENTS};
+        if (!ExtrusionComponent_Initialise(&comp.data.extrusion, &extrusion_params))
+        {
+            return false;
+        }
+        break;
+    }
+    case ENTITY_COMPONENT_LIGHT:
+    {
+        // The sun's default values (a world with no light entity is unlit instead).
+        LightComponentParams light_params = LightComponent_DefaultParams();
+        if (!LightComponent_Initialise(&comp.data.light, &light_params))
+        {
+            return false;
+        }
+        break;
+    }
+    case ENTITY_COMPONENT_MATERIAL:
+    {
+        // One blank slot covering TOP and ALL WALLS, so entering a texture textures the whole entity.
+        MaterialComponentParams material_params = {.slot_count = 1};
+        material_params.slots[0] = MaterialSlot_DefaultParams();
+        if (!MaterialComponent_Initialise(&comp.data.material, &material_params, NULL))
+        {
+            return false;
+        }
+        break;
+    }
+    case ENTITY_COMPONENT_AMBIENCE:
+    {
+        // Half dark with a neutral colour, so point lights show straight away.
+        AmbienceComponentParams ambience_params = AmbienceComponent_DefaultParams();
+        if (!AmbienceComponent_Initialise(&comp.data.ambience, &ambience_params))
+        {
+            return false;
+        }
+        break;
+    }
+    case ENTITY_COMPONENT_RELATION:
+    case ENTITY_COMPONENT_NONE:
+    default:
+        // RELATION / WORLD / NONE are not attachable with pure defaults: refuse so ADD can never fabricate them.
+        return false;
+    }
+
+    *out = comp;
+    return true;
+}
+
+const char *ComponentCards_TypeName(EntityComponentType type)
+{
+    switch (type)
+    {
+    case ENTITY_COMPONENT_PORTAL: return "PORTAL";
+    case ENTITY_COMPONENT_ROTOR: return "ROTOR";
+    case ENTITY_COMPONENT_GEAR: return "GEAR";
+    case ENTITY_COMPONENT_RELATION: return "RELATION";
+    case ENTITY_COMPONENT_HEALTH: return "HEALTH";
+    case ENTITY_COMPONENT_DAMAGE: return "DAMAGE";
+    case ENTITY_COMPONENT_PROJECTILE: return "PROJECTILE";
+    case ENTITY_COMPONENT_LAUNCHER: return "LAUNCHER";
+    case ENTITY_COMPONENT_SPRITE: return "SPRITE";
+    case ENTITY_COMPONENT_EXTRUSION: return "EXTRUSION";
+    case ENTITY_COMPONENT_LIGHT: return "LIGHT";
+    case ENTITY_COMPONENT_MATERIAL: return "MATERIAL";
+    case ENTITY_COMPONENT_AMBIENCE: return "AMBIENCE";
+    default: return "?"; // NONE / WORLD are never listed
+    }
+}
+
+// ============================================================================
+// Shared helpers
+// ============================================================================
+
+// Find "<prefix><suffix>" under root, logging a miss under the panel's name.
+static UIElement *FindCardElement(UIElement *root, const char *panel_name, const char *prefix, const char *suffix)
+{
+    char id[48];
+    snprintf(id, sizeof id, "%s%s", prefix, suffix);
+    return PanelShared_Find(root, panel_name, id);
+}
+
+// ============================================================================
+// LIGHT card
+// ============================================================================
+
+// Light field numbers (the field half of a packed key).
+enum
+{
+    LIGHT_FIELD_HEADING = 0,  // direction toward the sun, shown in degrees (stored in radians)
+    LIGHT_FIELD_STRENGTH,     // 0 .. 1
+    LIGHT_FIELD_AMBIENT,      // 0 .. 1
+    LIGHT_FIELD_COLOUR,       // POINT: colour text
+    LIGHT_FIELD_RADIUS,       // POINT: world units, (0, LIGHT_RADIUS_MAX]
+    LIGHT_FIELD_INTENSITY,    // POINT: 0 .. LIGHT_INTENSITY_MAX
+};
+
+#define LIGHT_RAD_TO_DEG (180.0f / 3.14159265358979f)
+
+// The light on the target of a key's owner, or NULL.
+static LightComponent *KeyLight(int key)
+{
+    EntityId target = OwnerTarget(KeyOwner(key));
+    return target != INVALID_ENTITY_ID ? EntityRegistry_GetLight(target) : NULL;
+}
+
+// DYNAMIC read for one light field. BIND_NONE when the target has no light.
+static BindingValue QueryLightField(int key)
+{
+    const LightComponent *light = KeyLight(key);
+    if (!light)
+    {
+        return (BindingValue){ .type = BIND_NONE };
+    }
+    switch (KeyField(key))
+    {
+    case LIGHT_FIELD_HEADING: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->heading * LIGHT_RAD_TO_DEG };
+    case LIGHT_FIELD_STRENGTH: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->strength };
+    case LIGHT_FIELD_AMBIENT: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->ambient };
+    case LIGHT_FIELD_RADIUS: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->radius };
+    case LIGHT_FIELD_INTENSITY: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->intensity };
+    case LIGHT_FIELD_COLOUR:
+    {
+        char *text = s_light_colour_text[KeyOwner(key)];
+        Colour_FormatText(light->colour, text, sizeof s_light_colour_text[0]);
+        return (BindingValue){ .type = BIND_STRING, .as.s = text };
+    }
+    default: return (BindingValue){ .type = BIND_NONE };
+    }
+}
+
+// DYNAMIC write for one light field. Rejects (false, the field reverts) anything out of range: a non-finite number, a
+// strength / ambient outside 0 .. 1, a radius outside (0, LIGHT_RADIUS_MAX], an intensity outside 0 .. LIGHT_INTENSITY_MAX
+// or colour text that does not parse. The heading is entered in degrees and stored in radians.
+static bool WriteLightField(int key, BindingValue value)
+{
+    LightComponent *light = KeyLight(key);
+    if (!light)
+    {
+        return false;
+    }
+    int field = KeyField(key);
+    if (field == LIGHT_FIELD_COLOUR)
+    {
+        ColourRgba parsed;
+        if (value.type != BIND_STRING || !Colour_ParseText(value.as.s, &parsed))
+        {
+            return false;
+        }
+        light->colour = parsed;
+        return true;
+    }
+    if (value.type != BIND_FLOAT || !isfinite(value.as.f))
+    {
+        return false;
+    }
+    float v = value.as.f;
+    switch (field)
+    {
+    case LIGHT_FIELD_HEADING: light->heading = v / LIGHT_RAD_TO_DEG; return true;
+    case LIGHT_FIELD_STRENGTH: if (v < 0.0f || v > 1.0f) return false; light->strength = v; return true;
+    case LIGHT_FIELD_AMBIENT: if (v < 0.0f || v > 1.0f) return false; light->ambient = v; return true;
+    case LIGHT_FIELD_RADIUS: if (v <= 0.0f || v > LIGHT_RADIUS_MAX) return false; light->radius = v; return true;
+    case LIGHT_FIELD_INTENSITY: if (v < 0.0f || v > LIGHT_INTENSITY_MAX) return false; light->intensity = v; return true;
+    default: return false;
+    }
+}
+
+// DYNAMIC read for a light type chip (field = LightType): 1 (amber) when the target's light is of that type.
+static BindingValue QueryLightType(int key)
+{
+    const LightComponent *light = KeyLight(key);
+    return (BindingValue){ .type = BIND_INT, .as.i = (light && light->type == KeyField(key)) ? 1 : 0 };
+}
+
+// Click on a light type chip: make the target's light a SUN or a POINT (its other values are kept, so switching back
+// restores them). The packed key (owner and type) arrives through interaction_user_data.
+static void HandleLightTypeClick(UIElement *button)
+{
+    if (!button)
+    {
+        return;
+    }
+    int key = (int)(intptr_t)button->interaction_user_data;
+    LightComponent *light = KeyLight(key);
+    if (light && KeyField(key) < LIGHT_TYPE_COUNT)
+    {
+        light->type = KeyField(key);
+    }
+}
+
+void ComponentCards_BindLight(UIElement *root, const char *panel_name, const char *prefix, int owner,
+                              UIElement *out_fields[COMPONENT_CARD_LIGHT_FIELDS])
+{
+    static const struct
+    {
+        const char *suffix;
+        int field;
+        BindingValueType type;
+        int precision;
+    } s_fields[COMPONENT_CARD_LIGHT_FIELDS] = {
+        {"heading", LIGHT_FIELD_HEADING, BIND_FLOAT, 1},  {"strength", LIGHT_FIELD_STRENGTH, BIND_FLOAT, 2},
+        {"ambient", LIGHT_FIELD_AMBIENT, BIND_FLOAT, 2},  {"colour", LIGHT_FIELD_COLOUR, BIND_STRING, 0},
+        {"radius", LIGHT_FIELD_RADIUS, BIND_FLOAT, 1},    {"intensity", LIGHT_FIELD_INTENSITY, BIND_FLOAT, 2},
+    };
+    for (int i = 0; i < COMPONENT_CARD_LIGHT_FIELDS; i++)
+    {
+        UIElement *field = FindCardElement(root, panel_name, prefix, s_fields[i].suffix);
+        BindTextboxDynamic(field, s_fields[i].type, s_fields[i].precision, QueryLightField, WriteLightField,
+                           (owner * CARD_KEY_STRIDE) + s_fields[i].field);
+        out_fields[i] = field;
+    }
+
+    // SUN / POINT chips: a click sets the target light's type; the binding highlights the current one.
+    static const struct
+    {
+        const char *suffix;
+        int type;
+    } s_chips[] = {{"sun", LIGHT_TYPE_SUN}, {"point", LIGHT_TYPE_POINT}};
+    for (size_t i = 0; i < sizeof s_chips / sizeof s_chips[0]; i++)
+    {
+        UIElement *chip = FindCardElement(root, panel_name, prefix, s_chips[i].suffix);
+        if (!chip)
+        {
+            continue;
+        }
+        int key = (owner * CARD_KEY_STRIDE) + s_chips[i].type;
+        chip->on_click = HandleLightTypeClick;
+        chip->interaction_user_data = (void *)(intptr_t)key;
+        if (chip->data.button.binding)
+        {
+            Binding_Destroy(&chip->data.button.binding);
+        }
+        Binding binding = {
+            .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT, .query = QueryLightType, .query_key = key},
+        };
+        chip->data.button.binding = Binding_Create(binding);
+    }
+}
+
+// ============================================================================
+// AMBIENCE card
+// ============================================================================
+
+enum
+{
+    AMBIENCE_FIELD_DARKNESS = 0, // 0 .. 1
+    AMBIENCE_FIELD_COLOUR,       // colour text
+};
+
+// The ambience on the target of a key's owner, or NULL.
+static AmbienceComponent *KeyAmbience(int key)
+{
+    EntityId target = OwnerTarget(KeyOwner(key));
+    return target != INVALID_ENTITY_ID ? EntityRegistry_GetAmbience(target) : NULL;
+}
+
+// DYNAMIC read for one ambience field. BIND_NONE when the target has no ambience.
+static BindingValue QueryAmbienceField(int key)
+{
+    const AmbienceComponent *ambience = KeyAmbience(key);
+    if (!ambience)
+    {
+        return (BindingValue){ .type = BIND_NONE };
+    }
+    if (KeyField(key) == AMBIENCE_FIELD_DARKNESS)
+    {
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = ambience->darkness };
+    }
+    char *text = s_ambience_colour_text[KeyOwner(key)];
+    Colour_FormatText(ambience->colour, text, sizeof s_ambience_colour_text[0]);
+    return (BindingValue){ .type = BIND_STRING, .as.s = text };
+}
+
+// DYNAMIC write for one ambience field: darkness 0 .. 1, or colour text (#RRGGBB, #RRGGBBAA or a palette name).
+static bool WriteAmbienceField(int key, BindingValue value)
+{
+    AmbienceComponent *ambience = KeyAmbience(key);
+    if (!ambience)
+    {
+        return false;
+    }
+    if (KeyField(key) == AMBIENCE_FIELD_DARKNESS)
+    {
+        if (value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f < 0.0f || value.as.f > 1.0f)
+        {
+            return false;
+        }
+        ambience->darkness = value.as.f;
+        return true;
+    }
+    ColourRgba parsed;
+    if (value.type != BIND_STRING || !Colour_ParseText(value.as.s, &parsed))
+    {
+        return false;
+    }
+    ambience->colour = parsed;
+    return true;
+}
+
+void ComponentCards_BindAmbience(UIElement *root, const char *panel_name, const char *prefix, int owner,
+                                 UIElement *out_fields[COMPONENT_CARD_AMBIENCE_FIELDS])
+{
+    UIElement *darkness = FindCardElement(root, panel_name, prefix, "darkness");
+    UIElement *colour = FindCardElement(root, panel_name, prefix, "colour");
+    BindTextboxDynamic(darkness, BIND_FLOAT, 2, QueryAmbienceField, WriteAmbienceField,
+                       (owner * CARD_KEY_STRIDE) + AMBIENCE_FIELD_DARKNESS);
+    BindTextboxDynamic(colour, BIND_STRING, 0, QueryAmbienceField, WriteAmbienceField,
+                       (owner * CARD_KEY_STRIDE) + AMBIENCE_FIELD_COLOUR);
+    out_fields[0] = darkness;
+    out_fields[1] = colour;
+}

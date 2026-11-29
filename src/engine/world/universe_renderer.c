@@ -53,8 +53,8 @@ static void DrawUniverseCameraMarker(const Universe *universe, Matrix3x3 camera_
     Gfx_DrawRect(position, size, UIPalette_GetWorldColours(NULL).camera_marker);
 }
 
-// Fill the world viewport rectangle with the palette's world background (the root world's empty
-// space). Only the game viewport is filled: the band below it keeps the panel background cleared
+// Fill the world viewport rectangle with the world background (the root world's empty space: its own
+// fill colour when set, else the palette's). Only the game viewport is filled: the band below it keeps the panel background cleared
 // by DrawGameplayScreen, and UI panels draw over this afterwards.
 static void DrawWorldBackground(const UIWorldColours *world_colours)
 {
@@ -188,7 +188,7 @@ static void DrawUniverseWorlds(Universe *u)
 // One colour channel scaled by a brightness, saturating at 255.
 static unsigned char LightChannel(unsigned char channel, float scale)
 {
-    float value = (float)channel * scale;
+    float value = ((float)channel * scale) + 0.5f; // Rounded to nearest
     return (unsigned char)(value > 255.0f ? 255.0f : (value < 0.0f ? 0.0f : value));
 }
 
@@ -216,9 +216,11 @@ static void DrawPointLight(Matrix3x3 world_to_pixel, Vector2d centre, const Ligh
     }
     Vector2d middle = TransformCoordinates(world_to_pixel, centre);
 
-    ColourRgba full = {LightChannel(light->colour.r, light->intensity), LightChannel(light->colour.g, light->intensity),
-                       LightChannel(light->colour.b, light->intensity), 255};
-    float inner_scale = light->intensity * LIGHT_DISC_INNER_LEVEL;
+    // Stored at the light map's half scale (LIGHT_MAP_SCALE), so intensity 1 of white adds normal brightness once more.
+    float full_scale = light->intensity * LIGHT_MAP_SCALE;
+    ColourRgba full = {LightChannel(light->colour.r, full_scale), LightChannel(light->colour.g, full_scale),
+                       LightChannel(light->colour.b, full_scale), 255};
+    float inner_scale = full_scale * LIGHT_DISC_INNER_LEVEL;
     ColourRgba ring = {LightChannel(light->colour.r, inner_scale), LightChannel(light->colour.g, inner_scale),
                        LightChannel(light->colour.b, inner_scale), 255};
     const ColourRgba none = {0, 0, 0, 255}; // Adds nothing
@@ -250,7 +252,7 @@ static void DrawWorldAmbience(Universe *u, World2d *world, const AmbienceCompone
     Vector2d low = world->grid_space.space.frame.local_min;
     Vector2d high = world->grid_space.space.frame.local_max;
     DrawTransformedQuadFill(low, (Vector2d){high.x, low.y}, high, (Vector2d){low.x, high.y}, world_to_pixel,
-                            AmbienceComponent_AmbientLight(ambience));
+                            LightMap_Encode(AmbienceComponent_AmbientLight(ambience)));
 }
 
 void UniverseRenderer_DrawLighting(Universe *u)
@@ -270,37 +272,13 @@ void UniverseRenderer_DrawLighting(Universe *u)
         const AmbienceComponent *ambience = DrawnWorldAmbience(u, Universe_GetWorldById(u, draw_order[i]));
         any_dark = ambience && ambience->darkness > 0.0f;
     }
-    if (!any_dark)
-    {
-        return;
-    }
 
-    Vector2d origin = game_viewport.pixel_origin;
-    Vector2d size = {game_viewport.pixel_end.x - game_viewport.pixel_origin.x,
-                     game_viewport.pixel_end.y - game_viewport.pixel_origin.y};
-    ColourRgba base = root_ambience ? AmbienceComponent_AmbientLight(root_ambience) : (ColourRgba){255, 255, 255, 255};
-    if (!LightMap_Begin(origin, size, base))
-    {
-        return;
-    }
-
-    // Each nested world's own ambience over its area, in draw order (parents before children).
-    for (int i = 0; i < draw_count; i++)
-    {
-        World2d *world = Universe_GetWorldById(u, draw_order[i]);
-        const AmbienceComponent *ambience = DrawnWorldAmbience(u, world);
-        if (ambience)
-        {
-            DrawWorldAmbience(u, world, ambience);
-        }
-    }
-
-    // Every live point light whose world is drawn, each through its own world's matrix, added on top. A light carried by
-    // a world itself is that world's global light (a SUN), so it is not drawn here.
-    LightMap_BeginLights();
+    // The point lights to draw: live POINT lights with some intensity in a drawn world, kept in place at the front of
+    // light_ids. A light carried by a world itself is that world's global light (a SUN), so it is not drawn here.
     EntityId light_ids[LIGHTING_MAX_LIGHTS];
     int light_count = EntityRegistry_GetLightEntities(light_ids, LIGHTING_MAX_LIGHTS);
     light_count = light_count > LIGHTING_MAX_LIGHTS ? LIGHTING_MAX_LIGHTS : light_count;
+    int drawn_lights = 0;
     for (int i = 0; i < light_count; i++)
     {
         const LightComponent *light = EntityRegistry_GetLight(light_ids[i]);
@@ -316,7 +294,43 @@ void UniverseRenderer_DrawLighting(Universe *u)
         {
             continue;
         }
-        DrawPointLight(ResolveWorldToPixelMatrix(world, &u->camera), entity->anchor_position, light);
+        light_ids[drawn_lights++] = light_ids[i];
+    }
+
+    // Lights brighten even a fully lit world (the map can reach 2x), so the pass runs while any world is dark or any
+    // point light is drawn; otherwise the map would be "unchanged" everywhere and is skipped.
+    if (!any_dark && drawn_lights == 0)
+    {
+        return;
+    }
+
+    Vector2d origin = game_viewport.pixel_origin;
+    Vector2d size = {game_viewport.pixel_end.x - game_viewport.pixel_origin.x,
+                     game_viewport.pixel_end.y - game_viewport.pixel_origin.y};
+    ColourRgba base = root_ambience ? AmbienceComponent_AmbientLight(root_ambience) : (ColourRgba){255, 255, 255, 255};
+    if (!LightMap_Begin(origin, size, LightMap_Encode(base)))
+    {
+        return;
+    }
+
+    // Each nested world's own ambience over its area, in draw order (parents before children).
+    for (int i = 0; i < draw_count; i++)
+    {
+        World2d *world = Universe_GetWorldById(u, draw_order[i]);
+        const AmbienceComponent *ambience = DrawnWorldAmbience(u, world);
+        if (ambience)
+        {
+            DrawWorldAmbience(u, world, ambience);
+        }
+    }
+
+    // Every drawn point light, each through its own world's matrix, added on top.
+    LightMap_BeginLights();
+    for (int i = 0; i < drawn_lights; i++)
+    {
+        World2d *world = Universe_GetWorldById(u, EntityRegistry_GetEntityWorldId(light_ids[i]));
+        DrawPointLight(ResolveWorldToPixelMatrix(world, &u->camera), EntityRegistry_GetEntity(light_ids[i])->anchor_position,
+                       EntityRegistry_GetLight(light_ids[i]));
     }
 
     LightMap_End();
@@ -329,8 +343,20 @@ void UniverseRenderer_Draw(Universe *universe, CameraViewBox camera_view, Matrix
         return;
     }
 
-    // Resolve the world colours once per frame; background first so everything else draws over it.
-    const UIWorldColours world_colours = UIPalette_GetWorldColours(NULL);
+    // Resolve the world colours once per frame; background first so everything else draws over it. The root world's
+    // LOOK colours, when set (alpha above 0), replace the palette's background and universe grid line, so a scene can
+    // carry its own; unset (the default, and every older scene) they follow the UI palette.
+    UIWorldColours world_colours = UIPalette_GetWorldColours(NULL);
+    const GridSpace2d *root_grid = &universe->root_world.grid_space;
+    if (root_grid->colour_fill.a > 0)
+    {
+        world_colours.background = root_grid->colour_fill;
+        world_colours.background.a = 255; // The background is always opaque (nothing is behind it to show through)
+    }
+    if (root_grid->colour_line.a > 0)
+    {
+        world_colours.grid_line = root_grid->colour_line;
+    }
     DrawWorldBackground(&world_colours);
     DrawUniverseGrid(universe, camera_view, camera_to_pixel_mtx, &world_colours);
     DrawUniverseWorlds(universe);

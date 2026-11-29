@@ -4,10 +4,10 @@
     <!-- selection-driven:                                                                         -->
     <!--  * header (always): title + sub-line for the shown world / cell; amber in multi-select.   -->
     <!--  * kind chips: only when the selection holds BOTH worlds and cells (panel-local choice).  -->
-    <!--  * WORLD: tabs PROPS | FLAGS | GRID | NEW (FLAGS hidden for the root world).              -->
+    <!--  * WORLD: tabs PROPS | COMP | FLAGS | GRID | NEW (FLAGS hidden for the root world).       -->
     <!--  * CELL: cell_view only (no tab row).                                                     -->
     <!-- With no world and no cell selected the panel shows the context world (ROOT when nothing  -->
-    <!-- is selected). View order matters: the four world views come first, in tab order.         -->
+    <!-- is selected). View order matters: the five world views come first, in tab order.         -->
     <!--                                                                                           -->
     <!--  * Read-only values and the editable gravity / restitution / friction / basis / warp      -->
     <!--    fields carry binding= (query source, plus a write sink for the editable ones), resolved -->
@@ -29,10 +29,11 @@
         <Button type="simple" id="wm_kind_cell" text="CELLS" />
     </Container>
 
-    <!-- World tabs. Option order MUST equal the first four View ids below (option index == view index). -->
+    <!-- World tabs. Option order MUST equal the first five View ids below (option index == view index). -->
     <!-- The row is hidden from C for a CELL kind; FLAGS is hidden for the root world.                   -->
     <ViewSelector id="world_manager_views" type="enumerate" layout="inline_wrap" gap="0,0" width="fill" height="hug">
         <Option text="PROPS" view="props_view" width="hug" />
+        <Option text="COMP" view="comp_view" width="hug" />
         <Option text="FLAGS" view="flags_view" width="hug" />
         <Option text="GRID" view="grid_view" width="hug" />
         <Option text="NEW" view="new_view" width="hug" />
@@ -58,6 +59,68 @@
             <TextField id="wm_friction" label="Friction" type="float" io="safe" binding="wm.world.friction" />
         </Container>
         <Button id="wm_delete_world" type="submit" text="DELETE WORLD" surface="danger" width="fill" height="fixed" />
+    </View>
+
+    <!-- ================= COMP view ================= -->
+    <!-- The shown world's look and components, as in the Entity Manager's COMP view. LOOK is the world's own   -->
+    <!-- colours (Fill: default cells; Line: grid lines). Attached / Available list only components that apply -->
+    <!-- to worlds (EntityComponent_AppliesTo); C shows exactly one of each type's two cards. The LIGHT and     -->
+    <!-- AMBIENCE cards are the shared component cards (component_cards.c) bound to the shown world. Values    -->
+    <!-- here are the primary world's; ADD / REMOVE act on the primary world.                                  -->
+    <View id="comp_view" type="WORLD_MANAGER_COMP_VIEW" enabled="false" scroll="y" style="sheet">
+        <Container id="wm_look" style="section">
+            <Label text="Look" style="title" />
+            <TextField id="wm_look_fill" label="Fill" type="text" io="safe" binding="wm.look.fill" />
+            <TextField id="wm_look_line" label="Line" type="text" io="safe" binding="wm.look.line" />
+        </Container>
+        <Container id="wm_comp_attached" style="section">
+            <Label text="Attached" style="title" />
+            <Label id="wm_comp_attached_empty" text="none attached" enabled="false" />
+            <Container id="wm_sec_light" style="card" enabled="false">
+                <Container id="wm_hdr_light" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                    <Label text="  LIGHT" padding="0" width="fill" />
+                    <Button type="simple" id="wm_btn_light" text="REMOVE" surface="danger" size="action-remove" />
+                </Container>
+                <!-- On a world a LIGHT is the world's own global light: a SUN (the type chips are kept so the shared -->
+                <!-- card stays the same, but a POINT type on a world still shades as a sun).                        -->
+                <Container id="wm_body_light" width="fill" height="hug" layout="stack" padding="0" offset="14,0">
+                    <Container id="wm_light_type_grid" width="fill" height="hug" style="chip-grid">
+                        <Button type="simple" id="wm_light_sun" text="SUN" />
+                        <Button type="simple" id="wm_light_point" text="POINT" />
+                    </Container>
+                    <TextField id="wm_light_heading" label="Heading" type="float" io="safe" unit="deg" />
+                    <TextField id="wm_light_strength" label="Strength" type="float" io="safe" />
+                    <TextField id="wm_light_ambient" label="Ambient" type="float" io="safe" />
+                    <TextField id="wm_light_colour" label="Colour" type="text" io="safe" />
+                    <TextField id="wm_light_radius" label="Radius" type="float" io="safe" unit="u" />
+                    <TextField id="wm_light_intensity" label="Intensity" type="float" io="safe" />
+                </Container>
+            </Container>
+            <Container id="wm_sec_ambience" style="card" enabled="false">
+                <Container id="wm_hdr_ambience" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                    <Label text="  AMBIENCE" padding="0" width="fill" />
+                    <Button type="simple" id="wm_btn_ambience" text="REMOVE" surface="danger" size="action-remove" />
+                </Container>
+                <!-- How dark this world is away from point lights (0 .. 1) and the colour of the light that is left.   -->
+                <!-- A world without an AMBIENCE shows its parent's; the root world's sets the scene's base.            -->
+                <Container id="wm_body_ambience" width="fill" height="hug" layout="stack" padding="0" offset="14,0">
+                    <TextField id="wm_ambience_darkness" label="Darkness" type="float" io="safe" />
+                    <TextField id="wm_ambience_colour" label="Colour" type="text" io="safe" />
+                </Container>
+            </Container>
+        </Container>
+        <Container id="wm_comp_avail" style="section">
+            <Label text="Available" style="title" />
+            <Label id="wm_comp_avail_empty" text="all attached" enabled="false" />
+            <Container id="wm_avail_light" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
+                <Label text="  LIGHT" padding="0" width="fill" />
+                <Button type="simple" id="wm_avail_btn_light" text="ADD" surface="button" size="action-add" />
+            </Container>
+            <Container id="wm_avail_ambience" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
+                <Label text="  AMBIENCE" padding="0" width="fill" />
+                <Button type="simple" id="wm_avail_btn_ambience" text="ADD" surface="button" size="action-add" />
+            </Container>
+        </Container>
     </View>
 
     <!-- ================= FLAGS view ================= -->

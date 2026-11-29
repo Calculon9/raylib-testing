@@ -38,12 +38,23 @@ typedef enum GraphicsCrtPart
     GRAPHICS_CRT_PART_COUNT
 } GraphicsCrtPart;
 
+// The window size the game opens with (the "Window" chips; restart to apply). FULLSCREEN is a borderless window the
+// size of the monitor, so it fits a monitor of any resolution and alt-tabs instantly (no video mode change).
+typedef enum GraphicsWindowMode
+{
+    GRAPHICS_WINDOW_1800X900 = 0, // The original window (default)
+    GRAPHICS_WINDOW_1920X1080,    // Full HD window (taller than the work area of a 1080p monitor)
+    GRAPHICS_WINDOW_FULLSCREEN,   // Borderless, the monitor's size
+    GRAPHICS_WINDOW_MODE_COUNT
+} GraphicsWindowMode;
+
 // Cel shading tones (the "Cel bands" field).
 #define GRAPHICS_CEL_BANDS_MIN 2
 #define GRAPHICS_CEL_BANDS_MAX 8
 
 typedef struct GraphicsSettings
 {
+    GraphicsWindowMode window_mode; // Window size the game opens with (restart to apply)
     bool msaa;                // 4x multisample anti-aliasing of the window (restart to apply)
     bool vsync;               // Wait for the display's refresh before showing a frame (live)
     int fps_cap;              // Target frames per second, GRAPHICS_FPS_CAP_UNLIMITED for none (live)
@@ -56,13 +67,17 @@ typedef struct GraphicsSettings
 } GraphicsSettings;
 
 // Read settings.json into the live settings. A missing file, or a missing or invalid key, keeps the default for that
-// option (MSAA on, VSync off, 60 FPS, style OFF, render scale 1, min line 1, CRT effects and cel off, 3 bands). Call once, before
+// option (1800 x 900 window, MSAA on, VSync off, 60 FPS, style OFF, render scale 1, min line 1, CRT effects and cel off, 3 bands). Call once, before
 // GraphicsSettings_ApplyWindowFlags.
 void GraphicsSettings_Load(void);
 
-// Set the window-creation flags (MSAA, and VSync's starting state) and remember them as the running values. Call once,
-// immediately before InitWindow.
+// Set the window-creation flags (window mode, MSAA, and VSync's starting state) and remember them as the running values.
+// Call once, immediately before InitWindow.
 void GraphicsSettings_ApplyWindowFlags(void);
+
+// The size to pass to InitWindow for the window mode the window is being created with. FULLSCREEN gives 0 x 0, which
+// raylib reads as "the monitor's size"; read the real size back with GetScreenWidth / GetScreenHeight afterwards.
+void GraphicsSettings_WindowCreateSize(int *out_width, int *out_height);
 
 // Apply the options that can change at run time (FPS cap, render style, render scale, CRT effects). Call once after InitWindow and
 // PostFX_Init.
@@ -72,6 +87,7 @@ void GraphicsSettings_ApplyLive(void);
 const GraphicsSettings *GraphicsSettings_Get(void);
 
 // Setters. Each clamps its value, applies it at once when the option is live, and saves the file when it changed.
+void GraphicsSettings_SetWindowMode(GraphicsWindowMode mode);
 void GraphicsSettings_SetMsaa(bool enabled);
 void GraphicsSettings_SetVsync(bool enabled);
 void GraphicsSettings_SetFpsCap(int fps_cap);

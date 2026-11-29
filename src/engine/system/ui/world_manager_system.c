@@ -16,6 +16,9 @@
 #include "ui/binding.h"                          // BindingValue / BIND_*
 #include "system/post_process.h"                 // WORLD_STYLE_* (per-world render style)
 #include "system/style_catalogue.h"              // Style labels and count (the render-style chips)
+#include "system/ui/component_cards.h"          // Shared component cards (LIGHT, AMBIENCE) and defaults
+#include "colour/colour.h"                      // Colour_ParseText / Colour_FormatText (LOOK)
+#include "entities/entity_registry.h"           // EntityRegistry_HasComponent (COMP view)
 
 // ============================================================================
 // Module State
@@ -29,6 +32,7 @@ static ViewSelector *s_wm_selector = NULL;       // The world tab selector (NULL
 enum
 {
     WM_VIEW_PROPS = 0,
+    WM_VIEW_COMP,   // The world's look and components (after PROPS)
     WM_VIEW_FLAGS,
     WM_VIEW_GRID,
     WM_VIEW_NEW,
@@ -238,6 +242,8 @@ typedef enum WMField
     WM_FIELD_CELL_TILE,
     WM_FIELD_CELL_WARP_U,
     WM_FIELD_CELL_WARP_V,
+    WM_FIELD_LOOK_FILL,     // The world's fill colour (default cells), colour text
+    WM_FIELD_LOOK_LINE,     // The world's grid line colour, colour text
 } WMField;
 
 // Panel-owned backing text for the string results (the returned pointers must outlive the call).
@@ -245,6 +251,11 @@ static char s_wm_header_title_text[48];
 static char s_wm_header_sub_text[64];
 static char s_wm_res_text[24];
 static char s_wm_parent_text[40];
+static char s_wm_look_text[2][16]; // LOOK Fill / Line display text
+// What an unset root LOOK colour reads as, and the text that resets one (the UI palette's colour is then drawn).
+#define WM_LOOK_AUTO_TEXT "auto"
+// The LOOK field labels (the label cell of each TextField row), renamed for the root world in ApplyLayout.
+static UIElement *s_wm_look_labels[2];
 
 // A neutral "no value" result; BIND_STRING (never BIND_NONE) so stale text is cleared.
 static BindingValue WorldManager_Text(const char *text)
@@ -335,8 +346,8 @@ static BindingValue WorldManager_QueryHeader(const WMTargets *targets, bool want
     return WorldManager_Text(out);
 }
 
-// Query for a world field of the primary shown world. The root world has no origin, resolution,
-// gravity, material or basis, so those read "N/A" (matching the old panel); its object count is real.
+// Query for a world field of the primary shown world. For the root world, origin, host, restitution and
+// friction read "N/A"; its object count, resolution, basis and gravities are real.
 static BindingValue WorldManager_QueryWorldField(const WMTargets *targets, WMField field)
 {
     World2d *world = WorldManager_PrimaryWorld(targets);
@@ -348,7 +359,11 @@ static BindingValue WorldManager_QueryWorldField(const WMTargets *targets, WMFie
     {
         return (BindingValue){ .type = BIND_INT, .as.i = (int)world->objects.count };
     }
-    if (Universe_IsRootWorldId(&G_Universe, targets->primary.as.world_id))
+    // The root world has no placement in a parent and no body of its own (restitution, friction), so those read
+    // "N/A". Its resolution, basis and gravities are real and show read-only (the fields are locked for the root).
+    bool is_root = Universe_IsRootWorldId(&G_Universe, targets->primary.as.world_id);
+    if (is_root && (field == WM_FIELD_ORIGIN || field == WM_FIELD_PARENT || field == WM_FIELD_RESTITUTION ||
+                    field == WM_FIELD_FRICTION))
     {
         return WorldManager_Text("N/A");
     }
@@ -453,6 +468,25 @@ static BindingValue WorldManager_Query(int key)
     case WM_FIELD_CELL_WARP_U:
     case WM_FIELD_CELL_WARP_V:
         return WorldManager_QueryCellField(targets, field);
+    case WM_FIELD_LOOK_FILL:
+    case WM_FIELD_LOOK_LINE:
+    {
+        // The world's own colours, the root's included; "-" with no world shown. The root's colours are the scene
+        // background and universe grid line, and an unset one (alpha 0) follows the UI palette: it reads "auto".
+        World2d *world = WorldManager_PrimaryWorld(targets);
+        if (!world)
+        {
+            return WorldManager_Text("-");
+        }
+        int slot = (field == WM_FIELD_LOOK_FILL) ? 0 : 1;
+        ColourRgba colour = slot == 0 ? world->grid_space.colour_fill : world->grid_space.colour_line;
+        if (targets->is_root && colour.a == 0)
+        {
+            return WorldManager_Text(WM_LOOK_AUTO_TEXT);
+        }
+        Colour_FormatText(colour, s_wm_look_text[slot], sizeof s_wm_look_text[0]);
+        return WorldManager_Text(s_wm_look_text[slot]);
+    }
     default:
         return WorldManager_QueryWorldField(targets, field);
     }
@@ -486,6 +520,36 @@ static bool WorldManager_Write(int key, BindingValue value)
         else
         {
             cell->warp_basis.v = value.as.v;
+        }
+        return true;
+    }
+
+    // LOOK: the world's colours (#RRGGBB, #RRGGBBAA or a palette name), the root world's included.
+    if (field == WM_FIELD_LOOK_FILL || field == WM_FIELD_LOOK_LINE)
+    {
+        World2d *look_world = (targets.kind == TARGET_KIND_WORLD) ? WorldManager_PrimaryWorld(&targets) : NULL;
+        if (!look_world || value.type != BIND_STRING)
+        {
+            return false;
+        }
+        // The root's colours may be reset to "auto" (unset: alpha 0, the UI palette's colour is drawn).
+        ColourRgba parsed;
+        bool is_root = Universe_IsRootWorldId(&G_Universe, look_world->grid_space.object.id);
+        if (is_root && !strcmp(value.as.s, WM_LOOK_AUTO_TEXT))
+        {
+            parsed = COLOURLESS_RGBA;
+        }
+        else if (!Colour_ParseText(value.as.s, &parsed))
+        {
+            return false;
+        }
+        if (field == WM_FIELD_LOOK_FILL)
+        {
+            look_world->grid_space.colour_fill = parsed;
+        }
+        else
+        {
+            look_world->grid_space.colour_line = parsed;
         }
         return true;
     }
@@ -565,6 +629,7 @@ static ViewType WorldManager_ResolveViewType(const char *type_string, bool *reso
         {"WORLD_MANAGER_GRID_VIEW", WORLD_MANAGER_GRID_VIEW},
         {"WORLD_MANAGER_NEW_VIEW", WORLD_MANAGER_NEW_VIEW},
         {"WORLD_MANAGER_CELL_VIEW", WORLD_MANAGER_CELL_VIEW},
+        {"WORLD_MANAGER_COMP_VIEW", WORLD_MANAGER_COMP_VIEW},
     };
 
     if (resolved)
@@ -625,6 +690,8 @@ static UIBinding WorldManager_ResolveBinding(const char *binding_string, UILoade
         {"wm.cell.tile",          WM_FIELD_CELL_TILE,      BIND_INT,      false},
         {"wm.cell.warp_u",        WM_FIELD_CELL_WARP_U,    BIND_VECTOR2D, true},
         {"wm.cell.warp_v",        WM_FIELD_CELL_WARP_V,    BIND_VECTOR2D, true},
+        {"wm.look.fill",          WM_FIELD_LOOK_FILL,      BIND_STRING,   true},
+        {"wm.look.line",          WM_FIELD_LOOK_LINE,      BIND_STRING,   true},
     };
 
     for (size_t i = 0; binding_string && i < ARRAY_COUNT(bindings); i++)
@@ -642,6 +709,79 @@ static UIBinding WorldManager_ResolveBinding(const char *binding_string, UILoade
         }
     }
     return (UIBinding){ .kind = UI_BIND_SRC_NONE };
+}
+
+// ============================================================================
+// COMP view: the world's components
+// ============================================================================
+
+// One world component type in the COMP view: its ATTACHED card and its AVAILABLE row (exactly one is shown).
+typedef struct WMComponentSection
+{
+    EntityComponentType type;
+    const char *key;      // Markup id suffix ("light" -> wm_sec_light, wm_avail_light, wm_btn_light ...)
+    UIElement *attached;  // wm_sec_<key>: the card with its fields (shown while the world has the component)
+    UIElement *available; // wm_avail_<key>: the ADD row (shown while it does not)
+} WMComponentSection;
+
+static WMComponentSection s_wm_comp_sections[] = {
+    {ENTITY_COMPONENT_LIGHT, "light", NULL, NULL},
+    {ENTITY_COMPONENT_AMBIENCE, "ambience", NULL, NULL},
+};
+static UIElement *s_wm_comp_attached_empty = NULL; // "none attached"
+static UIElement *s_wm_comp_avail_empty = NULL;    // "all attached"
+static UIElement *s_wm_light_fields[COMPONENT_CARD_LIGHT_FIELDS];
+static UIElement *s_wm_ambience_fields[COMPONENT_CARD_AMBIENCE_FIELDS];
+
+// The id the shared component cards act on in this panel: the primary shown world (INVALID_ENTITY_ID with none).
+static EntityId WorldManager_CardTarget(void)
+{
+    return (s_wm_targets.kind == TARGET_KIND_WORLD && s_wm_targets.count > 0) ? s_wm_targets.primary.as.world_id
+                                                                               : INVALID_ENTITY_ID;
+}
+
+// ADD (Available row) or REMOVE (Attached card header): attach the component with its defaults to the primary shown
+// world, or remove it. Goes through the command queue like the Entity Manager's buttons. The section arrives through
+// interaction_user_data; the button's own text says which it is.
+static void HandleWorldComponentClick(UIElement *button)
+{
+    const WMComponentSection *section = button ? (const WMComponentSection *)button->interaction_user_data : NULL;
+    EntityId world_id = WorldManager_CardTarget();
+    if (!section || world_id == INVALID_ENTITY_ID)
+    {
+        return;
+    }
+    if (EntityRegistry_HasComponent(world_id, section->type))
+    {
+        EnqueueRemoveComponent(world_id, section->type);
+        return;
+    }
+    EntityComponent component = {0};
+    if (ComponentCards_BuildDefault(section->type, &component))
+    {
+        EnqueueAttachComponent(world_id, &component);
+    }
+}
+
+// Show each world component's Attached card or Available row, by whether the primary shown world has it, and the two
+// empty-state lines. Cheap (a few presence checks); runs every draw, so an ADD shows as soon as its command drains.
+static void WorldManager_RefreshComponents(void)
+{
+    EntityId world_id = WorldManager_CardTarget();
+    int attached = 0;
+    int available = 0;
+    for (size_t i = 0; i < ARRAY_COUNT(s_wm_comp_sections); i++)
+    {
+        WMComponentSection *section = &s_wm_comp_sections[i];
+        bool has = world_id != INVALID_ENTITY_ID && EntityRegistry_HasComponent(world_id, section->type);
+        bool can_add = world_id != INVALID_ENTITY_ID && !has;
+        SetEnabledState(section->attached, has);
+        SetEnabledState(section->available, can_add);
+        attached += has ? 1 : 0;
+        available += can_add ? 1 : 0;
+    }
+    SetEnabledState(s_wm_comp_attached_empty, attached == 0);
+    SetEnabledState(s_wm_comp_avail_empty, available == 0);
 }
 
 // ============================================================================
@@ -771,6 +911,40 @@ static void WorldManager_RegisterElements(UIElement *root)
     {
         WorldManager_SetPrecision(s_wm_ui.world_fields[i], 2);
     }
+    // --- COMP view: each world component's card and Available row, and the shared cards bound to the shown world ---
+    char comp_id[32];
+    for (size_t i = 0; i < ARRAY_COUNT(s_wm_comp_sections); i++)
+    {
+        WMComponentSection *section = &s_wm_comp_sections[i];
+        snprintf(comp_id, sizeof comp_id, "wm_sec_%s", section->key);
+        section->attached = WorldManager_Find(root, comp_id);
+        snprintf(comp_id, sizeof comp_id, "wm_avail_%s", section->key);
+        section->available = WorldManager_Find(root, comp_id);
+        static const char *const s_button_prefixes[2] = {"wm_btn_", "wm_avail_btn_"};
+        for (int b = 0; b < 2; b++)
+        {
+            snprintf(comp_id, sizeof comp_id, "%s%s", s_button_prefixes[b], section->key);
+            UIElement *button = WorldManager_Find(root, comp_id);
+            if (button)
+            {
+                button->on_click = HandleWorldComponentClick;
+                button->interaction_user_data = section;
+            }
+        }
+    }
+    // LOOK labels: the id finds the row's textbox; its row's first child is the label cell.
+    static const char *const s_look_ids[2] = {"wm_look_fill", "wm_look_line"};
+    for (int i = 0; i < 2; i++)
+    {
+        UIElement *look_box = WorldManager_Find(root, s_look_ids[i]);
+        s_wm_look_labels[i] = (look_box && look_box->parent) ? look_box->parent->first_child : NULL;
+    }
+    s_wm_comp_attached_empty = WorldManager_Find(root, "wm_comp_attached_empty");
+    s_wm_comp_avail_empty = WorldManager_Find(root, "wm_comp_avail_empty");
+    int card_owner = ComponentCards_AddTarget(WorldManager_CardTarget);
+    ComponentCards_BindLight(root, "WorldManager", "wm_light_", card_owner, s_wm_light_fields);
+    ComponentCards_BindAmbience(root, "WorldManager", "wm_ambience_", card_owner, s_wm_ambience_fields);
+
     s_wm_ui.cell_fields[0] = WorldManager_Find(root, "wm_cell_warp_u");
     s_wm_ui.cell_fields[1] = WorldManager_Find(root, "wm_cell_warp_v");
     WorldManager_SetPrecision(WorldManager_Find(root, "wm_cell_value"), 1);
@@ -905,6 +1079,17 @@ static void WorldManager_ApplyLayout(const WMTargets *targets, int deletable)
         s_wm_shown_view = desired;
     }
 
+    // LOOK: the root world's colours are the scene background and the universe grid line, so they are named so.
+    static const char *const s_look_names[2][2] = {{"Fill", "Line"}, {"Background", "Grid"}};
+    for (int i = 0; i < 2; i++)
+    {
+        if (s_wm_look_labels[i])
+        {
+            safe_strncpy(s_wm_look_labels[i]->data.label.text.string, s_look_names[targets->is_root ? 1 : 0][i],
+                         MAX_LABEL_CHARS);
+        }
+    }
+
     // Value fields are read-only in multi-select (and for the root world); the notes say so.
     PanelShared_SetFieldsLocked(s_wm_ui.world_fields, ARRAY_COUNT(s_wm_ui.world_fields),
                                 &s_wm_world_fields_locked, multi || targets->is_root);
@@ -995,6 +1180,8 @@ void DrawWorldManagerSystem(void)
         WorldManager_ApplyLayout(&s_wm_targets, signature.deletable);
     }
 
+    // The COMP view's Attached/Available split follows the primary world's components every draw.
+    WorldManager_RefreshComponents();
     ViewHostSystem_Draw(s_wm_panel);
 }
 
@@ -1034,6 +1221,18 @@ void DestroyWorldManagerSystem(void)
     PanelShared_ResetFlagButtons(s_wm_cell_flags, ARRAY_COUNT(s_wm_cell_flags));
     memset(&s_wm_ui, 0, sizeof(s_wm_ui));
     memset(&s_wm_targets, 0, sizeof(s_wm_targets));
+    // The COMP view's element pointers die with the panel.
+    for (size_t i = 0; i < ARRAY_COUNT(s_wm_comp_sections); i++)
+    {
+        s_wm_comp_sections[i].attached = NULL;
+        s_wm_comp_sections[i].available = NULL;
+    }
+    s_wm_comp_attached_empty = NULL;
+    s_wm_comp_avail_empty = NULL;
+    s_wm_look_labels[0] = NULL;
+    s_wm_look_labels[1] = NULL;
+    memset(s_wm_light_fields, 0, sizeof(s_wm_light_fields));
+    memset(s_wm_ambience_fields, 0, sizeof(s_wm_ambience_fields));
     s_wm_selector = NULL; // Freed by ViewHostSystem_Destroy with the panel.
     s_wm_tab = WM_VIEW_PROPS;
     s_wm_shown_view = WM_SHOWN_UNKNOWN;

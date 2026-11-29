@@ -1,6 +1,7 @@
 #include "system/ui/state_manager_system.h"
 #include "colour/colour.h" // Colour_ParseText / Colour_FormatText (LOOK and slot colour fields)
 #include "system/ui/panel_shared.h"            // Flag families, header block, field lock, selection helpers
+#include "system/ui/component_cards.h"         // Shared component cards (LIGHT), defaults and names
 #include <string.h>
 #include <stdint.h>                              // intptr_t (aim-mode chip user data)
 #include <math.h>                                // isfinite (launcher field validation)
@@ -185,12 +186,7 @@ typedef struct StateManagerUI
     UIElement *extrusion_segments_tbox;  // DOME / SPHERE: bands of faces
 
     // Light fields (LIGHT body of the COMP view); binding-owned (dynamic query/write)
-    UIElement *light_heading_tbox;      // Direction toward the sun (degrees)
-    UIElement *light_strength_tbox;     // Extra brightness of a wall facing the sun (0 .. 1)
-    UIElement *light_ambient_tbox;      // Brightness of a wall facing away from the sun (0 .. 1)
-    UIElement *light_colour_tbox;       // POINT: colour (colour text)
-    UIElement *light_radius_tbox;       // POINT: reach in world units
-    UIElement *light_intensity_tbox;    // POINT: brightness at the centre (0 .. LIGHT_INTENSITY_MAX)
+    UIElement *light_fields[COMPONENT_CARD_LIGHT_FIELDS]; // The shared LIGHT card's fields (ComponentCards_BindLight)
 
     // Component readouts (portal fields live in the PORTAL body; the relation line is in the TREE view)
     UIElement *comp_portal_cooldown_tbox;   // Editable; binding-owned, no String64
@@ -1381,150 +1377,12 @@ static void HandleExtrusionProfileClick(UIElement *button)
     }
 }
 
-// The selected object's attached light, or NULL when there is no selection or no light.
-static LightComponent *StateManager_SelectedLight(void)
+// The id the shared component cards act on in this panel: the primary selected entity (INVALID_ENTITY_ID with none).
+static EntityId StateManager_CardTarget(void)
 {
     Newtonoid2d *object = StateManager_SelectedObject();
-    return object ? EntityRegistry_GetLight(object->id) : NULL;
+    return object ? object->id : INVALID_ENTITY_ID;
 }
-
-// Light field keys for the shared light query/write pair below.
-enum
-{
-    LIGHT_FIELD_HEADING = 0,  // direction toward the sun, shown in degrees (stored in radians)
-    LIGHT_FIELD_STRENGTH = 1, // 0 .. 1
-    LIGHT_FIELD_AMBIENT = 2,  // 0 .. 1
-    LIGHT_FIELD_RADIUS = 3,   // POINT: world units, (0, LIGHT_RADIUS_MAX]
-    LIGHT_FIELD_INTENSITY = 4, // POINT: 0 .. LIGHT_INTENSITY_MAX
-};
-
-// Radians to degrees for the heading field.
-#define LIGHT_RAD_TO_DEG (180.0f / 3.14159265358979f)
-
-// DYNAMIC read for one field of the selected object's light. BIND_NONE when there is no light.
-static BindingValue StateManager_QueryLightField(int key)
-{
-    const LightComponent *light = StateManager_SelectedLight();
-    if (!light)
-    {
-        return (BindingValue){ .type = BIND_NONE };
-    }
-    switch (key)
-    {
-    case LIGHT_FIELD_HEADING:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = light->heading * LIGHT_RAD_TO_DEG };
-    case LIGHT_FIELD_STRENGTH:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = light->strength };
-    case LIGHT_FIELD_AMBIENT:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = light->ambient };
-    case LIGHT_FIELD_RADIUS:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = light->radius };
-    case LIGHT_FIELD_INTENSITY:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = light->intensity };
-    default:
-        return (BindingValue){ .type = BIND_NONE };
-    }
-}
-
-// DYNAMIC write for one light field. Rejects (false, the field reverts) a non-finite value, or a strength / ambient
-// outside 0 .. 1 (LightComponent_IsValid would refuse it). The heading is entered in degrees and stored in radians.
-static bool StateManager_WriteLightField(int key, BindingValue value)
-{
-    LightComponent *light = StateManager_SelectedLight();
-    if (!light || value.type != BIND_FLOAT || !isfinite(value.as.f))
-    {
-        return false;
-    }
-    switch (key)
-    {
-    case LIGHT_FIELD_HEADING:
-        light->heading = value.as.f / LIGHT_RAD_TO_DEG;
-        return true;
-    case LIGHT_FIELD_STRENGTH:
-        if (value.as.f < 0.0f || value.as.f > 1.0f)
-        {
-            return false;
-        }
-        light->strength = value.as.f;
-        return true;
-    case LIGHT_FIELD_AMBIENT:
-        if (value.as.f < 0.0f || value.as.f > 1.0f)
-        {
-            return false;
-        }
-        light->ambient = value.as.f;
-        return true;
-    case LIGHT_FIELD_RADIUS:
-        if (value.as.f <= 0.0f || value.as.f > LIGHT_RADIUS_MAX)
-        {
-            return false;
-        }
-        light->radius = value.as.f;
-        return true;
-    case LIGHT_FIELD_INTENSITY:
-        if (value.as.f < 0.0f || value.as.f > LIGHT_INTENSITY_MAX)
-        {
-            return false;
-        }
-        light->intensity = value.as.f;
-        return true;
-    default:
-        return false;
-    }
-}
-
-// Display text of the light Colour field (the binding core copies a string value straight away).
-static char s_sm_light_colour_text[16];
-
-// DYNAMIC read of the selected light's colour as "#RRGGBB" (or "#RRGGBBAA"). BIND_NONE when there is no light.
-static BindingValue StateManager_QueryLightColour(int key)
-{
-    (void)key;
-    const LightComponent *light = StateManager_SelectedLight();
-    if (!light)
-    {
-        return (BindingValue){ .type = BIND_NONE };
-    }
-    Colour_FormatText(light->colour, s_sm_light_colour_text, sizeof s_sm_light_colour_text);
-    return (BindingValue){ .type = BIND_STRING, .as.s = s_sm_light_colour_text };
-}
-
-// DYNAMIC write of the light colour: "#RRGGBB", "#RRGGBBAA" or a palette name; anything else reverts the field.
-static bool StateManager_WriteLightColour(int key, BindingValue value)
-{
-    (void)key;
-    LightComponent *light = StateManager_SelectedLight();
-    ColourRgba parsed;
-    if (!light || value.type != BIND_STRING || !Colour_ParseText(value.as.s, &parsed))
-    {
-        return false;
-    }
-    light->colour = parsed;
-    return true;
-}
-
-// DYNAMIC read for one light type chip (key = LightType): 1 (amber) when the selected light is of that type.
-static BindingValue StateManager_QueryLightType(int type_key)
-{
-    const LightComponent *light = StateManager_SelectedLight();
-    return (BindingValue){ .type = BIND_INT, .as.i = (light && light->type == type_key) ? 1 : 0 };
-}
-
-// Click on a light type chip: make the selected light a SUN or a POINT (its other values are kept, so switching back
-// restores them). The type arrives through interaction_user_data.
-static void HandleLightTypeClick(UIElement *button)
-{
-    LightComponent *light = StateManager_SelectedLight();
-    if (button && light)
-    {
-        int type = (int)(intptr_t)button->interaction_user_data;
-        if (type >= 0 && type < LIGHT_TYPE_COUNT)
-        {
-            light->type = type;
-        }
-    }
-}
-
 // DYNAMIC read for the UPRIGHT chip: 1 when the primary entity's sprite stands up, else 0 (also 0 with
 // no selection or no sprite), so the chip is amber while it is on.
 static BindingValue StateManager_QuerySpriteUpright(int unused_key)
@@ -1703,172 +1561,6 @@ static void HandleEntityDeleteClick(UIElement *button)
         EnqueueDeleteEntity(ref.as.entity);
     }
 }
-// Build a default-initialised component payload for an addable type. Returns false if the
-// type cannot be attached with pure defaults (RELATION/WORLD/NONE). This is the single source
-// of truth for the "attach with defaults" path: both the PHYS-view component toggle and the
-// COMP-view ADD buttons call it, so their defaults can never drift apart. ROTOR/GEAR keep the
-// current zero-initialised default to preserve existing behaviour.
-static bool StateManager_BuildDefaultComponent(EntityComponentType type, EntityComponent *out)
-{
-    if (!out)
-    {
-        return false;
-    }
-
-    EntityComponent comp = {.type = type};
-    switch (type)
-    {
-    case ENTITY_COMPONENT_PORTAL:
-    {
-        PortalComponentParams portal_params = {
-            .entrant_roles = ENTITY_ROLE_NEWTONOID | ENTITY_ROLE_PROJECTILE,
-            .cooldown_frames = 30};
-        PortalComponent_Initialise(&comp.data.portal, &portal_params);
-        break;
-    }
-    case ENTITY_COMPONENT_ROTOR:
-        memset(&comp.data.rotor, 0, sizeof(comp.data.rotor));
-        break;
-    case ENTITY_COMPONENT_GEAR:
-        memset(&comp.data.gear, 0, sizeof(comp.data.gear));
-        break;
-    case ENTITY_COMPONENT_HEALTH:
-    {
-        if (!HealthComponent_InitialiseDefault(&comp.data.health))
-        {
-            return false;
-        }
-        break;
-    }
-    case ENTITY_COMPONENT_DAMAGE:
-    {
-        // Default damage matches the bolt definition (1.0, physical).
-        DamageComponentParams damage_params = {.amount = 1.0f, .type = DAMAGE_TYPE_PHYSICAL};
-        if (!DamageComponent_Initialise(&comp.data.damage, &damage_params))
-        {
-            return false;
-        }
-        break;
-    }
-    case ENTITY_COMPONENT_PROJECTILE:
-    {
-        // Default: no pierce and no owner (the owner is set when a projectile is fired).
-        ProjectileComponentParams projectile_params = {.owner_id = INVALID_ENTITY_ID, .pierce_count = 0};
-        if (!ProjectileComponent_Initialise(&comp.data.projectile, &projectile_params))
-        {
-            return false;
-        }
-        break;
-    }
-    case ENTITY_COMPONENT_LAUNCHER:
-    {
-        // Shared defaults (also used by the prefab loader) so the two paths cannot drift.
-        LauncherComponentParams launcher_params = LauncherComponent_DefaultParams();
-        if (!LauncherComponent_Initialise(&comp.data.launcher, &launcher_params))
-        {
-            return false;
-        }
-        break;
-    }
-    case ENTITY_COMPONENT_SPRITE:
-    {
-        // A blank sprite: no texture (so the entity keeps its look until one is entered in COMP SPRITE), one world
-        // unit square (resized to each entity's bounds when attached), untinted and flat.
-        SpriteComponentParams sprite_params = {
-            .size = {1.0f, 1.0f},
-            .offset = {0.0f, 0.0f},
-            .tint = {255, 255, 255, 255},
-            .upright = false};
-        if (!SpriteComponent_Initialise(&comp.data.sprite, &sprite_params))
-        {
-            return false;
-        }
-        break;
-    }
-    case ENTITY_COMPONENT_EXTRUSION:
-    {
-        // Default: a BOX one world unit tall (the standard 1 x 1 footprint becomes a cube); the taper and curved
-        // profiles start from their usual top scale and segment count when chosen.
-        ExtrusionComponentParams extrusion_params = {.height = 1.0f,
-                                                     .top_scale = EXTRUSION_DEFAULT_TOP_SCALE,
-                                                     .profile = EXTRUSION_PROFILE_BOX,
-                                                     .segments = EXTRUSION_DEFAULT_SEGMENTS};
-        if (!ExtrusionComponent_Initialise(&comp.data.extrusion, &extrusion_params))
-        {
-            return false;
-        }
-        break;
-    }
-    case ENTITY_COMPONENT_LIGHT:
-    {
-        // The sun's default values (a world with no light entity is unlit instead).
-        LightComponentParams light_params = LightComponent_DefaultParams();
-        if (!LightComponent_Initialise(&comp.data.light, &light_params))
-        {
-            return false;
-        }
-        break;
-    }
-    case ENTITY_COMPONENT_MATERIAL:
-    {
-        // One blank slot covering TOP and ALL WALLS, so entering a texture textures the whole entity.
-        MaterialComponentParams material_params = {.slot_count = 1};
-        material_params.slots[0] = MaterialSlot_DefaultParams();
-        if (!MaterialComponent_Initialise(&comp.data.material, &material_params, NULL))
-        {
-            return false;
-        }
-        break;
-    }
-    case ENTITY_COMPONENT_RELATION:
-    case ENTITY_COMPONENT_NONE:
-    default:
-        // RELATION/WORLD/NONE are not attachable with pure defaults: refuse so Add can never
-        // fabricate them.
-        return false;
-    }
-
-    *out = comp;
-    return true;
-}
-
-// Return the UK-English all-caps display label for a component type. RELATION is never listed in the
-// COMP view (it is not attachable), but keeps a label for completeness.
-static const char *ComponentTypeName(EntityComponentType type)
-{
-    switch (type)
-    {
-    case ENTITY_COMPONENT_PORTAL:
-        return "PORTAL";
-    case ENTITY_COMPONENT_ROTOR:
-        return "ROTOR";
-    case ENTITY_COMPONENT_GEAR:
-        return "GEAR";
-    case ENTITY_COMPONENT_RELATION:
-        return "RELATION";
-    case ENTITY_COMPONENT_HEALTH:
-        return "HEALTH";
-    case ENTITY_COMPONENT_DAMAGE:
-        return "DAMAGE";
-    case ENTITY_COMPONENT_PROJECTILE:
-        return "PROJECTILE";
-    case ENTITY_COMPONENT_LAUNCHER:
-        return "LAUNCHER";
-    case ENTITY_COMPONENT_SPRITE:
-        return "SPRITE";
-    case ENTITY_COMPONENT_EXTRUSION:
-        return "EXTRUSION";
-    case ENTITY_COMPONENT_LIGHT:
-        return "LIGHT";
-    case ENTITY_COMPONENT_MATERIAL:
-        return "MATERIAL";
-    case ENTITY_COMPONENT_AMBIENCE:
-        return "AMBIENCE";
-    default:
-        return "?"; // defensive: NONE/WORLD never reach here
-    }
-}
-
 // Make `type` present (true) or absent (false) on every selected entity that differs. Only
 // enqueues for entities that need a change (the pre-check is the dedupe; the registry also
 // rejects duplicates). Enqueue only appends to the command queue, so nothing mutates mid-walk.
@@ -1876,7 +1568,7 @@ static void StateManager_ApplyComponentToSelection(EntityComponentType type, boo
 {
     // Build the defaults once; the queue copies the component by value so reuse is safe.
     EntityComponent comp = {0};
-    if (present && !StateManager_BuildDefaultComponent(type, &comp))
+    if (present && !ComponentCards_BuildDefault(type, &comp))
     {
         return;
     }
@@ -2211,54 +1903,10 @@ static void StateManager_RegisterElements(UIElement *root)
     if (s_sm_ui.material_add_button)
     {
         s_sm_ui.material_add_button->on_click = HandleMaterialAddSlotClick;
-    }    // Light fields: float query/write pairs over the selected object's light (heading in degrees, strength, ambient).
-    static const struct
-    {
-        UIElement **tbox;
-        const char *id;
-        int precision;
-        int key;
-    } s_light_fields[] = {
-        {&s_sm_ui.light_heading_tbox, "sm_light_heading", 1, LIGHT_FIELD_HEADING},
-        {&s_sm_ui.light_strength_tbox, "sm_light_strength", 2, LIGHT_FIELD_STRENGTH},
-        {&s_sm_ui.light_ambient_tbox, "sm_light_ambient", 2, LIGHT_FIELD_AMBIENT},
-        {&s_sm_ui.light_radius_tbox, "sm_light_radius", 1, LIGHT_FIELD_RADIUS},
-        {&s_sm_ui.light_intensity_tbox, "sm_light_intensity", 2, LIGHT_FIELD_INTENSITY},
-    };
-    for (size_t i = 0; i < ARRAY_COUNT(s_light_fields); i++)
-    {
-        *s_light_fields[i].tbox = StateManager_Find(root, s_light_fields[i].id);
-        if (*s_light_fields[i].tbox)
-        {
-            BindTextboxDynamic(*s_light_fields[i].tbox, BIND_FLOAT, s_light_fields[i].precision,
-                               StateManager_QueryLightField, StateManager_WriteLightField, s_light_fields[i].key);
-        }
     }
-    s_sm_ui.light_colour_tbox = StateManager_Find(root, "sm_light_colour");
-    BindTextboxDynamic(s_sm_ui.light_colour_tbox, BIND_STRING, 0, StateManager_QueryLightColour,
-                       StateManager_WriteLightColour, 0);
-    // Light type chips (SUN / POINT): click sets the selected light's type; the binding highlights the current one.
-    static const struct
-    {
-        const char *id;
-        int type;
-    } s_light_type_chips[] = {{"sm_light_sun", LIGHT_TYPE_SUN}, {"sm_light_point", LIGHT_TYPE_POINT}};
-    for (size_t i = 0; i < ARRAY_COUNT(s_light_type_chips); i++)
-    {
-        UIElement *chip = StateManager_Find(root, s_light_type_chips[i].id);
-        if (!chip)
-        {
-            continue;
-        }
-        chip->on_click = HandleLightTypeClick;
-        chip->interaction_user_data = (void *)(intptr_t)s_light_type_chips[i].type;
-        Binding binding = {
-            .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT,
-                        .query = StateManager_QueryLightType, .query_key = s_light_type_chips[i].type},
-        };
-        chip->data.button.binding = Binding_Create(binding);
-    }
-
+    // The LIGHT card (shared with the World Manager): its chips and fields act on the selected entity.
+    ComponentCards_BindLight(root, "StateManager", "sm_light_", ComponentCards_AddTarget(StateManager_CardTarget),
+                             s_sm_ui.light_fields);
     // Extrusion fields: query/write pairs over the selected object's extrusion (height, top scale, segments).
     static const struct
     {
@@ -2562,12 +2210,10 @@ static void RefreshPhysView(Newtonoid2d *object)
         WriteTextboxText(s_sm_ui.extrusion_height_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.extrusion_top_scale_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.extrusion_segments_tbox, UI_NO_VALUE_TEXT);
-        WriteTextboxText(s_sm_ui.light_heading_tbox, UI_NO_VALUE_TEXT);
-        WriteTextboxText(s_sm_ui.light_strength_tbox, UI_NO_VALUE_TEXT);
-        WriteTextboxText(s_sm_ui.light_ambient_tbox, UI_NO_VALUE_TEXT);
-        WriteTextboxText(s_sm_ui.light_colour_tbox, UI_NO_VALUE_TEXT);
-        WriteTextboxText(s_sm_ui.light_radius_tbox, UI_NO_VALUE_TEXT);
-        WriteTextboxText(s_sm_ui.light_intensity_tbox, UI_NO_VALUE_TEXT);
+        for (int i = 0; i < COMPONENT_CARD_LIGHT_FIELDS; i++)
+        {
+            WriteTextboxText(s_sm_ui.light_fields[i], UI_NO_VALUE_TEXT);
+        }
     }
 
     // Material: show one card per existing slot, and ADD SLOT while there is room for another.
@@ -2680,12 +2326,12 @@ static void RefreshComponentsView(const Newtonoid2d *object)
         char caption[48];
         if (multi)
         {
-            snprintf(caption, sizeof(caption), "%s%s %d/%d", arrow, ComponentTypeName(section->type),
+            snprintf(caption, sizeof(caption), "%s%s %d/%d", arrow, ComponentCards_TypeName(section->type),
                      tally.on, tally.applicable);
         }
         else
         {
-            snprintf(caption, sizeof(caption), "%s%s", arrow, ComponentTypeName(section->type));
+            snprintf(caption, sizeof(caption), "%s%s", arrow, ComponentCards_TypeName(section->type));
         }
         PanelShared_SetButtonText(section->header.lead, caption);
         StateManager_SetActionState(&section->header, all_on);
@@ -2864,8 +2510,8 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.material_tint_tbox[2], s_sm_ui.material_tint_tbox[3], s_sm_ui.look_fill_tbox, s_sm_ui.look_line_tbox,
         s_sm_ui.look_line_width_tbox,
         s_sm_ui.extrusion_height_tbox, s_sm_ui.extrusion_top_scale_tbox, s_sm_ui.extrusion_segments_tbox,
-        s_sm_ui.light_heading_tbox, s_sm_ui.light_strength_tbox, s_sm_ui.light_ambient_tbox,
-        s_sm_ui.light_colour_tbox, s_sm_ui.light_radius_tbox, s_sm_ui.light_intensity_tbox,
+        s_sm_ui.light_fields[0], s_sm_ui.light_fields[1], s_sm_ui.light_fields[2],
+        s_sm_ui.light_fields[3], s_sm_ui.light_fields[4], s_sm_ui.light_fields[5],
     };
     // (The template name fields are always read-only, so they are deliberately not in this list.)
     PanelShared_SetFieldsLocked(fields, ARRAY_COUNT(fields), &s_sm_fields_locked, multi || !has_target);

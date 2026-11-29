@@ -62,8 +62,8 @@ extern Font font;
 extern FrameCounter frame_counter;
 extern int screen_resolution_scalar;
 extern size_t memory_allocated;
-extern const int screenWidth;  // = 1920;
-extern const int screenHeight; // = 1080;
+extern int screenWidth;  // Window size in pixels, set at start-up from the saved window mode (read-only after)
+extern int screenHeight;
 //----------------------------------------------------------------------------------
 // Module Functions Declaration
 //----------------------------------------------------------------------------------

@@ -12,7 +12,7 @@ CAMERA: the universe camera's state and the perspective ground view. Editable fi
 distance) are cam.* query/write shims that go through the camera controller, so its smoothing targets
 stay in step; the read-only fields (focus, mode, horizon, far limit, visible ground box, pointer ground
 point and depth) are text that Visual_RefreshCamera formats each frame, only while the tab is shown.
-GRAPHICS: the saved graphics options (system/graphics_settings.h). MSAA, VSYNC and render scale chips (clicks wired in C,
+GRAPHICS: the saved graphics options (system/graphics_settings.h). Window mode, MSAA, VSYNC and render scale chips (clicks wired in C,
 highlight from gfx.* bindings), the Min line field,
 the FPS cap field (gfx.fps_cap query/write shim) and the restart note, which takes the DANGER role while a restart-only
 option is waiting for a restart.
@@ -375,8 +375,13 @@ typedef enum VisualGraphicsChip
     VISUAL_GFX_SCALE_1,   // Render scale OFF
     VISUAL_GFX_SCALE_2,   // 2x
     VISUAL_GFX_CEL,       // Cel shading effect (STYLE tab, Effects card)
-    VISUAL_GFX_CRT_FIRST, // The CRT effect chips follow, one per GraphicsCrtPart (CURVE, SCANLINES, GRILLE, VIGNETTE)
+    VISUAL_GFX_WINDOW_FIRST, // The window mode chips, one per GraphicsWindowMode (1800X900, 1920X1080, FULL) ...
+    VISUAL_GFX_CRT_FIRST = VISUAL_GFX_WINDOW_FIRST + GRAPHICS_WINDOW_MODE_COUNT, // ... then one per GraphicsCrtPart
 } VisualGraphicsChip;
+
+// The window mode each window chip selects (also the chips' click user data), indexed by GraphicsWindowMode.
+static const GraphicsWindowMode visual_window_modes[GRAPHICS_WINDOW_MODE_COUNT] = {
+    GRAPHICS_WINDOW_1800X900, GRAPHICS_WINDOW_1920X1080, GRAPHICS_WINDOW_FULLSCREEN};
 
 // The CRT effect each CRT chip toggles (also the chips' click user data), indexed by GraphicsCrtPart.
 static const GraphicsCrtPart visual_crt_parts[GRAPHICS_CRT_PART_COUNT] = {
@@ -397,7 +402,12 @@ static BindingValue Visual_QueryGraphicsChip(int key)
     case VISUAL_GFX_CEL: on = settings->cel; break;
     case VISUAL_GFX_SCALE_1:
     case VISUAL_GFX_SCALE_2: on = settings->render_scale == visual_gfx_scale_values[key - VISUAL_GFX_SCALE_1]; break;
-    default: on = settings->crt[key - VISUAL_GFX_CRT_FIRST]; break; // A CRT effect chip
+    default:
+        if (key < VISUAL_GFX_CRT_FIRST) // A window mode chip: on while it is the saved mode (the next run's)
+        {
+            on = (int)settings->window_mode == key - VISUAL_GFX_WINDOW_FIRST;
+            break;
+        } on = settings->crt[key - VISUAL_GFX_CRT_FIRST]; break; // A CRT effect chip
     }
     return (BindingValue){ .type = BIND_INT, .as.i = on ? 1 : 0 };
 }
@@ -463,6 +473,15 @@ static bool Visual_WriteMinLine(int key, BindingValue value)
     return true;
 }
 
+// A window mode chip was clicked: save the mode it carries (applies on the next run; the restart note says so).
+static void Visual_HandleWindowChipClick(UIElement *chip)
+{
+    if (chip && chip->interaction_user_data)
+    {
+        GraphicsSettings_SetWindowMode(*(const GraphicsWindowMode *)chip->interaction_user_data);
+    }
+}
+
 // Chip clicks: flip the option (the setter applies it if live and saves settings.json).
 static void Visual_HandleMsaaChipClick(UIElement *chip)
 {
@@ -506,6 +525,16 @@ static void Visual_RegisterGraphicsElements(UIElement *root)
     if (vsync_chip)
     {
         vsync_chip->on_click = Visual_HandleVsyncChipClick;
+    }
+    static const char *window_chip_ids[GRAPHICS_WINDOW_MODE_COUNT] = {"gfx_window_0", "gfx_window_1", "gfx_window_2"};
+    for (int i = 0; i < GRAPHICS_WINDOW_MODE_COUNT; i++)
+    {
+        UIElement *chip = PanelShared_Find(root, "VisualPanel", window_chip_ids[i]);
+        if (chip)
+        {
+            chip->on_click = Visual_HandleWindowChipClick;
+            chip->interaction_user_data = (void *)&visual_window_modes[i];
+        }
     }
     static const char *scale_chip_ids[2] = {"gfx_scale_1", "gfx_scale_2"};
     for (int i = 0; i < 2; i++)
@@ -597,6 +626,9 @@ static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderConte
         {"cam.depth", VISUAL_CAM_DEPTH, false},
     };
     static const struct { const char *name; int key; BindingQueryFn query; } chip_sources[] = {
+        {"gfx.window.0", VISUAL_GFX_WINDOW_FIRST + GRAPHICS_WINDOW_1800X900, Visual_QueryGraphicsChip},
+        {"gfx.window.1", VISUAL_GFX_WINDOW_FIRST + GRAPHICS_WINDOW_1920X1080, Visual_QueryGraphicsChip},
+        {"gfx.window.2", VISUAL_GFX_WINDOW_FIRST + GRAPHICS_WINDOW_FULLSCREEN, Visual_QueryGraphicsChip},
         {"gfx.msaa", VISUAL_GFX_MSAA, Visual_QueryGraphicsChip},
         {"gfx.vsync", VISUAL_GFX_VSYNC, Visual_QueryGraphicsChip},
         {"gfx.scale.1", VISUAL_GFX_SCALE_1, Visual_QueryGraphicsChip},

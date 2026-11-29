@@ -12,6 +12,7 @@ this module only remembers the choices.
 #include "system/graphics_settings.h"
 
 #include <math.h>
+#include <string.h> // strcmp
 #include "raylib.h"
 #include "cJSON.h"
 #include "filesystem/filesystem.h" // FS_ReadFileText / FS_FreeFileText / FS_WriteFileText
@@ -29,9 +30,23 @@ this module only remembers the choices.
 #define KEY_CRT_LEGACY "crt" // Older files: one CRT switch, read as every CRT effect
 #define KEY_CEL "cel"
 #define KEY_CEL_BANDS "cel_bands"
+#define KEY_WINDOW "window"
+
+// Each window mode's settings-file name and InitWindow size (0 x 0 = the monitor's size), indexed by GraphicsWindowMode.
+static const struct
+{
+    const char *name;
+    int width;
+    int height;
+} s_window_modes[GRAPHICS_WINDOW_MODE_COUNT] = {
+    {"1800x900", 1800, 900},
+    {"1920x1080", 1920, 1080},
+    {"fullscreen", 0, 0},
+};
 
 // Live settings, starting at the defaults used when there is no settings file.
-static GraphicsSettings s_settings = {.msaa = true,
+static GraphicsSettings s_settings = {.window_mode = GRAPHICS_WINDOW_1800X900,
+                                      .msaa = true,
                                       .vsync = false,
                                       .fps_cap = 60,
                                       .render_style = POSTFX_STYLE_OFF,
@@ -42,6 +57,7 @@ static GraphicsSettings s_settings = {.msaa = true,
 
 // The restart-only values the window was created with (set by GraphicsSettings_ApplyWindowFlags).
 static bool s_window_msaa = true;
+static GraphicsWindowMode s_window_mode = GRAPHICS_WINDOW_1800X900;
 
 // Clamp an FPS cap into range: 0 (unlimited) stays 0, anything else lies in [MIN, MAX].
 static int ClampFpsCap(int fps_cap)
@@ -112,6 +128,7 @@ static void SaveSettings(void)
     {
         return;
     }
+    cJSON_AddStringToObject(root, KEY_WINDOW, s_window_modes[s_settings.window_mode].name);
     cJSON_AddBoolToObject(root, KEY_MSAA, s_settings.msaa);
     cJSON_AddBoolToObject(root, KEY_VSYNC, s_settings.vsync);
     cJSON_AddNumberToObject(root, KEY_FPS_CAP, s_settings.fps_cap);
@@ -159,6 +176,15 @@ void GraphicsSettings_Load(void)
         const cJSON *crt_legacy = cJSON_GetObjectItemCaseSensitive(root, KEY_CRT_LEGACY);
         const cJSON *cel = cJSON_GetObjectItemCaseSensitive(root, KEY_CEL);
         const cJSON *cel_bands = cJSON_GetObjectItemCaseSensitive(root, KEY_CEL_BANDS);
+        const cJSON *window = cJSON_GetObjectItemCaseSensitive(root, KEY_WINDOW);
+        // The window mode is stored by name; an unknown name keeps the default.
+        for (int mode = 0; cJSON_IsString(window) && mode < GRAPHICS_WINDOW_MODE_COUNT; mode++)
+        {
+            if (!strcmp(window->valuestring, s_window_modes[mode].name))
+            {
+                s_settings.window_mode = (GraphicsWindowMode)mode;
+            }
+        }
         if (cJSON_IsBool(msaa))
         {
             s_settings.msaa = cJSON_IsTrue(msaa);
@@ -223,8 +249,22 @@ void GraphicsSettings_ApplyWindowFlags(void)
     {
         flags |= FLAG_VSYNC_HINT;
     }
+    // Borderless fullscreen: an undecorated window the monitor's size (see GraphicsSettings_WindowCreateSize). raylib
+    // centres a new window, which puts a monitor-sized one at the monitor's corner, and Windows treats a borderless
+    // window that covers the whole monitor as fullscreen (the taskbar stays behind it).
+    if (s_settings.window_mode == GRAPHICS_WINDOW_FULLSCREEN)
+    {
+        flags |= FLAG_WINDOW_UNDECORATED;
+    }
     SetConfigFlags(flags);
     s_window_msaa = s_settings.msaa;
+    s_window_mode = s_settings.window_mode;
+}
+
+void GraphicsSettings_WindowCreateSize(int *out_width, int *out_height)
+{
+    *out_width = s_window_modes[s_window_mode].width;
+    *out_height = s_window_modes[s_window_mode].height;
 }
 
 void GraphicsSettings_ApplyLive(void)
@@ -238,6 +278,16 @@ void GraphicsSettings_ApplyLive(void)
 const GraphicsSettings *GraphicsSettings_Get(void)
 {
     return &s_settings;
+}
+
+void GraphicsSettings_SetWindowMode(GraphicsWindowMode mode)
+{
+    if (mode < 0 || mode >= GRAPHICS_WINDOW_MODE_COUNT || s_settings.window_mode == mode)
+    {
+        return;
+    }
+    s_settings.window_mode = mode; // Takes effect on the next run (see GraphicsSettings_RestartPending)
+    SaveSettings();
 }
 
 void GraphicsSettings_SetMsaa(bool enabled)
@@ -358,5 +408,5 @@ int GraphicsSettings_ActiveCelBands(void)
 
 bool GraphicsSettings_RestartPending(void)
 {
-    return s_settings.msaa != s_window_msaa;
+    return s_settings.msaa != s_window_msaa || s_settings.window_mode != s_window_mode;
 }

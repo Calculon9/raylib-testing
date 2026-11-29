@@ -51,14 +51,14 @@ size_t memory_allocated = 0.0f;
 Font font = {0};
 Music music = {0};
 Sound fxCoin = {0};
-const int screenWidth = 1800;
-const int screenHeight = 900;
+// The window's size in pixels: set once in main from the saved window mode (GRAPHICS tab) after InitWindow, then
+// read-only. The values here are the default 1800 x 900 window.
+int screenWidth = 1800;
+int screenHeight = 900;
 
 //----------------------------------------------------------------------------------
 // Global Variables Definition (local to this module)
 //----------------------------------------------------------------------------------
-// static const int screenWidth = 1920;
-// static const int screenHeight = 1080;
 int screen_resolution_scalar = 0; // <= 0 uses dynamic world scaling from target logical height
 static float viewport_target_game_logical_height = 18.0f;
 static int viewport_ui_scale_override = 0;
@@ -247,7 +247,12 @@ int main(void)
     // Graphics options: read settings.json, then set the flags fixed at window creation (MSAA, starting VSync).
     GraphicsSettings_Load();
     GraphicsSettings_ApplyWindowFlags();
+    // The window mode's size (0 x 0 for borderless fullscreen = the monitor's size); the real size is read back, so the
+    // layout below is built for the window actually created.
+    GraphicsSettings_WindowCreateSize(&screenWidth, &screenHeight);
     InitWindow(screenWidth, screenHeight, "raylib game template");
+    screenWidth = GetScreenWidth();
+    screenHeight = GetScreenHeight();
 
     InitAudioDevice(); // Initialize audio device
     PostFX_Init();     // Load the render-style shader (needs the GL context from InitWindow)
