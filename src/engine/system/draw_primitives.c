@@ -711,6 +711,7 @@ typedef struct ProfileMesh
     float depth[EXTRUSION_MAX_RINGS][MAX_SHAPE_VERTICES];      // ... their matrix w (larger = further)
     bool visible[EXTRUSION_MAX_RINGS][MAX_SHAPE_VERTICES];     // ... in front of the near plane
     Matrix3x3 ring_matrix[EXTRUSION_MAX_RINGS];                // The draw matrix raised to each ring's height
+    float height[EXTRUSION_MAX_RINGS];                         // Each ring's height above the ground
     float ground_sign;                                         // Screen winding of the ground footprint; 0 = unknown
 } ProfileMesh;
 
@@ -745,6 +746,7 @@ static bool BuildProfileMesh(ProfileMesh *mesh, const Vector2d *vertices, int co
     for (int r = 0; r < ring_count; r++)
     {
         mesh->ring_matrix[r] = RaiseMatrix(matrix, up_column, rings[r].height);
+        mesh->height[r] = rings[r].height;
         for (int i = 0; i < count; i++)
         {
             Vector2d *point = &mesh->world[r][i];
@@ -872,9 +874,10 @@ static int CompareProfileFaceDepth(const void *a, const void *b)
     return (depth_a < depth_b) - (depth_a > depth_b);
 }
 
-// Brightness of a face from its outward unit normal: a vertical face gets the wall shade (ambient, plus strength when
-// it faces the sun), an upward face blends toward full brightness (the roof's plain fill colour), so with no light
-// (ambient 1, strength 0) every face keeps the plain fill colour, as a plain building does.
+// Brightness of a face from its outward unit normal, for the flat-shaded fallback (the lit-solid shader does the same
+// per pixel, in lit_solid.fs): a vertical face gets the wall shade (ambient, plus strength when it faces the sun), an
+// upward face blends toward full brightness (the roof's plain fill colour), so with no light (ambient 1, strength 0)
+// every face keeps the plain fill colour, as a plain building does.
 //
 // Cel shading (light->shade_bands >= 2): the shade snaps to that many evenly spaced tones between the darkest a face can
 // be (ambient) and full brightness, so a curved solid shows hard bands instead of a gradient.
@@ -899,93 +902,217 @@ static float ProfileFaceShade(Vector3d normal, const SceneLight *light)
     return shade;
 }
 
-// How the point lights shade a solid's walls, on top of the light map's pool (which lights everything under the disc the
-// same, whichever way it faces). Per light, a face's "amount" is reach x facing: reach falls linearly from 1 at the
-// light to 0 at its radius (the light map's disc has the same value, 0.55, at its inner ring), facing is the cosine
-// between the face's outward horizontal normal and the direction to the light (1 facing it, -1 turned away).
-#define POINT_WALL_GAIN 0.6f   // A face turned to a light brightens by this x amount x the light's colour
-#define POINT_WALL_SHADOW 0.3f // A face turned away darkens by this x amount x the light's mean brightness
-#define POINT_RIM_GAIN 0.8f    // A lit face's outline edges move toward the light's colour by this x amount
-
-// Light of each colour channel (0 = none, 1 = the light's full colour; can exceed 1 with intensity above 1).
-typedef struct FaceLight
+// Outward unit normal of face (r, i), for the lit-solid shader's vertices and the flat-shaded fallback: the cross
+// product of the face's diagonals (robust when a ring closes to a point), turned to point away from the vertical axis
+// through the centre.
+static Vector3d ProfileFaceNormal(const ProfileMesh *mesh, int r, int i)
 {
-    float red;
-    float green;
-    float blue;
-} FaceLight;
-
-// The point lights' effect on one face, from its outward unit normal and its centre (world-local x, y): `out_add` is
-// added to the face's shade per channel (lit side brighter in the lights' colour, far side darker), `out_rim` is how
-// much of each light colour its outline edges take. A roof-like face (no horizontal normal) gets neither. With cel
-// shading each light's amount snaps down to steps of 1 / shade_bands, so the pools on the walls band like the sun shade.
-static void ProfileFacePointLight(Vector3d normal, Vector2d centre, const SceneLight *light, FaceLight *out_add,
-                                  FaceLight *out_rim)
-{
-    *out_add = (FaceLight){0};
-    *out_rim = (FaceLight){0};
-    float horizontal = sqrtf((normal.x * normal.x) + (normal.y * normal.y));
-    if (horizontal < 0.000001f)
+    int next = (i + 1) % mesh->count;
+    Vector3d a = {mesh->world[r][i].x, mesh->world[r][i].y, mesh->height[r]};
+    Vector3d b = {mesh->world[r][next].x, mesh->world[r][next].y, mesh->height[r]};
+    Vector3d c = {mesh->world[r + 1][next].x, mesh->world[r + 1][next].y, mesh->height[r + 1]};
+    Vector3d d = {mesh->world[r + 1][i].x, mesh->world[r + 1][i].y, mesh->height[r + 1]};
+    Vector3d diag_1 = {c.x - a.x, c.y - a.y, c.z - a.z};
+    Vector3d diag_2 = {d.x - b.x, d.y - b.y, d.z - b.z};
+    Vector3d normal = {(diag_1.y * diag_2.z) - (diag_1.z * diag_2.y), (diag_1.z * diag_2.x) - (diag_1.x * diag_2.z),
+                       (diag_1.x * diag_2.y) - (diag_1.y * diag_2.x)};
+    float face_x = ((a.x + b.x + c.x + d.x) * 0.25f) - mesh->centre.x;
+    float face_y = ((a.y + b.y + c.y + d.y) * 0.25f) - mesh->centre.y;
+    if ((normal.x * face_x) + (normal.y * face_y) < 0.0f)
     {
-        return;
+        normal = (Vector3d){-normal.x, -normal.y, -normal.z};
     }
-    float normal_x = normal.x / horizontal;
-    float normal_y = normal.y / horizontal;
-    float shadow = 0.0f;
-    for (int i = 0; i < light->point_count; i++)
-    {
-        const ScenePointLight *point = &light->points[i];
-        float to_x = point->position.x - centre.x;
-        float to_y = point->position.y - centre.y;
-        float distance = sqrtf((to_x * to_x) + (to_y * to_y));
-        if (distance >= point->radius || distance < 0.000001f)
-        {
-            continue; // Out of reach, or the light stands at the face itself (no direction)
-        }
-        float reach = 1.0f - (distance / point->radius);
-        float amount = reach * (((normal_x * to_x) + (normal_y * to_y)) / distance);
-        if (light->shade_bands >= 2)
-        {
-            amount = copysignf(floorf(fabsf(amount) * (float)light->shade_bands) / (float)light->shade_bands, amount);
-        }
-        if (amount > 0.0f)
-        {
-            out_rim->red += point->red * amount;
-            out_rim->green += point->green * amount;
-            out_rim->blue += point->blue * amount;
-        }
-        else
-        {
-            shadow -= amount * ((point->red + point->green + point->blue) / 3.0f);
-        }
-    }
-    out_add->red = (POINT_WALL_GAIN * out_rim->red) - (POINT_WALL_SHADOW * shadow);
-    out_add->green = (POINT_WALL_GAIN * out_rim->green) - (POINT_WALL_SHADOW * shadow);
-    out_add->blue = (POINT_WALL_GAIN * out_rim->blue) - (POINT_WALL_SHADOW * shadow);
-}
-
-// One channel of a rim-lit edge: the outline's channel moved toward full by the rim light (clamped to 255).
-static unsigned char RimChannel(unsigned char channel, float rim)
-{
-    float value = (float)channel + (255.0f * POINT_RIM_GAIN * rim);
-    return (unsigned char)(value > 255.0f ? 255.0f : value);
+    float length = sqrtf((normal.x * normal.x) + (normal.y * normal.y) + (normal.z * normal.z));
+    return length > 0.000001f ? (Vector3d){normal.x / length, normal.y / length, normal.z / length} : normal;
 }
 
 // Static working storage for the profile functions (a mesh holds hundreds of points; nothing here re-enters).
 static ProfileMesh s_profile_mesh;
 static ProfileFace s_profile_faces[(EXTRUSION_MAX_RINGS - 1) * MAX_SHAPE_VERTICES];
 static bool s_profile_front[EXTRUSION_MAX_RINGS - 1][MAX_SHAPE_VERTICES]; // Face (r, i) was drawn (front-facing)
-static FaceLight s_profile_rim[EXTRUSION_MAX_RINGS - 1][MAX_SHAPE_VERTICES]; // Face (r, i)'s rim light (0 when culled)
 
-// The colour of an outline edge between two faces: the outline colour, rim-lit by the brighter of the two faces' rim
-// light per channel (a culled face or the open base has none).
-static ColourRgba RimEdgeColour(ColourRgba colour, const FaceLight *a, const FaceLight *b)
+// Mesh corner (r, i) as a lit vertex: its pixel, depth (the projective w), world position and surface normal.
+static GfxLitVertex ProfileLitVertex(const ProfileMesh *mesh, int r, int i, Vector3d normal, Vector2d uv,
+                                     ColourRgba colour)
 {
-    FaceLight none = {0};
-    a = a ? a : &none;
-    b = b ? b : &none;
-    return (ColourRgba){RimChannel(colour.r, fmaxf(a->red, b->red)), RimChannel(colour.g, fmaxf(a->green, b->green)),
-                        RimChannel(colour.b, fmaxf(a->blue, b->blue)), colour.a};
+    return (GfxLitVertex){.pixel = mesh->pixel[r][i],
+                          .w = mesh->depth[r][i],
+                          .world = {mesh->world[r][i].x, mesh->world[r][i].y, mesh->height[r]},
+                          .normal = normal,
+                          .uv = uv,
+                          .colour = colour};
+}
+
+// The normal of an outline edge: the average of the outward normals of the faces either side of it (face (r_b, i_b)
+// left out when r_b is -1, as for the open base), so a corner edge faces between its two walls.
+static Vector3d ProfileEdgeNormal(const ProfileMesh *mesh, int r_a, int i_a, int r_b, int i_b)
+{
+    Vector3d a = ProfileFaceNormal(mesh, r_a, i_a);
+    Vector3d b = (r_b >= 0) ? ProfileFaceNormal(mesh, r_b, i_b) : (Vector3d){0.0f, 0.0f, 0.0f};
+    Vector3d sum = {a.x + b.x, a.y + b.y, a.z + b.z};
+    float length = sqrtf((sum.x * sum.x) + (sum.y * sum.y) + (sum.z * sum.z));
+    return length > 0.000001f ? (Vector3d){sum.x / length, sum.y / length, sum.z / length} : a;
+}
+
+// Draw face (r, i) lit per pixel (Gfx_BeginLitSolid is active). Positions and texture coordinates interpolate
+// perspective-correctly, so a face is two triangles, except a textured face whose rings differ in size (a taper): its
+// texture is laid bilinearly over the trapezoid, so it is cut into a grid to follow that. `uv` is in A, B, C, D order
+// (unused without a texture).
+static void DrawLitProfileFace(const ProfileMesh *mesh, int r, int i, TextureId texture, const Vector2d uv[4],
+                               ColourRgba colour, Matrix3x3 matrix, Vector3d up_column)
+{
+    const int next = (i + 1) % mesh->count;
+    const Vector2d *a = &mesh->world[r][i];
+    const Vector2d *b = &mesh->world[r][next];
+    const Vector2d *c = &mesh->world[r + 1][next];
+    const Vector2d *d = &mesh->world[r + 1][i];
+    // The top edge matches the bottom edge's length when the rings are the same size (a straight wall).
+    float bottom = ((b->x - a->x) * (b->x - a->x)) + ((b->y - a->y) * (b->y - a->y));
+    float top = ((c->x - d->x) * (c->x - d->x)) + ((c->y - d->y) * (c->y - d->y));
+    const int n = (texture != INVALID_TEXTURE_ID && fabsf(top - bottom) > 0.0001f * fmaxf(top, bottom)) ? 4 : 1;
+    const Vector3d normal = ProfileFaceNormal(mesh, r, i); // One normal for the whole (flat) face
+    if (n == 1)
+    {
+        GfxLitVertex corners[4] = {ProfileLitVertex(mesh, r, i, normal, uv[0], colour),
+                                   ProfileLitVertex(mesh, r, next, normal, uv[1], colour),
+                                   ProfileLitVertex(mesh, r + 1, next, normal, uv[2], colour),
+                                   ProfileLitVertex(mesh, r + 1, i, normal, uv[3], colour)};
+        Gfx_DrawLitTriangle(texture, &corners[0], &corners[1], &corners[2]);
+        Gfx_DrawLitTriangle(texture, &corners[0], &corners[2], &corners[3]);
+        return;
+    }
+
+    // Grid point (column along A -> B, row up A -> D): bilinear in the corners' position, height and texture
+    // coordinate, projected through the matrix raised to its height.
+    GfxLitVertex grid[5][5];
+    for (int row = 0; row <= n; row++)
+    {
+        float t = (float)row / (float)n;
+        for (int col = 0; col <= n; col++)
+        {
+            float s = (float)col / (float)n;
+            float wa = (1.0f - s) * (1.0f - t);
+            float wb = s * (1.0f - t);
+            float wc = s * t;
+            float wd = (1.0f - s) * t;
+            Vector2d point = {(a->x * wa) + (b->x * wb) + (c->x * wc) + (d->x * wd),
+                              (a->y * wa) + (b->y * wb) + (c->y * wc) + (d->y * wd)};
+            float height = (mesh->height[r] * (wa + wb)) + (mesh->height[r + 1] * (wc + wd));
+            Matrix3x3 raised = RaiseMatrix(matrix, up_column, height);
+            grid[row][col] = (GfxLitVertex){
+                .pixel = TransformCoordinates(raised, point),
+                .w = MatrixW_3x3_Vector2d(raised, point),
+                .world = {point.x, point.y, height},
+                .normal = normal,
+                .uv = {(uv[0].x * wa) + (uv[1].x * wb) + (uv[2].x * wc) + (uv[3].x * wd),
+                       (uv[0].y * wa) + (uv[1].y * wb) + (uv[2].y * wc) + (uv[3].y * wd)},
+                .colour = colour};
+        }
+    }
+    for (int row = 0; row < n; row++)
+    {
+        for (int col = 0; col < n; col++)
+        {
+            Gfx_DrawLitTriangle(texture, &grid[row][col], &grid[row][col + 1], &grid[row + 1][col + 1]);
+            Gfx_DrawLitTriangle(texture, &grid[row][col], &grid[row + 1][col + 1], &grid[row + 1][col]);
+        }
+    }
+}
+
+// True when some point light of `light` reaches the polygon: the light against a circle round the polygon's centroid.
+static bool PointLightReachesPolygon(const SceneLight *light, const Vector2d *vertices, int count, Vector2d centre)
+{
+    float extent = 0.0f;
+    for (int i = 0; i < count; i++)
+    {
+        extent = fmaxf(extent, sqrtf(((vertices[i].x - centre.x) * (vertices[i].x - centre.x)) +
+                                     ((vertices[i].y - centre.y) * (vertices[i].y - centre.y))));
+    }
+    for (int i = 0; i < light->point_count; i++)
+    {
+        const ScenePointLight *point = &light->points[i];
+        float reach = point->radius + extent;
+        float dx = point->position.x - centre.x;
+        float dy = point->position.y - centre.y;
+        if ((dx * dx) + (dy * dy) < reach * reach)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void DrawPolygonOutline(const Vector2d *vertices, int count, Matrix3x3 matrix, float height, const SceneLight *light,
+                        ColourRgba colour, float line_width)
+{
+    if (!vertices || count < 2 || line_width <= 0.0f)
+    {
+        return;
+    }
+    count = count > MAX_SHAPE_VERTICES ? MAX_SHAPE_VERTICES : count;
+
+    // Lit only when a point light reaches it and every corner is in front of the camera (a plain line is clipped at the
+    // near plane instead).
+    Vector2d centre = Polygon_AreaCentroid(vertices, count);
+    bool lit = light && count >= 3 && PointLightReachesPolygon(light, vertices, count, centre);
+    for (int i = 0; lit && i < count; i++)
+    {
+        lit = MatrixW_3x3_Vector2d(matrix, vertices[i]) >= CAMERA_NEAR_DEPTH_RATIO;
+    }
+    lit = lit && Gfx_BeginLitSolid(light);
+    if (!lit)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            DrawTransformedJoinedLine(vertices[i], vertices[(i + 1) % count], matrix, line_width, colour);
+        }
+        return;
+    }
+
+    // Each edge faces straight out from the polygon: at right angles to it, on the side away from the centroid.
+    Gfx_BeginLitOutline();
+    for (int i = 0; i < count; i++)
+    {
+        Vector2d a = vertices[i];
+        Vector2d b = vertices[(i + 1) % count];
+        Vector3d normal = {b.y - a.y, a.x - b.x, 0.0f};
+        float length = sqrtf((normal.x * normal.x) + (normal.y * normal.y));
+        if (length <= 0.000001f)
+        {
+            continue; // A repeated corner: no edge
+        }
+        normal = (Vector3d){normal.x / length, normal.y / length, 0.0f};
+        if ((normal.x * (((a.x + b.x) * 0.5f) - centre.x)) + (normal.y * (((a.y + b.y) * 0.5f) - centre.y)) < 0.0f)
+        {
+            normal = (Vector3d){-normal.x, -normal.y, 0.0f};
+        }
+        GfxLitVertex start = {.pixel = TransformCoordinates(matrix, a),
+                              .w = MatrixW_3x3_Vector2d(matrix, a),
+                              .world = {a.x, a.y, height},
+                              .normal = normal,
+                              .colour = colour};
+        GfxLitVertex end = start;
+        end.pixel = TransformCoordinates(matrix, b);
+        end.w = MatrixW_3x3_Vector2d(matrix, b);
+        end.world = (Vector3d){b.x, b.y, height};
+        Gfx_DrawLitLine(&start, &end, line_width);
+    }
+    Gfx_EndLitSolid();
+}
+
+// One outline edge from mesh corner (r0, i0) to (r1, i1): a lit line (rim-lit where `normal`, the edge's facing, turns
+// to a light) when `lit`, else a plain one.
+static void DrawProfileEdge(const ProfileMesh *mesh, bool lit, int r0, int i0, int r1, int i1, Vector3d normal,
+                            ColourRgba colour, float line_width)
+{
+    if (!lit)
+    {
+        Gfx_DrawJoinedLine(mesh->pixel[r0][i0], mesh->pixel[r1][i1], line_width, colour);
+        return;
+    }
+    GfxLitVertex start = ProfileLitVertex(mesh, r0, i0, normal, ZERO_VECTOR_2D, colour);
+    GfxLitVertex end = ProfileLitVertex(mesh, r1, i1, normal, ZERO_VECTOR_2D, colour);
+    Gfx_DrawLitLine(&start, &end, line_width);
 }
 
 void ExtrudedProfileRing(const Vector2d *vertices, int count, float scale, Vector2d *out)
@@ -1010,8 +1137,8 @@ void ExtrudedProfileRing(const Vector2d *vertices, int count, float scale, Vecto
 // be drawn without the face pass (it does not read s_profile_front).
 //
 // Lines are line_width screen pixels wide, with round joins so thick edges meet without gaps; a width of 0 (or less)
-// draws nothing.
-static void DrawProfileEdges(const ProfileMesh *mesh, bool wireframe, ColourRgba colour, float line_width)
+// draws nothing. With `lit` (inside a lit solid's outline pass) they are rim-lit per pixel by the solid's lights.
+static void DrawProfileEdges(const ProfileMesh *mesh, bool wireframe, bool lit, ColourRgba colour, float line_width)
 {
     if (line_width <= 0.0f)
     {
@@ -1035,11 +1162,9 @@ static void DrawProfileEdges(const ProfileMesh *mesh, bool wireframe, ColourRgba
             }
             if (draw && mesh->visible[r][v] && mesh->visible[r + 1][v])
             {
-                // The outline is rim-lit by the faces either side (the wireframe keeps its own colour).
-                ColourRgba edge = wireframe ? colour
-                                            : RimEdgeColour(colour, &s_profile_rim[r][(v + count - 1) % count],
-                                                            &s_profile_rim[r][v]);
-                Gfx_DrawJoinedLine(mesh->pixel[r][v], mesh->pixel[r + 1][v], line_width, edge);
+                // Facing between the walls either side of the corner (only computed for a lit outline).
+                Vector3d normal = lit ? ProfileEdgeNormal(mesh, r, (v + count - 1) % count, r, v) : (Vector3d){0};
+                DrawProfileEdge(mesh, lit, r, v, r + 1, v, normal, colour, line_width);
             }
         }
     }
@@ -1061,11 +1186,9 @@ static void DrawProfileEdges(const ProfileMesh *mesh, bool wireframe, ColourRgba
             }
             if (draw && mesh->visible[r][i] && mesh->visible[r][next])
             {
-                // Rim-lit by the faces below and above (the outline never reaches the top ring, so r is a face row).
-                ColourRgba edge = wireframe ? colour
-                                            : RimEdgeColour(colour, r > 0 ? &s_profile_rim[r - 1][i] : NULL,
-                                                            &s_profile_rim[r][i]);
-                Gfx_DrawJoinedLine(mesh->pixel[r][i], mesh->pixel[r][next], line_width, edge);
+                // Facing between the face above and the one below (none below the base ring).
+                Vector3d normal = lit ? ProfileEdgeNormal(mesh, r, i, r - 1, i) : (Vector3d){0};
+                DrawProfileEdge(mesh, lit, r, i, r, next, normal, colour, line_width);
             }
         }
     }
@@ -1077,7 +1200,7 @@ void DrawExtrudedProfileWireframe(const Vector2d *vertices, int count, const Ext
     ProfileMesh *mesh = &s_profile_mesh;
     if (BuildProfileMesh(mesh, vertices, count, rings, ring_count, matrix, up_column))
     {
-        DrawProfileEdges(mesh, true, colour, 1.0f); // The editor's wireframe is always a hairline
+        DrawProfileEdges(mesh, true, false, colour, 1.0f); // The editor's wireframe is always a plain hairline
     }
 }
 
@@ -1127,7 +1250,6 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
         {
             Vector2d corners[4];
             s_profile_front[r][i] = ProfileFaceIsFront(mesh, r, i, corners);
-            s_profile_rim[r][i] = (FaceLight){0}; // Set by the face pass for drawn faces
             if (!s_profile_front[r][i])
             {
                 continue;
@@ -1145,6 +1267,9 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
         qsort(s_profile_faces, (size_t)face_count, sizeof s_profile_faces[0], CompareProfileFaceDepth);
     }
 
+    // Lit per pixel by the shader when it is available (the sun, the world's darkness and its point lights); otherwise
+    // each face is flat-shaded by the sun and the darkness only.
+    const bool lit = Gfx_BeginLitSolid(look->light);
     for (int k = 0; k < face_count; k++)
     {
         int r = s_profile_faces[k].ring;
@@ -1152,46 +1277,14 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
         int next = (i + 1) % count;
         Vector2d corners[4] = {mesh->pixel[r][i], mesh->pixel[r][next], mesh->pixel[r + 1][next], mesh->pixel[r + 1][i]};
 
-        // Outward unit normal from the cross product of the face's diagonals (robust when a ring closes to a point),
-        // turned to point away from the vertical axis through the centre.
-        Vector3d a = {mesh->world[r][i].x, mesh->world[r][i].y, rings[r].height};
-        Vector3d b = {mesh->world[r][next].x, mesh->world[r][next].y, rings[r].height};
-        Vector3d c = {mesh->world[r + 1][next].x, mesh->world[r + 1][next].y, rings[r + 1].height};
-        Vector3d d = {mesh->world[r + 1][i].x, mesh->world[r + 1][i].y, rings[r + 1].height};
-        Vector3d diag_1 = {c.x - a.x, c.y - a.y, c.z - a.z};
-        Vector3d diag_2 = {d.x - b.x, d.y - b.y, d.z - b.z};
-        Vector3d normal = {(diag_1.y * diag_2.z) - (diag_1.z * diag_2.y), (diag_1.z * diag_2.x) - (diag_1.x * diag_2.z),
-                           (diag_1.x * diag_2.y) - (diag_1.y * diag_2.x)};
-        float face_x = ((a.x + b.x + c.x + d.x) * 0.25f) - mesh->centre.x;
-        float face_y = ((a.y + b.y + c.y + d.y) * 0.25f) - mesh->centre.y;
-        float face_z = ((a.z + b.z + c.z + d.z) * 0.25f) - ((rings[r].height + rings[r + 1].height) * 0.5f);
-        if ((normal.x * face_x) + (normal.y * face_y) + (normal.z * face_z) < 0.0f)
-        {
-            normal = (Vector3d){-normal.x, -normal.y, -normal.z};
-        }
-        float length = sqrtf((normal.x * normal.x) + (normal.y * normal.y) + (normal.z * normal.z));
-        if (length > 0.000001f)
-        {
-            normal = (Vector3d){normal.x / length, normal.y / length, normal.z / length};
-        }
-        // The sun's shade, then each colour channel's own from the point lights (and the edges' rim light).
-        float shade = ProfileFaceShade(normal, look->light);
-        FaceLight point_add;
-        ProfileFacePointLight(normal, (Vector2d){face_x + mesh->centre.x, face_y + mesh->centre.y}, look->light,
-                              &point_add, &s_profile_rim[r][i]);
-        // The light map leaves walls alone (LightMap_AddMask below), so a wall takes its world's darkness here: the sun
-        // shade is scaled by the ambient light, then the point lights add on top (they light a wall in a dark world).
-        const SceneLight *scene = look->light;
-        float shade_red = fmaxf(0.0f, (shade * scene->ambient_red) + point_add.red);
-        float shade_green = fmaxf(0.0f, (shade * scene->ambient_green) + point_add.green);
-        float shade_blue = fmaxf(0.0f, (shade * scene->ambient_blue) + point_add.blue);
-
+        // The face's texture coordinates. u: STRETCH 0 .. 1 across the column; TILE in tiles along the perimeter; WRAP
+        // the fraction of the perimeter walked. v: STRETCH / WRAP 1 at the ground to 0 at the top (the image stands
+        // upright); TILE in tiles up the profile (negative going up, so each tile's top is its upper edge; it repeats).
         const ExtrusionFace *texture = look->wall_faces ? look->wall_faces[i] : NULL;
-        if (texture && texture->texture_id != INVALID_TEXTURE_ID)
+        const bool textured = texture && texture->texture_id != INVALID_TEXTURE_ID;
+        Vector2d uv[4] = {{0.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}};
+        if (textured)
         {
-            // u: STRETCH 0 .. 1 across the column; TILE in tiles along the perimeter; WRAP the fraction of the
-            // perimeter walked. v: STRETCH / WRAP 1 at the ground to 0 at the top (the image stands upright); TILE in
-            // tiles up the profile (negative going up, so each tile's top is its upper edge; the texture repeats).
             bool tile = texture->mapping == EXTRUSION_TEXTURE_TILE && texture->tile_size > 0.0f;
             bool wrap = texture->mapping == EXTRUSION_TEXTURE_WRAP && perimeter > 0.0f;
             float edge_length = (next == 0 ? perimeter : perimeter_start[next]) - perimeter_start[i];
@@ -1209,28 +1302,54 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
             }
             float v0 = tile ? -arc[r] / texture->tile_size : 1.0f - (arc[r] / arc_total);
             float v1 = tile ? -arc[r + 1] / texture->tile_size : 1.0f - (arc[r + 1] / arc_total);
+            uv[0] = (Vector2d){u0, v0};
+            uv[1] = (Vector2d){u1, v0};
+            uv[2] = (Vector2d){u1, v1};
+            uv[3] = (Vector2d){u0, v1};
+        }
+        // A textured face is tinted; a face with its own colour (an untextured material slot) is painted in it,
+        // otherwise in the solid's fill.
+        ColourRgba base = textured ? texture->tint : ((texture && texture->colour.a > 0) ? texture->colour : look->fill);
 
-            ColourRgba tint = {ShadeChannel(texture->tint.r, shade_red), ShadeChannel(texture->tint.g, shade_green),
-                               ShadeChannel(texture->tint.b, shade_blue), texture->tint.a};
-            Vector2d world[4] = {mesh->world[r][i], mesh->world[r][next], mesh->world[r + 1][next], mesh->world[r + 1][i]};
-            float heights[4] = {rings[r].height, rings[r].height, rings[r + 1].height, rings[r + 1].height};
-            Vector2d uv[4] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
-            float depths[4] = {mesh->depth[r][i], mesh->depth[r][next], mesh->depth[r + 1][next], mesh->depth[r + 1][i]};
-            DrawTexturedProfileFace(texture, world, heights, uv, depths, matrix, up_column, tint);
+        if (lit)
+        {
+            DrawLitProfileFace(mesh, r, i, textured ? texture->texture_id : INVALID_TEXTURE_ID, uv, base, matrix,
+                               up_column);
         }
         else
         {
-            // A face with its own colour (an untextured material slot) is painted in it, otherwise in the solid's fill.
-            ColourRgba base = (texture && texture->colour.a > 0) ? texture->colour : look->fill;
-            ColourRgba face_colour = {ShadeChannel(base.r, shade_red), ShadeChannel(base.g, shade_green),
-                                      ShadeChannel(base.b, shade_blue), base.a};
-            FillScreenPolygon(corners, 4, face_colour);
+            // Flat: the sun's shade for the face's normal, times the world's ambient light (its darkness).
+            float shade = ProfileFaceShade(ProfileFaceNormal(mesh, r, i), look->light);
+            ColourRgba shaded = {ShadeChannel(base.r, shade * look->light->ambient_red),
+                                 ShadeChannel(base.g, shade * look->light->ambient_green),
+                                 ShadeChannel(base.b, shade * look->light->ambient_blue), base.a};
+            if (textured)
+            {
+                Vector2d world[4] = {mesh->world[r][i], mesh->world[r][next], mesh->world[r + 1][next],
+                                     mesh->world[r + 1][i]};
+                float heights[4] = {mesh->height[r], mesh->height[r], mesh->height[r + 1], mesh->height[r + 1]};
+                float depths[4] = {mesh->depth[r][i], mesh->depth[r][next], mesh->depth[r + 1][next],
+                                   mesh->depth[r + 1][i]};
+                DrawTexturedProfileFace(texture, world, heights, uv, depths, matrix, up_column, shaded);
+            }
+            else
+            {
+                FillScreenPolygon(corners, 4, shaded);
+            }
         }
-        // The wall lights itself (above), so the light map's ground pool is kept off it.
+        // The wall lights itself, so the light map's ground pool is kept off it.
         LightMap_AddMask(corners, 4);
     }
+    if (lit)
+    {
+        Gfx_BeginLitOutline(); // The edges below are rim-lit by the same lights
+    }
 
-    DrawProfileEdges(mesh, false, look->line, look->line_width);
+    DrawProfileEdges(mesh, false, lit, look->line, look->line_width);
+    if (lit)
+    {
+        Gfx_EndLitSolid();
+    }
 }
 
 bool ExtrudedProfileHitTest(const Vector2d *vertices, int count, const ExtrusionRing *rings, int ring_count,

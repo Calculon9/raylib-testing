@@ -219,7 +219,7 @@ static void DrawPointLight(Matrix3x3 world_to_pixel, Vector2d centre, const Ligh
     Vector2d outer[LIGHT_DISC_SEGMENTS];
     for (int i = 0; i < LIGHT_DISC_SEGMENTS; i++)
     {
-        float angle = (6.2831853f * (float)i) / (float)LIGHT_DISC_SEGMENTS;
+        float angle = ((2.0f * PI) * (float)i) / (float)LIGHT_DISC_SEGMENTS;
         Vector2d direction = {cosf(angle), sinf(angle)};
         Vector2d inner_point = {centre.x + (direction.x * light->radius * LIGHT_DISC_INNER),
                                 centre.y + (direction.y * light->radius * LIGHT_DISC_INNER)};
@@ -255,7 +255,7 @@ static void DrawPointLight(Matrix3x3 world_to_pixel, Vector2d centre, const Ligh
 // standing on the ground, so every solid casts a shadow to the edge of the light's reach whatever its height (the flat
 // 2D look); a light inside a footprint casts none from it.
 
-#define LIGHT_SHADOW_ARC_STEP 0.3927f // Radians (pi / 8) between the points of a shadow's far arc
+#define LIGHT_SHADOW_ARC_STEP (PI / 8.0f) // Radians between the points of a shadow's far arc
 #define LIGHT_SHADOW_MAX_POINTS 16    // An edge's region: its 2 corners and at most 10 arc points (a sweep up to pi)
 
 // The footprint (world-local, written to out_vertices) of `entity` when it casts a shadow from a light at `centre` with
@@ -315,7 +315,7 @@ static void DrawLightShadows(const World2d *world, Matrix3x3 world_to_pixel, Vec
             Vector2d b = footprint[(i + 1) % count];
             float angle_a = atan2f(a.y - centre.y, a.x - centre.x);
             float angle_b = atan2f(b.y - centre.y, b.x - centre.x);
-            float sweep = remainderf(angle_a - angle_b, 6.2831853f); // b round to a the short way, -pi .. pi
+            float sweep = remainderf(angle_a - angle_b, (2.0f * PI)); // b round to a the short way, -pi .. pi
             int steps = 1 + (int)(fabsf(sweep) / LIGHT_SHADOW_ARC_STEP);
 
             // The region's points in order: a, b, then the far arc from b's direction to a's.

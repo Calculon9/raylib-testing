@@ -17,6 +17,7 @@
 #include "common/common.h"           // ColourRgba
 #include "math/cvectors.h"           // Vector2d
 #include "system/texture_registry.h" // TextureId
+#include "entities/light.h"          // SceneLight (the lighting of a lit solid)
 
 // A line of `width` pixels from `start` to `end` (never thinner than the floor set by Gfx_SetMinLineWidth).
 void Gfx_DrawLine(Vector2d start, Vector2d end, float width, ColourRgba colour);
@@ -72,6 +73,41 @@ void Gfx_DrawTexturedQuad(TextureId texture, Vector2d top_left, Vector2d bottom_
 // unset or unknown.
 void Gfx_DrawTexturedTriangle(TextureId texture, Vector2d a, Vector2d b, Vector2d c,
                               Vector2d uv_a, Vector2d uv_b, Vector2d uv_c, ColourRgba tint);
+
+// ---- Lit solids ------------------------------------------------------------------------------
+// An extruded solid's walls and outline edges lit per pixel by a shader (resources/shaders/lit_solid.*): the sun, the
+// world's ambient light and its point lights (SceneLight), so a lamp lights exactly the part of a wall it reaches.
+// Every vertex carries its window pixel, the projective w of its point (its perspective divide, so positions and
+// texture coordinates interpolate perspective-correctly), its world-local position (x, y, height) and the outward
+// normal of its surface.
+//
+// Use: Gfx_BeginLitSolid, the wall triangles (Gfx_DrawLitTriangle), then Gfx_BeginLitOutline and its edges
+// (Gfx_DrawLitLine), then Gfx_EndLitSolid. Each solid is one or two draw calls (one more per texture change). Either
+// winding is accepted. Begin returns false when the shader is unavailable (it is loaded on first use; GLSL 330 desktop
+// only); the caller then draws its plain flat-shaded form.
+typedef struct GfxLitVertex
+{
+    Vector2d pixel;     // Window pixel
+    float w;            // The projective w of the point (> 0: in front of the camera)
+    Vector3d world;     // World-local x, y and height above the ground
+    Vector3d normal;    // Outward unit normal of the surface: the face's, or for an outline edge its faces' average
+    Vector2d uv;        // Texture coordinate (unused without a texture)
+    ColourRgba colour;  // Surface colour: the wall's fill or texture tint, or the outline colour
+} GfxLitVertex;
+
+// Start a lit solid lit by `light` (its point lights must be in the solid's world, at most SCENE_MAX_POINT_LIGHTS = 8,
+// the shader's array size).
+bool Gfx_BeginLitSolid(const SceneLight *light);
+// A wall triangle, textured from `texture` (modulated by the vertex colours) or plain with INVALID_TEXTURE_ID.
+void Gfx_DrawLitTriangle(TextureId texture, const GfxLitVertex *a, const GfxLitVertex *b, const GfxLitVertex *c);
+// From here the solid's outline edges: lit lines whose colour is rim-lit where they face a light.
+void Gfx_BeginLitOutline(void);
+// A rim-lit outline edge `width` pixels wide (never thinner than the line floor), with round joins as
+// Gfx_DrawJoinedLine. Every pixel takes the position of the endpoint it is drawn from, interpolated along the line.
+void Gfx_DrawLitLine(const GfxLitVertex *start, const GfxLitVertex *end, float width);
+void Gfx_EndLitSolid(void);
+// Release the shader and its vertex buffer. Call before CloseWindow; safe when nothing was loaded.
+void Gfx_ShutdownLitSolids(void);
 
 // Debug text in the engine's default font with its top-left at `position`. `size` is the glyph
 // height in pixels and `spacing` the extra gap between glyphs. Embedded '\n' starts a new line.

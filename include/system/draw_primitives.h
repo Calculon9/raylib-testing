@@ -137,6 +137,14 @@ void ExtrudedProfileRing(const Vector2d *vertices, int count, float scale, Vecto
 bool GetUprightSpriteScreenRect(Vector2d ground_position, Vector2d world_size, Matrix3x3 space_to_pixel_mtx,
                                 Vector2d *out_min, Vector2d *out_max, float *out_depth);
 
+// The closed outline of a polygon (world-local vertices) through `matrix`, `line_width` screen pixels wide with round
+// joins (a width of 0 or less draws nothing). With `light` given, its edges are rim-lit by the light's point lights where
+// they face one (the lit-solid shader's outline mode, as a solid's wall edges are); `height` is the polygon's height
+// above the ground, for the lights' distance. Plain lines are drawn instead when `light` is NULL, no point light reaches
+// the polygon, part of it is behind the camera, or the shader is unavailable.
+void DrawPolygonOutline(const Vector2d *vertices, int count, Matrix3x3 matrix, float height, const SceneLight *light,
+                        ColourRgba colour, float line_width);
+
 // As DrawTransformedLineEx, with round joins (Gfx_DrawJoinedLine): for outlines whose thick edges must meet cleanly.
 void DrawTransformedJoinedLine(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, float line_width,
                                ColourRgba line_colour);

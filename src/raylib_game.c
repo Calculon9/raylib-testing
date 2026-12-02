@@ -299,6 +299,7 @@ int main(void)
     // Unload global data loaded
     PostFX_Shutdown();
     LightMap_Shutdown();
+    Gfx_ShutdownLitSolids();
     UnloadFont(font);
     UnloadMusicStream(music);
     UnloadSound(fxCoin);

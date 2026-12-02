@@ -39,13 +39,13 @@
 // Module Variables Definition (local)
 //----------------------------------------------------------------------------------
 void DrawCollisions(LArray *collisions, Matrix3x3 space_to_pixel_mtx); // Debug: unused unless re-enabled in DrawWorldEntities
-static void DrawObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
-                        Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
-                        ColourRgba fill_colour, float line_width);
+static void DrawObjectVertices(Vector2d *vertices, int vertices_count, Matrix3x3 space_to_pixel_mtx,
+                               ColourRgba line_colour, ColourRgba fill_colour, float line_width,
+                               const SceneLight *light, float height);
 static void DrawRotatedObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
                                       Vector2d axis_x, Vector2d axis_y,
                                       Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
-                                      ColourRgba fill_colour, float line_width);
+                                      ColourRgba fill_colour, float line_width, const SceneLight *light, float height);
 static void DrawNewtonoidAxes(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx);
 static void DrawNewtonoidHull(const Vector2d *world_vertices, int vertices_count,
                               Matrix3x3 space_to_pixel_mtx);
@@ -480,8 +480,7 @@ void WorldRenderer_DrawMarquee(void)
 // authored boundary instead of relying on a crossing fan. A malformed outline fills only the triangles found before
 // the failure. Each triangle is submitted reversed (a, c, b), exactly as the fill always has, which keeps the
 // polygon's triangles front-facing on screen.
-static void DrawPolygonFill(Vector2d *vertices, int vertices_count, Vector2d offset,
-                            Matrix3x3 space_to_pixel_mtx, ColourRgba fill)
+static void DrawPolygonFill(Vector2d *vertices, int vertices_count, Matrix3x3 space_to_pixel_mtx, ColourRgba fill)
 {
     if (!vertices || vertices_count < 3)
     {
@@ -497,46 +496,31 @@ static void DrawPolygonFill(Vector2d *vertices, int vertices_count, Vector2d off
     for (int i = 0; i < triangle_count; i++)
     {
         // Transformed (and, under a tilted camera, clipped to the near plane) on the way to pixel space.
-        Vector2d a = VectorSum_2d(vertices[triangles[(i * 3) + 0]], offset);
-        Vector2d b = VectorSum_2d(vertices[triangles[(i * 3) + 1]], offset);
-        Vector2d c = VectorSum_2d(vertices[triangles[(i * 3) + 2]], offset);
-        DrawTransformedTriangleFill(a, c, b, space_to_pixel_mtx, fill);
+        DrawTransformedTriangleFill(vertices[triangles[(i * 3) + 0]], vertices[triangles[(i * 3) + 2]],
+                                    vertices[triangles[(i * 3) + 1]], space_to_pixel_mtx, fill);
     }
 }
 
-// Draw the closed outline of a polygon (vertices plus offset) in `line_colour`, `line_width` screen pixels wide, with
-// round joins so thick corners close. A width of 0 (or less) draws no outline.
-static void DrawPolygonOutline(const Vector2d *vertices, int vertices_count, Vector2d offset,
-                               Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour, float line_width)
+// Draw a polygon (world-local vertices): the ear-clipped fill, then the closed outline (line_width pixels) over it,
+// rim-lit by `light`'s point lights when given (`height` is the polygon's height above the ground; see
+// DrawPolygonOutline).
+static void DrawObjectVertices(Vector2d *vertices, int vertices_count, Matrix3x3 space_to_pixel_mtx,
+                               ColourRgba line_colour, ColourRgba fill_colour, float line_width,
+                               const SceneLight *light, float height)
 {
-    if (line_width <= 0.0f)
+    if (vertices == NULL || vertices_count < 2)
     {
         return;
     }
-    for (int i = 0; i < vertices_count; i++)
-    {
-        Vector2d start = VectorSum_2d(vertices[i], offset);
-        Vector2d end = VectorSum_2d(vertices[(i + 1) % vertices_count], offset);
-        DrawTransformedJoinedLine(start, end, space_to_pixel_mtx, line_width, line_colour);
-    }
+    DrawPolygonFill(vertices, vertices_count, space_to_pixel_mtx, fill_colour);
+    DrawPolygonOutline(vertices, vertices_count, space_to_pixel_mtx, height, light, line_colour, line_width);
 }
-// Draw a polygon (vertices plus offset): the ear-clipped fill, then the closed outline (line_width pixels) over it.
-static void DrawObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
-                        Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
-                        ColourRgba fill_colour, float line_width)
-{
-    if (local_vertices == NULL || vertices_count < 2)
-    {
-        return;
-    }
-    DrawPolygonFill(local_vertices, vertices_count, offset, space_to_pixel_mtx, fill_colour);
-    DrawPolygonOutline(local_vertices, vertices_count, offset, space_to_pixel_mtx, line_colour, line_width);
-}
-// Draw a polygon given in an object's local basis (axis_x, axis_y) about `offset`: filled, outlined line_width pixels.
+// Draw a polygon given in an object's local basis (axis_x, axis_y) about `offset`: filled, outlined line_width pixels
+// (rim-lit by `light` when given, as DrawObjectVertices).
 static void DrawRotatedObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
                                Vector2d axis_x, Vector2d axis_y,
                                Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
-                               ColourRgba fill_colour, float line_width)
+                               ColourRgba fill_colour, float line_width, const SceneLight *light, float height)
 {
     if (local_vertices == NULL || vertices_count < 2)
     {
@@ -558,8 +542,8 @@ static void DrawRotatedObjectVertices(Vector2d *local_vertices, int vertices_cou
         world_vertices[i].y = (local_vertex.x * axis_x.y) + (local_vertex.y * axis_y.y) + offset.y;
     }
 
-    DrawObjectVertices(world_vertices, vertices_count, ZERO_VECTOR_2D,
-                       space_to_pixel_mtx, line_colour, fill_colour, line_width);
+    DrawObjectVertices(world_vertices, vertices_count, space_to_pixel_mtx, line_colour, fill_colour, line_width, light,
+                       height);
 }
 
 static void DrawNewtonoidAxes(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx)
@@ -1192,8 +1176,10 @@ static void ResolveTopTextureCoords(const Vector2d *local_vertices, int count, c
 
 // Draw an entity's TOP surface (its footprint polygon) through `mtx`: textured from `slot` when it has a texture,
 // filled with the slot's colour when it has one of those instead, otherwise with the entity's fill colour; the outline
-// goes on top either way, `line_width` pixels wide (EntityLineWidthOnScreen).
-static void DrawEntityTop(const Newtonoid2d *entity, const MaterialSlot *slot, Matrix3x3 mtx, float line_width)
+// goes on top either way, `line_width` pixels wide (EntityLineWidthOnScreen), rim-lit by `light`'s point lights at
+// `height` above the ground (DrawPolygonOutline).
+static void DrawEntityTop(const Newtonoid2d *entity, const MaterialSlot *slot, Matrix3x3 mtx, float line_width,
+                          const SceneLight *light, float height)
 {
     int vertices_count = (int)entity->surface.surface_vectors.count;
     if (!slot || slot->texture_id == INVALID_TEXTURE_ID || vertices_count < 3)
@@ -1201,7 +1187,7 @@ static void DrawEntityTop(const Newtonoid2d *entity, const MaterialSlot *slot, M
         ColourRgba fill = (slot && slot->colour.a > 0) ? slot->colour : entity->fill_colour;
         DrawRotatedObjectVertices(entity->surface.surface_vectors.items, entity->surface.surface_vectors.count,
                                   entity->anchor_position, entity->local_axis_x, entity->local_axis_y, mtx,
-                                  entity->line_colour, fill, line_width);
+                                  entity->line_colour, fill, line_width, light, height);
         return;
     }
     if (vertices_count > MAX_SHAPE_VERTICES)
@@ -1216,15 +1202,16 @@ static void DrawEntityTop(const Newtonoid2d *entity, const MaterialSlot *slot, M
     Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
     ResolveTopTextureCoords(local_vertices, vertices_count, slot, uvs);
     DrawTexturedPolygonInWorld(slot->texture_id, world_vertices, uvs, vertices_count, mtx, slot->tint);
-    DrawPolygonOutline(world_vertices, vertices_count, ZERO_VECTOR_2D, mtx, entity->line_colour, line_width);
+    DrawPolygonOutline(world_vertices, vertices_count, mtx, height, light, entity->line_colour, line_width);
 }
 
 // Draw a building's roof: the entity's footprint scaled about its centroid by `scale` (the top ring of its profile),
 // through the matrix raised to the roof's height. Textured from `slot` when it has one (the texture still covers the
 // whole roof: the coordinates come from the unscaled local vertices), else the slot's colour, else the entity's fill
-// colour; outlined on top, `line_width` pixels wide.
+// colour; outlined on top, `line_width` pixels wide, rim-lit by `light`'s point lights at `height` (the roof's height
+// above the ground).
 static void DrawEntityRoof(const Newtonoid2d *entity, const MaterialSlot *slot, float scale, Matrix3x3 roof_mtx,
-                           float line_width)
+                           float line_width, const SceneLight *light, float height)
 {
     int vertices_count = (int)entity->surface.surface_vectors.count;
     if (vertices_count < 3)
@@ -1242,14 +1229,14 @@ static void DrawEntityRoof(const Newtonoid2d *entity, const MaterialSlot *slot, 
     if (!slot || slot->texture_id == INVALID_TEXTURE_ID)
     {
         ColourRgba fill = (slot && slot->colour.a > 0) ? slot->colour : entity->fill_colour;
-        DrawObjectVertices(roof_vertices, vertices_count, ZERO_VECTOR_2D, roof_mtx, entity->line_colour, fill,
-                           line_width);
+        DrawObjectVertices(roof_vertices, vertices_count, roof_mtx, entity->line_colour, fill, line_width, light,
+                           height);
         return;
     }
     Vector2d uvs[MAX_SHAPE_VERTICES];
     ResolveTopTextureCoords((const Vector2d *)entity->surface.surface_vectors.items, vertices_count, slot, uvs);
     DrawTexturedPolygonInWorld(slot->texture_id, roof_vertices, uvs, vertices_count, roof_mtx, slot->tint);
-    DrawPolygonOutline(roof_vertices, vertices_count, ZERO_VECTOR_2D, roof_mtx, entity->line_colour, line_width);
+    DrawPolygonOutline(roof_vertices, vertices_count, roof_mtx, height, light, entity->line_colour, line_width);
 }
 
 // The wall-drawing form of a material slot (the same mapping values, in the drawing layer's own type).
@@ -1373,7 +1360,8 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
         if (top->scale > 0.0f)
         {
             DrawEntityRoof(entity, LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), top->scale,
-                           RaiseMatrix(body_mtx, height_column, top->height), line_width);
+                           RaiseMatrix(body_mtx, height_column, top->height), line_width, light,
+                           item->z + top->height);
         }
         // In the geometry editor the selected solid also shows its whole mesh, over the roof so no edge is hidden.
         if (GeometryEditor_ShowsWireframe(entity))
@@ -1384,11 +1372,12 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
         break;
     }
     case ENTITY_DRAW_TEXTURED_POLYGON:
-        DrawEntityTop(entity, LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), body_mtx, line_width);
+        DrawEntityTop(entity, LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), body_mtx, line_width, light,
+                      item->z);
         break;
     case ENTITY_DRAW_POLYGON:
     default:
-        DrawEntityTop(entity, NULL, body_mtx, line_width);
+        DrawEntityTop(entity, NULL, body_mtx, line_width, light, item->z);
         break;
     }
 }
@@ -1398,7 +1387,7 @@ static void DrawEntityShadow(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pi
 {
     DrawRotatedObjectVertices(newtonoid->surface.surface_vectors.items, newtonoid->surface.surface_vectors.count,
                               newtonoid->anchor_position, newtonoid->local_axis_x, newtonoid->local_axis_y,
-                              space_to_pixel_mtx, entity_shadow_colour, entity_shadow_colour, 1.0f);
+                              space_to_pixel_mtx, entity_shadow_colour, entity_shadow_colour, 1.0f, NULL, 0.0f);
 }
 
 // Draw an entity's editor marks: the sun arrow or point-light reach of a light entity, and the debug gizmos (hull, AABB,
@@ -1525,7 +1514,7 @@ void DrawCollisions(LArray *collisions, Matrix3x3 space_to_pixel_mtx)
         Vector2d dimensions = {collision_box->col2.x - collision_box->col1.x, collision_box->col2.y - collision_box->col1.y};
         Vector2d anchor_position = CalcGeometricCentre_FromBox(*collision_box);
         CalcBoxVertices(dimensions, anchor_position, collision_vertices);
-        DrawObjectVertices(collision_vertices, 4, ZERO_VECTOR_2D, space_to_pixel_mtx,
-                           COLOUR_GAME_INK_RGBA, COLOUR_GAME_OLIVE_RGBA, 1.0f);
+        DrawObjectVertices(collision_vertices, 4, space_to_pixel_mtx, COLOUR_GAME_INK_RGBA, COLOUR_GAME_OLIVE_RGBA, 1.0f,
+                           NULL, 0.0f);
     }
 }

@@ -63,8 +63,9 @@ bool LightComponent_IsValid(const LightComponent *component);
 // light map still draws them).
 #define SCENE_MAX_POINT_LIGHTS 8
 
-// A point light as the wall shading uses it: where it is in its world and how much light of each colour it gives at its
-// centre (colour 0 .. 1 times intensity, so up to LIGHT_INTENSITY_MAX).
+// A point light as the wall shading (the lit-solid shader, gfx2d.h) uses it: where it is in its world and how much light
+// of each colour it gives at its centre (colour 0 .. 1 times intensity, so up to LIGHT_INTENSITY_MAX). The shader's
+// arrays hold SCENE_MAX_POINT_LIGHTS; change both together.
 typedef struct ScenePointLight
 {
     Vector2d position; // World-local position of the light's entity

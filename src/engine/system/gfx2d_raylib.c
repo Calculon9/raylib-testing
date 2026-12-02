@@ -8,10 +8,13 @@
 *
 **********************************************************************************************/
 #include "raylib.h"
-#include "rlgl.h" // rlBegin / rlTexCoord2f / rlVertex2f for the custom textured quad
+#include "rlgl.h" // rlBegin / rlTexCoord2f / rlVertex2f for the custom textured quad; the lit solids' vertex buffer
 #include <math.h> // fmaxf
+#include <stddef.h> // offsetof
 #include "system/gfx2d.h"
+#include "raymath.h" // MatrixMultiply (the lit solids' mvp); after the engine headers, whose EPSILON it then keeps
 #include "system/systems.h" // font (the default debug font)
+#include "common/log.h"     // LOG_WARN
 
 // Convert engine types to raylib's. Kept local: nothing outside this file should need them.
 static Color ToColor(ColourRgba colour)
@@ -231,4 +234,274 @@ void Gfx_ResumeClip(void)
     {
         ApplyClip();
     }
+}
+
+// ---- Lit solids ------------------------------------------------------------------------------
+// raylib's batched drawing has no spare vertex slot for a world position (its normal is normalised as it is set), so
+// lit solids keep their own vertex buffer with an explicit layout and draw it with rlgl's low-level calls. Pending
+// batched drawing is flushed first, so the solid still lands in draw order.
+
+#define LIT_SOLID_VS_PATH "resources/shaders/lit_solid.vs"
+#define LIT_SOLID_FS_PATH "resources/shaders/lit_solid.fs"
+#define LIT_MAX_VERTICES 6144     // Buffered before a draw (a full buffer is drawn and refilled)
+#define LIT_CAP_SEGMENTS 8        // Triangles in a round join
+
+// One vertex as the shader reads it (vertexPosition, vertexTexCoord, vertexColor, vertexWorld, vertexNormal).
+typedef struct LitVertex
+{
+    float x, y, w;           // Window pixel and the point's projective w
+    float u, v;              // Texture coordinate
+    unsigned char r, g, b, a; // Surface colour
+    float world_x, world_y, world_z;
+    float normal_x, normal_y, normal_z; // Outward unit normal of the surface
+} LitVertex;
+
+static Shader lit_shader = {0};
+static bool lit_tried = false;  // Loading was attempted (once; a failure is not retried every frame)
+static bool lit_ready = false;
+static unsigned int lit_vao = 0;
+static unsigned int lit_vbo = 0;
+static LitVertex lit_vertices[LIT_MAX_VERTICES];
+static int lit_count = 0;
+static unsigned int lit_texture = 0; // GPU texture of the buffered triangles
+static int lit_mode = 0;             // 0 walls, 1 outline edges (the shader's uMode)
+static SceneLight lit_light;         // The current solid's lighting
+
+// Uniform locations, looked up once.
+enum
+{
+    LIT_U_MODE,
+    LIT_U_TOWARD_SUN,
+    LIT_U_SUN_STRENGTH,
+    LIT_U_SUN_AMBIENT,
+    LIT_U_BANDS,
+    LIT_U_AMBIENT,
+    LIT_U_LIGHT_COUNT,
+    LIT_U_LIGHTS,
+    LIT_U_LIGHT_COLOURS,
+    LIT_U_COUNT
+};
+static int lit_uniforms[LIT_U_COUNT];
+
+// Load the shader and build the vertex buffer, once. False (and a warning, once) when either fails.
+static bool LitSolids_Ready(void)
+{
+    if (lit_tried)
+    {
+        return lit_ready;
+    }
+    lit_tried = true;
+    lit_shader = LoadShader(LIT_SOLID_VS_PATH, LIT_SOLID_FS_PATH);
+    int world_location = IsShaderValid(lit_shader) ? GetShaderLocationAttrib(lit_shader, "vertexWorld") : -1;
+    if (world_location < 0)
+    {
+        LOG_WARN("Lit solids unavailable (%s): walls are flat-shaded\n", LIT_SOLID_FS_PATH);
+        return false;
+    }
+    static const char *const names[LIT_U_COUNT] = {"uMode", "uTowardSun", "uSunStrength", "uSunAmbient",
+                                                   "uBands", "uAmbient", "uLightCount", "uLights", "uLightColours"};
+    for (int i = 0; i < LIT_U_COUNT; i++)
+    {
+        lit_uniforms[i] = GetShaderLocation(lit_shader, names[i]);
+    }
+
+    // The vertex array: one interleaved buffer, its five attributes at the shader's locations.
+    lit_vao = rlLoadVertexArray();
+    rlEnableVertexArray(lit_vao);
+    lit_vbo = rlLoadVertexBuffer(NULL, (int)sizeof(lit_vertices), true);
+    const int stride = (int)sizeof(LitVertex);
+    const int attributes[5][4] = {
+        // location, components, type, byte offset
+        {lit_shader.locs[SHADER_LOC_VERTEX_POSITION], 3, RL_FLOAT, (int)offsetof(LitVertex, x)},
+        {lit_shader.locs[SHADER_LOC_VERTEX_TEXCOORD01], 2, RL_FLOAT, (int)offsetof(LitVertex, u)},
+        {lit_shader.locs[SHADER_LOC_VERTEX_COLOR], 4, RL_UNSIGNED_BYTE, (int)offsetof(LitVertex, r)},
+        {world_location, 3, RL_FLOAT, (int)offsetof(LitVertex, world_x)},
+        {lit_shader.locs[SHADER_LOC_VERTEX_NORMAL], 3, RL_FLOAT, (int)offsetof(LitVertex, normal_x)},
+    };
+    for (int i = 0; i < 5; i++)
+    {
+        if (attributes[i][0] >= 0)
+        {
+            // Colours are bytes read as 0..1 (normalised); the rest are plain floats.
+            rlSetVertexAttribute((unsigned int)attributes[i][0], attributes[i][1], attributes[i][2],
+                                 attributes[i][2] == RL_UNSIGNED_BYTE, stride, attributes[i][3]);
+            rlEnableVertexAttribute((unsigned int)attributes[i][0]);
+        }
+    }
+    rlDisableVertexArray();
+    lit_ready = true;
+    return true;
+}
+
+// Draw the buffered triangles with the current solid's lighting, then empty the buffer.
+static void LitSolids_Flush(void)
+{
+    if (lit_count == 0)
+    {
+        return;
+    }
+    rlUpdateVertexBuffer(lit_vbo, lit_vertices, lit_count * (int)sizeof(LitVertex), 0);
+    rlEnableShader(lit_shader.id);
+
+    // The current transform (it includes a retro layer's scale or the light map's offset), as raylib's own draws use.
+    Matrix mvp = MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection());
+    rlSetUniformMatrix(lit_shader.locs[SHADER_LOC_MATRIX_MVP], mvp);
+    int texture_unit = 0;
+    rlSetUniform(lit_shader.locs[SHADER_LOC_MAP_DIFFUSE], &texture_unit, RL_SHADER_UNIFORM_INT, 1);
+
+    // The lighting (light positions and colours are packed as the shader's arrays).
+    float lights[SCENE_MAX_POINT_LIGHTS][4] = {0};
+    float colours[SCENE_MAX_POINT_LIGHTS][3] = {0};
+    int light_count = lit_light.point_count < SCENE_MAX_POINT_LIGHTS ? lit_light.point_count : SCENE_MAX_POINT_LIGHTS;
+    for (int i = 0; i < light_count; i++)
+    {
+        const ScenePointLight *point = &lit_light.points[i];
+        lights[i][0] = point->position.x;
+        lights[i][1] = point->position.y;
+        lights[i][2] = point->radius;
+        colours[i][0] = point->red;
+        colours[i][1] = point->green;
+        colours[i][2] = point->blue;
+    }
+    float toward_sun[2] = {lit_light.toward_sun.x, lit_light.toward_sun.y};
+    float ambient[3] = {lit_light.ambient_red, lit_light.ambient_green, lit_light.ambient_blue};
+    rlSetUniform(lit_uniforms[LIT_U_MODE], &lit_mode, RL_SHADER_UNIFORM_INT, 1);
+    rlSetUniform(lit_uniforms[LIT_U_TOWARD_SUN], toward_sun, RL_SHADER_UNIFORM_VEC2, 1);
+    rlSetUniform(lit_uniforms[LIT_U_SUN_STRENGTH], &lit_light.strength, RL_SHADER_UNIFORM_FLOAT, 1);
+    rlSetUniform(lit_uniforms[LIT_U_SUN_AMBIENT], &lit_light.ambient, RL_SHADER_UNIFORM_FLOAT, 1);
+    rlSetUniform(lit_uniforms[LIT_U_BANDS], &lit_light.shade_bands, RL_SHADER_UNIFORM_INT, 1);
+    rlSetUniform(lit_uniforms[LIT_U_AMBIENT], ambient, RL_SHADER_UNIFORM_VEC3, 1);
+    rlSetUniform(lit_uniforms[LIT_U_LIGHT_COUNT], &light_count, RL_SHADER_UNIFORM_INT, 1);
+    rlSetUniform(lit_uniforms[LIT_U_LIGHTS], lights, RL_SHADER_UNIFORM_VEC4, SCENE_MAX_POINT_LIGHTS);
+    rlSetUniform(lit_uniforms[LIT_U_LIGHT_COLOURS], colours, RL_SHADER_UNIFORM_VEC3, SCENE_MAX_POINT_LIGHTS);
+
+    // Triangles of either winding are submitted, so face culling is off for the draw.
+    rlActiveTextureSlot(0);
+    rlEnableTexture(lit_texture);
+    rlDisableBackfaceCulling();
+    rlEnableVertexArray(lit_vao);
+    rlDrawVertexArray(0, lit_count);
+    rlDisableVertexArray();
+    rlEnableBackfaceCulling();
+    rlDisableTexture();
+    rlDisableShader();
+    lit_count = 0;
+}
+
+// Append one vertex (the caller has made room).
+static void LitSolids_Append(const GfxLitVertex *vertex)
+{
+    lit_vertices[lit_count++] = (LitVertex){(float)vertex->pixel.x, (float)vertex->pixel.y, vertex->w,
+                                            (float)vertex->uv.x, (float)vertex->uv.y,
+                                            vertex->colour.r, vertex->colour.g, vertex->colour.b, vertex->colour.a,
+                                            vertex->world.x, vertex->world.y, vertex->world.z,
+                                            vertex->normal.x, vertex->normal.y, vertex->normal.z};
+}
+
+// Make room for `count` more vertices drawn with `texture`: a texture change or a full buffer draws what is pending.
+static void LitSolids_Reserve(unsigned int texture, int count)
+{
+    if ((lit_count > 0 && texture != lit_texture) || lit_count + count > LIT_MAX_VERTICES)
+    {
+        LitSolids_Flush();
+    }
+    lit_texture = texture;
+}
+
+bool Gfx_BeginLitSolid(const SceneLight *light)
+{
+    if (!light || !LitSolids_Ready())
+    {
+        return false;
+    }
+    rlDrawRenderBatchActive(); // What was drawn before the solid goes first
+    lit_light = *light;
+    lit_mode = 0;
+    lit_count = 0;
+    return true;
+}
+
+void Gfx_DrawLitTriangle(TextureId texture_id, const GfxLitVertex *a, const GfxLitVertex *b, const GfxLitVertex *c)
+{
+    const Texture2D *texture = (texture_id != INVALID_TEXTURE_ID) ? TextureRegistry_Get(texture_id) : NULL;
+    LitSolids_Reserve(texture ? texture->id : rlGetTextureIdDefault(), 3);
+    LitSolids_Append(a);
+    LitSolids_Append(b);
+    LitSolids_Append(c);
+}
+
+void Gfx_BeginLitOutline(void)
+{
+    LitSolids_Flush(); // The walls go with the wall mode, the edges after them with the outline mode
+    lit_mode = 1;
+}
+
+void Gfx_DrawLitLine(const GfxLitVertex *start, const GfxLitVertex *end, float width)
+{
+    float half = 0.5f * fmaxf(width, min_line_width);
+    float dx = (float)(end->pixel.x - start->pixel.x);
+    float dy = (float)(end->pixel.y - start->pixel.y);
+    float length = sqrtf((dx * dx) + (dy * dy));
+    if (length <= 0.0f || half <= 0.0f)
+    {
+        return;
+    }
+    // The line is a quad across it; each corner takes the attributes of the endpoint it sits at.
+    Vector2d across = {-dy / length * half, dx / length * half};
+    GfxLitVertex corners[4] = {*start, *start, *end, *end};
+    corners[0].pixel = (Vector2d){start->pixel.x + across.x, start->pixel.y + across.y};
+    corners[1].pixel = (Vector2d){start->pixel.x - across.x, start->pixel.y - across.y};
+    corners[2].pixel = (Vector2d){end->pixel.x - across.x, end->pixel.y - across.y};
+    corners[3].pixel = (Vector2d){end->pixel.x + across.x, end->pixel.y + across.y};
+    int cap_vertices = (2.0f * half >= GFX_ROUND_JOIN_MIN_WIDTH) ? 2 * 3 * LIT_CAP_SEGMENTS : 0;
+    LitSolids_Reserve(rlGetTextureIdDefault(), 6 + cap_vertices);
+    LitSolids_Append(&corners[0]);
+    LitSolids_Append(&corners[1]);
+    LitSolids_Append(&corners[2]);
+    LitSolids_Append(&corners[0]);
+    LitSolids_Append(&corners[2]);
+    LitSolids_Append(&corners[3]);
+
+    // Round joins: a fan round each endpoint, every vertex with that endpoint's attributes.
+    if (cap_vertices == 0)
+    {
+        return;
+    }
+    const GfxLitVertex *ends[2] = {start, end};
+    for (int e = 0; e < 2; e++)
+    {
+        GfxLitVertex rim_a = *ends[e];
+        GfxLitVertex rim_b = *ends[e];
+        for (int s = 0; s < LIT_CAP_SEGMENTS; s++)
+        {
+            float angle_a = (2.0f * PI) * (float)s / (float)LIT_CAP_SEGMENTS;
+            float angle_b = (2.0f * PI) * (float)(s + 1) / (float)LIT_CAP_SEGMENTS;
+            rim_a.pixel = (Vector2d){ends[e]->pixel.x + (half * cosf(angle_a)), ends[e]->pixel.y + (half * sinf(angle_a))};
+            rim_b.pixel = (Vector2d){ends[e]->pixel.x + (half * cosf(angle_b)), ends[e]->pixel.y + (half * sinf(angle_b))};
+            LitSolids_Append(ends[e]);
+            LitSolids_Append(&rim_a);
+            LitSolids_Append(&rim_b);
+        }
+    }
+}
+
+void Gfx_EndLitSolid(void)
+{
+    LitSolids_Flush();
+    lit_mode = 0;
+}
+
+void Gfx_ShutdownLitSolids(void)
+{
+    if (lit_ready)
+    {
+        rlUnloadVertexArray(lit_vao);
+        rlUnloadVertexBuffer(lit_vbo);
+        UnloadShader(lit_shader);
+    }
+    lit_shader = (Shader){0};
+    lit_vao = 0;
+    lit_vbo = 0;
+    lit_ready = false;
+    lit_tried = false;
 }

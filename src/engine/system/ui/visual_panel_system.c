@@ -146,7 +146,7 @@ static void Visual_RegisterStyleElements(UIElement *root)
 // CAMERA tab
 // ----------------------------------------------------------------------------------------
 
-#define VISUAL_RAD_TO_DEG (180.0f / 3.14159265358979f)
+#define VISUAL_RAD_TO_DEG (180.0f / PI)
 
 // Keys carried by the cam.* bindings. The first four are editable numbers; the rest are read-only text.
 typedef enum VisualCameraField
