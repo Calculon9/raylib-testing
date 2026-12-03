@@ -375,6 +375,7 @@ typedef enum VisualGraphicsChip
     VISUAL_GFX_SCALE_1,   // Render scale OFF
     VISUAL_GFX_SCALE_2,   // 2x
     VISUAL_GFX_CEL,       // Cel shading effect (STYLE tab, Effects card)
+    VISUAL_GFX_BLOOM,     // Bloom effect (STYLE tab, Effects card)
     VISUAL_GFX_WINDOW_FIRST, // The window mode chips, one per GraphicsWindowMode (1800X900, 1920X1080, FULL) ...
     VISUAL_GFX_CRT_FIRST = VISUAL_GFX_WINDOW_FIRST + GRAPHICS_WINDOW_MODE_COUNT, // ... then one per GraphicsCrtPart
 } VisualGraphicsChip;
@@ -400,6 +401,7 @@ static BindingValue Visual_QueryGraphicsChip(int key)
     case VISUAL_GFX_MSAA: on = settings->msaa; break;
     case VISUAL_GFX_VSYNC: on = settings->vsync; break;
     case VISUAL_GFX_CEL: on = settings->cel; break;
+    case VISUAL_GFX_BLOOM: on = settings->bloom; break;
     case VISUAL_GFX_SCALE_1:
     case VISUAL_GFX_SCALE_2: on = settings->render_scale == visual_gfx_scale_values[key - VISUAL_GFX_SCALE_1]; break;
     default:
@@ -426,6 +428,48 @@ static void Visual_HandleCelChipClick(UIElement *chip)
 {
     (void)chip;
     GraphicsSettings_SetCel(!GraphicsSettings_Get()->cel);
+}
+
+static void Visual_HandleBloomChipClick(UIElement *chip)
+{
+    (void)chip;
+    GraphicsSettings_SetBloom(!GraphicsSettings_Get()->bloom);
+}
+
+// Query / write for the Bloom strength field. The setter clamps to 0 .. 1 and the field re-reads the clamped value.
+static BindingValue Visual_QueryBloomStrength(int key)
+{
+    (void)key;
+    return (BindingValue){ .type = BIND_FLOAT, .as.f = GraphicsSettings_Get()->bloom_strength };
+}
+
+static bool Visual_WriteBloomStrength(int key, BindingValue value)
+{
+    (void)key;
+    if (value.type != BIND_FLOAT)
+    {
+        return false; // Reject: the field reverts.
+    }
+    GraphicsSettings_SetBloomStrength(value.as.f);
+    return true;
+}
+
+// Query / write for the Bloom size field (blur passes). The setter clamps to 1 .. 6 and the field re-reads the value.
+static BindingValue Visual_QueryBloomSize(int key)
+{
+    (void)key;
+    return (BindingValue){ .type = BIND_INT, .as.i = GraphicsSettings_Get()->bloom_size };
+}
+
+static bool Visual_WriteBloomSize(int key, BindingValue value)
+{
+    (void)key;
+    if (value.type != BIND_INT)
+    {
+        return false; // Reject: the field reverts.
+    }
+    GraphicsSettings_SetBloomSize(value.as.i);
+    return true;
 }
 
 // Query / write for the Cel bands field. The setter clamps to 2 .. 8 and the field re-reads the clamped value.
@@ -561,6 +605,16 @@ static void Visual_RegisterGraphicsElements(UIElement *root)
     {
         cel_chip->on_click = Visual_HandleCelChipClick;
     }
+    UIElement *bloom_chip = PanelShared_Find(root, "VisualPanel", "fx_bloom");
+    if (bloom_chip)
+    {
+        bloom_chip->on_click = Visual_HandleBloomChipClick;
+    }
+    UIElement *bloom_strength = PanelShared_Find(root, "VisualPanel", "fx_bloom_strength");
+    if (bloom_strength && bloom_strength->data.textbox.binding)
+    {
+        bloom_strength->data.textbox.binding->precision = 2; // Show 0.60
+    }
     UIElement *min_line = PanelShared_Find(root, "VisualPanel", "gfx_min_line");
     if (min_line && min_line->data.textbox.binding)
     {
@@ -638,6 +692,7 @@ static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderConte
         {"gfx.crt.grille", VISUAL_GFX_CRT_FIRST + GRAPHICS_CRT_GRILLE, Visual_QueryGraphicsChip},
         {"gfx.crt.vignette", VISUAL_GFX_CRT_FIRST + GRAPHICS_CRT_VIGNETTE, Visual_QueryGraphicsChip},
         {"gfx.cel", VISUAL_GFX_CEL, Visual_QueryGraphicsChip},
+        {"gfx.bloom", VISUAL_GFX_BLOOM, Visual_QueryGraphicsChip},
     };
     for (size_t i = 0; binding_string && i < ARRAY_COUNT(chip_sources); i++)
     {
@@ -659,6 +714,24 @@ static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderConte
             .query = Visual_QueryCelBands,
             .value_type = BIND_INT,
             .write = Visual_WriteCelBands,
+        };
+    }
+    if (binding_string && !strcmp(binding_string, "gfx.bloom_strength"))
+    {
+        return (UIBinding){
+            .kind = UI_BIND_SRC_QUERY,
+            .query = Visual_QueryBloomStrength,
+            .value_type = BIND_FLOAT,
+            .write = Visual_WriteBloomStrength,
+        };
+    }
+    if (binding_string && !strcmp(binding_string, "gfx.bloom_size"))
+    {
+        return (UIBinding){
+            .kind = UI_BIND_SRC_QUERY,
+            .query = Visual_QueryBloomSize,
+            .value_type = BIND_INT,
+            .write = Visual_WriteBloomSize,
         };
     }
     if (binding_string && !strcmp(binding_string, "gfx.min_line"))

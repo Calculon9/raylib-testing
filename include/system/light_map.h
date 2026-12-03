@@ -58,8 +58,9 @@ void LightMap_Shutdown(void);
 // Wall masks: window-pixel polygons (the drawn walls of solids) where the light map is left at "unchanged", so the
 // ground's pool of light behind a wall does not show on it. The walls light themselves instead (their shading takes the
 // world's darkness and the point lights; see DrawExtrudedProfile). The world draw adds them (LightMap_AddMask, convex
-// polygons of up to 8 points), LightMap_End lays them into the map, and LightMap_ClearMasks empties the list at the
-// start of each frame's world draw. Masks past the capacity are dropped.
+// polygons of up to LIGHT_MAP_MASK_MAX_POINTS points), LightMap_End lays them into the map, and LightMap_ClearMasks
+// empties the list at the start of each frame's world draw. Masks past the capacity are dropped.
+#define LIGHT_MAP_MASK_MAX_POINTS 16 // Points in one mask (a wall face has 4, a light's glow core GLOW_SEGMENTS)
 void LightMap_ClearMasks(void);
 void LightMap_AddMask(const Vector2d *points, int count);
 

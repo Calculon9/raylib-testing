@@ -12,6 +12,7 @@ drawn into it, a doubled multiply when it is laid over the viewport (the map is 
 #include "raylib.h"
 #include "rlgl.h"         // rlTranslatef: window-pixel coordinates onto the image
 #include "system/gfx2d.h" // Gfx_SuspendClip / Gfx_ResumeClip around the off-screen image
+#include "render_image_raylib.h" // RenderImage_Ensure / Draw / Unload
 
 static RenderTexture2D s_target = {0};
 static RenderTexture2D s_scratch = {0}; // One shadowed light at a time, added into s_target
@@ -23,7 +24,6 @@ static bool s_adding = false; // LightMap_BeginLights has switched to additive b
 // The wall masks of this frame: each a run of points in one shared array (no allocation per frame).
 #define LIGHT_MAP_MAX_MASKS 4096       // Walls masked per frame
 #define LIGHT_MAP_MAX_MASK_POINTS 16384
-#define LIGHT_MAP_MASK_MAX_POINTS 8    // Points in one mask (a wall face has 4)
 typedef struct LightMapMask
 {
     int first; // Index of its first point in s_mask_points
@@ -45,39 +45,11 @@ ColourRgba LightMap_Encode(ColourRgba light)
     return (ColourRgba){EncodeChannel(light.r), EncodeChannel(light.g), EncodeChannel(light.b), 255};
 }
 
-// Make `image` a width x height render texture, reusing it when it is already that size. False when it cannot be made.
-static bool EnsureImage(RenderTexture2D *image, int width, int height)
-{
-    if (IsRenderTextureValid(*image) && image->texture.width == width && image->texture.height == height)
-    {
-        return true;
-    }
-    if (IsRenderTextureValid(*image))
-    {
-        UnloadRenderTexture(*image);
-    }
-    *image = LoadRenderTexture(width, height);
-    if (!IsRenderTextureValid(*image))
-    {
-        return false;
-    }
-    SetTextureFilter(image->texture, TEXTURE_FILTER_BILINEAR);
-    return true;
-}
-
 // Draw into `image` in window-pixel coordinates (its top-left is s_origin).
 static void BeginImage(RenderTexture2D image)
 {
     BeginTextureMode(image);
     rlTranslatef(-(float)s_origin.x, -(float)s_origin.y, 0.0f);
-}
-
-// Draw a whole image over the region (render textures are stored upside down, so the source height is negated).
-static void DrawImage(RenderTexture2D image)
-{
-    DrawTexturePro(image.texture, (Rectangle){0.0f, 0.0f, (float)s_width, -(float)s_height},
-                   (Rectangle){(float)s_origin.x, (float)s_origin.y, (float)s_width, (float)s_height},
-                   (Vector2){0.0f, 0.0f}, 0.0f, WHITE);
 }
 
 void LightMap_BeginShadowedLight(void)
@@ -99,7 +71,7 @@ void LightMap_EndShadowedLight(void)
     EndTextureMode();
     BeginImage(s_target);
     BeginBlendMode(BLEND_ADDITIVE);
-    DrawImage(s_scratch);
+    RenderImage_Draw(s_scratch, (float)s_origin.x, (float)s_origin.y, (float)s_width, (float)s_height, WHITE);
     s_adding = true;
 }
 
@@ -112,7 +84,7 @@ bool LightMap_Begin(Vector2d origin, Vector2d size, ColourRgba ambient)
         return false;
     }
     // The map and the shadowed-light scratch image, each remade only when the viewport size changes.
-    if (!EnsureImage(&s_target, width, height) || !EnsureImage(&s_scratch, width, height))
+    if (!RenderImage_Ensure(&s_target, width, height) || !RenderImage_Ensure(&s_scratch, width, height))
     {
         return false;
     }
@@ -187,19 +159,12 @@ void LightMap_Apply(void)
     // same single pass. The doubled alpha saturates, which is harmless on the screen.
     rlSetBlendFactors(RL_DST_COLOR, RL_SRC_COLOR, RL_FUNC_ADD);
     BeginBlendMode(BLEND_CUSTOM);
-    DrawImage(s_target);
+    RenderImage_Draw(s_target, (float)s_origin.x, (float)s_origin.y, (float)s_width, (float)s_height, WHITE);
     EndBlendMode();
 }
 
 void LightMap_Shutdown(void)
 {
-    RenderTexture2D *images[2] = {&s_target, &s_scratch};
-    for (int i = 0; i < 2; i++)
-    {
-        if (IsRenderTextureValid(*images[i]))
-        {
-            UnloadRenderTexture(*images[i]);
-        }
-        *images[i] = (RenderTexture2D){0};
-    }
+    RenderImage_Unload(&s_target);
+    RenderImage_Unload(&s_scratch);
 }

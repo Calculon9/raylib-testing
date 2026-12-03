@@ -26,6 +26,7 @@
 #include "world/world_renderer.h"
 #include "world/target_resolver.h"
 #include "world/lighting.h"
+#include "system/light_map.h"         // LIGHT_MAP_SCALE (a light's glow is drawn at the map's overbright scale)
 #include "entities/entity_registry.h" // EntityRegistry_GetSprite (pulls sprite.h / texture_registry.h)
 #include "combat/launcher.h"          // Launcher_ResolveFireDirection (the aim indicator)
 #include "system/ui/ui_state.h"
@@ -1405,8 +1406,10 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
         float height = Lighting_PointLightHeight(glow_light, entity);
         Matrix3x3 raised =
             RaiseMatrix(space_to_pixel_mtx, HeightColumnForDrawing(space_to_pixel_mtx, height_column), height);
-        // The core in the light's colour times its intensity (above 1 it saturates toward white, as a bright bulb does).
-        float scale = fminf(glow_light->intensity, LIGHT_INTENSITY_MAX);
+        // The core is the light itself, so it is as bright as the light gets: its colour times its intensity at the light
+        // map's overbright scale (1 / LIGHT_MAP_SCALE = 2x), saturating toward white like a hot bulb. That also puts it
+        // above the bloom threshold, so it is what glows.
+        float scale = glow_light->intensity / LIGHT_MAP_SCALE;
         ColourRgba core = {(unsigned char)fminf(255.0f, (float)glow_light->colour.r * scale),
                            (unsigned char)fminf(255.0f, (float)glow_light->colour.g * scale),
                            (unsigned char)fminf(255.0f, (float)glow_light->colour.b * scale), 255};

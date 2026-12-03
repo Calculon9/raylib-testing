@@ -48,7 +48,9 @@
         </Container>
         <!-- Effects: independent of the style above and combinable with any of it (saved in settings.json). CURVE bends -->
         <!-- the screen edges (with rounded corners), SCANLINES darkens every third row, GRILLE adds RGB column stripes,  -->
-        <!-- VIGNETTE darkens the edges (together, an old CRT screen); CEL snaps the shading of solids to Cel bands tones. -->
+        <!-- VIGNETTE darkens the edges (together, an old CRT screen); CEL snaps the shading of solids to Cel bands tones; -->
+        <!-- BLOOM makes near-white parts of the world (light sources, overbright light) glow, Bloom 0 .. 1 strong and   -->
+        <!-- Bloom size 1 .. 6 wide (blur passes; the glow's reach grows as their square root).                         -->
         <Container id="effects_card" style="card">
             <Label text="Effects" style="title" />
             <Container id="effects_chips" width="fill" height="hug" style="chip-grid">
@@ -57,8 +59,11 @@
                 <Button type="simple" id="fx_grille" text="GRILLE" binding="gfx.crt.grille" />
                 <Button type="simple" id="fx_vignette" text="VIGNETTE" binding="gfx.crt.vignette" />
                 <Button type="simple" id="fx_cel" text="CEL" binding="gfx.cel" />
+                <Button type="simple" id="fx_bloom" text="BLOOM" binding="gfx.bloom" />
             </Container>
             <TextField id="fx_cel_bands" label="Cel bands" type="integer" io="safe" binding="gfx.cel_bands" />
+            <TextField id="fx_bloom_strength" label="Bloom" type="float" io="safe" binding="gfx.bloom_strength" />
+            <TextField id="fx_bloom_size" label="Bloom size" type="integer" io="safe" binding="gfx.bloom_size" />
         </Container>
     </View>
 

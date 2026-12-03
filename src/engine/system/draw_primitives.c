@@ -1019,7 +1019,9 @@ static void DrawLitProfileFace(const ProfileMesh *mesh, int r, int i, TextureId 
     }
 }
 
-#define GLOW_SEGMENTS 8       // Sides of a glow (its core is also its light-map mask, at most 8 points)
+#define GLOW_SEGMENTS 16      // Sides of a glow: enough to read as round even when large
+// The glow's core is also its light-map mask, so it must fit in one.
+_Static_assert(GLOW_SEGMENTS <= LIGHT_MAP_MASK_MAX_POINTS, "A glow core must fit in one light-map mask");
 #define GLOW_CORE_FRACTION 0.7f // Share of the glow's radius that is solid core; the rest fades out
 
 void DrawEmissiveGlow(Matrix3x3 matrix, Vector2d point, float radius, ColourRgba colour)

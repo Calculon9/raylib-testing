@@ -35,6 +35,7 @@
 #include "system/graphics_settings.h" // GraphicsSettings_* (settings.json: MSAA, VSync, FPS cap)
 #include "persistence/scene_io.h"     // SceneIO_RequestLoadLatest (reopen the last save at start-up)
 #include "system/light_map.h"         // LightMap_Shutdown
+#include "system/bloom.h"             // Bloom_Apply / Bloom_Shutdown
 #include "system/ui/confirm_dialog.h" // ConfirmDialog_IsOpen (modal hotkey gate)
 #include <stddef.h>
 #if defined(PLATFORM_WEB)
@@ -299,6 +300,7 @@ int main(void)
     // Unload global data loaded
     PostFX_Shutdown();
     LightMap_Shutdown();
+    Bloom_Shutdown();
     Gfx_ShutdownLitSolids();
     UnloadFont(font);
     UnloadMusicStream(music);
@@ -453,6 +455,9 @@ void DrawGameplayScreen(void)
     DrawUniverse();
     PostFX_EndScene();
     DrawUniverseLighting(); // World ambience and point lights over the world layer (nothing while no world is dark)
+    // Bloom on the finished, lit world layer (nothing while it is off), before the overlays so they stay crisp.
+    Bloom_Apply(game_viewport.pixel_origin, viewport_size, GraphicsSettings_ActiveBloomStrength(),
+                GraphicsSettings_Get()->bloom_size);
     DrawUniverseOverlays(); // Editor overlays at native resolution, still clipped to the viewport
     Gfx_EndClip();
     DrawUI();

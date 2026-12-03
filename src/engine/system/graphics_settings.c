@@ -31,6 +31,9 @@ this module only remembers the choices.
 #define KEY_CEL "cel"
 #define KEY_CEL_BANDS "cel_bands"
 #define KEY_WINDOW "window"
+#define KEY_BLOOM "bloom"
+#define KEY_BLOOM_STRENGTH "bloom_strength"
+#define KEY_BLOOM_SIZE "bloom_size"
 
 // Each window mode's settings-file name and InitWindow size (0 x 0 = the monitor's size), indexed by GraphicsWindowMode.
 static const struct
@@ -53,7 +56,10 @@ static GraphicsSettings s_settings = {.window_mode = GRAPHICS_WINDOW_1800X900,
                                       .render_scale = 1.0f,
                                       .min_line_width = 1.0f,
                                       .cel = false,
-                                      .cel_bands = 3};
+                                      .cel_bands = 3,
+                                      .bloom = false,
+                                      .bloom_strength = 0.6f,
+                                      .bloom_size = 2};
 
 // The restart-only values the window was created with (set by GraphicsSettings_ApplyWindowFlags).
 static bool s_window_msaa = true;
@@ -113,6 +119,19 @@ static int ClampCelBands(int bands)
                                           : (bands > GRAPHICS_CEL_BANDS_MAX ? GRAPHICS_CEL_BANDS_MAX : bands);
 }
 
+// Clamp a bloom strength into 0 .. 1; a non-number gives 0.
+static float ClampBloomStrength(float strength)
+{
+    return isfinite(strength) ? fminf(fmaxf(strength, 0.0f), 1.0f) : 0.0f;
+}
+
+// Clamp a bloom size into [MIN, MAX].
+static int ClampBloomSize(int size)
+{
+    return size < GRAPHICS_BLOOM_SIZE_MIN ? GRAPHICS_BLOOM_SIZE_MIN
+                                          : (size > GRAPHICS_BLOOM_SIZE_MAX ? GRAPHICS_BLOOM_SIZE_MAX : size);
+}
+
 // The settings-file name of a render style: its catalogue name, the same name the scene file uses.
 static const char *RenderStyleName(int style)
 {
@@ -141,6 +160,9 @@ static void SaveSettings(void)
     }
     cJSON_AddBoolToObject(root, KEY_CEL, s_settings.cel);
     cJSON_AddNumberToObject(root, KEY_CEL_BANDS, s_settings.cel_bands);
+    cJSON_AddBoolToObject(root, KEY_BLOOM, s_settings.bloom);
+    cJSON_AddNumberToObject(root, KEY_BLOOM_STRENGTH, s_settings.bloom_strength);
+    cJSON_AddNumberToObject(root, KEY_BLOOM_SIZE, s_settings.bloom_size);
 
     char *text = cJSON_Print(root); // Formatted, so the file is easy to read and edit by hand
     if (!text || !FS_WriteFileText(GRAPHICS_SETTINGS_PATH, text))
@@ -231,6 +253,21 @@ void GraphicsSettings_Load(void)
         if (cJSON_IsNumber(cel_bands))
         {
             s_settings.cel_bands = ClampCelBands(cel_bands->valueint);
+        }
+        const cJSON *bloom = cJSON_GetObjectItemCaseSensitive(root, KEY_BLOOM);
+        const cJSON *bloom_strength = cJSON_GetObjectItemCaseSensitive(root, KEY_BLOOM_STRENGTH);
+        if (cJSON_IsBool(bloom))
+        {
+            s_settings.bloom = cJSON_IsTrue(bloom);
+        }
+        if (cJSON_IsNumber(bloom_strength))
+        {
+            s_settings.bloom_strength = ClampBloomStrength((float)bloom_strength->valuedouble);
+        }
+        const cJSON *bloom_size = cJSON_GetObjectItemCaseSensitive(root, KEY_BLOOM_SIZE);
+        if (cJSON_IsNumber(bloom_size))
+        {
+            s_settings.bloom_size = ClampBloomSize(bloom_size->valueint);
         }
     }
     cJSON_Delete(root); // Safe on NULL
@@ -404,6 +441,43 @@ void GraphicsSettings_SetCelBands(int bands)
 int GraphicsSettings_ActiveCelBands(void)
 {
     return s_settings.cel ? s_settings.cel_bands : 0;
+}
+
+void GraphicsSettings_SetBloom(bool enabled)
+{
+    if (s_settings.bloom == enabled)
+    {
+        return;
+    }
+    s_settings.bloom = enabled; // Read by the frame every draw (GraphicsSettings_ActiveBloomStrength)
+    SaveSettings();
+}
+
+void GraphicsSettings_SetBloomStrength(float strength)
+{
+    strength = ClampBloomStrength(strength);
+    if (s_settings.bloom_strength == strength)
+    {
+        return;
+    }
+    s_settings.bloom_strength = strength;
+    SaveSettings();
+}
+
+void GraphicsSettings_SetBloomSize(int size)
+{
+    size = ClampBloomSize(size);
+    if (s_settings.bloom_size == size)
+    {
+        return;
+    }
+    s_settings.bloom_size = size; // Read by the frame every draw
+    SaveSettings();
+}
+
+float GraphicsSettings_ActiveBloomStrength(void)
+{
+    return s_settings.bloom ? s_settings.bloom_strength : 0.0f;
 }
 
 bool GraphicsSettings_RestartPending(void)

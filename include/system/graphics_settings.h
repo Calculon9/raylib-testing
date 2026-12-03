@@ -48,6 +48,11 @@ typedef enum GraphicsWindowMode
     GRAPHICS_WINDOW_MODE_COUNT
 } GraphicsWindowMode;
 
+// Bloom size (the "Bloom size" field): blur passes. Each widens the glow by sqrt(passes / previous), so 1 is about 14 px
+// of blur width (sigma) at the screen and 6 about 34 px; the glow reaches about 2 to 3 times that past a bright edge.
+#define GRAPHICS_BLOOM_SIZE_MIN 1
+#define GRAPHICS_BLOOM_SIZE_MAX 6
+
 // Cel shading tones (the "Cel bands" field).
 #define GRAPHICS_CEL_BANDS_MIN 2
 #define GRAPHICS_CEL_BANDS_MAX 8
@@ -64,10 +69,14 @@ typedef struct GraphicsSettings
     bool crt[GRAPHICS_CRT_PART_COUNT]; // Each CRT effect on the world layer, on top of any style (live)
     bool cel;                 // Cel shading of solids (live)
     int cel_bands;            // Tones when cel shading is on, GRAPHICS_CEL_BANDS_MIN .. MAX (kept while it is off)
+    bool bloom;               // Bright parts of the world glow into their surroundings (live; system/bloom.h)
+    float bloom_strength;     // How strongly, 0 .. 1 (kept while bloom is off)
+    int bloom_size;           // How far the glow spreads: blur passes, GRAPHICS_BLOOM_SIZE_MIN .. MAX (width grows as sqrt)
 } GraphicsSettings;
 
 // Read settings.json into the live settings. A missing file, or a missing or invalid key, keeps the default for that
-// option (1800 x 900 window, MSAA on, VSync off, 60 FPS, style OFF, render scale 1, min line 1, CRT effects and cel off, 3 bands). Call once, before
+// option (1800 x 900 window, MSAA on, VSync off, 60 FPS, style OFF, render scale 1, min line 1, CRT effects and cel off, 3 bands,
+// bloom off at strength 0.6, size 2). Call once, before
 // GraphicsSettings_ApplyWindowFlags.
 void GraphicsSettings_Load(void);
 
@@ -101,9 +110,17 @@ void GraphicsSettings_SetMinLineWidth(float min_line_width);
 void GraphicsSettings_SetCrtPart(GraphicsCrtPart part, bool enabled);
 void GraphicsSettings_SetCel(bool enabled);
 void GraphicsSettings_SetCelBands(int bands);
+void GraphicsSettings_SetBloom(bool enabled);
+// Clamped to 0 .. 1.
+void GraphicsSettings_SetBloomStrength(float strength);
+// Clamped to GRAPHICS_BLOOM_SIZE_MIN .. MAX.
+void GraphicsSettings_SetBloomSize(int size);
 
 // The cel shading band count the renderer uses: 0 (smooth shading) while cel shading is off, else cel_bands.
 int GraphicsSettings_ActiveCelBands(void);
+
+// The bloom strength the renderer uses: 0 (no bloom) while bloom is off, else bloom_strength.
+float GraphicsSettings_ActiveBloomStrength(void);
 
 // True when a restart-only option differs from the value the window was created with (so the UI can say a restart is
 // needed for it to take effect).
