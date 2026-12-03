@@ -1295,6 +1295,24 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 		{
 			valid = ReadPrefabFloatMember(light, "intensity", 0.0, LIGHT_INTENSITY_MAX, &params.light_params.intensity);
 		}
+		// Where the light sits: "anchor" ("base", "middle", "top" of the entity's extrusion) and "height" (world
+		// units up from it, negative down). Absent: on the ground under the entity.
+		const cJSON *light_anchor = cJSON_GetObjectItemCaseSensitive(light, "anchor");
+		if (valid && light_anchor)
+		{
+			valid = cJSON_IsString(light_anchor) &&
+			        LightAnchor_FromName(light_anchor->valuestring, &params.light_params.anchor);
+		}
+		if (valid && cJSON_GetObjectItemCaseSensitive(light, "height"))
+		{
+			valid = ReadPrefabFloatMember(light, "height", -LIGHT_HEIGHT_OFFSET_MAX, LIGHT_HEIGHT_OFFSET_MAX,
+			                              &params.light_params.height_offset);
+		}
+		// "glow": radius in world units of the light's visible emissive core (0 = none).
+		if (valid && cJSON_GetObjectItemCaseSensitive(light, "glow"))
+		{
+			valid = ReadPrefabFloatMember(light, "glow", 0.0, LIGHT_GLOW_MAX, &params.light_params.glow);
+		}
 		if (!valid)
 		{
 			LOG_WARN("Prefab '%s': invalid light block; prefab rejected.\n", prefab_id->valuestring);

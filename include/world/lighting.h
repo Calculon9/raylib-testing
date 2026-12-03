@@ -16,6 +16,11 @@ SceneLight Lighting_ResolveForWorld(const Universe *universe, const World2d *wor
 // unlit. Lets the UI say which sun a world is lit by.
 EntityId Lighting_FindLightEntity(const Universe *universe, const World2d *world);
 
+// The height above the ground of a point light carried by `entity`: the entity's height off the ground (z), plus its
+// anchor's height up the entity's extrusion (BASE 0, MIDDLE half, TOP all of it; 0 without an extrusion), plus the
+// light's height offset; never below the ground. The one rule for walls, the ground pool, shadows and the editor mark.
+float Lighting_PointLightHeight(const LightComponent *light, const Newtonoid2d *entity);
+
 // True when `light_id` is a point light that gives light: a live entity's POINT light with some intensity, not carried
 // by a world (a world's own light is its sun). Its light and entity are returned through the out pointers (either may
 // be NULL). The one test shared by the light map and the wall shading.

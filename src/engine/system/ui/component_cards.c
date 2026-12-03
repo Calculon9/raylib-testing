@@ -236,9 +236,11 @@ enum
     LIGHT_FIELD_COLOUR,       // POINT: colour text
     LIGHT_FIELD_RADIUS,       // POINT: world units, (0, LIGHT_RADIUS_MAX]
     LIGHT_FIELD_INTENSITY,    // POINT: 0 .. LIGHT_INTENSITY_MAX
+    LIGHT_FIELD_HEIGHT,       // POINT: world units from the anchor, |height| <= LIGHT_HEIGHT_OFFSET_MAX
+    LIGHT_FIELD_GLOW,         // POINT: emissive core radius, world units 0 .. LIGHT_GLOW_MAX
 };
 
-#define LIGHT_RAD_TO_DEG (180.0f / 3.14159265358979f)
+#define LIGHT_RAD_TO_DEG (180.0f / PI)
 
 // The light on the target of a key's owner, or NULL.
 static LightComponent *KeyLight(int key)
@@ -262,6 +264,8 @@ static BindingValue QueryLightField(int key)
     case LIGHT_FIELD_AMBIENT: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->ambient };
     case LIGHT_FIELD_RADIUS: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->radius };
     case LIGHT_FIELD_INTENSITY: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->intensity };
+    case LIGHT_FIELD_HEIGHT: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->height_offset };
+    case LIGHT_FIELD_GLOW: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->glow };
     case LIGHT_FIELD_COLOUR:
     {
         char *text = s_light_colour_text[KeyOwner(key)];
@@ -305,7 +309,32 @@ static bool WriteLightField(int key, BindingValue value)
     case LIGHT_FIELD_AMBIENT: if (v < 0.0f || v > 1.0f) return false; light->ambient = v; return true;
     case LIGHT_FIELD_RADIUS: if (v <= 0.0f || v > LIGHT_RADIUS_MAX) return false; light->radius = v; return true;
     case LIGHT_FIELD_INTENSITY: if (v < 0.0f || v > LIGHT_INTENSITY_MAX) return false; light->intensity = v; return true;
+    case LIGHT_FIELD_HEIGHT: if (fabsf(v) > LIGHT_HEIGHT_OFFSET_MAX) return false; light->height_offset = v; return true;
+    case LIGHT_FIELD_GLOW: if (v < 0.0f || v > LIGHT_GLOW_MAX) return false; light->glow = v; return true;
     default: return false;
+    }
+}
+
+// DYNAMIC read for a light anchor chip (field = LightAnchor): 1 (amber) when the target's light sits at that anchor.
+static BindingValue QueryLightAnchor(int key)
+{
+    const LightComponent *light = KeyLight(key);
+    return (BindingValue){ .type = BIND_INT, .as.i = (light && light->anchor == KeyField(key)) ? 1 : 0 };
+}
+
+// Click on a light anchor chip: put the target's light at the BASE, MIDDLE or TOP of its entity (the packed key arrives
+// through interaction_user_data, as for the type chips).
+static void HandleLightAnchorClick(UIElement *button)
+{
+    if (!button)
+    {
+        return;
+    }
+    int key = (int)(intptr_t)button->interaction_user_data;
+    LightComponent *light = KeyLight(key);
+    if (light && KeyField(key) < LIGHT_ANCHOR_COUNT)
+    {
+        light->anchor = KeyField(key);
     }
 }
 
@@ -345,6 +374,7 @@ void ComponentCards_BindLight(UIElement *root, const char *panel_name, const cha
         {"heading", LIGHT_FIELD_HEADING, BIND_FLOAT, 1},  {"strength", LIGHT_FIELD_STRENGTH, BIND_FLOAT, 2},
         {"ambient", LIGHT_FIELD_AMBIENT, BIND_FLOAT, 2},  {"colour", LIGHT_FIELD_COLOUR, BIND_STRING, 0},
         {"radius", LIGHT_FIELD_RADIUS, BIND_FLOAT, 1},    {"intensity", LIGHT_FIELD_INTENSITY, BIND_FLOAT, 2},
+        {"height", LIGHT_FIELD_HEIGHT, BIND_FLOAT, 2},    {"glow", LIGHT_FIELD_GLOW, BIND_FLOAT, 2},
     };
     for (int i = 0; i < COMPONENT_CARD_LIGHT_FIELDS; i++)
     {
@@ -354,12 +384,21 @@ void ComponentCards_BindLight(UIElement *root, const char *panel_name, const cha
         out_fields[i] = field;
     }
 
-    // SUN / POINT chips: a click sets the target light's type; the binding highlights the current one.
+    // SUN / POINT and BASE / MIDDLE / TOP chips: a click sets the target light's type or anchor; the binding highlights
+    // the current one.
     static const struct
     {
         const char *suffix;
-        int type;
-    } s_chips[] = {{"sun", LIGHT_TYPE_SUN}, {"point", LIGHT_TYPE_POINT}};
+        int value;                // The type or anchor the chip selects (the field half of its key)
+        UIEventHandler on_click;  // Sets it on the target's light
+        BindingQueryFn query;     // Highlights the chip while the light has it
+    } s_chips[] = {
+        {"sun", LIGHT_TYPE_SUN, HandleLightTypeClick, QueryLightType},
+        {"point", LIGHT_TYPE_POINT, HandleLightTypeClick, QueryLightType},
+        {"base", LIGHT_ANCHOR_BASE, HandleLightAnchorClick, QueryLightAnchor},
+        {"middle", LIGHT_ANCHOR_MIDDLE, HandleLightAnchorClick, QueryLightAnchor},
+        {"top", LIGHT_ANCHOR_TOP, HandleLightAnchorClick, QueryLightAnchor},
+    };
     for (size_t i = 0; i < sizeof s_chips / sizeof s_chips[0]; i++)
     {
         UIElement *chip = FindCardElement(root, panel_name, prefix, s_chips[i].suffix);
@@ -367,15 +406,15 @@ void ComponentCards_BindLight(UIElement *root, const char *panel_name, const cha
         {
             continue;
         }
-        int key = (owner * CARD_KEY_STRIDE) + s_chips[i].type;
-        chip->on_click = HandleLightTypeClick;
+        int key = (owner * CARD_KEY_STRIDE) + s_chips[i].value;
+        chip->on_click = s_chips[i].on_click;
         chip->interaction_user_data = (void *)(intptr_t)key;
         if (chip->data.button.binding)
         {
             Binding_Destroy(&chip->data.button.binding);
         }
         Binding binding = {
-            .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT, .query = QueryLightType, .query_key = key},
+            .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT, .query = s_chips[i].query, .query_key = key},
         };
         chip->data.button.binding = Binding_Create(binding);
     }

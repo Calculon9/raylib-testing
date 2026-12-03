@@ -2,7 +2,7 @@
 //
 // Lit solids (gfx2d_raylib.c, Gfx_BeginLitSolid): per-pixel lighting of an extruded solid's walls and outline edges,
 // from the world's sun, its ambient light (darkness) and its point lights. The light map leaves walls alone, so this is
-// all the light a wall gets. Point lights stand on the ground (height 0), as for their shadows.
+// all the light a wall gets. A point light shines from its height (Lighting_PointLightHeight), as for its shadows.
 
 in vec2 fragTexCoord;
 in vec4 fragColor; // The surface colour: the wall's fill or texture tint, or the outline colour
@@ -17,7 +17,7 @@ uniform float uSunAmbient;      // Brightness of a wall facing away from the sun
 uniform int uBands;             // Cel shading tones; below 2 = smooth
 uniform vec3 uAmbient;          // The world's ambient light per channel (1 = no darkness)
 uniform int uLightCount;        // Point lights used below (SCENE_MAX_POINT_LIGHTS at most)
-uniform vec4 uLights[8];        // Point light: x, y (world-local), radius
+uniform vec4 uLights[8];        // Point light: x, y (world-local), radius, height above the ground
 uniform vec3 uLightColours[8];  // Point light: colour x intensity
 
 out vec4 finalColor;
@@ -40,7 +40,7 @@ float SnapToBands(float amount)
 // How much a light reaches this pixel (1 at the light, 0 at its radius) and the unit direction to it; 0 when out of reach.
 float LightReach(int i, out vec3 direction)
 {
-    vec3 to_light = vec3(uLights[i].xy - fragWorld.xy, -fragWorld.z);
+    vec3 to_light = vec3(uLights[i].xy - fragWorld.xy, uLights[i].w - fragWorld.z);
     float gap = length(to_light);
     direction = gap > 0.00001 ? to_light / gap : vec3(0.0);
     return gap < uLights[i].z ? 1.0 - (gap / uLights[i].z) : 0.0;

@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include "math/cvectors.h" // Vector2d
 #include "colour/colour.h" // ColourRgba
+#include "entities/entity_id.h" // EntityId (the entity carrying a point light)
 
 // What kind of light an entity carries.
 typedef enum LightType
@@ -16,6 +17,18 @@ typedef enum LightType
 // Limits of a point light.
 #define LIGHT_RADIUS_MAX 200.0f  // World units
 #define LIGHT_INTENSITY_MAX 4.0f // 1 = the light's colour at the centre; above 1 brighter (each channel saturates)
+#define LIGHT_HEIGHT_OFFSET_MAX 200.0f // World units, either way from the anchor
+#define LIGHT_GLOW_MAX 10.0f           // World units: the largest emissive core
+
+// Where on its entity a point light sits, before its height offset: the light's height is the entity's height off the
+// ground (z) plus the anchor's height up the entity's extrusion (none without one) plus the offset.
+typedef enum LightAnchor
+{
+    LIGHT_ANCHOR_BASE = 0, // The bottom of the entity (a lamp on the ground, a glowing projectile's base)
+    LIGHT_ANCHOR_MIDDLE,   // Half way up its extrusion (an orb)
+    LIGHT_ANCHOR_TOP,      // The top of its extrusion (a lamp post: follows the post's height)
+    LIGHT_ANCHOR_COUNT
+} LightAnchor;
 
 // A light. A SUN lights the extruded buildings of its world, and of every world nested inside it that has no sun of its
 // own (see Lighting_ResolveForWorld). A POINT light adds a pool of light around its entity in the light map. Attached to
@@ -31,6 +44,9 @@ typedef struct LightComponent
     ColourRgba colour; // POINT: colour of the light
     float radius;      // POINT: reach in world units of its world (> 0, at most LIGHT_RADIUS_MAX)
     float intensity;   // POINT: brightness at the centre (0 .. LIGHT_INTENSITY_MAX)
+    int anchor;        // POINT: LightAnchor, where on the entity the light sits
+    float height_offset; // POINT: world units up (or down) from the anchor (|offset| <= LIGHT_HEIGHT_OFFSET_MAX)
+    float glow;          // POINT: radius in world units of the light's visible emissive core (0 = none, <= LIGHT_GLOW_MAX)
 } LightComponent;
 
 typedef struct LightComponentParams
@@ -42,6 +58,9 @@ typedef struct LightComponentParams
     ColourRgba colour;
     float radius;
     float intensity;
+    int anchor;
+    float height_offset;
+    float glow;
 } LightComponentParams;
 
 // The settings-file / scene name of a light type ("sun", "point"), or NULL when out of range; and the reverse (false for
@@ -49,11 +68,16 @@ typedef struct LightComponentParams
 const char *LightType_ToName(int type);
 bool LightType_FromName(const char *name, int *out_type);
 
+// The scene / prefab name of a light anchor ("base", "middle", "top"), or NULL when out of range; and the reverse.
+const char *LightAnchor_ToName(int anchor);
+bool LightAnchor_FromName(const char *name, int *out_anchor);
+
 // The values a new light starts with: the shading the fixed sun used before lights were entities.
 LightComponentParams LightComponent_DefaultParams(void);
 
-// Initialise a light from params. Returns false when the type is unknown, a value is not finite, strength / ambient is
-// outside 0 .. 1, the radius is not in (0, LIGHT_RADIUS_MAX] or the intensity not in [0, LIGHT_INTENSITY_MAX].
+// Initialise a light from params. Returns false when the type or anchor is unknown, a value is not finite, strength /
+// ambient is outside 0 .. 1, the radius is not in (0, LIGHT_RADIUS_MAX], the intensity not in [0, LIGHT_INTENSITY_MAX],
+// the height offset beyond LIGHT_HEIGHT_OFFSET_MAX either way or the glow not in [0, LIGHT_GLOW_MAX].
 bool LightComponent_Initialise(LightComponent *component, const LightComponentParams *params);
 
 // Return whether the component holds values LightComponent_Initialise would accept.
@@ -69,10 +93,12 @@ bool LightComponent_IsValid(const LightComponent *component);
 typedef struct ScenePointLight
 {
     Vector2d position; // World-local position of the light's entity
+    float height;      // Height of the light above the ground (Lighting_PointLightHeight)
     float radius;      // Reach in world units
     float red;
     float green;
     float blue;
+    EntityId entity_id; // The entity carrying the light (its own body is not lit by it: SceneLight_WithoutPointLight)
 } ScenePointLight;
 
 // The lighting a draw actually uses: a unit vector toward the sun plus the two brightness levels, and the point lights
@@ -99,5 +125,10 @@ SceneLight SceneLight_Unlit(void);
 
 // Build the render lighting from a component.
 SceneLight SceneLight_FromComponent(const LightComponent *component);
+
+// `light` without the point light carried by `entity_id`, for drawing that entity's own body (a light inside a lamp
+// post would otherwise light the post from within, as if from behind its walls). The light is copied unchanged when it
+// has no such point light.
+SceneLight SceneLight_WithoutPointLight(const SceneLight *light, EntityId entity_id);
 
 #endif

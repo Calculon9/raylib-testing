@@ -308,8 +308,10 @@
                 </Container>
                 <Container id="comp_body_light" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
                     <!-- SUN: a directional light that shades extruded walls in this world and the worlds nested in it    -->
-                    <!-- (Heading, Strength, Ambient). POINT: a pool of coloured light around the entity, seen when the   -->
-                    <!-- root world's Darkness is above 0 (Colour, Radius in world units, Intensity 0 .. 4).            -->
+                    <!-- (Heading, Strength, Ambient). POINT: a pool of coloured light around the entity (Colour, Radius -->
+                    <!-- in world units, Intensity 0 .. 4), at a height: the BASE / MIDDLE / TOP of the entity's         -->
+                    <!-- extrusion plus Height (world units, negative down), on top of the entity's own height off the   -->
+                    <!-- ground.                                                                                           -->
                     <Container id="sm_light_type_grid" width="fill" height="hug" style="chip-grid">
                         <Button type="simple" id="sm_light_sun" text="SUN" />
                         <Button type="simple" id="sm_light_point" text="POINT" />
@@ -320,6 +322,14 @@
                     <TextField id="sm_light_colour" label="Colour" type="text" io="safe" />
                     <TextField id="sm_light_radius" label="Radius" type="float" io="safe" unit="u" />
                     <TextField id="sm_light_intensity" label="Intensity" type="float" io="safe" />
+                    <Container id="sm_light_anchor_grid" width="fill" height="hug" style="chip-grid">
+                        <Button type="simple" id="sm_light_base" text="BASE" />
+                        <Button type="simple" id="sm_light_middle" text="MIDDLE" />
+                        <Button type="simple" id="sm_light_top" text="TOP" />
+                    </Container>
+                    <TextField id="sm_light_height" label="Height" type="float" io="safe" unit="u" />
+                    <!-- Glow: radius of the light's visible emissive core where it hangs (0 = none). -->
+                    <TextField id="sm_light_glow" label="Glow" type="float" io="safe" unit="u" />
                     <Textbox id="comp_note_light" io="readonly" surface="transparent" enabled="false" />
                 </Container>
             </Container>

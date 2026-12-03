@@ -94,6 +94,14 @@
                     <TextField id="wm_light_colour" label="Colour" type="text" io="safe" />
                     <TextField id="wm_light_radius" label="Radius" type="float" io="safe" unit="u" />
                     <TextField id="wm_light_intensity" label="Intensity" type="float" io="safe" />
+                    <!-- Unused on a world (its light is its sun); here so the shared LIGHT card binds the same fields. -->
+                    <Container id="wm_light_anchor_grid" width="fill" height="hug" style="chip-grid">
+                        <Button type="simple" id="wm_light_base" text="BASE" />
+                        <Button type="simple" id="wm_light_middle" text="MIDDLE" />
+                        <Button type="simple" id="wm_light_top" text="TOP" />
+                    </Container>
+                    <TextField id="wm_light_height" label="Height" type="float" io="safe" unit="u" />
+                    <TextField id="wm_light_glow" label="Glow" type="float" io="safe" unit="u" />
                 </Container>
             </Container>
             <Container id="wm_sec_ambience" style="card" enabled="false">

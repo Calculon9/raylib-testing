@@ -42,7 +42,7 @@ _Static_assert(sizeof(DamageComponent) == 8, "DamageComponent changed: update th
 _Static_assert(sizeof(ProjectileComponent) == 32, "ProjectileComponent changed: update the scene codec");
 _Static_assert(sizeof(LauncherComponent) == 40, "LauncherComponent changed: update the scene codec");
 _Static_assert(sizeof(ExtrusionComponent) == 12, "ExtrusionComponent changed: update the scene codec");
-_Static_assert(sizeof(LightComponent) == 28, "LightComponent changed: update the scene codec");
+_Static_assert(sizeof(LightComponent) == 40, "LightComponent changed: update the scene codec");
 _Static_assert(sizeof(MaterialSlot) == 32, "MaterialSlot changed: update the scene codec");
 _Static_assert(sizeof(MaterialComponent) == 136, "MaterialComponent changed: update the scene codec");
 _Static_assert(sizeof(AmbienceComponent) == 8, "AmbienceComponent changed: update the scene codec");
@@ -770,6 +770,13 @@ static void Scene_WriteLight(SceneWriteCtx *ctx, const void *data)
     SceneWrite_Float(ctx, light->radius);
     SceneWrite_Printf(ctx, ",\"intensity\":");
     SceneWrite_Float(ctx, light->intensity);
+    const char *anchor_name = LightAnchor_ToName(light->anchor);
+    SceneWrite_Printf(ctx, ",\"anchor\":");
+    SceneWrite_String(ctx, anchor_name ? anchor_name : "base");
+    SceneWrite_Printf(ctx, ",\"height\":");
+    SceneWrite_Float(ctx, light->height_offset);
+    SceneWrite_Printf(ctx, ",\"glow\":");
+    SceneWrite_Float(ctx, light->glow);
     SceneWrite_Printf(ctx, "}");
 }
 
@@ -792,6 +799,15 @@ static SceneParseResult Scene_ParseLight(SceneLoadCtx *ctx, const cJSON *json, S
     SCENE_REQUIRE(SceneJson_Colour(json, "colour", &params.colour, params.colour));
     SCENE_REQUIRE(SceneJson_Float(json, "radius", &params.radius, params.radius));
     SCENE_REQUIRE(SceneJson_Float(json, "intensity", &params.intensity, params.intensity));
+    // Where a point light sits: absent in older files, whose lights are on the ground (BASE, no offset).
+    const char *anchor_name = SceneJson_String(json, "anchor");
+    if (anchor_name && !LightAnchor_FromName(anchor_name, &params.anchor))
+    {
+        return SCENE_PARSE_DROP;
+    }
+    SCENE_REQUIRE(SceneJson_Float(json, "height", &params.height_offset, params.height_offset));
+    // The emissive core: absent in older files, whose lights take the default (their source now shows).
+    SCENE_REQUIRE(SceneJson_Float(json, "glow", &params.glow, params.glow));
     return LightComponent_Initialise(&out->data.light, &params) ? SCENE_PARSE_OK : SCENE_PARSE_DROP;
 }
 

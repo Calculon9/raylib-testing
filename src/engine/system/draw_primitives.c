@@ -1019,6 +1019,45 @@ static void DrawLitProfileFace(const ProfileMesh *mesh, int r, int i, TextureId 
     }
 }
 
+#define GLOW_SEGMENTS 8       // Sides of a glow (its core is also its light-map mask, at most 8 points)
+#define GLOW_CORE_FRACTION 0.7f // Share of the glow's radius that is solid core; the rest fades out
+
+void DrawEmissiveGlow(Matrix3x3 matrix, Vector2d point, float radius, ColourRgba colour)
+{
+    if (radius <= 0.0f || MatrixW_3x3_Vector2d(matrix, point) < CAMERA_NEAR_DEPTH_RATIO)
+    {
+        return;
+    }
+    // Upright to the viewer: a screen-space disc whose size follows the depth of its centre.
+    float pixels = radius * ScreenScaleAtPoint(matrix, point);
+    if (pixels < 0.5f)
+    {
+        return;
+    }
+    Vector2d centre = TransformCoordinates(matrix, point);
+    Vector2d core[GLOW_SEGMENTS];
+    Vector2d rim[GLOW_SEGMENTS];
+    for (int i = 0; i < GLOW_SEGMENTS; i++)
+    {
+        float angle = ((2.0f * PI) * (float)i) / (float)GLOW_SEGMENTS;
+        Vector2d direction = {cosf(angle), sinf(angle)};
+        core[i] = (Vector2d){centre.x + (direction.x * pixels * GLOW_CORE_FRACTION),
+                             centre.y + (direction.y * pixels * GLOW_CORE_FRACTION)};
+        rim[i] = (Vector2d){centre.x + (direction.x * pixels), centre.y + (direction.y * pixels)};
+    }
+    ColourRgba solid = {colour.r, colour.g, colour.b, 255};
+    ColourRgba clear = {colour.r, colour.g, colour.b, 0};
+    for (int i = 0; i < GLOW_SEGMENTS; i++)
+    {
+        int next = (i + 1) % GLOW_SEGMENTS;
+        Gfx_DrawTriangleColours(centre, core[i], core[next], solid, solid, solid); // Core
+        Gfx_DrawTriangleColours(core[i], rim[i], rim[next], solid, clear, clear);  // Fade, half 1
+        Gfx_DrawTriangleColours(core[i], rim[next], core[next], solid, clear, solid); // Fade, half 2
+    }
+    // The core gives off light, so the light map leaves it as drawn (the fade, mostly transparent, is lit as usual).
+    LightMap_AddMask(core, GLOW_SEGMENTS);
+}
+
 // True when some point light of `light` reaches the polygon: the light against a circle round the polygon's centroid.
 static bool PointLightReachesPolygon(const SceneLight *light, const Vector2d *vertices, int count, Vector2d centre)
 {

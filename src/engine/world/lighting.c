@@ -2,6 +2,7 @@
 #include "entities/entity_flags.h"
 #include "entities/entity_registry.h"
 #include "entities/ambience.h" // AmbienceComponent_AmbientLight
+#include <math.h>              // fmaxf
 #include "physics/newtonoid.h"
 
 // Room for the lights a scene is expected to hold (one per world, a handful of worlds). A scene with more lights than
@@ -71,6 +72,19 @@ bool Lighting_IsLivePointLight(EntityId light_id, const LightComponent **out_lig
     return live;
 }
 
+float Lighting_PointLightHeight(const LightComponent *light, const Newtonoid2d *entity)
+{
+    if (!light || !entity)
+    {
+        return 0.0f;
+    }
+    const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
+    float extruded = extrusion ? extrusion->height : 0.0f;
+    float anchor = (light->anchor == LIGHT_ANCHOR_TOP) ? extruded
+                                                       : (light->anchor == LIGHT_ANCHOR_MIDDLE ? 0.5f * extruded : 0.0f);
+    return fmaxf(0.0f, entity->z + anchor + light->height_offset);
+}
+
 // Add the live point lights that sit in `world_id` to `scene` (up to SCENE_MAX_POINT_LIGHTS), for the wall shading. A
 // light in another world is in other coordinates, so it does not shade these walls.
 static void CollectWorldPointLights(EntityId world_id, SceneLight *scene)
@@ -91,10 +105,12 @@ static void CollectWorldPointLights(EntityId world_id, SceneLight *scene)
         // Colour from 0 .. 255 to 0 .. 1, times the intensity, once here rather than per face.
         float scale = light->intensity / 255.0f;
         scene->points[scene->point_count++] = (ScenePointLight){.position = entity->anchor_position,
+                                                                .height = Lighting_PointLightHeight(light, entity),
                                                                 .radius = light->radius,
                                                                 .red = (float)light->colour.r * scale,
                                                                 .green = (float)light->colour.g * scale,
-                                                                .blue = (float)light->colour.b * scale};
+                                                                .blue = (float)light->colour.b * scale,
+                                                                .entity_id = light_entities[i]};
     }
 }
 

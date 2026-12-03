@@ -359,6 +359,7 @@ static void LitSolids_Flush(void)
         lights[i][0] = point->position.x;
         lights[i][1] = point->position.y;
         lights[i][2] = point->radius;
+        lights[i][3] = point->height;
         colours[i][0] = point->red;
         colours[i][1] = point->green;
         colours[i][2] = point->blue;

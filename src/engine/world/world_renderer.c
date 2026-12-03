@@ -1128,16 +1128,25 @@ static EntityDrawItem ResolveEntityDrawItem(const Newtonoid2d *newtonoid, const 
     return item;
 }
 
+// True when `entity` shows a point light's glow (a live POINT light with a glow above 0); its light through `out_light`.
+static bool EntityHasGlow(const Newtonoid2d *entity, const LightComponent **out_light)
+{
+    return Lighting_IsLivePointLight(entity->id, out_light, NULL) && (*out_light)->glow > 0.0f;
+}
+
 // Whether a draw item must wait for the depth pass. Under a tilted camera anything that stands up (standing sprites,
-// buildings) or floats (z > 0) can cover things behind it; top-down only airborne bodies, which must draw over the
-// ground. Everything else draws at once, in entity order, as before the queue existed.
+// buildings, a light's glow, which hangs at the light's height) or floats (z > 0) can cover things behind it; top-down
+// only airborne bodies, which must draw over the ground. Everything else draws at once, in entity order, as before the
+// queue existed.
 static bool EntityDrawItemIsDeferred(const EntityDrawItem *item, bool projective)
 {
     if (item->z > 0.0f)
     {
         return true;
     }
-    return projective && (item->kind == ENTITY_DRAW_UPRIGHT_SPRITE || item->kind == ENTITY_DRAW_BUILDING);
+    const LightComponent *glow_light = NULL;
+    return projective && (item->kind == ENTITY_DRAW_UPRIGHT_SPRITE || item->kind == ENTITY_DRAW_BUILDING ||
+                          EntityHasGlow(item->entity, &glow_light));
 }
 
 // Texture coordinates for a textured TOP surface, from the entity's LOCAL vertices (before rotation and placement), so
@@ -1293,6 +1302,14 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
                            const SceneLight *light)
 {
     const Newtonoid2d *entity = item->entity;
+    // An entity carrying a point light is not lit by it: the light sits in or on its body (a lamp post's top), and
+    // would light its walls from within.
+    SceneLight own_light;
+    if (light && EntityRegistry_GetLight(entity->id))
+    {
+        own_light = SceneLight_WithoutPointLight(light, entity->id);
+        light = &own_light;
+    }
     Matrix3x3 body_mtx = space_to_pixel_mtx;
     if (item->z > 0.0f)
     {
@@ -1380,6 +1397,21 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
         DrawEntityTop(entity, NULL, body_mtx, line_width, light, item->z);
         break;
     }
+
+    // A point light's visible source, after its body so it sits on its own lamp (and later, nearer bodies cover it).
+    const LightComponent *glow_light = NULL;
+    if (EntityHasGlow(entity, &glow_light))
+    {
+        float height = Lighting_PointLightHeight(glow_light, entity);
+        Matrix3x3 raised =
+            RaiseMatrix(space_to_pixel_mtx, HeightColumnForDrawing(space_to_pixel_mtx, height_column), height);
+        // The core in the light's colour times its intensity (above 1 it saturates toward white, as a bright bulb does).
+        float scale = fminf(glow_light->intensity, LIGHT_INTENSITY_MAX);
+        ColourRgba core = {(unsigned char)fminf(255.0f, (float)glow_light->colour.r * scale),
+                           (unsigned char)fminf(255.0f, (float)glow_light->colour.g * scale),
+                           (unsigned char)fminf(255.0f, (float)glow_light->colour.b * scale), 255};
+        DrawEmissiveGlow(raised, entity->anchor_position, glow_light->glow, core);
+    }
 }
 
 // Draw the shadow an airborne body casts: its footprint on the ground, under the raised body.
@@ -1391,25 +1423,40 @@ static void DrawEntityShadow(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pi
 }
 
 // Draw an entity's editor marks: the sun arrow or point-light reach of a light entity, and the debug gizmos (hull, AABB,
-// axes). They stay on the ground, where physics tests the body.
-static void DrawEntityGizmos(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx)
+// axes). They stay on the ground, where physics tests the body, except a raised point light's height line.
+static void DrawEntityGizmos(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx, Vector3d height_column)
 {
     // A sun shows which way it points: an arrow from the entity toward the light, so the heading can be read and aimed
-    // in the editor. A point light shows how far it reaches: a circle of its radius in its own colour.
+    // in the editor. A point light shows how far it reaches on the ground: a circle in its own colour, sqrt(r^2 - h^2)
+    // across for a light h up (none when it is too high to reach the ground), and, raised, a line up to the light.
     const LightComponent *entity_light = EntityRegistry_GetLight(newtonoid->id);
     if (entity_light && entity_light->type == LIGHT_TYPE_POINT)
     {
         const int segments = 48;
         ColourRgba reach_colour = {entity_light->colour.r, entity_light->colour.g, entity_light->colour.b, 160};
-        for (int i = 0; i < segments; i++)
+        float height = Lighting_PointLightHeight(entity_light, newtonoid);
+        float ground = (height < entity_light->radius)
+                           ? sqrtf((entity_light->radius * entity_light->radius) - (height * height))
+                           : 0.0f;
+        for (int i = 0; ground > 0.0f && i < segments; i++)
         {
-            float a0 = (6.2831853f * (float)i) / (float)segments;
-            float a1 = (6.2831853f * (float)(i + 1)) / (float)segments;
-            Vector2d p0 = {newtonoid->anchor_position.x + (cosf(a0) * entity_light->radius),
-                           newtonoid->anchor_position.y + (sinf(a0) * entity_light->radius)};
-            Vector2d p1 = {newtonoid->anchor_position.x + (cosf(a1) * entity_light->radius),
-                           newtonoid->anchor_position.y + (sinf(a1) * entity_light->radius)};
+            float a0 = ((2.0f * PI) * (float)i) / (float)segments;
+            float a1 = ((2.0f * PI) * (float)(i + 1)) / (float)segments;
+            Vector2d p0 = {newtonoid->anchor_position.x + (cosf(a0) * ground),
+                           newtonoid->anchor_position.y + (sinf(a0) * ground)};
+            Vector2d p1 = {newtonoid->anchor_position.x + (cosf(a1) * ground),
+                           newtonoid->anchor_position.y + (sinf(a1) * ground)};
             DrawTransformedLineV(p0, p1, space_to_pixel_mtx, reach_colour);
+        }
+        // The height line: from the ground under the light up to it (nothing under a flat camera, which has no up).
+        Matrix3x3 raised = RaiseMatrix(space_to_pixel_mtx, HeightColumnForDrawing(space_to_pixel_mtx, height_column),
+                                       height);
+        if (height > 0.0f && MatrixW_3x3_Vector2d(raised, newtonoid->anchor_position) >= CAMERA_NEAR_DEPTH_RATIO &&
+            MatrixW_3x3_Vector2d(space_to_pixel_mtx, newtonoid->anchor_position) >= CAMERA_NEAR_DEPTH_RATIO)
+        {
+            Vector2d top = TransformCoordinates(raised, newtonoid->anchor_position);
+            Gfx_DrawLine(TransformCoordinates(space_to_pixel_mtx, newtonoid->anchor_position), top, 1.0f, reach_colour);
+            Gfx_DrawCircle(top, 3.0f, reach_colour);
         }
     }
     else if (entity_light)
@@ -1486,7 +1533,7 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
         {
             DrawEntityBody(&item, space_to_pixel_mtx, height_column, light); // On the ground, or the queue is full
         }
-        DrawEntityGizmos(newtonoid, space_to_pixel_mtx);
+        DrawEntityGizmos(newtonoid, space_to_pixel_mtx, height_column);
     }
 
     // Queued items last, furthest first, so nearer ones overlap farther ones.
