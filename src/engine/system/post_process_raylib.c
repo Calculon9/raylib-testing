@@ -32,8 +32,10 @@ static int loc_dither = -1;
 static int loc_palette = -1;      // uPalette[16] (vec3)
 static int loc_palette_size = -1; // uPaletteSize: colours in use, 0 = no palette
 static int loc_palette_mode = -1; // uPaletteMode: 0 nearest, 1 ramp
-static int loc_crt = -1;          // uCrt: the CRT effect strengths (curve, scanline, grille, vignette)
-static int loc_crt_size = -1;     // uCrtSize: scanline spacing (rows), grille column width (pixels)
+static int loc_pattern = -1;      // uPattern: pattern type, spacing, thickness, darkness
+static int loc_screen = -1;       // uScreen: pattern angle (radians), mask type, mask width, mask strength
+static int loc_vignette = -1;     // uVignette: strength, radius, falloff, roundness
+static int loc_warp = -1;         // uWarp: curve, corner radius
 // The look's other settings, packed four to a vec4 (see post_process.fs for what each component is).
 static int loc_pixel = -1;       // uPixel: aspect, texels per retro pixel, chroma, soft
 static int loc_tone = -1;        // uTone: exposure, brightness, contrast, gamma
@@ -100,8 +102,10 @@ static void UseBackendShader(Shader shader)
     loc_palette = GetShaderLocation(backend_shader, "uPalette");
     loc_palette_size = GetShaderLocation(backend_shader, "uPaletteSize");
     loc_palette_mode = GetShaderLocation(backend_shader, "uPaletteMode");
-    loc_crt = GetShaderLocation(backend_shader, "uCrt");
-    loc_crt_size = GetShaderLocation(backend_shader, "uCrtSize");
+    loc_pattern = GetShaderLocation(backend_shader, "uPattern");
+    loc_screen = GetShaderLocation(backend_shader, "uScreen");
+    loc_vignette = GetShaderLocation(backend_shader, "uVignette");
+    loc_warp = GetShaderLocation(backend_shader, "uWarp");
     loc_pixel = GetShaderLocation(backend_shader, "uPixel");
     loc_tone = GetShaderLocation(backend_shader, "uTone");
     loc_tone2 = GetShaderLocation(backend_shader, "uTone2");
@@ -250,8 +254,22 @@ static void SetLookUniforms(const PostFxParams *p, float block)
     SetShaderValue(backend_shader, loc_finish, finish, SHADER_UNIFORM_VEC4);
     SetShaderValue(backend_shader, loc_time, &time, SHADER_UNIFORM_FLOAT);
 }
+// Send the screen effects (packed as post_process.fs reads them).
+static void SetEffectsUniforms(const PostFxEffects *e)
+{
+    const float degrees_to_radians = PI / 180.0f;
+    float pattern[4] = {(float)e->pattern, e->pattern_spacing, e->pattern_thickness, e->pattern_dark};
+    float screen[4] = {e->pattern_angle * degrees_to_radians, (float)e->mask, e->mask_width, e->mask_strength};
+    float vignette[4] = {e->vignette, e->vignette_radius, e->vignette_falloff, e->vignette_roundness};
+    float warp[2] = {e->curve, e->corner};
+    SetShaderValue(backend_shader, loc_pattern, pattern, SHADER_UNIFORM_VEC4);
+    SetShaderValue(backend_shader, loc_screen, screen, SHADER_UNIFORM_VEC4);
+    SetShaderValue(backend_shader, loc_vignette, vignette, SHADER_UNIFORM_VEC4);
+    SetShaderValue(backend_shader, loc_warp, warp, SHADER_UNIFORM_VEC2);
+}
+
 void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float scale, float block,
-                           const PostFxParams *params, const PostFxCrt *crt)
+                           const PostFxParams *params, const PostFxEffects *effects)
 {
     if (backend_current_slot < 0 || !IsRenderTextureValid(backend_targets[backend_current_slot]))
     {
@@ -268,21 +286,12 @@ void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float s
     Rectangle dest = {(float)region_origin.x, (float)region_origin.y, width * scale, height * scale};
     BeginScissorMode((int)region_origin.x, (int)region_origin.y, (int)region_size.x, (int)region_size.y);
     static const PostFxParams neutral = POSTFX_PARAMS_NEUTRAL; // Every setting neutral: the shader leaves the colours alone
-    if (params || crt)
+    static const PostFxEffects no_effects = POSTFX_EFFECTS_NEUTRAL; // Every effect off
+    if (params || effects)
     {
-        // Retro layer and / or the CRT effect: through the shader.
+        // Retro layer and / or the screen effects: through the shader.
         params = params ? params : &neutral;
-        float crt_value[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-        float crt_size[2] = {POSTFX_CRT_SCANLINE_SPACING, POSTFX_CRT_GRILLE_WIDTH};
-        if (crt)
-        {
-            crt_value[0] = crt->curve;
-            crt_value[1] = crt->scanline;
-            crt_value[2] = crt->grille;
-            crt_value[3] = crt->vignette;
-            crt_size[0] = crt->scanline_spacing;
-            crt_size[1] = crt->grille_width;
-        }
+        SetEffectsUniforms(effects ? effects : &no_effects);
         float tex_size[2] = {width, height};
         SetShaderValue(backend_shader, loc_tex_size, tex_size, SHADER_UNIFORM_VEC2);
         SetShaderValue(backend_shader, loc_levels, &params->colour_levels, SHADER_UNIFORM_FLOAT);
@@ -291,8 +300,6 @@ void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float s
         float palette_mode = (float)params->palette_mode;
         SetShaderValue(backend_shader, loc_palette_size, &palette_size, SHADER_UNIFORM_FLOAT);
         SetShaderValue(backend_shader, loc_palette_mode, &palette_mode, SHADER_UNIFORM_FLOAT);
-        SetShaderValue(backend_shader, loc_crt, crt_value, SHADER_UNIFORM_VEC4);
-        SetShaderValue(backend_shader, loc_crt_size, crt_size, SHADER_UNIFORM_VEC2);
         SetLookUniforms(params, block);
         if (params->palette_count > 0)
         {

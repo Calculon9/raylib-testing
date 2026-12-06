@@ -38,8 +38,8 @@
 #include "system/bloom.h"             // Bloom_Apply / Bloom_Shutdown
 #include "system/custom_filter.h"     // CustomFilter_Apply / CustomFilter_Shutdown
 
-// The settings hold the custom filter's tuning values, which it reads as one block.
-_Static_assert(GRAPHICS_CUSTOM_PARAMS == CUSTOM_FILTER_PARAMS, "The custom filter's tuning value counts must match");
+// The effects hold the custom filter's tuning values, which it reads as one block.
+_Static_assert(POSTFX_CUSTOM_PARAMS == CUSTOM_FILTER_PARAMS, "The custom filter's tuning value counts must match");
 #include "system/ui/confirm_dialog.h" // ConfirmDialog_IsOpen (modal hotkey gate)
 #include <stddef.h>
 #if defined(PLATFORM_WEB)
@@ -461,13 +461,13 @@ void DrawGameplayScreen(void)
     PostFX_EndScene();
     DrawUniverseLighting(); // World ambience and point lights over the world layer (nothing while no world is dark)
     // Your own filter (resources/shaders/custom.fs) over the lit world layer, before bloom so what it brightens blooms.
-    const GraphicsSettings *graphics = GraphicsSettings_Get();
-    if (graphics->custom)
+    const PostFxEffects effects = PostFX_GetEffects();
+    if (effects.custom == POSTFX_SWITCH_ON)
     {
-        CustomFilter_Apply(game_viewport.pixel_origin, viewport_size, graphics->custom_params);
+        CustomFilter_Apply(game_viewport.pixel_origin, viewport_size, effects.custom_params);
     }
     // Bloom on the finished, lit world layer (nothing while it is off), before the overlays so they stay crisp.
-    Bloom_Apply(game_viewport.pixel_origin, viewport_size, GraphicsSettings_ActiveBloomStrength(), graphics->bloom_size);
+    Bloom_Apply(game_viewport.pixel_origin, viewport_size, effects.bloom, (int)effects.bloom_size, effects.bloom_threshold);
     DrawUniverseOverlays(); // Editor overlays at native resolution, still clipped to the viewport
     Gfx_EndClip();
     DrawUI();

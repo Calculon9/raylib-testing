@@ -39,10 +39,12 @@ static const PostFxChoice s_palette_mode_choices[2] = {{"nearest", "NEAREST"}, {
 
 // One row per setting: key, kind, where it is, range, whole numbers, choices. The keys "pixel", "levels", "dither" and
 // "palette_mode" are the original styles.json names, so older files still load.
-#define NUMBER(KEY, MEMBER, MIN, MAX, WHOLE) {KEY, POSTFX_FIELD_NUMBER, offsetof(PostFxParams, MEMBER), MIN, MAX, WHOLE, NULL, 0}
+// TABLE_STRUCT names the struct the table being written describes (the macros read it where they are used).
+#define NUMBER(KEY, MEMBER, MIN, MAX, WHOLE) {KEY, POSTFX_FIELD_NUMBER, offsetof(TABLE_STRUCT, MEMBER), MIN, MAX, WHOLE, NULL, 0}
 #define CHOICE(KEY, MEMBER, CHOICES) \
-    {KEY, POSTFX_FIELD_CHOICE, offsetof(PostFxParams, MEMBER), 0.0f, 0.0f, false, CHOICES, (int)(sizeof CHOICES / sizeof CHOICES[0])}
-#define COLOUR(KEY, MEMBER) {KEY, POSTFX_FIELD_COLOUR, offsetof(PostFxParams, MEMBER), 0.0f, 1.0f, false, NULL, 0}
+    {KEY, POSTFX_FIELD_CHOICE, offsetof(TABLE_STRUCT, MEMBER), 0.0f, 0.0f, false, CHOICES, (int)(sizeof CHOICES / sizeof CHOICES[0])}
+#define COLOUR(KEY, MEMBER) {KEY, POSTFX_FIELD_COLOUR, offsetof(TABLE_STRUCT, MEMBER), 0.0f, 1.0f, false, NULL, 0}
+#define TABLE_STRUCT PostFxParams
 static const PostFxField s_fields[] = {
     // Pixels
     NUMBER("pixel", pixel_size, 1.0f, 64.0f, true),
@@ -93,6 +95,47 @@ static const PostFxField s_fields[] = {
     // Palette mapping (the palette colours themselves are not a table setting)
     CHOICE("palette_mode", palette_mode, s_palette_mode_choices),
 };
+#undef TABLE_STRUCT
+
+// The effects table (PostFxEffects), in the order the EFFECTS tab shows them.
+static const PostFxChoice s_pattern_choices[POSTFX_PATTERN_COUNT] = {
+    {"none", "NONE"}, {"lines", "LINES"}, {"grid", "GRID"}, {"dots", "DOTS"}};
+static const PostFxChoice s_mask_choices[POSTFX_MASK_COUNT] = {{"columns", "COLUMNS"}, {"slots", "SLOTS"}};
+static const PostFxChoice s_switch_choices[POSTFX_SWITCH_COUNT] = {{"off", "OFF"}, {"on", "ON"}};
+#define TABLE_STRUCT PostFxEffects
+static const PostFxField s_effects_fields[] = {
+    // Pattern
+    CHOICE("pattern", pattern, s_pattern_choices),
+    NUMBER("pattern_spacing", pattern_spacing, 1.0f, 64.0f, true),
+    NUMBER("pattern_thickness", pattern_thickness, 0.5f, 32.0f, false),
+    NUMBER("pattern_angle", pattern_angle, -180.0f, 180.0f, false),
+    NUMBER("pattern_dark", pattern_dark, 0.0f, 1.0f, false),
+    // Mask
+    CHOICE("mask", mask, s_mask_choices),
+    NUMBER("mask_width", mask_width, 1.0f, 8.0f, true),
+    NUMBER("mask_strength", mask_strength, 0.0f, 0.5f, false),
+    // Vignette
+    NUMBER("vignette", vignette, 0.0f, 50.0f, false),
+    NUMBER("vignette_radius", vignette_radius, 0.0f, 1.0f, false),
+    NUMBER("vignette_falloff", vignette_falloff, 0.5f, 8.0f, false),
+    NUMBER("vignette_roundness", vignette_roundness, 0.0f, 1.0f, false),
+    // Warp
+    NUMBER("curve", curve, 0.0f, 0.5f, false),
+    NUMBER("corner", corner, 0.0f, 0.25f, false),
+    // Glow
+    NUMBER("bloom", bloom, 0.0f, 1.0f, false),
+    NUMBER("bloom_threshold", bloom_threshold, 0.0f, 1.0f, false),
+    NUMBER("bloom_size", bloom_size, 1.0f, 6.0f, true),
+    // Cel
+    NUMBER("cel_bands", cel_bands, 0.0f, 8.0f, true),
+    // Custom filter
+    CHOICE("custom", custom, s_switch_choices),
+    NUMBER("custom_p1", custom_params[0], -100.0f, 100.0f, false),
+    NUMBER("custom_p2", custom_params[1], -100.0f, 100.0f, false),
+    NUMBER("custom_p3", custom_params[2], -100.0f, 100.0f, false),
+    NUMBER("custom_p4", custom_params[3], -100.0f, 100.0f, false),
+};
+#undef TABLE_STRUCT
 #undef NUMBER
 #undef CHOICE
 #undef COLOUR
@@ -106,28 +149,37 @@ const PostFxField *PostFX_Fields(int *out_count)
     return s_fields;
 }
 
-const PostFxField *PostFX_FindField(const char *key)
+const PostFxField *PostFX_EffectsFields(int *out_count)
 {
-    for (size_t i = 0; key && i < sizeof s_fields / sizeof s_fields[0]; i++)
+    if (out_count)
     {
-        if (!strcmp(s_fields[i].key, key))
+        *out_count = (int)(sizeof s_effects_fields / sizeof s_effects_fields[0]);
+    }
+    return s_effects_fields;
+}
+
+const PostFxField *PostFX_FindField(const PostFxField *fields, int count, const char *key)
+{
+    for (int i = 0; fields && key && i < count; i++)
+    {
+        if (!strcmp(fields[i].key, key))
         {
-            return &s_fields[i];
+            return &fields[i];
         }
     }
     return NULL;
 }
 
-void PostFX_ClampParams(PostFxParams *params)
+void PostFX_ClampFields(const PostFxField *fields, int count, void *values)
 {
-    if (!params)
+    if (!fields || !values)
     {
         return;
     }
-    unsigned char *base = (unsigned char *)params;
-    for (size_t i = 0; i < sizeof s_fields / sizeof s_fields[0]; i++)
+    unsigned char *base = (unsigned char *)values;
+    for (int i = 0; i < count; i++)
     {
-        const PostFxField *field = &s_fields[i];
+        const PostFxField *field = &fields[i];
         if (field->kind == POSTFX_FIELD_NUMBER)
         {
             float *value = (float *)(base + field->offset);
@@ -148,6 +200,15 @@ void PostFX_ClampParams(PostFxParams *params)
             }
         }
     }
+}
+
+void PostFX_ClampParams(PostFxParams *params)
+{
+    if (!params)
+    {
+        return;
+    }
+    PostFX_ClampFields(s_fields, (int)(sizeof s_fields / sizeof s_fields[0]), params);
     params->palette_count = (params->palette_count >= 2 && params->palette_count <= POSTFX_PALETTE_MAX)
                                 ? params->palette_count
                                 : 0;
@@ -158,6 +219,65 @@ bool PostFX_ParamsEqual(const PostFxParams *a, const PostFxParams *b)
     // Every member before the palette is 4 bytes, so the struct has no padding there and the bytes compare exactly.
     return memcmp(a, b, offsetof(PostFxParams, palette)) == 0 &&
            memcmp(a->palette, b->palette, sizeof a->palette[0] * (size_t)a->palette_count) == 0;
+}
+
+// ---- Effects -----------------------------------------------------------------------------------------------------
+
+static PostFxEffects live_effects = POSTFX_EFFECTS_NEUTRAL; // The live effects (every effect off by default)
+
+void PostFX_ClampEffects(PostFxEffects *effects)
+{
+    PostFX_ClampFields(s_effects_fields, (int)(sizeof s_effects_fields / sizeof s_effects_fields[0]), effects);
+}
+
+bool PostFX_EffectsEqual(const PostFxEffects *a, const PostFxEffects *b)
+{
+    return memcmp(a, b, sizeof *a) == 0; // Every member is 4 bytes, so there is no padding to differ
+}
+
+bool PostFX_EffectsUseScreen(const PostFxEffects *e)
+{
+    return (e->pattern != POSTFX_PATTERN_NONE && e->pattern_dark > 0.0f) || e->mask_strength > 0.0f ||
+           e->vignette > 0.0f || e->curve > 0.0f;
+}
+
+int PostFX_ActiveCelBands(void)
+{
+    return (live_effects.cel_bands >= 2.0f) ? (int)live_effects.cel_bands : 0;
+}
+
+PostFxEffects PostFX_GetEffects(void)
+{
+    return live_effects;
+}
+
+void PostFX_SetEffects(const PostFxEffects *effects)
+{
+    if (effects)
+    {
+        live_effects = *effects;
+        PostFX_ClampEffects(&live_effects);
+    }
+}
+
+void PostFX_SetEffectsPreset(int preset)
+{
+    const EffectsPreset *found = EffectsCatalogue_Get(preset);
+    static const PostFxEffects off = POSTFX_EFFECTS_NEUTRAL;
+    live_effects = found ? found->effects : off;
+}
+
+int PostFX_GetEffectsPreset(void)
+{
+    int count = EffectsCatalogue_Count();
+    for (int i = 0; i < count; i++)
+    {
+        if (PostFX_EffectsEqual(&live_effects, &EffectsCatalogue_Get(i)->effects))
+        {
+            return i;
+        }
+    }
+    return POSTFX_STYLE_CUSTOM;
 }
 
 // The look of one layer of the scene: whether it goes through the low-res pass, and with which parameters.
@@ -176,8 +296,7 @@ static bool layer_retro = false;      // ... a low-res retro target (false: a su
 static LayerStyle layer_style = {0};  // Style of the open layer
 static float layer_scale = 1.0f;      // Window pixels per texel of the open layer's target (< 1 when supersampled)
 static float render_scale = 1.0f;     // Supersampling of OFF layers (PostFX_SetRenderScale); 1 = none
-static PostFxCrt crt_effects = {0};   // The CRT effects (PostFX_SetCrt), on top of every layer; all 0 = none
-static bool layer_crt = false;        // The open layer is presented with them (fixed when it opens)
+static bool layer_screen = false;     // The open layer is presented with the screen effects (fixed when it opens)
 static float layer_block = 1.0f;      // Target texels per retro pixel, each way (2 with SOFT sampling, else 1)
 static Vector2d scene_origin = {0};   // Window-pixel top-left of the scene region
 static Vector2d scene_size = {0};     // Window-pixel size of the scene region
@@ -265,18 +384,6 @@ int PostFX_NextStyle(void)
     int current = PostFX_GetStyle();
     // CUSTOM steps to OFF; styles step to the next (wrapping back to OFF).
     return current == POSTFX_STYLE_CUSTOM ? POSTFX_STYLE_OFF : (current + 1) % StyleCatalogue_Count();
-}
-
-void PostFX_SetCrt(PostFxCrt crt)
-{
-    crt_effects = crt;
-}
-
-// True when any CRT effect is on.
-static bool AnyCrtEffect(void)
-{
-    return crt_effects.curve > 0.0f || crt_effects.scanline > 0.0f || crt_effects.grille > 0.0f ||
-           crt_effects.vignette > 0.0f;
 }
 
 void PostFX_SetRenderScale(float scale)
@@ -396,11 +503,11 @@ static void OpenLayer(void)
 {
     layer_active = false;
     layer_retro = layer_style.enabled && post_loaded; // A retro style needs the shader; without it the layer is plain
-    layer_crt = AnyCrtEffect() && post_loaded;        // So do the CRT effects
+    layer_screen = PostFX_EffectsUseScreen(&live_effects) && post_loaded; // So do the screen effects
     float scale = layer_retro ? (float)ScaleForParams(&layer_style.params) : 1.0f / render_scale;
-    if (!layer_retro && !layer_crt && render_scale == 1.0f)
+    if (!layer_retro && !layer_screen && render_scale == 1.0f)
     {
-        return; // Plain layer, no supersampling and no CRT effect: straight to the screen.
+        return; // Plain layer, no supersampling and no screen effect: straight to the screen.
     }
     // SOFT sampling: the retro layer is drawn at twice the density (two texels per retro pixel each way) and the shader
     // averages each 2 x 2 block into its retro pixel (one smoothly filtered sample at the block's centre).
@@ -437,9 +544,9 @@ static void CloseLayer(void)
     layer_active = false;
     Gfx_SetMinLineWidth(0.0f); // Draws after this point are no longer low-res: lines keep their own width.
     PostFXBackend_EndTarget();
-    // Block 0 tells the shader the layer has no retro pixels to snap to (CRT effects only, or supersampling).
+    // Block 0 tells the shader the layer has no retro pixels to snap to (screen effects only, or supersampling).
     PostFXBackend_Present(scene_origin, scene_size, layer_scale, layer_retro ? layer_block : 0.0f,
-                          layer_retro ? &layer_style.params : NULL, layer_crt ? &crt_effects : NULL);
+                          layer_retro ? &layer_style.params : NULL, layer_screen ? &live_effects : NULL);
 }
 
 void PostFX_BeginScene(Vector2d pixel_origin, Vector2d pixel_end)

@@ -16,8 +16,7 @@ UNIVERSE RENDERER MODULE
 #include "world/world_internal.h"     // ResolveWorldToPixelMatrix, ResolveWorldHeightColumn
 #include "world/lighting.h"           // Lighting_ResolveForWorld
 #include "editor/geometry_editor.h"   // GeometryEditor_DrawHandles
-#include "system/graphics_settings.h" // GraphicsSettings_ActiveCelBands (the cel shading effect)
-#include "system/post_process.h"      // PostFX_SelectWorldStyle (per-world render styles)
+#include "system/post_process.h"      // PostFX_SelectWorldStyle (per-world render styles), PostFX_ActiveCelBands
 #include "system/light_map.h"     // The point-light pass (UniverseRenderer_DrawLighting)
 #include "entities/entity_registry.h" // EntityRegistry_GetLightEntities / GetLight / GetEntity / GetEntityWorldId
 #include "entities/entity_flags.h"    // ENTITY_STATUS_FLAG_ALIVE
@@ -183,7 +182,7 @@ static void DrawUniverseWorlds(Universe *u)
     PostFX_SelectWorldStyle(WORLD_STYLE_INHERIT);
     Matrix3x3 universe_to_pixel_mtx = ResolveWorldToPixelMatrix(&u->root_world, &u->camera);
     SceneLight root_light = Lighting_ResolveForWorld(u, &u->root_world);
-    root_light.shade_bands = GraphicsSettings_ActiveCelBands(); // Cel shading effect (0 = smooth)
+    root_light.shade_bands = PostFX_ActiveCelBands(); // Cel shading effect (0 = smooth)
     DrawNewtonoids(&u->root_world.objects, universe_to_pixel_mtx, ResolveWorldHeightColumn(&u->root_world, &u->camera), &root_light);
     GeometryEditor_DrawHandles(&u->root_world, &u->camera);
     for (int i = 0; i < world_count; i++)

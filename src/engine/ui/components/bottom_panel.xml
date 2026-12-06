@@ -17,46 +17,78 @@
         <Option text="EFFECTS" view="effects_view" width="hug" />
     </ViewSelector>
 
-    <!-- STYLES: a chip per style of the style catalogue (OFF + up to 24 from resources/styles.json). C fills the  -->
-    <!-- labels, wires the clicks and a binding that highlights the live style (none = edited values), and hides   -->
-    <!-- the unused slots (a disabled element takes no space). Under them, SAVE AS STYLE saves the live values as a -->
-    <!-- style under the typed Name (a style of that name is replaced; spaces become _ and capitals small) and      -->
-    <!-- REVERT goes back to the chosen style, dropping the edits made in SETTINGS.                                -->
+    <!-- STYLES: two pickers side by side. Styles: a chip per render style (OFF + up to 24 from resources/styles.json). -->
+    <!-- Effects: a chip per effects preset (OFF + up to 16 from the same file's "effects" array). C fills the labels,  -->
+    <!-- wires the clicks and a binding that highlights the live entry (none = edited values), and hides the unused    -->
+    <!-- slots (a disabled element takes no space). Under each, SAVE AS saves the live values under the typed Name (an -->
+    <!-- entry of that name is replaced; spaces become _ and capitals small) and REVERT goes back to the chosen entry,   -->
+    <!-- dropping the edits made in SETTINGS or EFFECTS. A style may name an effects preset ("effects" in the file);    -->
+    <!-- choosing it then applies that preset too.                                                                    -->
     <View id="styles_view" scroll="y" style="sheet">
-        <Container id="style_card_styles" style="card">
-            <Label text="Styles" style="title" />
-            <Container id="style_chips" width="fill" height="hug" style="chip-grid" columns="8">
-                <Button type="simple" id="style_0" text="" />
-                <Button type="simple" id="style_1" text="" />
-                <Button type="simple" id="style_2" text="" />
-                <Button type="simple" id="style_3" text="" />
-                <Button type="simple" id="style_4" text="" />
-                <Button type="simple" id="style_5" text="" />
-                <Button type="simple" id="style_6" text="" />
-                <Button type="simple" id="style_7" text="" />
-                <Button type="simple" id="style_8" text="" />
-                <Button type="simple" id="style_9" text="" />
-                <Button type="simple" id="style_10" text="" />
-                <Button type="simple" id="style_11" text="" />
-                <Button type="simple" id="style_12" text="" />
-                <Button type="simple" id="style_13" text="" />
-                <Button type="simple" id="style_14" text="" />
-                <Button type="simple" id="style_15" text="" />
-                <Button type="simple" id="style_16" text="" />
-                <Button type="simple" id="style_17" text="" />
-                <Button type="simple" id="style_18" text="" />
-                <Button type="simple" id="style_19" text="" />
-                <Button type="simple" id="style_20" text="" />
-                <Button type="simple" id="style_21" text="" />
-                <Button type="simple" id="style_22" text="" />
-                <Button type="simple" id="style_23" text="" />
-                <Button type="simple" id="style_24" text="" />
+        <Container id="styles_columns" layout="inline" width="fill" height="hug" padding="0">
+            <Container id="style_card_styles" style="card">
+                <Label text="Styles" style="title" />
+                <Container id="style_chips" width="fill" height="hug" style="chip-grid" columns="5">
+                    <Button type="simple" id="style_0" text="" />
+                    <Button type="simple" id="style_1" text="" />
+                    <Button type="simple" id="style_2" text="" />
+                    <Button type="simple" id="style_3" text="" />
+                    <Button type="simple" id="style_4" text="" />
+                    <Button type="simple" id="style_5" text="" />
+                    <Button type="simple" id="style_6" text="" />
+                    <Button type="simple" id="style_7" text="" />
+                    <Button type="simple" id="style_8" text="" />
+                    <Button type="simple" id="style_9" text="" />
+                    <Button type="simple" id="style_10" text="" />
+                    <Button type="simple" id="style_11" text="" />
+                    <Button type="simple" id="style_12" text="" />
+                    <Button type="simple" id="style_13" text="" />
+                    <Button type="simple" id="style_14" text="" />
+                    <Button type="simple" id="style_15" text="" />
+                    <Button type="simple" id="style_16" text="" />
+                    <Button type="simple" id="style_17" text="" />
+                    <Button type="simple" id="style_18" text="" />
+                    <Button type="simple" id="style_19" text="" />
+                    <Button type="simple" id="style_20" text="" />
+                    <Button type="simple" id="style_21" text="" />
+                    <Button type="simple" id="style_22" text="" />
+                    <Button type="simple" id="style_23" text="" />
+                    <Button type="simple" id="style_24" text="" />
+                </Container>
+                <Label text="Name" />
+                <Container id="style_save_row" layout="inline" width="fill" height="hug" padding="0" gap="5,0">
+                    <Textbox id="style_save_name" type="text" io="safe" width="fill" binding="style.save_name" />
+                    <Button type="simple" id="style_save" text="SAVE AS STYLE" width="hug" />
+                    <Button type="simple" id="style_revert" text="REVERT" width="hug" />
+                </Container>
             </Container>
-            <Label text="Name" />
-            <Container id="style_save_row" layout="inline" width="fill" height="hug" padding="0" gap="5,0">
-                <Textbox id="style_save_name" type="text" io="safe" width="fill" binding="style.save_name" />
-                <Button type="simple" id="style_save" text="SAVE AS STYLE" width="hug" />
-                <Button type="simple" id="style_revert" text="REVERT" width="hug" />
+            <Container id="style_card_effects" style="card">
+                <Label text="Effects" style="title" />
+                <Container id="effects_chips" width="fill" height="hug" style="chip-grid" columns="5">
+                    <Button type="simple" id="effects_0" text="" />
+                    <Button type="simple" id="effects_1" text="" />
+                    <Button type="simple" id="effects_2" text="" />
+                    <Button type="simple" id="effects_3" text="" />
+                    <Button type="simple" id="effects_4" text="" />
+                    <Button type="simple" id="effects_5" text="" />
+                    <Button type="simple" id="effects_6" text="" />
+                    <Button type="simple" id="effects_7" text="" />
+                    <Button type="simple" id="effects_8" text="" />
+                    <Button type="simple" id="effects_9" text="" />
+                    <Button type="simple" id="effects_10" text="" />
+                    <Button type="simple" id="effects_11" text="" />
+                    <Button type="simple" id="effects_12" text="" />
+                    <Button type="simple" id="effects_13" text="" />
+                    <Button type="simple" id="effects_14" text="" />
+                    <Button type="simple" id="effects_15" text="" />
+                    <Button type="simple" id="effects_16" text="" />
+                </Container>
+                <Label text="Name" />
+                <Container id="effects_save_row" layout="inline" width="fill" height="hug" padding="0" gap="5,0">
+                    <Textbox id="effects_save_name" type="text" io="safe" width="fill" binding="fx.save_name" />
+                    <Button type="simple" id="effects_save" text="SAVE AS EFFECTS" width="hug" />
+                    <Button type="simple" id="effects_revert" text="REVERT" width="hug" />
+                </Container>
             </Container>
         </Container>
     </View>
@@ -157,55 +189,71 @@
         </Container>
     </View>
 
-    <!-- EFFECTS: independent of the style and combinable with any of it (saved in settings.json). One card per    -->
-    <!-- effect: its ON chip (fx_<name>, bound fx.<name> for its highlight; C wires the click) and its values       -->
-    <!-- (fx.<value>, clamped by the setting). A value is kept while its effect is off.                            -->
+    <!-- EFFECTS: the live effects, on top of any style (PostFxEffects in post_process.h). Every value is a row of the  -->
+    <!-- effects table (PostFX_EffectsFields in post_process.c): a number field is bound as fx.<key> (id fx_<key>), a  -->
+    <!-- choice is a row of blank chip slots fx_<key>_<n> that C labels and wires. A strength of 0 turns its effect    -->
+    <!-- off; the other values are kept. Pattern, Mask, Vignette and Warp are screen steps in window pixels (CRT       -->
+    <!-- scanlines: LINES, Spacing 3, Thick 1, Dark 0.22; an aperture grille: COLUMNS, Width 1, Tint 0.05).            -->
     <View id="effects_view" enabled="false" scroll="y" style="sheet">
         <Container id="fx_columns" layout="inline" width="fill" height="hug" padding="0">
-            <!-- Curve: bends the screen edges, with rounded black corners. -->
-            <Container id="fx_card_curve" style="card">
-                <Label text="Curve" style="title" />
-                <Button type="simple" id="fx_curve" text="ON" width="fill" binding="fx.curve" />
-                <TextField id="fx_curve_strength" label="Bulge" type="float" io="safe" field-layout="inline" binding="fx.curve_strength" />
+            <!-- Pattern: lines, a grid or dots that darken what they cover (Spacing apart, Thick across, turned by Angle). -->
+            <Container id="fx_card_pattern" style="card">
+                <Label text="Pattern" style="title" />
+                <Container id="fx_pattern_chips" width="fill" height="hug" style="chip-grid">
+                    <Button type="simple" id="fx_pattern_0" text="" />
+                    <Button type="simple" id="fx_pattern_1" text="" />
+                    <Button type="simple" id="fx_pattern_2" text="" />
+                    <Button type="simple" id="fx_pattern_3" text="" />
+                </Container>
+                <TextField id="fx_pattern_spacing" label="Spacing" type="float" io="safe" field-layout="inline" unit="px" binding="fx.pattern_spacing" />
+                <TextField id="fx_pattern_thickness" label="Thick" type="float" io="safe" field-layout="inline" unit="px" binding="fx.pattern_thickness" />
+                <TextField id="fx_pattern_angle" label="Angle" type="float" io="safe" field-layout="inline" unit="deg" binding="fx.pattern_angle" />
+                <TextField id="fx_pattern_dark" label="Dark" type="float" io="safe" field-layout="inline" binding="fx.pattern_dark" />
             </Container>
-            <!-- Scanlines: darkens one window row in every Spacing rows. -->
-            <Container id="fx_card_scanlines" style="card">
-                <Label text="Scanlines" style="title" />
-                <Button type="simple" id="fx_scanlines" text="ON" width="fill" binding="fx.scanlines" />
-                <TextField id="fx_scanline_strength" label="Dark" type="float" io="safe" field-layout="inline" binding="fx.scanline_strength" />
-                <TextField id="fx_scanline_spacing" label="Spacing" type="integer" io="safe" field-layout="inline" unit="px" binding="fx.scanline_spacing" />
+            <!-- Mask: window columns favouring red, green and blue in turn (COLUMNS: an aperture grille; SLOTS: a slot mask). -->
+            <Container id="fx_card_mask" style="card">
+                <Label text="Mask" style="title" />
+                <Container id="fx_mask_chips" width="fill" height="hug" style="chip-grid">
+                    <Button type="simple" id="fx_mask_0" text="" />
+                    <Button type="simple" id="fx_mask_1" text="" />
+                </Container>
+                <TextField id="fx_mask_width" label="Width" type="float" io="safe" field-layout="inline" unit="px" binding="fx.mask_width" />
+                <TextField id="fx_mask_strength" label="Tint" type="float" io="safe" field-layout="inline" binding="fx.mask_strength" />
             </Container>
-            <!-- Grille: red, green and blue window columns, each Width pixels wide. -->
-            <Container id="fx_card_grille" style="card">
-                <Label text="Grille" style="title" />
-                <Button type="simple" id="fx_grille" text="ON" width="fill" binding="fx.grille" />
-                <TextField id="fx_grille_strength" label="Tint" type="float" io="safe" field-layout="inline" binding="fx.grille_strength" />
-                <TextField id="fx_grille_width" label="Width" type="integer" io="safe" field-layout="inline" unit="px" binding="fx.grille_width" />
-            </Container>
-            <!-- Vignette: darkens the screen towards its edges. -->
+            <!-- Vignette: darkens beyond Radius from the centre, growing as the distance to the power Falloff (2 a soft -->
+            <!-- fade; a high Dark with Falloff 1 a hard porthole). Round 0 follows the screen's shape, 1 a circle.      -->
             <Container id="fx_card_vignette" style="card">
                 <Label text="Vignette" style="title" />
-                <Button type="simple" id="fx_vignette" text="ON" width="fill" binding="fx.vignette" />
-                <TextField id="fx_vignette_strength" label="Dark" type="float" io="safe" field-layout="inline" binding="fx.vignette_strength" />
+                <TextField id="fx_vignette" label="Dark" type="float" io="safe" field-layout="inline" binding="fx.vignette" />
+                <TextField id="fx_vignette_radius" label="Radius" type="float" io="safe" field-layout="inline" binding="fx.vignette_radius" />
+                <TextField id="fx_vignette_falloff" label="Falloff" type="float" io="safe" field-layout="inline" binding="fx.vignette_falloff" />
+                <TextField id="fx_vignette_roundness" label="Round" type="float" io="safe" field-layout="inline" binding="fx.vignette_roundness" />
             </Container>
-            <!-- Cel: snaps the shading of solids to Bands tones. -->
+            <!-- Warp: the screen bulges like a CRT tube (Curve), with rounded black corners (Corner). -->
+            <Container id="fx_card_warp" style="card">
+                <Label text="Warp" style="title" />
+                <TextField id="fx_curve" label="Curve" type="float" io="safe" field-layout="inline" binding="fx.curve" />
+                <TextField id="fx_corner" label="Corner" type="float" io="safe" field-layout="inline" binding="fx.corner" />
+            </Container>
+            <!-- Glow (bloom): what is brighter than Threshold glows (Strength 0 .. 1); Size is blur passes, 1 .. 6. -->
+            <Container id="fx_card_glow" style="card">
+                <Label text="Glow" style="title" />
+                <TextField id="fx_bloom" label="Strength" type="float" io="safe" field-layout="inline" binding="fx.bloom" />
+                <TextField id="fx_bloom_threshold" label="Thresh" type="float" io="safe" field-layout="inline" binding="fx.bloom_threshold" />
+                <TextField id="fx_bloom_size" label="Size" type="float" io="safe" field-layout="inline" binding="fx.bloom_size" />
+            </Container>
+            <!-- Cel: the shading of solids snaps to Bands tones (below 2 = smooth). -->
             <Container id="fx_card_cel" style="card">
                 <Label text="Cel" style="title" />
-                <Button type="simple" id="fx_cel" text="ON" width="fill" binding="fx.cel" />
-                <TextField id="fx_cel_bands" label="Bands" type="integer" io="safe" field-layout="inline" binding="fx.cel_bands" />
-            </Container>
-            <!-- Bloom: near-white parts of the world (light sources, overbright light) glow, Strength 0 .. 1 and Size   -->
-            <!-- 1 .. 6 blur passes (the glow's reach grows as their square root).                                     -->
-            <Container id="fx_card_bloom" style="card">
-                <Label text="Bloom" style="title" />
-                <Button type="simple" id="fx_bloom" text="ON" width="fill" binding="fx.bloom" />
-                <TextField id="fx_bloom_strength" label="Strength" type="float" io="safe" field-layout="inline" binding="fx.bloom_strength" />
-                <TextField id="fx_bloom_size" label="Size" type="integer" io="safe" field-layout="inline" binding="fx.bloom_size" />
+                <TextField id="fx_cel_bands" label="Bands" type="float" io="safe" field-layout="inline" binding="fx.cel_bands" />
             </Container>
             <!-- Custom: your own filter, src/resources/shaders/custom.fs (F5 recompiles it); P1 .. P4 are its uParams. -->
             <Container id="fx_card_custom" style="card">
                 <Label text="Custom" style="title" />
-                <Button type="simple" id="fx_custom" text="ON" width="fill" binding="fx.custom" />
+                <Container id="fx_custom_chips" width="fill" height="hug" style="chip-grid">
+                    <Button type="simple" id="fx_custom_0" text="" />
+                    <Button type="simple" id="fx_custom_1" text="" />
+                </Container>
                 <TextField id="fx_custom_p1" label="P1" type="float" io="safe" field-layout="inline" binding="fx.custom_p1" />
                 <TextField id="fx_custom_p2" label="P2" type="float" io="safe" field-layout="inline" binding="fx.custom_p2" />
                 <TextField id="fx_custom_p3" label="P3" type="float" io="safe" field-layout="inline" binding="fx.custom_p3" />

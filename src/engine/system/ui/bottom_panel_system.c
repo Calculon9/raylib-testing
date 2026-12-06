@@ -4,28 +4,27 @@ BOTTOM PANEL SYSTEM MODULE (implementation)
 *
 The bottom host (bottom_panel.xml on bottom_panel_viewport): everything about how the world is drawn.
 *
-STYLES tab: picks a style of the style catalogue (one chip per style), saves the live values as a
-style of styles.json (StyleCatalogue_Save) or reverts to the chosen style. SETTINGS tab: shows and
-edits every setting of the live style (post_process.h) through the settings table
-(PostFX_Fields), so the tab carries no code per setting. Editing a value makes a custom look (no style
-chip is then highlighted) and turns the pass on, so it shows at once.
+STYLES tab: two pickers, one for the render style and one for the effects preset. Each has a chip per
+catalogue entry, a Name field, SAVE AS and REVERT (Picker_* below, one implementation for both).
+SETTINGS tab: every setting of the live style (post_process.h). EFFECTS tab: every setting of the live
+effects. Both are shown and edited through their settings table (PostFX_Fields / PostFX_EffectsFields)
+by one implementation (Values_* below), so the tabs carry no code per setting.
 *
-EFFECTS tab: the effects that apply on top of any style (system/graphics_settings.h, saved in
-settings.json): each card's ON chip and its tuning values, through two small tables (StyleTab_*
-above, Effects_* below).
+Editing a style value makes a custom look (no style chip is then highlighted) and turns the pass on,
+so it shows at once; editing an effects value makes custom effects in the same way. Neither is saved
+until SAVE AS.
 *
 **********************************************************************************************/
 #include "system/ui/bottom_panel_system.h"
 
-#include <ctype.h>  // tolower (style names)
-#include <math.h>   // isfinite, lroundf
+#include <ctype.h>  // tolower (saved names)
 #include <stdint.h> // intptr_t (chip keys)
 #include <stdio.h>  // snprintf (element ids)
 #include <string.h>
 #include "colour/colour.h"            // Colour_FormatText / Colour_ParseText (colour settings)
-#include "system/graphics_settings.h" // The chosen style and the effects
+#include "system/graphics_settings.h" // The chosen style and effects preset
 #include "system/post_process.h"
-#include "system/style_catalogue.h"         // The style chips, StyleCatalogue_Save
+#include "system/style_catalogue.h"         // The chips, StyleCatalogue_Save / EffectsCatalogue_Save
 #include "system/ui/world_manager_system.h" // WorldManager_RefreshStyleChips
 #include "system/ui/panel_shared.h"
 #include "system/ui/ui_loader.h"
@@ -37,162 +36,125 @@ above, Effects_* below).
 static ViewHostSystem *bottom_panel = NULL;
 
 // ----------------------------------------------------------------------------------------
-// STYLES tab (pick, SAVE AS STYLE, REVERT)
+// Value sets: the SETTINGS and EFFECTS tabs
 // ----------------------------------------------------------------------------------------
+// A value set is one settings table and the live struct it describes. A number or colour setting is a field bound as
+// "<prefix>.<key>" with id "<prefix>_<key>"; a choice is a row of chip slots with ids "<prefix>_<key>_<n>", labelled and
+// wired here. Every binding key packs the set, the table row and (for a chip) the choice:
+// key = (set x VALUES_MAX_FIELDS + row) x VALUES_CHIP_STRIDE + choice.
 
-// The style chip slots in the markup (style_0 .. style_24): one per possible catalogue entry. Slot i applies style i;
-// style_chip_index[i] == i is its click user data.
-#define STYLE_CHIP_COUNT STYLE_CATALOGUE_MAX
-#define STYLE_NAME_TEXT 64 // Bytes of the typed name (longer than a style name, so an over-long one is reported)
+#define VALUES_CHIP_STRIDE 16 // Above any setting's choice count
+#define VALUES_MAX_FIELDS 64  // Above either table's length
+#define VALUES_COLOUR_TEXT 16 // Bytes of a colour field's text ("#RRGGBB" and the terminator)
 
-static int style_chip_index[STYLE_CHIP_COUNT];
-static char style_save_name[STYLE_NAME_TEXT]; // The Name field's text
-
-// Query for a style chip's highlight (the key is its catalogue index): 1 while it is the live style, which the binding
-// refresh shows as ACTIVE, else 0 (INACTIVE).
-static BindingValue StyleTab_QueryStyleChip(int key)
+// The live values of either set, so one buffer holds whichever is being edited.
+typedef union LiveValues
 {
-    return (BindingValue){ .type = BIND_INT, .as.i = ((int)PostFX_GetStyle() == key) ? 1 : 0 };
+    PostFxParams params;
+    PostFxEffects effects;
+} LiveValues;
+
+// Copy the live style values into `out`.
+static void Values_ReadStyle(LiveValues *out)
+{
+    out->params = PostFX_GetParams();
 }
 
-// A style chip was clicked: apply the style it carries (OFF turns the pass off) and remember it as the start-up style.
-static void StyleTab_HandleStyleChipClick(UIElement *chip)
+// Replace the live style values (clamped), and turn the pass on so the change shows at once.
+static void Values_WriteStyle(const LiveValues *in)
 {
-    if (chip && chip->interaction_user_data)
+    PostFX_SetParams(&in->params);
+    PostFX_SetEnabled(true);
+}
+
+// Copy the live effects into `out`.
+static void Values_ReadEffects(LiveValues *out)
+{
+    out->effects = PostFX_GetEffects();
+}
+
+// Replace the live effects (clamped).
+static void Values_WriteEffects(const LiveValues *in)
+{
+    PostFX_SetEffects(&in->effects);
+}
+
+typedef enum ValueSetId
+{
+    VALUES_STYLE = 0,
+    VALUES_EFFECTS,
+    VALUES_SET_COUNT
+} ValueSetId;
+
+// One value set: its markup prefixes, its table and how the live struct is read and replaced.
+typedef struct ValueSet
+{
+    const char *binding_prefix; // "style." / "fx."
+    const char *id_prefix;      // "style_" / "fx_"
+    const PostFxField *(*fields)(int *out_count);
+    void (*read)(LiveValues *out);
+    void (*write)(const LiveValues *in);
+} ValueSet;
+
+static const ValueSet value_sets[VALUES_SET_COUNT] = {
+    {"style.", "style_", PostFX_Fields, Values_ReadStyle, Values_WriteStyle},
+    {"fx.", "fx_", PostFX_EffectsFields, Values_ReadEffects, Values_WriteEffects},
+};
+
+static char values_colour_text[VALUES_SET_COUNT][VALUES_MAX_FIELDS][VALUES_COLOUR_TEXT]; // Colour field text
+
+// The table row a key names (and its set through *out_set), or NULL.
+static const PostFxField *Values_Field(int key, const ValueSet **out_set)
+{
+    int set = key / (VALUES_MAX_FIELDS * VALUES_CHIP_STRIDE);
+    int row = (key / VALUES_CHIP_STRIDE) % VALUES_MAX_FIELDS;
+    if (set < 0 || set >= VALUES_SET_COUNT)
     {
-        GraphicsSettings_SetRenderStyle(*(const int *)chip->interaction_user_data);
+        return NULL;
     }
-}
-
-// Fill one chip slot per catalogue style (label, click, highlight binding) and hide the rest. Safe to call again when
-// the catalogue changes (each chip's binding is replaced).
-static void StyleTab_RegisterStyleChips(UIElement *root)
-{
-    int style_count = StyleCatalogue_Count();
-    for (int i = 0; i < STYLE_CHIP_COUNT; i++)
-    {
-        char chip_id[16];
-        snprintf(chip_id, sizeof chip_id, "style_%d", i);
-        UIElement *chip = PanelShared_Find(root, "BottomPanel", chip_id);
-        style_chip_index[i] = i;
-        if (i < style_count)
-        {
-            PanelShared_SetupBoundChip(chip, StyleCatalogue_Get(i)->label, StyleTab_HandleStyleChipClick,
-                                       &style_chip_index[i], StyleTab_QueryStyleChip, i);
-        }
-        SetEnabledState(chip, i < style_count);
-    }
-}
-
-// Query for the Name field: the typed text.
-static BindingValue StyleTab_QuerySaveName(int key)
-{
-    (void)key;
-    return (BindingValue){ .type = BIND_STRING, .as.s = style_save_name };
-}
-
-// Commit the Name field: keep the typed text as it is (it is checked when saved).
-static bool StyleTab_WriteSaveName(int key, BindingValue value)
-{
-    (void)key;
-    if (value.type != BIND_STRING || !value.as.s)
-    {
-        return false;
-    }
-    snprintf(style_save_name, sizeof style_save_name, "%s", value.as.s);
-    return true;
-}
-
-// SAVE AS STYLE was clicked: save the live values as the style named in the Name field (capitals made small, spaces
-// made _), then choose it, so its chip is highlighted and it is the start-up style. The style chips here and in the
-// World Manager are re-labelled, as a new style adds a chip. A bad name or a failed save is reported in the log and
-// changes nothing.
-static void StyleTab_HandleSaveClick(UIElement *button)
-{
-    (void)button;
-    char name[STYLE_NAME_TEXT];
-    size_t length = 0;
-    for (const char *c = style_save_name; *c && length + 1 < sizeof name; c++)
-    {
-        name[length++] = (*c == ' ') ? '_' : (char)tolower((unsigned char)*c);
-    }
-    name[length] = '\0';
-
-    PostFxParams params = PostFX_GetParams();
-    int index = StyleCatalogue_Save(name, &params);
-    if (index > STYLE_INDEX_OFF)
-    {
-        GraphicsSettings_SetRenderStyle(index); // Applied (the values as saved) and remembered
-        if (bottom_panel)
-        {
-            StyleTab_RegisterStyleChips(bottom_panel->root);
-            UpdateUISpace(bottom_panel->root, bottom_panel->seed_box); // A shown slot changes the layout
-        }
-        WorldManager_RefreshStyleChips();
-    }
-}
-
-// REVERT was clicked: apply the chosen style again (the last style chip clicked, or the start-up style), dropping the
-// edits made since.
-static void StyleTab_HandleRevertClick(UIElement *button)
-{
-    (void)button;
-    GraphicsSettings_SetRenderStyle(GraphicsSettings_Get()->render_style);
-}
-
-// ----------------------------------------------------------------------------------------
-// SETTINGS tab: the live style's values
-// ----------------------------------------------------------------------------------------
-// A number or colour setting is a field bound as "style.<key>" (its binding key is its settings-table row). A choice
-// is a row of chip slots with ids "style_<key>_<n>", labelled and wired here (each chip's key is its row x
-// STYLE_SETTING_CHIP_STRIDE + the choice).
-
-#define STYLE_SETTING_CHIP_STRIDE 16 // Above any setting's choice count
-#define STYLE_COLOUR_TEXT 16         // Bytes of a colour field's text ("#RRGGBB" and the terminator)
-#define STYLE_MAX_FIELDS 64          // Above the settings table's length
-
-static char style_colour_text[STYLE_MAX_FIELDS][STYLE_COLOUR_TEXT]; // Colour field text (the binding copies it at once)
-
-// The settings table row at `index`, or NULL.
-static const PostFxField *StyleTab_Field(int index)
-{
     int count = 0;
-    const PostFxField *fields = PostFX_Fields(&count);
-    return (index >= 0 && index < count && index < STYLE_MAX_FIELDS) ? &fields[index] : NULL;
+    const PostFxField *fields = value_sets[set].fields(&count);
+    *out_set = &value_sets[set];
+    return (row < count) ? &fields[row] : NULL;
 }
 
-// Query for a number or colour setting of the live style (`key` = its table row).
-static BindingValue StyleTab_Query(int key)
+// Query for a number or colour field: the live value of its setting.
+static BindingValue Values_Query(int key)
 {
-    const PostFxField *field = StyleTab_Field(key);
+    const ValueSet *set = NULL;
+    const PostFxField *field = Values_Field(key, &set);
     if (!field)
     {
         return (BindingValue){ .type = BIND_NONE };
     }
-    PostFxParams params = PostFX_GetParams();
-    const unsigned char *base = (const unsigned char *)&params;
+    LiveValues values;
+    set->read(&values);
+    const unsigned char *base = (const unsigned char *)&values;
     if (field->kind == POSTFX_FIELD_COLOUR)
     {
         const float *rgb = (const float *)(base + field->offset);
         ColourRgba colour = {(unsigned char)(rgb[0] * 255.0f + 0.5f), (unsigned char)(rgb[1] * 255.0f + 0.5f),
                              (unsigned char)(rgb[2] * 255.0f + 0.5f), 255};
-        Colour_FormatText(colour, style_colour_text[key], STYLE_COLOUR_TEXT);
-        return (BindingValue){ .type = BIND_STRING, .as.s = style_colour_text[key] };
+        char *text = values_colour_text[set - value_sets][(key / VALUES_CHIP_STRIDE) % VALUES_MAX_FIELDS];
+        Colour_FormatText(colour, text, VALUES_COLOUR_TEXT);
+        return (BindingValue){ .type = BIND_STRING, .as.s = text };
     }
     return (BindingValue){ .type = BIND_FLOAT, .as.f = *(const float *)(base + field->offset) };
 }
 
-// Commit a number or colour setting: the live style with that value, clamped to the setting's range (the field then
-// re-reads the clamped value). Editing also turns the pass on, so the change shows at once.
-static bool StyleTab_Write(int key, BindingValue value)
+// Commit a number or colour field: the live values with that one changed, clamped to the setting's range (the field
+// then re-reads the clamped value).
+static bool Values_Write(int key, BindingValue value)
 {
-    const PostFxField *field = StyleTab_Field(key);
+    const ValueSet *set = NULL;
+    const PostFxField *field = Values_Field(key, &set);
     if (!field)
     {
         return false;
     }
-    PostFxParams params = PostFX_GetParams();
-    unsigned char *base = (unsigned char *)&params;
+    LiveValues values;
+    set->read(&values);
+    unsigned char *base = (unsigned char *)&values;
     if (field->kind == POSTFX_FIELD_COLOUR)
     {
         ColourRgba colour;
@@ -213,336 +175,323 @@ static bool StyleTab_Write(int key, BindingValue value)
     {
         return false;
     }
-    PostFX_SetParams(&params);
-    PostFX_SetEnabled(true);
+    set->write(&values);
     return true;
 }
 
 // Query for a choice chip's highlight: 1 while its setting has that choice.
-static BindingValue StyleTab_QueryChoice(int key)
+static BindingValue Values_QueryChoice(int key)
 {
-    const PostFxField *field = StyleTab_Field(key / STYLE_SETTING_CHIP_STRIDE);
-    PostFxParams params = PostFX_GetParams();
-    int value = field ? *(const int *)((const unsigned char *)&params + field->offset) : -1;
-    return (BindingValue){ .type = BIND_INT, .as.i = (value == key % STYLE_SETTING_CHIP_STRIDE) ? 1 : 0 };
+    const ValueSet *set = NULL;
+    const PostFxField *field = Values_Field(key, &set);
+    int value = -1;
+    if (field)
+    {
+        LiveValues values;
+        set->read(&values);
+        value = *(const int *)((const unsigned char *)&values + field->offset);
+    }
+    return (BindingValue){ .type = BIND_INT, .as.i = (value == key % VALUES_CHIP_STRIDE) ? 1 : 0 };
 }
 
 // A choice chip was clicked: give its setting that choice (the chip's key arrives through interaction_user_data).
-static void StyleTab_HandleChoiceClick(UIElement *chip)
+static void Values_HandleChoiceClick(UIElement *chip)
 {
     if (!chip)
     {
         return;
     }
     int key = (int)(intptr_t)chip->interaction_user_data;
-    const PostFxField *field = StyleTab_Field(key / STYLE_SETTING_CHIP_STRIDE);
+    const ValueSet *set = NULL;
+    const PostFxField *field = Values_Field(key, &set);
     if (!field || field->kind != POSTFX_FIELD_CHOICE)
     {
         return;
     }
-    PostFxParams params = PostFX_GetParams();
-    *(int *)((unsigned char *)&params + field->offset) = key % STYLE_SETTING_CHIP_STRIDE;
-    PostFX_SetParams(&params);
-    PostFX_SetEnabled(true);
+    LiveValues values;
+    set->read(&values);
+    *(int *)((unsigned char *)&values + field->offset) = key % VALUES_CHIP_STRIDE;
+    set->write(&values);
 }
 
-// Acquire the STYLES tab's elements (style chips, SAVE AS STYLE, REVERT), then the SETTINGS tab's from the settings table:
-// each number field's display precision (the loader attaches bindings with precision 0: whole-number settings keep
-// it, angles show one decimal, the rest two) and each choice's chips (label, click and highlight). A setting the markup
-// has no slot for is skipped quietly.
-static void StyleTab_RegisterElements(UIElement *root)
+// Acquire a value set's elements from its table: each number field's display precision (the loader attaches bindings
+// with precision 0: whole-number settings keep it, angles show one decimal, the rest two) and each choice's chips
+// (label, click and highlight). A setting the markup has no slot for is skipped quietly.
+static void Values_RegisterElements(UIElement *root, ValueSetId set_id)
 {
-    StyleTab_RegisterStyleChips(root);
-    UIElement *save = UILoader_FindById(root, "style_save");
-    UIElement *revert = UILoader_FindById(root, "style_revert");
-    if (save)
-    {
-        save->on_click = StyleTab_HandleSaveClick;
-    }
-    if (revert)
-    {
-        revert->on_click = StyleTab_HandleRevertClick;
-    }
-
+    const ValueSet *set = &value_sets[set_id];
     int count = 0;
-    const PostFxField *fields = PostFX_Fields(&count);
+    const PostFxField *fields = set->fields(&count);
     char id[48];
-    for (int i = 0; i < count && i < STYLE_MAX_FIELDS; i++)
+    for (int i = 0; i < count && i < VALUES_MAX_FIELDS; i++)
     {
         const PostFxField *field = &fields[i];
+        int row_key = ((int)set_id * VALUES_MAX_FIELDS + i) * VALUES_CHIP_STRIDE;
         if (field->kind == POSTFX_FIELD_NUMBER)
         {
-            snprintf(id, sizeof id, "style_%s", field->key);
+            snprintf(id, sizeof id, "%s%s", set->id_prefix, field->key);
             UIElement *box = UILoader_FindById(root, id);
             if (box && box->data.textbox.binding)
             {
-                bool angle = field->maximum >= 90.0f && field->minimum <= -90.0f;
+                bool angle = field->maximum == 180.0f && field->minimum == -180.0f; // Degrees (hue, angles)
                 box->data.textbox.binding->precision = field->whole ? 0 : (angle ? 1 : 2);
             }
         }
         else if (field->kind == POSTFX_FIELD_CHOICE)
         {
-            for (int c = 0; c < field->choice_count && c < STYLE_SETTING_CHIP_STRIDE; c++)
+            for (int c = 0; c < field->choice_count && c < VALUES_CHIP_STRIDE; c++)
             {
-                snprintf(id, sizeof id, "style_%s_%d", field->key, c);
-                int key = (i * STYLE_SETTING_CHIP_STRIDE) + c;
+                snprintf(id, sizeof id, "%s%s_%d", set->id_prefix, field->key, c);
                 PanelShared_SetupBoundChip(UILoader_FindById(root, id), field->choices[c].label,
-                                           StyleTab_HandleChoiceClick, (void *)(intptr_t)key, StyleTab_QueryChoice,
-                                           key);
+                                           Values_HandleChoiceClick, (void *)(intptr_t)(row_key + c),
+                                           Values_QueryChoice, row_key + c);
             }
         }
     }
 }
 
+// The binding of a number or colour setting of `set` named `key`, or none.
+static UIBinding Values_ResolveBinding(ValueSetId set_id, const char *key)
+{
+    int count = 0;
+    const PostFxField *fields = value_sets[set_id].fields(&count);
+    const PostFxField *field = PostFX_FindField(fields, count, key);
+    if (!field || field->kind == POSTFX_FIELD_CHOICE)
+    {
+        return (UIBinding){ .kind = UI_BIND_SRC_NONE };
+    }
+    int binding_key = ((int)set_id * VALUES_MAX_FIELDS + (int)(field - fields)) * VALUES_CHIP_STRIDE;
+    return (UIBinding){
+        .kind = UI_BIND_SRC_QUERY,
+        .query = Values_Query,
+        .query_key = binding_key,
+        .value_type = (field->kind == POSTFX_FIELD_COLOUR) ? BIND_STRING : BIND_FLOAT,
+        .write = Values_Write,
+        .write_key = binding_key,
+    };
+}
+
 // ----------------------------------------------------------------------------------------
-// EFFECTS tab
+// Pickers: the STYLES tab
 // ----------------------------------------------------------------------------------------
-// Each effect card has an ON chip (id fx_<name>, binding fx.<name>) and number fields (id fx_<value>, binding
-// fx.<value>), all read and written through the graphics settings, whose setters clamp, apply and save.
+// A picker is one catalogue's chips ("<chip prefix><n>", one per possible entry, the unused slots hidden), its Name
+// field (bound as "<binding>") and its SAVE AS / REVERT buttons. A chip's key is picker x PICKER_STRIDE + entry index.
 
-// The effects with an ON chip. The CRT effects come first, in GraphicsCrtPart order, so their index is the part.
-typedef enum EffectToggle
+#define PICKER_STRIDE 64    // Above either catalogue's maximum
+#define PICKER_NAME_TEXT 64 // Bytes of the typed name (longer than a name may be, so an over-long one is reported)
+
+// Picker adapters: the style catalogue.
+static int Picker_StyleCount(void) { return StyleCatalogue_Count(); }
+static const char *Picker_StyleLabel(int index) { return StyleCatalogue_Get(index)->label; }
+static int Picker_StyleChosen(void) { return GraphicsSettings_Get()->render_style; }
+
+// Save the live style values under `name`; returns the saved style's index, or -1.
+static int Picker_StyleSave(const char *name)
 {
-    FX_ON_CURVE = GRAPHICS_CRT_CURVE,
-    FX_ON_SCANLINES = GRAPHICS_CRT_SCANLINES,
-    FX_ON_GRILLE = GRAPHICS_CRT_GRILLE,
-    FX_ON_VIGNETTE = GRAPHICS_CRT_VIGNETTE,
-    FX_ON_CEL = GRAPHICS_CRT_PART_COUNT,
-    FX_ON_BLOOM,
-    FX_ON_CUSTOM,
-    FX_ON_COUNT
-} EffectToggle;
+    PostFxParams params = PostFX_GetParams();
+    return StyleCatalogue_Save(name, &params);
+}
 
-// Each toggle's name (chip id fx_<name>, binding fx.<name>), indexed by EffectToggle.
-static const char *const effect_toggle_names[FX_ON_COUNT] = {"curve", "scanlines", "grille", "vignette",
-                                                            "cel",   "bloom",     "custom"};
+// Picker adapters: the effects catalogue.
+static int Picker_EffectsCount(void) { return EffectsCatalogue_Count(); }
+static const char *Picker_EffectsLabel(int index) { return EffectsCatalogue_Get(index)->label; }
+static int Picker_EffectsChosen(void) { return GraphicsSettings_Get()->effects; }
 
-// The tuned values of the effects.
-typedef enum EffectValue
+// Save the live effects under `name`; returns the saved preset's index, or -1.
+static int Picker_EffectsSave(const char *name)
 {
-    FX_CURVE_STRENGTH,
-    FX_SCANLINE_STRENGTH,
-    FX_SCANLINE_SPACING,
-    FX_GRILLE_STRENGTH,
-    FX_GRILLE_WIDTH,
-    FX_VIGNETTE_STRENGTH,
-    FX_CEL_BANDS,
-    FX_BLOOM_STRENGTH,
-    FX_BLOOM_SIZE,
-    FX_CUSTOM_P1, // .. FX_CUSTOM_P1 + GRAPHICS_CUSTOM_PARAMS - 1
-    FX_VALUE_COUNT = FX_CUSTOM_P1 + GRAPHICS_CUSTOM_PARAMS
-} EffectValue;
+    PostFxEffects effects = PostFX_GetEffects();
+    return EffectsCatalogue_Save(name, &effects);
+}
 
-// Each value's name (field id fx_<name>, binding fx.<name>) and whether it is a whole number (an integer field),
-// indexed by EffectValue.
-static const struct
+typedef enum PickerId
 {
-    const char *name;
-    bool whole;
-} effect_values[FX_VALUE_COUNT] = {
-    {"curve_strength", false},    {"scanline_strength", false}, {"scanline_spacing", true},
-    {"grille_strength", false},   {"grille_width", true},       {"vignette_strength", false},
-    {"cel_bands", true},          {"bloom_strength", false},    {"bloom_size", true},
-    {"custom_p1", false},         {"custom_p2", false},         {"custom_p3", false},
-    {"custom_p4", false},
+    PICKER_STYLE = 0,
+    PICKER_EFFECTS,
+    PICKER_COUNT
+} PickerId;
+
+// One picker: its markup ids and the catalogue it shows.
+typedef struct Picker
+{
+    const char *chip_prefix; // "style_" / "effects_" (then the slot number)
+    const char *name_binding; // "style.save_name" / "fx.save_name"
+    const char *save_id;
+    const char *revert_id;
+    int slots;                  // Chip slots in the markup (the catalogue's maximum)
+    int (*count)(void);         // Entries in the catalogue
+    const char *(*label)(int);  // An entry's chip text
+    int (*current)(void);       // The entry the live values equal (or POSTFX_STYLE_CUSTOM)
+    void (*choose)(int);        // Apply an entry and remember it as the chosen one
+    int (*chosen)(void);        // The chosen entry (REVERT applies it again)
+    int (*save)(const char *);  // Save the live values under a name; the entry's index or -1
+} Picker;
+
+static const Picker pickers[PICKER_COUNT] = {
+    {"style_", "style.save_name", "style_save", "style_revert", STYLE_CATALOGUE_MAX, Picker_StyleCount,
+     Picker_StyleLabel, PostFX_GetStyle, GraphicsSettings_SetRenderStyle, Picker_StyleChosen, Picker_StyleSave},
+    {"effects_", "fx.save_name", "effects_save", "effects_revert", EFFECTS_CATALOGUE_MAX, Picker_EffectsCount,
+     Picker_EffectsLabel, PostFX_GetEffectsPreset, GraphicsSettings_SetEffects, Picker_EffectsChosen,
+     Picker_EffectsSave},
 };
 
-// True while effect `toggle` is on.
-static bool Effects_IsOn(EffectToggle toggle)
+static char picker_names[PICKER_COUNT][PICKER_NAME_TEXT]; // Each Name field's text
+
+// Query for a chip's highlight (key = picker x PICKER_STRIDE + entry): 1 while the live values equal its entry.
+static BindingValue Picker_QueryChip(int key)
 {
-    const GraphicsSettings *settings = GraphicsSettings_Get();
-    switch (toggle)
+    const Picker *picker = &pickers[key / PICKER_STRIDE];
+    return (BindingValue){ .type = BIND_INT, .as.i = (picker->current() == key % PICKER_STRIDE) ? 1 : 0 };
+}
+
+// A chip was clicked: apply its entry and remember it as the chosen one.
+static void Picker_HandleChipClick(UIElement *chip)
+{
+    if (chip)
     {
-    case FX_ON_CEL: return settings->cel;
-    case FX_ON_BLOOM: return settings->bloom;
-    case FX_ON_CUSTOM: return settings->custom;
-    default: return (toggle >= 0 && toggle < GRAPHICS_CRT_PART_COUNT) && settings->crt[toggle];
+        int key = (int)(intptr_t)chip->interaction_user_data;
+        pickers[key / PICKER_STRIDE].choose(key % PICKER_STRIDE);
     }
 }
 
-// Query for an ON chip's highlight (key = its EffectToggle): 1 while the effect is on.
-static BindingValue Effects_QueryToggle(int key)
+// Fill one chip slot per catalogue entry (label, click, highlight binding) and hide the rest. Safe to call again when
+// the catalogue changes (each chip's binding is replaced).
+static void Picker_RegisterChips(UIElement *root, PickerId picker_id)
 {
-    return (BindingValue){ .type = BIND_INT, .as.i = Effects_IsOn((EffectToggle)key) ? 1 : 0 };
-}
-
-// An ON chip was clicked: flip its effect (the chip's EffectToggle arrives through interaction_user_data).
-static void Effects_HandleToggleClick(UIElement *chip)
-{
-    if (!chip)
+    const Picker *picker = &pickers[picker_id];
+    int count = picker->count();
+    for (int i = 0; i < picker->slots && i < PICKER_STRIDE; i++)
     {
-        return;
-    }
-    EffectToggle toggle = (EffectToggle)(intptr_t)chip->interaction_user_data;
-    bool on = !Effects_IsOn(toggle);
-    switch (toggle)
-    {
-    case FX_ON_CEL: GraphicsSettings_SetCel(on); break;
-    case FX_ON_BLOOM: GraphicsSettings_SetBloom(on); break;
-    case FX_ON_CUSTOM: GraphicsSettings_SetCustom(on); break;
-    default: GraphicsSettings_SetCrtPart((GraphicsCrtPart)toggle, on); break;
+        char chip_id[24];
+        snprintf(chip_id, sizeof chip_id, "%s%d", picker->chip_prefix, i);
+        UIElement *chip = PanelShared_Find(root, "BottomPanel", chip_id);
+        int key = (int)picker_id * PICKER_STRIDE + i;
+        if (i < count)
+        {
+            PanelShared_SetupBoundChip(chip, picker->label(i), Picker_HandleChipClick, (void *)(intptr_t)key,
+                                       Picker_QueryChip, key);
+        }
+        SetEnabledState(chip, i < count);
     }
 }
 
-// The current value of `value`.
-static float Effects_GetValue(EffectValue value)
+// Query for a Name field (key = its picker): the typed text.
+static BindingValue Picker_QueryName(int key)
 {
-    const GraphicsSettings *settings = GraphicsSettings_Get();
-    switch (value)
-    {
-    case FX_CURVE_STRENGTH: return settings->crt_strength[GRAPHICS_CRT_CURVE];
-    case FX_SCANLINE_STRENGTH: return settings->crt_strength[GRAPHICS_CRT_SCANLINES];
-    case FX_SCANLINE_SPACING: return (float)settings->scanline_spacing;
-    case FX_GRILLE_STRENGTH: return settings->crt_strength[GRAPHICS_CRT_GRILLE];
-    case FX_GRILLE_WIDTH: return (float)settings->grille_width;
-    case FX_VIGNETTE_STRENGTH: return settings->crt_strength[GRAPHICS_CRT_VIGNETTE];
-    case FX_CEL_BANDS: return (float)settings->cel_bands;
-    case FX_BLOOM_STRENGTH: return settings->bloom_strength;
-    case FX_BLOOM_SIZE: return (float)settings->bloom_size;
-    default: return settings->custom_params[value - FX_CUSTOM_P1];
-    }
+    return (BindingValue){ .type = BIND_STRING, .as.s = picker_names[key] };
 }
 
-// Set `value` through its graphics setting (which clamps, applies and saves it).
-static void Effects_SetValue(EffectValue value, float number)
+// Commit a Name field: keep the typed text as it is (it is checked when saved).
+static bool Picker_WriteName(int key, BindingValue value)
 {
-    int whole = (int)lroundf(number);
-    switch (value)
+    if (value.type != BIND_STRING || !value.as.s)
     {
-    case FX_CURVE_STRENGTH: GraphicsSettings_SetCrtStrength(GRAPHICS_CRT_CURVE, number); break;
-    case FX_SCANLINE_STRENGTH: GraphicsSettings_SetCrtStrength(GRAPHICS_CRT_SCANLINES, number); break;
-    case FX_SCANLINE_SPACING: GraphicsSettings_SetScanlineSpacing(whole); break;
-    case FX_GRILLE_STRENGTH: GraphicsSettings_SetCrtStrength(GRAPHICS_CRT_GRILLE, number); break;
-    case FX_GRILLE_WIDTH: GraphicsSettings_SetGrilleWidth(whole); break;
-    case FX_VIGNETTE_STRENGTH: GraphicsSettings_SetCrtStrength(GRAPHICS_CRT_VIGNETTE, number); break;
-    case FX_CEL_BANDS: GraphicsSettings_SetCelBands(whole); break;
-    case FX_BLOOM_STRENGTH: GraphicsSettings_SetBloomStrength(number); break;
-    case FX_BLOOM_SIZE: GraphicsSettings_SetBloomSize(whole); break;
-    default: GraphicsSettings_SetCustomParam(value - FX_CUSTOM_P1, number); break;
+        return false;
     }
-}
-
-// Query for a value field (key = its EffectValue): a whole number for an integer field, else a float.
-static BindingValue Effects_QueryValue(int key)
-{
-    float number = Effects_GetValue((EffectValue)key);
-    if (effect_values[key].whole)
-    {
-        return (BindingValue){ .type = BIND_INT, .as.i = (int)lroundf(number) };
-    }
-    return (BindingValue){ .type = BIND_FLOAT, .as.f = number };
-}
-
-// Commit a value field. A non-number reverts the field; a number is clamped by its setter and the field re-reads it.
-static bool Effects_WriteValue(int key, BindingValue value)
-{
-    float number = (value.type == BIND_INT) ? (float)value.as.i : (value.type == BIND_FLOAT) ? value.as.f : NAN;
-    if (!isfinite(number))
-    {
-        return false; // Reject: the field reverts.
-    }
-    Effects_SetValue((EffectValue)key, number);
+    snprintf(picker_names[key], sizeof picker_names[key], "%s", value.as.s);
     return true;
 }
 
-// Acquire the EFFECTS tab's elements: wire each ON chip's click and give each decimal field two decimals.
-static void Effects_RegisterElements(UIElement *root)
+// SAVE AS was clicked (the button's picker arrives through interaction_user_data): save the live values under the
+// typed name (capitals made small, spaces made _), then choose the entry, so its chip is highlighted and it is
+// remembered. The chips are re-labelled (the World Manager's style chips too), as a new entry adds a chip. A bad name
+// or a failed save is reported in the log and changes nothing.
+static void Picker_HandleSaveClick(UIElement *button)
 {
-    char id[32];
-    for (int i = 0; i < FX_ON_COUNT; i++)
+    if (!button)
     {
-        snprintf(id, sizeof id, "fx_%s", effect_toggle_names[i]);
-        UIElement *chip = UILoader_FindById(root, id);
-        if (chip)
-        {
-            chip->on_click = Effects_HandleToggleClick;
-            chip->interaction_user_data = (void *)(intptr_t)i;
-        }
+        return;
     }
-    for (int i = 0; i < FX_VALUE_COUNT; i++)
+    PickerId picker_id = (PickerId)(intptr_t)button->interaction_user_data;
+    const Picker *picker = &pickers[picker_id];
+    char name[PICKER_NAME_TEXT];
+    size_t length = 0;
+    for (const char *c = picker_names[picker_id]; *c && length + 1 < sizeof name; c++)
     {
-        snprintf(id, sizeof id, "fx_%s", effect_values[i].name);
-        UIElement *box = UILoader_FindById(root, id);
-        if (box && box->data.textbox.binding && !effect_values[i].whole)
+        name[length++] = (*c == ' ') ? '_' : (char)tolower((unsigned char)*c);
+    }
+    name[length] = '\0';
+
+    int index = picker->save(name);
+    if (index > STYLE_INDEX_OFF)
+    {
+        picker->choose(index); // Applied (the values as saved) and remembered
+        if (bottom_panel)
         {
-            box->data.textbox.binding->precision = 2;
+            // A save reloads the whole catalogue, so both pickers are re-labelled.
+            Picker_RegisterChips(bottom_panel->root, PICKER_STYLE);
+            Picker_RegisterChips(bottom_panel->root, PICKER_EFFECTS);
+            UpdateUISpace(bottom_panel->root, bottom_panel->seed_box); // A shown slot changes the layout
         }
+        WorldManager_RefreshStyleChips();
     }
 }
 
-// The binding of "fx.<name>": an ON chip's highlight or a value field, or none.
-static UIBinding Effects_ResolveBinding(const char *name)
+// REVERT was clicked: apply the chosen entry again, dropping the edits made since.
+static void Picker_HandleRevertClick(UIElement *button)
 {
-    for (int i = 0; i < FX_ON_COUNT; i++)
+    if (button)
     {
-        if (!strcmp(name, effect_toggle_names[i]))
-        {
-            return (UIBinding){
-                .kind = UI_BIND_SRC_QUERY, .query = Effects_QueryToggle, .query_key = i, .value_type = BIND_INT};
-        }
+        const Picker *picker = &pickers[(PickerId)(intptr_t)button->interaction_user_data];
+        picker->choose(picker->chosen());
     }
-    for (int i = 0; i < FX_VALUE_COUNT; i++)
+}
+
+// Acquire a picker's elements: its chips and its SAVE AS / REVERT buttons.
+static void Picker_RegisterElements(UIElement *root, PickerId picker_id)
+{
+    const Picker *picker = &pickers[picker_id];
+    Picker_RegisterChips(root, picker_id);
+    UIElement *save = UILoader_FindById(root, picker->save_id);
+    UIElement *revert = UILoader_FindById(root, picker->revert_id);
+    if (save)
     {
-        if (!strcmp(name, effect_values[i].name))
-        {
-            return (UIBinding){
-                .kind = UI_BIND_SRC_QUERY,
-                .query = Effects_QueryValue,
-                .query_key = i,
-                .value_type = effect_values[i].whole ? BIND_INT : BIND_FLOAT,
-                .write = Effects_WriteValue,
-                .write_key = i,
-            };
-        }
+        save->on_click = Picker_HandleSaveClick;
+        save->interaction_user_data = (void *)(intptr_t)picker_id;
     }
-    return (UIBinding){ .kind = UI_BIND_SRC_NONE };
+    if (revert)
+    {
+        revert->on_click = Picker_HandleRevertClick;
+        revert->interaction_user_data = (void *)(intptr_t)picker_id;
+    }
 }
 
 // ----------------------------------------------------------------------------------------
 // Panel
 // ----------------------------------------------------------------------------------------
 
-// Resolve a binding name from the markup: "style.save_name" (the STYLES tab's Name field), "style.<key>" (a number or
-// colour setting of the settings table) or "fx.<name>" (the EFFECTS tab).
+// Resolve a binding name from the markup: a picker's Name field ("style.save_name", "fx.save_name"), else a number or
+// colour setting of a value set ("style.<key>", "fx.<key>").
 static UIBinding Bottom_ResolveBinding(const char *binding_string, UILoaderContext *ctx)
 {
     (void)ctx;
-    const char style_prefix[] = "style.";
-    const char effects_prefix[] = "fx.";
     if (!binding_string)
     {
         return (UIBinding){ .kind = UI_BIND_SRC_NONE };
     }
-    if (!strncmp(binding_string, effects_prefix, sizeof effects_prefix - 1))
+    for (int p = 0; p < PICKER_COUNT; p++)
     {
-        return Effects_ResolveBinding(binding_string + sizeof effects_prefix - 1);
+        if (!strcmp(binding_string, pickers[p].name_binding))
+        {
+            return (UIBinding){
+                .kind = UI_BIND_SRC_QUERY,
+                .query = Picker_QueryName,
+                .query_key = p,
+                .value_type = BIND_STRING,
+                .write = Picker_WriteName,
+                .write_key = p,
+            };
+        }
     }
-    if (!strcmp(binding_string, "style.save_name"))
+    for (int s = 0; s < VALUES_SET_COUNT; s++)
     {
-        return (UIBinding){
-            .kind = UI_BIND_SRC_QUERY,
-            .query = StyleTab_QuerySaveName,
-            .value_type = BIND_STRING,
-            .write = StyleTab_WriteSaveName,
-        };
+        size_t prefix_length = strlen(value_sets[s].binding_prefix);
+        if (!strncmp(binding_string, value_sets[s].binding_prefix, prefix_length))
+        {
+            return Values_ResolveBinding((ValueSetId)s, binding_string + prefix_length);
+        }
     }
-    const PostFxField *field = !strncmp(binding_string, style_prefix, sizeof style_prefix - 1)
-                                   ? PostFX_FindField(binding_string + sizeof style_prefix - 1)
-                                   : NULL;
-    if (!field || field->kind == POSTFX_FIELD_CHOICE)
-    {
-        return (UIBinding){ .kind = UI_BIND_SRC_NONE };
-    }
-    int count = 0;
-    int index = (int)(field - PostFX_Fields(&count));
-    return (UIBinding){
-        .kind = UI_BIND_SRC_QUERY,
-        .query = StyleTab_Query,
-        .query_key = index,
-        .value_type = (field->kind == POSTFX_FIELD_COLOUR) ? BIND_STRING : BIND_FLOAT,
-        .write = StyleTab_Write,
-        .write_key = index,
-    };
+    return (UIBinding){ .kind = UI_BIND_SRC_NONE };
 }
 
 // The panel has no command buttons; every action name resolves to none.
@@ -572,8 +521,10 @@ void InitBottomPanel(void)
     {
         return;
     }
-    StyleTab_RegisterElements(root);
-    Effects_RegisterElements(root);
+    Picker_RegisterElements(root, PICKER_STYLE);
+    Picker_RegisterElements(root, PICKER_EFFECTS);
+    Values_RegisterElements(root, VALUES_STYLE);
+    Values_RegisterElements(root, VALUES_EFFECTS);
     UpdateUISpace(bottom_panel->root, bottom_panel->seed_box);
 }
 
@@ -583,8 +534,8 @@ void DestroyBottomPanel(void)
     ViewHostSystem *panel = bottom_panel;
     bottom_panel = NULL;
     ViewHostSystem_Destroy(panel);
-    memset(style_colour_text, 0, sizeof style_colour_text);
-    style_save_name[0] = '\0';
+    memset(values_colour_text, 0, sizeof values_colour_text);
+    memset(picker_names, 0, sizeof picker_names);
 }
 
 // Draw the panel (its fields and chips are bound, so the view host's binding refresh keeps them current).

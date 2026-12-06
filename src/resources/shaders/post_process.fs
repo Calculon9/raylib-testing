@@ -7,8 +7,9 @@
 // This keeps one shader body shared between both GLSL dialects.
 //
 // One render style's look (PostFxParams), applied in this order: pixels (snapping, aspect, soft sampling, chromatic
-// aberration), tone, colour, split tone, haze, levels and dither (or a palette), edge lines, grain, then the CRT
-// effects. Every setting at its neutral value leaves the image unchanged. The texture is the world drawn at retro
+// aberration), tone, colour, split tone, haze, levels and dither (or a palette), edge lines, grain, then the screen
+// effects (pattern, mask, vignette; the warp bends where the image is read). Every setting at its neutral value leaves
+// the image unchanged. The texture is the world drawn at retro
 // resolution (uPixel.y texels per retro pixel each way), enlarged by the caller.
 
 uniform sampler2D texture0;
@@ -18,10 +19,11 @@ uniform float uDither;   // Dither strength (0 = off, ~1 = one full level of noi
 uniform vec3 uPalette[16]; // Palette colours (RGB 0..1); only the first uPaletteSize are used
 uniform float uPaletteSize; // Colours in the palette; < 2 means no palette (uLevels quantises instead)
 uniform float uPaletteMode; // 0 = nearest colour, 1 = ramp (brightness along the palette)
-// CRT effect strengths, each 0 = off (set from C: POSTFX_CRT_* in post_process.h):
-//   x curve (barrel bulge, with rounded corners), y scanline darkening, z grille, w vignette.
-uniform vec4 uCrt;
-uniform vec2 uCrtSize;    // x window rows from one scanline to the next, y window pixels per grille column
+// The screen effects (PostFxEffects in post_process.h), on top of the look, in WINDOW pixels:
+uniform vec4 uPattern;    // type (0 none, 1 lines, 2 grid, 3 dots), spacing (px), thickness (px), darkness
+uniform vec4 uScreen;     // pattern angle (radians), mask type (0 columns, 1 slots), mask width (px), mask strength
+uniform vec4 uVignette;   // strength, radius, falloff (power), roundness (0 the screen's shape, 1 a circle)
+uniform vec2 uWarp;       // curve (barrel bulge), corner radius (fraction of the screen)
 // The rest of the look, packed four to a vec4 (post_process_raylib.c, SetLookUniforms):
 uniform vec4 uPixel;      // pixel aspect, texels per retro pixel, chromatic aberration, soft (1) / sharp (0)
 uniform vec4 uTone;       // exposure (stops), brightness, contrast, gamma
@@ -37,7 +39,6 @@ uniform vec4 uEdge;       // edge colour, edge strength
 uniform vec4 uFinish;     // edge threshold, grain, grain size, unused
 uniform float uTime;      // Seconds since start
 
-const float CRT_CORNER = 0.05;   // Rounded screen corner radius (fraction of the screen), used with the curve
 const float PATTERN_PERIOD = 4.0; // Retro pixels between halftone dots, lines and hatching (times the dither scale)
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
@@ -254,23 +255,23 @@ vec3 quantise(vec3 c, float threshold)
 
 void main()
 {
-    // A CRT screen bulges: sample through a barrel distortion (the centre stays put, the edges are pulled in), and
-    // black out what falls outside the rounded screen.
+    // Warp: a CRT screen bulges, so sample through a barrel distortion (the centre stays put, the edges are pulled in),
+    // and black out what falls outside the screen with its rounded corners.
     vec2 uv = FRAG_TEXCOORD;
     float screen_mask = 1.0;
-    if (uCrt.x > 0.0)
+    if (uWarp.x > 0.0)
     {
         vec2 offset = uv - 0.5;
-        uv = 0.5 + offset * (1.0 + uCrt.x * dot(offset, offset));
-        vec2 corner = max(abs(uv - 0.5) - (0.5 - CRT_CORNER), 0.0);
-        if (length(corner) > CRT_CORNER)
+        uv = 0.5 + offset * (1.0 + uWarp.x * dot(offset, offset));
+        vec2 corner = max(abs(uv - 0.5) - (0.5 - uWarp.y), 0.0);
+        if (length(corner) > uWarp.y)
         {
             screen_mask = 0.0;
         }
     }
 
     // Pixels: the retro pixel under this point, and its colour (red and blue from cells pulled apart toward the edges
-    // when there is chromatic aberration). A layer without a retro style (uPixel.y 0: CRT effects only, or
+    // when there is chromatic aberration). A layer without a retro style (uPixel.y 0: screen effects only, or
     // supersampled) is read as it is, so its smooth filtering still averages a supersampled target.
     vec2 cell = floor(uv * uTexSize);
     vec4 colour;
@@ -324,25 +325,68 @@ void main()
     }
     colour.rgb = c;
 
-    // The other CRT effects, each on its own. Scanlines and the grille follow WINDOW pixels (gl_FragCoord), not retro
+    // The screen effects, each on its own. The pattern and the mask follow WINDOW pixels (gl_FragCoord), not retro
     // pixels, as on a real tube.
-    if (uCrt.y > 0.0 && mod(gl_FragCoord.y, uCrtSize.x) < 1.0)
+
+    // Pattern: lines, a grid or dots, turned by the pattern angle, darkening what they cover. Lines at angle 0 are
+    // scanlines: one row (the thickness) in every `spacing` rows. At angle 0 the turn leaves the coordinates exact.
+    if (uPattern.x > 0.5 && uPattern.w > 0.0)
     {
-        colour.rgb *= 1.0 - uCrt.y;
+        float turn_sin = sin(uScreen.x);
+        float turn_cos = cos(uScreen.x);
+        vec2 p = vec2(turn_cos * gl_FragCoord.x + turn_sin * gl_FragCoord.y,
+                      turn_cos * gl_FragCoord.y - turn_sin * gl_FragCoord.x);
+        vec2 phase = mod(p, uPattern.y); // 0 .. spacing each way within the pattern's cell
+        bool covered;
+        if (uPattern.x < 1.5)
+        {
+            covered = phase.y < uPattern.z; // Lines
+        }
+        else if (uPattern.x < 2.5)
+        {
+            covered = phase.x < uPattern.z || phase.y < uPattern.z; // Grid: lines both ways
+        }
+        else
+        {
+            covered = length(phase - 0.5 * uPattern.y) < 0.5 * uPattern.z; // Dots at each cell's centre
+        }
+        if (covered)
+        {
+            colour.rgb *= 1.0 - uPattern.w;
+        }
     }
-    if (uCrt.z > 0.0)
+
+    // Mask: columns `width` pixels wide favouring red, green and blue in turn (an aperture grille). Slots shift the
+    // columns along by one every band of 2 x width rows and darken the row between bands (a slot mask).
+    if (uScreen.w > 0.0)
     {
-        // Columns uCrtSize.y pixels wide, repeating red, green, blue.
-        float column = mod(gl_FragCoord.x / uCrtSize.y, 3.0);
-        float g = uCrt.z;
-        colour.rgb *= (column < 1.0)   ? vec3(1.0 + g, 1.0 - g, 1.0 - g)
-                      : (column < 2.0) ? vec3(1.0 - g, 1.0 + g, 1.0 - g)
-                                       : vec3(1.0 - g, 1.0 - g, 1.0 + g);
+        float width = max(uScreen.z, 1.0);
+        float column = floor(gl_FragCoord.x / width);
+        bool slots = uScreen.y > 0.5;
+        if (slots)
+        {
+            column += floor(gl_FragCoord.y / (2.0 * width));
+        }
+        float which = mod(column, 3.0);
+        float g = uScreen.w;
+        colour.rgb *= (which < 1.0)   ? vec3(1.0 + g, 1.0 - g, 1.0 - g)
+                      : (which < 2.0) ? vec3(1.0 - g, 1.0 + g, 1.0 - g)
+                                      : vec3(1.0 - g, 1.0 - g, 1.0 + g);
+        if (slots && mod(gl_FragCoord.y, 2.0 * width) < 1.0)
+        {
+            colour.rgb *= 1.0 - g;
+        }
     }
-    if (uCrt.w > 0.0)
+
+    // Vignette: darkens with the distance from the centre beyond the radius, raised to the falloff (2 is the classic
+    // soft fade; a high strength and a low falloff give a hard porthole). Roundness 0 follows the screen's shape (an
+    // oval on a wide screen), 1 makes a circle.
+    if (uVignette.x > 0.0)
     {
         vec2 from_centre = FRAG_TEXCOORD - 0.5;
-        colour.rgb *= clamp(1.0 - dot(from_centre, from_centre) * uCrt.w, 0.0, 1.0);
+        from_centre.x *= mix(1.0, uTexSize.x / max(uTexSize.y, 1.0), uVignette.w);
+        float beyond = max(length(from_centre) - uVignette.y, 0.0);
+        colour.rgb *= clamp(1.0 - uVignette.x * pow(beyond, uVignette.z), 0.0, 1.0);
     }
     // Outside the curved screen the colour goes to black but keeps its alpha, so a transparent part of a layer stays
     // transparent (a world drawn in its own layer does not paint over the others).

@@ -2,38 +2,49 @@
 *
 STYLE CATALOGUE MODULE (implementation)
 *
-Reads resources/styles.json into a fixed array of RenderStyle values (no heap: at most
-STYLE_CATALOGUE_MAX entries of a few dozen bytes). Index 0 is the built-in OFF style. The same
-read/parse/free flow as the tile catalogue; every key of an entry is validated on its own, and a
-bad entry is skipped with a warning rather than discarding the file.
+Reads resources/styles.json into fixed arrays of RenderStyle and EffectsPreset values (no heap). Index
+0 of each is built in (OFF). The same read/parse/free flow as the tile catalogue; every key of an entry
+is validated on its own, and a bad entry is skipped with a warning rather than discarding the file.
+Styles and effects presets are both described by a settings table (PostFX_Fields /
+PostFX_EffectsFields), so one reader (ReadFields) and one writer (AddFields) serve both.
 *
 **********************************************************************************************/
 #include "system/style_catalogue.h"
 
 #include <ctype.h>
 #include <math.h>
+#include <stdio.h> // snprintf (palette names)
 #include <string.h>
 #include "cJSON.h"
-#include "colour/colour.h"         // Colour_ParseText (palette colours)
+#include "colour/colour.h"         // Colour_ParseText / Colour_FormatText (colours)
 #include "common/log.h"            // LOG_WARN
 #include "filesystem/filesystem.h" // FS_ReadFileText / FS_FreeFileText / FS_WriteFileText
 #include "memory/cmemory.h"        // TryAllocateBytes / Deallocate (the saved file's text)
-#include <stdio.h>                 // snprintf (palette names)
 
 #define STYLE_SCHEMA_VERSION 1
+#define KEY_STYLES "styles"
+#define KEY_EFFECTS "effects" // The presets array at the top level, and a style's preset name
+#define KEY_PALETTES "palettes"
 
 static RenderStyle s_styles[STYLE_CATALOGUE_MAX];
 static int s_style_count = 0;
+static EffectsPreset s_effects[EFFECTS_CATALOGUE_MAX];
+static int s_effects_count = 0;
 static bool s_loaded = false;
 
-// The built-in OFF style (index 0): no post-processing; its parameters are never sent to the shader.
+// The built-in OFF style and OFF effects preset (index 0): no post-processing, every effect off.
 static const RenderStyle s_style_off = {.name = "off", .label = "OFF", .params = POSTFX_PARAMS_NEUTRAL};
+static const EffectsPreset s_effects_off = {.name = "off", .label = "OFF", .effects = POSTFX_EFFECTS_NEUTRAL};
 
 // The styles used when the file is missing or yields none: today's 16-BIT and 8-BIT looks.
 static const RenderStyle s_fallback_styles[] = {
     {.name = "16bit", .label = "16-BIT", .params = POSTFX_PARAMS(3.0f, 8.0f, 0.5f)},
     {.name = "8bit", .label = "8-BIT", .params = POSTFX_PARAMS(5.0f, 4.0f, 0.9f)},
 };
+
+// ----------------------------------------------------------------------------------------
+// Reading
+// ----------------------------------------------------------------------------------------
 
 // A named palette from the file's "palettes" map, held only while the file is parsed.
 typedef struct NamedPalette
@@ -83,8 +94,8 @@ static int ParsePalettes(const cJSON *palettes, NamedPalette *out)
     return count;
 }
 
-// True when `name` is a usable style name: 1 .. STYLE_NAME_MAX - 1 characters of [a-z0-9_-], not "off" (built in) and
-// not "inherit" (the world option).
+// True when `name` is a usable name: 1 .. STYLE_NAME_MAX - 1 characters of [a-z0-9_-], not "off" (built in) and not
+// "inherit" (the world option).
 static bool IsValidName(const char *name)
 {
     size_t length = name ? strlen(name) : 0;
@@ -103,48 +114,41 @@ static bool IsValidName(const char *name)
     return true;
 }
 
-// True when `name` is a usable style name (IsValidName) that is not already in the catalogue.
-static bool IsValidNewName(const char *name)
+// Read the "name" and optional "label" of an entry into `name` / `label` (STYLE_NAME_MAX / STYLE_LABEL_MAX bytes). A
+// missing label is the name in upper case. False on a bad or duplicate name (`taken` reports a name already loaded) or
+// a bad label.
+static bool ReadNameAndLabel(const cJSON *entry, int (*taken)(const char *), char *name, char *label)
 {
-    if (!IsValidName(name))
+    const cJSON *name_item = cJSON_GetObjectItemCaseSensitive(entry, "name");
+    const cJSON *label_item = cJSON_GetObjectItemCaseSensitive(entry, "label");
+    if (!cJSON_IsObject(entry) || !cJSON_IsString(name_item) || !IsValidName(name_item->valuestring) ||
+        taken(name_item->valuestring) >= 0 ||
+        (label_item && (!cJSON_IsString(label_item) || strlen(label_item->valuestring) >= STYLE_LABEL_MAX)))
     {
         return false;
     }
-    for (int i = 0; i < s_style_count; i++)
+    strcpy(name, name_item->valuestring);
+    if (label_item)
     {
-        if (!strcmp(s_styles[i].name, name))
-        {
-            return false; // Duplicate
-        }
-    }
-    return true;
-}
-
-// Read an optional number member into *out, kept within [minimum, maximum]. Absent keeps *out; present but not a
-// finite number returns false.
-static bool ReadOptionalNumber(const cJSON *object, const char *key, float minimum, float maximum, float *out)
-{
-    const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, key);
-    if (!item)
-    {
+        strcpy(label, label_item->valuestring);
         return true;
     }
-    if (!cJSON_IsNumber(item) || !isfinite(item->valuedouble))
+    size_t i = 0;
+    for (; name[i] && i + 1 < STYLE_LABEL_MAX; i++)
     {
-        return false;
+        label[i] = (char)toupper((unsigned char)name[i]);
     }
-    *out = fminf(fmaxf((float)item->valuedouble, minimum), maximum);
+    label[i] = '\0';
     return true;
 }
 
-// Read every setting of the settings table that `entry` has into `params` (PostFX_Fields). A missing key keeps the
-// value already there; a number is clamped to its range (whole numbers rounded), a choice must be one of its names, and
-// a colour any colour text Colour_ParseText reads. False when a key is present with a value of the wrong kind.
-static bool ReadSettings(const cJSON *entry, PostFxParams *params)
+// Read every setting of the table `fields` that `entry` has into the struct at `values`. A missing key keeps the value
+// already there; a number is clamped to its range, a choice must be one of its names, and a colour any colour text
+// Colour_ParseText reads. False when a key is present with a value of the wrong kind. The caller clamps the struct
+// afterwards (whole numbers rounded).
+static bool ReadFields(const cJSON *entry, const PostFxField *fields, int field_count, void *values)
 {
-    int field_count = 0;
-    const PostFxField *fields = PostFX_Fields(&field_count);
-    unsigned char *base = (unsigned char *)params;
+    unsigned char *base = (unsigned char *)values;
     for (int i = 0; i < field_count; i++)
     {
         const PostFxField *field = &fields[i];
@@ -155,10 +159,11 @@ static bool ReadSettings(const cJSON *entry, PostFxParams *params)
         }
         if (field->kind == POSTFX_FIELD_NUMBER)
         {
-            if (!ReadOptionalNumber(entry, field->key, field->minimum, field->maximum, (float *)(base + field->offset)))
+            if (!cJSON_IsNumber(item) || !isfinite(item->valuedouble))
             {
                 return false;
             }
+            *(float *)(base + field->offset) = fminf(fmaxf((float)item->valuedouble, field->minimum), field->maximum);
         }
         else if (field->kind == POSTFX_FIELD_CHOICE)
         {
@@ -189,40 +194,38 @@ static bool ReadSettings(const cJSON *entry, PostFxParams *params)
             rgb[2] = (float)colour.b / 255.0f;
         }
     }
-    PostFX_ClampParams(params); // Whole-number settings rounded, as the SETTINGS tab does
     return true;
 }
 
-// Parse one entry of "styles" into *out, looking its "palette" up in `palettes`. False (and the entry is skipped) on a
-// bad name, label or setting, or an unknown palette.
+// Parse one entry of "effects" into *out. False (and the entry is skipped) on a bad name, label or setting.
+static bool ParseEffectsPreset(const cJSON *entry, EffectsPreset *out)
+{
+    EffectsPreset preset = {.effects = POSTFX_EFFECTS_NEUTRAL}; // Every setting the file leaves out is off
+    int field_count = 0;
+    const PostFxField *fields = PostFX_EffectsFields(&field_count);
+    if (!ReadNameAndLabel(entry, EffectsCatalogue_FindByName, preset.name, preset.label) ||
+        !ReadFields(entry, fields, field_count, &preset.effects))
+    {
+        return false;
+    }
+    PostFX_ClampEffects(&preset.effects);
+    *out = preset;
+    return true;
+}
+
+// Parse one entry of "styles" into *out, looking its "palette" up in `palettes` and its "effects" in the presets read
+// before it. False (and the entry is skipped) on a bad name, label or setting, or an unknown palette or preset.
 static bool ParseStyle(const cJSON *entry, const NamedPalette *palettes, int palette_count, RenderStyle *out)
 {
-    const cJSON *name = cJSON_GetObjectItemCaseSensitive(entry, "name");
-    const cJSON *label = cJSON_GetObjectItemCaseSensitive(entry, "label");
-    if (!cJSON_IsObject(entry) || !cJSON_IsString(name) || !IsValidNewName(name->valuestring) ||
-        (label && (!cJSON_IsString(label) || strlen(label->valuestring) >= STYLE_LABEL_MAX)))
-    {
-        return false;
-    }
-
     RenderStyle style = {.params = POSTFX_PARAMS_NEUTRAL}; // Every setting the file leaves out is neutral
-    strcpy(style.name, name->valuestring);
-    if (label)
-    {
-        strcpy(style.label, label->valuestring);
-    }
-    else
-    {
-        // No label: the name in upper case.
-        for (size_t i = 0; style.name[i] && i + 1 < STYLE_LABEL_MAX; i++)
-        {
-            style.label[i] = (char)toupper((unsigned char)style.name[i]);
-        }
-    }
-    if (!ReadSettings(entry, &style.params))
+    int field_count = 0;
+    const PostFxField *fields = PostFX_Fields(&field_count);
+    if (!ReadNameAndLabel(entry, StyleCatalogue_FindByName, style.name, style.label) ||
+        !ReadFields(entry, fields, field_count, &style.params))
     {
         return false;
     }
+    PostFX_ClampParams(&style.params); // Whole-number settings rounded, as the SETTINGS tab does
 
     // Optional palette, by name (how colours map onto it, palette_mode, is a setting read above).
     const cJSON *palette_name = cJSON_GetObjectItemCaseSensitive(entry, "palette");
@@ -243,12 +246,24 @@ static bool ParseStyle(const cJSON *entry, const NamedPalette *palettes, int pal
         style.params.palette_count = found->count;
         memcpy(style.params.palette, found->rgb, sizeof found->rgb);
     }
+
+    // Optional effects preset, by name ("off" turns every effect off while the style is chosen).
+    const cJSON *effects_name = cJSON_GetObjectItemCaseSensitive(entry, KEY_EFFECTS);
+    if (effects_name)
+    {
+        int preset = cJSON_IsString(effects_name) ? EffectsCatalogue_FindByName(effects_name->valuestring) : -1;
+        if (preset < 0)
+        {
+            return false;
+        }
+        style.effects = 1 + preset;
+    }
     *out = style;
     return true;
 }
 
-// Append the styles of the file's "styles" array. Returns how many were added.
-static int LoadStylesFromFile(void)
+// Read the file's effects presets, then its styles (which may name a preset). Returns how many styles were added.
+static int LoadFromFile(void)
 {
     char *file_text = FS_ReadFileText(STYLE_CATALOGUE_PATH);
     if (!file_text)
@@ -260,7 +275,7 @@ static int LoadStylesFromFile(void)
     int added = 0;
     cJSON *root = cJSON_Parse(file_text);
     const cJSON *version = cJSON_GetObjectItemCaseSensitive(root, "schema_version");
-    const cJSON *styles = cJSON_GetObjectItemCaseSensitive(root, "styles");
+    const cJSON *styles = cJSON_GetObjectItemCaseSensitive(root, KEY_STYLES);
     if (!cJSON_IsObject(root) || !cJSON_IsNumber(version) || version->valueint != STYLE_SCHEMA_VERSION ||
         !cJSON_IsArray(styles))
     {
@@ -269,10 +284,32 @@ static int LoadStylesFromFile(void)
     }
     else
     {
-        NamedPalette palettes[STYLE_CATALOGUE_MAX_PALETTES];
-        int palette_count = ParsePalettes(cJSON_GetObjectItemCaseSensitive(root, "palettes"), palettes);
+        // Effects presets first, so a style can name one.
         int position = 0;
         const cJSON *entry = NULL;
+        cJSON_ArrayForEach(entry, cJSON_GetObjectItemCaseSensitive(root, KEY_EFFECTS))
+        {
+            if (s_effects_count >= EFFECTS_CATALOGUE_MAX)
+            {
+                LOG_WARN("%s: more than %d effects presets; the rest are ignored\n", STYLE_CATALOGUE_PATH,
+                         EFFECTS_CATALOGUE_MAX_FILE_PRESETS);
+                break;
+            }
+            if (ParseEffectsPreset(entry, &s_effects[s_effects_count]))
+            {
+                s_effects_count++;
+            }
+            else
+            {
+                LOG_WARN("%s: effects preset %d is invalid (name, label or a setting); skipped\n",
+                         STYLE_CATALOGUE_PATH, position);
+            }
+            position++;
+        }
+
+        NamedPalette palettes[STYLE_CATALOGUE_MAX_PALETTES];
+        int palette_count = ParsePalettes(cJSON_GetObjectItemCaseSensitive(root, KEY_PALETTES), palettes);
+        position = 0;
         cJSON_ArrayForEach(entry, styles)
         {
             if (added >= STYLE_CATALOGUE_MAX_FILE_STYLES)
@@ -288,7 +325,7 @@ static int LoadStylesFromFile(void)
             }
             else
             {
-                LOG_WARN("%s: style %d is invalid (name, label, numbers, palette or palette_mode); skipped\n",
+                LOG_WARN("%s: style %d is invalid (name, label, a setting, palette or effects); skipped\n",
                          STYLE_CATALOGUE_PATH, position);
             }
             position++;
@@ -299,7 +336,7 @@ static int LoadStylesFromFile(void)
     return added;
 }
 
-// Load the catalogue the first time any accessor needs it: OFF, then the file's styles (or the built-in fallback).
+// Load the catalogue the first time any accessor needs it: OFF, then the file's entries (or the built-in styles).
 static void EnsureLoaded(void)
 {
     if (s_loaded)
@@ -309,7 +346,9 @@ static void EnsureLoaded(void)
     s_loaded = true;
     s_styles[0] = s_style_off;
     s_style_count = 1;
-    if (LoadStylesFromFile() == 0)
+    s_effects[0] = s_effects_off;
+    s_effects_count = 1;
+    if (LoadFromFile() == 0)
     {
         for (size_t i = 0; i < sizeof s_fallback_styles / sizeof s_fallback_styles[0]; i++)
         {
@@ -343,12 +382,37 @@ int StyleCatalogue_FindByName(const char *name)
     return -1;
 }
 
+int EffectsCatalogue_Count(void)
+{
+    EnsureLoaded();
+    return s_effects_count;
+}
+
+const EffectsPreset *EffectsCatalogue_Get(int index)
+{
+    EnsureLoaded();
+    return (index >= 0 && index < s_effects_count) ? &s_effects[index] : NULL;
+}
+
+int EffectsCatalogue_FindByName(const char *name)
+{
+    EnsureLoaded();
+    for (int i = 0; name && i < s_effects_count; i++)
+    {
+        if (!strcmp(s_effects[i].name, name))
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
 // ----------------------------------------------------------------------------------------
-// Saving (SAVE AS STYLE)
+// Saving (SAVE AS STYLE, SAVE AS EFFECTS)
 // ----------------------------------------------------------------------------------------
-// The file is parsed, the style entry replaced or added in the parsed tree, and the whole tree written back. cJSON's
-// own printer puts every value on its own line (a 16-colour palette would take 18 lines), so the file is written with
-// one palette or style per line instead, as it is written by hand.
+// The file is parsed, the entry replaced or added in the parsed tree, and the whole tree written back. cJSON's own
+// printer puts every value on its own line (a 16-colour palette would take 18 lines), so the file is written with one
+// palette, preset or style per line instead, as it is written by hand.
 
 // The opaque 0..255 colour of an RGB 0..1 triple (rounded to the nearest step).
 static ColourRgba ColourFromRgb(const float rgb[3])
@@ -398,32 +462,18 @@ static const char *FindOrAddPalette(cJSON *palettes, const PostFxParams *params,
     return colours ? colours->string : NULL;
 }
 
-// A styles.json entry for `params`: its name, its label (when not NULL), each setting of the settings table that is not
-// neutral (a missing key reads as neutral, so the entry stays short) and its palette by name. NULL on failure.
-static cJSON *BuildStyleEntry(const char *name, const char *label, const PostFxParams *params, cJSON *palettes)
+// Add to `entry` each setting of the table `fields` whose value in `values` differs from `neutral` (a missing key reads
+// as neutral, so the entry stays short).
+static void AddFields(cJSON *entry, const PostFxField *fields, int field_count, const void *values, const void *neutral)
 {
-    static const PostFxParams neutral = POSTFX_PARAMS_NEUTRAL;
-    cJSON *entry = cJSON_CreateObject();
-    if (!entry)
-    {
-        return NULL;
-    }
-    cJSON_AddStringToObject(entry, "name", name);
-    if (label)
-    {
-        cJSON_AddStringToObject(entry, "label", label);
-    }
-
-    int field_count = 0;
-    const PostFxField *fields = PostFX_Fields(&field_count);
     for (int i = 0; i < field_count; i++)
     {
         const PostFxField *field = &fields[i];
-        const unsigned char *value = (const unsigned char *)params + field->offset;
+        const unsigned char *value = (const unsigned char *)values + field->offset;
         size_t size = (field->kind == POSTFX_FIELD_COLOUR)   ? 3 * sizeof(float)
                       : (field->kind == POSTFX_FIELD_CHOICE) ? sizeof(int)
                                                              : sizeof(float);
-        if (!memcmp(value, (const unsigned char *)&neutral + field->offset, size))
+        if (!memcmp(value, (const unsigned char *)neutral + field->offset, size))
         {
             continue;
         }
@@ -447,16 +497,59 @@ static cJSON *BuildStyleEntry(const char *name, const char *label, const PostFxP
             cJSON_AddStringToObject(entry, field->key, text);
         }
     }
+}
 
+// What is being saved: a style (PostFxParams) or an effects preset (PostFxEffects).
+typedef enum SaveKind
+{
+    SAVE_STYLE,
+    SAVE_EFFECTS
+} SaveKind;
+
+// A file entry for `values` of `kind`: its name, its label (when not NULL), its non-neutral settings and, for a style,
+// its palette by name and the effects preset `effects_name` (when not NULL). NULL on failure.
+static cJSON *BuildEntry(SaveKind kind, const char *name, const char *label, const char *effects_name, const void *values,
+                         cJSON *root)
+{
+    static const PostFxParams neutral_params = POSTFX_PARAMS_NEUTRAL;
+    static const PostFxEffects neutral_effects = POSTFX_EFFECTS_NEUTRAL;
+    cJSON *entry = cJSON_CreateObject();
+    if (!entry)
+    {
+        return NULL;
+    }
+    cJSON_AddStringToObject(entry, "name", name);
+    if (label)
+    {
+        cJSON_AddStringToObject(entry, "label", label);
+    }
+    int field_count = 0;
+    if (kind == SAVE_EFFECTS)
+    {
+        AddFields(entry, PostFX_EffectsFields(&field_count), field_count, values, &neutral_effects);
+        return entry;
+    }
+
+    const PostFxParams *params = (const PostFxParams *)values;
+    AddFields(entry, PostFX_Fields(&field_count), field_count, params, &neutral_params);
     if (params->palette_count >= 2)
     {
-        const char *palette = FindOrAddPalette(palettes, params, name);
+        cJSON *palettes = cJSON_GetObjectItemCaseSensitive(root, KEY_PALETTES);
+        if (!cJSON_IsObject(palettes))
+        {
+            palettes = cJSON_AddObjectToObject(root, KEY_PALETTES);
+        }
+        const char *palette = palettes ? FindOrAddPalette(palettes, params, name) : NULL;
         if (!palette)
         {
             cJSON_Delete(entry);
             return NULL;
         }
         cJSON_AddStringToObject(entry, "palette", palette);
+    }
+    if (effects_name)
+    {
+        cJSON_AddStringToObject(entry, KEY_EFFECTS, effects_name);
     }
     return entry;
 }
@@ -533,7 +626,8 @@ static bool AppendKey(char *out, size_t *length, const char *key)
 }
 
 // Write the document `root` into `out` (a NULL `out` only measures): each top-level member on its own line, and each
-// member of an object or array (a palette, a style) on its own indented line. Returns the length, or 0 on failure.
+// member of an object or array (a palette, a preset, a style) on its own indented line. Returns the length, or 0 on
+// failure.
 static size_t WriteCatalogueText(char *out, const cJSON *root)
 {
     size_t length = 0;
@@ -581,12 +675,16 @@ static bool WriteCatalogueFile(const cJSON *root)
     return written;
 }
 
-int StyleCatalogue_Save(const char *name, const PostFxParams *params)
+// Save `values` of `kind` to the file under `name`: replace the entry of that name in place (keeping its label and, for
+// a style, the effects preset it names) or add one at the end, write the file and reload the catalogue. Returns the
+// entry's index, or -1 with a warning.
+static int SaveEntry(SaveKind kind, const char *name, const void *values)
 {
     EnsureLoaded();
-    if (!IsValidName(name) || !params)
+    const char *what = (kind == SAVE_STYLE) ? "Style" : "Effects preset";
+    if (!IsValidName(name) || !values)
     {
-        LOG_WARN("Style not saved: a name is 1 to %d characters of a-z, 0-9, _ and -, and not off or inherit\n",
+        LOG_WARN("%s not saved: a name is 1 to %d characters of a-z, 0-9, _ and -, and not off or inherit\n", what,
                  STYLE_NAME_MAX - 1);
         return -1;
     }
@@ -595,43 +693,56 @@ int StyleCatalogue_Save(const char *name, const PostFxParams *params)
     char *file_text = FS_ReadFileText(STYLE_CATALOGUE_PATH);
     cJSON *root = file_text ? cJSON_Parse(file_text) : NULL;
     FS_FreeFileText(file_text);
-    cJSON *styles = cJSON_GetObjectItemCaseSensitive(root, "styles");
-    if (!cJSON_IsObject(root) || !cJSON_IsArray(styles))
+    if (!cJSON_IsObject(root) || !cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(root, KEY_STYLES)))
     {
-        LOG_WARN("Style not saved: %s is missing or invalid\n", STYLE_CATALOGUE_PATH);
+        LOG_WARN("%s not saved: %s is missing or invalid\n", what, STYLE_CATALOGUE_PATH);
         cJSON_Delete(root);
         return -1;
     }
-    cJSON *palettes = cJSON_GetObjectItemCaseSensitive(root, "palettes");
-    if (!cJSON_IsObject(palettes))
+    const char *array_key = (kind == SAVE_STYLE) ? KEY_STYLES : KEY_EFFECTS;
+    cJSON *entries = cJSON_GetObjectItemCaseSensitive(root, array_key);
+    if (!cJSON_IsArray(entries))
     {
-        palettes = cJSON_AddObjectToObject(root, "palettes");
+        // No presets yet: the array goes before the styles (they may name its presets), after the palettes.
+        cJSON_DeleteItemFromObjectCaseSensitive(root, array_key);
+        entries = cJSON_CreateArray();
+        cJSON *styles = cJSON_GetObjectItemCaseSensitive(root, KEY_STYLES);
+        if (entries)
+        {
+            cJSON_AddItemToObject(root, array_key, entries);
+            cJSON_DetachItemViaPointer(root, styles);
+            cJSON_AddItemToObject(root, KEY_STYLES, styles); // Keeps the styles last
+        }
     }
 
-    // The entry of that name, if the file has one (it is replaced in place, keeping its label).
+    // The entry of that name, if the file has one (it is replaced in place, keeping its label and effects).
     int existing = -1;
     const char *label = NULL;
-    for (int i = 0; existing < 0 && i < cJSON_GetArraySize(styles); i++)
+    const char *effects_name = NULL;
+    for (int i = 0; entries && existing < 0 && i < cJSON_GetArraySize(entries); i++)
     {
-        const cJSON *entry = cJSON_GetArrayItem(styles, i);
+        const cJSON *entry = cJSON_GetArrayItem(entries, i);
         const cJSON *entry_name = cJSON_GetObjectItemCaseSensitive(entry, "name");
         if (cJSON_IsString(entry_name) && !strcmp(entry_name->valuestring, name))
         {
             existing = i;
             const cJSON *entry_label = cJSON_GetObjectItemCaseSensitive(entry, "label");
+            const cJSON *entry_effects = cJSON_GetObjectItemCaseSensitive(entry, KEY_EFFECTS);
             label = cJSON_IsString(entry_label) ? entry_label->valuestring : NULL;
+            effects_name = cJSON_IsString(entry_effects) ? entry_effects->valuestring : NULL;
         }
     }
-    if (existing < 0 && s_style_count >= STYLE_CATALOGUE_MAX)
+    bool full = (kind == SAVE_STYLE) ? s_style_count >= STYLE_CATALOGUE_MAX : s_effects_count >= EFFECTS_CATALOGUE_MAX;
+    if (existing < 0 && full)
     {
-        LOG_WARN("Style not saved: the catalogue is full (%d styles)\n", STYLE_CATALOGUE_MAX_FILE_STYLES);
+        LOG_WARN("%s not saved: the catalogue is full\n", what);
         cJSON_Delete(root);
         return -1;
     }
 
-    cJSON *entry = palettes ? BuildStyleEntry(name, label, params, palettes) : NULL;
-    bool placed = entry && ((existing >= 0) ? cJSON_ReplaceItemInArray(styles, existing, entry)
-                                            : cJSON_AddItemToArray(styles, entry));
+    cJSON *entry = entries ? BuildEntry(kind, name, label, effects_name, values, root) : NULL;
+    bool placed = entry && ((existing >= 0) ? cJSON_ReplaceItemInArray(entries, existing, entry)
+                                            : cJSON_AddItemToArray(entries, entry));
     if (!placed)
     {
         cJSON_Delete(entry); // Safe on NULL; not owned by the tree when placing failed
@@ -640,14 +751,23 @@ int StyleCatalogue_Save(const char *name, const PostFxParams *params)
     cJSON_Delete(root);
     if (!written)
     {
-        LOG_WARN("Style not saved: cannot write %s (or its palettes are full)\n", STYLE_CATALOGUE_PATH);
+        LOG_WARN("%s not saved: cannot write %s (or its palettes are full)\n", what, STYLE_CATALOGUE_PATH);
         return -1;
     }
 
-    // Reload, so the catalogue holds the style exactly as the file now reads (indices of the other styles are kept).
+    // Reload, so the catalogue holds the entry exactly as the file now reads (the other entries keep their indices).
     s_loaded = false;
     EnsureLoaded();
-    int index = StyleCatalogue_FindByName(name);
-    LOG_INFO("Style '%s' %s in %s\n", name, (existing >= 0) ? "replaced" : "saved", STYLE_CATALOGUE_PATH);
-    return index;
+    LOG_INFO("%s '%s' %s in %s\n", what, name, (existing >= 0) ? "replaced" : "saved", STYLE_CATALOGUE_PATH);
+    return (kind == SAVE_STYLE) ? StyleCatalogue_FindByName(name) : EffectsCatalogue_FindByName(name);
+}
+
+int StyleCatalogue_Save(const char *name, const PostFxParams *params)
+{
+    return SaveEntry(SAVE_STYLE, name, params);
+}
+
+int EffectsCatalogue_Save(const char *name, const PostFxEffects *effects)
+{
+    return SaveEntry(SAVE_EFFECTS, name, effects);
 }

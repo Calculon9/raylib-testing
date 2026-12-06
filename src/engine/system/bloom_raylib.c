@@ -71,12 +71,11 @@ bool Bloom_ReloadShader(void)
 }
 
 // Draw `source` into the whole of `target` through the shader in `mode`, reading `source` one of its texels at a time
-// (`direction` for the blur).
-static void Bloom_Pass(RenderTexture2D target, RenderTexture2D source, int mode, Vector2 direction)
+// (`direction` for the blur; `threshold` for the bright pass).
+static void Bloom_Pass(RenderTexture2D target, RenderTexture2D source, int mode, Vector2 direction, float threshold)
 {
     float texel[2] = {1.0f / (float)source.texture.width, 1.0f / (float)source.texture.height};
     float step[2] = {direction.x, direction.y};
-    float threshold = BLOOM_THRESHOLD;
     BeginTextureMode(target);
     ClearBackground(BLACK);
     BeginShaderMode(s_shader);
@@ -89,7 +88,7 @@ static void Bloom_Pass(RenderTexture2D target, RenderTexture2D source, int mode,
     EndTextureMode();
 }
 
-void Bloom_Apply(Vector2d origin, Vector2d size, float strength, int blur_passes)
+void Bloom_Apply(Vector2d origin, Vector2d size, float strength, int blur_passes, float threshold)
 {
     if (strength <= 0.0f || size.x < 1.0f || size.y < 1.0f || !Bloom_Ready())
     {
@@ -110,11 +109,11 @@ void Bloom_Apply(Vector2d origin, Vector2d size, float strength, int blur_passes
     }
     // 2. Bright pass into a quarter-size image, then blur it across and down, `blur_passes` times (at least once).
     // Blurring a blur widens it (two Gaussians make a wider Gaussian), so the glow spreads further and fades more softly.
-    Bloom_Pass(s_glow[0], s_scene, 0, (Vector2){0.0f, 0.0f});
+    Bloom_Pass(s_glow[0], s_scene, 0, (Vector2){0.0f, 0.0f}, threshold);
     for (int pass = 0; pass < (blur_passes > 1 ? blur_passes : 1); pass++)
     {
-        Bloom_Pass(s_glow[1], s_glow[0], 1, (Vector2){1.0f, 0.0f});
-        Bloom_Pass(s_glow[0], s_glow[1], 1, (Vector2){0.0f, 1.0f});
+        Bloom_Pass(s_glow[1], s_glow[0], 1, (Vector2){1.0f, 0.0f}, threshold);
+        Bloom_Pass(s_glow[0], s_glow[1], 1, (Vector2){0.0f, 1.0f}, threshold);
     }
 
     // 3. Add the glow over the viewport (smoothly filtered back up to full size), scaled by the strength.

@@ -159,9 +159,9 @@ typedef struct PostFxChoice
 
 typedef struct PostFxField
 {
-    const char *key;      // styles.json key, and the SETTINGS tab binding name after "style."
+    const char *key;      // JSON key, and the binding name after "style." (or "fx." for an effects setting)
     PostFxFieldKind kind;
-    size_t offset;        // Byte offset of the value in PostFxParams
+    size_t offset;        // Byte offset of the value in the table's struct (PostFxParams or PostFxEffects)
     float minimum;        // NUMBER range
     float maximum;
     bool whole;           // NUMBER: rounded to whole numbers
@@ -169,10 +169,13 @@ typedef struct PostFxField
     int choice_count;
 } PostFxField;
 
-// The settings table and its length.
+// The style settings table and its length.
 const PostFxField *PostFX_Fields(int *out_count);
-// The setting with styles.json key `key`, or NULL.
-const PostFxField *PostFX_FindField(const char *key);
+// The row of `fields` (`count` rows; any settings table) with key `key`, or NULL.
+const PostFxField *PostFX_FindField(const PostFxField *fields, int count, const char *key);
+// Keep every value of the struct at `values` that the table `fields` describes within its range: numbers clamped (and
+// rounded when whole), choices in range, colours 0..1. Shared by the style and effects tables.
+void PostFX_ClampFields(const PostFxField *fields, int count, void *values);
 // Keep every value of `params` within its setting's range (choices in range, colours 0..1, the palette count sane).
 void PostFX_ClampParams(PostFxParams *params);
 // True when two looks draw identically: every setting equal, and the palette colours in use.
@@ -206,28 +209,102 @@ int PostFX_NextStyle(void);
 #define POSTFX_MAX_RENDER_SCALE 2.0f
 void PostFX_SetRenderScale(float render_scale);
 
-// The CRT effects, independent of the style: they apply on top of whatever every layer looks like, OFF included (an OFF
-// layer is then drawn through the shader at full resolution while any is on). Each is a strength; 0 turns it off.
-typedef struct PostFxCrt
+// ---- Effects -----------------------------------------------------------------------------------
+// The effects: one set over the whole world view, independent of the style, built from low-level settings (CRT
+// scanlines, for example, are a Pattern of lines one pixel thick, three apart). The screen steps (pattern, mask,
+// vignette, warp) run in the post-process shader on every layer, OFF included (an OFF layer is then drawn through the
+// shader at full resolution while any is on); glow (bloom), cel shading and the custom filter are read by their own
+// passes. Effects presets are the effects catalogue (system/style_catalogue.h); the live set is edited in the Bottom
+// panel's EFFECTS tab. Every setting at its neutral value (POSTFX_EFFECTS_NEUTRAL, all zero) is off. Keep the members
+// 4 bytes each: PostFX_EffectsEqual compares the struct bytes.
+
+// The shape of the pattern (the "pattern" setting).
+typedef enum PostFxPattern
 {
-    float curve;            // Barrel bulge of the screen edges, with rounded black corners
-    float scanline;         // How much one window row in every `scanline_spacing` is darkened
-    float grille;           // How much each column favours its red, green or blue channel
-    float vignette;         // Edge darkening
-    float scanline_spacing; // Window rows from one scanline to the next (whole, at least 2)
-    float grille_width;     // Window pixels per grille column (whole, at least 1)
-} PostFxCrt;
+    POSTFX_PATTERN_NONE = 0,
+    POSTFX_PATTERN_LINES, // Lines (rows at angle 0: scanlines)
+    POSTFX_PATTERN_GRID,  // Lines both ways
+    POSTFX_PATTERN_DOTS,  // A dot at the centre of each cell
+    POSTFX_PATTERN_COUNT
+} PostFxPattern;
 
-// The default strength of each CRT effect, and the default scanline spacing and grille column width (the EFFECTS tab
-// tunes them; graphics_settings.h holds their ranges).
-#define POSTFX_CRT_CURVE 0.10f
-#define POSTFX_CRT_SCANLINE 0.22f
-#define POSTFX_CRT_GRILLE 0.05f
-#define POSTFX_CRT_VIGNETTE 1.6f
-#define POSTFX_CRT_SCANLINE_SPACING 3.0f
-#define POSTFX_CRT_GRILLE_WIDTH 1.0f
+// The layout of the RGB mask (the "mask" setting).
+typedef enum PostFxMask
+{
+    POSTFX_MASK_COLUMNS = 0, // Red, green and blue columns (an aperture grille)
+    POSTFX_MASK_SLOTS,       // Columns shifted along band by band, with dark rows between (a slot mask)
+    POSTFX_MASK_COUNT
+} PostFxMask;
 
-void PostFX_SetCrt(PostFxCrt crt);
+// Whether the custom filter runs (the "custom" setting).
+typedef enum PostFxSwitch
+{
+    POSTFX_SWITCH_OFF = 0,
+    POSTFX_SWITCH_ON,
+    POSTFX_SWITCH_COUNT
+} PostFxSwitch;
+
+#define POSTFX_CUSTOM_PARAMS 4 // Tuning values of the custom filter (P1 .. P4, the shader's uParams)
+
+typedef struct PostFxEffects
+{
+    // Pattern: darkens what it covers, in window pixels
+    int pattern;             // PostFxPattern
+    float pattern_spacing;   // Pixels from one line (or dot) to the next
+    float pattern_thickness; // Pixels thick (a dot's diameter)
+    float pattern_angle;     // Degrees the pattern is turned
+    float pattern_dark;      // How much it darkens (0 = off)
+    // Mask: tints window columns red, green and blue in turn
+    int mask;                // PostFxMask
+    float mask_width;        // Pixels per column
+    float mask_strength;     // How strongly (0 = off)
+    // Vignette: darkens toward the edges
+    float vignette;          // How strongly (0 = off)
+    float vignette_radius;   // Distance from the centre where it starts (0 .. 1, 0.5 = the screen's edge)
+    float vignette_falloff;  // How it grows with distance (a power: 2 a soft fade, 1 a sharper one)
+    float vignette_roundness; // 0 follows the screen's shape (an oval), 1 a circle
+    // Warp: the screen bulges like a CRT tube, with rounded black corners
+    float curve;             // Barrel bulge (0 = off)
+    float corner;            // Corner radius, as a fraction of the screen
+    // Glow: bright parts glow into their surroundings (system/bloom.h)
+    float bloom;             // Strength (0 = off)
+    float bloom_threshold;   // Brightness (luminance 0 .. 1) above which a pixel starts to glow
+    float bloom_size;        // Blur passes (whole); the glow's reach grows as their square root
+    // Cel: the shading of solids snaps to bands of tone
+    float cel_bands;         // Tones (whole; below 2 = off)
+    // Custom: your own filter, resources/shaders/custom.fs (system/custom_filter.h)
+    int custom;              // PostFxSwitch
+    float custom_params[POSTFX_CUSTOM_PARAMS]; // Its tuning values P1 .. P4
+} PostFxEffects;
+
+// Every effect off. The values that only matter while an effect is on take their usual settings, so turning one on
+// (its strength above 0) starts from a sensible look.
+#define POSTFX_EFFECTS_NEUTRAL                                                                                      \
+    {                                                                                                               \
+        .pattern = POSTFX_PATTERN_NONE, .pattern_spacing = 3.0f, .pattern_thickness = 1.0f, .mask_width = 1.0f,     \
+        .vignette_falloff = 2.0f, .corner = 0.05f, .bloom_threshold = 0.9f, .bloom_size = 2.0f,                     \
+        .custom = POSTFX_SWITCH_OFF, .custom_params = {1.0f, 1.0f, 1.0f, 1.0f}                                      \
+    }
+
+// The effects settings table (keys are the effects catalogue's JSON keys), and its length.
+const PostFxField *PostFX_EffectsFields(int *out_count);
+// Keep every value of `effects` within its setting's range.
+void PostFX_ClampEffects(PostFxEffects *effects);
+// True when two effects sets draw identically.
+bool PostFX_EffectsEqual(const PostFxEffects *a, const PostFxEffects *b);
+// True when any screen step (pattern, mask, vignette, warp) is on, so even an OFF layer goes through the shader.
+bool PostFX_EffectsUseScreen(const PostFxEffects *effects);
+// The cel shading band count the renderer uses: the live effects' bands, or 0 (smooth shading) below 2.
+int PostFX_ActiveCelBands(void);
+
+// The live effects, and replacing them (clamped).
+PostFxEffects PostFX_GetEffects(void);
+void PostFX_SetEffects(const PostFxEffects *effects);
+
+// Apply an effects preset (an effects catalogue index; out of range = OFF, every effect off).
+void PostFX_SetEffectsPreset(int preset);
+// The effects preset the live effects currently equal, or POSTFX_STYLE_CUSTOM when they match none (OFF is index 0).
+int PostFX_GetEffectsPreset(void);
 
 // The style whose values the live parameters currently equal, OFF while disabled, or POSTFX_STYLE_CUSTOM when
 // enabled with values that match no style.

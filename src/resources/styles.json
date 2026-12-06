@@ -16,6 +16,13 @@
             "#6F4F25", "#433900", "#9A6759", "#444444", "#6C6C6C", "#9AD284", "#6C5EB5", "#959595"],
     "duotone": ["#1F4E5A", "#F2E6C9"]
   },
+  "effects": [
+    { "name": "crt", "label": "CRT", "pattern": "lines", "pattern_dark": 0.22, "mask_strength": 0.05, "vignette": 1.6, "curve": 0.1 },
+    { "name": "scanlines", "label": "SCANLINES", "pattern": "lines", "pattern_dark": 0.22 },
+    { "name": "vignette", "label": "VIGNETTE", "vignette": 1.6 },
+    { "name": "bloom", "label": "BLOOM", "bloom": 0.6 },
+    { "name": "cel", "label": "CEL", "cel_bands": 3 }
+  ],
   "styles": [
     { "name": "16bit", "label": "16-BIT", "pixel": 3, "levels": 8, "dither": 0.5 },
     { "name": "8bit", "label": "8-BIT", "pixel": 5, "levels": 4, "dither": 0.9 },

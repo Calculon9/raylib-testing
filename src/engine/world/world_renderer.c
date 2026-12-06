@@ -33,7 +33,8 @@
 #include "input/drag_interaction.h"
 #include "system/frame_profiler.h" // PROFILER
 #include "system/gfx2d.h"          // Gfx_* world drawing API
-#include "system/graphics_settings.h" // Min line (the zoomed-out outline floor) and the cel shading effect
+#include "system/graphics_settings.h" // Min line (the zoomed-out outline floor)
+#include "system/post_process.h"      // PostFX_ActiveCelBands (the cel shading effect)
 #include "ui/text_region.h"           // DrawTextCustom (wall-number labels in the UI's bitmap font)
 
 //----------------------------------------------------------------------------------
@@ -578,7 +579,7 @@ void DrawWorldEntities(World2d *world, Camera2d *universe_camera)
     PROFILE_BEGIN(PROF_WORLDREGION); // PROFILER
     Matrix3x3 world_to_pixel_mtx = ResolveWorldToPixelMatrix(world, universe_camera);
     SceneLight world_light = Lighting_ResolveForWorld(world->universe, world);
-    world_light.shade_bands = GraphicsSettings_ActiveCelBands(); // Cel shading effect (0 = smooth)
+    world_light.shade_bands = PostFX_ActiveCelBands(); // Cel shading effect (0 = smooth)
     DrawNewtonoids(&world->objects, world_to_pixel_mtx, ResolveWorldHeightColumn(world, universe_camera), &world_light);
     GeometryEditor_DrawHandles(world, universe_camera);
     PROFILE_END(PROF_WORLDREGION); // PROFILER

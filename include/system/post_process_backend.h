@@ -36,11 +36,11 @@ void PostFXBackend_BeginTarget(int width, int height, float scale, Vector2d regi
 void PostFXBackend_EndTarget(void);
 
 // Draw the finished target resized `scale` times from `region_origin`, cropped to the region of `region_size` (window
-// pixels). Through the shader when there are retro `params` or CRT effects (`crt` non-NULL; NULL params with CRT effects:
-// colours unchanged, only the effects); otherwise a plain copy. `block` is target texels per retro pixel each way (2
-// with SOFT sampling, which the shader averages; 1 for sharp retro pixels; 0 for a layer with no retro style, which the
-// shader reads as it is).
+// pixels). Through the shader when there are retro `params` or screen effects (`effects` non-NULL; NULL params with
+// effects: colours unchanged, only the effects); otherwise a plain copy. `block` is target texels per retro pixel each
+// way (2 with SOFT sampling, which the shader averages; 1 for sharp retro pixels; 0 for a layer with no retro style,
+// which the shader reads as it is).
 void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float scale, float block,
-                           const PostFxParams *params, const PostFxCrt *crt);
+                           const PostFxParams *params, const PostFxEffects *effects);
 
 #endif // POST_PROCESS_BACKEND_H
