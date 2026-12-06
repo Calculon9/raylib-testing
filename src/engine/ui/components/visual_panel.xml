@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
     <!-- Describes the Visual panel (bottom of the left column); runtime wiring is in visual_panel_system.c. -->
     <!-- Controls that are not tied to a selection. Tabs: CAMERA (the universe camera and its perspective    -->
-    <!-- ground view) and GRAPHICS (saved graphics options). The render style and the effects are in the    -->
-    <!-- Bottom panel (bottom_panel.xml).                                                                     -->
+    <!-- ground view), GRAPHICS (saved graphics options), and how the world is drawn: STYLES (pick and save  -->
+    <!-- a render style and an effects preset), LOOK (the live style's values) and EFFECTS (the effects on   -->
+    <!-- top of any style). The last three are wired by the look editor (look_editor.c).                     -->
     <!-- CAMERA: three cards. VIEW (focus, zoom, yaw), PERSPECTIVE (FLAT / RESET chips, tilt, distance,    -->
     <!-- and read-only mode, horizon and far limit) and PROBE (read-only visible ground box and the ground  -->
     <!-- point and depth under the pointer). cam.* bindings: numbers are editable, the rest are text.       -->
@@ -12,6 +13,9 @@
     <ViewSelector id="visual_panel_views" type="enumerate" layout="inline_wrap" gap="0,0" width="fill" height="hug">
         <Option text="CAMERA" view="camera_view" width="hug" />
         <Option text="GRAPHICS" view="graphics_view" width="hug" />
+        <Option text="STYLES" view="styles_view" width="hug" />
+        <Option text="LOOK" view="look_view" width="hug" />
+        <Option text="EFFECTS" view="effects_view" width="hug" />
     </ViewSelector>
 
     <View id="camera_view" scroll="y" style="sheet">
@@ -72,6 +76,211 @@
             <!-- compile keeps its running version; the error goes to the LOG tab.                                    -->
             <Button type="simple" id="gfx_recompile" text="RECOMPILE SHADERS (F5)" width="fill" />
             <Label id="gfx_restart_note" text="* applies after restart" width="fill" height="fixed" />
+        </Container>
+    </View>
+
+    <!-- STYLES: two pickers, the render style (OFF + up to 24 from resources/styles.json) and the effects preset  -->
+    <!-- (OFF + up to 16 from its "effects" array). Each is < NAME >: the name opens the list (dropdown.xml;       -->
+    <!-- hovering an entry previews it, Esc or a click elsewhere puts the look back) and shows the base entry (the  -->
+    <!-- one the live values came from; "*" while they are edited, and picking it again drops the edits); < and >  -->
+    <!-- step through the entries. SAVE AS saves the live values under the typed Name (an entry of that name is    -->
+    <!-- replaced; spaces become _ and capitals small). A style may name an effects preset; choosing it then       -->
+    <!-- applies that preset too.                                                                                  -->
+    <View id="styles_view" enabled="false" scroll="y" style="sheet">
+        <Container id="style_card_styles" style="card">
+            <Label text="Styles" style="title" />
+            <Container id="style_select_row" layout="inline" width="fill" height="hug" padding="0" gap="5,0">
+                <Button type="simple" id="style_prev" text="&lt;" width="hug" />
+                <Button type="simple" id="style_select" text="" width="fill" />
+                <Button type="simple" id="style_next" text="&gt;" width="hug" />
+            </Container>
+            <TextField id="style_save_name" label="Name" type="text" io="safe" binding="style.save_name" />
+            <Button type="simple" id="style_save" text="SAVE AS STYLE" width="fill" />
+        </Container>
+        <Container id="style_card_effects" style="card">
+            <Label text="Effects" style="title" />
+            <Container id="effects_select_row" layout="inline" width="fill" height="hug" padding="0" gap="5,0">
+                <Button type="simple" id="effects_prev" text="&lt;" width="hug" />
+                <Button type="simple" id="effects_select" text="" width="fill" />
+                <Button type="simple" id="effects_next" text="&gt;" width="hug" />
+            </Container>
+            <TextField id="effects_save_name" label="Name" type="text" io="safe" binding="fx.save_name" />
+            <Button type="simple" id="effects_save" text="SAVE AS EFFECTS" width="fill" />
+        </Container>
+    </View>
+
+    <!-- LOOK: one card per stage of the post-process shader, in the order it runs (post_process.fs). Every value -->
+    <!-- is a row of the settings table (PostFX_Fields in post_process.c): a number or colour field is bound as     -->
+    <!-- style.<key> (id style_<key>), a choice is a row of blank chip slots style_<key>_<n> that C labels and      -->
+    <!-- wires; a long choice is instead one dropdown button style_<key> showing the current choice. A chip or     -->
+    <!-- button is lit and a field undimmed only while it has an effect. Each card reads kind, then amount, then    -->
+    <!-- shape (UI_STYLE_GUIDE.md); a kind picked while its effect is off switches it on. Typed values clamp.       -->
+    <View id="look_view" enabled="false" scroll="y" style="sheet">
+        <!-- Pixels: size and shape of a retro pixel, how it takes its colour, and chromatic aberration. -->
+        <Container id="style_card_pixels" style="card">
+            <Label text="Pixels" style="title" />
+            <Container id="style_sampling_chips" width="fill" height="hug" style="chip-grid">
+                <Button type="simple" id="style_sampling_0" text="" />
+                <Button type="simple" id="style_sampling_1" text="" />
+            </Container>
+            <TextField id="style_pixel" label="Pixel size" type="float" io="safe" binding="style.pixel" />
+            <TextField id="style_pixel_aspect" label="Aspect" type="float" io="safe" binding="style.pixel_aspect" />
+            <TextField id="style_chroma" label="Chromatic" type="float" io="safe" binding="style.chroma" />
+        </Container>
+        <!-- Tone: exposure first, then brightness, contrast, gamma and the toe / shoulder curve. -->
+        <Container id="style_card_tone" style="card">
+            <Label text="Tone" style="title" />
+            <TextField id="style_exposure" label="Exposure" type="float" io="safe" binding="style.exposure" />
+            <TextField id="style_brightness" label="Brightness" type="float" io="safe" binding="style.brightness" />
+            <TextField id="style_contrast" label="Contrast" type="float" io="safe" binding="style.contrast" />
+            <TextField id="style_gamma" label="Gamma" type="float" io="safe" binding="style.gamma" />
+            <TextField id="style_toe" label="Toe" type="float" io="safe" binding="style.toe" />
+            <TextField id="style_shoulder" label="Shoulder" type="float" io="safe" binding="style.shoulder" />
+        </Container>
+        <!-- Colour grade: strength, hue and white balance (Temperature above 0 warmer, Tint above 0 magenta). -->
+        <Container id="style_card_colour" style="card">
+            <Label text="Colour grade" style="title" />
+            <TextField id="style_saturation" label="Saturation" type="float" io="safe" binding="style.saturation" />
+            <TextField id="style_vibrance" label="Vibrance" type="float" io="safe" binding="style.vibrance" />
+            <TextField id="style_hue" label="Hue" type="float" io="safe" unit="deg" binding="style.hue" />
+            <TextField id="style_temperature" label="Temperature" type="float" io="safe" binding="style.temperature" />
+            <TextField id="style_tint" label="Tint" type="float" io="safe" binding="style.tint" />
+        </Container>
+        <!-- Split tone: shadows and highlights pulled toward two colours (only their hue counts). -->
+        <Container id="style_card_split" style="card">
+            <Label text="Split tone" style="title" />
+            <TextField id="style_split" label="Amount" type="float" io="safe" binding="style.split" />
+            <TextField id="style_split_balance" label="Balance" type="float" io="safe" binding="style.split_balance" />
+            <TextField id="style_shadow_colour" label="Shadows" type="text" io="safe" binding="style.shadow_colour" />
+            <TextField id="style_highlight_colour" label="Highlights" type="text" io="safe" binding="style.highlight_colour" />
+        </Container>
+        <!-- Haze: a colour mixed in by height on screen. -->
+        <Container id="style_card_haze" style="card">
+            <Label text="Haze" style="title" />
+            <TextField id="style_haze" label="Amount" type="float" io="safe" binding="style.haze" />
+            <TextField id="style_haze_colour" label="Colour" type="text" io="safe" binding="style.haze_colour" />
+        </Container>
+        <!-- Colours: reduced to a palette or to levels. < NAME > steps through NONE and the file's palettes (the  -->
+        <!-- name steps forward too; CUSTOM is colours that match none of them; lit while a palette is in effect). -->
+        <!-- Match by: COLOUR (each channel / the closest palette colour) or BRIGHTNESS (brightness only / along   -->
+        <!-- the palette in order). The levels (0 or 1 = off; Red / Green / Blue 0 or 1 = the common value) are    -->
+        <!-- dimmed while a palette replaces them.                                                                -->
+        <Container id="style_card_levels" style="card">
+            <Label text="Colours" style="title" />
+            <Label text="Palette" />
+            <Container id="style_palette_row" layout="inline" width="fill" height="hug" padding="0" gap="5,0">
+                <Button type="simple" id="style_palette_prev" text="&lt;" width="hug" />
+                <Button type="simple" id="style_palette_name" text="" width="fill" />
+                <Button type="simple" id="style_palette_next" text="&gt;" width="hug" />
+            </Container>
+            <Label text="Match by" />
+            <Container id="style_quantise_chips" width="fill" height="hug" style="chip-grid">
+                <Button type="simple" id="style_quantise_0" text="" />
+                <Button type="simple" id="style_quantise_1" text="" />
+            </Container>
+            <TextField id="style_levels" label="Levels" type="float" io="safe" binding="style.levels" />
+            <TextField id="style_levels_r" label="Red" type="float" io="safe" binding="style.levels_r" />
+            <TextField id="style_levels_g" label="Green" type="float" io="safe" binding="style.levels_g" />
+            <TextField id="style_levels_b" label="Blue" type="float" io="safe" binding="style.levels_b" />
+        </Container>
+        <!-- Dither: the pattern (a dropdown), its amount, the Bayer grid size (2, 4 or 8; only for BAYER), cell size, -->
+        <!-- changes per second (0 = still) and angle.                                                                -->
+        <Container id="style_card_dither" style="card">
+            <Label text="Dither" style="title" />
+            <Button type="simple" id="style_dither_type" text="" width="fill" />
+            <TextField id="style_dither" label="Amount" type="float" io="safe" binding="style.dither" />
+            <TextField id="style_dither_matrix" label="Matrix" type="float" io="safe" binding="style.dither_matrix" />
+            <TextField id="style_dither_scale" label="Cell size" type="float" io="safe" binding="style.dither_scale" />
+            <TextField id="style_dither_rate" label="Changes" type="float" io="safe" unit="/s" binding="style.dither_rate" />
+            <TextField id="style_dither_angle" label="Angle" type="float" io="safe" unit="deg" binding="style.dither_angle" />
+        </Container>
+        <!-- Edge lines: ink where brightness jumps by more than Threshold between neighbouring retro pixels. -->
+        <Container id="style_card_edges" style="card">
+            <Label text="Edge lines" style="title" />
+            <TextField id="style_edge" label="Amount" type="float" io="safe" binding="style.edge" />
+            <TextField id="style_edge_threshold" label="Threshold" type="float" io="safe" binding="style.edge_threshold" />
+            <TextField id="style_edge_colour" label="Colour" type="text" io="safe" binding="style.edge_colour" />
+        </Container>
+        <!-- Grain: noise over the image, changing every frame. -->
+        <Container id="style_card_grain" style="card">
+            <Label text="Grain" style="title" />
+            <Container id="style_grain_colour_chips" width="fill" height="hug" style="chip-grid">
+                <Button type="simple" id="style_grain_colour_0" text="" />
+                <Button type="simple" id="style_grain_colour_1" text="" />
+            </Container>
+            <TextField id="style_grain" label="Amount" type="float" io="safe" binding="style.grain" />
+            <TextField id="style_grain_size" label="Size" type="float" io="safe" binding="style.grain_size" />
+        </Container>
+    </View>
+
+    <!-- EFFECTS: the live effects, on top of any style (PostFxEffects in post_process.h). Every value is a row of  -->
+    <!-- the effects table (PostFX_EffectsFields): a number field is bound as fx.<key> (id fx_<key>), a choice is a -->
+    <!-- row of blank chip slots fx_<key>_<n> that C labels and wires. An amount of 0 turns its effect off; the     -->
+    <!-- other values are kept (dimmed). Pattern, Mask, Vignette and Warp are screen steps in window pixels (CRT    -->
+    <!-- scanlines: LINES, Spacing 3, Thickness 1, Darkness 0.22; an aperture grille: COLUMNS, Width 1, Amount 0.05). -->
+    <View id="effects_view" enabled="false" scroll="y" style="sheet">
+        <!-- Pattern: lines, a grid or dots that darken what they cover (Spacing apart, Thickness across, turned by Angle). -->
+        <Container id="fx_card_pattern" style="card">
+            <Label text="Pattern" style="title" />
+            <Container id="fx_pattern_chips" width="fill" height="hug" style="chip-grid" columns="4">
+                <Button type="simple" id="fx_pattern_0" text="" />
+                <Button type="simple" id="fx_pattern_1" text="" />
+                <Button type="simple" id="fx_pattern_2" text="" />
+                <Button type="simple" id="fx_pattern_3" text="" />
+            </Container>
+            <TextField id="fx_pattern_dark" label="Darkness" type="float" io="safe" binding="fx.pattern_dark" />
+            <TextField id="fx_pattern_spacing" label="Spacing" type="float" io="safe" unit="px" binding="fx.pattern_spacing" />
+            <TextField id="fx_pattern_thickness" label="Thickness" type="float" io="safe" unit="px" binding="fx.pattern_thickness" />
+            <TextField id="fx_pattern_angle" label="Angle" type="float" io="safe" unit="deg" binding="fx.pattern_angle" />
+        </Container>
+        <!-- Mask: window columns favouring red, green and blue in turn (COLUMNS: an aperture grille; SLOTS: a slot mask). -->
+        <Container id="fx_card_mask" style="card">
+            <Label text="Mask" style="title" />
+            <Container id="fx_mask_chips" width="fill" height="hug" style="chip-grid">
+                <Button type="simple" id="fx_mask_0" text="" />
+                <Button type="simple" id="fx_mask_1" text="" />
+            </Container>
+            <TextField id="fx_mask_strength" label="Amount" type="float" io="safe" binding="fx.mask_strength" />
+            <TextField id="fx_mask_width" label="Width" type="float" io="safe" unit="px" binding="fx.mask_width" />
+        </Container>
+        <!-- Vignette: darkens beyond Radius from the centre, growing as the distance to the power Falloff (2 a soft -->
+        <!-- fade; a high Amount with Falloff 1 a hard porthole). Roundness 0 follows the screen's shape, 1 a circle. -->
+        <Container id="fx_card_vignette" style="card">
+            <Label text="Vignette" style="title" />
+            <TextField id="fx_vignette" label="Amount" type="float" io="safe" binding="fx.vignette" />
+            <TextField id="fx_vignette_radius" label="Radius" type="float" io="safe" binding="fx.vignette_radius" />
+            <TextField id="fx_vignette_falloff" label="Falloff" type="float" io="safe" binding="fx.vignette_falloff" />
+            <TextField id="fx_vignette_roundness" label="Roundness" type="float" io="safe" binding="fx.vignette_roundness" />
+        </Container>
+        <!-- Warp: the screen bulges like a CRT tube (Curve), with rounded black corners (Corner). -->
+        <Container id="fx_card_warp" style="card">
+            <Label text="Warp" style="title" />
+            <TextField id="fx_curve" label="Curve" type="float" io="safe" binding="fx.curve" />
+            <TextField id="fx_corner" label="Corner" type="float" io="safe" binding="fx.corner" />
+        </Container>
+        <!-- Glow (bloom): what is brighter than Threshold glows (Amount 0 .. 1); Size is blur passes, 1 .. 6. -->
+        <Container id="fx_card_glow" style="card">
+            <Label text="Glow" style="title" />
+            <TextField id="fx_bloom" label="Amount" type="float" io="safe" binding="fx.bloom" />
+            <TextField id="fx_bloom_threshold" label="Threshold" type="float" io="safe" binding="fx.bloom_threshold" />
+            <TextField id="fx_bloom_size" label="Size" type="float" io="safe" binding="fx.bloom_size" />
+        </Container>
+        <!-- Cel: the shading of solids snaps to Bands tones (below 2 = smooth). -->
+        <Container id="fx_card_cel" style="card">
+            <Label text="Cel" style="title" />
+            <TextField id="fx_cel_bands" label="Bands" type="float" io="safe" binding="fx.cel_bands" />
+        </Container>
+        <!-- Custom: your own filter, src/resources/shaders/custom.fs (F5 recompiles it); P1 .. P4 are its uParams. -->
+        <Container id="fx_card_custom" style="card">
+            <Label text="Custom" style="title" />
+            <Container id="fx_custom_chips" width="fill" height="hug" style="chip-grid">
+                <Button type="simple" id="fx_custom_0" text="" />
+                <Button type="simple" id="fx_custom_1" text="" />
+            </Container>
+            <TextField id="fx_custom_p1" label="P1" type="float" io="safe" binding="fx.custom_p1" />
+            <TextField id="fx_custom_p2" label="P2" type="float" io="safe" binding="fx.custom_p2" />
+            <TextField id="fx_custom_p3" label="P3" type="float" io="safe" binding="fx.custom_p3" />
+            <TextField id="fx_custom_p4" label="P4" type="float" io="safe" binding="fx.custom_p4" />
         </Container>
     </View>
 </ViewHost>

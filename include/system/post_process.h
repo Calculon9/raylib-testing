@@ -10,12 +10,13 @@
 *   coordinates change: mouse picking and viewport maths keep working untouched.
 *
 *   The live parameters are one editable PostFxParams struct. Presets copy values into it, and the
-*   Bottom panel's SETTINGS tab edits it directly, so a preset can be tweaked into a custom look.
+*   Visual panel's LOOK tab edits it directly, so a preset can be tweaked into a custom look.
 *
 **********************************************************************************************/
 #ifndef POST_PROCESS_H
 #define POST_PROCESS_H
 
+#include <math.h>          // NAN (POSTFX_DRAG_ONLY)
 #include <stdbool.h>
 #include <stddef.h>        // size_t (the settings table's offsets)
 #include "math/cvectors.h" // Vector2d
@@ -24,13 +25,7 @@
 // pass is off: zero overhead, output identical to drawing straight to the screen), 1.. are the catalogue's styles.
 #define POSTFX_STYLE_OFF 0 // The built-in OFF style (the neutral values)
 
-// How a palette style maps colours onto its palette (see post_process.fs).
 #define POSTFX_PALETTE_MAX 16 // Colours in one palette (the shader's uniform array size)
-typedef enum PostFxPaletteMode
-{
-    POSTFX_PALETTE_NEAREST = 0, // Each pixel becomes the closest palette colour (Game Boy, PICO-8, CGA)
-    POSTFX_PALETTE_RAMP = 1     // Brightness runs smoothly along the palette in list order (sepia, duotone)
-} PostFxPaletteMode;
 
 // How each retro pixel takes its colour (the "sampling" setting).
 typedef enum PostFxSampling
@@ -40,20 +35,22 @@ typedef enum PostFxSampling
     POSTFX_SAMPLING_COUNT
 } PostFxSampling;
 
-// What the colour levels step (the "quantise" setting).
+// How colours are reduced, by the levels or onto the palette (the "quantise" setting, "Match by" in the LOOK tab).
 typedef enum PostFxQuantise
 {
-    POSTFX_QUANTISE_COLOUR = 0,     // Each channel on its own (the hardware look)
-    POSTFX_QUANTISE_BRIGHTNESS = 1, // Brightness only, the hue kept smooth (a painted posterise)
+    // Levels: each channel stepped on its own (the hardware look). Palette: each pixel becomes the closest palette
+    // colour (Game Boy, PICO-8, CGA).
+    POSTFX_QUANTISE_COLOUR = 0,
+    // Levels: brightness stepped, the hue kept smooth (a painted posterise). Palette: brightness runs smoothly along the
+    // palette in list order (sepia, duotone).
+    POSTFX_QUANTISE_BRIGHTNESS = 1,
     POSTFX_QUANTISE_COUNT
 } PostFxQuantise;
 
 // The pattern that breaks up the steps between levels (the "dither_type" setting).
 typedef enum PostFxDitherType
 {
-    POSTFX_DITHER_BAYER2 = 0,  // Ordered 2 x 2 grid: coarse cross-hatch
-    POSTFX_DITHER_BAYER4,      // Ordered 4 x 4 grid (the original look)
-    POSTFX_DITHER_BAYER8,      // Ordered 8 x 8 grid: finest gradients
+    POSTFX_DITHER_BAYER = 0,   // Ordered grid of dither_matrix x dither_matrix (2 coarse, 4 the original look, 8 finest)
     POSTFX_DITHER_NOISE,       // Irregular, even grain (interleaved gradient noise)
     POSTFX_DITHER_HALFTONE,    // Printed dots that grow with darkness
     POSTFX_DITHER_LINES,       // Lines that thicken with darkness
@@ -109,6 +106,7 @@ typedef struct PostFxParams
     // Dither
     float dither_strength; // Dither amount, 0 = off, ~1 = one full level of noise
     int dither_type;       // PostFxDitherType
+    float dither_matrix;   // BAYER grid size: 2, 4 or 8
     float dither_scale;    // Retro pixels per dither cell (whole numbers)
     float dither_rate;     // Pattern changes per second (0 = still)
     float dither_angle;    // Degrees the halftone, lines and crosshatch patterns are turned
@@ -121,8 +119,7 @@ typedef struct PostFxParams
     float grain_size;      // Retro pixels per grain (whole numbers)
     int grain_colour;      // PostFxGrainColour
     // Palette (a palette, palette_count >= 2, replaces the colour levels)
-    int palette_count;     // Palette colours in use; 0 = no palette
-    int palette_mode;      // PostFxPaletteMode
+    int palette_count;     // Palette colours in use; 0 = no palette (matched to it by `quantise`)
     float palette[POSTFX_PALETTE_MAX][3]; // Palette colours, RGB 0..1 (shader-ready)
 } PostFxParams;
 
@@ -133,15 +130,15 @@ typedef struct PostFxParams
         .pixel_size = (PIXEL), .pixel_aspect = 1.0f, .sampling = POSTFX_SAMPLING_SHARP, .gamma = 1.0f,               \
         .shadow_colour = {0.5f, 0.5f, 0.5f}, .highlight_colour = {0.5f, 0.5f, 0.5f},                                \
         .haze_colour = {0.85f, 0.85f, 0.85f}, .colour_levels = (LEVELS), .quantise = POSTFX_QUANTISE_COLOUR,          \
-        .dither_strength = (DITHER), .dither_type = POSTFX_DITHER_BAYER4, .dither_scale = 1.0f,                      \
+        .dither_strength = (DITHER), .dither_type = POSTFX_DITHER_BAYER, .dither_matrix = 4.0f,                     \
+        .dither_scale = 1.0f,                                                                                       \
         .edge_threshold = 0.1f, .grain_size = 1.0f, .grain_colour = POSTFX_GRAIN_MONO,                               \
-        .palette_mode = POSTFX_PALETTE_NEAREST                                                                      \
     }
 #define POSTFX_PARAMS_NEUTRAL POSTFX_PARAMS(1.0f, 0.0f, 0.0f)
 
 // ---- The settings table -------------------------------------------------------------------------
 // One row per setting of PostFxParams (the palette colours aside): its styles.json key, what kind of value it is, where
-// it is and its range. The clamp, the style catalogue's loader and saver and the SETTINGS tab all read it.
+// it is and its range. The clamp, the style catalogue's loader and saver and the LOOK tab all read it.
 typedef enum PostFxFieldKind
 {
     POSTFX_FIELD_NUMBER = 0, // A float, kept within [minimum, maximum] (and whole when `whole`)
@@ -166,10 +163,22 @@ typedef struct PostFxField
     bool whole;           // NUMBER: rounded to whole numbers
     const PostFxChoice *choices; // CHOICE: the choices, indexed by value
     int choice_count;
-    // CHOICE: whether the choice is in effect for the values of the table's struct (for example the dither type only
-    // while the dither strength is above 0), so a panel can show it as applied only then; NULL = always.
+    // Whether the setting is in effect for the values of the table's struct (for example the dither type and scale only
+    // while the dither strength is above 0), so a panel can show it as applied only then (a choice chip lit, a number
+    // or colour field not dimmed); NULL = always.
     bool (*active)(const void *values);
+    // NUMBER: the value a first click switches the setting on to from neutral (a panel's toggle slider), or
+    // POSTFX_DRAG_ONLY for a value that only shapes another setting's effect (spacing, size, angle ...), which is
+    // dragged or typed but not toggled.
+    float on_value;
+    // CHOICE: the key of the NUMBER setting that puts the choice into effect (the dither strength for the dither type),
+    // which choosing it switches on when it is off; NULL when there is none (the choice always applies).
+    const char *switch_key;
+    // NUMBER: snapped to a power of two (the Bayer matrix size: 2, 4, 8), so a slider steps only through those.
+    bool power_of_two;
 } PostFxField;
+
+#define POSTFX_DRAG_ONLY NAN // PostFxField.on_value of a setting that is not toggled
 
 // The style settings table and its length.
 const PostFxField *PostFX_Fields(int *out_count);

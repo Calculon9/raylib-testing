@@ -62,10 +62,26 @@ float bayer8(vec2 p)
     return (4.0 * bayer2(p) + bayer4(floor(p / 2.0))) / 4.0;
 }
 
-// Interleaved gradient noise: an even, irregular threshold per cell, cheap and texture-free. In [0, 1).
+// Interleaved gradient noise: an even, irregular threshold per cell, cheap and texture-free. In [0, 1). It is a
+// structured pattern (faint diagonal order), so it must never be slid a fixed step per frame: that shows as a wave.
 float noise(vec2 p)
 {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+// A white-noise hash of a 3D point (no sine, so it behaves the same on every GPU). In [0, 1). With the frame number as
+// one coordinate it gives fresh, unrelated values each frame (grain), unlike moving one 2D pattern.
+float hash3(vec3 p)
+{
+    p = fract(p * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+}
+
+// A random offset for animation step `frame`, so an animated pattern jumps somewhere new each step instead of sliding.
+vec2 frameJump(float frame)
+{
+    return floor(vec2(hash3(vec3(frame, 1.0, 7.0)), hash3(vec3(frame, 3.0, 11.0))) * 256.0);
 }
 
 // `p` turned by `angle` radians.
@@ -88,7 +104,7 @@ float ditherThreshold(vec2 cell)
     if (type < 0.5) { return bayer2(p); }
     if (type < 1.5) { return bayer4(p); }
     if (type < 2.5) { return bayer8(p); }
-    if (type < 3.5) { return noise(p); }
+    if (type < 3.5) { return noise(floor(cell / scale) + frameJump(mod(frame, 1024.0))); } // Jumps, never slides
 
     vec2 q = rotate(cell / scale + vec2(frame * 0.37, frame * 0.61), uDitherSet.w) / PATTERN_PERIOD;
     if (type < 4.5) { return length(fract(q) - 0.5) * 1.41421; }   // Halftone: distance from the dot centre
@@ -317,10 +333,14 @@ void main()
     // Grain: noise per grain cell, new every frame.
     if (uFinish.y > 0.0)
     {
-        vec2 grain_cell = floor(cell / max(uFinish.z, 1.0)) + floor(uTime * 60.0) * vec2(17.0, 59.0);
+        // White noise per grain cell and frame (the frame wrapped so the hash keeps its float precision): every frame is
+        // new, unrelated speckle with no direction, as film grain is.
+        vec2 grain_cell = floor(cell / max(uFinish.z, 1.0));
+        float grain_frame = mod(floor(uTime * 60.0), 1024.0);
         vec3 grain = (uLevelsRgb.w > 0.5)
-                         ? vec3(noise(grain_cell), noise(grain_cell + 31.0), noise(grain_cell + 67.0))
-                         : vec3(noise(grain_cell));
+                         ? vec3(hash3(vec3(grain_cell, grain_frame)), hash3(vec3(grain_cell + 31.0, grain_frame)),
+                                hash3(vec3(grain_cell + 67.0, grain_frame)))
+                         : vec3(hash3(vec3(grain_cell, grain_frame)));
         c = clamp(c + (grain - 0.5) * uFinish.y, 0.0, 1.0);
     }
     colour.rgb = c;

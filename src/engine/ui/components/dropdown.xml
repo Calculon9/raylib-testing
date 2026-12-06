@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The shared dropdown list (dropdown.c): one card of item slots that opens under a button (or above it when there -->
+<!-- is no room below) on that button's panel. C sets its width to the button's, fills one slot per item (the rest  -->
+<!-- are hidden: a disabled element takes no space), lights the selected or hovered item and caps the height to the -->
+<!-- panel, so a long list scrolls. Items are chips (CHIP colours); only one list is open at a time.                 -->
+<Container id="dropdown_list" style="card" width="fill" height="hug" scroll="y">
+    <Button type="simple" id="dropdown_item_0" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_1" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_2" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_3" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_4" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_5" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_6" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_7" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_8" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_9" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_10" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_11" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_12" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_13" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_14" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_15" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_16" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_17" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_18" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_19" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_20" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_21" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_22" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_23" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_24" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_25" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_26" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_27" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_28" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_29" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_30" text="" width="fill" />
+    <Button type="simple" id="dropdown_item_31" text="" width="fill" />
+</Container>

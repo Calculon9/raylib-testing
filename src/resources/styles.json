@@ -30,15 +30,15 @@
     { "name": "gameboy", "label": "GAMEBOY", "pixel": 4, "dither": 0.6, "palette": "gameboy" },
     { "name": "pico8", "label": "PICO-8", "pixel": 3, "dither": 0.4, "palette": "pico8" },
     { "name": "cga", "label": "CGA", "pixel": 3, "dither": 0.8, "palette": "cga" },
-    { "name": "sepia", "label": "SEPIA", "pixel": 1, "palette": "sepia", "palette_mode": "ramp" },
+    { "name": "sepia", "label": "SEPIA", "pixel": 1, "palette": "sepia", "quantise": "brightness" },
     { "name": "1bit", "label": "1-BIT", "pixel": 2, "dither": 1.2, "palette": "mono" },
-    { "name": "amber", "label": "AMBER", "pixel": 2, "dither": 0.3, "palette": "amber", "palette_mode": "ramp" },
-    { "name": "phosphor", "label": "PHOSPHOR", "pixel": 2, "dither": 0.3, "palette": "phosphor", "palette_mode": "ramp" },
-    { "name": "blueprint", "label": "BLUEPRINT", "pixel": 1, "palette": "blueprint", "palette_mode": "ramp" },
-    { "name": "virtualboy", "label": "VIRTUAL BOY", "pixel": 2, "dither": 0.4, "palette": "virtualboy", "palette_mode": "ramp" },
-    { "name": "thermal", "label": "THERMAL", "pixel": 1, "palette": "thermal", "palette_mode": "ramp" },
+    { "name": "amber", "label": "AMBER", "pixel": 2, "dither": 0.3, "palette": "amber", "quantise": "brightness" },
+    { "name": "phosphor", "label": "PHOSPHOR", "pixel": 2, "dither": 0.3, "palette": "phosphor", "quantise": "brightness" },
+    { "name": "blueprint", "label": "BLUEPRINT", "pixel": 1, "palette": "blueprint", "quantise": "brightness" },
+    { "name": "virtualboy", "label": "VIRTUAL BOY", "pixel": 2, "dither": 0.4, "palette": "virtualboy", "quantise": "brightness" },
+    { "name": "thermal", "label": "THERMAL", "pixel": 1, "palette": "thermal", "quantise": "brightness" },
     { "name": "c64", "label": "C64", "pixel": 3, "dither": 0.5, "palette": "c64" },
-    { "name": "duotone", "label": "DUOTONE", "pixel": 1, "palette": "duotone", "palette_mode": "ramp" },
+    { "name": "duotone", "label": "DUOTONE", "pixel": 1, "palette": "duotone", "quantise": "brightness" },
     { "name": "animalwell", "label": "ANIMAL WELL", "pixel": 5, "chroma": 0.15, "contrast": 0.1, "toe": 0.1, "saturation": 0.2, "vibrance": 0.5, "shadow_colour": "#1A1060", "highlight_colour": "#FFC080", "split": 0.15, "effects": "glow" }
   ]
 }

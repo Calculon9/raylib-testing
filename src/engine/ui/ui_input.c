@@ -4,14 +4,16 @@
  *
  **********************************************************************************************/
 #include "raylib.h"
+#include <math.h>   // fminf / roundf (slider values)
 #include <stdint.h>
 #include "math/cvectors.h"
 #include "camera/camera.h"
+#include "ui/binding.h" // Binding_ReadSource / Binding_WriteSink (slider values)
 #include "ui/ui_input.h"
 #include "system/ui_system.h"
 #include "system/ui/utility_panel_system.h"
 #include "system/ui/visual_panel_system.h"
-#include "system/ui/bottom_panel_system.h"
+#include "system/ui/dropdown.h"
 #include "system/ui/state_manager_system.h"
 #include "system/viewport_system.h"
 #include "system/utility_system.h"
@@ -74,6 +76,92 @@ static UIElement *FindScrollableAncestor(UIElement *target)
     }
 
     return NULL;
+}
+
+// ---- Slider fields (UISlider) ----------------------------------------------------------------
+// A press on a slider (without Ctrl, and not on the slider being typed into) does not focus it for typing: a drag
+// scrubs its value and a plain click toggles it (or, for a slider that does not toggle, opens it for typing). The
+// slider pressed this time, and its value when the press began (a drag moves the value relative to it).
+static UIElement *s_slider_pressed = NULL;
+static float s_slider_start = 0.0f;
+
+// The slider's current value through its binding. False when it has none to read.
+static bool Slider_ReadValue(const UIElement *e, float *out)
+{
+    const Binding *binding = e->data.textbox.binding;
+    if (!binding)
+    {
+        return false;
+    }
+    BindingValue value = Binding_ReadSource(&binding->source);
+    if (value.type == BIND_FLOAT)
+    {
+        *out = value.as.f;
+        return true;
+    }
+    if (value.type == BIND_INT)
+    {
+        *out = (float)value.as.i;
+        return true;
+    }
+    return false;
+}
+
+// Write `value` (kept within the slider's range, snapped when whole) through the slider's binding.
+static void Slider_WriteValue(const UIElement *e, float value)
+{
+    const UISlider *slider = &e->data.textbox.slider;
+    const Binding *binding = e->data.textbox.binding;
+    if (!binding)
+    {
+        return;
+    }
+    value = fminf(fmaxf(value, slider->minimum), slider->maximum);
+    if (slider->whole)
+    {
+        value = roundf(value);
+    }
+    BindingValue out = (binding->source.value_type == BIND_INT) ? (BindingValue){.type = BIND_INT, .as.i = (int)value}
+                                                                : (BindingValue){.type = BIND_FLOAT, .as.f = value};
+    Binding_WriteSink(&binding->sink, out);
+}
+
+// Scrub the pressed slider: the full width of the box is the whole range (a tenth of it with Shift held, for fine
+// steps), measured from where the press began, so the value never jumps on the first move.
+static void Slider_Drag(UIElement *e)
+{
+    const UISlider *slider = &e->data.textbox.slider;
+    DragInteractionState *drag_ctx = GetUIDragContext();
+    float width = e->screen_box.dimensions.x; // Screen pixels, like the pointer
+    if (width < 1.0f)
+    {
+        return;
+    }
+    float travel = drag_ctx->pointer_state.current_pos.x - drag_ctx->pointer_state.initial_pos.x;
+    float fine = (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) ? 0.1f : 1.0f;
+    Slider_WriteValue(e, s_slider_start + ((travel / width) * (slider->maximum - slider->minimum) * fine));
+}
+
+// A plain click on a toggle slider: an "on" value (anything but neutral) is remembered and the slider set to neutral;
+// a neutral one goes back to the remembered value, or to its starting value when nothing is remembered.
+static void Slider_Toggle(UIElement *e)
+{
+    UISlider *slider = &e->data.textbox.slider;
+    float value = 0.0f;
+    if (!Slider_ReadValue(e, &value))
+    {
+        return;
+    }
+    if (value != slider->neutral)
+    {
+        slider->remembered = value;
+        slider->has_remembered = true;
+        Slider_WriteValue(e, slider->neutral);
+    }
+    else
+    {
+        Slider_WriteValue(e, slider->has_remembered ? slider->remembered : slider->on_value);
+    }
 }
 
 // Find the nearest element at or above `target` that carries an on_scroll handler.
@@ -296,7 +384,17 @@ void HandleLeftMouseDown(UIElement *target, Vector2d mouse_coords)
     // EVENT PHASE: Check if focus shifted (Only runs on the *initial* press frame)
     if (drag_ctx->pointer_state.left_button_hold_ticks == 1)
     {
-        if (target != G_UIState.focused_element)
+        // A slider pressed without Ctrl (and not already open for typing) is scrubbed or toggled, not focused: the
+        // focus moves to nothing, so no text editing starts. Ctrl+press focuses it for typing as an ordinary field.
+        bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+        s_slider_pressed = (UIElement_IsSlider(target) && target != G_UIState.focused_element && !ctrl) ? target : NULL;
+        if (s_slider_pressed && !Slider_ReadValue(s_slider_pressed, &s_slider_start))
+        {
+            s_slider_pressed = NULL; // Nothing to scrub (no value bound): behave as a field
+        }
+        UIElement *focus_target = s_slider_pressed ? NULL : target;
+
+        if (focus_target != G_UIState.focused_element)
         {
             // Commit pending textbox edits when focus changes; if commit fails,
             // HandleTextCommit reverts using the snapshot buffer.
@@ -310,8 +408,8 @@ void HandleLeftMouseDown(UIElement *target, Vector2d mouse_coords)
             }
 
             // Initialise new focus and new state
-            UpdateUIFocus(target);
-            InitTextBuffers(target, &tbox_io_buffers);
+            UpdateUIFocus(focus_target);
+            InitTextBuffers(focus_target, &tbox_io_buffers);
             // Do NOT return here anymore; let the code cascade into starting the drag!
         }
 
@@ -325,11 +423,16 @@ void HandleLeftMouseDown(UIElement *target, Vector2d mouse_coords)
     // STATE PHASE: Process Ongoing Drag (Runs every frame the mouse is held down, including frame 1)
     if (drag_ctx->has_capture && drag_ctx->target_kind == DRAG_TARGET_UI_ELEMENT)
     {
-        // Use threshold check to see if the user has dragged past the deadzone
+        // Use threshold check to see if the user has dragged past the deadzone (the pointer latches it: once a drag, a
+        // drag until release, even back inside the dead zone)
         if (DragInteraction_IsDragActive(drag_ctx, INPUT_DRAG_THRESHOLD_PIXELS))
         {
             UIElement *dragged_element = (UIElement *)drag_ctx->target;
-            if (dragged_element && dragged_element->is_draggable)
+            if (dragged_element && dragged_element == s_slider_pressed)
+            {
+                Slider_Drag(dragged_element); // Scrub the slider's value
+            }
+            else if (dragged_element && dragged_element->is_draggable)
             {
                 // CRITICAL: Always drag the lock-on target, NOT the element currently under the hover cursor!
                 HandleUIDragging(dragged_element, mouse_coords);
@@ -373,7 +476,21 @@ void HandleLeftMouseUp(UIElement *target, Vector2d mouse_coords)
             }
 
             // Handle Interaction
-            if (target && IsTextbox(target))
+            if (target && target == s_slider_pressed)
+            {
+                if (target->data.textbox.slider.toggle)
+                {
+                    Slider_Toggle(target);
+                }
+                else
+                {
+                    // A slider that does not toggle opens for typing on a click (the focus was held back at the press).
+                    HandleTextBoxClick(target);
+                    UpdateUIFocus(target);
+                    InitTextBuffers(target, &tbox_io_buffers);
+                }
+            }
+            else if (target && IsTextbox(target))
             {
                 HandleTextBoxClick(target);
             }
@@ -385,6 +502,7 @@ void HandleLeftMouseUp(UIElement *target, Vector2d mouse_coords)
 
         LOG_INFO("ENDED MOUSE DOWN [%s]\n", GetElementTypeName(target ? target->type : UI_ELEMENT_NONE));
     }
+    s_slider_pressed = NULL; // The press is over (clicked, scrubbed or released elsewhere)
 }
 
 // Fire a clicked element's handler. Any enabled element with a non-NULL base
@@ -729,10 +847,10 @@ UIElement *ResolveUIRootTarget(Vector2d mouse_coords)
 
     // Topmost first: the popup, then the panels (the Entity Mgmt root covers the left dock region).
     UIElement *roots[] = {
+        Dropdown_GetRoot(), // An open dropdown list is over every panel
         GetPopupMenuRoot(),
         GetUtilityPanelRoot(),
         GetVisualPanelRoot(),
-        GetBottomPanelRoot(),
         GetStateManagerRoot(),
         GetWorldManagerRoot(),
         GetToolbarRoot()};

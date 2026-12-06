@@ -54,7 +54,7 @@ static const char *const s_entity_keys[] = {
     "sid",       "parent",   "shape",       "pos",          "vel",         "acc",        "rot",       "ang_vel",
     "mass",      "restitution", "friction", "parent_offset", "line",       "fill",       "roles",     "collides_with",
     "capabilities", "constraints", "visible", "selectable",  "sleeping",   "woken",      "sleep_timer", "vertices",
-    "components"};
+    "components", "z",          "vz",       "line_width",  "emissive"};
 
 // Most unknown keys reported per document, so a file of a much newer layout cannot flood the log.
 #define SCENE_UNKNOWN_KEY_LOG_LIMIT 24

@@ -26,9 +26,8 @@ typedef struct ViewportLayoutConfig
     float max_combined_panel_ratio;    // Upper clamp on the combined left+right panel ratio (was 0.90f).
     float info_strip_logical_height;   // Logical (game-unit) height of the top info-strip band (was 0.9f).
     float toolbar_logical_width;   // Logical (game-unit) height of the top info-strip band (was 0.9f).
-    float bottom_panel_height_factor;  // Bottom band (bottom panel and utility panel) height as a fraction of logical height (was inline 0.275f).
     float utility_panel_height_factor; // Right-column PERF/STATS/LOG host height as a fraction of logical height (World Manager takes the rest).
-    float visual_panel_height_factor;  // Left-column STYLE/CAMERA host height as a fraction of logical height (the Entity Manager takes the rest).
+    float visual_panel_height_factor;  // Left-column CAMERA / GRAPHICS / look host height as a fraction of logical height (the Entity Manager takes the rest).
     float min_band_logical;            // Minimum logical height of a carved band (was inline fmaxf(1.0f, ...)).
     float band_edge_gap_logical;       // Logical gap reserved so a band never swallows its column (was the inline -1.0f gaps).
 } ViewportLayoutConfig;
@@ -45,9 +44,8 @@ static ViewportLayoutConfig g_viewport_layout_config = {
     .max_combined_panel_ratio   = 0.90f,
     .info_strip_logical_height  = 0.7f,
     .toolbar_logical_width      = 0.8f,
-    .bottom_panel_height_factor = 0.275f,
-    .utility_panel_height_factor = 0.45f,
-    .visual_panel_height_factor = 0.45f,
+    .utility_panel_height_factor = 0.5f, // Each side column is split evenly between its two hosts
+    .visual_panel_height_factor = 0.5f,
     .min_band_logical           = 1.0f,
     .band_edge_gap_logical      = 1.0f,
 };
@@ -77,7 +75,6 @@ static int debug_grid_enabled = 0;
 ViewportRegion game_viewport = {0};
 ViewportRegion state_manager_viewport = {0};
 ViewportRegion rpanel_viewport = {0};
-ViewportRegion bottom_panel_viewport = {0};
 ViewportRegion utility_panel_viewport = {0};
 ViewportRegion visual_panel_viewport = {0};
 ViewportRegion info_strip_viewport = {0};
@@ -165,12 +162,13 @@ static void ConfigureViewportRegion(ViewportRegion *region, Vector2d local_origi
 //
 // The partition is NOT a generic "shrink a rectangle, FILL takes the rest" border layout. It has
 // three non-generic traits the solver encodes explicitly:
-//   1. The toolbar spans the full central-column height minus the bottom band (y: 0 .. H-entity),
-//      so it also covers the top-left corner beside the info strip; it does not start below it.
+//   1. The toolbar spans the full central-column height (y: 0 .. H), so it also covers the
+//      top-left corner beside the info strip; it does not start below it.
 //   2. The info strip and game begin at the toolbar's RIGHT edge (central_content_left), not at
 //      the left panel's right edge.
-//   3. The bottom band (bottom panel and utility panel) docks within the WHOLE SCREEN (the bottom panel from the left
-//      column's right edge) with its top edge pinned to the game's bottom (H - bottom_panel_height).
+//   3. Each side column is split into two hosts: the State Manager over the Visual panel on the
+//      left, the World Manager over the utility panel on the right (the lower host's height is a
+//      fraction of the screen height).
 // Hence the solver is a straight-line transcription of the former source order, not a loop over a
 // shrinking container.
 
@@ -217,7 +215,6 @@ typedef enum DockRegionId
     DOCK_REGION_INFO_STRIP,
     DOCK_REGION_GAME, // FILL
     DOCK_REGION_DETAIL_STRIP,
-    DOCK_REGION_BOTTOM_PANEL,
     DOCK_REGION_UTILITY_PANEL,
     DOCK_REGION_VISUAL_PANEL,
     DOCK_REGION_COUNT
@@ -231,9 +228,9 @@ typedef struct DockRow
     DockSizeMode  size_mode; // How `size` is read (RATIO vs LOGICAL). Ignored when edge == FILL.
     DockSizeRef   size_ref;  // Reference extent for RATIO sizes. Ignored for LOGICAL / FILL.
     float         size;      // The SINGLE perpendicular measure: width for LEFT/RIGHT, height for
-                             // TOP/BOTTOM. Ignored for FILL. The bottom-band rows (BOTTOM_PANEL,
-                             // UTILITY_PANEL) carry ONLY their band height here; their horizontal
-                             // split is a solver datum (utility_width), NOT a `size` value.
+                             // TOP/BOTTOM. Ignored for FILL. The lower side-column hosts
+                             // (UTILITY_PANEL, VISUAL_PANEL) are sized by the solver from their
+                             // height factors and the column widths, NOT by a `size` value.
     DockContainer within;    // SCREEN or CENTRAL: which rectangle the row docks inside.
 } DockRow;
 
@@ -263,7 +260,6 @@ static const DockRegionDesc g_dock_region_desc[DOCK_REGION_COUNT] = {
     [DOCK_REGION_INFO_STRIP]    = {&info_strip_viewport,    VIEWPORT_SPACE_STATE_MANAGER,       false, false, false},
     [DOCK_REGION_GAME]          = {&game_viewport,          VIEWPORT_SPACE_STATE_MANAGER,       true,  true,  true },
     [DOCK_REGION_DETAIL_STRIP]  = {&detail_strip_viewport,  VIEWPORT_SPACE_STATE_MANAGER,       false, false, false},
-    [DOCK_REGION_BOTTOM_PANEL]  = {&bottom_panel_viewport,  VIEWPORT_SPACE_ENTITY_PANEL, false, false, false},
     [DOCK_REGION_UTILITY_PANEL] = {&utility_panel_viewport, VIEWPORT_SPACE_ENTITY_PANEL, false, false, false},
     [DOCK_REGION_VISUAL_PANEL]  = {&visual_panel_viewport,  VIEWPORT_SPACE_ENTITY_PANEL, false, false, false},
 };
@@ -488,7 +484,7 @@ static void SolveDockLayout(const DockRow *rows, int row_count,
 
     // Step 2 - RPANEL (SCREEN / RIGHT): mirror of the left panel at the right edge. Its width is
     // the SOLVED left-panel resolution (not right_panel_ratio * width), exactly as before.
-    // Its bottom edge stops at `utility_top`, where the PERF / STYLE / STATS host begins.
+    // Its bottom edge stops at `utility_top`, where the PERF / STATS / LOG host begins.
     float utility_top = logical_screen.y - fmaxf(cfg->min_band_logical, floorf(logical_screen.y * cfg->utility_panel_height_factor));
     DOCK_WRITE_REGION(DOCK_REGION_RPANEL,
                       ((Vector2d){logical_screen.x - state_manager_viewport.resolution.x, 0.0f}),
@@ -498,17 +494,15 @@ static void SolveDockLayout(const DockRow *rows, int row_count,
     // the former ordering. `strip_height` is the clamped info-strip band height; it is computed
     // here so the game viewport below can account for it.
     float strip_height = fminf(cfg->info_strip_logical_height, fmaxf(0.0f, logical_screen.y - cfg->band_edge_gap_logical));
-    float bottom_panel_height = fmaxf(cfg->min_band_logical, floorf(logical_screen.y * cfg->bottom_panel_height_factor));
     float central_left = state_manager_viewport.local_end.x;   // Left edge of the CENTRAL container.
 
     // Step 4 - TOOLBAR (CENTRAL / LEFT): a thin vertical band flush against the left panel's right
-    // edge, spanning from the top (y=0) down to the bottom band (y = H - bottom_panel_height), so
-    // it also covers the top-left corner beside the info strip. Width is clamped so it can never
-    // swallow the whole central column.
+    // edge, spanning the whole screen height, so it also covers the top-left corner beside the info
+    // strip. Width is clamped so it can never swallow the whole central column.
     float toolbar_w = fminf(cfg->toolbar_logical_width, fmaxf(0.0f, rpanel_viewport.local_origin.x - central_left - cfg->band_edge_gap_logical));
     DOCK_WRITE_REGION(DOCK_REGION_TOOLBAR,
                       ((Vector2d){central_left, 0.0f}),
-                      ((Vector2d){central_left + toolbar_w, logical_screen.y - bottom_panel_height}));
+                      ((Vector2d){central_left + toolbar_w, logical_screen.y}));
 
     // Step 5 - advance the CENTRAL content left edge past the toolbar. The info strip and the game
     // viewport begin to the RIGHT of the toolbar band.
@@ -524,40 +518,30 @@ static void SolveDockLayout(const DockRow *rows, int row_count,
     // detail strip reuses the computed strip_height datum rather than any new literal, so it is the
     // same height as the info strip by construction. The central content column now carries two
     // thin bands: the info strip at the TOP and the detail strip at the BOTTOM, with the game
-    // viewport filling between them above the bottom band.
+    // viewport filling between them.
     float detail_strip_height = strip_height;
-    // Former game bottom edge (also the bottom band's top). Decoupled from the game viewport
-    // so carving the detail strip from the game's bottom leaves every OTHER region unchanged.
-    float bottom_band_top = logical_screen.y - bottom_panel_height;
-    // New game bottom edge: raised by exactly one strip height to make room for the detail strip.
-    float game_bottom = bottom_band_top - detail_strip_height;
+    // The central column's bottom edge: the screen's bottom (nothing is docked below the column).
+    float central_bottom = logical_screen.y;
+    // Game bottom edge: raised by exactly one strip height to make room for the detail strip.
+    float game_bottom = central_bottom - detail_strip_height;
 
     // Step 7 - GAME (FILL): the remainder of the central content column, right of the toolbar,
-    // below the info strip and ABOVE the detail strip (which is itself above the bottom entity
-    // band). The §3a write path routes this row to the game basis + screen pixels-per-unit and
-    // copies resolution into local_resolution.
+    // below the info strip and ABOVE the detail strip. The §3a write path routes this row to the
+    // game basis + screen pixels-per-unit and copies resolution into local_resolution.
     DOCK_WRITE_REGION(DOCK_REGION_GAME,
                       ((Vector2d){central_content_left, strip_height}),
                       ((Vector2d){rpanel_viewport.local_origin.x, game_bottom}));
 
     // Step 7b - DETAIL_STRIP (CENTRAL / BOTTOM): thin horizontal band across the bottom of the
     // central content column, from the toolbar's right edge to the right panel's left edge, sitting
-    // directly below the game viewport and above the bottom band. Its bottom edge meets the
-    // bottom band's top exactly, so there is no overlap or gap.
+    // directly below the game viewport, down to the screen's bottom.
     DOCK_WRITE_REGION(DOCK_REGION_DETAIL_STRIP,
                       ((Vector2d){central_content_left, game_bottom}),
-                      ((Vector2d){rpanel_viewport.local_origin.x, bottom_band_top}));
+                      ((Vector2d){rpanel_viewport.local_origin.x, central_bottom}));
 
-    // Step 8 - bottom band shared datum, then BOTTOM_PANEL and UTILITY_PANEL (both SCREEN / BOTTOM).
-    // `utility_width` is the solver datum that splits the full-width bottom band horizontally; both
-    // rows pin their top edge to `bottom_band_top` (their ORIGINAL top, H - bottom_panel_height) rather
-    // than the game viewport's now-smaller bottom, so they are byte-identical to before.
+    // Step 8 - UTILITY_PANEL (SCREEN / BOTTOM-RIGHT): the right column's lower host, the width of
+    // the right panel above it, from utility_top to the screen bottom.
     float utility_width = fminf(state_manager_viewport.resolution.x, logical_screen.x);
-    // BOTTOM_PANEL starts at the left column's right edge (the Visual panel fills the band's left end), so it covers
-    // only the free gap between the left column and the utility panel.
-    DOCK_WRITE_REGION(DOCK_REGION_BOTTOM_PANEL,
-                      ((Vector2d){central_left, bottom_band_top}),
-                      ((Vector2d){logical_screen.x - utility_width, logical_screen.y}));
     DOCK_WRITE_REGION(DOCK_REGION_UTILITY_PANEL,
                       ((Vector2d){logical_screen.x - utility_width, utility_top}),
                       logical_screen);
@@ -635,9 +619,7 @@ void InitViewportLayout(int screen_width, int screen_height, int game_pixels_per
         // info-strip datum (detail_strip_height = strip_height), so this row size is NOT read — it
         // carries 0.0f only for row symmetry, exactly as the GAME (FILL) row does.
         {DOCK_REGION_DETAIL_STRIP, DOCK_EDGE_BOTTOM, DOCK_SIZE_LOGICAL, DOCK_REF_SCREEN_WIDTH, 0.0f, DOCK_WITHIN_CENTRAL},
-        // BOTTOM_PANEL: the bottom band; carries the band height only.
-        {DOCK_REGION_BOTTOM_PANEL, DOCK_EDGE_BOTTOM, DOCK_SIZE_LOGICAL, DOCK_REF_SCREEN_WIDTH, 0.0f, DOCK_WITHIN_SCREEN},
-        // UTILITY_PANEL: bottom band of the whole screen; carries the band height only.
+        // UTILITY_PANEL: bottom of the right column; carries the band height only (set by the solver).
         {DOCK_REGION_UTILITY_PANEL, DOCK_EDGE_BOTTOM, DOCK_SIZE_LOGICAL, DOCK_REF_SCREEN_WIDTH, 0.0f, DOCK_WITHIN_SCREEN},
         // VISUAL_PANEL: bottom of the left column; carries the band height only (set by the solver).
         {DOCK_REGION_VISUAL_PANEL, DOCK_EDGE_BOTTOM, DOCK_SIZE_LOGICAL, DOCK_REF_SCREEN_WIDTH, 0.0f, DOCK_WITHIN_SCREEN},

@@ -2,9 +2,10 @@
 *
 VISUAL PANEL SYSTEM MODULE (implementation)
 *
-Loads visual_panel.xml (CAMERA and GRAPHICS tabs) and mounts it on the visual viewport (bottom of the left
-column) through the shared panel builder. The render style and the effects are in the Bottom panel
-(bottom_panel_system.c).
+Loads visual_panel.xml (CAMERA, GRAPHICS, STYLES, LOOK and EFFECTS tabs) and mounts it on the visual
+viewport (bottom of the left column) through the shared panel builder. The STYLES, LOOK and EFFECTS tabs
+(the render style and the effects) are wired by the look editor (look_editor.c), which this panel hands
+its bindings, its view host and a refresh each frame.
 *
 CAMERA: the universe camera's state and the perspective ground view. Editable fields (zoom, yaw, tilt,
 distance) are cam.* query/write shims that go through the camera controller, so its smoothing targets
@@ -29,6 +30,7 @@ Like the utility panel it owns no C-built elements.
 #include "system/post_process.h"
 #include "system/graphics_settings.h"
 #include "system/shaders.h" // Shaders_RecompileAll (RECOMPILE SHADERS)
+#include "system/ui/look_editor.h" // The STYLES / LOOK / EFFECTS tabs
 #include "system/ui/panel_shared.h"
 #include "system/ui/ui_loader.h"
 #include "system/universe_system.h"
@@ -517,6 +519,12 @@ static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderConte
             .write = Visual_WriteFpsCap,
         };
     }
+    // The STYLES / LOOK / EFFECTS tabs' bindings ("style.*", "fx.*") belong to the look editor.
+    UIBinding look = LookEditor_ResolveBinding(binding_string);
+    if (look.kind != UI_BIND_SRC_NONE)
+    {
+        return look;
+    }
     if (binding_string)
     {
         for (size_t i = 0; i < ARRAY_COUNT(camera_sources); i++)
@@ -566,6 +574,7 @@ void InitVisualPanel(void)
     }
     Visual_RegisterCameraElements(root);
     Visual_RegisterGraphicsElements(root);
+    LookEditor_Register(visual_panel);
     UpdateUISpace(visual_panel->root, visual_panel->seed_box);
 }
 
@@ -574,6 +583,7 @@ void DestroyVisualPanel(void)
 {
     ViewHostSystem *panel = visual_panel;
     visual_panel = NULL;
+    LookEditor_Reset(); // Before the elements it refers to are freed
     ViewHostSystem_Destroy(panel);
 
     visual_camera_view = NULL;
@@ -592,6 +602,7 @@ void DrawVisualPanel(void)
     {
         Visual_RefreshCamera();
         Visual_RefreshRestartNote();
+        LookEditor_Refresh();
         ViewHostSystem_Draw(visual_panel);
     }
 }

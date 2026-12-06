@@ -17,9 +17,9 @@
 #include "system/view_host_system.h"
 #include "system/ui/utility_panel_system.h"
 #include "system/ui/visual_panel_system.h"
-#include "system/ui/bottom_panel_system.h"
 #include "entities/entity_factory.h"
 #include "system/ui/popup_menu.h"
+#include "system/ui/dropdown.h"
 #include "system/ui/confirm_dialog.h"
 #include "system/ui/info_strip_system.h"
 #include "system/ui/toolbar_system.h"
@@ -759,7 +759,6 @@ void InitUI(void)
     G_UIState.focused_element = NULL;
     InitUtilityPanel();
     InitVisualPanel();
-    InitBottomPanel();
     InitWorldManagerSystem();
     InitStateManagerSystem();
     InitPopupMenu();
@@ -781,12 +780,12 @@ void DestroyUI(void)
 
     // Clear popup visibility and submenu state while its elements are still valid.
     HidePopupMenu();
+    Dropdown_Destroy(); // Closed first (its owner reverts any preview), before the panels it points into go
 
     // Each panel owns and disposes its root, views, selectors, and cached pointers.
     DestroyWorldManagerSystem();
     DestroyUtilityPanel();
     DestroyVisualPanel();
-    DestroyBottomPanel();
     DestroyPopupMenu();
     DestroyStateManagerSystem();
     DestroyInfoStrip();
@@ -838,15 +837,18 @@ InputRouteResult UpdateUISystem(const InputFrame *input)
     // must run every frame irrespective of routing, so it sits ahead of the route-claim logic
     // and never consumes input.
     InfoStrip_UpdateHover(input);
+    // An open dropdown list reports its hovered item and closes on Esc or a press outside it, before the panels see
+    // the press (a press outside it still reaches whatever is under the pointer).
+    Dropdown_Update(input);
 
     int mouse_x = (int)input->pointer_position.x;
     int mouse_y = (int)input->pointer_position.y;
     UIElement *popup_root = GetPopupMenuRoot();
     // The Entity Mgmt (state manager) panel now occupies the state manager viewport slot, so clicks over
     // state_manager_viewport must count as UI (that is what lets its ViewSelector tabs and controls take
-    // input). The bottom band between the left column and the utility panel holds the Bottom panel.
-    bool cursor_in_ui = ViewportRegion_ContainsPixel(&toolbar_viewport, input->pointer_position) ||
-                        ViewportRegion_ContainsPixel(&bottom_panel_viewport, input->pointer_position) ||
+    // input).
+    bool cursor_in_ui = Dropdown_ContainsPixel(input->pointer_position) ||
+                        ViewportRegion_ContainsPixel(&toolbar_viewport, input->pointer_position) ||
                         ViewportRegion_ContainsPixel(&state_manager_viewport, input->pointer_position) ||
                         ViewportRegion_ContainsPixel(&rpanel_viewport, input->pointer_position) ||
                         ViewportRegion_ContainsPixel(&utility_panel_viewport, input->pointer_position) ||
@@ -904,8 +906,8 @@ void DrawUI()
     DrawStateManagerSystem();
     DrawUtilityPanel();
     DrawVisualPanel();
-    DrawBottomPanel();
     DrawPopupMenu();
+    Dropdown_Draw(); // Over the panel that opened it
     DrawInfoStrip();
     DrawDetailStrip();
     DrawToolbar();

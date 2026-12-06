@@ -149,6 +149,23 @@ typedef struct
     UISpace2d space;
 } RootData;
 
+// A number field shown and edited as a slider: its value is drawn as a bar across the box (from the neutral value to
+// the current one), dragging left / right changes it (relative to where the drag began; Shift for fine steps), a plain
+// click toggles it between neutral and the last other value (a toggle slider), and Ctrl+click types a value as an
+// ordinary field. Writes go through the field's binding, so its sink clamps and the field re-reads the value.
+typedef struct UISlider
+{
+    bool enabled;        // Slider mode on
+    float minimum;       // The range the full width of the box covers
+    float maximum;
+    bool whole;          // Values snap to whole numbers
+    bool toggle;         // A click toggles between neutral and the remembered value; otherwise a click types a value
+    float neutral;       // The value that means "off" / no change (the bar starts there)
+    float on_value;      // What a click turns it on to when nothing is remembered yet
+    float remembered;    // The value a toggle-off left behind (valid while has_remembered)
+    bool has_remembered;
+} UISlider;
+
 typedef struct
 {
     String64 text;
@@ -161,6 +178,10 @@ typedef struct
     bool stacked_field;   // Stacked field layout (label column fixed at ui_standard_textfield_label_width; see BuildTextField).
     bool stacked_vector;  // Draw a vector value as two stacked x / y component boxes (unfocused). Needs stacked_field.
     char unit[8];         // Optional unit suffix drawn inside the box, right-aligned and muted (empty = none).
+    UISlider slider;      // Slider mode of a bound number field (UIElement_ConfigureSlider); off by default.
+    // Drawn in the read-only look though still editable: its value has no effect at the moment (the dither scale
+    // while there is no dither). Set by the panel that owns the field; off by default.
+    bool dimmed;
 } TextBoxData;
 
 // Placeholder shown in a field that has no value to display (for example nothing is selected). A
@@ -371,6 +392,12 @@ void ToggleElementEnabled(UIElement *element);
 // used for toggle fills and inks (NULL falls back to the active palette).
 typedef struct UIPalette UIPalette; // Full definition in system/ui_system.h (repeating a typedef is valid C11).
 void UIElement_RefreshBinding(UIElement *e, const UIPalette *palette);
+// Make a bound number textbox a slider (see UISlider): `slider` gives its range, whether it snaps to whole numbers,
+// whether a click toggles, its neutral value and the value a first click turns it on to. The remembered value starts
+// empty. Does nothing for anything but a textbox.
+void UIElement_ConfigureSlider(UIElement *textbox, UISlider slider);
+// True when `e` is a textbox in slider mode.
+bool UIElement_IsSlider(const UIElement *e);
 // Scroll a horizontally scrollable element by local coordinate units.
 void ScrollUIElementX(UIElement *element, float delta);
 // Scroll a vertically scrollable element by local coordinate units.

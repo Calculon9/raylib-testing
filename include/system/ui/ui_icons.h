@@ -73,4 +73,12 @@ void UIIcon_DrawGeometryEdit(UIElement *e);
 void UIIcon_DrawSave(UIElement *e);
 void UIIcon_DrawLoad(UIElement *e);
 
+// Marks drawn beside a button's text (one family: the same small filled triangle, in the button's text colour; see
+// UI_STYLE_GUIDE.md "Fold and dropdown marks"). The fold mark sits at the LEFT of a header whose card folds, in the
+// first character cell (the caption starts with two spaces to leave it free): pointing right while folded, down while
+// open. The dropdown mark sits at the RIGHT edge of a button that opens a list, pointing down.
+void UIIcon_DrawFoldClosed(UIElement *e);
+void UIIcon_DrawFoldOpen(UIElement *e);
+void UIIcon_DrawDropdownMark(UIElement *e);
+
 #endif // UI_ICONS_H

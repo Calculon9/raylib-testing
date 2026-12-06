@@ -6,9 +6,8 @@ DRAG INTERACTION MODULE
 #ifndef DRAG_INTERACTION_H
 #define DRAG_INTERACTION_H
 
-#include "input/pointer_input.h"
+#include "input/pointer_input.h" // PointerState, INPUT_DRAG_THRESHOLD_PIXELS (the pointer latches the drag with it)
 
-#define INPUT_DRAG_THRESHOLD_PIXELS 5.0f
 #define INPUT_CLICK_MAX_HOLD_TICKS 20
 
 typedef enum

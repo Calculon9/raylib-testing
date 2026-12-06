@@ -165,6 +165,29 @@ the `panel_background` colour, so the sheet has an edge over the world.
 
 **Confirmation dialog.** A modal "are you sure?" prompt (`ConfirmDialog_Open`, `confirm_dialog.xml`). Use it before an action that discards work or cannot be undone (load, delete world), not for routine choices. It is a floating sheet centred in the game viewport: the standard sage sheet at `size="dialog"` with the popup's 1 px `panel_background` outline, an accent-bar title (`style="title"`, upper case), the message as plain Labels (word-wrapped in C into at most four rows, about 100 characters in all), and a button row of two equal buttons. CANCEL is always INACTIVE and sits on the left. The confirm button sits on the right and takes ACTIVE for a normal action or DANGER (coral) for one that destroys data; the caller names the role, never a colour. Enter confirms, Esc cancels, and a click outside the sheet does nothing. While it is open it blocks all other input (world, toolbar, panels, popup and hotkeys); the simulation keeps its running or paused state. Keys: `confirm_dialog` (root), `confirm_sheet`, `confirm_title`, `confirm_line_0..3`, `confirm_cancel`, `confirm_ok`.
 
+**Choosing a control.** A number, or an ordered set (a grid size, a band count), is a slider field. Two to
+four unordered options are chips in one row, so every option and the current one are visible. A longer
+unordered list is a dropdown: a button showing the current entry (`Dropdown_Open` in `dropdown.h`,
+`dropdown.xml`), with `<` and `>` beside it where stepping through the entries is useful (styles,
+palettes). An open list previews the hovered entry live where that makes sense; Esc or a click
+elsewhere closes it without a pick, and the owner puts the previous state back.
+
+**Fold and dropdown marks.** One family of marks: the same small filled triangle in the button's text
+colour, drawn by `ui_icons.c` (never typed as `>` or `v`). The **fold mark** sits at the LEFT of a
+header whose card folds, in the caption's first character cell (the caption starts with two spaces): it
+points right while folded and down while open (`UIIcon_DrawFoldClosed` / `UIIcon_DrawFoldOpen`; the
+Entity Manager's COMP cards). The **dropdown mark** sits at the RIGHT edge of a button that opens a list
+and always points down (`Dropdown_MarkButton`). The side tells them apart: left folds, right opens a list.
+
+**Card order: kind, amount, shape.** In a card that tunes one effect, the choice that decides what the
+other settings mean comes first (the dither pattern, the grain's MONO / COLOUR, the mask layout), then the
+amount that turns it on, then the values that shape it. Picking a kind while the effect is off switches
+the effect on, so the pick shows at once.
+
+**Dimmed fields.** A field whose value has no effect at the moment (the dither scale while there is no
+dither) is drawn in the READONLY_INPUT look but stays editable (`TextBoxData.dimmed`, set by the panel
+that owns it), so a field that looks live always is.
+
 **Scrollbar.** Track INACTIVE fill, thumb INACTIVE text colour (cream). Drawn by `view_host_system.c`.
 
 **Panel header.** `PanelShared_HeaderBind`: HEADER fill, black text, 2 px coral rule, amber in

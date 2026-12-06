@@ -1638,6 +1638,24 @@ void DisposeUIElement(UIElement *e)
     }
 }
 
+// Switch a textbox into slider mode with `slider`'s range and behaviour (see UISlider); nothing remembered yet.
+void UIElement_ConfigureSlider(UIElement *textbox, UISlider slider)
+{
+    if (!textbox || !IsTextbox(textbox))
+    {
+        return;
+    }
+    slider.enabled = true;
+    slider.has_remembered = false;
+    textbox->data.textbox.slider = slider;
+}
+
+// True when `e` is a textbox in slider mode.
+bool UIElement_IsSlider(const UIElement *e)
+{
+    return e && IsTextbox((UIElement *)e) && e->data.textbox.slider.enabled;
+}
+
 // Refresh a single element's display from its attached binding's source (data -> UI).
 // Pure pull: reads current truth each call, so a widget bound to a query (e.g. a debug toggle)
 // never goes stale no matter what changed the underlying state. Does nothing for elements with

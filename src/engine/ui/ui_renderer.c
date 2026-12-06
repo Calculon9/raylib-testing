@@ -4,6 +4,7 @@
  *
  **********************************************************************************************/
 #include "raylib.h"
+#include <math.h> // isfinite / fminf (slider bars)
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +13,7 @@
 #include "common/common.h"
 #include "camera/camera.h"
 #include "ui/ui.h"
+#include "ui/binding.h" // Binding_ReadSource (slider bars)
 #include "ui/text_region.h"
 #include "system/draw_primitives.h"
 #include "system/ui_system.h"
@@ -147,7 +149,10 @@ typedef struct DrawnBoxColours
 // borderless element gets the faint debug outline so the overlay still shows its bounds.
 static DrawnBoxColours ResolveDrawnBoxColours(const UIElement *e)
 {
-    if (IsReadOnlyFieldBox(e))
+    // A dimmed field (editable, but its value has no effect now) borrows the read-only look while it is not being typed in.
+    // (IsTextbox only reads the element; it predates const-correct callers.)
+    bool dimmed = IsTextbox((UIElement *)e) && e->data.textbox.dimmed && !e->is_focused;
+    if (IsReadOnlyFieldBox(e) || dimmed)
     {
         UIRoleColours readonly = UIPalette_GetRoleColours(s_ui_palette, UI_ROLE_READONLY_INPUT);
         return (DrawnBoxColours){readonly.fill, readonly.border};
@@ -685,6 +690,57 @@ static void DrawStackedVectorClipped(UIElement *e, UIClipRect clip, DrawnBoxColo
     }
 }
 
+// Draw a slider field's bar under its value text: a band inside the box from the neutral value's position to the
+// current value's, amber while the value is "on" (not neutral) and in the dimmed read-only fill while it is neutral or
+// the slider does not toggle (its values only shape an effect). A dimmed field (no effect now) draws the band in the
+// read-only border colour over its read-only fill. Skipped while the field is open for typing. Clipped like the box.
+static void DrawSliderBarClipped(const UIElement *e, UIClipRect clip)
+{
+    const UISlider *slider = &e->data.textbox.slider;
+    const Binding *binding = e->data.textbox.binding;
+    float range = slider->maximum - slider->minimum;
+    if (!binding || range <= 0.0f || e->is_focused)
+    {
+        return;
+    }
+    BindingValue value = Binding_ReadSource(&binding->source);
+    float number = (value.type == BIND_FLOAT) ? value.as.f : (value.type == BIND_INT) ? (float)value.as.i : NAN;
+    if (!isfinite(number))
+    {
+        return; // No value (nothing selected): the field shows its no-value text only
+    }
+
+    // The inner track, inset by the border; positions along it are fractions of the range.
+    float inset = (float)e->border_weight * (float)s_ui_pixel_scale;
+    float left = e->screen_box.coords.x + inset;
+    float width = e->screen_box.dimensions.x - (2.0f * inset);
+    float top = e->screen_box.coords.y + inset;
+    float height = e->screen_box.dimensions.y - (2.0f * inset);
+    if (width <= 0.0f || height <= 0.0f)
+    {
+        return;
+    }
+    float at_value = left + (width * fminf(fmaxf((number - slider->minimum) / range, 0.0f), 1.0f));
+    float from = slider->toggle ? slider->neutral : slider->minimum; // A shaping value fills from the start
+    float at_from = left + (width * fminf(fmaxf((from - slider->minimum) / range, 0.0f), 1.0f));
+    bool on = slider->toggle && number != slider->neutral;
+    ColourRgba band = on ? s_ui_palette->button_fill : s_ui_palette->readonly_fill;
+    if (e->data.textbox.dimmed)
+    {
+        band = s_ui_palette->readonly_border; // The box is in the read-only fill, so the band takes its border colour
+    }
+
+    // The band, clipped to the current clip rectangle (the value text is drawn over it; ink on amber reads clearly).
+    float x0 = fmaxf(fminf(at_from, at_value), clip.min.x);
+    float y0 = fmaxf(top, clip.min.y);
+    float x1 = fminf(fmaxf(at_from, at_value), clip.max.x);
+    float y1 = fminf(top + height, clip.max.y);
+    if (x1 > x0 && y1 > y0)
+    {
+        DrawRectangleRec((Rectangle){x0, y0, x1 - x0, y1 - y0}, ToRaylibColor(band));
+    }
+}
+
 // Draw the amber accent bar of a section title (a label with accent_bar set): UI_TITLE_BAR_WIDTH_PX x
 // UI_TITLE_BAR_HEIGHT_PX at the label's top-left, clipped. The label is one title row tall, so the
 // bar lines up with its text. No-op for every other element.
@@ -781,6 +837,10 @@ static void DrawUIElement(UIElement *e, Matrix3x3 M_ui_to_pixel, UIClipRect curr
         DrawElementBoxClipped(e, e->screen_box, current_clip, box_colours);
     }
     DrawTitleAccentBarClipped(e, current_clip);
+    if (UIElement_IsSlider(e))
+    {
+        DrawSliderBarClipped(e, current_clip); // Under the value text
+    }
 
     if (!draw_stacked_vector && (IsTextbox(e) || IsBtn(e) || e->type == UI_ELEMENT_LABEL))
     {

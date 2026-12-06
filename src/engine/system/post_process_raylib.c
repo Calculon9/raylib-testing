@@ -237,7 +237,11 @@ static void SetLookUniforms(const PostFxParams *p, float block)
     float highlight[4] = {p->highlight_colour[0], p->highlight_colour[1], p->highlight_colour[2], p->haze};
     float haze[4] = {p->haze_colour[0], p->haze_colour[1], p->haze_colour[2], (float)p->quantise};
     float levels_rgb[4] = {p->levels_rgb[0], p->levels_rgb[1], p->levels_rgb[2], (float)p->grain_colour};
-    float dither_set[4] = {(float)p->dither_type, p->dither_scale, p->dither_rate, p->dither_angle * degrees_to_radians};
+    // The shader numbers its patterns 0 bayer2, 1 bayer4, 2 bayer8, 3 noise ..: BAYER picks one of the first three by its
+    // grid size (log2 of 2, 4, 8 is 1, 2, 3), and every later pattern sits two places further on.
+    float shader_dither = (p->dither_type == POSTFX_DITHER_BAYER) ? log2f(p->dither_matrix) - 1.0f
+                                                                  : (float)(p->dither_type + 2);
+    float dither_set[4] = {shader_dither, p->dither_scale, p->dither_rate, p->dither_angle * degrees_to_radians};
     float edge[4] = {p->edge_colour[0], p->edge_colour[1], p->edge_colour[2], p->edge};
     float finish[4] = {p->edge_threshold, p->grain, p->grain_size, 0.0f};
     float time = (float)GetTime();
@@ -297,7 +301,7 @@ void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float s
         SetShaderValue(backend_shader, loc_levels, &params->colour_levels, SHADER_UNIFORM_FLOAT);
         SetShaderValue(backend_shader, loc_dither, &params->dither_strength, SHADER_UNIFORM_FLOAT);
         float palette_size = (float)params->palette_count;
-        float palette_mode = (float)params->palette_mode;
+        float palette_mode = (float)params->quantise; // Match by colour = nearest, by brightness = ramp
         SetShaderValue(backend_shader, loc_palette_size, &palette_size, SHADER_UNIFORM_FLOAT);
         SetShaderValue(backend_shader, loc_palette_mode, &palette_mode, SHADER_UNIFORM_FLOAT);
         SetLookUniforms(params, block);

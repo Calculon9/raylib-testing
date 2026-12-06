@@ -56,6 +56,15 @@ typedef struct EffectsPreset
     PostFxEffects effects;
 } EffectsPreset;
 
+// One named palette from the file's "palettes" map (the LOOK tab's palette row cycles through them).
+typedef struct NamedPalette
+{
+    char name[STYLE_NAME_MAX + 8]; // The map key (a saved style's palette may be named style_name_2 ..)
+    char label[STYLE_LABEL_MAX];   // The name in upper case (cut to fit), for the palette row
+    int count;                     // 2 .. POSTFX_PALETTE_MAX colours
+    float rgb[POSTFX_PALETTE_MAX][3];
+} NamedPalette;
+
 // Number of styles, OFF included (always at least 1).
 int StyleCatalogue_Count(void);
 
@@ -72,6 +81,12 @@ int StyleCatalogue_FindByName(const char *name);
 // The rest of the file is kept, one palette, preset or style per line. Returns the saved style's index, or -1 (with a
 // warning in the log) when the name is invalid, the catalogue is full or the file cannot be read or written.
 int StyleCatalogue_Save(const char *name, const PostFxParams *params);
+
+// Number of named palettes read from the file (0 when it has none).
+int StyleCatalogue_PaletteCount(void);
+
+// The named palette at `index`, or NULL when out of range.
+const NamedPalette *StyleCatalogue_GetPalette(int index);
 
 // Number of effects presets, OFF included (always at least 1).
 int EffectsCatalogue_Count(void);

@@ -631,3 +631,71 @@ void UIIcon_DrawLoad(UIElement *e)
     }
     DrawLineEx(front[3], front[0], f.stroke, ink);
 }
+
+// ============================================================================
+// Fold and dropdown marks (drawn beside a button's text, not instead of it)
+// ============================================================================
+
+// The square a mark is drawn in: a side of about the text height (40% of the button), vertically centred. False when the button is too small for a legible mark.
+static bool UIIcon_MarkBox(const UIElement *e, float *out_side, float *out_top)
+{
+    float side = floorf(e->screen_box.dimensions.y * 0.4f);
+    if (side < 3.0f)
+    {
+        return false;
+    }
+    *out_side = side;
+    *out_top = floorf(e->screen_box.coords.y + (e->screen_box.dimensions.y - side) * 0.5f);
+    return true;
+}
+
+// The left edge of a mark at the button's text inset (its padding) from the left or the right.
+static float UIIcon_MarkLeft(const UIElement *e, bool at_right, float side)
+{
+    float inset = fmaxf(e->padding.x, 4.0f);
+    return at_right ? floorf(e->screen_box.coords.x + e->screen_box.dimensions.x - inset - side)
+                    : floorf(e->screen_box.coords.x + inset);
+}
+
+// Draw the down-pointing triangle at the left or right text inset (an open fold, or a dropdown). Vertices in raylib's counter-clockwise
+// screen order: top-left, bottom tip, top-right.
+static void UIIcon_DrawDownTriangle(const UIElement *e, bool at_right)
+{
+    float side = 0.0f;
+    float top = 0.0f;
+    if (!e || !UIIcon_MarkBox(e, &side, &top))
+    {
+        return;
+    }
+    float left = UIIcon_MarkLeft(e, at_right, side);
+    float height = floorf(side * 0.7f); // A flat triangle reads as a chevron at small sizes
+    top += floorf((side - height) * 0.5f);
+    DrawTriangle((Vector2){left, top}, (Vector2){left + side * 0.5f, top + height}, (Vector2){left + side, top},
+                 UIIcon_Ink(e));
+}
+
+void UIIcon_DrawFoldClosed(UIElement *e)
+{
+    float side = 0.0f;
+    float top = 0.0f;
+    if (!e || !UIIcon_MarkBox(e, &side, &top))
+    {
+        return;
+    }
+    // Pointing right: top-left, bottom-left, right tip (counter-clockwise on screen).
+    float left = UIIcon_MarkLeft(e, false, side);
+    float width = floorf(side * 0.7f);
+    left += floorf((side - width) * 0.5f);
+    DrawTriangle((Vector2){left, top}, (Vector2){left, top + side}, (Vector2){left + width, top + side * 0.5f},
+                 UIIcon_Ink(e));
+}
+
+void UIIcon_DrawFoldOpen(UIElement *e)
+{
+    UIIcon_DrawDownTriangle(e, false);
+}
+
+void UIIcon_DrawDropdownMark(UIElement *e)
+{
+    UIIcon_DrawDownTriangle(e, true);
+}

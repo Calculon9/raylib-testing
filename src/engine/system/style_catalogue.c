@@ -14,6 +14,7 @@ PostFX_EffectsFields), so one reader (ReadFields) and one writer (AddFields) ser
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h> // snprintf (palette names)
+#include <stdlib.h> // atof (old Bayer dither names)
 #include <string.h>
 #include "cJSON.h"
 #include "colour/colour.h"         // Colour_ParseText / Colour_FormatText (colours)
@@ -30,6 +31,8 @@ static RenderStyle s_styles[STYLE_CATALOGUE_MAX];
 static int s_style_count = 0;
 static EffectsPreset s_effects[EFFECTS_CATALOGUE_MAX];
 static int s_effects_count = 0;
+static NamedPalette s_palettes[STYLE_CATALOGUE_MAX_PALETTES]; // The file's "palettes" map, in file order
+static int s_palette_count = 0;
 static bool s_loaded = false;
 
 // The built-in OFF style and OFF effects preset (index 0): no post-processing, every effect off.
@@ -46,32 +49,35 @@ static const RenderStyle s_fallback_styles[] = {
 // Reading
 // ----------------------------------------------------------------------------------------
 
-// A named palette from the file's "palettes" map, held only while the file is parsed.
-typedef struct NamedPalette
+// Parse the "palettes" map into s_palettes (at most STYLE_CATALOGUE_MAX_PALETTES). Each palette is an array of 2 ..
+// POSTFX_PALETTE_MAX colours in any form Colour_ParseText reads; a bad palette (or a name too long to keep) is skipped
+// with a warning (a style that names it is then skipped too).
+static void ParsePalettes(const cJSON *palettes)
 {
-    const char *name; // Points into the parsed JSON (valid until it is deleted)
-    int count;
-    float rgb[POSTFX_PALETTE_MAX][3];
-} NamedPalette;
-
-// Parse the "palettes" map into `out` (at most STYLE_CATALOGUE_MAX_PALETTES). Each palette is an array of 2 ..
-// POSTFX_PALETTE_MAX colours in any form Colour_ParseText reads; a bad palette is skipped with a warning (a style that
-// names it is then skipped too). Returns how many were read.
-static int ParsePalettes(const cJSON *palettes, NamedPalette *out)
-{
-    int count = 0;
     const cJSON *palette = NULL;
     cJSON_ArrayForEach(palette, palettes)
     {
-        if (count >= STYLE_CATALOGUE_MAX_PALETTES)
+        if (s_palette_count >= STYLE_CATALOGUE_MAX_PALETTES)
         {
             LOG_WARN("%s: more than %d palettes; the rest are ignored\n", STYLE_CATALOGUE_PATH,
                      STYLE_CATALOGUE_MAX_PALETTES);
             break;
         }
         int colours = cJSON_IsArray(palette) ? cJSON_GetArraySize(palette) : 0;
-        bool valid = palette->string && colours >= 2 && colours <= POSTFX_PALETTE_MAX;
-        NamedPalette parsed = {.name = palette->string, .count = colours};
+        NamedPalette parsed = {.count = colours};
+        bool valid = palette->string && strlen(palette->string) < sizeof parsed.name && colours >= 2 &&
+                     colours <= POSTFX_PALETTE_MAX;
+        if (valid)
+        {
+            // Keep a copy of the name (the parsed JSON is deleted after loading) and its upper-case label.
+            strcpy(parsed.name, palette->string);
+            size_t c = 0;
+            for (; parsed.name[c] && c + 1 < sizeof parsed.label; c++)
+            {
+                parsed.label[c] = (char)toupper((unsigned char)parsed.name[c]);
+            }
+            parsed.label[c] = '\0';
+        }
         for (int i = 0; valid && i < colours; i++)
         {
             const cJSON *text = cJSON_GetArrayItem(palette, i);
@@ -83,15 +89,14 @@ static int ParsePalettes(const cJSON *palettes, NamedPalette *out)
         }
         if (valid)
         {
-            out[count++] = parsed;
+            s_palettes[s_palette_count++] = parsed;
         }
         else
         {
-            LOG_WARN("%s: palette '%s' needs 2 to %d valid colours; skipped\n", STYLE_CATALOGUE_PATH,
+            LOG_WARN("%s: palette '%s' needs a short name and 2 to %d valid colours; skipped\n", STYLE_CATALOGUE_PATH,
                      palette->string ? palette->string : "?", POSTFX_PALETTE_MAX);
         }
     }
-    return count;
 }
 
 // True when `name` is a usable name: 1 .. STYLE_NAME_MAX - 1 characters of [a-z0-9_-], not "off" (built in) and not
@@ -213,9 +218,9 @@ static bool ParseEffectsPreset(const cJSON *entry, EffectsPreset *out)
     return true;
 }
 
-// Parse one entry of "styles" into *out, looking its "palette" up in `palettes` and its "effects" in the presets read
+// Parse one entry of "styles" into *out, looking its "palette" up in the palettes and its "effects" in the presets read
 // before it. False (and the entry is skipped) on a bad name, label or setting, or an unknown palette or preset.
-static bool ParseStyle(const cJSON *entry, const NamedPalette *palettes, int palette_count, RenderStyle *out)
+static bool ParseStyleEntry(const cJSON *entry, RenderStyle *out)
 {
     RenderStyle style = {.params = POSTFX_PARAMS_NEUTRAL}; // Every setting the file leaves out is neutral
     int field_count = 0;
@@ -225,18 +230,27 @@ static bool ParseStyle(const cJSON *entry, const NamedPalette *palettes, int pal
     {
         return false;
     }
-    PostFX_ClampParams(&style.params); // Whole-number settings rounded, as the SETTINGS tab does
+    PostFX_ClampParams(&style.params); // Whole-number settings rounded, as the LOOK tab does
 
-    // Optional palette, by name (how colours map onto it, palette_mode, is a setting read above).
+    // The old "palette_mode" key ("nearest" / "ramp"), from before one "quantise" setting matched both the levels and
+    // the palette: read as the matching quantise choice when the entry has no "quantise" of its own.
+    const cJSON *palette_mode = cJSON_GetObjectItemCaseSensitive(entry, "palette_mode");
+    if (cJSON_IsString(palette_mode) && !cJSON_GetObjectItemCaseSensitive(entry, "quantise"))
+    {
+        style.params.quantise =
+            !strcmp(palette_mode->valuestring, "ramp") ? POSTFX_QUANTISE_BRIGHTNESS : POSTFX_QUANTISE_COLOUR;
+    }
+
+    // Optional palette, by name (how colours are matched to it, quantise, is a setting read above).
     const cJSON *palette_name = cJSON_GetObjectItemCaseSensitive(entry, "palette");
     if (palette_name)
     {
         const NamedPalette *found = NULL;
-        for (int i = 0; cJSON_IsString(palette_name) && i < palette_count; i++)
+        for (int i = 0; cJSON_IsString(palette_name) && i < s_palette_count; i++)
         {
-            if (!strcmp(palettes[i].name, palette_name->valuestring))
+            if (!strcmp(s_palettes[i].name, palette_name->valuestring))
             {
-                found = &palettes[i];
+                found = &s_palettes[i];
             }
         }
         if (!found)
@@ -260,6 +274,27 @@ static bool ParseStyle(const cJSON *entry, const NamedPalette *palettes, int pal
     }
     *out = style;
     return true;
+}
+
+// Parse one entry of "styles" (ParseStyleEntry), first reading an old "dither_type" of "bayer2" / "bayer4" / "bayer8"
+// (from before the grid size was its own setting) as "bayer" with that "dither_matrix", on a copy of the entry.
+static bool ParseStyle(const cJSON *entry, RenderStyle *out)
+{
+    const cJSON *type = cJSON_GetObjectItemCaseSensitive(entry, "dither_type");
+    bool legacy = cJSON_IsString(type) && !strncmp(type->valuestring, "bayer", 5) && type->valuestring[5] != '\0';
+    cJSON *copy = legacy ? cJSON_Duplicate(entry, true) : NULL;
+    if (copy)
+    {
+        double matrix = atof(type->valuestring + 5);
+        cJSON_ReplaceItemInObjectCaseSensitive(copy, "dither_type", cJSON_CreateString("bayer"));
+        if (!cJSON_GetObjectItemCaseSensitive(copy, "dither_matrix"))
+        {
+            cJSON_AddNumberToObject(copy, "dither_matrix", matrix);
+        }
+    }
+    bool parsed = ParseStyleEntry(copy ? copy : entry, out);
+    cJSON_Delete(copy); // Safe on NULL
+    return parsed;
 }
 
 // Read the file's effects presets, then its styles (which may name a preset). Returns how many styles were added.
@@ -307,8 +342,7 @@ static int LoadFromFile(void)
             position++;
         }
 
-        NamedPalette palettes[STYLE_CATALOGUE_MAX_PALETTES];
-        int palette_count = ParsePalettes(cJSON_GetObjectItemCaseSensitive(root, KEY_PALETTES), palettes);
+        ParsePalettes(cJSON_GetObjectItemCaseSensitive(root, KEY_PALETTES));
         position = 0;
         cJSON_ArrayForEach(entry, styles)
         {
@@ -318,7 +352,7 @@ static int LoadFromFile(void)
                          STYLE_CATALOGUE_MAX_FILE_STYLES);
                 break;
             }
-            if (ParseStyle(entry, palettes, palette_count, &s_styles[s_style_count]))
+            if (ParseStyle(entry, &s_styles[s_style_count]))
             {
                 s_style_count++;
                 added++;
@@ -348,6 +382,7 @@ static void EnsureLoaded(void)
     s_style_count = 1;
     s_effects[0] = s_effects_off;
     s_effects_count = 1;
+    s_palette_count = 0; // A reload (after a save) reads the palettes afresh
     if (LoadFromFile() == 0)
     {
         for (size_t i = 0; i < sizeof s_fallback_styles / sizeof s_fallback_styles[0]; i++)
@@ -380,6 +415,18 @@ int StyleCatalogue_FindByName(const char *name)
         }
     }
     return -1;
+}
+
+int StyleCatalogue_PaletteCount(void)
+{
+    EnsureLoaded();
+    return s_palette_count;
+}
+
+const NamedPalette *StyleCatalogue_GetPalette(int index)
+{
+    EnsureLoaded();
+    return (index >= 0 && index < s_palette_count) ? &s_palettes[index] : NULL;
 }
 
 int EffectsCatalogue_Count(void)

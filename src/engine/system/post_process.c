@@ -31,10 +31,8 @@ static const PostFxChoice s_sampling_choices[POSTFX_SAMPLING_COUNT] = {{"sharp",
 static const PostFxChoice s_quantise_choices[POSTFX_QUANTISE_COUNT] = {{"colour", "COLOUR"},
                                                                        {"brightness", "BRIGHTNESS"}};
 static const PostFxChoice s_dither_choices[POSTFX_DITHER_COUNT] = {
-    {"bayer2", "BAYER 2"}, {"bayer4", "BAYER 4"}, {"bayer8", "BAYER 8"},  {"noise", "NOISE"},
-    {"halftone", "HALFTONE"}, {"lines", "LINES"}, {"crosshatch", "HATCH"}};
+    {"bayer", "BAYER"}, {"noise", "NOISE"}, {"halftone", "HALFTONE"}, {"lines", "LINES"}, {"crosshatch", "HATCH"}};
 static const PostFxChoice s_grain_choices[POSTFX_GRAIN_COUNT] = {{"mono", "MONO"}, {"colour", "COLOUR"}};
-static const PostFxChoice s_palette_mode_choices[2] = {{"nearest", "NEAREST"}, {"ramp", "RAMP"}};
 
 // When a choice is in effect (PostFxField.active): each looks at the values of the struct its table describes.
 // How a retro pixel takes its colour only while the pixels are larger than one window pixel.
@@ -43,29 +41,61 @@ static bool SamplingInEffect(const void *values)
     return ((const PostFxParams *)values)->pixel_size > 1.0f;
 }
 
-// The colour levels (and how they quantise) only while a level is above 1.
-static bool LevelsInEffect(const void *values)
+// The colour levels only while there is no palette (a palette replaces them).
+static bool LevelsUsed(const void *values)
 {
-    const PostFxParams *p = (const PostFxParams *)values;
-    return p->colour_levels > 1.0f || p->levels_rgb[0] > 1.0f || p->levels_rgb[1] > 1.0f || p->levels_rgb[2] > 1.0f;
+    return ((const PostFxParams *)values)->palette_count < 2;
 }
 
-// The dither pattern only while the dither has strength.
+// How colours are reduced (Match by) only while a palette or a level above 1 reduces them.
+static bool QuantiseInEffect(const void *values)
+{
+    const PostFxParams *p = (const PostFxParams *)values;
+    return p->palette_count >= 2 || p->colour_levels > 1.0f || p->levels_rgb[0] > 1.0f || p->levels_rgb[1] > 1.0f ||
+           p->levels_rgb[2] > 1.0f;
+}
+
+// The split tone's colours and balance only while it has strength.
+static bool SplitInEffect(const void *values)
+{
+    return ((const PostFxParams *)values)->split > 0.0f;
+}
+
+// The haze colour only while there is haze.
+static bool HazeInEffect(const void *values)
+{
+    return ((const PostFxParams *)values)->haze > 0.0f;
+}
+
+// The dither pattern and its shape only while the dither has strength.
 static bool DitherInEffect(const void *values)
 {
     return ((const PostFxParams *)values)->dither_strength > 0.0f;
 }
 
-// The grain's colour only while there is grain.
+// The Bayer grid size only while there is dither and its pattern is BAYER.
+static bool BayerInEffect(const void *values)
+{
+    const PostFxParams *p = (const PostFxParams *)values;
+    return p->dither_strength > 0.0f && p->dither_type == POSTFX_DITHER_BAYER;
+}
+
+// The edge threshold and colour only while there are edge lines.
+static bool EdgeInEffect(const void *values)
+{
+    return ((const PostFxParams *)values)->edge > 0.0f;
+}
+
+// The grain's colour and size only while there is grain.
 static bool GrainInEffect(const void *values)
 {
     return ((const PostFxParams *)values)->grain > 0.0f;
 }
 
-// The palette mapping only while the style has a palette.
-static bool PaletteInEffect(const void *values)
+// The pattern's shape and darkness only while a pattern is chosen.
+static bool PatternInEffect(const void *values)
 {
-    return ((const PostFxParams *)values)->palette_count >= 2;
+    return ((const PostFxEffects *)values)->pattern != POSTFX_PATTERN_NONE;
 }
 
 // The mask layout only while the mask has strength.
@@ -74,64 +104,91 @@ static bool MaskInEffect(const void *values)
     return ((const PostFxEffects *)values)->mask_strength > 0.0f;
 }
 
-// One row per setting: key, kind, where it is, range, whole numbers, choices, when a choice is in effect. The keys "pixel", "levels", "dither" and
-// "palette_mode" are the original styles.json names, so older files still load.
+// The vignette's shape only while it darkens.
+static bool VignetteInEffect(const void *values)
+{
+    return ((const PostFxEffects *)values)->vignette > 0.0f;
+}
+
+// The glow's threshold and size only while it has strength.
+static bool BloomInEffect(const void *values)
+{
+    return ((const PostFxEffects *)values)->bloom > 0.0f;
+}
+
+// The custom filter's parameters only while it is on.
+static bool CustomInEffect(const void *values)
+{
+    return ((const PostFxEffects *)values)->custom != 0;
+}
+
+// One row per setting: key, kind, where it is, range, whole numbers, choices, when it is in effect. The keys "pixel",
+// "levels" and "dither" are the original styles.json names, so older files still load.
 // TABLE_STRUCT names the struct the table being written describes (the macros read it where they are used).
-#define NUMBER(KEY, MEMBER, MIN, MAX, WHOLE) {KEY, POSTFX_FIELD_NUMBER, offsetof(TABLE_STRUCT, MEMBER), MIN, MAX, WHOLE, NULL, 0, NULL}
-// ACTIVE: when the choice is in effect (one of the *InEffect functions above), or NULL for always.
-#define CHOICE(KEY, MEMBER, CHOICES, ACTIVE) \
-    {KEY, POSTFX_FIELD_CHOICE, offsetof(TABLE_STRUCT, MEMBER), 0.0f, 0.0f, false, CHOICES, (int)(sizeof CHOICES / sizeof CHOICES[0]), ACTIVE}
-#define COLOUR(KEY, MEMBER) {KEY, POSTFX_FIELD_COLOUR, offsetof(TABLE_STRUCT, MEMBER), 0.0f, 1.0f, false, NULL, 0, NULL}
+// ON: the value a first click switches it on to, or POSTFX_DRAG_ONLY (see PostFxField.on_value).
+#define NUMBER(KEY, MEMBER, MIN, MAX, WHOLE, ON) NUMBER_IF(KEY, MEMBER, MIN, MAX, WHOLE, ON, NULL)
+// A number that only has an effect while ACTIVE (one of the *InEffect functions above) holds: the dither scale only
+// while there is dither. A panel dims it otherwise.
+#define NUMBER_IF(KEY, MEMBER, MIN, MAX, WHOLE, ON, ACTIVE) \
+    {KEY, POSTFX_FIELD_NUMBER, offsetof(TABLE_STRUCT, MEMBER), MIN, MAX, WHOLE, NULL, 0, ACTIVE, ON, NULL}
+// ACTIVE: when the choice is in effect (one of the *InEffect functions above), or NULL for always; SWITCH: the key of
+// the number that puts it into effect (switched on when the choice is picked while it is off), or NULL.
+#define CHOICE(KEY, MEMBER, CHOICES, ACTIVE, SWITCH) \
+    {KEY, POSTFX_FIELD_CHOICE, offsetof(TABLE_STRUCT, MEMBER), 0.0f, 0.0f, false, CHOICES, (int)(sizeof CHOICES / sizeof CHOICES[0]), ACTIVE, NAN, SWITCH}
+// A colour that only has an effect while ACTIVE holds (every colour setting tints another's effect).
+#define COLOUR_IF(KEY, MEMBER, ACTIVE) {KEY, POSTFX_FIELD_COLOUR, offsetof(TABLE_STRUCT, MEMBER), 0.0f, 1.0f, false, NULL, 0, ACTIVE, NAN, NULL}
 #define TABLE_STRUCT PostFxParams
 static const PostFxField s_fields[] = {
     // Pixels
-    NUMBER("pixel", pixel_size, 1.0f, 64.0f, true),
-    NUMBER("pixel_aspect", pixel_aspect, 0.25f, 4.0f, false),
-    CHOICE("sampling", sampling, s_sampling_choices, SamplingInEffect),
-    NUMBER("chroma", chroma, 0.0f, 1.0f, false),
+    NUMBER("pixel", pixel_size, 1.0f, 64.0f, true, 3.0f),
+    NUMBER("pixel_aspect", pixel_aspect, 0.25f, 4.0f, false, 2.0f),
+    CHOICE("sampling", sampling, s_sampling_choices, SamplingInEffect, "pixel"),
+    NUMBER("chroma", chroma, 0.0f, 1.0f, false, 0.3f),
     // Tone
-    NUMBER("exposure", exposure, -4.0f, 4.0f, false),
-    NUMBER("brightness", brightness, -1.0f, 1.0f, false),
-    NUMBER("contrast", contrast, -1.0f, 2.0f, false),
-    NUMBER("gamma", gamma, 0.2f, 5.0f, false),
-    NUMBER("toe", toe, -1.0f, 1.0f, false),
-    NUMBER("shoulder", shoulder, -1.0f, 1.0f, false),
+    NUMBER("exposure", exposure, -4.0f, 4.0f, false, 0.5f),
+    NUMBER("brightness", brightness, -1.0f, 1.0f, false, 0.1f),
+    NUMBER("contrast", contrast, -1.0f, 2.0f, false, 0.3f),
+    NUMBER("gamma", gamma, 0.2f, 5.0f, false, 1.3f),
+    NUMBER("toe", toe, -1.0f, 1.0f, false, 0.2f),
+    NUMBER("shoulder", shoulder, -1.0f, 1.0f, false, 0.2f),
     // Colour
-    NUMBER("saturation", saturation, -1.0f, 2.0f, false),
-    NUMBER("vibrance", vibrance, -1.0f, 2.0f, false),
-    NUMBER("hue", hue, -180.0f, 180.0f, false),
-    NUMBER("temperature", temperature, -1.0f, 1.0f, false),
-    NUMBER("tint", tint, -1.0f, 1.0f, false),
+    NUMBER("saturation", saturation, -1.0f, 2.0f, false, 0.3f),
+    NUMBER("vibrance", vibrance, -1.0f, 2.0f, false, 0.4f),
+    NUMBER("hue", hue, -180.0f, 180.0f, false, 30.0f),
+    NUMBER("temperature", temperature, -1.0f, 1.0f, false, 0.2f),
+    NUMBER("tint", tint, -1.0f, 1.0f, false, 0.2f),
     // Split tone
-    COLOUR("shadow_colour", shadow_colour),
-    COLOUR("highlight_colour", highlight_colour),
-    NUMBER("split", split, 0.0f, 1.0f, false),
-    NUMBER("split_balance", split_balance, -1.0f, 1.0f, false),
+    COLOUR_IF("shadow_colour", shadow_colour, SplitInEffect),
+    COLOUR_IF("highlight_colour", highlight_colour, SplitInEffect),
+    NUMBER("split", split, 0.0f, 1.0f, false, 0.3f),
+    NUMBER_IF("split_balance", split_balance, -1.0f, 1.0f, false, POSTFX_DRAG_ONLY, SplitInEffect),
     // Haze
-    NUMBER("haze", haze, 0.0f, 1.0f, false),
-    COLOUR("haze_colour", haze_colour),
-    // Levels
-    NUMBER("levels", colour_levels, 0.0f, 256.0f, false),
-    NUMBER("levels_r", levels_rgb[0], 0.0f, 256.0f, false),
-    NUMBER("levels_g", levels_rgb[1], 0.0f, 256.0f, false),
-    NUMBER("levels_b", levels_rgb[2], 0.0f, 256.0f, false),
-    CHOICE("quantise", quantise, s_quantise_choices, LevelsInEffect),
+    NUMBER("haze", haze, 0.0f, 1.0f, false, 0.3f),
+    COLOUR_IF("haze_colour", haze_colour, HazeInEffect),
+    // Colours: the levels (unused while a palette replaces them) and how colours are matched, by levels or palette.
+    // The palette colours themselves are not a table setting.
+    NUMBER_IF("levels", colour_levels, 0.0f, 256.0f, false, 8.0f, LevelsUsed),
+    NUMBER_IF("levels_r", levels_rgb[0], 0.0f, 256.0f, false, 8.0f, LevelsUsed),
+    NUMBER_IF("levels_g", levels_rgb[1], 0.0f, 256.0f, false, 8.0f, LevelsUsed),
+    NUMBER_IF("levels_b", levels_rgb[2], 0.0f, 256.0f, false, 4.0f, LevelsUsed),
+    CHOICE("quantise", quantise, s_quantise_choices, QuantiseInEffect, "levels"),
     // Dither
-    NUMBER("dither", dither_strength, 0.0f, 2.0f, false),
-    CHOICE("dither_type", dither_type, s_dither_choices, DitherInEffect),
-    NUMBER("dither_scale", dither_scale, 1.0f, 16.0f, true),
-    NUMBER("dither_rate", dither_rate, 0.0f, 60.0f, false),
-    NUMBER("dither_angle", dither_angle, -180.0f, 180.0f, false),
+    NUMBER("dither", dither_strength, 0.0f, 2.0f, false, 0.5f),
+    CHOICE("dither_type", dither_type, s_dither_choices, DitherInEffect, "dither"),
+    // The Bayer grid size: 2, 4 or 8 (a power of two, snapped), only while the pattern is BAYER.
+    {"dither_matrix", POSTFX_FIELD_NUMBER, offsetof(PostFxParams, dither_matrix), 2.0f, 8.0f, true, NULL, 0,
+     BayerInEffect, POSTFX_DRAG_ONLY, NULL, true},
+    NUMBER_IF("dither_scale", dither_scale, 1.0f, 16.0f, true, POSTFX_DRAG_ONLY, DitherInEffect),
+    NUMBER_IF("dither_rate", dither_rate, 0.0f, 60.0f, false, 4.0f, DitherInEffect),
+    NUMBER_IF("dither_angle", dither_angle, -180.0f, 180.0f, false, POSTFX_DRAG_ONLY, DitherInEffect),
     // Edge lines
-    NUMBER("edge", edge, 0.0f, 1.0f, false),
-    NUMBER("edge_threshold", edge_threshold, 0.0f, 1.0f, false),
-    COLOUR("edge_colour", edge_colour),
+    NUMBER("edge", edge, 0.0f, 1.0f, false, 0.5f),
+    NUMBER_IF("edge_threshold", edge_threshold, 0.0f, 1.0f, false, POSTFX_DRAG_ONLY, EdgeInEffect),
+    COLOUR_IF("edge_colour", edge_colour, EdgeInEffect),
     // Grain
-    NUMBER("grain", grain, 0.0f, 1.0f, false),
-    NUMBER("grain_size", grain_size, 1.0f, 16.0f, true),
-    CHOICE("grain_colour", grain_colour, s_grain_choices, GrainInEffect),
-    // Palette mapping (the palette colours themselves are not a table setting)
-    CHOICE("palette_mode", palette_mode, s_palette_mode_choices, PaletteInEffect),
+    NUMBER("grain", grain, 0.0f, 1.0f, false, 0.2f),
+    NUMBER_IF("grain_size", grain_size, 1.0f, 16.0f, true, POSTFX_DRAG_ONLY, GrainInEffect),
+    CHOICE("grain_colour", grain_colour, s_grain_choices, GrainInEffect, "grain"),
 };
 #undef TABLE_STRUCT
 
@@ -143,40 +200,41 @@ static const PostFxChoice s_switch_choices[POSTFX_SWITCH_COUNT] = {{"off", "OFF"
 #define TABLE_STRUCT PostFxEffects
 static const PostFxField s_effects_fields[] = {
     // Pattern
-    CHOICE("pattern", pattern, s_pattern_choices, NULL),
-    NUMBER("pattern_spacing", pattern_spacing, 1.0f, 64.0f, true),
-    NUMBER("pattern_thickness", pattern_thickness, 0.5f, 32.0f, false),
-    NUMBER("pattern_angle", pattern_angle, -180.0f, 180.0f, false),
-    NUMBER("pattern_dark", pattern_dark, 0.0f, 1.0f, false),
+    CHOICE("pattern", pattern, s_pattern_choices, NULL, NULL),
+    NUMBER_IF("pattern_spacing", pattern_spacing, 1.0f, 64.0f, true, POSTFX_DRAG_ONLY, PatternInEffect),
+    NUMBER_IF("pattern_thickness", pattern_thickness, 0.5f, 32.0f, false, POSTFX_DRAG_ONLY, PatternInEffect),
+    NUMBER_IF("pattern_angle", pattern_angle, -180.0f, 180.0f, false, POSTFX_DRAG_ONLY, PatternInEffect),
+    NUMBER_IF("pattern_dark", pattern_dark, 0.0f, 1.0f, false, 0.22f, PatternInEffect),
     // Mask
-    CHOICE("mask", mask, s_mask_choices, MaskInEffect),
-    NUMBER("mask_width", mask_width, 1.0f, 8.0f, true),
-    NUMBER("mask_strength", mask_strength, 0.0f, 0.5f, false),
+    CHOICE("mask", mask, s_mask_choices, MaskInEffect, "mask_strength"),
+    NUMBER_IF("mask_width", mask_width, 1.0f, 8.0f, true, POSTFX_DRAG_ONLY, MaskInEffect),
+    NUMBER("mask_strength", mask_strength, 0.0f, 0.5f, false, 0.05f),
     // Vignette
-    NUMBER("vignette", vignette, 0.0f, 50.0f, false),
-    NUMBER("vignette_radius", vignette_radius, 0.0f, 1.0f, false),
-    NUMBER("vignette_falloff", vignette_falloff, 0.5f, 8.0f, false),
-    NUMBER("vignette_roundness", vignette_roundness, 0.0f, 1.0f, false),
+    NUMBER("vignette", vignette, 0.0f, 50.0f, false, 1.6f),
+    NUMBER_IF("vignette_radius", vignette_radius, 0.0f, 1.0f, false, POSTFX_DRAG_ONLY, VignetteInEffect),
+    NUMBER_IF("vignette_falloff", vignette_falloff, 0.5f, 8.0f, false, POSTFX_DRAG_ONLY, VignetteInEffect),
+    NUMBER_IF("vignette_roundness", vignette_roundness, 0.0f, 1.0f, false, POSTFX_DRAG_ONLY, VignetteInEffect),
     // Warp
-    NUMBER("curve", curve, 0.0f, 0.5f, false),
-    NUMBER("corner", corner, 0.0f, 0.25f, false),
+    NUMBER("curve", curve, 0.0f, 0.5f, false, 0.1f),
+    NUMBER("corner", corner, 0.0f, 0.25f, false, POSTFX_DRAG_ONLY),
     // Glow
-    NUMBER("bloom", bloom, 0.0f, 1.0f, false),
-    NUMBER("bloom_threshold", bloom_threshold, 0.0f, 1.0f, false),
-    NUMBER("bloom_size", bloom_size, 1.0f, 6.0f, true),
+    NUMBER("bloom", bloom, 0.0f, 1.0f, false, 0.6f),
+    NUMBER_IF("bloom_threshold", bloom_threshold, 0.0f, 1.0f, false, POSTFX_DRAG_ONLY, BloomInEffect),
+    NUMBER_IF("bloom_size", bloom_size, 1.0f, 6.0f, true, POSTFX_DRAG_ONLY, BloomInEffect),
     // Cel
-    NUMBER("cel_bands", cel_bands, 0.0f, 8.0f, true),
+    NUMBER("cel_bands", cel_bands, 0.0f, 8.0f, true, 3.0f),
     // Custom filter
-    CHOICE("custom", custom, s_switch_choices, NULL),
-    NUMBER("custom_p1", custom_params[0], -100.0f, 100.0f, false),
-    NUMBER("custom_p2", custom_params[1], -100.0f, 100.0f, false),
-    NUMBER("custom_p3", custom_params[2], -100.0f, 100.0f, false),
-    NUMBER("custom_p4", custom_params[3], -100.0f, 100.0f, false),
+    CHOICE("custom", custom, s_switch_choices, NULL, NULL),
+    NUMBER_IF("custom_p1", custom_params[0], -100.0f, 100.0f, false, POSTFX_DRAG_ONLY, CustomInEffect),
+    NUMBER_IF("custom_p2", custom_params[1], -100.0f, 100.0f, false, POSTFX_DRAG_ONLY, CustomInEffect),
+    NUMBER_IF("custom_p3", custom_params[2], -100.0f, 100.0f, false, POSTFX_DRAG_ONLY, CustomInEffect),
+    NUMBER_IF("custom_p4", custom_params[3], -100.0f, 100.0f, false, POSTFX_DRAG_ONLY, CustomInEffect),
 };
 #undef TABLE_STRUCT
 #undef NUMBER
+#undef NUMBER_IF
 #undef CHOICE
-#undef COLOUR
+#undef COLOUR_IF
 
 const PostFxField *PostFX_Fields(int *out_count)
 {
@@ -223,6 +281,11 @@ void PostFX_ClampFields(const PostFxField *fields, int count, void *values)
             float *value = (float *)(base + field->offset);
             float clamped = isfinite(*value) ? fminf(fmaxf(*value, field->minimum), field->maximum) : field->minimum;
             *value = field->whole ? floorf(clamped + 0.5f) : clamped;
+            if (field->power_of_two && *value > 0.0f)
+            {
+                // Snap to the nearest power of two, nearest by ratio (rounded in log2 space): 2.83 .. 5.66 is 4.
+                *value = exp2f(roundf(log2f(*value)));
+            }
         }
         else if (field->kind == POSTFX_FIELD_CHOICE)
         {

@@ -2,6 +2,7 @@
 #include "colour/colour.h" // Colour_ParseText / Colour_FormatText (LOOK and slot colour fields)
 #include "system/ui/panel_shared.h"            // Flag families, header block, field lock, selection helpers
 #include "system/ui/component_cards.h"         // Shared component cards (LIGHT), defaults and names
+#include "system/ui/ui_icons.h"                // Fold marks on the COMP card headers
 #include <string.h>
 #include <stdint.h>                              // intptr_t (aim-mode chip user data)
 #include <math.h>                                // isfinite (launcher field validation)
@@ -2341,7 +2342,14 @@ static void RefreshComponentsView(const Newtonoid2d *object)
         // ATTACHED: header row, plus the body when it has fields, the primary has the component and
         // the card is expanded. Values shown in the body are the primary's.
         bool expandable = section->body && EntityRegistry_HasComponent(object->id, section->type);
-        const char *arrow = !expandable ? "  " : (section->expanded ? "v " : "> ");
+        // The fold mark is drawn (ui_icons.c) in the caption's first two character cells, left free by its two
+        // leading spaces; a card with nothing to show has no mark.
+        const char *arrow = "  ";
+        if (section->header.lead)
+        {
+            section->header.lead->on_draw =
+                !expandable ? NULL : (section->expanded ? UIIcon_DrawFoldOpen : UIIcon_DrawFoldClosed);
+        }
         char caption[48];
         if (multi)
         {

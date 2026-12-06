@@ -1,6 +1,6 @@
 #version 330
 //
-// CUSTOM FILTER - your own filter over the world (Bottom panel, EFFECTS tab: Custom).
+// CUSTOM FILTER - your own filter over the world (Visual panel, EFFECTS tab: Custom).
 //
 // Edit and save this file while the game is running, then press F5 (or RECOMPILE SHADERS on the GRAPHICS tab).
 // If it does not compile, the last version that did keeps running and the error (with its line number) goes to

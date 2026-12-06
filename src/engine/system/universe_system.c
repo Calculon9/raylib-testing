@@ -64,7 +64,7 @@ typedef struct GamePress
     bool      valid;        // True between left_pressed and left_released for a viewport press.
     bool      modified;     // Ctrl/Shift held at press time -> toggle instead of replace on commit.
     bool      armed_move;   // True if the press escalated to a movable, already-selected target and armed a capture.
-    bool      ever_dragged; // True once the capture crosses the 5px threshold (drives the release decision).
+    // (Whether the press became a drag is the shared pointer's latched flag, game_drag_ctx->pointer_state.dragged.)
 } GamePress;
 
 // A single module-local record (no allocation), reset on left_pressed and consumed on
@@ -476,7 +476,6 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             .valid        = true,
             .modified     = input->ctrl_down || input->shift_down,
             .armed_move   = false,
-            .ever_dragged = false,
         };
         g_world_drag_id = INVALID_ENTITY_ID; // A new press starts with no world drag armed.
 
@@ -524,12 +523,6 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
         // DOWN: drive whatever was armed, or begin a marquee once an unselected-target press drags.
         if (game_drag_ctx->has_capture)
         {
-            // Record that the gesture became a real drag (drives the release classification).
-            if (DragInteraction_IsDragActive(game_drag_ctx, INPUT_DRAG_THRESHOLD_PIXELS))
-            {
-                g_game_press.ever_dragged = true;
-            }
-
             // World container moves are applied here; entity captures are driven by the world
             // stage (it owns HandleCapturedEntityDrag), and the marquee just tracks the pointer.
             if (game_drag_ctx->target_kind == DRAG_TARGET_WORLD_CONTAINER &&
@@ -562,7 +555,6 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             // position). This is the generic home of the former world-stage marquee begin.
             DragInteraction_BeginCapture(game_drag_ctx, DRAG_TARGET_MARQUEE, NULL,
                                          game_drag_ctx->pointer_state.initial_pos);
-            g_game_press.ever_dragged = true;
         }
     }
     else if (input->left_released && g_game_press.valid)
@@ -583,7 +575,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             }
             // else R6: press-hold past the click window with no drag -> no-op, set unchanged.
         }
-        else if (!g_game_press.ever_dragged &&
+        else if (!game_drag_ctx->pointer_state.dragged &&
                  (game_drag_ctx->target_kind == DRAG_TARGET_WORLD_ENTITY ||
                   game_drag_ctx->target_kind == DRAG_TARGET_WORLD_CONTAINER) &&
                  DragInteraction_IsClick(game_drag_ctx, INPUT_CLICK_MAX_HOLD_TICKS,
@@ -598,7 +590,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
                 CommitClickSelection();
             }
         }
-        else if (g_game_press.ever_dragged && game_drag_ctx->target_kind == DRAG_TARGET_WORLD_CONTAINER &&
+        else if (game_drag_ctx->pointer_state.dragged && game_drag_ctx->target_kind == DRAG_TARGET_WORLD_CONTAINER &&
                  cursor_in_game_viewport)
         {
             // World drop: resolve the release through the shared drop resolver (the ghost uses the same call), then
@@ -641,7 +633,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
         // (see TryHandleEntityDragRelease). Here we handle only the unselected / no-capture click,
         // which has no restore to fight.
         bool tool_click = cursor_in_game_viewport && !game_drag_ctx->has_capture &&
-                          !g_game_press.ever_dragged &&
+                          !game_drag_ctx->pointer_state.dragged &&
                           DragInteraction_IsClick(game_drag_ctx, INPUT_CLICK_MAX_HOLD_TICKS,
                                                   INPUT_DRAG_THRESHOLD_PIXELS);
         if (tool_click && UIState_GetActiveTool() == TOOL_NUDGE &&

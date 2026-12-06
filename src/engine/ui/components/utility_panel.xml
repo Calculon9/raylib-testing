@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-    <!-- Describes the Utility panel (bottom band); runtime wiring is in utility_panel_system.c.      -->
+    <!-- Describes the Utility panel (bottom of the right column); runtime wiring is in utility_panel_system.c.      -->
     <!-- Three tabs: PERF (Performance card), STATS and LOG (log level toggles). World style lives in visual_panel.xml. -->
     <!-- PERF: one CARD with a title and three read-only stacked fields. Each field's text comes     -->
     <!-- from a utility.* query binding (a BIND_STRING shim in C) that refreshes every 20 frames.     -->
