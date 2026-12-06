@@ -1,0 +1,284 @@
+/**********************************************************************************************
+*
+*   GFX3D (raylib implementation)
+*
+*   Implements gfx3d.h with raylib's rlgl, like the 2D view's lit solids (gfx2d_raylib.c): one vertex buffer with an
+*   explicit layout, drawn with the 3D shader (lit_solid3d.vs + lit_solid.fs). The engine hands over its own matrices;
+*   this file only folds in the frame's current 2D pixel transform (screen or post-process layer) and turns depth
+*   testing on for the pass. It is the only 3D drawing file that needs to change with the graphics library.
+*
+**********************************************************************************************/
+#include "raylib.h"
+#include "rlgl.h"
+#include <stddef.h> // offsetof
+#include "system/gfx3d.h"
+#include "raymath.h" // MatrixMultiply (the frame's 2D transform); after the engine headers, whose EPSILON it then keeps
+#include "common/log.h"
+#include "system/shaders.h"      // SHADER_PATH (the source tree's files in a debug build)
+#include "render_image_raylib.h" // RenderImage_ShaderLoaded / DiscardShader
+
+#define LIT3D_VS_PATH SHADER_PATH("lit_solid3d.vs")
+#define LIT3D_FS_PATH SHADER_PATH("lit_solid.fs") // The 2D view's lighting, shared
+#define LIT3D_MAX_VERTICES 6144                   // Buffered before a draw (a full buffer is drawn and refilled)
+
+// One vertex as the shader reads it (vertexPosition, vertexTexCoord, vertexColor, vertexNormal).
+typedef struct Lit3dVertex
+{
+    float x, y, z;                      // World-local position
+    float u, v;                         // Texture coordinate (the default white texture for now)
+    unsigned char r, g, b, a;           // Surface colour
+    float normal_x, normal_y, normal_z; // Outward unit normal
+} Lit3dVertex;
+
+static Shader lit3d_shader = {0};
+static bool lit3d_tried = false; // Loading was attempted (once; a failure is not retried every frame)
+static bool lit3d_ready = false;
+static bool lit3d_in_pass = false;
+static unsigned int lit3d_vao = 0;
+static unsigned int lit3d_vbo = 0;
+static Lit3dVertex lit3d_vertices[LIT3D_MAX_VERTICES];
+static int lit3d_count = 0;
+static Matrix4x4 lit3d_transform;  // World-local to pixels (homogeneous), from the engine
+static Matrix lit3d_frame_mvp;     // The frame's 2D pixel transform when the pass began
+static SceneLight lit3d_light;
+
+// Uniform locations, looked up once per load.
+enum
+{
+    LIT3D_U_TRANSFORM,
+    LIT3D_U_MODE,
+    LIT3D_U_TOWARD_SUN,
+    LIT3D_U_SUN_STRENGTH,
+    LIT3D_U_SUN_AMBIENT,
+    LIT3D_U_BANDS,
+    LIT3D_U_AMBIENT,
+    LIT3D_U_LIGHT_COUNT,
+    LIT3D_U_LIGHTS,
+    LIT3D_U_LIGHT_COLOURS,
+    LIT3D_U_COUNT
+};
+static int lit3d_uniforms[LIT3D_U_COUNT];
+
+// Compile the shader files and build the vertex array for them. A version that compiles replaces the running one (and
+// its vertex array, as the attribute locations come from the shader); one that does not is discarded. True on success.
+static bool Lit3d_Load(void)
+{
+    lit3d_tried = true;
+    Shader fresh = LoadShader(LIT3D_VS_PATH, LIT3D_FS_PATH);
+    if (!RenderImage_ShaderLoaded(fresh) || GetShaderLocation(fresh, "uTransform") < 0)
+    {
+        RenderImage_DiscardShader(fresh);
+        return false;
+    }
+    if (lit3d_ready)
+    {
+        rlUnloadVertexArray(lit3d_vao);
+        rlUnloadVertexBuffer(lit3d_vbo);
+        UnloadShader(lit3d_shader);
+    }
+    lit3d_shader = fresh;
+    static const char *const names[LIT3D_U_COUNT] = {"uTransform", "uMode",       "uTowardSun", "uSunStrength",
+                                                     "uSunAmbient", "uBands",     "uAmbient",   "uLightCount",
+                                                     "uLights",    "uLightColours"};
+    for (int i = 0; i < LIT3D_U_COUNT; i++)
+    {
+        lit3d_uniforms[i] = GetShaderLocation(lit3d_shader, names[i]);
+    }
+
+    // One interleaved buffer, its four attributes at the shader's locations.
+    lit3d_vao = rlLoadVertexArray();
+    rlEnableVertexArray(lit3d_vao);
+    lit3d_vbo = rlLoadVertexBuffer(NULL, (int)sizeof(lit3d_vertices), true);
+    const int stride = (int)sizeof(Lit3dVertex);
+    const int attributes[4][4] = {
+        // location, components, type, byte offset
+        {lit3d_shader.locs[SHADER_LOC_VERTEX_POSITION], 3, RL_FLOAT, (int)offsetof(Lit3dVertex, x)},
+        {lit3d_shader.locs[SHADER_LOC_VERTEX_TEXCOORD01], 2, RL_FLOAT, (int)offsetof(Lit3dVertex, u)},
+        {lit3d_shader.locs[SHADER_LOC_VERTEX_COLOR], 4, RL_UNSIGNED_BYTE, (int)offsetof(Lit3dVertex, r)},
+        {lit3d_shader.locs[SHADER_LOC_VERTEX_NORMAL], 3, RL_FLOAT, (int)offsetof(Lit3dVertex, normal_x)},
+    };
+    for (int i = 0; i < 4; i++)
+    {
+        if (attributes[i][0] >= 0)
+        {
+            // Colours are bytes read as 0..1 (normalised); the rest are plain floats.
+            rlSetVertexAttribute((unsigned int)attributes[i][0], attributes[i][1], attributes[i][2],
+                                 attributes[i][2] == RL_UNSIGNED_BYTE, stride, attributes[i][3]);
+            rlEnableVertexAttribute((unsigned int)attributes[i][0]);
+        }
+    }
+    rlDisableVertexArray();
+    lit3d_ready = true;
+    return true;
+}
+
+// The shader and vertex array, made on first use. False (and a warning, once) when they are unavailable.
+static bool Lit3d_Ready(void)
+{
+    if (!lit3d_tried && !Lit3d_Load())
+    {
+        LOG_WARN("3D view unavailable (%s): nothing is drawn in it\n", LIT3D_VS_PATH);
+    }
+    return lit3d_ready;
+}
+
+// Our column-major matrix as raylib's (whose m0 .. m15 are also stored column by column).
+static Matrix ToRaylibMatrix(Matrix4x4 m)
+{
+    return (Matrix){m.col1.x, m.col2.x, m.col3.x, m.col4.x, m.col1.y, m.col2.y, m.col3.y, m.col4.y,
+                    m.col1.z, m.col2.z, m.col3.z, m.col4.z, m.col1.w, m.col2.w, m.col3.w, m.col4.w};
+}
+
+// The full clip transform: the engine's world-local to pixel (homogeneous) matrix, then the frame's 2D pixel transform
+// applied to its pixel rows. The 2D transform is affine in x and y (an orthographic projection, possibly with a
+// layer's scale), so on the homogeneous pixel (px w, py w, depth, w) it gives clip x and y times w; depth and w pass
+// through for the GPU's divide and depth test.
+static Matrix4x4 Lit3d_ClipTransform(void)
+{
+    const Matrix f = lit3d_frame_mvp; // raylib layout: row r is m(r), m(r + 4), m(r + 8), m(r + 12)
+    Matrix4x4 frame = {(Vector4d){f.m0, f.m1, 0.0f, 0.0f}, (Vector4d){f.m4, f.m5, 0.0f, 0.0f},
+                       (Vector4d){0.0f, 0.0f, 1.0f, 0.0f}, (Vector4d){f.m12, f.m13, 0.0f, 1.0f}};
+    return Matrix4x4_Multiply(frame, lit3d_transform);
+}
+
+// Draw the buffered triangles with the current transform and lighting, then empty the buffer.
+static void Lit3d_Flush(void)
+{
+    if (lit3d_count == 0)
+    {
+        return;
+    }
+    rlUpdateVertexBuffer(lit3d_vbo, lit3d_vertices, lit3d_count * (int)sizeof(Lit3dVertex), 0);
+    rlEnableShader(lit3d_shader.id);
+    rlSetUniformMatrix(lit3d_uniforms[LIT3D_U_TRANSFORM], ToRaylibMatrix(Lit3d_ClipTransform()));
+    int texture_unit = 0;
+    rlSetUniform(lit3d_shader.locs[SHADER_LOC_MAP_DIFFUSE], &texture_unit, RL_SHADER_UNIFORM_INT, 1);
+
+    // The lighting, packed as the shader's arrays (as the 2D view's lit solids do).
+    float lights[SCENE_MAX_POINT_LIGHTS][4] = {0};
+    float colours[SCENE_MAX_POINT_LIGHTS][3] = {0};
+    int light_count = lit3d_light.point_count < SCENE_MAX_POINT_LIGHTS ? lit3d_light.point_count : SCENE_MAX_POINT_LIGHTS;
+    for (int i = 0; i < light_count; i++)
+    {
+        const ScenePointLight *point = &lit3d_light.points[i];
+        lights[i][0] = point->position.x;
+        lights[i][1] = point->position.y;
+        lights[i][2] = point->radius;
+        lights[i][3] = point->height;
+        colours[i][0] = point->red;
+        colours[i][1] = point->green;
+        colours[i][2] = point->blue;
+    }
+    int mode = 0; // Surfaces (the shader's wall mode)
+    float toward_sun[2] = {lit3d_light.toward_sun.x, lit3d_light.toward_sun.y};
+    float ambient[3] = {lit3d_light.ambient_red, lit3d_light.ambient_green, lit3d_light.ambient_blue};
+    rlSetUniform(lit3d_uniforms[LIT3D_U_MODE], &mode, RL_SHADER_UNIFORM_INT, 1);
+    rlSetUniform(lit3d_uniforms[LIT3D_U_TOWARD_SUN], toward_sun, RL_SHADER_UNIFORM_VEC2, 1);
+    rlSetUniform(lit3d_uniforms[LIT3D_U_SUN_STRENGTH], &lit3d_light.strength, RL_SHADER_UNIFORM_FLOAT, 1);
+    rlSetUniform(lit3d_uniforms[LIT3D_U_SUN_AMBIENT], &lit3d_light.ambient, RL_SHADER_UNIFORM_FLOAT, 1);
+    rlSetUniform(lit3d_uniforms[LIT3D_U_BANDS], &lit3d_light.shade_bands, RL_SHADER_UNIFORM_INT, 1);
+    rlSetUniform(lit3d_uniforms[LIT3D_U_AMBIENT], ambient, RL_SHADER_UNIFORM_VEC3, 1);
+    rlSetUniform(lit3d_uniforms[LIT3D_U_LIGHT_COUNT], &light_count, RL_SHADER_UNIFORM_INT, 1);
+    rlSetUniform(lit3d_uniforms[LIT3D_U_LIGHTS], lights, RL_SHADER_UNIFORM_VEC4, SCENE_MAX_POINT_LIGHTS);
+    rlSetUniform(lit3d_uniforms[LIT3D_U_LIGHT_COLOURS], colours, RL_SHADER_UNIFORM_VEC3, SCENE_MAX_POINT_LIGHTS);
+
+    // Both sides of every triangle are drawn (either winding is accepted).
+    rlActiveTextureSlot(0);
+    rlEnableTexture(rlGetTextureIdDefault());
+    rlDisableBackfaceCulling();
+    rlEnableVertexArray(lit3d_vao);
+    rlDrawVertexArray(0, lit3d_count);
+    rlDisableVertexArray();
+    rlEnableBackfaceCulling();
+    rlDisableTexture();
+    rlDisableShader();
+    lit3d_count = 0;
+}
+
+bool Gfx3d_Begin(void)
+{
+    lit3d_in_pass = false;
+    if (!Lit3d_Ready())
+    {
+        return false;
+    }
+    rlDrawRenderBatchActive(); // 2D drawing queued before the pass goes first
+    lit3d_frame_mvp = MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection());
+    lit3d_transform = IDENTITY_MATRIX_4x4;
+    lit3d_light = SceneLight_Unlit();
+    lit3d_count = 0;
+    rlEnableDepthTest();
+    rlEnableDepthMask();
+    lit3d_in_pass = true;
+    return true;
+}
+
+void Gfx3d_SetTransform(Matrix4x4 local_to_pixel)
+{
+    if (lit3d_in_pass)
+    {
+        Lit3d_Flush(); // The pending triangles belong to the previous transform
+        lit3d_transform = local_to_pixel;
+    }
+}
+
+void Gfx3d_SetLight(const SceneLight *light)
+{
+    if (lit3d_in_pass && light)
+    {
+        Lit3d_Flush(); // The pending triangles belong to the previous lighting
+        lit3d_light = *light;
+    }
+}
+
+// Append one vertex (the caller has made room).
+static void Lit3d_Append(const Gfx3dVertex *vertex)
+{
+    lit3d_vertices[lit3d_count++] =
+        (Lit3dVertex){vertex->position.x, vertex->position.y, vertex->position.z, 0.0f, 0.0f,
+                      vertex->colour.r,   vertex->colour.g,   vertex->colour.b,   vertex->colour.a,
+                      vertex->normal.x,   vertex->normal.y,   vertex->normal.z};
+}
+
+void Gfx3d_DrawTriangle(const Gfx3dVertex *a, const Gfx3dVertex *b, const Gfx3dVertex *c)
+{
+    if (!lit3d_in_pass || !a || !b || !c)
+    {
+        return;
+    }
+    if (lit3d_count + 3 > LIT3D_MAX_VERTICES)
+    {
+        Lit3d_Flush();
+    }
+    Lit3d_Append(a);
+    Lit3d_Append(b);
+    Lit3d_Append(c);
+}
+
+void Gfx3d_End(void)
+{
+    if (!lit3d_in_pass)
+    {
+        return;
+    }
+    Lit3d_Flush();
+    rlDisableDepthTest();
+    lit3d_in_pass = false;
+}
+
+bool Gfx3d_Reload(void)
+{
+    return Lit3d_Load();
+}
+
+void Gfx3d_Shutdown(void)
+{
+    if (lit3d_ready)
+    {
+        rlUnloadVertexArray(lit3d_vao);
+        rlUnloadVertexBuffer(lit3d_vbo);
+        UnloadShader(lit3d_shader);
+    }
+    lit3d_ready = false;
+    lit3d_tried = false;
+}

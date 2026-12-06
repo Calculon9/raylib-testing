@@ -90,6 +90,27 @@ static void Visual_HandleCameraResetClick(UIElement *chip)
     Controller_SetTilt(ctrl, 0.0f);
 }
 
+// The 3D chip was clicked: switch between the 2D view and the 3D view (the same camera, simulation and editing; only how
+// the worlds are drawn changes).
+static void Visual_HandleCamera3dClick(UIElement *chip)
+{
+    (void)chip;
+    CameraController *ctrl = GetUniverseCameraController();
+    if (ctrl && ctrl->camera)
+    {
+        ctrl->camera->view_3d = !ctrl->camera->view_3d;
+    }
+}
+
+// Query for the 3D chip's highlight: 1 while the 3D view is on.
+static BindingValue Visual_QueryCamera3d(int key)
+{
+    (void)key;
+    const CameraController *ctrl = GetUniverseCameraController();
+    bool on = ctrl && ctrl->camera && ctrl->camera->view_3d;
+    return (BindingValue){ .type = BIND_INT, .as.i = on ? 1 : 0 };
+}
+
 // Query for one camera field: the editable numbers are read live from the camera; the read-only fields
 // return the text Visual_RefreshCamera last formatted.
 static BindingValue Visual_QueryCamera(int key)
@@ -242,6 +263,9 @@ static void Visual_RegisterCameraElements(UIElement *root)
     {
         reset_chip->on_click = Visual_HandleCameraResetClick;
     }
+    // 3D: the 3D view toggle, lit while the 3D view is on.
+    PanelShared_SetupBoundChip(PanelShared_Find(root, "VisualPanel", "cam_3d"), "3D", Visual_HandleCamera3dClick, NULL,
+                               Visual_QueryCamera3d, 0);
 
     static const struct { const char *id; int precision; } number_fields[] = {
         {"cam_zoom", 2}, {"cam_yaw", 1}, {"cam_tilt", 1}, {"cam_distance", 1},

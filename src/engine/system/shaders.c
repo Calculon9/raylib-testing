@@ -13,6 +13,7 @@ shaders; this only ties them to the one button and key.
 #include "system/bloom.h"          // Bloom_ReloadShader
 #include "system/custom_filter.h"  // CustomFilter_ReloadShader
 #include "system/gfx2d.h"          // Gfx_ReloadLitSolids
+#include "system/gfx3d.h"          // Gfx3d_Reload
 #include "system/post_process.h"   // PostFX_ReloadShader
 
 void Shaders_RecompileAll(void)
@@ -25,6 +26,7 @@ void Shaders_RecompileAll(void)
     } s_shaders[] = {
         {"post_process", PostFX_ReloadShader},
         {"lit_solid", Gfx_ReloadLitSolids},
+        {"lit_solid3d", Gfx3d_Reload}, // The 3D view (shares lit_solid.fs)
         {"bloom", Bloom_ReloadShader},
         {"custom", CustomFilter_ReloadShader},
     };

@@ -1,0 +1,14 @@
+#ifndef WORLD_RENDERER3D_H
+#define WORLD_RENDERER3D_H
+
+#include "world/universe.h"
+
+// The 3D view (Camera2d.view_3d): draw every visible world as real 3D geometry through gfx3d.h, depth-tested, with the
+// universe camera's projection (Camera_PixelProjection). Each world is placed by its local-to-root matrix, heights
+// scaled with it; its ground is its present cells as flat tiles (the root world shows the background, as in the 2D
+// view), and each entity is its footprint at its height: an extruded entity a solid (walls from its profile's rings
+// and a roof), any other a flat face. Lighting is the world's own (sun, ambient, point lights per pixel); emissive
+// bodies are unlit. Not drawn yet: outlines, textures, sprites, the light map's ground discs and shadows.
+void UniverseRenderer3d_DrawWorlds(Universe *universe);
+
+#endif // WORLD_RENDERER3D_H

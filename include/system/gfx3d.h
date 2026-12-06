@@ -1,0 +1,55 @@
+/**********************************************************************************************
+*
+GFX3D MODULE
+*
+The 3D drawing interface, the counterpart of gfx2d.h: lit triangles in 3D with a depth buffer. Engine code builds
+geometry and matrices with its own types (cvectors3d.h); only the backend (gfx3d_raylib.c) talks to the graphics
+library, as for 2D.
+*
+A pass: Gfx3d_Begin, then for each world Gfx3d_SetTransform (its local space to pixels, from
+Camera_PixelProjection) and Gfx3d_SetLight, its triangles, and Gfx3d_End. Triangles are lit per pixel by the same
+lighting as the 2D view's walls (lit_solid.fs: sun, ambient, point lights, cel bands) from their world-local position
+and normal, and depth-tested against everything drawn in the pass. The pass draws into whatever the frame is drawing
+into (the screen, or a post-process layer), whose 2D pixel transform the backend folds into the final matrix.
+*
+**********************************************************************************************/
+#ifndef GFX3D_H
+#define GFX3D_H
+
+#include <stdbool.h>
+#include "common/common.h"     // ColourRgba
+#include "entities/light.h"    // SceneLight
+#include "math/cvectors3d.h"   // Matrix4x4, Vector3d
+
+// One vertex: a world-local position (z up) and the outward normal of its surface, with its colour.
+typedef struct Gfx3dVertex
+{
+    Vector3d position;
+    Vector3d normal;
+    ColourRgba colour;
+} Gfx3dVertex;
+
+// Start a 3D pass (depth testing and writing on; the depth buffer is the one the frame cleared). False when the 3D
+// shader is unavailable (loaded on first use); nothing is then drawn until Gfx3d_End.
+bool Gfx3d_Begin(void);
+
+// The transform of the triangles that follow: world-local (x, y, z, 1) to (px * w, py * w, depth, w) in window pixels
+// (Camera_PixelProjection times the world's local-to-source matrix).
+void Gfx3d_SetTransform(Matrix4x4 local_to_pixel);
+
+// The lighting of the triangles that follow (point lights in the same world-local space as the positions).
+void Gfx3d_SetLight(const SceneLight *light);
+
+// One triangle (either winding; both sides are drawn).
+void Gfx3d_DrawTriangle(const Gfx3dVertex *a, const Gfx3dVertex *b, const Gfx3dVertex *c);
+
+// Draw what is pending and end the pass (depth testing off again, so 2D drawing is unaffected).
+void Gfx3d_End(void);
+
+// Recompile the 3D shader from its files (F5). True when it compiled; false keeps the running version.
+bool Gfx3d_Reload(void);
+
+// Release the shader and its vertex buffer. Call before CloseWindow; safe when nothing was loaded.
+void Gfx3d_Shutdown(void);
+
+#endif // GFX3D_H

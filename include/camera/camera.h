@@ -52,6 +52,9 @@ typedef struct Camera2d
     // Height (source-space units, z up) of the point the camera looks at. The 2D view keeps it 0, so its ground
     // mapping is unchanged; the 3D view functions below (Camera_ViewProjection ..) use it.
     float focus_height;
+    // The 3D view: worlds are drawn as real 3D geometry with a depth buffer (world_renderer3d.c) through the same
+    // camera, instead of the 2D view's projected shapes. Simulation and editing are the same in both views.
+    bool view_3d;
 
     // Your framing and matrix data goes here
     Frame2d frame;
@@ -135,6 +138,11 @@ Vector3d Camera_GetHeightColumn(const Camera2d *cam, Matrix3x3 viewport_to_pixel
 // The 4x4 view-projection matrix: source space (x, y, z) to OpenGL-style clip space (x right and y up in -1 .. 1 over
 // the camera's view, depth -1 at the near plane to 1 at the far one, CAMERA_NEAR / FAR_DEPTH_RATIO camera distances).
 Matrix4x4 Camera_ViewProjection(const Camera2d *cam);
+
+// The view-projection followed by the move to window pixels: source space (x, y, z, 1) to (px * w, py * w, depth, w),
+// with (px, py) the pixel through `viewport_to_pixel` and depth / w the clip depth of Camera_ViewProjection. A 3D draw
+// backend applies its own 2D pixel transform to the first two rows (gfx3d.h).
+Matrix4x4 Camera_PixelProjection(const Camera2d *cam, Matrix3x3 viewport_to_pixel);
 
 // The pixel that source-space point `point` projects to through `viewport_to_pixel` (the game viewport's source-to-dest
 // matrix). *out_in_front (may be NULL) is false for a point on or behind the camera, whose pixel is meaningless.

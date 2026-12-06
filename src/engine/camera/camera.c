@@ -439,6 +439,24 @@ Matrix4x4 Camera_ViewProjection(const Camera2d *cam)
     return Matrix4x4_Multiply(projection, view);
 }
 
+Matrix4x4 Camera_PixelProjection(const Camera2d *cam, Matrix3x3 viewport_to_pixel)
+{
+    if (!cam || !cam->tunnel.source_frame)
+    {
+        return IDENTITY_MATRIX_4x4;
+    }
+    // Clip (x, y, z, w) to the homogeneous view point (half.x * (w + x), half.y * (w - y)) (the inverse of the scaling
+    // in Camera_ViewProjection, y flipped back to screen-down), then the viewport's affine matrix, still homogeneous so
+    // the GPU divides by w once. Depth and w pass through.
+    Vector2d half = Camera_ViewHalfSize(cam);
+    Matrix4x4 clip_to_view = {(Vector4d){half.x, 0.0f, 0.0f, 0.0f}, (Vector4d){0.0f, -half.y, 0.0f, 0.0f},
+                              (Vector4d){0.0f, 0.0f, 1.0f, 0.0f}, (Vector4d){half.x, half.y, 0.0f, 1.0f}};
+    const Matrix3x3 *v = &viewport_to_pixel;
+    Matrix4x4 view_to_pixel = {(Vector4d){v->col1.x, v->col1.y, 0.0f, 0.0f}, (Vector4d){v->col2.x, v->col2.y, 0.0f, 0.0f},
+                               (Vector4d){0.0f, 0.0f, 1.0f, 0.0f}, (Vector4d){v->col3.x, v->col3.y, 0.0f, 1.0f}};
+    return Matrix4x4_Multiply(view_to_pixel, Matrix4x4_Multiply(clip_to_view, Camera_ViewProjection(cam)));
+}
+
 Vector2d Camera_ProjectPoint3d(const Camera2d *cam, Vector3d point, Matrix3x3 viewport_to_pixel, bool *out_in_front)
 {
     float w = 0.0f;
@@ -542,6 +560,10 @@ float Camera_VerifyProjection(const Camera2d *cam, Matrix3x3 viewport_to_pixel)
                             }
                             samples++;
                             worst_pixel = fmaxf(worst_pixel, VectorMagnitude_2d(VectorDiff_2d(expected, actual)));
+                            // The pixel projection (what the 3D renderer draws with) must land on the same pixel.
+                            Vector3d pixel = Matrix4x4_TransformPoint(
+                                Camera_PixelProjection(&probe, viewport_to_pixel), point, NULL);
+                            worst_pixel = fmaxf(worst_pixel, hypotf(pixel.x - expected.x, pixel.y - expected.y));
                             // A ground point's pixel, cast back as a ray, must meet the ground where it started.
                             float t = 0.0f;
                             Ray3d ray = Camera_ScreenRay(&probe, expected, pixel_to_viewport);

@@ -27,10 +27,12 @@
         </Container>
         <Container id="cam_persp_card" style="card">
             <Label text="Perspective" style="title" />
-            <!-- FLAT tilts back to top-down; RESET restores focus, zoom, yaw, tilt and distance. -->
-            <Container id="cam_chips" width="fill" height="hug" style="chip-grid" columns="2">
+            <!-- FLAT tilts back to top-down; RESET restores focus, zoom, yaw, tilt and distance; 3D switches to the   -->
+            <!-- 3D view (the same worlds as real 3D geometry with depth; lit while on).                             -->
+            <Container id="cam_chips" width="fill" height="hug" style="chip-grid" columns="3">
                 <Button type="simple" id="cam_flat" text="FLAT" />
                 <Button type="simple" id="cam_reset" text="RESET" />
+                <Button type="simple" id="cam_3d" text="3D" />
             </Container>
             <TextField id="cam_tilt" label="Tilt" type="float" io="safe" unit="deg" binding="cam.tilt" />
             <TextField id="cam_distance" label="Distance" type="float" io="safe" unit="u" binding="cam.distance" />

@@ -32,6 +32,7 @@
 #include "system/frame_profiler.h" // PROFILER
 #include "system/post_process.h"   // PostFX_* world-layer render styles
 #include "system/gfx2d.h"          // Gfx_BeginClip / Gfx_EndClip around the world layer
+#include "system/gfx3d.h"          // Gfx3d_Shutdown (the 3D view's shader)
 #include "system/graphics_settings.h" // GraphicsSettings_* (settings.json: MSAA, VSync, FPS cap)
 #include "persistence/scene_io.h"     // SceneIO_RequestLoadLatest (reopen the last save at start-up)
 #include "system/light_map.h"         // LightMap_Shutdown
@@ -307,6 +308,7 @@ int main(void)
     Bloom_Shutdown();
     CustomFilter_Shutdown();
     Gfx_ShutdownLitSolids();
+    Gfx3d_Shutdown();
     UnloadFont(font);
     UnloadMusicStream(music);
     UnloadSound(fxCoin);

@@ -13,6 +13,7 @@ UNIVERSE RENDERER MODULE
 #include "system/viewport_system.h"
 #include "ui/cfont.h"
 #include "world/universe_renderer.h"
+#include "world/world_renderer3d.h"   // The 3D view (UniverseRenderer3d_DrawWorlds)
 #include "world/world_internal.h"     // ResolveWorldToPixelMatrix, ResolveWorldHeightColumn
 #include "world/lighting.h"           // Lighting_ResolveForWorld
 #include "editor/geometry_editor.h"   // GeometryEditor_DrawHandles
@@ -443,7 +444,9 @@ static void DrawWorldAmbience(Universe *u, World2d *world, const AmbienceCompone
 
 void UniverseRenderer_DrawLighting(Universe *u)
 {
-    if (!u)
+    // The 3D view lights every surface per pixel in its shader (ambience included), so the 2D view's screen-space
+    // light map is not laid over it.
+    if (!u || u->camera.view_3d)
     {
         return;
     }
@@ -555,6 +558,15 @@ void UniverseRenderer_Draw(Universe *universe, CameraViewBox camera_view, Matrix
         world_colours.grid_line = root_grid->colour_line;
     }
     DrawWorldBackground(&world_colours);
+    if (universe->camera.view_3d)
+    {
+        // The 3D view: the same worlds as real 3D geometry with depth (world_renderer3d.c), instead of the grid and
+        // the projected shapes below.
+        UniverseRenderer3d_DrawWorlds(universe);
+        DrawUniverseCameraMarker(universe, camera_to_pixel_mtx);
+        DrawUniverseDebugOverlays();
+        return;
+    }
     DrawUniverseGrid(universe, camera_view, camera_to_pixel_mtx, &world_colours);
     DrawUniverseWorlds(universe);
     DrawUniverseCameraMarker(universe, camera_to_pixel_mtx);
