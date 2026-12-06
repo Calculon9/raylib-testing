@@ -10,7 +10,6 @@
 #define LIGHT_DEFAULT_COLOUR ((ColourRgba){255, 200, 112, 255})
 #define LIGHT_DEFAULT_RADIUS 6.0f
 #define LIGHT_DEFAULT_INTENSITY 1.0f
-#define LIGHT_DEFAULT_GLOW 0.15f // A small bulb: the light's source is visible where it hangs
 
 // Light type and anchor names, indexed by LightType / LightAnchor.
 static const char *const s_light_type_names[LIGHT_TYPE_COUNT] = {"sun", "point"};
@@ -64,8 +63,7 @@ LightComponentParams LightComponent_DefaultParams(void)
         .radius = LIGHT_DEFAULT_RADIUS,
         .intensity = LIGHT_DEFAULT_INTENSITY,
         .anchor = LIGHT_ANCHOR_BASE, // On the ground under the entity, as lights were before they had a height
-        .height_offset = 0.0f,
-        .glow = LIGHT_DEFAULT_GLOW};
+        .height_offset = 0.0f};
 }
 
 // True when a brightness level is finite and inside 0 .. 1.
@@ -76,13 +74,12 @@ static bool IsUnitLevel(float value)
 
 // True when every value is in range (shared by Initialise and IsValid, so the two can never disagree).
 static bool LightValuesValid(int type, float heading, float strength, float ambient, float radius, float intensity,
-                             int anchor, float height_offset, float glow)
+                             int anchor, float height_offset)
 {
     return type >= 0 && type < LIGHT_TYPE_COUNT && isfinite(heading) && IsUnitLevel(strength) && IsUnitLevel(ambient) &&
            isfinite(radius) && radius > 0.0f && radius <= LIGHT_RADIUS_MAX && isfinite(intensity) &&
            intensity >= 0.0f && intensity <= LIGHT_INTENSITY_MAX && anchor >= 0 && anchor < LIGHT_ANCHOR_COUNT &&
-           isfinite(height_offset) && fabsf(height_offset) <= LIGHT_HEIGHT_OFFSET_MAX && isfinite(glow) &&
-           glow >= 0.0f && glow <= LIGHT_GLOW_MAX;
+           isfinite(height_offset) && fabsf(height_offset) <= LIGHT_HEIGHT_OFFSET_MAX;
 }
 
 // Initialise a light from params. Returns false when a value is out of range (see the header).
@@ -90,7 +87,7 @@ bool LightComponent_Initialise(LightComponent *component, const LightComponentPa
 {
     if (!component || !params ||
         !LightValuesValid(params->type, params->heading, params->strength, params->ambient, params->radius,
-                          params->intensity, params->anchor, params->height_offset, params->glow))
+                          params->intensity, params->anchor, params->height_offset))
     {
         return false;
     }
@@ -102,8 +99,7 @@ bool LightComponent_Initialise(LightComponent *component, const LightComponentPa
                                   .radius = params->radius,
                                   .intensity = params->intensity,
                                   .anchor = params->anchor,
-                                  .height_offset = params->height_offset,
-                                  .glow = params->glow};
+                                  .height_offset = params->height_offset};
     return true;
 }
 
@@ -112,7 +108,7 @@ bool LightComponent_IsValid(const LightComponent *component)
 {
     return component && LightValuesValid(component->type, component->heading, component->strength, component->ambient,
                                          component->radius, component->intensity, component->anchor,
-                                         component->height_offset, component->glow);
+                                         component->height_offset);
 }
 
 // The lighting of a world with no light entity anywhere above it: none. Ambient 1 and strength 0 give every wall a shade of

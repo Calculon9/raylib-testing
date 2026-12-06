@@ -38,11 +38,11 @@ bool ComponentCards_BuildDefault(EntityComponentType type, EntityComponent *out)
 const char *ComponentCards_TypeName(EntityComponentType type);
 
 // The LIGHT card: SUN / POINT chips "<prefix>sun" / "<prefix>point", anchor chips "<prefix>base" / "middle" / "top" and
-// the fields "<prefix>heading", "strength", "ambient", "colour", "radius", "intensity", "height", "glow" (for example
+// the fields "<prefix>heading", "strength", "ambient", "colour", "radius", "intensity", "height" (for example
 // prefix "sm_light_"). Binds every one found under `root` (`panel_name` names the panel in miss logs) to the target of
-// `owner`, and returns the eight fields in out_fields, in that order (NULL where missing), so the panel can lock them or
+// `owner`, and returns the seven fields in out_fields, in that order (NULL where missing), so the panel can lock them or
 // show its no-value text.
-#define COMPONENT_CARD_LIGHT_FIELDS 8
+#define COMPONENT_CARD_LIGHT_FIELDS 7
 void ComponentCards_BindLight(UIElement *root, const char *panel_name, const char *prefix, int owner,
                               UIElement *out_fields[COMPONENT_CARD_LIGHT_FIELDS]);
 

@@ -79,6 +79,8 @@ typedef struct Newtonoid2d
     ColourRgba line_colour;  // Outline color
     ColourRgba fill_colour;  // Fill color
     float line_width;        // Outline width in screen pixels (NEWTONOID_DEFAULT_LINE_WIDTH; 0 = no outline)
+    float emissive;          // Brightness the body gives off whatever the light (0 = lit as usual; 1 = its own colours;
+                             // up to NEWTONOID_MAX_EMISSIVE, brighter, which bloom spreads). See DrawEntityBody.
     ShapeType shape_type;    // Shape classification for collision algorithms
     int edge_count;          // Cached edge count
     EntityRoleFlags roles;                         // Semantic roles assigned to this entity
@@ -111,6 +113,9 @@ typedef struct Newtonoid2dParams
     // Outline width in pixels (see Newtonoid2d.line_width). Applied only when has_line_width is set, like gravity_scale.
     bool has_line_width;
     float line_width;
+    // Emissive brightness (see Newtonoid2d.emissive). Applied only when has_emissive is set.
+    bool has_emissive;
+    float emissive;
     ShapeType shape_type;
     ColourRgba line_colour;
     ColourRgba fill_colour;
@@ -163,6 +168,10 @@ void SyncNewtonoidRotation(Newtonoid2d *object);
 #define NEWTONOID_MAX_LINE_WIDTH 32.0f
 // Clamp an outline width into [0, NEWTONOID_MAX_LINE_WIDTH]; a non-finite value gives the default.
 float Newtonoid_ClampLineWidth(float line_width);
+// Emissive brightness (Newtonoid2d.emissive): 0 (off, the default) up to this (twice its own colours).
+#define NEWTONOID_MAX_EMISSIVE 2.0f
+// Clamp an emissive brightness into [0, NEWTONOID_MAX_EMISSIVE]; a non-finite value gives 0 (off).
+float Newtonoid_ClampEmissive(float emissive);
 Vector2d CalcVelocityAtPoint(const Newtonoid2d *body, Vector2d radius);
 // Advance one step. height_gravity is the body's world's height gravity (before the body's own gravity_scale).
 void CalcVectors(Newtonoid2d *object, float deltaTime, float height_gravity);

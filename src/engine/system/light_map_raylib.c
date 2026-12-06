@@ -28,6 +28,7 @@ typedef struct LightMapMask
 {
     int first; // Index of its first point in s_mask_points
     int count;
+    unsigned char level; // The light it lays down, encoded (128 = unchanged, 255 = twice as bright)
 } LightMapMask;
 static LightMapMask s_masks[LIGHT_MAP_MAX_MASKS];
 static Vector2d s_mask_points[LIGHT_MAP_MAX_MASK_POINTS];
@@ -114,14 +115,16 @@ void LightMap_End(void)
         EndBlendMode(); // Flushes the lights with additive blending
         s_adding = false;
     }
-    // The wall masks replace what is under them with "unchanged" (opaque, so the default blend paints straight over).
-    ColourRgba unchanged = LightMap_Encode((ColourRgba){255, 255, 255, 255});
+    // The masks replace what is under them with their own level (opaque, so the default blend paints straight over), in
+    // the order they were added: the draw order, so a nearer wall's mask covers a farther one's.
     for (int m = 0; m < s_mask_count; m++)
     {
         const Vector2d *points = &s_mask_points[s_masks[m].first];
+        unsigned char level = s_masks[m].level;
+        ColourRgba colour = {level, level, level, 255};
         for (int i = 1; i + 1 < s_masks[m].count; i++) // A fan: the masks are convex
         {
-            Gfx_DrawTriangleColours(points[0], points[i], points[i + 1], unchanged, unchanged, unchanged);
+            Gfx_DrawTriangleColours(points[0], points[i], points[i + 1], colour, colour, colour);
         }
     }
     EndTextureMode(); // Resets the translation
@@ -134,14 +137,17 @@ void LightMap_ClearMasks(void)
     s_mask_point_count = 0;
 }
 
-void LightMap_AddMask(const Vector2d *points, int count)
+void LightMap_AddMask(const Vector2d *points, int count, float brightness)
 {
     if (!points || count < 3 || count > LIGHT_MAP_MASK_MAX_POINTS || s_mask_count >= LIGHT_MAP_MAX_MASKS ||
         s_mask_point_count + count > LIGHT_MAP_MAX_MASK_POINTS)
     {
         return;
     }
-    s_masks[s_mask_count++] = (LightMapMask){.first = s_mask_point_count, .count = count};
+    // The brightness at the map's half scale (1 -> 128, 2 -> 255), kept within what the map can store.
+    float level = isfinite(brightness) ? fminf(fmaxf(brightness * LIGHT_MAP_SCALE * 255.0f, 0.0f), 255.0f) : 128.0f;
+    s_masks[s_mask_count++] =
+        (LightMapMask){.first = s_mask_point_count, .count = count, .level = (unsigned char)(level + 0.5f)};
     for (int i = 0; i < count; i++)
     {
         s_mask_points[s_mask_point_count++] = points[i];

@@ -6,7 +6,7 @@ Makes very bright parts of the world layer glow softly into their surroundings, 
 in a camera or the eye. It works on the finished, lit image: after the light map has been applied, the
 game viewport is copied into an image, its bright parts (luminance above the threshold, easing in) are
 kept at a quarter of the size, blurred, and added back over the viewport. So everything bright glows: a
-light's emissive core, an overbright pool on a pale floor, a brightly lit wall; and whatever covers a
+brightly emissive body, an overbright pool on a pale floor, a brightly lit wall; and whatever covers a
 bright thing hides its glow too, because only what is on screen is used.
 *
 bloom_raylib.c is the only implementation file (the only one that includes raylib), in the same way as

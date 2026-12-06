@@ -264,6 +264,7 @@ static bool BuildNewtonoid2d(Newtonoid2d *out_object, ShapeType shape_type,
    out_object->friction = default_friction;
    out_object->gravity_scale = 1.0f; // Every creation path builds through here, so every body starts with full gravity
    out_object->line_width = NEWTONOID_DEFAULT_LINE_WIDTH; // ... and with the standard hairline outline
+   out_object->emissive = 0.0f;                           // ... lit as usual (not glowing)
    // Inverse mass is used by collision response to distribute movement and
    // impulses. Zero mass represents an immovable body, so its inverse is zero
    // rather than an IEEE infinity that could contaminate later calculations.
@@ -893,4 +894,10 @@ float Newtonoid_ClampLineWidth(float line_width)
       return NEWTONOID_DEFAULT_LINE_WIDTH;
    }
    return fminf(fmaxf(line_width, 0.0f), NEWTONOID_MAX_LINE_WIDTH);
+}
+
+// Clamp an emissive brightness into [0, NEWTONOID_MAX_EMISSIVE]; a non-finite value (a bad file or field) gives 0 (off).
+float Newtonoid_ClampEmissive(float emissive)
+{
+   return isfinite(emissive) ? fminf(fmaxf(emissive, 0.0f), NEWTONOID_MAX_EMISSIVE) : 0.0f;
 }

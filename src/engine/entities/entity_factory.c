@@ -85,6 +85,11 @@ Newtonoid2d *EntityFactory_Create(const EntityCreateParams *params)
     {
         entity->line_width = Newtonoid_ClampLineWidth(params->physics.line_width);
     }
+    // ... and how brightly it glows (absent keeps it lit as usual).
+    if (params->physics.has_emissive)
+    {
+        entity->emissive = Newtonoid_ClampEmissive(params->physics.emissive);
+    }
     bool component_attached = true;
 
     // Entity-level metadata overrides (prefab "flags" block), applied before the components attach so a

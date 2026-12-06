@@ -21,7 +21,8 @@
     { "name": "scanlines", "label": "SCANLINES", "pattern": "lines", "pattern_dark": 0.22 },
     { "name": "vignette", "label": "VIGNETTE", "vignette": 1.6 },
     { "name": "bloom", "label": "BLOOM", "bloom": 0.6 },
-    { "name": "cel", "label": "CEL", "cel_bands": 3 }
+    { "name": "cel", "label": "CEL", "cel_bands": 3 },
+    { "name": "glow", "label": "GLOW", "bloom": 1, "bloom_threshold": 0.5, "bloom_size": 5, "vignette": 0.8 }
   ],
   "styles": [
     { "name": "16bit", "label": "16-BIT", "pixel": 3, "levels": 8, "dither": 0.5 },
@@ -37,6 +38,7 @@
     { "name": "virtualboy", "label": "VIRTUAL BOY", "pixel": 2, "dither": 0.4, "palette": "virtualboy", "palette_mode": "ramp" },
     { "name": "thermal", "label": "THERMAL", "pixel": 1, "palette": "thermal", "palette_mode": "ramp" },
     { "name": "c64", "label": "C64", "pixel": 3, "dither": 0.5, "palette": "c64" },
-    { "name": "duotone", "label": "DUOTONE", "pixel": 1, "palette": "duotone", "palette_mode": "ramp" }
+    { "name": "duotone", "label": "DUOTONE", "pixel": 1, "palette": "duotone", "palette_mode": "ramp" },
+    { "name": "animalwell", "label": "ANIMAL WELL", "pixel": 5, "chroma": 0.15, "contrast": 0.1, "toe": 0.1, "saturation": 0.2, "vibrance": 0.5, "shadow_colour": "#1A1060", "highlight_colour": "#FFC080", "split": 0.15, "effects": "glow" }
   ]
 }

@@ -18,7 +18,6 @@ typedef enum LightType
 #define LIGHT_RADIUS_MAX 200.0f  // World units
 #define LIGHT_INTENSITY_MAX 4.0f // 1 = the light's colour at the centre; above 1 brighter (each channel saturates)
 #define LIGHT_HEIGHT_OFFSET_MAX 200.0f // World units, either way from the anchor
-#define LIGHT_GLOW_MAX 10.0f           // World units: the largest emissive core
 
 // Where on its entity a point light sits, before its height offset: the light's height is the entity's height off the
 // ground (z) plus the anchor's height up the entity's extrusion (none without one) plus the offset.
@@ -46,7 +45,6 @@ typedef struct LightComponent
     float intensity;   // POINT: brightness at the centre (0 .. LIGHT_INTENSITY_MAX)
     int anchor;        // POINT: LightAnchor, where on the entity the light sits
     float height_offset; // POINT: world units up (or down) from the anchor (|offset| <= LIGHT_HEIGHT_OFFSET_MAX)
-    float glow;          // POINT: radius in world units of the light's visible emissive core (0 = none, <= LIGHT_GLOW_MAX)
 } LightComponent;
 
 typedef struct LightComponentParams
@@ -60,7 +58,6 @@ typedef struct LightComponentParams
     float intensity;
     int anchor;
     float height_offset;
-    float glow;
 } LightComponentParams;
 
 // The settings-file / scene name of a light type ("sun", "point"), or NULL when out of range; and the reverse (false for
@@ -77,7 +74,7 @@ LightComponentParams LightComponent_DefaultParams(void);
 
 // Initialise a light from params. Returns false when the type or anchor is unknown, a value is not finite, strength /
 // ambient is outside 0 .. 1, the radius is not in (0, LIGHT_RADIUS_MAX], the intensity not in [0, LIGHT_INTENSITY_MAX],
-// the height offset beyond LIGHT_HEIGHT_OFFSET_MAX either way or the glow not in [0, LIGHT_GLOW_MAX].
+// or the height offset beyond LIGHT_HEIGHT_OFFSET_MAX either way.
 bool LightComponent_Initialise(LightComponent *component, const LightComponentParams *params);
 
 // Return whether the component holds values LightComponent_Initialise would accept.

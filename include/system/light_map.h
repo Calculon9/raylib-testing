@@ -55,13 +55,16 @@ void LightMap_Apply(void);
 // Release the image. Call before CloseWindow; safe when nothing was made.
 void LightMap_Shutdown(void);
 
-// Wall masks: window-pixel polygons (the drawn walls of solids) where the light map is left at "unchanged", so the
-// ground's pool of light behind a wall does not show on it. The walls light themselves instead (their shading takes the
-// world's darkness and the point lights; see DrawExtrudedProfile). The world draw adds them (LightMap_AddMask, convex
-// polygons of up to LIGHT_MAP_MASK_MAX_POINTS points), LightMap_End lays them into the map, and LightMap_ClearMasks
-// empties the list at the start of each frame's world draw. Masks past the capacity are dropped.
-#define LIGHT_MAP_MASK_MAX_POINTS 16 // Points in one mask (a wall face has 4, a light's glow core GLOW_SEGMENTS)
+// Masks: window-pixel polygons where the light map is set to a fixed brightness instead of the light that reaches them.
+// The walls of solids are masked at 1 ("unchanged"), so the ground's pool of light behind a wall does not show on it;
+// the walls light themselves instead (their shading takes the world's darkness and the point lights; see
+// DrawExtrudedProfile). Emissive bodies are masked at their own brightness (1 = as drawn, up to
+// 1 / LIGHT_MAP_SCALE = twice as bright), so darkness never dims them. The world draw adds them (LightMap_AddMask,
+// convex polygons of up to LIGHT_MAP_MASK_MAX_POINTS points), LightMap_End lays them into the map in the order they were
+// added, and LightMap_ClearMasks empties the list at the start of each frame's world draw. Masks past the capacity are
+// dropped.
+#define LIGHT_MAP_MASK_MAX_POINTS 16 // Points in one mask (a wall face has 4, an emissive triangle 3)
 void LightMap_ClearMasks(void);
-void LightMap_AddMask(const Vector2d *points, int count);
+void LightMap_AddMask(const Vector2d *points, int count, float brightness);
 
 #endif // LIGHT_MAP_H

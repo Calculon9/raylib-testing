@@ -178,6 +178,7 @@ typedef struct StateManagerUI
     UIElement *look_fill_tbox;                               // LOOK: the entity's base fill colour
     UIElement *look_line_tbox;                               // LOOK: the entity's base outline colour
     UIElement *look_line_width_tbox;                         // LOOK: the entity's outline width (pixels)
+    UIElement *look_emissive_tbox;                           // LOOK: the entity's emissive brightness
     UIElement *material_add_button;                          // + ADD SLOT
 
     // Extrusion field (EXTRUSION body of the COMP view); binding-owned (dynamic query/write)
@@ -1150,29 +1151,43 @@ static bool StateManager_WriteLookField(int key, BindingValue value)
     return true;
 }
 
-// DYNAMIC read of the selected entity's outline width (pixels). BIND_NONE with no selection.
-static BindingValue StateManager_QueryLookLineWidth(int key)
+// Keys of the LOOK number fields.
+enum
 {
-    (void)key;
+    LOOK_NUMBER_LINE_WIDTH = 0, // Outline width (pixels)
+    LOOK_NUMBER_EMISSIVE = 1,   // Emissive brightness (0 = lit as usual)
+};
+
+// DYNAMIC read of a LOOK number of the selected entity (key = LOOK_NUMBER_*). BIND_NONE with no selection.
+static BindingValue StateManager_QueryLookNumber(int key)
+{
     Newtonoid2d *object = StateManager_SelectedObject();
     if (!object)
     {
         return (BindingValue){ .type = BIND_NONE };
     }
-    return (BindingValue){ .type = BIND_FLOAT, .as.f = object->line_width };
+    return (BindingValue){ .type = BIND_FLOAT,
+                           .as.f = (key == LOOK_NUMBER_EMISSIVE) ? object->emissive : object->line_width };
 }
 
-// DYNAMIC write of the outline width. Clamped to [0, NEWTONOID_MAX_LINE_WIDTH] (the field re-reads the clamped value);
-// anything that is not a number is refused and the field reverts.
-static bool StateManager_WriteLookLineWidth(int key, BindingValue value)
+// DYNAMIC write of a LOOK number: the outline width clamped to [0, NEWTONOID_MAX_LINE_WIDTH], the emissive brightness to
+// [0, NEWTONOID_MAX_EMISSIVE] (the field re-reads the clamped value); anything that is not a number is refused and the
+// field reverts.
+static bool StateManager_WriteLookNumber(int key, BindingValue value)
 {
-    (void)key;
     Newtonoid2d *object = StateManager_SelectedObject();
     if (!object || value.type != BIND_FLOAT || !isfinite(value.as.f))
     {
         return false;
     }
-    object->line_width = Newtonoid_ClampLineWidth(value.as.f);
+    if (key == LOOK_NUMBER_EMISSIVE)
+    {
+        object->emissive = Newtonoid_ClampEmissive(value.as.f);
+    }
+    else
+    {
+        object->line_width = Newtonoid_ClampLineWidth(value.as.f);
+    }
     return true;
 }
 
@@ -1896,8 +1911,11 @@ static void StateManager_RegisterElements(UIElement *root)
     BindTextboxDynamic(s_sm_ui.look_line_tbox, BIND_STRING, 0, StateManager_QueryLookField, StateManager_WriteLookField,
                        LOOK_FIELD_LINE);
     s_sm_ui.look_line_width_tbox = StateManager_Find(root, "sm_look_line_width");
-    BindTextboxDynamic(s_sm_ui.look_line_width_tbox, BIND_FLOAT, 1, StateManager_QueryLookLineWidth,
-                       StateManager_WriteLookLineWidth, 0);
+    BindTextboxDynamic(s_sm_ui.look_line_width_tbox, BIND_FLOAT, 1, StateManager_QueryLookNumber,
+                       StateManager_WriteLookNumber, LOOK_NUMBER_LINE_WIDTH);
+    s_sm_ui.look_emissive_tbox = StateManager_Find(root, "sm_look_emissive");
+    BindTextboxDynamic(s_sm_ui.look_emissive_tbox, BIND_FLOAT, 2, StateManager_QueryLookNumber,
+                       StateManager_WriteLookNumber, LOOK_NUMBER_EMISSIVE);
 
     s_sm_ui.material_add_button = StateManager_Find(root, "sm_mat_add_slot");
     if (s_sm_ui.material_add_button)
@@ -2207,6 +2225,7 @@ static void RefreshPhysView(Newtonoid2d *object)
         WriteTextboxText(s_sm_ui.look_fill_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.look_line_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.look_line_width_tbox, UI_NO_VALUE_TEXT);
+        WriteTextboxText(s_sm_ui.look_emissive_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.extrusion_height_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.extrusion_top_scale_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.extrusion_segments_tbox, UI_NO_VALUE_TEXT);
@@ -2508,13 +2527,12 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.material_colour_tbox[0], s_sm_ui.material_colour_tbox[1], s_sm_ui.material_colour_tbox[2],
         s_sm_ui.material_colour_tbox[3], s_sm_ui.material_tint_tbox[0], s_sm_ui.material_tint_tbox[1],
         s_sm_ui.material_tint_tbox[2], s_sm_ui.material_tint_tbox[3], s_sm_ui.look_fill_tbox, s_sm_ui.look_line_tbox,
-        s_sm_ui.look_line_width_tbox,
+        s_sm_ui.look_line_width_tbox, s_sm_ui.look_emissive_tbox,
         s_sm_ui.extrusion_height_tbox, s_sm_ui.extrusion_top_scale_tbox, s_sm_ui.extrusion_segments_tbox,
         s_sm_ui.light_fields[0], s_sm_ui.light_fields[1], s_sm_ui.light_fields[2],
         s_sm_ui.light_fields[3], s_sm_ui.light_fields[4], s_sm_ui.light_fields[5], s_sm_ui.light_fields[6],
-        s_sm_ui.light_fields[7],
     };
-    _Static_assert(COMPONENT_CARD_LIGHT_FIELDS == 8, "List every LIGHT card field above");
+    _Static_assert(COMPONENT_CARD_LIGHT_FIELDS == 7, "List every LIGHT card field above");
     // (The template name fields are always read-only, so they are deliberately not in this list.)
     PanelShared_SetFieldsLocked(fields, ARRAY_COUNT(fields), &s_sm_fields_locked, multi || !has_target);
 

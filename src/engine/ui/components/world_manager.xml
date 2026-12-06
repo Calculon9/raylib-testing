@@ -101,7 +101,6 @@
                         <Button type="simple" id="wm_light_top" text="TOP" />
                     </Container>
                     <TextField id="wm_light_height" label="Height" type="float" io="safe" unit="u" />
-                    <TextField id="wm_light_glow" label="Glow" type="float" io="safe" unit="u" />
                 </Container>
             </Container>
             <Container id="wm_sec_ambience" style="card" enabled="false">

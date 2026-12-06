@@ -96,6 +96,7 @@ typedef struct ExtrusionLook
     float line_width;                       // Outline width in screen pixels; 0 = no outline
     const SceneLight *light;                // Directional light that shades the faces (required)
     const ExtrusionFace *const *wall_faces; // One entry per footprint edge, or NULL (see DrawExtrudedProfile)
+    float emissive; // 0: the walls are lit; above 0 they give off this brightness (light map mask; pass an unlit light)
 } ExtrusionLook;
 
 // Draw the SIDES of an extruded solid: the footprint `vertices` (world-local, `count` of them, in the same space as
@@ -145,11 +146,11 @@ bool GetUprightSpriteScreenRect(Vector2d ground_position, Vector2d world_size, M
 void DrawPolygonOutline(const Vector2d *vertices, int count, Matrix3x3 matrix, float height, const SceneLight *light,
                         ColourRgba colour, float line_width);
 
-// An emissive glow: a light's visible core at `point` (world-local) through `matrix` (raised to the light's height),
-// `radius` world units across on screen (shrinking with distance). A solid core in `colour` with a short fade at its
-// edge, kept out of the light map (LightMap_AddMask) so darkness never dims it: it is light, not a lit surface. It is
-// the bright source that bloom spreads; it does not imitate a halo itself. Nothing is drawn behind the camera.
-void DrawEmissiveGlow(Matrix3x3 matrix, Vector2d point, float radius, ColourRgba colour);
+// Keep a drawn polygon (world-local `vertices`, `count` of them, through `matrix`) out of the darkness: the light map is
+// set to `brightness` over it (1 = as drawn, up to twice as bright; see LightMap_AddMask), so an emissive body gives off
+// light rather than being lit. Concave outlines are split into triangles (Polygon_Triangulate). Nothing when any vertex
+// is behind the camera.
+void AddEmissiveMask(const Vector2d *vertices, int count, Matrix3x3 matrix, float brightness);
 
 // As DrawTransformedLineEx, with round joins (Gfx_DrawJoinedLine): for outlines whose thick edges must meet cleanly.
 void DrawTransformedJoinedLine(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, float line_width,

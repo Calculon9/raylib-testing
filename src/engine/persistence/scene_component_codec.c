@@ -42,7 +42,7 @@ _Static_assert(sizeof(DamageComponent) == 8, "DamageComponent changed: update th
 _Static_assert(sizeof(ProjectileComponent) == 32, "ProjectileComponent changed: update the scene codec");
 _Static_assert(sizeof(LauncherComponent) == 40, "LauncherComponent changed: update the scene codec");
 _Static_assert(sizeof(ExtrusionComponent) == 12, "ExtrusionComponent changed: update the scene codec");
-_Static_assert(sizeof(LightComponent) == 40, "LightComponent changed: update the scene codec");
+_Static_assert(sizeof(LightComponent) == 36, "LightComponent changed: update the scene codec");
 _Static_assert(sizeof(MaterialSlot) == 32, "MaterialSlot changed: update the scene codec");
 _Static_assert(sizeof(MaterialComponent) == 136, "MaterialComponent changed: update the scene codec");
 _Static_assert(sizeof(AmbienceComponent) == 8, "AmbienceComponent changed: update the scene codec");
@@ -775,8 +775,6 @@ static void Scene_WriteLight(SceneWriteCtx *ctx, const void *data)
     SceneWrite_String(ctx, anchor_name ? anchor_name : "base");
     SceneWrite_Printf(ctx, ",\"height\":");
     SceneWrite_Float(ctx, light->height_offset);
-    SceneWrite_Printf(ctx, ",\"glow\":");
-    SceneWrite_Float(ctx, light->glow);
     SceneWrite_Printf(ctx, "}");
 }
 
@@ -806,8 +804,7 @@ static SceneParseResult Scene_ParseLight(SceneLoadCtx *ctx, const cJSON *json, S
         return SCENE_PARSE_DROP;
     }
     SCENE_REQUIRE(SceneJson_Float(json, "height", &params.height_offset, params.height_offset));
-    // The emissive core: absent in older files, whose lights take the default (their source now shows).
-    SCENE_REQUIRE(SceneJson_Float(json, "glow", &params.glow, params.glow));
+    // An older file's "glow" (the light's own emissive core, since replaced by the body's "emissive") is ignored.
     return LightComponent_Initialise(&out->data.light, &params) ? SCENE_PARSE_OK : SCENE_PARSE_DROP;
 }
 

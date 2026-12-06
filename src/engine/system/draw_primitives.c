@@ -1019,45 +1019,30 @@ static void DrawLitProfileFace(const ProfileMesh *mesh, int r, int i, TextureId 
     }
 }
 
-#define GLOW_SEGMENTS 16      // Sides of a glow: enough to read as round even when large
-// The glow's core is also its light-map mask, so it must fit in one.
-_Static_assert(GLOW_SEGMENTS <= LIGHT_MAP_MASK_MAX_POINTS, "A glow core must fit in one light-map mask");
-#define GLOW_CORE_FRACTION 0.7f // Share of the glow's radius that is solid core; the rest fades out
-
-void DrawEmissiveGlow(Matrix3x3 matrix, Vector2d point, float radius, ColourRgba colour)
+void AddEmissiveMask(const Vector2d *vertices, int count, Matrix3x3 matrix, float brightness)
 {
-    if (radius <= 0.0f || MatrixW_3x3_Vector2d(matrix, point) < CAMERA_NEAR_DEPTH_RATIO)
+    if (!vertices || count < 3 || count > MAX_SHAPE_VERTICES || brightness <= 0.0f)
     {
         return;
     }
-    // Upright to the viewer: a screen-space disc whose size follows the depth of its centre.
-    float pixels = radius * ScreenScaleAtPoint(matrix, point);
-    if (pixels < 0.5f)
+    // On screen first (a vertex behind the camera has no screen position, so nothing is masked).
+    Vector2d pixels[MAX_SHAPE_VERTICES];
+    for (int i = 0; i < count; i++)
     {
-        return;
+        if (MatrixW_3x3_Vector2d(matrix, vertices[i]) < CAMERA_NEAR_DEPTH_RATIO)
+        {
+            return;
+        }
+        pixels[i] = TransformCoordinates(matrix, vertices[i]);
     }
-    Vector2d centre = TransformCoordinates(matrix, point);
-    Vector2d core[GLOW_SEGMENTS];
-    Vector2d rim[GLOW_SEGMENTS];
-    for (int i = 0; i < GLOW_SEGMENTS; i++)
+    // The masks are convex fans, so the outline goes in as its triangles.
+    int triangles[3 * (MAX_SHAPE_VERTICES - 2)];
+    int triangle_count = Polygon_Triangulate(vertices, count, triangles);
+    for (int t = 0; t < triangle_count; t++)
     {
-        float angle = ((2.0f * PI) * (float)i) / (float)GLOW_SEGMENTS;
-        Vector2d direction = {cosf(angle), sinf(angle)};
-        core[i] = (Vector2d){centre.x + (direction.x * pixels * GLOW_CORE_FRACTION),
-                             centre.y + (direction.y * pixels * GLOW_CORE_FRACTION)};
-        rim[i] = (Vector2d){centre.x + (direction.x * pixels), centre.y + (direction.y * pixels)};
+        Vector2d corners[3] = {pixels[triangles[3 * t]], pixels[triangles[(3 * t) + 1]], pixels[triangles[(3 * t) + 2]]};
+        LightMap_AddMask(corners, 3, brightness);
     }
-    ColourRgba solid = {colour.r, colour.g, colour.b, 255};
-    ColourRgba clear = {colour.r, colour.g, colour.b, 0};
-    for (int i = 0; i < GLOW_SEGMENTS; i++)
-    {
-        int next = (i + 1) % GLOW_SEGMENTS;
-        Gfx_DrawTriangleColours(centre, core[i], core[next], solid, solid, solid); // Core
-        Gfx_DrawTriangleColours(core[i], rim[i], rim[next], solid, clear, clear);  // Fade, half 1
-        Gfx_DrawTriangleColours(core[i], rim[next], core[next], solid, clear, solid); // Fade, half 2
-    }
-    // The core gives off light, so the light map leaves it as drawn (the fade, mostly transparent, is lit as usual).
-    LightMap_AddMask(core, GLOW_SEGMENTS);
 }
 
 // True when some point light of `light` reaches the polygon: the light against a circle round the polygon's centroid.
@@ -1378,8 +1363,9 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
                 FillScreenPolygon(corners, 4, shaded);
             }
         }
-        // The wall lights itself, so the light map's ground pool is kept off it.
-        LightMap_AddMask(corners, 4);
+        // The wall lights itself, so the light map's ground pool is kept off it (an emissive wall gives off its own
+        // brightness instead).
+        LightMap_AddMask(corners, 4, look->emissive > 0.0f ? look->emissive : 1.0f);
     }
     if (lit)
     {

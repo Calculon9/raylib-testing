@@ -237,7 +237,6 @@ enum
     LIGHT_FIELD_RADIUS,       // POINT: world units, (0, LIGHT_RADIUS_MAX]
     LIGHT_FIELD_INTENSITY,    // POINT: 0 .. LIGHT_INTENSITY_MAX
     LIGHT_FIELD_HEIGHT,       // POINT: world units from the anchor, |height| <= LIGHT_HEIGHT_OFFSET_MAX
-    LIGHT_FIELD_GLOW,         // POINT: emissive core radius, world units 0 .. LIGHT_GLOW_MAX
 };
 
 #define LIGHT_RAD_TO_DEG (180.0f / PI)
@@ -265,7 +264,6 @@ static BindingValue QueryLightField(int key)
     case LIGHT_FIELD_RADIUS: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->radius };
     case LIGHT_FIELD_INTENSITY: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->intensity };
     case LIGHT_FIELD_HEIGHT: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->height_offset };
-    case LIGHT_FIELD_GLOW: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->glow };
     case LIGHT_FIELD_COLOUR:
     {
         char *text = s_light_colour_text[KeyOwner(key)];
@@ -310,7 +308,6 @@ static bool WriteLightField(int key, BindingValue value)
     case LIGHT_FIELD_RADIUS: if (v <= 0.0f || v > LIGHT_RADIUS_MAX) return false; light->radius = v; return true;
     case LIGHT_FIELD_INTENSITY: if (v < 0.0f || v > LIGHT_INTENSITY_MAX) return false; light->intensity = v; return true;
     case LIGHT_FIELD_HEIGHT: if (fabsf(v) > LIGHT_HEIGHT_OFFSET_MAX) return false; light->height_offset = v; return true;
-    case LIGHT_FIELD_GLOW: if (v < 0.0f || v > LIGHT_GLOW_MAX) return false; light->glow = v; return true;
     default: return false;
     }
 }
@@ -374,7 +371,7 @@ void ComponentCards_BindLight(UIElement *root, const char *panel_name, const cha
         {"heading", LIGHT_FIELD_HEADING, BIND_FLOAT, 1},  {"strength", LIGHT_FIELD_STRENGTH, BIND_FLOAT, 2},
         {"ambient", LIGHT_FIELD_AMBIENT, BIND_FLOAT, 2},  {"colour", LIGHT_FIELD_COLOUR, BIND_STRING, 0},
         {"radius", LIGHT_FIELD_RADIUS, BIND_FLOAT, 1},    {"intensity", LIGHT_FIELD_INTENSITY, BIND_FLOAT, 2},
-        {"height", LIGHT_FIELD_HEIGHT, BIND_FLOAT, 2},    {"glow", LIGHT_FIELD_GLOW, BIND_FLOAT, 2},
+        {"height", LIGHT_FIELD_HEIGHT, BIND_FLOAT, 2},
     };
     for (int i = 0; i < COMPONENT_CARD_LIGHT_FIELDS; i++)
     {

@@ -26,7 +26,6 @@
 #include "world/world_renderer.h"
 #include "world/target_resolver.h"
 #include "world/lighting.h"
-#include "system/light_map.h"         // LIGHT_MAP_SCALE (a light's glow is drawn at the map's overbright scale)
 #include "entities/entity_registry.h" // EntityRegistry_GetSprite (pulls sprite.h / texture_registry.h)
 #include "combat/launcher.h"          // Launcher_ResolveFireDirection (the aim indicator)
 #include "system/ui/ui_state.h"
@@ -1130,25 +1129,16 @@ static EntityDrawItem ResolveEntityDrawItem(const Newtonoid2d *newtonoid, const 
     return item;
 }
 
-// True when `entity` shows a point light's glow (a live POINT light with a glow above 0); its light through `out_light`.
-static bool EntityHasGlow(const Newtonoid2d *entity, const LightComponent **out_light)
-{
-    return Lighting_IsLivePointLight(entity->id, out_light, NULL) && (*out_light)->glow > 0.0f;
-}
-
 // Whether a draw item must wait for the depth pass. Under a tilted camera anything that stands up (standing sprites,
-// buildings, a light's glow, which hangs at the light's height) or floats (z > 0) can cover things behind it; top-down
-// only airborne bodies, which must draw over the ground. Everything else draws at once, in entity order, as before the
-// queue existed.
+// buildings) or floats (z > 0) can cover things behind it; top-down only airborne bodies, which must draw over the
+// ground. Everything else draws at once, in entity order, as before the queue existed.
 static bool EntityDrawItemIsDeferred(const EntityDrawItem *item, bool projective)
 {
     if (item->z > 0.0f)
     {
         return true;
     }
-    const LightComponent *glow_light = NULL;
-    return projective && (item->kind == ENTITY_DRAW_UPRIGHT_SPRITE || item->kind == ENTITY_DRAW_BUILDING ||
-                          EntityHasGlow(item->entity, &glow_light));
+    return projective && (item->kind == ENTITY_DRAW_UPRIGHT_SPRITE || item->kind == ENTITY_DRAW_BUILDING);
 }
 
 // Texture coordinates for a textured TOP surface, from the entity's LOCAL vertices (before rotation and placement), so
@@ -1297,6 +1287,31 @@ static float EntityLineWidthOnScreen(float authored_width, const Newtonoid2d *en
     return fmaxf(width, GraphicsSettings_Get()->min_line_width);
 }
 
+// Keep an emissive entity's drawn footprint (scaled about its centroid by `scale`: 1 for its top, the top ring's scale
+// for a roof) out of the darkness at `emissive` brightness, through `mtx`. Nothing when it is not emissive.
+static void MaskEmissiveFootprint(const Newtonoid2d *entity, float scale, Matrix3x3 mtx, float emissive)
+{
+    int vertices_count = (int)entity->surface.surface_vectors.count;
+    if (emissive <= 0.0f || vertices_count < 3)
+    {
+        return;
+    }
+    if (vertices_count > MAX_SHAPE_VERTICES)
+    {
+        vertices_count = MAX_SHAPE_VERTICES;
+    }
+    Vector2d world_vertices[MAX_SHAPE_VERTICES];
+    Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
+    if (scale != 1.0f)
+    {
+        Vector2d ring_vertices[MAX_SHAPE_VERTICES];
+        ExtrudedProfileRing(world_vertices, vertices_count, scale, ring_vertices);
+        AddEmissiveMask(ring_vertices, vertices_count, mtx, emissive);
+        return;
+    }
+    AddEmissiveMask(world_vertices, vertices_count, mtx, emissive);
+}
+
 // Draw one entity's body. An airborne body is drawn from a base raised by its height (its shadow is already on the
 // ground). A building is its walls far to near, then the roof: the TOP surface drawn with a matrix raised by the
 // building's height. Each surface takes its texture from the entity's material (see Material_SlotForSurface).
@@ -1311,6 +1326,17 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
     {
         own_light = SceneLight_WithoutPointLight(light, entity->id);
         light = &own_light;
+    }
+    // An emissive body gives off its own light: it is drawn in its own colours, unshaded (no sun, darkness or point
+    // lights; SceneLight_Unlit), and kept out of the light map's darkness at its brightness (MaskEmissiveFootprint and
+    // the walls' masks), so it stays bright in a dark world and bloom spreads it. It still lights nothing: that is a
+    // light component's job.
+    const float emissive = entity->emissive;
+    SceneLight unlit;
+    if (emissive > 0.0f && light)
+    {
+        unlit = SceneLight_Unlit();
+        light = &unlit;
     }
     Matrix3x3 body_mtx = space_to_pixel_mtx;
     if (item->z > 0.0f)
@@ -1373,14 +1399,16 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
                                     .line = entity->line_colour,
                                     .line_width = line_width,
                                     .light = light,
-                                    .wall_faces = any_wall_face ? wall_faces : NULL};
+                                    .wall_faces = any_wall_face ? wall_faces : NULL,
+                                    .emissive = emissive};
         DrawExtrudedProfile(world_vertices, vertices_count, rings, ring_count, body_mtx, height_column, &look);
         const ExtrusionRing *top = &rings[ring_count - 1];
         if (top->scale > 0.0f)
         {
-            DrawEntityRoof(entity, LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), top->scale,
-                           RaiseMatrix(body_mtx, height_column, top->height), line_width, light,
-                           item->z + top->height);
+            Matrix3x3 roof_mtx = RaiseMatrix(body_mtx, height_column, top->height);
+            DrawEntityRoof(entity, LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), top->scale, roof_mtx,
+                           line_width, light, item->z + top->height);
+            MaskEmissiveFootprint(entity, top->scale, roof_mtx, emissive);
         }
         // In the geometry editor the selected solid also shows its whole mesh, over the roof so no edge is hidden.
         if (GeometryEditor_ShowsWireframe(entity))
@@ -1393,29 +1421,15 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
     case ENTITY_DRAW_TEXTURED_POLYGON:
         DrawEntityTop(entity, LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), body_mtx, line_width, light,
                       item->z);
+        MaskEmissiveFootprint(entity, 1.0f, body_mtx, emissive);
         break;
     case ENTITY_DRAW_POLYGON:
     default:
         DrawEntityTop(entity, NULL, body_mtx, line_width, light, item->z);
+        MaskEmissiveFootprint(entity, 1.0f, body_mtx, emissive);
         break;
     }
 
-    // A point light's visible source, after its body so it sits on its own lamp (and later, nearer bodies cover it).
-    const LightComponent *glow_light = NULL;
-    if (EntityHasGlow(entity, &glow_light))
-    {
-        float height = Lighting_PointLightHeight(glow_light, entity);
-        Matrix3x3 raised =
-            RaiseMatrix(space_to_pixel_mtx, HeightColumnForDrawing(space_to_pixel_mtx, height_column), height);
-        // The core is the light itself, so it is as bright as the light gets: its colour times its intensity at the light
-        // map's overbright scale (1 / LIGHT_MAP_SCALE = 2x), saturating toward white like a hot bulb. That also puts it
-        // above the bloom threshold, so it is what glows.
-        float scale = glow_light->intensity / LIGHT_MAP_SCALE;
-        ColourRgba core = {(unsigned char)fminf(255.0f, (float)glow_light->colour.r * scale),
-                           (unsigned char)fminf(255.0f, (float)glow_light->colour.g * scale),
-                           (unsigned char)fminf(255.0f, (float)glow_light->colour.b * scale), 255};
-        DrawEmissiveGlow(raised, entity->anchor_position, glow_light->glow, core);
-    }
 }
 
 // Draw the shadow an airborne body casts: its footprint on the ground, under the raised body.

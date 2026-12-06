@@ -171,6 +171,9 @@
             <TextField id="sm_look_line" label="Line" type="text" io="safe" />
             <!-- Outline width in screen pixels (0 = no outline, up to 8); the default hairline is 1. -->
             <TextField id="sm_look_line_width" label="Line width" type="float" io="safe" unit="px" />
+            <!-- Emissive: how brightly the body glows whatever the light (0 = lit as usual, 1 = its own colours, up to 2, -->
+            <!-- brighter, which bloom spreads). It lights nothing else: add a LIGHT component for that.                  -->
+            <TextField id="sm_look_emissive" label="Emissive" type="float" io="safe" />
         </Container>
         <Container id="comp_attached" style="section">
             <Label text="Attached" style="title" />
@@ -328,8 +331,6 @@
                         <Button type="simple" id="sm_light_top" text="TOP" />
                     </Container>
                     <TextField id="sm_light_height" label="Height" type="float" io="safe" unit="u" />
-                    <!-- Glow: radius of the light's visible emissive core where it hangs (0 = none). -->
-                    <TextField id="sm_light_glow" label="Glow" type="float" io="safe" unit="u" />
                     <Textbox id="comp_note_light" io="readonly" surface="transparent" enabled="false" />
                 </Container>
             </Container>

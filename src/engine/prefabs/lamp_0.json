@@ -3,6 +3,7 @@
   "name": "",
   "prefab_id": "lamp_0",
   "line_width": 2.0,
+  "emissive": 1.5,
   "preset": "standard",
   "flags": {
     "roles": [],
