@@ -14,6 +14,7 @@
 #include "memory/cmemory.h"
 #include "system/post_process_backend.h"
 #include "system/gfx2d.h" // Gfx_SuspendClip / Gfx_ResumeClip around the off-screen target
+#include "render_image_raylib.h" // RenderImage_ShaderLoaded / DiscardShader (a failed compile is not used)
 
 // A few render targets are kept, one per distinct size, because a scene can present several layers a frame at different
 // pixel sizes (a world with its own style). Recreating a target every layer would allocate GPU memory every frame.
@@ -32,17 +33,25 @@ static int loc_palette = -1;      // uPalette[16] (vec3)
 static int loc_palette_size = -1; // uPaletteSize: colours in use, 0 = no palette
 static int loc_palette_mode = -1; // uPaletteMode: 0 nearest, 1 ramp
 static int loc_crt = -1;          // uCrt: the CRT effect strengths (curve, scanline, grille, vignette)
+// The look's other settings, packed four to a vec4 (see post_process.fs for what each component is).
+static int loc_pixel = -1;       // uPixel: aspect, texels per retro pixel, chroma, soft
+static int loc_tone = -1;        // uTone: exposure, brightness, contrast, gamma
+static int loc_tone2 = -1;       // uTone2: toe, shoulder, saturation, vibrance
+static int loc_colour = -1;      // uColour: hue (radians), temperature, tint, split
+static int loc_shadow = -1;      // uShadow: shadow colour, split balance
+static int loc_highlight = -1;   // uHighlight: highlight colour, haze
+static int loc_haze = -1;        // uHazeColour: haze colour, quantise
+static int loc_levels_rgb = -1;  // uLevelsRgb: red, green, blue levels, grain colour
+static int loc_dither_set = -1;  // uDitherSet: type, scale, rate, angle (radians)
+static int loc_edge = -1;        // uEdge: edge colour, edge strength
+static int loc_finish = -1;      // uFinish: edge threshold, grain, grain size, 0
+static int loc_time = -1;        // uTime: seconds since start (animated dither and grain)
 
-// Build the full fragment shader (platform header + body) and compile it. The header declares the
-// version, the in/out variables and the FRAG_TEXCOORD / OUT_COLOUR #defines the body is written
-// against, so one body serves GLSL 330 (desktop) and GLSL ES 100 (web).
-bool PostFXBackend_Init(const char *shader_body)
+// Build the full fragment shader (platform header + body) and compile it into `out`. The header declares the version,
+// the in/out variables and the FRAG_TEXCOORD / OUT_COLOUR #defines the body is written against, so one body serves
+// GLSL 330 (desktop) and GLSL ES 100 (web). False (with nothing left to release) when it does not compile.
+static bool CompileBackendShader(const char *shader_body, Shader *out)
 {
-    if (backend_shader_loaded)
-    {
-        return true;
-    }
-
 #if defined(PLATFORM_WEB)
     const char *header =
         "#version 100\n"
@@ -65,15 +74,25 @@ bool PostFXBackend_Init(const char *shader_body)
     char *source = (char *)AllocateBytes(source_bytes);
     snprintf(source, source_bytes, "%s%s", header, shader_body);
 
-    backend_shader = LoadShaderFromMemory(NULL, source); // NULL vertex shader = raylib's default
+    Shader fresh = LoadShaderFromMemory(NULL, source); // NULL vertex shader = raylib's default
     Deallocate((void **)&source, source_bytes);
-    if (!IsShaderValid(backend_shader))
+    if (!RenderImage_ShaderLoaded(fresh))
     {
-        LOG_ERROR("POSTFX: shader failed to compile");
-        backend_shader = (Shader){0};
+        RenderImage_DiscardShader(fresh);
         return false;
     }
+    *out = fresh;
+    return true;
+}
 
+// Make `shader` the backend's shader (releasing the one it replaces) and look its uniforms up.
+static void UseBackendShader(Shader shader)
+{
+    if (backend_shader_loaded)
+    {
+        UnloadShader(backend_shader);
+    }
+    backend_shader = shader;
     loc_tex_size = GetShaderLocation(backend_shader, "uTexSize");
     loc_levels = GetShaderLocation(backend_shader, "uLevels");
     loc_dither = GetShaderLocation(backend_shader, "uDither");
@@ -81,10 +100,47 @@ bool PostFXBackend_Init(const char *shader_body)
     loc_palette_size = GetShaderLocation(backend_shader, "uPaletteSize");
     loc_palette_mode = GetShaderLocation(backend_shader, "uPaletteMode");
     loc_crt = GetShaderLocation(backend_shader, "uCrt");
+    loc_pixel = GetShaderLocation(backend_shader, "uPixel");
+    loc_tone = GetShaderLocation(backend_shader, "uTone");
+    loc_tone2 = GetShaderLocation(backend_shader, "uTone2");
+    loc_colour = GetShaderLocation(backend_shader, "uColour");
+    loc_shadow = GetShaderLocation(backend_shader, "uShadow");
+    loc_highlight = GetShaderLocation(backend_shader, "uHighlight");
+    loc_haze = GetShaderLocation(backend_shader, "uHazeColour");
+    loc_levels_rgb = GetShaderLocation(backend_shader, "uLevelsRgb");
+    loc_dither_set = GetShaderLocation(backend_shader, "uDitherSet");
+    loc_edge = GetShaderLocation(backend_shader, "uEdge");
+    loc_finish = GetShaderLocation(backend_shader, "uFinish");
+    loc_time = GetShaderLocation(backend_shader, "uTime");
     backend_shader_loaded = true;
+}
+
+bool PostFXBackend_Init(const char *shader_body)
+{
+    if (backend_shader_loaded)
+    {
+        return true;
+    }
+    Shader shader;
+    if (!CompileBackendShader(shader_body, &shader))
+    {
+        LOG_ERROR("POSTFX: shader failed to compile");
+        return false;
+    }
+    UseBackendShader(shader);
     return true;
 }
 
+bool PostFXBackend_Reload(const char *shader_body)
+{
+    Shader shader;
+    if (!CompileBackendShader(shader_body, &shader))
+    {
+        return false; // The running shader stays
+    }
+    UseBackendShader(shader);
+    return true;
+}
 void PostFXBackend_Shutdown(void)
 {
     for (int i = 0; i < BACKEND_TARGET_SLOTS; i++)
@@ -163,8 +219,37 @@ void PostFXBackend_EndTarget(void)
     EndTextureMode(); // Flushes the batch with the scale transform still applied, then resets it.
 }
 
-void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float scale, const PostFxParams *params,
-                           const PostFxCrt *crt)
+// Send the look's settings beyond the classic three (packed four to a vec4; post_process.fs unpacks them).
+static void SetLookUniforms(const PostFxParams *p, float block)
+{
+    const float degrees_to_radians = PI / 180.0f;
+    float pixel[4] = {p->pixel_aspect, block, p->chroma, p->sampling == POSTFX_SAMPLING_SOFT ? 1.0f : 0.0f};
+    float tone[4] = {p->exposure, p->brightness, p->contrast, p->gamma};
+    float tone2[4] = {p->toe, p->shoulder, p->saturation, p->vibrance};
+    float colour[4] = {p->hue * degrees_to_radians, p->temperature, p->tint, p->split};
+    float shadow[4] = {p->shadow_colour[0], p->shadow_colour[1], p->shadow_colour[2], p->split_balance};
+    float highlight[4] = {p->highlight_colour[0], p->highlight_colour[1], p->highlight_colour[2], p->haze};
+    float haze[4] = {p->haze_colour[0], p->haze_colour[1], p->haze_colour[2], (float)p->quantise};
+    float levels_rgb[4] = {p->levels_rgb[0], p->levels_rgb[1], p->levels_rgb[2], (float)p->grain_colour};
+    float dither_set[4] = {(float)p->dither_type, p->dither_scale, p->dither_rate, p->dither_angle * degrees_to_radians};
+    float edge[4] = {p->edge_colour[0], p->edge_colour[1], p->edge_colour[2], p->edge};
+    float finish[4] = {p->edge_threshold, p->grain, p->grain_size, 0.0f};
+    float time = (float)GetTime();
+    SetShaderValue(backend_shader, loc_pixel, pixel, SHADER_UNIFORM_VEC4);
+    SetShaderValue(backend_shader, loc_tone, tone, SHADER_UNIFORM_VEC4);
+    SetShaderValue(backend_shader, loc_tone2, tone2, SHADER_UNIFORM_VEC4);
+    SetShaderValue(backend_shader, loc_colour, colour, SHADER_UNIFORM_VEC4);
+    SetShaderValue(backend_shader, loc_shadow, shadow, SHADER_UNIFORM_VEC4);
+    SetShaderValue(backend_shader, loc_highlight, highlight, SHADER_UNIFORM_VEC4);
+    SetShaderValue(backend_shader, loc_haze, haze, SHADER_UNIFORM_VEC4);
+    SetShaderValue(backend_shader, loc_levels_rgb, levels_rgb, SHADER_UNIFORM_VEC4);
+    SetShaderValue(backend_shader, loc_dither_set, dither_set, SHADER_UNIFORM_VEC4);
+    SetShaderValue(backend_shader, loc_edge, edge, SHADER_UNIFORM_VEC4);
+    SetShaderValue(backend_shader, loc_finish, finish, SHADER_UNIFORM_VEC4);
+    SetShaderValue(backend_shader, loc_time, &time, SHADER_UNIFORM_FLOAT);
+}
+void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float scale, float block,
+                           const PostFxParams *params, const PostFxCrt *crt)
 {
     if (backend_current_slot < 0 || !IsRenderTextureValid(backend_targets[backend_current_slot]))
     {
@@ -180,7 +265,7 @@ void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float s
     Rectangle source = {0.0f, 0.0f, width, -height};
     Rectangle dest = {(float)region_origin.x, (float)region_origin.y, width * scale, height * scale};
     BeginScissorMode((int)region_origin.x, (int)region_origin.y, (int)region_size.x, (int)region_size.y);
-    static const PostFxParams neutral = {0}; // No levels, palette or dither: the shader leaves the colours alone
+    static const PostFxParams neutral = POSTFX_PARAMS_NEUTRAL; // Every setting neutral: the shader leaves the colours alone
     if (params || crt)
     {
         // Retro layer and / or the CRT effect: through the shader.
@@ -202,6 +287,7 @@ void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float s
         SetShaderValue(backend_shader, loc_palette_size, &palette_size, SHADER_UNIFORM_FLOAT);
         SetShaderValue(backend_shader, loc_palette_mode, &palette_mode, SHADER_UNIFORM_FLOAT);
         SetShaderValue(backend_shader, loc_crt, crt_value, SHADER_UNIFORM_VEC4);
+        SetLookUniforms(params, block);
         if (params->palette_count > 0)
         {
             // The array is sent as consecutive vec3 values from element 0 (only the colours in use).

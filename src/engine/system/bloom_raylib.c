@@ -12,14 +12,13 @@ viewport.
 
 #include <math.h>
 #include "raylib.h"
-#include "rlgl.h"                 // The framebuffer blit, and flushing the batch before it
 #include "common/log.h"           // LOG_WARN
 #include "system/gfx2d.h"         // Gfx_SuspendClip / Gfx_ResumeClip around the off-screen images
-#include "render_image_raylib.h"  // RenderImage_Ensure / Draw / Unload
+#include "system/shaders.h"       // SHADER_PATH (the source tree's file in a debug build)
+#include "render_image_raylib.h"  // RenderImage_CopyScreen / Ensure / Draw / Unload / ShaderLoaded / DiscardShader
 
-#define BLOOM_SHADER_PATH "resources/shaders/bloom.fs"
+#define BLOOM_SHADER_PATH SHADER_PATH("bloom.fs")
 #define BLOOM_DOWNSAMPLE 4               // The glow is worked out at a quarter of the viewport's size (cheap, and soft)
-#define BLOOM_COLOUR_BUFFER_BIT 0x00004000 // GL_COLOR_BUFFER_BIT: the blit copies colour only
 
 static Shader s_shader = {0};
 static bool s_tried = false; // Loading was attempted (once; a failure is not retried every frame)
@@ -32,26 +31,43 @@ static int s_loc_threshold = -1;
 static RenderTexture2D s_scene = {0};   // The lit viewport, copied from the screen
 static RenderTexture2D s_glow[2] = {0}; // Quarter size: the bright pass, then the blur back and forth between the two
 
-// Load the shader, once. False (and a warning, once) when it is unavailable.
-static bool Bloom_Ready(void)
+// Compile the shader file. A version that compiles replaces the running one; one that does not is discarded and the
+// running one (if any) is kept. True when it compiled.
+static bool Bloom_Load(void)
 {
-    if (s_tried)
-    {
-        return s_ready;
-    }
     s_tried = true;
-    s_shader = LoadShader(NULL, BLOOM_SHADER_PATH); // NULL vertex shader: raylib's default
-    if (!IsShaderValid(s_shader))
+    Shader fresh = LoadShader(NULL, BLOOM_SHADER_PATH); // NULL vertex shader: raylib's default
+    if (!RenderImage_ShaderLoaded(fresh))
     {
-        LOG_WARN("Bloom unavailable (%s)\n", BLOOM_SHADER_PATH);
+        RenderImage_DiscardShader(fresh);
         return false;
     }
+    if (s_ready)
+    {
+        UnloadShader(s_shader);
+    }
+    s_shader = fresh;
     s_loc_mode = GetShaderLocation(s_shader, "uMode");
     s_loc_texel = GetShaderLocation(s_shader, "uTexel");
     s_loc_direction = GetShaderLocation(s_shader, "uDirection");
     s_loc_threshold = GetShaderLocation(s_shader, "uThreshold");
     s_ready = true;
     return true;
+}
+
+// The shader, loaded on first use. False (and a warning, once) when it is unavailable.
+static bool Bloom_Ready(void)
+{
+    if (!s_tried && !Bloom_Load())
+    {
+        LOG_WARN("Bloom unavailable (%s)\n", BLOOM_SHADER_PATH);
+    }
+    return s_ready;
+}
+
+bool Bloom_ReloadShader(void)
+{
+    return Bloom_Load();
 }
 
 // Draw `source` into the whole of `target` through the shader in `mode`, reading `source` one of its texels at a time
@@ -80,40 +96,18 @@ void Bloom_Apply(Vector2d origin, Vector2d size, float strength, int blur_passes
         return;
     }
 
-    // The viewport in the screen's own pixels: the screen can be larger than the window's coordinates (a high-DPI
-    // screen), and its rows count up from the bottom. (GetRenderWidth / Height are the screen's; rlgl's framebuffer size
-    // is whichever image was drawn into last.)
-    const int screen_height = GetRenderHeight();
-    float scale_x = (float)GetRenderWidth() / (float)GetScreenWidth();
-    float scale_y = (float)screen_height / (float)GetScreenHeight();
-    int left = (int)floorf(origin.x * scale_x);
-    int right = (int)ceilf((origin.x + size.x) * scale_x);
-    int bottom = screen_height - (int)ceilf((origin.y + size.y) * scale_y);
-    int top = screen_height - (int)floorf(origin.y * scale_y);
-    int width = right - left;
-    int height = top - bottom;
-    int small_width = width / BLOOM_DOWNSAMPLE > 0 ? width / BLOOM_DOWNSAMPLE : 1;
-    int small_height = height / BLOOM_DOWNSAMPLE > 0 ? height / BLOOM_DOWNSAMPLE : 1;
-    if (width < 1 || height < 1 || !RenderImage_Ensure(&s_scene, width, height) ||
-        !RenderImage_Ensure(&s_glow[0], small_width, small_height) ||
+    // 1. Copy the lit viewport into the scene image (with the clip lifted: see RenderImage_CopyScreen), then make the
+    // two quarter-size images.
+    Gfx_SuspendClip();
+    bool copied = RenderImage_CopyScreen(&s_scene, origin, size);
+    int small_width = s_scene.texture.width / BLOOM_DOWNSAMPLE > 0 ? s_scene.texture.width / BLOOM_DOWNSAMPLE : 1;
+    int small_height = s_scene.texture.height / BLOOM_DOWNSAMPLE > 0 ? s_scene.texture.height / BLOOM_DOWNSAMPLE : 1;
+    if (!copied || !RenderImage_Ensure(&s_glow[0], small_width, small_height) ||
         !RenderImage_Ensure(&s_glow[1], small_width, small_height))
     {
+        Gfx_ResumeClip();
         return;
     }
-
-    // 1. Copy the lit viewport into the scene image. What is batched is drawn first, so the copy is complete; the clip
-    // is lifted because the blit obeys it too, and it is in window pixels, not the image's. A multisampled screen is
-    // resolved by the blit, which is why the copy is the same size (a resolve cannot scale). rlBlitFramebuffer passes
-    // its arguments to glBlitFramebuffer as corners (x0, y0, x1, y1), whatever their names say.
-    rlDrawRenderBatchActive();
-    Gfx_SuspendClip();
-    unsigned int screen = rlGetActiveFramebuffer();
-    rlBindFramebuffer(RL_READ_FRAMEBUFFER, screen);
-    rlBindFramebuffer(RL_DRAW_FRAMEBUFFER, s_scene.id);
-    rlBlitFramebuffer(left, bottom, right, top, 0, 0, width, height, BLOOM_COLOUR_BUFFER_BIT);
-    rlBindFramebuffer(RL_READ_FRAMEBUFFER, screen);
-    rlBindFramebuffer(RL_DRAW_FRAMEBUFFER, screen);
-
     // 2. Bright pass into a quarter-size image, then blur it across and down, `blur_passes` times (at least once).
     // Blurring a blur widens it (two Gaussians make a wider Gaussian), so the glow spreads further and fades more softly.
     Bloom_Pass(s_glow[0], s_scene, 0, (Vector2){0.0f, 0.0f});

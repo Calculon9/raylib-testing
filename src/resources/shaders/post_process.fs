@@ -5,34 +5,96 @@
 //   FRAG_TEXCOORD - the interpolated texture coordinate
 //   OUT_COLOUR    - the fragment colour output
 // This keeps one shader body shared between both GLSL dialects.
+//
+// One render style's look (PostFxParams), applied in this order: pixels (snapping, aspect, soft sampling, chromatic
+// aberration), tone, colour, split tone, haze, levels and dither (or a palette), edge lines, grain, then the CRT
+// effects. Every setting at its neutral value leaves the image unchanged. The texture is the world drawn at retro
+// resolution (uPixel.y texels per retro pixel each way), enlarged by the caller.
 
 uniform sampler2D texture0;
-uniform vec2 uTexSize;   // Render texture size in pixels
+uniform vec2 uTexSize;   // Render texture size in texels
 uniform float uLevels;   // Levels per colour channel; <= 1 disables quantising
-uniform float uDither;   // Ordered dither strength (0 = off, ~1 = one full level of noise)
+uniform float uDither;   // Dither strength (0 = off, ~1 = one full level of noise)
 uniform vec3 uPalette[16]; // Palette colours (RGB 0..1); only the first uPaletteSize are used
 uniform float uPaletteSize; // Colours in the palette; < 2 means no palette (uLevels quantises instead)
 uniform float uPaletteMode; // 0 = nearest colour, 1 = ramp (brightness along the palette)
 // CRT effect strengths, each 0 = off (set from C: POSTFX_CRT_* in post_process.h):
 //   x curve (barrel bulge, with rounded corners), y scanline darkening, z grille, w vignette.
 uniform vec4 uCrt;
+// The rest of the look, packed four to a vec4 (post_process_raylib.c, SetLookUniforms):
+uniform vec4 uPixel;      // pixel aspect, texels per retro pixel, chromatic aberration, soft (1) / sharp (0)
+uniform vec4 uTone;       // exposure (stops), brightness, contrast, gamma
+uniform vec4 uTone2;      // toe, shoulder, saturation, vibrance
+uniform vec4 uColour;     // hue (radians), temperature, tint, split strength
+uniform vec4 uShadow;     // shadow colour, split balance
+uniform vec4 uHighlight;  // highlight colour, haze strength
+uniform vec4 uHazeColour; // haze colour, quantise (0 colour, 1 brightness)
+uniform vec4 uLevelsRgb;  // red, green, blue levels (<= 1: uLevels), grain colour (0 mono, 1 colour)
+uniform vec4 uDitherSet;  // type (0 bayer2, 1 bayer4, 2 bayer8, 3 noise, 4 halftone, 5 lines, 6 crosshatch),
+                          // scale (retro pixels per cell), rate (changes per second), angle (radians)
+uniform vec4 uEdge;       // edge colour, edge strength
+uniform vec4 uFinish;     // edge threshold, grain, grain size, unused
+uniform float uTime;      // Seconds since start
 
-const float CRT_CORNER = 0.05; // Rounded screen corner radius (fraction of the screen), used with the curve
+const float CRT_CORNER = 0.05;   // Rounded screen corner radius (fraction of the screen), used with the curve
+const float PATTERN_PERIOD = 4.0; // Retro pixels between halftone dots, lines and hatching (times the dither scale)
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
-// 2x2 Bayer matrix [[0,2],[3,1]] / 4, evaluated arithmetically because GLSL ES 100 has no
-// array initialisers.
+// ---- Patterns -------------------------------------------------------------------------------------------------
+
+// 2x2 Bayer matrix [[0,2],[3,1]] / 4, evaluated arithmetically because GLSL ES 100 has no array initialisers.
 float bayer2(vec2 p)
 {
     p = mod(p, 2.0);
     return (p.x * 2.0 + p.y * 3.0 - p.x * p.y * 4.0) / 4.0;
 }
 
-// 4x4 Bayer threshold built from the 2x2 one: fine pattern weighted by the coarse position.
-// Result is in [0, 1).
+// Larger Bayer thresholds, each built from the 2x2 one: the fine pattern weighted by the coarse position. In [0, 1).
 float bayer4(vec2 p)
 {
     return (4.0 * bayer2(p) + bayer2(floor(p / 2.0))) / 4.0;
 }
+
+float bayer8(vec2 p)
+{
+    return (4.0 * bayer2(p) + bayer4(floor(p / 2.0))) / 4.0;
+}
+
+// Interleaved gradient noise: an even, irregular threshold per cell, cheap and texture-free. In [0, 1).
+float noise(vec2 p)
+{
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+// `p` turned by `angle` radians.
+vec2 rotate(vec2 p, float angle)
+{
+    float c = cos(angle);
+    float s = sin(angle);
+    return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+
+// The dither threshold (0 .. 1) of retro pixel `cell`. Low thresholds round down first, so the halftone, lines and
+// crosshatch patterns (low at their centres) grow dark marks as the colour darkens. With a rate the pattern moves on
+// that many times a second.
+float ditherThreshold(vec2 cell)
+{
+    float type = uDitherSet.x;
+    float scale = max(uDitherSet.y, 1.0);
+    float frame = (uDitherSet.z > 0.0) ? floor(uTime * uDitherSet.z) : 0.0;
+    vec2 p = floor(cell / scale) + vec2(frame * 3.0, frame * 5.0);
+    if (type < 0.5) { return bayer2(p); }
+    if (type < 1.5) { return bayer4(p); }
+    if (type < 2.5) { return bayer8(p); }
+    if (type < 3.5) { return noise(p); }
+
+    vec2 q = rotate(cell / scale + vec2(frame * 0.37, frame * 0.61), uDitherSet.w) / PATTERN_PERIOD;
+    if (type < 4.5) { return length(fract(q) - 0.5) * 1.41421; }   // Halftone: distance from the dot centre
+    if (type < 5.5) { return abs(fract(q.y) - 0.5) * 2.0; }         // Lines: distance from the line
+    return min(abs(fract(q.x + q.y) - 0.5), abs(fract(q.x - q.y) - 0.5)) * 2.0; // Crosshatch: the nearer line
+}
+
+// ---- Palette ----------------------------------------------------------------------------------------------------
 
 // The palette colour closest to `colour` (squared distance weighted towards green, as the eye is most sensitive to it).
 // The loop bound must be a constant in GLSL ES 100, so it runs to 16 and stops at the palette size.
@@ -80,6 +142,115 @@ vec3 rampPaletteColour(float t)
     return mix(from, to, blend);
 }
 
+// ---- Pixels -----------------------------------------------------------------------------------------------------
+
+// Texels per retro pixel along x and y: the block, widened or heightened by the pixel aspect.
+vec2 blockSize()
+{
+    float aspect = max(uPixel.x, 0.01);
+    return uPixel.y * vec2(max(aspect, 1.0), max(1.0 / aspect, 1.0));
+}
+
+// The colour of retro pixel `cell`. Sharp: its first texel (the texture is point filtered). Soft: its block's centre,
+// where the smooth filter averages the 2 x 2 texels drawn for it.
+vec4 sampleCell(vec2 cell)
+{
+    vec2 block = blockSize();
+    vec2 texel = cell * block + ((uPixel.w > 0.5) ? block * 0.5 : vec2(0.5));
+    return texture2D(texture0, texel / uTexSize);
+}
+
+// The retro pixel under texture coordinate `uv`.
+vec2 cellAt(vec2 uv)
+{
+    return floor(uv * uTexSize / blockSize());
+}
+
+// ---- Tone and colour --------------------------------------------------------------------------------------------
+
+// `c` turned `angle` radians round the grey axis of the colour cube (keeps brightness, moves hue).
+vec3 hueShift(vec3 c, float angle)
+{
+    const vec3 axis = vec3(0.57735);
+    float cosine = cos(angle);
+    return c * cosine + cross(axis, c) * sin(angle) + axis * dot(axis, c) * (1.0 - cosine);
+}
+
+// Exposure, white balance, brightness, contrast, gamma, toe and shoulder, saturation, vibrance, hue, then split tone.
+vec3 grade(vec3 c)
+{
+    c *= exp2(uTone.x);
+    c *= vec3(1.0 + 0.25 * uColour.y, 1.0 - 0.25 * uColour.z, 1.0 - 0.25 * uColour.y);
+    c += uTone.y;
+    c = (c - 0.5) * (1.0 + uTone.z) + 0.5;
+    c = pow(max(c, 0.0), vec3(1.0 / max(uTone.w, 0.01)));
+
+    // Toe and shoulder: cubic bends that keep black and white fixed and change the slope at each end.
+    vec3 x = clamp(c, 0.0, 1.0);
+    x -= uTone2.x * 2.0 * x * (1.0 - x) * (1.0 - x);
+    x += uTone2.y * 2.0 * x * x * (1.0 - x);
+    c = x;
+
+    float luma = dot(c, LUMA);
+    c = mix(vec3(luma), c, 1.0 + uTone2.z);
+    float chroma = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+    c = mix(vec3(luma), c, 1.0 + uTone2.w * (1.0 - clamp(chroma, 0.0, 1.0)));
+    c = hueShift(c, uColour.x);
+
+    if (uColour.w > 0.0)
+    {
+        // Split tone: only each colour's hue (its difference from its own grey) is added, more so the stronger.
+        float weight = smoothstep(0.0, 1.0, clamp(dot(c, LUMA) + uShadow.w * 0.5, 0.0, 1.0));
+        vec3 shadow_shift = uShadow.rgb - vec3(dot(uShadow.rgb, LUMA));
+        vec3 highlight_shift = uHighlight.rgb - vec3(dot(uHighlight.rgb, LUMA));
+        c += mix(shadow_shift, highlight_shift, weight) * uColour.w * 2.0;
+    }
+    return clamp(c, 0.0, 1.0);
+}
+
+// ---- Levels -----------------------------------------------------------------------------------------------------
+
+// `value` stepped to `levels` levels, offset by the dither threshold first.
+float stepLevels(float value, float levels, float threshold)
+{
+    float steps = levels - 1.0;
+    return floor(value * steps + 0.5 + threshold * uDither) / steps;
+}
+
+// Levels (per channel or by brightness), or the palette, with the dither threshold `threshold` (centred on 0).
+vec3 quantise(vec3 c, float threshold)
+{
+    if (uPaletteSize >= 2.0)
+    {
+        // Palette styles: the threshold, scaled to about one step between palette colours, offsets the colour before
+        // it is mapped, so areas between two palette colours turn into a pattern of both.
+        float offset = threshold * uDither / (uPaletteSize - 1.0);
+        if (uPaletteMode > 0.5)
+        {
+            return rampPaletteColour(dot(c, vec3(0.299, 0.587, 0.114)) + offset);
+        }
+        return nearestPaletteColour(c + vec3(offset));
+    }
+    if (uHazeColour.w > 0.5)
+    {
+        // Brightness only: step the brightness and scale the colour to it, so the hue stays smooth.
+        if (uLevels <= 1.0)
+        {
+            return c;
+        }
+        float luma = dot(c, LUMA);
+        float stepped = clamp(stepLevels(luma, uLevels, threshold), 0.0, 1.0);
+        return clamp(c * (stepped / max(luma, 0.0001)), 0.0, 1.0);
+    }
+    // Each channel on its own: its own levels if set, else the common levels.
+    vec3 levels = vec3(uLevelsRgb.r > 1.0 ? uLevelsRgb.r : uLevels, uLevelsRgb.g > 1.0 ? uLevelsRgb.g : uLevels,
+                       uLevelsRgb.b > 1.0 ? uLevelsRgb.b : uLevels);
+    if (levels.r > 1.0) { c.r = stepLevels(c.r, levels.r, threshold); }
+    if (levels.g > 1.0) { c.g = stepLevels(c.g, levels.g, threshold); }
+    if (levels.b > 1.0) { c.b = stepLevels(c.b, levels.b, threshold); }
+    return clamp(c, 0.0, 1.0);
+}
+
 void main()
 {
     // A CRT screen bulges: sample through a barrel distortion (the centre stays put, the edges are pulled in), and
@@ -97,35 +268,60 @@ void main()
         }
     }
 
-    // The texture is already at retro resolution (one texel = one retro pixel, enlarged with point
-    // filtering by the caller), so no pixelation is needed here. The texel index drives the dither.
-    vec4 colour = texture2D(texture0, uv);
-    vec2 block = floor(uv * uTexSize);
+    // Pixels: the retro pixel under this point, and its colour (red and blue from cells pulled apart toward the edges
+    // when there is chromatic aberration). A layer without a retro style (uPixel.y 0: CRT effects only, or
+    // supersampled) is read as it is, so its smooth filtering still averages a supersampled target.
+    vec2 cell = floor(uv * uTexSize);
+    vec4 colour;
+    if (uPixel.y > 0.0)
+    {
+        cell = cellAt(uv);
+        colour = sampleCell(cell);
+        if (uPixel.z > 0.0)
+        {
+            vec2 spread = (uv - 0.5) * uPixel.z * 0.02;
+            colour.r = sampleCell(cellAt(uv + spread)).r;
+            colour.b = sampleCell(cellAt(uv - spread)).b;
+        }
+    }
+    else
+    {
+        colour = texture2D(texture0, uv);
+    }
 
-    if (uPaletteSize >= 2.0)
+    // Tone, colour and split tone, then haze toward the top of the screen (texture y runs up the screen).
+    vec3 c = grade(colour.rgb);
+    if (uHighlight.w > 0.0)
     {
-        // Palette styles: the Bayer threshold, scaled to about one step between palette colours, offsets the colour
-        // before it is mapped, so areas between two palette colours turn into a dither pattern of both.
-        float threshold = (bayer4(block) - 0.5) * uDither / (uPaletteSize - 1.0);
-        if (uPaletteMode > 0.5)
-        {
-            float brightness = dot(colour.rgb, vec3(0.299, 0.587, 0.114));
-            colour.rgb = rampPaletteColour(brightness + threshold);
-        }
-        else
-        {
-            colour.rgb = nearestPaletteColour(colour.rgb + vec3(threshold));
-        }
+        float height = clamp(uv.y, 0.0, 1.0);
+        c = mix(c, uHazeColour.rgb, uHighlight.w * height * height);
     }
-    else if (uLevels > 1.0)
+
+    // Levels and dither (or the palette).
+    c = quantise(c, ditherThreshold(cell) - 0.5);
+
+    // Edge lines: where brightness changes sharply between neighbouring retro pixels (in the source, before grading).
+    if (uEdge.w > 0.0 && uPixel.y > 0.0)
     {
-        // Ordered dithering: offset by a Bayer threshold before rounding to the nearest level, which
-        // trades banding for the cross-hatch pattern of 8/16-bit hardware.
-        float steps = uLevels - 1.0;
-        float threshold = bayer4(block) - 0.5;
-        colour.rgb = floor(colour.rgb * steps + 0.5 + threshold * uDither) / steps;
-        colour.rgb = clamp(colour.rgb, 0.0, 1.0);
+        float left = dot(sampleCell(cell - vec2(1.0, 0.0)).rgb, LUMA);
+        float right = dot(sampleCell(cell + vec2(1.0, 0.0)).rgb, LUMA);
+        float down = dot(sampleCell(cell - vec2(0.0, 1.0)).rgb, LUMA);
+        float up = dot(sampleCell(cell + vec2(0.0, 1.0)).rgb, LUMA);
+        float gradient = length(vec2(right - left, up - down));
+        float line = smoothstep(uFinish.x, uFinish.x + 0.05, gradient) * uEdge.w;
+        c = mix(c, uEdge.rgb, line);
     }
+
+    // Grain: noise per grain cell, new every frame.
+    if (uFinish.y > 0.0)
+    {
+        vec2 grain_cell = floor(cell / max(uFinish.z, 1.0)) + floor(uTime * 60.0) * vec2(17.0, 59.0);
+        vec3 grain = (uLevelsRgb.w > 0.5)
+                         ? vec3(noise(grain_cell), noise(grain_cell + 31.0), noise(grain_cell + 67.0))
+                         : vec3(noise(grain_cell));
+        c = clamp(c + (grain - 0.5) * uFinish.y, 0.0, 1.0);
+    }
+    colour.rgb = c;
 
     // The other CRT effects, each on its own. Scanlines and the grille follow WINDOW pixels (gl_FragCoord), not retro
     // pixels, as on a real tube.

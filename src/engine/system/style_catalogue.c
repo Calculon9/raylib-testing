@@ -25,12 +25,12 @@ static int s_style_count = 0;
 static bool s_loaded = false;
 
 // The built-in OFF style (index 0): no post-processing; its parameters are never sent to the shader.
-static const RenderStyle s_style_off = {.name = "off", .label = "OFF", .params = {1.0f, 0.0f, 0.0f}};
+static const RenderStyle s_style_off = {.name = "off", .label = "OFF", .params = POSTFX_PARAMS_NEUTRAL};
 
 // The styles used when the file is missing or yields none: today's 16-BIT and 8-BIT looks.
 static const RenderStyle s_fallback_styles[] = {
-    {.name = "16bit", .label = "16-BIT", .params = {3.0f, 8.0f, 0.5f}},
-    {.name = "8bit", .label = "8-BIT", .params = {5.0f, 4.0f, 0.9f}},
+    {.name = "16bit", .label = "16-BIT", .params = POSTFX_PARAMS(3.0f, 8.0f, 0.5f)},
+    {.name = "8bit", .label = "8-BIT", .params = POSTFX_PARAMS(5.0f, 4.0f, 0.9f)},
 };
 
 // A named palette from the file's "palettes" map, held only while the file is parsed.
@@ -125,8 +125,64 @@ static bool ReadOptionalNumber(const cJSON *object, const char *key, float minim
     return true;
 }
 
+// Read every setting of the settings table that `entry` has into `params` (PostFX_Fields). A missing key keeps the
+// value already there; a number is clamped to its range (whole numbers rounded), a choice must be one of its names, and
+// a colour any colour text Colour_ParseText reads. False when a key is present with a value of the wrong kind.
+static bool ReadSettings(const cJSON *entry, PostFxParams *params)
+{
+    int field_count = 0;
+    const PostFxField *fields = PostFX_Fields(&field_count);
+    unsigned char *base = (unsigned char *)params;
+    for (int i = 0; i < field_count; i++)
+    {
+        const PostFxField *field = &fields[i];
+        const cJSON *item = cJSON_GetObjectItemCaseSensitive(entry, field->key);
+        if (!item)
+        {
+            continue;
+        }
+        if (field->kind == POSTFX_FIELD_NUMBER)
+        {
+            if (!ReadOptionalNumber(entry, field->key, field->minimum, field->maximum, (float *)(base + field->offset)))
+            {
+                return false;
+            }
+        }
+        else if (field->kind == POSTFX_FIELD_CHOICE)
+        {
+            int found = -1;
+            for (int c = 0; cJSON_IsString(item) && c < field->choice_count; c++)
+            {
+                if (!strcmp(item->valuestring, field->choices[c].name))
+                {
+                    found = c;
+                }
+            }
+            if (found < 0)
+            {
+                return false;
+            }
+            *(int *)(base + field->offset) = found;
+        }
+        else
+        {
+            ColourRgba colour = {0};
+            if (!cJSON_IsString(item) || !Colour_ParseText(item->valuestring, &colour))
+            {
+                return false;
+            }
+            float *rgb = (float *)(base + field->offset);
+            rgb[0] = (float)colour.r / 255.0f;
+            rgb[1] = (float)colour.g / 255.0f;
+            rgb[2] = (float)colour.b / 255.0f;
+        }
+    }
+    PostFX_ClampParams(params); // Whole-number settings rounded, as the LOOK tab does
+    return true;
+}
+
 // Parse one entry of "styles" into *out, looking its "palette" up in `palettes`. False (and the entry is skipped) on a
-// bad name, label or number, an unknown palette, or a palette_mode other than "nearest" or "ramp".
+// bad name, label or setting, or an unknown palette.
 static bool ParseStyle(const cJSON *entry, const NamedPalette *palettes, int palette_count, RenderStyle *out)
 {
     const cJSON *name = cJSON_GetObjectItemCaseSensitive(entry, "name");
@@ -137,7 +193,7 @@ static bool ParseStyle(const cJSON *entry, const NamedPalette *palettes, int pal
         return false;
     }
 
-    RenderStyle style = {.params = {1.0f, 0.0f, 0.0f}}; // Defaults: full resolution, no quantising, no dither
+    RenderStyle style = {.params = POSTFX_PARAMS_NEUTRAL}; // Every setting the file leaves out is neutral
     strcpy(style.name, name->valuestring);
     if (label)
     {
@@ -151,17 +207,13 @@ static bool ParseStyle(const cJSON *entry, const NamedPalette *palettes, int pal
             style.label[i] = (char)toupper((unsigned char)style.name[i]);
         }
     }
-    if (!ReadOptionalNumber(entry, "pixel", 1.0f, 64.0f, &style.params.pixel_size) ||
-        !ReadOptionalNumber(entry, "levels", 0.0f, 256.0f, &style.params.colour_levels) ||
-        !ReadOptionalNumber(entry, "dither", 0.0f, 2.0f, &style.params.dither_strength))
+    if (!ReadSettings(entry, &style.params))
     {
         return false;
     }
-    style.params.pixel_size = floorf(style.params.pixel_size + 0.5f); // Whole retro pixels, as PostFX_SetPixelSize
 
-    // Optional palette, by name, and how colours map onto it.
+    // Optional palette, by name (how colours map onto it, palette_mode, is a setting read above).
     const cJSON *palette_name = cJSON_GetObjectItemCaseSensitive(entry, "palette");
-    const cJSON *palette_mode = cJSON_GetObjectItemCaseSensitive(entry, "palette_mode");
     if (palette_name)
     {
         const NamedPalette *found = NULL;
@@ -178,16 +230,6 @@ static bool ParseStyle(const cJSON *entry, const NamedPalette *palettes, int pal
         }
         style.params.palette_count = found->count;
         memcpy(style.params.palette, found->rgb, sizeof found->rgb);
-    }
-    if (palette_mode)
-    {
-        if (!cJSON_IsString(palette_mode) ||
-            (strcmp(palette_mode->valuestring, "nearest") && strcmp(palette_mode->valuestring, "ramp")))
-        {
-            return false;
-        }
-        style.params.palette_mode =
-            strcmp(palette_mode->valuestring, "ramp") ? POSTFX_PALETTE_NEAREST : POSTFX_PALETTE_RAMP;
     }
     *out = style;
     return true;

@@ -34,6 +34,8 @@ this module only remembers the choices.
 #define KEY_BLOOM "bloom"
 #define KEY_BLOOM_STRENGTH "bloom_strength"
 #define KEY_BLOOM_SIZE "bloom_size"
+#define KEY_CUSTOM "custom"
+#define KEY_CUSTOM_PARAMS "custom_params" // An array of GRAPHICS_CUSTOM_PARAMS numbers
 
 // Each window mode's settings-file name and InitWindow size (0 x 0 = the monitor's size), indexed by GraphicsWindowMode.
 static const struct
@@ -59,7 +61,9 @@ static GraphicsSettings s_settings = {.window_mode = GRAPHICS_WINDOW_1800X900,
                                       .cel_bands = 3,
                                       .bloom = false,
                                       .bloom_strength = 0.6f,
-                                      .bloom_size = 2};
+                                      .bloom_size = 2,
+                                      .custom = false,
+                                      .custom_params = {1.0f, 1.0f, 1.0f, 1.0f}};
 
 // The restart-only values the window was created with (set by GraphicsSettings_ApplyWindowFlags).
 static bool s_window_msaa = true;
@@ -79,12 +83,15 @@ static int ClampFpsCap(int fps_cap)
     return (fps_cap > GRAPHICS_FPS_CAP_MAX) ? GRAPHICS_FPS_CAP_MAX : fps_cap;
 }
 
-// Snap a render scale to an offered step: 1 (off) or 2. Only whole 2x is offered because at a fractional scale a line
-// covers a varying number of texels and the smooth shrink samples it at a varying offset, so lines look patchy. A
-// value of 1.5 or more (an older settings file's 1.5 included) gives 2; a non-number gives 1.
-static float SnapRenderScale(float render_scale)
+// Clamp a render scale into [POSTFX_MIN_RENDER_SCALE, POSTFX_MAX_RENDER_SCALE]; a non-number gives 1 (native). Fractional
+// values are allowed, though between whole scales a line covers a varying number of texels and can look slightly uneven.
+static float ClampRenderScale(float render_scale)
 {
-    return (render_scale >= 1.5f) ? POSTFX_MAX_RENDER_SCALE : 1.0f; // NaN compares false, giving 1
+    if (!isfinite(render_scale))
+    {
+        return 1.0f;
+    }
+    return fminf(fmaxf(render_scale, POSTFX_MIN_RENDER_SCALE), POSTFX_MAX_RENDER_SCALE);
 }
 
 // Clamp the minimum outline width into [MIN, MAX]; a non-number gives the minimum.
@@ -163,6 +170,12 @@ static void SaveSettings(void)
     cJSON_AddBoolToObject(root, KEY_BLOOM, s_settings.bloom);
     cJSON_AddNumberToObject(root, KEY_BLOOM_STRENGTH, s_settings.bloom_strength);
     cJSON_AddNumberToObject(root, KEY_BLOOM_SIZE, s_settings.bloom_size);
+    cJSON_AddBoolToObject(root, KEY_CUSTOM, s_settings.custom);
+    cJSON *custom_params = cJSON_AddArrayToObject(root, KEY_CUSTOM_PARAMS);
+    for (int i = 0; custom_params && i < GRAPHICS_CUSTOM_PARAMS; i++)
+    {
+        cJSON_AddItemToArray(custom_params, cJSON_CreateNumber(s_settings.custom_params[i]));
+    }
 
     char *text = cJSON_Print(root); // Formatted, so the file is easy to read and edit by hand
     if (!text || !FS_WriteFileText(GRAPHICS_SETTINGS_PATH, text))
@@ -227,7 +240,7 @@ void GraphicsSettings_Load(void)
         }
         if (cJSON_IsNumber(render_scale))
         {
-            s_settings.render_scale = SnapRenderScale((float)render_scale->valuedouble);
+            s_settings.render_scale = ClampRenderScale((float)render_scale->valuedouble);
         }
         if (cJSON_IsNumber(min_line_width))
         {
@@ -268,6 +281,21 @@ void GraphicsSettings_Load(void)
         if (cJSON_IsNumber(bloom_size))
         {
             s_settings.bloom_size = ClampBloomSize(bloom_size->valueint);
+        }
+        const cJSON *custom = cJSON_GetObjectItemCaseSensitive(root, KEY_CUSTOM);
+        if (cJSON_IsBool(custom))
+        {
+            s_settings.custom = cJSON_IsTrue(custom);
+        }
+        // Each tuning value is read on its own: a missing or non-number entry keeps its default.
+        const cJSON *custom_params = cJSON_GetObjectItemCaseSensitive(root, KEY_CUSTOM_PARAMS);
+        for (int i = 0; cJSON_IsArray(custom_params) && i < GRAPHICS_CUSTOM_PARAMS; i++)
+        {
+            const cJSON *value = cJSON_GetArrayItem(custom_params, i);
+            if (cJSON_IsNumber(value) && isfinite(value->valuedouble))
+            {
+                s_settings.custom_params[i] = (float)value->valuedouble;
+            }
         }
     }
     cJSON_Delete(root); // Safe on NULL
@@ -385,7 +413,7 @@ void GraphicsSettings_SetRenderStyle(int style)
 
 void GraphicsSettings_SetRenderScale(float render_scale)
 {
-    render_scale = SnapRenderScale(render_scale);
+    render_scale = ClampRenderScale(render_scale);
     if (s_settings.render_scale == render_scale)
     {
         return;
@@ -472,6 +500,26 @@ void GraphicsSettings_SetBloomSize(int size)
         return;
     }
     s_settings.bloom_size = size; // Read by the frame every draw
+    SaveSettings();
+}
+
+void GraphicsSettings_SetCustom(bool enabled)
+{
+    if (s_settings.custom == enabled)
+    {
+        return;
+    }
+    s_settings.custom = enabled; // Read by the frame every draw
+    SaveSettings();
+}
+
+void GraphicsSettings_SetCustomParam(int index, float value)
+{
+    if (index < 0 || index >= GRAPHICS_CUSTOM_PARAMS || !isfinite(value) || s_settings.custom_params[index] == value)
+    {
+        return;
+    }
+    s_settings.custom_params[index] = value;
     SaveSettings();
 }
 

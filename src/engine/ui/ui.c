@@ -433,6 +433,8 @@ static void ApplyGridColumnWidths(UIElement *parent, float content_width)
     }
 }
 
+static float InlineFillShare(const UIElement *parent, float content_width, float gap); // Defined with the inline layout
+
 // Measure a subtree using the width (and available height) handed down by its parent.
 // The height flows alongside the width so stacked-wrap sections can wrap columns at the
 // same boundary the distribute pass uses, instead of always measuring a single column.
@@ -542,14 +544,23 @@ static Vector2d MeasureElementContent(UIElement *element, float parent_content_w
     }
     else
     {
+        // An inline row's FILL children share what the others leave (DistributeChildrenInline), so they are measured
+        // at that share, after the others, not at the whole row: a fill child measured as wide as the row would hug a
+        // height for that width (a chip grid fitting more chips per row) and then be laid out narrower.
+        bool inline_row = element->child_spacing.flow == FLOW_INLINE;
         ForEachEnabledChild(element, child)
         {
+            child_count++;
+            if (inline_row && child->size.width_mode == AXIS_FILL)
+            {
+                continue; // Measured below, at its share
+            }
             float child_width = ResolveMeasurementWidth(child, content_width);
             float child_height = ResolveMeasurementHeight(child, content_height);
             child->measured_content_size = MeasureElementContent(child, child_width, child_height);
             Vector2d child_size = ResolveMeasuredChildSize(child, content_width);
 
-            if (element->child_spacing.flow == FLOW_INLINE)
+            if (inline_row)
             {
                 measured.x += child_size.x;
                 measured.y = fmaxf(measured.y, child_size.y);
@@ -569,8 +580,24 @@ static Vector2d MeasureElementContent(UIElement *element, float parent_content_w
                 measured.x = fmaxf(measured.x, child_size.x);
                 measured.y = fmaxf(measured.y, child_size.y);
             }
+        }
 
-            child_count++;
+        if (inline_row)
+        {
+            // The FILL children, each at its share of what the measured children and the gaps leave.
+            float share = InlineFillShare(element, content_width, gap_x);
+            ForEachEnabledChild(element, child)
+            {
+                if (child->size.width_mode != AXIS_FILL)
+                {
+                    continue;
+                }
+                float child_height = ResolveMeasurementHeight(child, content_height);
+                child->measured_content_size = MeasureElementContent(child, share, child_height);
+                Vector2d child_size = ResolveMeasuredChildSize(child, content_width);
+                measured.x += child_size.x;
+                measured.y = fmaxf(measured.y, child_size.y);
+            }
         }
     }
 
@@ -884,13 +911,11 @@ static float ResolveInlineChildWidth(const UIElement *child, float content_width
     }
 }
 
-// Lay children out left to right. Children with width_mode AXIS_FILL share the row width left
-// over after the non-FILL children and the gaps (equal shares), so a "fill" caption beside a
-// fixed action button leaves the button flush right. The share is cached on the child for
-// ResolveElementBox; with no FILL child nothing changes from the plain cursor advance.
-static void DistributeChildrenInline(UIElement *parent, Vector2d content_area_local, Vector2d gap_step_fixed)
+// The width each AXIS_FILL child of an inline row gets: an equal share of `content_width` left over after the other
+// children's widths and the gaps (`gap` between each pair), or 0 with no FILL child. Both the measure pass and
+// DistributeChildrenInline use it, so a fill child is measured at the width it is laid out at.
+static float InlineFillShare(const UIElement *parent, float content_width, float gap)
 {
-    // PASS 1: total the fixed-extent children, count the FILL children and the enabled children.
     int child_count = 0;
     int fill_count = 0;
     float non_fill_width = 0.0f;
@@ -903,16 +928,25 @@ static void DistributeChildrenInline(UIElement *parent, Vector2d content_area_lo
         }
         else
         {
-            non_fill_width += ResolveInlineChildWidth(child, content_area_local.x);
+            non_fill_width += ResolveInlineChildWidth(child, content_width);
         }
     }
-
-    float fill_width = 0.0f;
-    if (fill_count > 0)
+    if (fill_count == 0)
     {
-        float gaps = gap_step_fixed.x * (float)(child_count - 1);
-        fill_width = fmaxf(0.0f, content_area_local.x - non_fill_width - gaps) / (float)fill_count;
+        return 0.0f;
     }
+    float gaps = gap * (float)(child_count - 1);
+    return fmaxf(0.0f, content_width - non_fill_width - gaps) / (float)fill_count;
+}
+
+// Lay children out left to right. Children with width_mode AXIS_FILL share the row width left
+// over after the non-FILL children and the gaps (equal shares), so a "fill" caption beside a
+// fixed action button leaves the button flush right. The share is cached on the child for
+// ResolveElementBox; with no FILL child nothing changes from the plain cursor advance.
+static void DistributeChildrenInline(UIElement *parent, Vector2d content_area_local, Vector2d gap_step_fixed)
+{
+    // PASS 1: the FILL children's share (the measure pass sizes them with the same function).
+    float fill_width = InlineFillShare(parent, content_area_local.x, gap_step_fixed.x);
 
     // PASS 2: place each child at the running cursor.
     float cursor_x = 0.0f;

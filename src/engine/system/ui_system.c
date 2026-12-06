@@ -17,6 +17,7 @@
 #include "system/view_host_system.h"
 #include "system/ui/utility_panel_system.h"
 #include "system/ui/visual_panel_system.h"
+#include "system/ui/bottom_panel_system.h"
 #include "entities/entity_factory.h"
 #include "system/ui/popup_menu.h"
 #include "system/ui/confirm_dialog.h"
@@ -758,6 +759,7 @@ void InitUI(void)
     G_UIState.focused_element = NULL;
     InitUtilityPanel();
     InitVisualPanel();
+    InitBottomPanel();
     InitWorldManagerSystem();
     InitStateManagerSystem();
     InitPopupMenu();
@@ -784,6 +786,7 @@ void DestroyUI(void)
     DestroyWorldManagerSystem();
     DestroyUtilityPanel();
     DestroyVisualPanel();
+    DestroyBottomPanel();
     DestroyPopupMenu();
     DestroyStateManagerSystem();
     DestroyInfoStrip();
@@ -841,9 +844,9 @@ InputRouteResult UpdateUISystem(const InputFrame *input)
     UIElement *popup_root = GetPopupMenuRoot();
     // The Entity Mgmt (state manager) panel now occupies the state manager viewport slot, so clicks over
     // state_manager_viewport must count as UI (that is what lets its ViewSelector tabs and controls take
-    // input). The old entity_panel_viewport slot is now an empty reserved band with no panel, so
-    // it is NOT gated here (gating empty space as UI would wrongly swallow world clicks there).
+    // input). The bottom band between the left column and the utility panel holds the Bottom panel.
     bool cursor_in_ui = ViewportRegion_ContainsPixel(&toolbar_viewport, input->pointer_position) ||
+                        ViewportRegion_ContainsPixel(&bottom_panel_viewport, input->pointer_position) ||
                         ViewportRegion_ContainsPixel(&state_manager_viewport, input->pointer_position) ||
                         ViewportRegion_ContainsPixel(&rpanel_viewport, input->pointer_position) ||
                         ViewportRegion_ContainsPixel(&utility_panel_viewport, input->pointer_position) ||
@@ -901,6 +904,7 @@ void DrawUI()
     DrawStateManagerSystem();
     DrawUtilityPanel();
     DrawVisualPanel();
+    DrawBottomPanel();
     DrawPopupMenu();
     DrawInfoStrip();
     DrawDetailStrip();

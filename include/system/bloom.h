@@ -16,6 +16,7 @@ the light map. The shader is resources/shaders/bloom.fs (GLSL 330, desktop); wit
 #ifndef BLOOM_H
 #define BLOOM_H
 
+#include <stdbool.h>
 #include "math/cvectors.h" // Vector2d
 
 // Luminance (0 .. 1) above which a pixel starts to glow. High, so ordinary pale colours (the parchment cell fill is
@@ -27,6 +28,9 @@ the light map. The shader is resources/shaders/bloom.fs (GLSL 330, desktop); wit
 // width growing as the square root of the passes). Call after the light map and before the editor overlays, so the
 // overlays stay crisp. Does nothing at strength 0 or when the shader is unavailable.
 void Bloom_Apply(Vector2d origin, Vector2d size, float strength, int blur_passes);
+
+// Recompile the shader from its file. True when it compiled (and now runs); false keeps the running version.
+bool Bloom_ReloadShader(void);
 
 // Release the shader and images. Call before CloseWindow; safe when nothing was made.
 void Bloom_Shutdown(void);

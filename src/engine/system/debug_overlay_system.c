@@ -11,7 +11,8 @@
 #include "world/world_internal.h"
 #include "world/universe.h"
 #include "world/object_gizmos.h"
-#include "system/viewport_system.h"
+#include "system/viewport_system.h"
+#include "system/shaders.h" // Shaders_RecompileAll (F5)
 
 // World grid (world_grid_mode) and universe grid labels (universe_grid_labels_enabled)
 // are view/display settings now owned by the world layer (world_system.c); the DEBUG_WORLD_GRID
@@ -206,6 +207,13 @@ static void HandleDebugToggleHotkeys(void)
             ToggleDebug(DEBUG_OBJECT_AXES);
             LOG_INFO("[World] Object axes: %s\n", IsDebugEnabled(DEBUG_OBJECT_AXES) ? "ON" : "OFF");
         }
+    }
+
+    // F5 recompiles every shader from its file (the GRAPHICS tab's RECOMPILE SHADERS); Shift+F5 is the basis editor
+    // (Diagnostics_HandleBasisEditorHotkeys).
+    if (IsKeyPressed(KEY_F5) && !IsKeyDown(KEY_LEFT_SHIFT) && !IsKeyDown(KEY_RIGHT_SHIFT))
+    {
+        Shaders_RecompileAll();
     }
 
     if (IsKeyPressed(KEY_F12))

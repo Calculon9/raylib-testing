@@ -15,6 +15,8 @@
 #include "raymath.h" // MatrixMultiply (the lit solids' mvp); after the engine headers, whose EPSILON it then keeps
 #include "system/systems.h" // font (the default debug font)
 #include "common/log.h"     // LOG_WARN
+#include "system/shaders.h" // SHADER_PATH (the source tree's files in a debug build)
+#include "render_image_raylib.h" // RenderImage_ShaderLoaded / DiscardShader
 
 // Convert engine types to raylib's. Kept local: nothing outside this file should need them.
 static Color ToColor(ColourRgba colour)
@@ -241,8 +243,8 @@ void Gfx_ResumeClip(void)
 // lit solids keep their own vertex buffer with an explicit layout and draw it with rlgl's low-level calls. Pending
 // batched drawing is flushed first, so the solid still lands in draw order.
 
-#define LIT_SOLID_VS_PATH "resources/shaders/lit_solid.vs"
-#define LIT_SOLID_FS_PATH "resources/shaders/lit_solid.fs"
+#define LIT_SOLID_VS_PATH SHADER_PATH("lit_solid.vs")
+#define LIT_SOLID_FS_PATH SHADER_PATH("lit_solid.fs")
 #define LIT_MAX_VERTICES 6144     // Buffered before a draw (a full buffer is drawn and refilled)
 #define LIT_CAP_SEGMENTS 8        // Triangles in a round join
 
@@ -283,21 +285,26 @@ enum
 };
 static int lit_uniforms[LIT_U_COUNT];
 
-// Load the shader and build the vertex buffer, once. False (and a warning, once) when either fails.
-static bool LitSolids_Ready(void)
+// Compile the shader files and build the vertex array for them. A version that compiles replaces the running one (its
+// vertex array too: the attribute locations come from the shader, so they can move when it changes); one that does not,
+// or that lacks vertexWorld, is discarded and the running one is kept. True when it compiled.
+static bool LitSolids_Load(void)
 {
-    if (lit_tried)
-    {
-        return lit_ready;
-    }
     lit_tried = true;
-    lit_shader = LoadShader(LIT_SOLID_VS_PATH, LIT_SOLID_FS_PATH);
-    int world_location = IsShaderValid(lit_shader) ? GetShaderLocationAttrib(lit_shader, "vertexWorld") : -1;
+    Shader fresh = LoadShader(LIT_SOLID_VS_PATH, LIT_SOLID_FS_PATH);
+    int world_location = RenderImage_ShaderLoaded(fresh) ? GetShaderLocationAttrib(fresh, "vertexWorld") : -1;
     if (world_location < 0)
     {
-        LOG_WARN("Lit solids unavailable (%s): walls are flat-shaded\n", LIT_SOLID_FS_PATH);
+        RenderImage_DiscardShader(fresh);
         return false;
     }
+    if (lit_ready)
+    {
+        rlUnloadVertexArray(lit_vao);
+        rlUnloadVertexBuffer(lit_vbo);
+        UnloadShader(lit_shader);
+    }
+    lit_shader = fresh;
     static const char *const names[LIT_U_COUNT] = {"uMode", "uTowardSun", "uSunStrength", "uSunAmbient",
                                                    "uBands", "uAmbient", "uLightCount", "uLights", "uLightColours"};
     for (int i = 0; i < LIT_U_COUNT; i++)
@@ -333,6 +340,20 @@ static bool LitSolids_Ready(void)
     return true;
 }
 
+// The shader and vertex array, made on first use. False (and a warning, once) when they are unavailable.
+static bool LitSolids_Ready(void)
+{
+    if (!lit_tried && !LitSolids_Load())
+    {
+        LOG_WARN("Lit solids unavailable (%s): walls are flat-shaded\n", LIT_SOLID_FS_PATH);
+    }
+    return lit_ready;
+}
+
+bool Gfx_ReloadLitSolids(void)
+{
+    return LitSolids_Load();
+}
 // Draw the buffered triangles with the current solid's lighting, then empty the buffer.
 static void LitSolids_Flush(void)
 {

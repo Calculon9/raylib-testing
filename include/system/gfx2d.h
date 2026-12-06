@@ -106,6 +106,9 @@ void Gfx_BeginLitOutline(void);
 // Gfx_DrawJoinedLine. Every pixel takes the position of the endpoint it is drawn from, interpolated along the line.
 void Gfx_DrawLitLine(const GfxLitVertex *start, const GfxLitVertex *end, float width);
 void Gfx_EndLitSolid(void);
+// Recompile the lit-solid shader from its files. True when it compiled (and now runs); false keeps the running version.
+// Call between frames' solids (not inside Gfx_BeginLitSolid .. Gfx_EndLitSolid).
+bool Gfx_ReloadLitSolids(void);
 // Release the shader and its vertex buffer. Call before CloseWindow; safe when nothing was loaded.
 void Gfx_ShutdownLitSolids(void);
 

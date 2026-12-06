@@ -37,7 +37,7 @@ void Diagnostics_UpdateSnapshot(void);
 
 // --- Basis editor ---
 
-// Process basis-editor hotkeys (F5 toggle, TAB/U/V/I/J/K/L/O/P/BACKSPACE). Returns true when
+// Process basis-editor hotkeys (Shift+F5 toggle, TAB/U/V/I/J/K/L/O/P/BACKSPACE). Returns true when
 // the active basis target changed this frame, so the caller can refresh dependent systems.
 bool Diagnostics_HandleBasisEditorHotkeys(void);
 

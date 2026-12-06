@@ -16,14 +16,149 @@
 #include "system/post_process_backend.h"
 #include "system/gfx2d.h" // Gfx_SetMinLineWidth (keeps thin lines visible in a low-res layer)
 #include "system/style_catalogue.h" // The style presets and names
+#include "system/shaders.h" // SHADER_PATH (the source tree's file in a debug build)
 
-// Shader body location, relative to the working directory (resources/ is copied beside the exe).
-#define POST_SHADER_PATH "resources/shaders/post_process.fs"
+// Shader body location: the source tree's in a debug build, else the copy beside the exe (system/shaders.h).
+#define POST_SHADER_PATH SHADER_PATH("post_process.fs")
 
 
 static bool post_loaded = false;                       // Shader compiled and ready
 static bool post_enabled = false;                      // Pass on/off
-static PostFxParams live_params = {3.0f, 8.0f, 0.5f};  // Editable parameters (16-bit look by default)
+static PostFxParams live_params = POSTFX_PARAMS(3.0f, 8.0f, 0.5f); // Editable parameters (16-bit look by default)
+
+// ---- The settings table ------------------------------------------------------------------------------------------
+
+static const PostFxChoice s_sampling_choices[POSTFX_SAMPLING_COUNT] = {{"sharp", "SHARP"}, {"soft", "SOFT"}};
+static const PostFxChoice s_quantise_choices[POSTFX_QUANTISE_COUNT] = {{"colour", "COLOUR"},
+                                                                       {"brightness", "BRIGHTNESS"}};
+static const PostFxChoice s_dither_choices[POSTFX_DITHER_COUNT] = {
+    {"bayer2", "BAYER 2"}, {"bayer4", "BAYER 4"}, {"bayer8", "BAYER 8"},  {"noise", "NOISE"},
+    {"halftone", "HALFTONE"}, {"lines", "LINES"}, {"crosshatch", "HATCH"}};
+static const PostFxChoice s_grain_choices[POSTFX_GRAIN_COUNT] = {{"mono", "MONO"}, {"colour", "COLOUR"}};
+static const PostFxChoice s_palette_mode_choices[2] = {{"nearest", "NEAREST"}, {"ramp", "RAMP"}};
+
+// One row per setting: key, kind, where it is, range, whole numbers, choices. The keys "pixel", "levels", "dither" and
+// "palette_mode" are the original styles.json names, so older files still load.
+#define NUMBER(KEY, MEMBER, MIN, MAX, WHOLE) {KEY, POSTFX_FIELD_NUMBER, offsetof(PostFxParams, MEMBER), MIN, MAX, WHOLE, NULL, 0}
+#define CHOICE(KEY, MEMBER, CHOICES) \
+    {KEY, POSTFX_FIELD_CHOICE, offsetof(PostFxParams, MEMBER), 0.0f, 0.0f, false, CHOICES, (int)(sizeof CHOICES / sizeof CHOICES[0])}
+#define COLOUR(KEY, MEMBER) {KEY, POSTFX_FIELD_COLOUR, offsetof(PostFxParams, MEMBER), 0.0f, 1.0f, false, NULL, 0}
+static const PostFxField s_fields[] = {
+    // Pixels
+    NUMBER("pixel", pixel_size, 1.0f, 64.0f, true),
+    NUMBER("pixel_aspect", pixel_aspect, 0.25f, 4.0f, false),
+    CHOICE("sampling", sampling, s_sampling_choices),
+    NUMBER("chroma", chroma, 0.0f, 1.0f, false),
+    // Tone
+    NUMBER("exposure", exposure, -4.0f, 4.0f, false),
+    NUMBER("brightness", brightness, -1.0f, 1.0f, false),
+    NUMBER("contrast", contrast, -1.0f, 2.0f, false),
+    NUMBER("gamma", gamma, 0.2f, 5.0f, false),
+    NUMBER("toe", toe, -1.0f, 1.0f, false),
+    NUMBER("shoulder", shoulder, -1.0f, 1.0f, false),
+    // Colour
+    NUMBER("saturation", saturation, -1.0f, 2.0f, false),
+    NUMBER("vibrance", vibrance, -1.0f, 2.0f, false),
+    NUMBER("hue", hue, -180.0f, 180.0f, false),
+    NUMBER("temperature", temperature, -1.0f, 1.0f, false),
+    NUMBER("tint", tint, -1.0f, 1.0f, false),
+    // Split tone
+    COLOUR("shadow_colour", shadow_colour),
+    COLOUR("highlight_colour", highlight_colour),
+    NUMBER("split", split, 0.0f, 1.0f, false),
+    NUMBER("split_balance", split_balance, -1.0f, 1.0f, false),
+    // Haze
+    NUMBER("haze", haze, 0.0f, 1.0f, false),
+    COLOUR("haze_colour", haze_colour),
+    // Levels
+    NUMBER("levels", colour_levels, 0.0f, 256.0f, false),
+    NUMBER("levels_r", levels_rgb[0], 0.0f, 256.0f, false),
+    NUMBER("levels_g", levels_rgb[1], 0.0f, 256.0f, false),
+    NUMBER("levels_b", levels_rgb[2], 0.0f, 256.0f, false),
+    CHOICE("quantise", quantise, s_quantise_choices),
+    // Dither
+    NUMBER("dither", dither_strength, 0.0f, 2.0f, false),
+    CHOICE("dither_type", dither_type, s_dither_choices),
+    NUMBER("dither_scale", dither_scale, 1.0f, 16.0f, true),
+    NUMBER("dither_rate", dither_rate, 0.0f, 60.0f, false),
+    NUMBER("dither_angle", dither_angle, -180.0f, 180.0f, false),
+    // Edge lines
+    NUMBER("edge", edge, 0.0f, 1.0f, false),
+    NUMBER("edge_threshold", edge_threshold, 0.0f, 1.0f, false),
+    COLOUR("edge_colour", edge_colour),
+    // Grain
+    NUMBER("grain", grain, 0.0f, 1.0f, false),
+    NUMBER("grain_size", grain_size, 1.0f, 16.0f, true),
+    CHOICE("grain_colour", grain_colour, s_grain_choices),
+    // Palette mapping (the palette colours themselves are not a table setting)
+    CHOICE("palette_mode", palette_mode, s_palette_mode_choices),
+};
+#undef NUMBER
+#undef CHOICE
+#undef COLOUR
+
+const PostFxField *PostFX_Fields(int *out_count)
+{
+    if (out_count)
+    {
+        *out_count = (int)(sizeof s_fields / sizeof s_fields[0]);
+    }
+    return s_fields;
+}
+
+const PostFxField *PostFX_FindField(const char *key)
+{
+    for (size_t i = 0; key && i < sizeof s_fields / sizeof s_fields[0]; i++)
+    {
+        if (!strcmp(s_fields[i].key, key))
+        {
+            return &s_fields[i];
+        }
+    }
+    return NULL;
+}
+
+void PostFX_ClampParams(PostFxParams *params)
+{
+    if (!params)
+    {
+        return;
+    }
+    unsigned char *base = (unsigned char *)params;
+    for (size_t i = 0; i < sizeof s_fields / sizeof s_fields[0]; i++)
+    {
+        const PostFxField *field = &s_fields[i];
+        if (field->kind == POSTFX_FIELD_NUMBER)
+        {
+            float *value = (float *)(base + field->offset);
+            float clamped = isfinite(*value) ? fminf(fmaxf(*value, field->minimum), field->maximum) : field->minimum;
+            *value = field->whole ? floorf(clamped + 0.5f) : clamped;
+        }
+        else if (field->kind == POSTFX_FIELD_CHOICE)
+        {
+            int *value = (int *)(base + field->offset);
+            *value = (*value >= 0 && *value < field->choice_count) ? *value : 0;
+        }
+        else
+        {
+            float *rgb = (float *)(base + field->offset);
+            for (int c = 0; c < 3; c++)
+            {
+                rgb[c] = isfinite(rgb[c]) ? fminf(fmaxf(rgb[c], 0.0f), 1.0f) : 0.0f;
+            }
+        }
+    }
+    params->palette_count = (params->palette_count >= 2 && params->palette_count <= POSTFX_PALETTE_MAX)
+                                ? params->palette_count
+                                : 0;
+}
+
+bool PostFX_ParamsEqual(const PostFxParams *a, const PostFxParams *b)
+{
+    // Every member before the palette is 4 bytes, so the struct has no padding there and the bytes compare exactly.
+    return memcmp(a, b, offsetof(PostFxParams, palette)) == 0 &&
+           memcmp(a->palette, b->palette, sizeof a->palette[0] * (size_t)a->palette_count) == 0;
+}
 
 // The look of one layer of the scene: whether it goes through the low-res pass, and with which parameters.
 typedef struct LayerStyle
@@ -43,6 +178,7 @@ static float layer_scale = 1.0f;      // Window pixels per texel of the open lay
 static float render_scale = 1.0f;     // Supersampling of OFF layers (PostFX_SetRenderScale); 1 = none
 static PostFxCrt crt_effects = {0};   // The CRT effects (PostFX_SetCrt), on top of every layer; all 0 = none
 static bool layer_crt = false;        // The open layer is presented with them (fixed when it opens)
+static float layer_block = 1.0f;      // Target texels per retro pixel, each way (2 with SOFT sampling, else 1)
 static Vector2d scene_origin = {0};   // Window-pixel top-left of the scene region
 static Vector2d scene_size = {0};     // Window-pixel size of the scene region
 
@@ -69,22 +205,27 @@ void PostFX_Init(void)
     }
 }
 
+bool PostFX_ReloadShader(void)
+{
+    char *body = FS_ReadFileText(POST_SHADER_PATH);
+    if (!body)
+    {
+        LOG_WARN("POSTFX: could not read %s", POST_SHADER_PATH);
+        return false;
+    }
+    // The first successful compile also switches the pass on (it was off when the shader failed at start-up).
+    bool compiled = post_loaded ? PostFXBackend_Reload(body) : PostFXBackend_Init(body);
+    FS_FreeFileText(body);
+    post_loaded = post_loaded || compiled;
+    return compiled;
+}
+
 void PostFX_Shutdown(void)
 {
     PostFXBackend_Shutdown();
     post_loaded = false;
     scene_open = false;
     layer_active = false;
-}
-
-// True when two parameter sets are equal (exact compare is fine: presets copy the same values). Only the palette
-// colours in use are compared.
-static bool ParamsEqual(const PostFxParams *a, const PostFxParams *b)
-{
-    return a->pixel_size == b->pixel_size && a->colour_levels == b->colour_levels &&
-           a->dither_strength == b->dither_strength && a->palette_count == b->palette_count &&
-           a->palette_mode == b->palette_mode &&
-           memcmp(a->palette, b->palette, sizeof a->palette[0] * (size_t)a->palette_count) == 0;
 }
 
 void PostFX_SetStyle(int style)
@@ -111,7 +252,7 @@ int PostFX_GetStyle(void)
     int count = StyleCatalogue_Count();
     for (int i = POSTFX_STYLE_OFF + 1; i < count; i++)
     {
-        if (ParamsEqual(&live_params, &StyleCatalogue_Get(i)->params))
+        if (PostFX_ParamsEqual(&live_params, &StyleCatalogue_Get(i)->params))
         {
             return i;
         }
@@ -140,8 +281,9 @@ static bool AnyCrtEffect(void)
 
 void PostFX_SetRenderScale(float scale)
 {
-    // At least 1 (no supersampling), at most the limit; a non-number keeps none.
-    render_scale = (scale >= 1.0f) ? fminf(scale, POSTFX_MAX_RENDER_SCALE) : 1.0f;
+    // Clamped to [POSTFX_MIN_RENDER_SCALE, POSTFX_MAX_RENDER_SCALE]; a non-number (NaN fails the test) keeps 1 (none).
+    render_scale = (scale >= POSTFX_MIN_RENDER_SCALE) ? fminf(scale, POSTFX_MAX_RENDER_SCALE)
+                   : (scale < POSTFX_MIN_RENDER_SCALE) ? POSTFX_MIN_RENDER_SCALE : 1.0f;
 }
 
 void PostFX_SetEnabled(bool enabled)
@@ -159,20 +301,13 @@ PostFxParams PostFX_GetParams(void)
     return live_params;
 }
 
-void PostFX_SetPixelSize(float pixel_size)
+void PostFX_SetParams(const PostFxParams *params)
 {
-    // Whole numbers only: one retro pixel is an integer number of window pixels.
-    live_params.pixel_size = fmaxf(1.0f, floorf(pixel_size + 0.5f));
-}
-
-void PostFX_SetColourLevels(float colour_levels)
-{
-    live_params.colour_levels = fmaxf(0.0f, colour_levels);
-}
-
-void PostFX_SetDitherStrength(float dither_strength)
-{
-    live_params.dither_strength = fminf(2.0f, fmaxf(0.0f, dither_strength));
+    if (params)
+    {
+        live_params = *params;
+        PostFX_ClampParams(&live_params);
+    }
 }
 
 // Whole-number scale of one retro pixel in window pixels (>= 1) for a parameter set.
@@ -245,7 +380,7 @@ static bool LayerStylesEqual(const LayerStyle *a, const LayerStyle *b)
     {
         return false;
     }
-    return !a->enabled || ParamsEqual(&a->params, &b->params);
+    return !a->enabled || PostFX_ParamsEqual(&a->params, &b->params);
 }
 
 // Start drawing the layer described by layer_style. A layer with a retro style is drawn into a low-res target; one without
@@ -263,10 +398,15 @@ static void OpenLayer(void)
     layer_retro = layer_style.enabled && post_loaded; // A retro style needs the shader; without it the layer is plain
     layer_crt = AnyCrtEffect() && post_loaded;        // So do the CRT effects
     float scale = layer_retro ? (float)ScaleForParams(&layer_style.params) : 1.0f / render_scale;
-    if (!layer_retro && !layer_crt && render_scale <= 1.0f)
+    if (!layer_retro && !layer_crt && render_scale == 1.0f)
     {
         return; // Plain layer, no supersampling and no CRT effect: straight to the screen.
     }
+    // SOFT sampling: the retro layer is drawn at twice the density (two texels per retro pixel each way) and the shader
+    // averages each 2 x 2 block into its retro pixel (one smoothly filtered sample at the block's centre).
+    bool soft = layer_retro && layer_style.params.sampling == POSTFX_SAMPLING_SOFT;
+    layer_block = soft ? 2.0f : 1.0f;
+    scale /= layer_block;
 
     int width = (int)ceilf(scene_size.x / scale);
     int height = (int)ceilf(scene_size.y / scale);
@@ -275,13 +415,16 @@ static void OpenLayer(void)
         return; // Degenerate region: nothing to draw into, so draw straight to the screen.
     }
 
-    PostFXBackend_BeginTarget(width, height, scale, scene_origin, !layer_retro);
+    // Smooth filtering only for a supersampled layer (scale <= 1). A reduced-resolution layer (render scale below 1)
+    // is enlarged with point filtering so its pixels stay crisp blocks, like a retro layer, instead of blurring.
+    PostFXBackend_BeginTarget(width, height, scale, scene_origin, soft || (!layer_retro && scale <= 1.0f));
     layer_scale = scale;
     layer_active = true;
     // Inside a low-res layer a line thinner than one retro pixel would fall between pixel centres and vanish, so every
     // line and outline is widened to at least one retro pixel (scale window pixels) until the layer closes. A
     // supersampled layer needs no floor: the transform widens a line by the render scale, so it shrinks back exactly.
-    Gfx_SetMinLineWidth(layer_retro ? scale : 0.0f);
+    // The same floor applies to a reduced-resolution layer (scale above 1) for the same reason.
+    Gfx_SetMinLineWidth((layer_retro || scale > 1.0f) ? scale : 0.0f);
 }
 // Finish the open layer: resize its target into the region (a retro layer through the shader, a supersampled one as a plain smooth copy). A no-op for a layer drawn straight to the
 // screen.
@@ -294,8 +437,9 @@ static void CloseLayer(void)
     layer_active = false;
     Gfx_SetMinLineWidth(0.0f); // Draws after this point are no longer low-res: lines keep their own width.
     PostFXBackend_EndTarget();
-    PostFXBackend_Present(scene_origin, scene_size, layer_scale, layer_retro ? &layer_style.params : NULL,
-                          layer_crt ? &crt_effects : NULL);
+    // Block 0 tells the shader the layer has no retro pixels to snap to (CRT effects only, or supersampling).
+    PostFXBackend_Present(scene_origin, scene_size, layer_scale, layer_retro ? layer_block : 0.0f,
+                          layer_retro ? &layer_style.params : NULL, layer_crt ? &crt_effects : NULL);
 }
 
 void PostFX_BeginScene(Vector2d pixel_origin, Vector2d pixel_end)

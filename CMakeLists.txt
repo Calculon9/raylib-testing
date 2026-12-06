@@ -89,6 +89,11 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 
 set_property(TARGET ${PROJECT_NAME} PROPERTY VS_DEBUGGER_WORKING_DIRECTORY $<TARGET_FILE_DIR:${PROJECT_NAME}>)
 
+# Debug builds read the shaders from the source tree, so an edit saved there is picked up by RECOMPILE SHADERS (F5) in
+# the running game without a rebuild (other builds read the copy beside the executable; see include/system/shaders.h).
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    "$<$<CONFIG:Debug>:SHADER_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}/src/resources/shaders/\">")
+
 if ("${PLATFORM}" STREQUAL "Web")
     add_custom_command(
         TARGET ${PROJECT_NAME} PRE_BUILD

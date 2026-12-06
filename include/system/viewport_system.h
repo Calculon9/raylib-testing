@@ -43,7 +43,7 @@ typedef struct ViewportRegion
 extern ViewportRegion game_viewport;
 extern ViewportRegion state_manager_viewport;
 extern ViewportRegion rpanel_viewport;
-extern ViewportRegion entity_panel_viewport;
+extern ViewportRegion bottom_panel_viewport; // The bottom band between the left column and the utility panel (bottom panel)
 extern ViewportRegion utility_panel_viewport;
 // Left-column host below the State Manager (same width, same height factor as the utility host on the
 // right): the STYLE / CAMERA tabs of the visual panel.

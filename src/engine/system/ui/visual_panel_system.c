@@ -5,8 +5,8 @@ VISUAL PANEL SYSTEM MODULE (implementation)
 Loads visual_panel.xml (STYLE, CAMERA and GRAPHICS tabs) and mounts it on the visual viewport (bottom of the
 left column) through the shared panel builder.
 *
-STYLE: one chip per style catalogue entry (filled, wired and bound from C; see Visual_RegisterStyleElements) and three editable
-post-process fields bound to the live PostFxParams through postfx.* query/write shims.
+STYLE: one chip per style catalogue entry (filled, wired and bound from C; see Visual_RegisterStyleElements) and the
+Effects card. The style's values are edited in the Bottom panel's LOOK tab (bottom_panel_system.c).
 *
 CAMERA: the universe camera's state and the perspective ground view. Editable fields (zoom, yaw, tilt,
 distance) are cam.* query/write shims that go through the camera controller, so its smoothing targets
@@ -31,6 +31,7 @@ Like the utility panel it owns no C-built elements.
 #include "system/post_process.h"
 #include "system/graphics_settings.h"
 #include "system/style_catalogue.h"
+#include "system/shaders.h" // Shaders_RecompileAll (RECOMPILE SHADERS)
 #include "system/ui/panel_shared.h"
 #include "system/ui/ui_loader.h"
 #include "system/universe_system.h"
@@ -53,48 +54,6 @@ static ViewHostSystem *visual_panel = NULL;
 #define VISUAL_STYLE_CHIP_COUNT STYLE_CATALOGUE_MAX
 static int visual_style_chip_style[VISUAL_STYLE_CHIP_COUNT];
 
-// Keys carried by the postfx.* bindings.
-typedef enum VisualPostFxField
-{
-    VISUAL_POSTFX_PIXEL_SIZE,
-    VISUAL_POSTFX_LEVELS,
-    VISUAL_POSTFX_DITHER,
-} VisualPostFxField;
-
-// Query for a post-process parameter (shown in the STYLE tab).
-static BindingValue Visual_QueryPostFx(int key)
-{
-    PostFxParams params = PostFX_GetParams();
-    float value = 0.0f;
-    switch ((VisualPostFxField)key)
-    {
-    case VISUAL_POSTFX_PIXEL_SIZE: value = params.pixel_size; break;
-    case VISUAL_POSTFX_LEVELS: value = params.colour_levels; break;
-    case VISUAL_POSTFX_DITHER: value = params.dither_strength; break;
-    }
-    return (BindingValue){ .type = BIND_FLOAT, .as.f = value };
-}
-
-// Commit path for the editable post-process fields. The setters clamp to a valid range and the
-// field re-reads the clamped value through the query. Typing a value also enables the effect, so an
-// edit is visible straight away.
-static bool Visual_WritePostFx(int key, BindingValue value)
-{
-    if (value.type != BIND_FLOAT)
-    {
-        return false; // Reject: the field reverts.
-    }
-    switch ((VisualPostFxField)key)
-    {
-    case VISUAL_POSTFX_PIXEL_SIZE: PostFX_SetPixelSize(value.as.f); break;
-    case VISUAL_POSTFX_LEVELS: PostFX_SetColourLevels(value.as.f); break;
-    case VISUAL_POSTFX_DITHER: PostFX_SetDitherStrength(value.as.f); break;
-    default: return false;
-    }
-    PostFX_SetEnabled(true);
-    return true;
-}
-
 // Query for a style chip's highlight (the key is its catalogue index): 1 while it is the live style, which the binding
 // refresh shows as ACTIVE, else 0 (INACTIVE).
 static BindingValue Visual_QueryStyleChip(int key)
@@ -112,8 +71,7 @@ static void Visual_HandleStyleChipClick(UIElement *chip)
 }
 
 // Acquire the STYLE tab's elements by id: fill one chip slot per catalogue style (label, click, highlight binding) and
-// hide the rest, and set the float display precision (the loader attaches bindings with precision 0, which would show
-// 0.5 as a whole number).
+// hide the rest. (The style's values are edited in the Bottom panel's LOOK tab.)
 static void Visual_RegisterStyleElements(UIElement *root)
 {
     int style_count = StyleCatalogue_Count();
@@ -129,16 +87,6 @@ static void Visual_RegisterStyleElements(UIElement *root)
                                        &visual_style_chip_style[i], Visual_QueryStyleChip, i);
         }
         SetEnabledState(chip, i < style_count);
-    }
-
-    static const char *field_ids[3] = {"style_pixel", "style_levels", "style_dither"};
-    for (int i = 0; i < 3; i++)
-    {
-        UIElement *field = PanelShared_Find(root, "VisualPanel", field_ids[i]);
-        if (field && field->data.textbox.binding)
-        {
-            field->data.textbox.binding->precision = (i == 2) ? 2 : 1;
-        }
     }
 }
 
@@ -372,10 +320,9 @@ typedef enum VisualGraphicsChip
 {
     VISUAL_GFX_MSAA,
     VISUAL_GFX_VSYNC,
-    VISUAL_GFX_SCALE_1,   // Render scale OFF
-    VISUAL_GFX_SCALE_2,   // 2x
     VISUAL_GFX_CEL,       // Cel shading effect (STYLE tab, Effects card)
     VISUAL_GFX_BLOOM,     // Bloom effect (STYLE tab, Effects card)
+    VISUAL_GFX_CUSTOM,    // Custom filter (STYLE tab, Effects card)
     VISUAL_GFX_WINDOW_FIRST, // The window mode chips, one per GraphicsWindowMode (1800X900, 1920X1080, FULL) ...
     VISUAL_GFX_CRT_FIRST = VISUAL_GFX_WINDOW_FIRST + GRAPHICS_WINDOW_MODE_COUNT, // ... then one per GraphicsCrtPart
 } VisualGraphicsChip;
@@ -388,10 +335,7 @@ static const GraphicsWindowMode visual_window_modes[GRAPHICS_WINDOW_MODE_COUNT] 
 static const GraphicsCrtPart visual_crt_parts[GRAPHICS_CRT_PART_COUNT] = {
     GRAPHICS_CRT_CURVE, GRAPHICS_CRT_SCANLINES, GRAPHICS_CRT_GRILLE, GRAPHICS_CRT_VIGNETTE};
 
-// The render scale each scale chip selects, indexed from VISUAL_GFX_SCALE_1 (also the chips' click user data).
-static const float visual_gfx_scale_values[2] = {1.0f, 2.0f};
-
-// Query for an option chip's highlight: 1 while the option is on (or the scale is the chip's), else 0.
+// Query for an option chip's highlight: 1 while the option is on, else 0.
 static BindingValue Visual_QueryGraphicsChip(int key)
 {
     const GraphicsSettings *settings = GraphicsSettings_Get();
@@ -402,8 +346,7 @@ static BindingValue Visual_QueryGraphicsChip(int key)
     case VISUAL_GFX_VSYNC: on = settings->vsync; break;
     case VISUAL_GFX_CEL: on = settings->cel; break;
     case VISUAL_GFX_BLOOM: on = settings->bloom; break;
-    case VISUAL_GFX_SCALE_1:
-    case VISUAL_GFX_SCALE_2: on = settings->render_scale == visual_gfx_scale_values[key - VISUAL_GFX_SCALE_1]; break;
+    case VISUAL_GFX_CUSTOM: on = settings->custom; break;
     default:
         if (key < VISUAL_GFX_CRT_FIRST) // A window mode chip: on while it is the saved mode (the next run's)
         {
@@ -454,6 +397,28 @@ static bool Visual_WriteBloomStrength(int key, BindingValue value)
     return true;
 }
 
+static void Visual_HandleCustomChipClick(UIElement *chip)
+{
+    (void)chip;
+    GraphicsSettings_SetCustom(!GraphicsSettings_Get()->custom);
+}
+
+// Query / write for the custom filter's P1 .. P4 fields (key = the value's index). Any finite number is taken.
+static BindingValue Visual_QueryCustomParam(int key)
+{
+    return (BindingValue){ .type = BIND_FLOAT, .as.f = GraphicsSettings_Get()->custom_params[key] };
+}
+
+static bool Visual_WriteCustomParam(int key, BindingValue value)
+{
+    if (value.type != BIND_FLOAT || !isfinite(value.as.f))
+    {
+        return false; // Reject: the field reverts.
+    }
+    GraphicsSettings_SetCustomParam(key, value.as.f);
+    return true;
+}
+
 // Query / write for the Bloom size field (blur passes). The setter clamps to 1 .. 6 and the field re-reads the value.
 static BindingValue Visual_QueryBloomSize(int key)
 {
@@ -490,13 +455,23 @@ static bool Visual_WriteCelBands(int key, BindingValue value)
     return true;
 }
 
-// A render scale chip was clicked: select the scale it carries (applied at once and saved).
-static void Visual_HandleScaleChipClick(UIElement *chip)
+// Query / write for the Resolution field (the render scale multiplier). The "safe" field only writes when ENTER is
+// pressed; the setter clamps to 0.25 .. 2 and the field re-reads the clamped value.
+static BindingValue Visual_QueryRenderScale(int key)
 {
-    if (chip && chip->interaction_user_data)
+    (void)key;
+    return (BindingValue){ .type = BIND_FLOAT, .as.f = GraphicsSettings_Get()->render_scale };
+}
+
+static bool Visual_WriteRenderScale(int key, BindingValue value)
+{
+    (void)key;
+    if (value.type != BIND_FLOAT)
     {
-        GraphicsSettings_SetRenderScale(*(const float *)chip->interaction_user_data);
+        return false; // Reject: the field reverts.
     }
+    GraphicsSettings_SetRenderScale(value.as.f);
+    return true;
 }
 
 // Query / write for the Min line field (pixels). The setter clamps to 1 .. 4 and the field re-reads the clamped value.
@@ -515,6 +490,13 @@ static bool Visual_WriteMinLine(int key, BindingValue value)
     }
     GraphicsSettings_SetMinLineWidth(value.as.f);
     return true;
+}
+
+// RECOMPILE SHADERS was clicked: recompile every shader from its file (the result goes to the log).
+static void Visual_HandleRecompileClick(UIElement *button)
+{
+    (void)button;
+    Shaders_RecompileAll();
 }
 
 // A window mode chip was clicked: save the mode it carries (applies on the next run; the restart note says so).
@@ -580,16 +562,6 @@ static void Visual_RegisterGraphicsElements(UIElement *root)
             chip->interaction_user_data = (void *)&visual_window_modes[i];
         }
     }
-    static const char *scale_chip_ids[2] = {"gfx_scale_1", "gfx_scale_2"};
-    for (int i = 0; i < 2; i++)
-    {
-        UIElement *chip = PanelShared_Find(root, "VisualPanel", scale_chip_ids[i]);
-        if (chip)
-        {
-            chip->on_click = Visual_HandleScaleChipClick;
-            chip->interaction_user_data = (void *)&visual_gfx_scale_values[i];
-        }
-    }
     static const char *crt_chip_ids[GRAPHICS_CRT_PART_COUNT] = {"fx_curve", "fx_scanlines", "fx_grille", "fx_vignette"};
     for (int i = 0; i < GRAPHICS_CRT_PART_COUNT; i++)
     {
@@ -610,10 +582,25 @@ static void Visual_RegisterGraphicsElements(UIElement *root)
     {
         bloom_chip->on_click = Visual_HandleBloomChipClick;
     }
+    UIElement *custom_chip = PanelShared_Find(root, "VisualPanel", "fx_custom");
+    if (custom_chip)
+    {
+        custom_chip->on_click = Visual_HandleCustomChipClick;
+    }
     UIElement *bloom_strength = PanelShared_Find(root, "VisualPanel", "fx_bloom_strength");
     if (bloom_strength && bloom_strength->data.textbox.binding)
     {
         bloom_strength->data.textbox.binding->precision = 2; // Show 0.60
+    }
+    UIElement *render_scale_field = PanelShared_Find(root, "VisualPanel", "gfx_render_scale");
+    if (render_scale_field && render_scale_field->data.textbox.binding)
+    {
+        render_scale_field->data.textbox.binding->precision = 2; // Show 0.75, 1.00
+    }
+    UIElement *recompile = PanelShared_Find(root, "VisualPanel", "gfx_recompile");
+    if (recompile)
+    {
+        recompile->on_click = Visual_HandleRecompileClick;
     }
     UIElement *min_line = PanelShared_Find(root, "VisualPanel", "gfx_min_line");
     if (min_line && min_line->data.textbox.binding)
@@ -654,17 +641,11 @@ static void Visual_RefreshRestartNote(void)
 // ----------------------------------------------------------------------------------------
 // Binding resolver and panel lifecycle
 // ----------------------------------------------------------------------------------------
-// Resolve the panel's binding names ("postfx.*" style parameters and preset chips, "cam.*" camera fields and "gfx.*"
-// graphics options) to the
-// query / write shims above; anything else is unresolved.
+// Resolve the panel's binding names ("cam.*" camera fields and "gfx.*" graphics options and effects) to the query /
+// write shims above; anything else is unresolved.
 static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderContext *ctx)
 {
     (void)ctx;
-    static const struct { const char *name; VisualPostFxField key; } postfx_sources[] = {
-        {"postfx.pixel_size", VISUAL_POSTFX_PIXEL_SIZE},
-        {"postfx.levels", VISUAL_POSTFX_LEVELS},
-        {"postfx.dither", VISUAL_POSTFX_DITHER},
-    };
     static const struct { const char *name; VisualCameraField key; bool writable; } camera_sources[] = {
         {"cam.zoom", VISUAL_CAM_ZOOM, true},
         {"cam.yaw", VISUAL_CAM_YAW, true},
@@ -685,14 +666,13 @@ static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderConte
         {"gfx.window.2", VISUAL_GFX_WINDOW_FIRST + GRAPHICS_WINDOW_FULLSCREEN, Visual_QueryGraphicsChip},
         {"gfx.msaa", VISUAL_GFX_MSAA, Visual_QueryGraphicsChip},
         {"gfx.vsync", VISUAL_GFX_VSYNC, Visual_QueryGraphicsChip},
-        {"gfx.scale.1", VISUAL_GFX_SCALE_1, Visual_QueryGraphicsChip},
-        {"gfx.scale.2", VISUAL_GFX_SCALE_2, Visual_QueryGraphicsChip},
         {"gfx.crt.curve", VISUAL_GFX_CRT_FIRST + GRAPHICS_CRT_CURVE, Visual_QueryGraphicsChip},
         {"gfx.crt.scanlines", VISUAL_GFX_CRT_FIRST + GRAPHICS_CRT_SCANLINES, Visual_QueryGraphicsChip},
         {"gfx.crt.grille", VISUAL_GFX_CRT_FIRST + GRAPHICS_CRT_GRILLE, Visual_QueryGraphicsChip},
         {"gfx.crt.vignette", VISUAL_GFX_CRT_FIRST + GRAPHICS_CRT_VIGNETTE, Visual_QueryGraphicsChip},
         {"gfx.cel", VISUAL_GFX_CEL, Visual_QueryGraphicsChip},
         {"gfx.bloom", VISUAL_GFX_BLOOM, Visual_QueryGraphicsChip},
+        {"gfx.custom", VISUAL_GFX_CUSTOM, Visual_QueryGraphicsChip},
     };
     for (size_t i = 0; binding_string && i < ARRAY_COUNT(chip_sources); i++)
     {
@@ -716,6 +696,15 @@ static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderConte
             .write = Visual_WriteCelBands,
         };
     }
+    if (binding_string && !strcmp(binding_string, "gfx.render_scale"))
+    {
+        return (UIBinding){
+            .kind = UI_BIND_SRC_QUERY,
+            .query = Visual_QueryRenderScale,
+            .value_type = BIND_FLOAT,
+            .write = Visual_WriteRenderScale,
+        };
+    }
     if (binding_string && !strcmp(binding_string, "gfx.bloom_strength"))
     {
         return (UIBinding){
@@ -724,6 +713,21 @@ static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderConte
             .value_type = BIND_FLOAT,
             .write = Visual_WriteBloomStrength,
         };
+    }
+    static const char *const custom_param_names[GRAPHICS_CUSTOM_PARAMS] = {"gfx.custom.p1", "gfx.custom.p2",
+                                                                          "gfx.custom.p3", "gfx.custom.p4"};
+    for (int i = 0; binding_string && i < GRAPHICS_CUSTOM_PARAMS; i++)
+    {
+        if (!strcmp(binding_string, custom_param_names[i]))
+        {
+            return (UIBinding){
+                .kind = UI_BIND_SRC_QUERY,
+                .query = Visual_QueryCustomParam,
+                .query_key = i,
+                .value_type = BIND_FLOAT,
+                .write = Visual_WriteCustomParam,
+            };
+        }
     }
     if (binding_string && !strcmp(binding_string, "gfx.bloom_size"))
     {
@@ -754,20 +758,6 @@ static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderConte
     }
     if (binding_string)
     {
-        for (size_t i = 0; i < ARRAY_COUNT(postfx_sources); i++)
-        {
-            if (!strcmp(binding_string, postfx_sources[i].name))
-            {
-                return (UIBinding){
-                    .kind = UI_BIND_SRC_QUERY,
-                    .query = Visual_QueryPostFx,
-                    .query_key = (int)postfx_sources[i].key,
-                    .value_type = BIND_FLOAT,
-                    .write = Visual_WritePostFx,
-                    .write_key = (int)postfx_sources[i].key,
-                };
-            }
-        }
         for (size_t i = 0; i < ARRAY_COUNT(camera_sources); i++)
         {
             if (!strcmp(binding_string, camera_sources[i].name))

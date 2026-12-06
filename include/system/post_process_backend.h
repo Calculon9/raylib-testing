@@ -19,6 +19,9 @@
 // Returns false when the shader cannot be built; the pass then stays disabled.
 bool PostFXBackend_Init(const char *shader_body);
 
+// Recompile from a new source `body`. True when it compiled (and now runs); false keeps the running shader.
+bool PostFXBackend_Reload(const char *shader_body);
+
 // Release the shader and the render target. Safe to call when nothing was created.
 void PostFXBackend_Shutdown(void);
 
@@ -34,8 +37,10 @@ void PostFXBackend_EndTarget(void);
 
 // Draw the finished target resized `scale` times from `region_origin`, cropped to the region of `region_size` (window
 // pixels). Through the shader when there are retro `params` or CRT effects (`crt` non-NULL; NULL params with CRT effects:
-// colours unchanged, only the effects); otherwise a plain copy.
-void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float scale, const PostFxParams *params,
-                           const PostFxCrt *crt);
+// colours unchanged, only the effects); otherwise a plain copy. `block` is target texels per retro pixel each way (2
+// with SOFT sampling, which the shader averages; 1 for sharp retro pixels; 0 for a layer with no retro style, which the
+// shader reads as it is).
+void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float scale, float block,
+                           const PostFxParams *params, const PostFxCrt *crt);
 
 #endif // POST_PROCESS_BACKEND_H

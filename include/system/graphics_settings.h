@@ -53,6 +53,9 @@ typedef enum GraphicsWindowMode
 #define GRAPHICS_BLOOM_SIZE_MIN 1
 #define GRAPHICS_BLOOM_SIZE_MAX 6
 
+// Tuning values of the custom filter (P1 .. P4), the same count as CUSTOM_FILTER_PARAMS.
+#define GRAPHICS_CUSTOM_PARAMS 4
+
 // Cel shading tones (the "Cel bands" field).
 #define GRAPHICS_CEL_BANDS_MIN 2
 #define GRAPHICS_CEL_BANDS_MAX 8
@@ -64,7 +67,7 @@ typedef struct GraphicsSettings
     bool vsync;               // Wait for the display's refresh before showing a frame (live)
     int fps_cap;              // Target frames per second, GRAPHICS_FPS_CAP_UNLIMITED for none (live)
     int render_style;         // Global world render style (a style catalogue index; 0 = OFF), set from the STYLE tab (live)
-    float render_scale;       // Supersampling of OFF-style layers: 1 (off) or 2 (live)
+    float render_scale;       // Resolution multiplier of OFF-style layers, 0.25 .. 2; 1 = native (live)
     float min_line_width;     // Floor of an entity outline's on-screen width, in pixels (live)
     bool crt[GRAPHICS_CRT_PART_COUNT]; // Each CRT effect on the world layer, on top of any style (live)
     bool cel;                 // Cel shading of solids (live)
@@ -72,11 +75,13 @@ typedef struct GraphicsSettings
     bool bloom;               // Bright parts of the world glow into their surroundings (live; system/bloom.h)
     float bloom_strength;     // How strongly, 0 .. 1 (kept while bloom is off)
     int bloom_size;           // How far the glow spreads: blur passes, GRAPHICS_BLOOM_SIZE_MIN .. MAX (width grows as sqrt)
+    bool custom;              // Your own filter (resources/shaders/custom.fs) over the world (live; system/custom_filter.h)
+    float custom_params[GRAPHICS_CUSTOM_PARAMS]; // Its tuning values P1 .. P4 (the shader's uParams), any finite number
 } GraphicsSettings;
 
 // Read settings.json into the live settings. A missing file, or a missing or invalid key, keeps the default for that
 // option (1800 x 900 window, MSAA on, VSync off, 60 FPS, style OFF, render scale 1, min line 1, CRT effects and cel off, 3 bands,
-// bloom off at strength 0.6, size 2). Call once, before
+// bloom off at strength 0.6, size 2, custom filter off with every value 1). Call once, before
 // GraphicsSettings_ApplyWindowFlags.
 void GraphicsSettings_Load(void);
 
@@ -103,7 +108,7 @@ void GraphicsSettings_SetFpsCap(int fps_cap);
 // Apply a render style preset (PostFX_SetStyle) and remember it as the start-up style. A custom look (edited Pixel /
 // Levels / Dither values) is not saved; the last preset is.
 void GraphicsSettings_SetRenderStyle(int style);
-// Snapped to 1 (off) or 2 (see SnapRenderScale in graphics_settings.c).
+// Clamped to POSTFX_MIN_RENDER_SCALE .. POSTFX_MAX_RENDER_SCALE (see ClampRenderScale in graphics_settings.c).
 void GraphicsSettings_SetRenderScale(float render_scale);
 void GraphicsSettings_SetMinLineWidth(float min_line_width);
 // The effects, independent of the render style (STYLE tab, Effects card).
@@ -115,6 +120,9 @@ void GraphicsSettings_SetBloom(bool enabled);
 void GraphicsSettings_SetBloomStrength(float strength);
 // Clamped to GRAPHICS_BLOOM_SIZE_MIN .. MAX.
 void GraphicsSettings_SetBloomSize(int size);
+void GraphicsSettings_SetCustom(bool enabled);
+// Tuning value `index` (0 .. GRAPHICS_CUSTOM_PARAMS - 1) of the custom filter; a non-finite value is ignored.
+void GraphicsSettings_SetCustomParam(int index, float value);
 
 // The cel shading band count the renderer uses: 0 (smooth shading) while cel shading is off, else cel_bands.
 int GraphicsSettings_ActiveCelBands(void);

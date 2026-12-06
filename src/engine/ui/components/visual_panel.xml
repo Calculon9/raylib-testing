@@ -2,8 +2,8 @@
     <!-- Describes the Visual panel (bottom of the left column); runtime wiring is in visual_panel_system.c. -->
     <!-- Look-and-feel controls that are not tied to a selection. Tabs: STYLE (world render style), CAMERA  -->
     <!-- (the universe camera and its perspective ground view) and GRAPHICS (saved graphics options).      -->
-    <!-- STYLE: style chips built from the style catalogue (bound for their highlight) and three editable fields -->
-    <!-- post-process parameters (postfx.* bindings, query + write sink).                                   -->
+    <!-- STYLE: style chips built from the style catalogue (bound for their highlight) and the Effects card. -->
+    <!-- The style's values are tuned in the Bottom panel's LOOK tab (bottom_panel.xml).                      -->
     <!-- CAMERA: three cards. VIEW (focus, zoom, yaw), PERSPECTIVE (FLAT / RESET chips, tilt, distance,    -->
     <!-- and read-only mode, horizon and far limit) and PROBE (read-only visible ground box and the ground  -->
     <!-- point and depth under the pointer). cam.* bindings: numbers are editable, the rest are text.       -->
@@ -42,9 +42,6 @@
                 <Button type="simple" id="style_16" text="" />
             </Container>
 
-            <TextField id="style_pixel" label="Pixel" type="float" io="safe" binding="postfx.pixel_size" />
-            <TextField id="style_levels" label="Levels" type="float" io="safe" binding="postfx.levels" />
-            <TextField id="style_dither" label="Dither" type="float" io="safe" binding="postfx.dither" />
         </Container>
         <!-- Effects: independent of the style above and combinable with any of it (saved in settings.json). CURVE bends -->
         <!-- the screen edges (with rounded corners), SCANLINES darkens every third row, GRILLE adds RGB column stripes,  -->
@@ -60,10 +57,16 @@
                 <Button type="simple" id="fx_vignette" text="VIGNETTE" binding="gfx.crt.vignette" />
                 <Button type="simple" id="fx_cel" text="CEL" binding="gfx.cel" />
                 <Button type="simple" id="fx_bloom" text="BLOOM" binding="gfx.bloom" />
+                <Button type="simple" id="fx_custom" text="CUSTOM" binding="gfx.custom" />
             </Container>
             <TextField id="fx_cel_bands" label="Cel bands" type="integer" io="safe" binding="gfx.cel_bands" />
             <TextField id="fx_bloom_strength" label="Bloom" type="float" io="safe" binding="gfx.bloom_strength" />
             <TextField id="fx_bloom_size" label="Bloom size" type="integer" io="safe" binding="gfx.bloom_size" />
+            <!-- CUSTOM: your own filter, src/resources/shaders/custom.fs (F5 recompiles it); P1 .. P4 are its uParams. -->
+            <TextField id="fx_custom_p1" label="P1" type="float" io="safe" binding="gfx.custom.p1" />
+            <TextField id="fx_custom_p2" label="P2" type="float" io="safe" binding="gfx.custom.p2" />
+            <TextField id="fx_custom_p3" label="P3" type="float" io="safe" binding="gfx.custom.p3" />
+            <TextField id="fx_custom_p4" label="P4" type="float" io="safe" binding="gfx.custom.p4" />
         </Container>
     </View>
 
@@ -115,16 +118,15 @@
                 <Button type="simple" id="gfx_vsync" text="VSYNC" binding="gfx.vsync" />
             </Container>
             <TextField id="gfx_fps_cap" label="FPS cap" type="integer" io="safe" unit="fps" binding="gfx.fps_cap" />
-            <!-- Render scale: 2x supersampling of OFF-style worlds. The off-screen image is not multisampled, so 2X   -->
-            <!-- replaces MSAA for those worlds (about the same edge quality; it also smooths texture edges). Only    -->
-            <!-- whole 2x is offered: at 1.5x, lines resample unevenly and look patchy. Retro worlds are unaffected.  -->
-            <Label text="Render scale (2X replaces MSAA)" />
-            <Container id="gfx_scale_chips" width="fill" height="hug" style="chip-grid">
-                <Button type="simple" id="gfx_scale_1" text="OFF" binding="gfx.scale.1" />
-                <Button type="simple" id="gfx_scale_2" text="2X" binding="gfx.scale.2" />
-            </Container>
+            <!-- Resolution: multiplier of the OFF-style world's pixel count per axis (0.25 to 2; ENTER applies). Above  -->
+            <!-- 1 supersamples (the off-screen image is not multisampled, so it replaces MSAA for those worlds); below -->
+            <!-- 1 renders fewer, blockier pixels. Whole values resample cleanly. Retro worlds are unaffected.          -->
+            <TextField id="gfx_render_scale" label="Resolution" type="float" io="safe" unit="x" binding="gfx.render_scale" />
             <!-- Min line: the thinnest an entity outline is drawn when zoomed out (1 to 4 px). -->
             <TextField id="gfx_min_line" label="Min line" type="float" io="safe" unit="px" binding="gfx.min_line" />
+            <!-- Recompile every shader from its file (debug builds read src/resources/shaders). One that does not       -->
+            <!-- compile keeps its running version; the error goes to the LOG tab.                                    -->
+            <Button type="simple" id="gfx_recompile" text="RECOMPILE SHADERS (F5)" width="fill" />
             <Label id="gfx_restart_note" text="* applies after restart" width="fill" height="fixed" />
         </Container>
     </View>

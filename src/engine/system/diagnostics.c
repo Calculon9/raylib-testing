@@ -292,7 +292,9 @@ static void DrawDashboardControlsSection(int col_x, int *row_y, int row_step,
     DrawDashboardRowf(col_x, row_y, row_step, body_color, line, line_size,
                       "F11 Dashboard: %s", GetOnOffLabel(dashboard_overlay_enabled));
     DrawDashboardRowf(col_x, row_y, row_step, body_color, line, line_size,
-                      "F5 Basis editor: %s", GetOnOffLabel(basis_editor_enabled));
+                      "Shift+F5 Basis editor: %s", GetOnOffLabel(basis_editor_enabled));
+    DrawDashboardLine("F5 Recompile shaders", col_x, *row_y, body_color);
+    *row_y += row_step;
     DrawDashboardRowf(col_x, row_y, row_step, body_color, line, line_size,
                       "F6 Viewport grid: %s", GetOnOffLabel(IsDebugEnabled(DEBUG_VIEWPORT_GRID)));
     DrawDashboardRowf(col_x, row_y, row_step, body_color, line, line_size,
@@ -635,7 +637,8 @@ bool Diagnostics_HandleBasisEditorHotkeys(void)
 {
     bool basis_changed = false;
 
-    if (IsKeyPressed(KEY_F5))
+    // Shift+F5 (plain F5 recompiles the shaders).
+    if (IsKeyPressed(KEY_F5) && (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)))
     {
         basis_editor_enabled = !basis_editor_enabled;
         LOG_INFO("[Viewport Basis] Editor: %s (TAB=space, U/V=vector, I/J/K/L=xy, O/P=scale, BACKSPACE=reset)\n",

@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+    <!-- Describes the Bottom panel (the band under the game viewport, between the left column and the utility    -->
+    <!-- panel); runtime wiring is in bottom_panel_system.c. It is wide and short, so a tab lays its cards out as   -->
+    <!-- side-by-side columns (an inline row of fill-width cards shares the width equally) and the world above stays -->
+    <!-- fully in view. Tabs: LOOK (the render style's values, tuned live; the STYLE tab picks the style).          -->
+    <!-- LOOK: one column per stage of the post-process shader, in the order it runs (post_process.fs). Every value -->
+    <!-- is a row of the settings table (PostFX_Fields in post_process.c): a number or colour field is bound as     -->
+    <!-- look.<key> (id look_<key>), a choice is a row of blank chip slots look_<key>_<n> that C labels and wires.  -->
+    <!-- Ranges are the table's; a typed value is clamped to them. Typing a value also turns the pass on.            -->
+<!-- padding="0" keeps the sheet's historic 5 px inset, as in the utility panel. -->
+<ViewHost id="bottom_panel" layout="stack" initial-view="look_view" padding="0">
+    <!-- Tabs. Option order MUST equal the View order below (option index == view index). -->
+    <ViewSelector id="bottom_panel_views" type="enumerate" layout="inline_wrap" gap="0,0" width="fill" height="hug">
+        <Option text="LOOK" view="look_view" width="hug" />
+    </ViewSelector>
+    <View id="look_view" scroll="y" style="sheet">
+        <Container id="look_columns" layout="inline" width="fill" height="hug" padding="0">
+            <!-- Pixels: size and shape of a retro pixel, how it takes its colour, and chromatic aberration. -->
+            <Container id="look_card_pixels" style="card">
+                <Label text="Pixels" style="title" />
+                <TextField id="look_pixel" label="Pixel" type="float" io="safe" field-layout="inline" binding="look.pixel" />
+                <TextField id="look_pixel_aspect" label="Aspect" type="float" io="safe" field-layout="inline" binding="look.pixel_aspect" />
+                <Container id="look_sampling_chips" width="fill" height="hug" style="chip-grid">
+                    <Button type="simple" id="look_sampling_0" text="" />
+                    <Button type="simple" id="look_sampling_1" text="" />
+                </Container>
+                <TextField id="look_chroma" label="Chroma" type="float" io="safe" field-layout="inline" binding="look.chroma" />
+            </Container>
+            <!-- Tone: exposure first, then brightness, contrast, gamma and the toe / shoulder curve. -->
+            <Container id="look_card_tone" style="card">
+                <Label text="Tone" style="title" />
+                <TextField id="look_exposure" label="Exposure" type="float" io="safe" field-layout="inline" binding="look.exposure" />
+                <TextField id="look_brightness" label="Bright" type="float" io="safe" field-layout="inline" binding="look.brightness" />
+                <TextField id="look_contrast" label="Contrast" type="float" io="safe" field-layout="inline" binding="look.contrast" />
+                <TextField id="look_gamma" label="Gamma" type="float" io="safe" field-layout="inline" binding="look.gamma" />
+                <TextField id="look_toe" label="Toe" type="float" io="safe" field-layout="inline" binding="look.toe" />
+                <TextField id="look_shoulder" label="Shoulder" type="float" io="safe" field-layout="inline" binding="look.shoulder" />
+            </Container>
+            <!-- Colour: strength, hue and white balance (Temp above 0 warmer, Tint above 0 magenta). -->
+            <Container id="look_card_colour" style="card">
+                <Label text="Colour" style="title" />
+                <TextField id="look_saturation" label="Saturate" type="float" io="safe" field-layout="inline" binding="look.saturation" />
+                <TextField id="look_vibrance" label="Vibrance" type="float" io="safe" field-layout="inline" binding="look.vibrance" />
+                <TextField id="look_hue" label="Hue" type="float" io="safe" field-layout="inline" unit="deg" binding="look.hue" />
+                <TextField id="look_temperature" label="Temp" type="float" io="safe" field-layout="inline" binding="look.temperature" />
+                <TextField id="look_tint" label="Tint" type="float" io="safe" field-layout="inline" binding="look.tint" />
+            </Container>
+            <!-- Split tone: shadows and highlights pulled toward two colours (only their hue counts), and the haze. Colour  -->
+            <!-- fields are a label above a full-width textbox, so the colour text has the card's width.                    -->
+            <Container id="look_card_split" style="card">
+                <Label text="Split tone" style="title" />
+                <Label text="Shadows" />
+                <Textbox id="look_shadow_colour" type="text" io="safe" width="fill" binding="look.shadow_colour" />
+                <Label text="Highlights" />
+                <Textbox id="look_highlight_colour" type="text" io="safe" width="fill" binding="look.highlight_colour" />
+                <TextField id="look_split" label="Split" type="float" io="safe" field-layout="inline" binding="look.split" />
+                <TextField id="look_split_balance" label="Balance" type="float" io="safe" field-layout="inline" binding="look.split_balance" />
+                <TextField id="look_haze" label="Haze" type="float" io="safe" field-layout="inline" binding="look.haze" />
+                <Label text="Haze col" />
+                <Textbox id="look_haze_colour" type="text" io="safe" width="fill" binding="look.haze_colour" />
+            </Container>
+            <!-- Levels: common and per-channel levels (0 or 1 = the common value), what they step, and the palette's mapping. -->
+            <Container id="look_card_levels" style="card">
+                <Label text="Levels" style="title" />
+                <TextField id="look_levels" label="Levels" type="float" io="safe" field-layout="inline" binding="look.levels" />
+                <TextField id="look_levels_r" label="Red" type="float" io="safe" field-layout="inline" binding="look.levels_r" />
+                <TextField id="look_levels_g" label="Green" type="float" io="safe" field-layout="inline" binding="look.levels_g" />
+                <TextField id="look_levels_b" label="Blue" type="float" io="safe" field-layout="inline" binding="look.levels_b" />
+                <Container id="look_quantise_chips" width="fill" height="hug" style="chip-grid">
+                    <Button type="simple" id="look_quantise_0" text="" />
+                    <Button type="simple" id="look_quantise_1" text="" />
+                </Container>
+                <Container id="look_palette_mode_chips" width="fill" height="hug" style="chip-grid">
+                    <Button type="simple" id="look_palette_mode_0" text="" />
+                    <Button type="simple" id="look_palette_mode_1" text="" />
+                </Container>
+            </Container>
+            <!-- Dither: the pattern, its strength, cell size, rate (changes per second, 0 = still) and angle. -->
+            <Container id="look_card_dither" style="card">
+                <Label text="Dither" style="title" />
+                <Container id="look_dither_type_chips" width="fill" height="hug" style="chip-grid">
+                    <Button type="simple" id="look_dither_type_0" text="" />
+                    <Button type="simple" id="look_dither_type_1" text="" />
+                    <Button type="simple" id="look_dither_type_2" text="" />
+                    <Button type="simple" id="look_dither_type_3" text="" />
+                    <Button type="simple" id="look_dither_type_4" text="" />
+                    <Button type="simple" id="look_dither_type_5" text="" />
+                    <Button type="simple" id="look_dither_type_6" text="" />
+                </Container>
+                <TextField id="look_dither" label="Strength" type="float" io="safe" field-layout="inline" binding="look.dither" />
+                <TextField id="look_dither_scale" label="Scale" type="float" io="safe" field-layout="inline" binding="look.dither_scale" />
+                <TextField id="look_dither_rate" label="Rate" type="float" io="safe" field-layout="inline" unit="/s" binding="look.dither_rate" />
+                <TextField id="look_dither_angle" label="Angle" type="float" io="safe" field-layout="inline" unit="deg" binding="look.dither_angle" />
+            </Container>
+            <!-- Finish: edge lines (ink where brightness jumps by more than Edge lvl) and grain. -->
+            <Container id="look_card_finish" style="card">
+                <Label text="Finish" style="title" />
+                <TextField id="look_edge" label="Edges" type="float" io="safe" field-layout="inline" binding="look.edge" />
+                <TextField id="look_edge_threshold" label="Edge lvl" type="float" io="safe" field-layout="inline" binding="look.edge_threshold" />
+                <Label text="Edge col" />
+                <Textbox id="look_edge_colour" type="text" io="safe" width="fill" binding="look.edge_colour" />
+                <TextField id="look_grain" label="Grain" type="float" io="safe" field-layout="inline" binding="look.grain" />
+                <TextField id="look_grain_size" label="Grain sz" type="float" io="safe" field-layout="inline" binding="look.grain_size" />
+                <Container id="look_grain_colour_chips" width="fill" height="hug" style="chip-grid">
+                    <Button type="simple" id="look_grain_colour_0" text="" />
+                    <Button type="simple" id="look_grain_colour_1" text="" />
+                </Container>
+            </Container>
+        </Container>
+    </View>
+</ViewHost>
