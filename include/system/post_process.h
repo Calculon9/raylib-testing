@@ -115,9 +115,10 @@ typedef struct PostFxParams
     float edge_threshold;  // Brightness step that counts as an edge (0 .. 1)
     float edge_colour[3];  // RGB 0..1
     // Grain
-    float grain;           // Noise over the image, changing every frame (0 = none)
+    float grain;           // Noise over the image (0 = none)
     float grain_size;      // Retro pixels per grain (whole numbers)
     int grain_colour;      // PostFxGrainColour
+    float grain_rate;      // New grain patterns per second: 60 every frame, 0 static (one fixed pattern)
     // Palette (a palette, palette_count >= 2, replaces the colour levels)
     int palette_count;     // Palette colours in use; 0 = no palette (matched to it by `quantise`)
     float palette[POSTFX_PALETTE_MAX][3]; // Palette colours, RGB 0..1 (shader-ready)
@@ -133,6 +134,7 @@ typedef struct PostFxParams
         .dither_strength = (DITHER), .dither_type = POSTFX_DITHER_BAYER, .dither_matrix = 4.0f,                     \
         .dither_scale = 1.0f,                                                                                       \
         .edge_threshold = 0.1f, .grain_size = 1.0f, .grain_colour = POSTFX_GRAIN_MONO,                               \
+        .grain_rate = 60.0f,                                                                                        \
     }
 #define POSTFX_PARAMS_NEUTRAL POSTFX_PARAMS(1.0f, 0.0f, 0.0f)
 

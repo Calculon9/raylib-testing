@@ -43,6 +43,65 @@ typedef struct TextureRecord
 } TextureRecord;
 
 // ============================================================================
+// Generated textures (reserved "@" names)
+// ============================================================================
+// A path starting with '@' names a texture made here instead of read from a file, so a material slot or a tile can use
+// it like any other (and it is saved by its name). The only one so far is grain:
+//   "@grain"          a tiling noise texture, white with darker speckle (amount 0.25);
+//   "@grain:<amount>" the same with the speckle's strength from 0 (none) to 1 (down to black).
+// The texture is white where there is no speckle, so the slot's tint is the surface's colour and the grain darkens it.
+// It is GRAIN_TEXTURE_SIZE texels square, sampled with point filtering and repeated, so with TILE mapping one grain is
+// tile_size / GRAIN_TEXTURE_SIZE world units across; it is fixed to the surface (static, and it moves with the body).
+
+#define GRAIN_TEXTURE_SIZE 64
+#define GRAIN_DEFAULT_AMOUNT 0.25f
+
+// A well-mixed 0 .. 1 value for texel (x, y): an integer hash, so the pattern is the same every run (no rand state).
+static float GrainHash(uint32_t x, uint32_t y)
+{
+    uint32_t h = x * 73856093u ^ y * 19349663u;
+    h ^= h >> 16;
+    h *= 0x7feb352du;
+    h ^= h >> 15;
+    h *= 0x846ca68bu;
+    h ^= h >> 16;
+    return (float)(h & 0xFFFFu) / 65535.0f;
+}
+
+// Make the texture a reserved name describes, or a texture with id 0 (a failure) for an unknown name.
+static Texture2D GenerateTexture(const char *name)
+{
+    Texture2D none = {0};
+    float amount = GRAIN_DEFAULT_AMOUNT;
+    if (strncmp(name, "@grain", 6) != 0 || (name[6] != '\0' && (name[6] != ':' || sscanf(name + 7, "%f", &amount) != 1)))
+    {
+        LOG_ERROR("TextureRegistry: unknown generated texture '%s' (use @grain or @grain:<amount 0..1>)", name);
+        return none;
+    }
+    amount = (amount > 1.0f) ? 1.0f : (amount < 0.0f ? 0.0f : amount);
+
+    // A grey speckle image: each texel is white darkened by up to `amount`, the same on every channel.
+    Image image = GenImageColor(GRAIN_TEXTURE_SIZE, GRAIN_TEXTURE_SIZE, WHITE);
+    Color *pixels = (Color *)image.data;
+    for (int y = 0; y < GRAIN_TEXTURE_SIZE; y++)
+    {
+        for (int x = 0; x < GRAIN_TEXTURE_SIZE; x++)
+        {
+            unsigned char level = (unsigned char)(255.0f * (1.0f - amount * GrainHash((uint32_t)x, (uint32_t)y)) + 0.5f);
+            pixels[y * GRAIN_TEXTURE_SIZE + x] = (Color){level, level, level, 255};
+        }
+    }
+    Texture2D texture = LoadTextureFromImage(image);
+    UnloadImage(image);
+    if (texture.id != 0)
+    {
+        SetTextureFilter(texture, TEXTURE_FILTER_POINT); // Crisp grains, not a blur
+        SetTextureWrap(texture, TEXTURE_WRAP_REPEAT);    // Tiles seamlessly
+    }
+    return texture;
+}
+
+// ============================================================================
 // Lifecycle
 // ============================================================================
 
@@ -90,8 +149,9 @@ TextureId TextureRegistry_LoadOrGet(const char *path)
         }
     }
 
-    // First sight of this path: upload it. raylib sets texture.id to 0 on failure.
-    Texture2D texture = LoadTexture(path);
+    // First sight of this path: generate it (a reserved "@" name) or upload the file. raylib sets texture.id to 0 on
+    // failure.
+    Texture2D texture = (path[0] == '@') ? GenerateTexture(path) : LoadTexture(path);
     if (texture.id == 0)
     {
         LOG_ERROR("TextureRegistry_LoadOrGet: failed to load '%s'", path);

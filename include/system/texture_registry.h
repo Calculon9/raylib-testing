@@ -43,7 +43,9 @@ typedef uint32_t TextureId;
 void TextureRegistry_Init(void);
 
 // Load-once accessor: if `path` is already loaded, return its existing id; otherwise LoadTexture,
-// store a new record, and return the new id. Returns INVALID_TEXTURE_ID (with LOG_ERROR) if the
+// store a new record, and return the new id. A path starting with '@' is a generated texture rather than a file:
+// "@grain" (or "@grain:<amount 0..1>") is a tiling white texture with darker speckle, so a material slot using it
+// with a tint gives a grainy surface of that colour (TILE mapping sets the grain size: one grain is tile_size / 64). Returns INVALID_TEXTURE_ID (with LOG_ERROR) if the
 // load fails or `path` is NULL/empty. The `path` is borrowed: copied into the record, never retained.
 TextureId TextureRegistry_LoadOrGet(const char *path);
 

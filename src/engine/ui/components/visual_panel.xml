@@ -201,7 +201,7 @@
             <TextField id="style_edge_threshold" label="Threshold" type="float" io="safe" binding="style.edge_threshold" />
             <TextField id="style_edge_colour" label="Colour" type="text" io="safe" binding="style.edge_colour" />
         </Container>
-        <!-- Grain: noise over the image, changing every frame. -->
+        <!-- Grain: noise over the image; Changes is new patterns per second (60 every frame, 0 a fixed pattern). -->
         <Container id="style_card_grain" style="card">
             <Label text="Grain" style="title" />
             <Container id="style_grain_colour_chips" width="fill" height="hug" style="chip-grid">
@@ -210,6 +210,7 @@
             </Container>
             <TextField id="style_grain" label="Amount" type="float" io="safe" binding="style.grain" />
             <TextField id="style_grain_size" label="Size" type="float" io="safe" binding="style.grain_size" />
+            <TextField id="style_grain_rate" label="Changes" type="float" io="safe" unit="/s" binding="style.grain_rate" />
         </Container>
     </View>
 

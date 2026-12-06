@@ -36,7 +36,7 @@ uniform vec4 uLevelsRgb;  // red, green, blue levels (<= 1: uLevels), grain colo
 uniform vec4 uDitherSet;  // type (0 bayer2, 1 bayer4, 2 bayer8, 3 noise, 4 halftone, 5 lines, 6 crosshatch),
                           // scale (retro pixels per cell), rate (changes per second), angle (radians)
 uniform vec4 uEdge;       // edge colour, edge strength
-uniform vec4 uFinish;     // edge threshold, grain, grain size, unused
+uniform vec4 uFinish;     // edge threshold, grain, grain size, grain rate (new patterns per second, 0 = static)
 uniform float uTime;      // Seconds since start
 
 const float PATTERN_PERIOD = 4.0; // Retro pixels between halftone dots, lines and hatching (times the dither scale)
@@ -330,13 +330,13 @@ void main()
         c = mix(c, uEdge.rgb, line);
     }
 
-    // Grain: noise per grain cell, new every frame.
+    // Grain: noise per grain cell, a new pattern uFinish.w times a second (0: one fixed pattern, as on paper or a lens).
     if (uFinish.y > 0.0)
     {
-        // White noise per grain cell and frame (the frame wrapped so the hash keeps its float precision): every frame is
-        // new, unrelated speckle with no direction, as film grain is.
+        // White noise per grain cell and pattern step (wrapped so the hash keeps its float precision): each new pattern
+        // is unrelated speckle with no direction, as film grain is.
         vec2 grain_cell = floor(cell / max(uFinish.z, 1.0));
-        float grain_frame = mod(floor(uTime * 60.0), 1024.0);
+        float grain_frame = (uFinish.w > 0.0) ? mod(floor(uTime * uFinish.w), 1024.0) : 0.0;
         vec3 grain = (uLevelsRgb.w > 0.5)
                          ? vec3(hash3(vec3(grain_cell, grain_frame)), hash3(vec3(grain_cell + 31.0, grain_frame)),
                                 hash3(vec3(grain_cell + 67.0, grain_frame)))

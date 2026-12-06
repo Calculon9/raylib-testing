@@ -188,6 +188,7 @@ static const PostFxField s_fields[] = {
     // Grain
     NUMBER("grain", grain, 0.0f, 1.0f, false, 0.2f),
     NUMBER_IF("grain_size", grain_size, 1.0f, 16.0f, true, POSTFX_DRAG_ONLY, GrainInEffect),
+    NUMBER_IF("grain_rate", grain_rate, 0.0f, 60.0f, false, POSTFX_DRAG_ONLY, GrainInEffect),
     CHOICE("grain_colour", grain_colour, s_grain_choices, GrainInEffect, "grain"),
 };
 #undef TABLE_STRUCT

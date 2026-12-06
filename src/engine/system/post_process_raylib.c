@@ -47,7 +47,7 @@ static int loc_haze = -1;        // uHazeColour: haze colour, quantise
 static int loc_levels_rgb = -1;  // uLevelsRgb: red, green, blue levels, grain colour
 static int loc_dither_set = -1;  // uDitherSet: type, scale, rate, angle (radians)
 static int loc_edge = -1;        // uEdge: edge colour, edge strength
-static int loc_finish = -1;      // uFinish: edge threshold, grain, grain size, 0
+static int loc_finish = -1;      // uFinish: edge threshold, grain, grain size, grain rate
 static int loc_time = -1;        // uTime: seconds since start (animated dither and grain)
 
 // Build the full fragment shader (platform header + body) and compile it into `out`. The header declares the version,
@@ -243,7 +243,7 @@ static void SetLookUniforms(const PostFxParams *p, float block)
                                                                   : (float)(p->dither_type + 2);
     float dither_set[4] = {shader_dither, p->dither_scale, p->dither_rate, p->dither_angle * degrees_to_radians};
     float edge[4] = {p->edge_colour[0], p->edge_colour[1], p->edge_colour[2], p->edge};
-    float finish[4] = {p->edge_threshold, p->grain, p->grain_size, 0.0f};
+    float finish[4] = {p->edge_threshold, p->grain, p->grain_size, p->grain_rate};
     float time = (float)GetTime();
     SetShaderValue(backend_shader, loc_pixel, pixel, SHADER_UNIFORM_VEC4);
     SetShaderValue(backend_shader, loc_tone, tone, SHADER_UNIFORM_VEC4);
