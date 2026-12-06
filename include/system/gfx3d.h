@@ -48,8 +48,8 @@ void Gfx3d_SetLight(const SceneLight *light);
 void Gfx3d_DrawTriangle(TextureId texture, const Gfx3dVertex *a, const Gfx3dVertex *b, const Gfx3dVertex *c);
 
 // One line (world-local ends) `width` window pixels wide, in its own colour (unlit), depth-tested like the triangles and
-// drawn a hair nearer than the surface it lies on, as the 2D view's outlines and grid lines. A line with an end on or
-// behind the camera is skipped.
+// drawn a hair nearer than the surface it lies on, as the 2D view's outlines and grid lines. A line that passes behind
+// the camera is cut where it does, so its visible part still shows.
 void Gfx3d_DrawLine(Vector3d start, Vector3d end, float width, ColourRgba colour);
 
 // Draw what is pending and end the pass (depth testing off again, so 2D drawing is unaffected).

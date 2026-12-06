@@ -94,4 +94,10 @@ void main()
 
     vec4 texel = texture(texture0, fragTexCoord);
     finalColor = vec4(texel.rgb * fragColor.rgb * light, texel.a * fragColor.a);
+    // A (nearly) clear texel is not drawn at all, so in the 3D view, where surfaces write depth, a sprite's transparent
+    // corners do not hide what is behind them. (The 2D view writes no depth, so there it looks the same.)
+    if (finalColor.a < 0.1)
+    {
+        discard;
+    }
 }

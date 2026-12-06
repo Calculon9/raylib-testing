@@ -15,6 +15,8 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "entities/entity_registry.h" // EntityRegistry_GetExtrusion / GetLight
 #include "entities/entity_flags.h"    // ENTITY_STATUS_FLAG_VISIBLE
 #include "entities/extrusion.h"
+#include "entities/sprite.h"          // SpriteComponent (a sprite replaces the body)
+#include "math/affine_space_ops.h"    // Basis_BuildFromRotationScale (the camera's screen-right direction)
 #include "math/geometry.h"            // MAX_SHAPE_VERTICES, Polygon_Triangulate, Polygon_AreaCentroid
 #include "system/gfx3d.h"
 #include "system/post_process.h"      // PostFX_ActiveCelBands (cel shading)
@@ -272,6 +274,45 @@ static void DrawEntityTop3d(const Newtonoid2d *entity, const MaterialComponent *
     DrawFlatPolygon(top, count, z, paint.colour, paint.texture, (paint.texture != INVALID_TEXTURE_ID) ? uvs : NULL);
 }
 
+// A sprite in place of the body, as in the 2D view: centred on the anchor plus its offset in the entity's own axes.
+// Flat, it lies on the ground at the body's height, turned with the body (u along its x axis, v along its y). Upright, it
+// stands there as a billboard `size.x` wide and `size.y` tall, its feet on the ground, turned to face along the camera's
+// view (`camera_right` is the screen's rightward direction in the world's local space), so it faces the screen however
+// the camera orbits. It is lit like a surface facing the camera (upright) or the sky (flat).
+static void DrawSprite3d(const Newtonoid2d *entity, const SpriteComponent *sprite, Vector2d camera_right)
+{
+    Vector2d centre = VectorSum_2d(entity->anchor_position,
+                                   VectorSum_2d(VectorScale_2d(entity->local_axis_x, sprite->offset.x),
+                                                VectorScale_2d(entity->local_axis_y, sprite->offset.y)));
+    const ColourRgba tint = sprite->tint;
+    const float z = entity->z;
+    if (sprite->upright)
+    {
+        Vector2d half_across = VectorScale_2d(camera_right, sprite->size.x * 0.5f);
+        // Facing the camera: horizontal, a quarter turn from the screen's right toward the viewer (z up cross right).
+        Vector3d facing = {-camera_right.y, camera_right.x, 0.0f};
+        Gfx3dVertex v[4] = {
+            {{centre.x - half_across.x, centre.y - half_across.y, z}, facing, tint, {0.0f, 1.0f}},
+            {{centre.x + half_across.x, centre.y + half_across.y, z}, facing, tint, {1.0f, 1.0f}},
+            {{centre.x + half_across.x, centre.y + half_across.y, z + sprite->size.y}, facing, tint, {1.0f, 0.0f}},
+            {{centre.x - half_across.x, centre.y - half_across.y, z + sprite->size.y}, facing, tint, {0.0f, 0.0f}}};
+        Gfx3d_DrawTriangle(sprite->texture_id, &v[0], &v[1], &v[2]);
+        Gfx3d_DrawTriangle(sprite->texture_id, &v[0], &v[2], &v[3]);
+        return;
+    }
+    Vector2d half_x = VectorScale_2d(entity->local_axis_x, sprite->size.x * 0.5f);
+    Vector2d half_y = VectorScale_2d(entity->local_axis_y, sprite->size.y * 0.5f);
+    const Vector3d up = {0.0f, 0.0f, 1.0f};
+    const float lifted = z + FLAT_BODY_LIFT;
+    Gfx3dVertex v[4] = {
+        {{centre.x - half_x.x - half_y.x, centre.y - half_x.y - half_y.y, lifted}, up, tint, {0.0f, 0.0f}},
+        {{centre.x + half_x.x - half_y.x, centre.y + half_x.y - half_y.y, lifted}, up, tint, {1.0f, 0.0f}},
+        {{centre.x + half_x.x + half_y.x, centre.y + half_x.y + half_y.y, lifted}, up, tint, {1.0f, 1.0f}},
+        {{centre.x - half_x.x + half_y.x, centre.y - half_x.y + half_y.y, lifted}, up, tint, {0.0f, 1.0f}}};
+    Gfx3d_DrawTriangle(sprite->texture_id, &v[0], &v[1], &v[2]);
+    Gfx3d_DrawTriangle(sprite->texture_id, &v[0], &v[2], &v[3]);
+}
+
 // An extruded entity as a solid: each ring is the footprint scaled about its centre and lifted (from the body's own
 // height `base`); each wall band joins two rings, with its normal pointing away from the solid's centre line, and the top
 // ring (when it has any size) is the roof. The outline (when `line_width` > 0) is the bottom and top rings and the line up
@@ -371,7 +412,7 @@ static void DrawSolid(const Newtonoid2d *entity, const Vector2d *footprint, int 
 
 // Every visible entity of a world, in its own lighting: an entity carrying a point light is not lit by it (it sits in
 // or on the body), and an emissive one is unlit (drawn in its own colours), as in the 2D view.
-static void DrawWorldEntities3d(World2d *world, const SceneLight *world_light)
+static void DrawWorldEntities3d(World2d *world, const SceneLight *world_light, Vector2d camera_right)
 {
     const SceneLight *current = NULL; // The lighting last handed to gfx3d (it flushes on a change)
     SceneLight own = {0};
@@ -407,6 +448,14 @@ static void DrawWorldEntities3d(World2d *world, const SceneLight *world_light)
             current = light;
         }
 
+        // A sprite with a texture replaces the whole body (its polygon, extrusion and material), as in the 2D view.
+        const SpriteComponent *sprite = EntityRegistry_GetSprite(entity->id);
+        if (SpriteComponent_HasTexture(sprite))
+        {
+            DrawSprite3d(entity, sprite, camera_right);
+            continue;
+        }
+
         Vector2d footprint[MAX_SHAPE_VERTICES];
         Newtonoid_TransformVertices(entity, footprint, count);
         const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
@@ -423,6 +472,22 @@ static void DrawWorldEntities3d(World2d *world, const SceneLight *world_light)
     }
 }
 
+// The screen's rightward direction in a world's local space (unit length), for upright sprites: the camera's view x axis
+// in source space (the first row of its rotation), taken through the inverse of the world's local-to-root 2D matrix.
+static Vector2d CameraRightInWorld(const Camera2d *camera, const World2d *world)
+{
+    Basis2d basis = Basis_BuildFromRotationScale(camera->rotation, (Vector2d){1.0f, 1.0f});
+    Vector2d right = {basis.u.x, basis.v.x};
+    const Matrix3x3 *m = &world->tunnel.source_to_dest_mtx;
+    float determinant = (m->col1.x * m->col2.y) - (m->col2.x * m->col1.y);
+    if (fabsf(determinant) > 1e-8f)
+    {
+        right = (Vector2d){((m->col2.y * right.x) - (m->col2.x * right.y)) / determinant,
+                           ((-m->col1.y * right.x) + (m->col1.x * right.y)) / determinant};
+    }
+    return VectorNormalize_2d(right);
+}
+
 // One world: its placement, its lighting, then its ground (nested worlds) and its entities.
 static void DrawWorld3d(Universe *universe, World2d *world, Matrix4x4 pixel_projection, bool draw_ground)
 {
@@ -436,7 +501,7 @@ static void DrawWorld3d(Universe *universe, World2d *world, Matrix4x4 pixel_proj
         DrawWorldGround3d(world);
         DrawWorldGridLines3d(world);
     }
-    DrawWorldEntities3d(world, &light);
+    DrawWorldEntities3d(world, &light, CameraRightInWorld(&universe->camera, world));
 }
 
 void UniverseRenderer3d_DrawWorlds(Universe *universe)

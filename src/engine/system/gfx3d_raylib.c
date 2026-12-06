@@ -25,7 +25,9 @@
 #define LINE3D_VS_PATH SHADER_PATH("line3d.vs")
 #define LINE3D_FS_PATH SHADER_PATH("line3d.fs")
 #define LINE3D_MAX_VERTICES 6144                  // Six per line
-#define LINE3D_MIN_W 0.01f                        // An end with a smaller w (on or behind the camera) skips the line
+// Lines are cut where their w (depth in camera distances) drops below this: the near plane of Camera_ViewProjection
+// (CAMERA_NEAR_DEPTH_RATIO), so a cut end is still a sensible pixel and the depth test keeps it.
+#define LINE3D_MIN_W 0.11f // A little inside the near plane (0.1), so the line's depth pull keeps it in front of it
 
 // One vertex as the shader reads it (vertexPosition, vertexTexCoord, vertexColor, vertexNormal).
 typedef struct Lit3dVertex
@@ -303,14 +305,29 @@ void Gfx3d_DrawLine(Vector3d start, Vector3d end, float width, ColourRgba colour
     // Never thinner than the 2D view's floor: inside a low-res layer that is one retro pixel, without which a thin line
     // falls between pixel centres and breaks into dashes.
     width = fmaxf(width, Gfx_GetMinLineWidth());
-    // Skip a line with an end on or behind the camera (its pixel would be meaningless).
+    // Cut the line where it passes the near limit (w = LINE3D_MIN_W) instead of dropping it, so a long line running
+    // toward and past the camera still shows its visible part; a line wholly behind is skipped. w is affine along the
+    // segment, so the crossing is at t = (min - w0) / (w1 - w0).
     float w_start = 0.0f;
     float w_end = 0.0f;
     Matrix4x4_TransformPoint(lit3d_transform, start, &w_start);
     Matrix4x4_TransformPoint(lit3d_transform, end, &w_end);
-    if (w_start < LINE3D_MIN_W || w_end < LINE3D_MIN_W)
+    if (w_start < LINE3D_MIN_W && w_end < LINE3D_MIN_W)
     {
         return;
+    }
+    if (w_start < LINE3D_MIN_W || w_end < LINE3D_MIN_W)
+    {
+        float t = (LINE3D_MIN_W - w_start) / (w_end - w_start);
+        Vector3d crossing = VectorSum_3d(start, VectorScale_3d(VectorDiff_3d(end, start), t));
+        if (w_start < LINE3D_MIN_W)
+        {
+            start = crossing;
+        }
+        else
+        {
+            end = crossing;
+        }
     }
     if (line3d_count + 6 > LINE3D_MAX_VERTICES)
     {
