@@ -376,6 +376,191 @@ Vector3d Camera_GetHeightColumn(const Camera2d *cam, Matrix3x3 viewport_to_pixel
         (viewport_to_pixel.col1.z * centred.x) + (viewport_to_pixel.col2.z * centred.y) + (viewport_to_pixel.col3.z * centred.z)};
 }
 
+// ---- The same camera in 3D ------------------------------------------------------------------------------------------
+
+// Half the camera's view size in view units (the viewport centre UpdateCameraFull uses is this from the view's origin).
+static Vector2d Camera_ViewHalfSize(const Camera2d *cam)
+{
+    return (Vector2d){(cam->tunnel.source_frame->local_max.x - cam->tunnel.source_frame->local_min.x) * 0.5f,
+                      (cam->tunnel.source_frame->local_max.y - cam->tunnel.source_frame->local_min.y) * 0.5f};
+}
+
+Matrix4x4 Camera_ViewProjection(const Camera2d *cam)
+{
+    if (!cam || !cam->tunnel.source_frame)
+    {
+        return IDENTITY_MATRIX_4x4;
+    }
+
+    // View transform, exactly as UpdateCameraFull builds it for the ground: rotate and zoom about the focus, so view
+    // X, Y are basis * (p - focus); heights are zoomed the same way (one source unit of height is `zoom` view units,
+    // as ResolveWorldHeightColumn scales the height column), measured from the focus height.
+    Basis2d basis = Basis_BuildFromRotationScale(cam->rotation, (Vector2d){cam->zoom, cam->zoom});
+    Vector2d focus = cam->source_focus_coords;
+    Matrix4x4 view = {
+        (Vector4d){basis.u.x, basis.u.y, 0.0f, 0.0f},
+        (Vector4d){basis.v.x, basis.v.y, 0.0f, 0.0f},
+        (Vector4d){0.0f, 0.0f, cam->zoom, 0.0f},
+        (Vector4d){-focus.x * basis.u.x - focus.y * basis.v.x, -focus.x * basis.u.y - focus.y * basis.v.y,
+                   -cam->focus_height * cam->zoom, 1.0f}};
+
+    // Projection. The 2D view sends view (X, Y, Z) to (X, Y cos t - Z sin t) / w with w = 1 - (Y sin t + Z cos t) / d,
+    // then adds the view centre (Camera_GetHeightColumn). Here the same numerators are scaled to -1 .. 1 by the view's
+    // half size, with y flipped (screen y grows downward, clip y upward), and the same w. Depth: w is the point's depth
+    // from the camera in units of d, so with D = d * w, depth -1 .. 1 over D = n .. f is z / w = a + b / D, i.e.
+    // z = a * w + b / d.
+    float d = cam->distance > 0.0f ? cam->distance : CAMERA_DEFAULT_DISTANCE;
+    float n = CAMERA_NEAR_DEPTH_RATIO * d;
+    float f = CAMERA_FAR_DEPTH_RATIO * d;
+    Vector2d half = Camera_ViewHalfSize(cam);
+    Matrix4x4 projection;
+    if (cam->tilt > CAMERA_TILT_EPSILON)
+    {
+        float c = cosf(cam->tilt);
+        float s = sinf(cam->tilt);
+        float a = (f + n) / (f - n);
+        float b = -2.0f * n * f / (f - n);
+        // Rows, written as columns: x_clip = X / half.x; y_clip = -(Y c - Z s) / half.y; z_clip = a * w + b / d;
+        // w_clip = 1 - (Y s + Z c) / d.
+        projection = (Matrix4x4){(Vector4d){1.0f / half.x, 0.0f, 0.0f, 0.0f},
+                                 (Vector4d){0.0f, -c / half.y, -a * s / d, -s / d},
+                                 (Vector4d){0.0f, s / half.y, -a * c / d, -c / d},
+                                 (Vector4d){0.0f, 0.0f, a + b / d, 1.0f}};
+    }
+    else
+    {
+        // Flat: orthographic top-down, as the 2D view (height moves nothing on screen). The camera sits d above the
+        // focus, so a point's depth is D = d - Z, mapped linearly to -1 .. 1 over n .. f.
+        projection = (Matrix4x4){(Vector4d){1.0f / half.x, 0.0f, 0.0f, 0.0f},
+                                 (Vector4d){0.0f, -1.0f / half.y, 0.0f, 0.0f},
+                                 (Vector4d){0.0f, 0.0f, -2.0f / (f - n), 0.0f},
+                                 (Vector4d){0.0f, 0.0f, 2.0f * (d - n) / (f - n) - 1.0f, 1.0f}};
+    }
+    return Matrix4x4_Multiply(projection, view);
+}
+
+Vector2d Camera_ProjectPoint3d(const Camera2d *cam, Vector3d point, Matrix3x3 viewport_to_pixel, bool *out_in_front)
+{
+    float w = 0.0f;
+    Vector3d ndc = Matrix4x4_TransformPoint(Camera_ViewProjection(cam), point, &w);
+    if (out_in_front)
+    {
+        *out_in_front = w > 0.0f;
+    }
+    if (!cam || !cam->tunnel.source_frame)
+    {
+        return ZERO_VECTOR_2D;
+    }
+    // Clip -1 .. 1 back to view units around the view centre (y flipped back to screen-down), then to pixels.
+    Vector2d half = Camera_ViewHalfSize(cam);
+    Vector2d view_point = {half.x + ndc.x * half.x, half.y - ndc.y * half.y};
+    return TransformCoordinates(viewport_to_pixel, view_point);
+}
+
+Ray3d Camera_ScreenRay(const Camera2d *cam, Vector2d pixel, Matrix3x3 pixel_to_viewport)
+{
+    Ray3d ray = {ZERO_VECTOR_3D, (Vector3d){0.0f, 0.0f, -1.0f}};
+    Matrix4x4 inverse;
+    if (!cam || !cam->tunnel.source_frame || !Matrix4x4_Invert(Camera_ViewProjection(cam), &inverse))
+    {
+        return ray;
+    }
+    // The pixel in clip coordinates, then unprojected at the near and far depths; the ray joins the two points.
+    Vector2d half = Camera_ViewHalfSize(cam);
+    Vector2d view_point = TransformCoordinates(pixel_to_viewport, pixel);
+    float x = (view_point.x - half.x) / half.x;
+    float y = (half.y - view_point.y) / half.y;
+    Vector3d near_point = Matrix4x4_TransformPoint(inverse, (Vector3d){x, y, -1.0f}, NULL);
+    Vector3d far_point = Matrix4x4_TransformPoint(inverse, (Vector3d){x, y, 1.0f}, NULL);
+    ray.origin = near_point;
+    ray.direction = VectorNormalize_3d(VectorDiff_3d(far_point, near_point));
+    return ray;
+}
+
+// The pixel the 2D path puts source point (x, y) at height h on: the ground mapping plus h * zoom height columns, then
+// the homogeneous divide. *out_w receives the divide's w (<= 0: behind the camera).
+static Vector2d Camera_ProjectPoint2d(const Camera2d *cam, Matrix3x3 viewport_to_pixel, Vector3d point, float *out_w)
+{
+    Matrix3x3 m = MatrixMultiply_3x3_3x3(viewport_to_pixel, cam->tunnel.source_to_dest_mtx);
+    Vector3d column = Camera_GetHeightColumn(cam, viewport_to_pixel);
+    float h = point.z * cam->zoom;
+    float hx = m.col1.x * point.x + m.col2.x * point.y + m.col3.x + h * column.x;
+    float hy = m.col1.y * point.x + m.col2.y * point.y + m.col3.y + h * column.y;
+    float hw = m.col1.z * point.x + m.col2.z * point.y + m.col3.z + h * column.z;
+    *out_w = hw;
+    return (fabsf(hw) > 1e-8f) ? (Vector2d){hx / hw, hy / hw} : (Vector2d){hx, hy};
+}
+
+float Camera_VerifyProjection(const Camera2d *cam, Matrix3x3 viewport_to_pixel)
+{
+    if (!cam || !cam->tunnel.source_frame)
+    {
+        return 0.0f;
+    }
+    // A private copy whose matrices UpdateCameraFull can rebuild without touching the real camera's frame.
+    Camera2d probe = *cam;
+    Frame2d probe_frame = *cam->tunnel.source_frame;
+    probe.tunnel.source_frame = &probe_frame;
+    probe.focus_height = 0.0f; // The 2D path measures heights from the ground
+    Matrix3x3 pixel_to_viewport = MatrixInvert_3x3(viewport_to_pixel);
+
+    static const float tilts[] = {0.0f, 0.3f, 0.8f, 1.2f, CAMERA_MAX_TILT};
+    static const float yaws[] = {0.0f, 0.7f, -2.1f};
+    static const float distances[] = {CAMERA_MIN_DISTANCE * 3.0f, CAMERA_DEFAULT_DISTANCE, 80.0f};
+    static const float heights[] = {0.0f, 0.5f, 2.0f};
+    float worst_pixel = 0.0f;
+    float worst_ground = 0.0f;
+    int samples = 0;
+    for (size_t ti = 0; ti < sizeof tilts / sizeof tilts[0]; ti++)
+    {
+        for (size_t yi = 0; yi < sizeof yaws / sizeof yaws[0]; yi++)
+        {
+            for (size_t di = 0; di < sizeof distances / sizeof distances[0]; di++)
+            {
+                probe.tilt = tilts[ti];
+                probe.rotation = yaws[yi];
+                probe.distance = distances[di];
+                UpdateCameraFull(&probe);
+                // Sample a grid around the focus within the view (in source units: view half size over zoom).
+                Vector2d half = Camera_ViewHalfSize(&probe);
+                float zoom = probe.zoom > 0.0f ? probe.zoom : 1.0f;
+                for (int gx = -2; gx <= 2; gx++)
+                {
+                    for (int gy = -2; gy <= 2; gy++)
+                    {
+                        for (size_t hi = 0; hi < sizeof heights / sizeof heights[0]; hi++)
+                        {
+                            Vector3d point = {probe.source_focus_coords.x + gx * 0.3f * half.x / zoom,
+                                              probe.source_focus_coords.y + gy * 0.3f * half.y / zoom, heights[hi]};
+                            float w2 = 0.0f;
+                            bool in_front = false;
+                            Vector2d expected = Camera_ProjectPoint2d(&probe, viewport_to_pixel, point, &w2);
+                            Vector2d actual = Camera_ProjectPoint3d(&probe, point, viewport_to_pixel, &in_front);
+                            if (w2 < 0.05f || !in_front)
+                            {
+                                continue; // Near or behind the camera: neither path is meaningful there
+                            }
+                            samples++;
+                            worst_pixel = fmaxf(worst_pixel, VectorMagnitude_2d(VectorDiff_2d(expected, actual)));
+                            // A ground point's pixel, cast back as a ray, must meet the ground where it started.
+                            float t = 0.0f;
+                            Ray3d ray = Camera_ScreenRay(&probe, expected, pixel_to_viewport);
+                            if (heights[hi] == 0.0f && Ray3d_IntersectPlane(ray, GROUND_PLANE_3D, &t))
+                            {
+                                Vector3d hit = Ray3d_PointAt(ray, t);
+                                worst_ground = fmaxf(worst_ground, hypotf(hit.x - point.x, hit.y - point.y));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    LOG_INFO("CAMERA 3D: projection matches the ground mapping to %.4f px, screen rays to %.5f units (%d samples)\n",
+             worst_pixel, worst_ground, samples);
+    return worst_pixel;
+}
+
 // This function calculates the camera's view box in coordinates based on the provided transformation.
 // The viewport region constrains the area of interest, and the transformation matrix maps camera coordinates to pixel coordinates. The function returns a CameraViewBox struct containing the origin and dimensions of the camera's view in source space.
 CameraViewBox GetCameraView(Camera2d *cam, ViewportRegion viewport, Matrix3x3 M_cam_to_pixel)

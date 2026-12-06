@@ -7,6 +7,7 @@
 #define CAMERA_H
 #include "common/common.h"
 #include "math/coordinate_space.h"
+#include "math/cvectors3d.h" // Matrix4x4, Ray3d (the camera in 3D)
 
 // Forward declaration - full definition included at end of file
 typedef struct ViewportRegion ViewportRegion;
@@ -48,6 +49,9 @@ typedef struct Camera2d
     // matrix then becomes projective. The default (zero) keeps every existing camera top-down.
     float tilt;                   // Radians away from straight-down, 0 .. CAMERA_MAX_TILT
     float distance;               // Camera distance from the focus in view units; <= 0 = CAMERA_DEFAULT_DISTANCE
+    // Height (source-space units, z up) of the point the camera looks at. The 2D view keeps it 0, so its ground
+    // mapping is unchanged; the 3D view functions below (Camera_ViewProjection ..) use it.
+    float focus_height;
 
     // Your framing and matrix data goes here
     Frame2d frame;
@@ -122,6 +126,29 @@ void UpdateCameraFull(Camera2d *cam);
 // pixels.) iewport_to_pixel is the game viewport's source-to-dest matrix. Returns the zero vector for a flat
 // top-down camera, where nothing rises.
 Vector3d Camera_GetHeightColumn(const Camera2d *cam, Matrix3x3 viewport_to_pixel);
+// ---- The same camera in 3D ------------------------------------------------------------------------------------------
+// The tilted camera is an exact pinhole camera (see Camera_GetHeightColumn), so its orbit settings (focus and
+// focus_height, rotation, zoom, tilt, distance) also define a 3D view-projection. A point is (x, y, z) in the camera's
+// source space with z the height in the same units (z up), and it lands on the same pixel as the 2D ground mapping
+// plus height column puts it. A flat camera (tilt 0) is an orthographic top-down projection, as the 2D view is.
+
+// The 4x4 view-projection matrix: source space (x, y, z) to OpenGL-style clip space (x right and y up in -1 .. 1 over
+// the camera's view, depth -1 at the near plane to 1 at the far one, CAMERA_NEAR / FAR_DEPTH_RATIO camera distances).
+Matrix4x4 Camera_ViewProjection(const Camera2d *cam);
+
+// The pixel that source-space point `point` projects to through `viewport_to_pixel` (the game viewport's source-to-dest
+// matrix). *out_in_front (may be NULL) is false for a point on or behind the camera, whose pixel is meaningless.
+Vector2d Camera_ProjectPoint3d(const Camera2d *cam, Vector3d point, Matrix3x3 viewport_to_pixel, bool *out_in_front);
+
+// The ray from the camera through `pixel` into the scene, in source space (origin on the near plane, unit direction).
+// `pixel_to_viewport` is the game viewport's dest-to-source matrix. A flat camera gives a straight-down ray.
+Ray3d Camera_ScreenRay(const Camera2d *cam, Vector2d pixel, Matrix3x3 pixel_to_viewport);
+
+// Check that the 3D functions agree with the 2D ground mapping: projects sample ground and raised points both ways and
+// casts screen rays back to the ground, over a sweep of tilts, yaws and distances on a copy of `cam`. Logs the largest
+// pixel and ground errors and returns the largest pixel error. Read-only for `cam`.
+float Camera_VerifyProjection(const Camera2d *cam, Matrix3x3 viewport_to_pixel);
+
 CameraViewBox GetCameraView(Camera2d *cam, ViewportRegion viewport, Matrix3x3 M_cam_to_pixel);
 // Box (in the source space of space_to_pixel_mtx) covering a viewport's pixel rectangle. A
 // non-positive dimension means the matrix was not invertible and callers must not cull.

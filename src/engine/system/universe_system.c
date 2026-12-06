@@ -295,6 +295,9 @@ void InitUniverseSystem(void)
 
     SyncUniverseCameraToViewport();
     cam_ctrl = CreateCameraController(&G_Universe.camera);
+    // The 3D camera functions (the 3D engine's view) must agree with the 2D ground mapping: checked once at start-up
+    // over a sweep of camera settings and logged (CAMERA 3D: ...).
+    Camera_VerifyProjection(&G_Universe.camera, game_viewport.tunnel.source_to_dest_mtx);
 
     int initial_world_columns = (int)fmaxf(1.0f, ceilf(G_Universe.next_resolution.x));
     int initial_world_rows = (int)fmaxf(1.0f, ceilf(G_Universe.next_resolution.y));
