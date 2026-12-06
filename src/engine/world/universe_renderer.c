@@ -562,7 +562,7 @@ void UniverseRenderer_Draw(Universe *universe, CameraViewBox camera_view, Matrix
     {
         // The 3D view: the same worlds as real 3D geometry with depth (world_renderer3d.c), instead of the grid and
         // the projected shapes below.
-        UniverseRenderer3d_DrawWorlds(universe);
+        UniverseRenderer3d_DrawWorlds(universe, camera_view, &world_colours, universe_grid_cell_size);
         DrawUniverseCameraMarker(universe, camera_to_pixel_mtx);
         DrawUniverseDebugOverlays();
         return;

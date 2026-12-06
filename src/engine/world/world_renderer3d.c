@@ -114,6 +114,10 @@ static void DrawWorldGround3d(World2d *world)
     }
 }
 
+// The universe grid's line widths in window pixels, as the 2D view draws them: its lines and its axes.
+#define UNIVERSE_GRID_LINE_WIDTH_PX 1.0f
+#define UNIVERSE_AXIS_WIDTH_PX 2.5f
+
 // Grid line widths in window pixels, as the 2D view draws them: cell lines and the bold world border.
 #define GRID_LINE_WIDTH_PX 1.0f
 #define GRID_BORDER_WIDTH_PX 3.0f
@@ -504,13 +508,53 @@ static void DrawWorld3d(Universe *universe, World2d *world, Matrix4x4 pixel_proj
     DrawWorldEntities3d(world, &light, CameraRightInWorld(&universe->camera, world));
 }
 
-void UniverseRenderer3d_DrawWorlds(Universe *universe)
+// The universe grid under the worlds, in source space as the 2D view draws it: a line every `cell_size` across the visible
+// part of the universe (`view`, the camera's view box) in the grid line colour, and the x and y axes in their colours.
+// Drawn without writing depth, so the worlds' floors and solids drawn after paint over it, as in the 2D view.
+static void DrawUniverseGrid3d(const Universe *universe, CameraViewBox view, const UIWorldColours *colours,
+                               float cell_size)
+{
+    float half_w = universe->resolution.x * 0.5f;
+    float half_h = universe->resolution.y * 0.5f;
+    float min_x = fmaxf(view.origin.x, -half_w);
+    float max_x = fminf(view.origin.x + view.dimensions.x, half_w);
+    float min_y = fmaxf(view.origin.y, -half_h);
+    float max_y = fminf(view.origin.y + view.dimensions.y, half_h);
+    if (cell_size <= 0.0f || min_x > max_x || min_y > max_y)
+    {
+        return;
+    }
+    Gfx3d_SetDepthWrite(false);
+    for (float x = floorf(min_x / cell_size) * cell_size; x <= max_x; x += cell_size)
+    {
+        Gfx3d_DrawLine((Vector3d){x, min_y, 0.0f}, (Vector3d){x, max_y, 0.0f}, UNIVERSE_GRID_LINE_WIDTH_PX,
+                       colours->grid_line);
+    }
+    for (float y = floorf(min_y / cell_size) * cell_size; y <= max_y; y += cell_size)
+    {
+        Gfx3d_DrawLine((Vector3d){min_x, y, 0.0f}, (Vector3d){max_x, y, 0.0f}, UNIVERSE_GRID_LINE_WIDTH_PX,
+                       colours->grid_line);
+    }
+    Gfx3d_DrawLine((Vector3d){min_x, 0.0f, 0.0f}, (Vector3d){max_x, 0.0f, 0.0f}, UNIVERSE_AXIS_WIDTH_PX, colours->axis_x);
+    Gfx3d_DrawLine((Vector3d){0.0f, min_y, 0.0f}, (Vector3d){0.0f, max_y, 0.0f}, UNIVERSE_AXIS_WIDTH_PX, colours->axis_y);
+    Gfx3d_SetDepthWrite(true);
+}
+
+void UniverseRenderer3d_DrawWorlds(Universe *universe, CameraViewBox view, const UIWorldColours *colours,
+                                   float grid_cell_size)
 {
     if (!universe || !Gfx3d_Begin())
     {
         return;
     }
     Matrix4x4 pixel_projection = Camera_PixelProjection(&universe->camera, game_viewport.tunnel.source_to_dest_mtx);
+
+    // The universe grid first (source space: the root world's frame), under everything.
+    Gfx3d_SetTransform(pixel_projection);
+    if (colours)
+    {
+        DrawUniverseGrid3d(universe, view, colours, grid_cell_size);
+    }
 
     // Nested worlds in draw order (parents first), then the root world's own entities. The depth buffer sorts
     // everything, so the order only matters for equal depths.

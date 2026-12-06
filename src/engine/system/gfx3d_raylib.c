@@ -49,6 +49,7 @@ static int lit3d_count = 0;
 static Matrix4x4 lit3d_transform;  // World-local to pixels (homogeneous), from the engine
 static Matrix lit3d_frame_mvp;     // The frame's 2D pixel transform when the pass began
 static SceneLight lit3d_light;
+static bool lit3d_depth_write = true;  // Whether the pending draws write depth (Gfx3d_SetDepthWrite)
 static unsigned int lit3d_texture = 0; // GPU texture of the buffered triangles (the default white one when plain)
 
 // Uniform locations, looked up once per load.
@@ -367,11 +368,29 @@ bool Gfx3d_Begin(void)
     lit3d_transform = IDENTITY_MATRIX_4x4;
     lit3d_light = SceneLight_Unlit();
     lit3d_texture = rlGetTextureIdDefault();
+    lit3d_depth_write = true;
     lit3d_count = 0;
     rlEnableDepthTest();
     rlEnableDepthMask();
     lit3d_in_pass = true;
     return true;
+}
+
+void Gfx3d_SetDepthWrite(bool enabled)
+{
+    if (lit3d_in_pass && enabled != lit3d_depth_write)
+    {
+        Gfx3d_FlushAll(); // The pending draws keep the setting they were made with
+        lit3d_depth_write = enabled;
+        if (enabled)
+        {
+            rlEnableDepthMask();
+        }
+        else
+        {
+            rlDisableDepthMask();
+        }
+    }
 }
 
 void Gfx3d_SetTransform(Matrix4x4 local_to_pixel)
@@ -427,6 +446,7 @@ void Gfx3d_End(void)
         return;
     }
     Gfx3d_FlushAll();
+    rlEnableDepthMask(); // Back to the default for whatever draws next
     rlDisableDepthTest();
     lit3d_in_pass = false;
 }

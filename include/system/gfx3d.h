@@ -43,6 +43,10 @@ void Gfx3d_SetTransform(Matrix4x4 local_to_pixel);
 // The lighting of the triangles that follow (point lights in the same world-local space as the positions).
 void Gfx3d_SetLight(const SceneLight *light);
 
+// Whether the triangles and lines that follow write depth (on by default). Off draws an underlay that is depth-tested
+// but leaves the depth buffer alone, so whatever is drawn after paints over it (the universe grid under the worlds).
+void Gfx3d_SetDepthWrite(bool enabled);
+
 // One triangle (either winding; both sides are drawn), textured from `texture` (modulated by the vertex colours) or plain
 // with INVALID_TEXTURE_ID.
 void Gfx3d_DrawTriangle(TextureId texture, const Gfx3dVertex *a, const Gfx3dVertex *b, const Gfx3dVertex *c);

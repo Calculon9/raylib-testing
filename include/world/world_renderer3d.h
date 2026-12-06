@@ -1,6 +1,8 @@
 #ifndef WORLD_RENDERER3D_H
 #define WORLD_RENDERER3D_H
 
+#include "camera/camera.h"     // CameraViewBox
+#include "system/ui_palette.h" // UIWorldColours
 #include "world/universe.h"
 
 // The 3D view (Camera2d.view_3d): draw every visible world as real 3D geometry through gfx3d.h, depth-tested, with the
@@ -11,8 +13,12 @@
 // bodies are unlit. Outlines and grid lines are window-pixel lines, depth-tested (Gfx3d_DrawLine). Surfaces are painted
 // by the entity's MATERIAL as in the 2D view (the same slots and texture coordinates: WorldRenderer_* and
 // ExtrusionTexCoords_*), and cells by their tile's colour or texture. A sprite with a texture replaces the body: flat on the ground
-// turned with the body, or upright as a billboard facing along the view. Not drawn yet: the light map's ground discs and
-// shadows, the universe grid.
-void UniverseRenderer3d_DrawWorlds(Universe *universe);
+// turned with the body, or upright as a billboard facing along the view. The universe grid and axes lie under everything
+// (drawn first, without writing depth, so the worlds paint over them as in the 2D view). Not drawn yet: the light map's
+// ground discs and shadows.
+// `view` is the camera's view box (GetCameraView) and `colours` the world colours, for the universe grid under the worlds,
+// a line every `grid_cell_size` units.
+void UniverseRenderer3d_DrawWorlds(Universe *universe, CameraViewBox view, const UIWorldColours *colours,
+                                   float grid_cell_size);
 
 #endif // WORLD_RENDERER3D_H
