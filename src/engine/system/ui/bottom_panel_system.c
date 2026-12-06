@@ -5,14 +5,15 @@ BOTTOM PANEL SYSTEM MODULE (implementation)
 The bottom host (bottom_panel.xml on bottom_panel_viewport): everything about how the world is drawn.
 *
 STYLES tab: two pickers, one for the render style and one for the effects preset. Each has a chip per
-catalogue entry, a Name field, SAVE AS and REVERT (Picker_* below, one implementation for both).
+catalogue entry, a Name field and SAVE AS (Picker_* below, one implementation for both).
 SETTINGS tab: every setting of the live style (post_process.h). EFFECTS tab: every setting of the live
 effects. Both are shown and edited through their settings table (PostFX_Fields / PostFX_EffectsFields)
 by one implementation (Values_* below), so the tabs carry no code per setting.
 *
-Editing a style value makes a custom look (no style chip is then highlighted) and turns the pass on,
-so it shows at once; editing an effects value makes custom effects in the same way. Neither is saved
-until SAVE AS.
+What the tabs show is always what is applied: OFF is the neutral values (not a switch that hides
+others), a choice chip is lit only while its choice is in effect, and the lit style or preset chip is
+the one the values came from, marked "*" while edited (clicking it again drops the edits). Edits show
+at once and are not saved until SAVE AS.
 *
 **********************************************************************************************/
 #include "system/ui/bottom_panel_system.h"
@@ -60,11 +61,10 @@ static void Values_ReadStyle(LiveValues *out)
     out->params = PostFX_GetParams();
 }
 
-// Replace the live style values (clamped), and turn the pass on so the change shows at once.
+// Replace the live style values (clamped); any look but the neutral one goes through the pass, so it shows at once.
 static void Values_WriteStyle(const LiveValues *in)
 {
     PostFX_SetParams(&in->params);
-    PostFX_SetEnabled(true);
 }
 
 // Copy the live effects into `out`.
@@ -179,7 +179,8 @@ static bool Values_Write(int key, BindingValue value)
     return true;
 }
 
-// Query for a choice chip's highlight: 1 while its setting has that choice.
+// Query for a choice chip's highlight: 1 while its setting has that choice and the choice is in effect (the dither
+// type, for example, only while the dither has strength), so a lit chip always means "this is being applied".
 static BindingValue Values_QueryChoice(int key)
 {
     const ValueSet *set = NULL;
@@ -189,7 +190,10 @@ static BindingValue Values_QueryChoice(int key)
     {
         LiveValues values;
         set->read(&values);
-        value = *(const int *)((const unsigned char *)&values + field->offset);
+        if (!field->active || field->active(&values))
+        {
+            value = *(const int *)((const unsigned char *)&values + field->offset);
+        }
     }
     return (BindingValue){ .type = BIND_INT, .as.i = (value == key % VALUES_CHIP_STRIDE) ? 1 : 0 };
 }
@@ -275,15 +279,19 @@ static UIBinding Values_ResolveBinding(ValueSetId set_id, const char *key)
 // Pickers: the STYLES tab
 // ----------------------------------------------------------------------------------------
 // A picker is one catalogue's chips ("<chip prefix><n>", one per possible entry, the unused slots hidden), its Name
-// field (bound as "<binding>") and its SAVE AS / REVERT buttons. A chip's key is picker x PICKER_STRIDE + entry index.
+// field (bound as "<binding>") and its SAVE AS button. A chip's key is picker x PICKER_STRIDE + entry index.
+//
+// The lit chip is the BASE entry: the one the live values were last set from (clicked, or the start-up choice). While
+// the values have been edited since, its label carries a "*"; clicking it again applies it afresh, dropping the edits
+// (so no separate revert or reset button is needed).
 
 #define PICKER_STRIDE 64    // Above either catalogue's maximum
 #define PICKER_NAME_TEXT 64 // Bytes of the typed name (longer than a name may be, so an over-long one is reported)
+#define PICKER_LABEL_TEXT (STYLE_LABEL_MAX + 2) // A chip's text: its label and the edited mark
 
 // Picker adapters: the style catalogue.
 static int Picker_StyleCount(void) { return StyleCatalogue_Count(); }
 static const char *Picker_StyleLabel(int index) { return StyleCatalogue_Get(index)->label; }
-static int Picker_StyleChosen(void) { return GraphicsSettings_Get()->render_style; }
 
 // Save the live style values under `name`; returns the saved style's index, or -1.
 static int Picker_StyleSave(const char *name)
@@ -295,7 +303,6 @@ static int Picker_StyleSave(const char *name)
 // Picker adapters: the effects catalogue.
 static int Picker_EffectsCount(void) { return EffectsCatalogue_Count(); }
 static const char *Picker_EffectsLabel(int index) { return EffectsCatalogue_Get(index)->label; }
-static int Picker_EffectsChosen(void) { return GraphicsSettings_Get()->effects; }
 
 // Save the live effects under `name`; returns the saved preset's index, or -1.
 static int Picker_EffectsSave(const char *name)
@@ -314,37 +321,39 @@ typedef enum PickerId
 // One picker: its markup ids and the catalogue it shows.
 typedef struct Picker
 {
-    const char *chip_prefix; // "style_" / "effects_" (then the slot number)
+    const char *chip_prefix;  // "style_" / "effects_" (then the slot number)
     const char *name_binding; // "style.save_name" / "fx.save_name"
     const char *save_id;
-    const char *revert_id;
-    int slots;                  // Chip slots in the markup (the catalogue's maximum)
-    int (*count)(void);         // Entries in the catalogue
-    const char *(*label)(int);  // An entry's chip text
-    int (*current)(void);       // The entry the live values equal (or POSTFX_STYLE_CUSTOM)
-    void (*choose)(int);        // Apply an entry and remember it as the chosen one
-    int (*chosen)(void);        // The chosen entry (REVERT applies it again)
-    int (*save)(const char *);  // Save the live values under a name; the entry's index or -1
+    int slots;                 // Chip slots in the markup (the catalogue's maximum)
+    int (*count)(void);        // Entries in the catalogue
+    const char *(*label)(int); // An entry's chip text
+    int (*base)(void);         // The entry the live values were last set from
+    bool (*edited)(void);      // Whether the live values have been edited since
+    void (*choose)(int);       // Apply an entry (its values afresh) and remember it as the chosen one
+    int (*save)(const char *); // Save the live values under a name; the entry's index or -1
 } Picker;
 
 static const Picker pickers[PICKER_COUNT] = {
-    {"style_", "style.save_name", "style_save", "style_revert", STYLE_CATALOGUE_MAX, Picker_StyleCount,
-     Picker_StyleLabel, PostFX_GetStyle, GraphicsSettings_SetRenderStyle, Picker_StyleChosen, Picker_StyleSave},
-    {"effects_", "fx.save_name", "effects_save", "effects_revert", EFFECTS_CATALOGUE_MAX, Picker_EffectsCount,
-     Picker_EffectsLabel, PostFX_GetEffectsPreset, GraphicsSettings_SetEffects, Picker_EffectsChosen,
-     Picker_EffectsSave},
+    {"style_", "style.save_name", "style_save", STYLE_CATALOGUE_MAX, Picker_StyleCount, Picker_StyleLabel,
+     PostFX_GetBaseStyle, PostFX_StyleEdited, GraphicsSettings_SetRenderStyle, Picker_StyleSave},
+    {"effects_", "fx.save_name", "effects_save", EFFECTS_CATALOGUE_MAX, Picker_EffectsCount, Picker_EffectsLabel,
+     PostFX_GetBaseEffects, PostFX_EffectsEdited, GraphicsSettings_SetEffects, Picker_EffectsSave},
 };
 
 static char picker_names[PICKER_COUNT][PICKER_NAME_TEXT]; // Each Name field's text
+// What each picker's labels last showed (the base entry and whether it was marked edited; -1 = not yet shown), so the
+// labels are only rewritten when that changes.
+static int picker_shown_base[PICKER_COUNT] = {-1, -1};
+static bool picker_shown_edited[PICKER_COUNT];
 
-// Query for a chip's highlight (key = picker x PICKER_STRIDE + entry): 1 while the live values equal its entry.
+// Query for a chip's highlight (key = picker x PICKER_STRIDE + entry): 1 while its entry is the base entry.
 static BindingValue Picker_QueryChip(int key)
 {
     const Picker *picker = &pickers[key / PICKER_STRIDE];
-    return (BindingValue){ .type = BIND_INT, .as.i = (picker->current() == key % PICKER_STRIDE) ? 1 : 0 };
+    return (BindingValue){ .type = BIND_INT, .as.i = (picker->base() == key % PICKER_STRIDE) ? 1 : 0 };
 }
 
-// A chip was clicked: apply its entry and remember it as the chosen one.
+// A chip was clicked: apply its entry afresh (the lit one too: that drops the edits) and remember it as the chosen one.
 static void Picker_HandleChipClick(UIElement *chip)
 {
     if (chip)
@@ -354,17 +363,23 @@ static void Picker_HandleChipClick(UIElement *chip)
     }
 }
 
+// The chip of entry `index` of a picker, or NULL.
+static UIElement *Picker_Chip(UIElement *root, const Picker *picker, int index)
+{
+    char chip_id[24];
+    snprintf(chip_id, sizeof chip_id, "%s%d", picker->chip_prefix, index);
+    return PanelShared_Find(root, "BottomPanel", chip_id);
+}
+
 // Fill one chip slot per catalogue entry (label, click, highlight binding) and hide the rest. Safe to call again when
-// the catalogue changes (each chip's binding is replaced).
+// the catalogue changes (each chip's binding is replaced); the labels are then refreshed on the next draw.
 static void Picker_RegisterChips(UIElement *root, PickerId picker_id)
 {
     const Picker *picker = &pickers[picker_id];
     int count = picker->count();
     for (int i = 0; i < picker->slots && i < PICKER_STRIDE; i++)
     {
-        char chip_id[24];
-        snprintf(chip_id, sizeof chip_id, "%s%d", picker->chip_prefix, i);
-        UIElement *chip = PanelShared_Find(root, "BottomPanel", chip_id);
+        UIElement *chip = Picker_Chip(root, picker, i);
         int key = (int)picker_id * PICKER_STRIDE + i;
         if (i < count)
         {
@@ -373,6 +388,29 @@ static void Picker_RegisterChips(UIElement *root, PickerId picker_id)
         }
         SetEnabledState(chip, i < count);
     }
+    picker_shown_base[picker_id] = -1; // The labels were just reset
+}
+
+// Show the edited mark on the base entry's chip ("SEPIA*") while its values have been edited: rewrites the labels only
+// when the base entry or its edited state has changed since they were last shown.
+static void Picker_RefreshLabels(UIElement *root, PickerId picker_id)
+{
+    const Picker *picker = &pickers[picker_id];
+    int base = picker->base();
+    bool edited = picker->edited();
+    if (base == picker_shown_base[picker_id] && edited == picker_shown_edited[picker_id])
+    {
+        return;
+    }
+    int count = picker->count();
+    for (int i = 0; i < count && i < picker->slots; i++)
+    {
+        char text[PICKER_LABEL_TEXT];
+        snprintf(text, sizeof text, "%s%s", picker->label(i), (i == base && edited) ? "*" : "");
+        PanelShared_SetButtonText(Picker_Chip(root, picker, i), text);
+    }
+    picker_shown_base[picker_id] = base;
+    picker_shown_edited[picker_id] = edited;
 }
 
 // Query for a Name field (key = its picker): the typed text.
@@ -393,9 +431,9 @@ static bool Picker_WriteName(int key, BindingValue value)
 }
 
 // SAVE AS was clicked (the button's picker arrives through interaction_user_data): save the live values under the
-// typed name (capitals made small, spaces made _), then choose the entry, so its chip is highlighted and it is
-// remembered. The chips are re-labelled (the World Manager's style chips too), as a new entry adds a chip. A bad name
-// or a failed save is reported in the log and changes nothing.
+// typed name (capitals made small, spaces made _), then choose the entry, so its chip is lit and it is remembered. The
+// chips are re-labelled (the World Manager's style chips too), as a new entry adds a chip. A bad name or a failed save
+// is reported in the log and changes nothing.
 static void Picker_HandleSaveClick(UIElement *button)
 {
     if (!button)
@@ -427,32 +465,16 @@ static void Picker_HandleSaveClick(UIElement *button)
     }
 }
 
-// REVERT was clicked: apply the chosen entry again, dropping the edits made since.
-static void Picker_HandleRevertClick(UIElement *button)
-{
-    if (button)
-    {
-        const Picker *picker = &pickers[(PickerId)(intptr_t)button->interaction_user_data];
-        picker->choose(picker->chosen());
-    }
-}
-
-// Acquire a picker's elements: its chips and its SAVE AS / REVERT buttons.
+// Acquire a picker's elements: its chips and its SAVE AS button.
 static void Picker_RegisterElements(UIElement *root, PickerId picker_id)
 {
     const Picker *picker = &pickers[picker_id];
     Picker_RegisterChips(root, picker_id);
     UIElement *save = UILoader_FindById(root, picker->save_id);
-    UIElement *revert = UILoader_FindById(root, picker->revert_id);
     if (save)
     {
         save->on_click = Picker_HandleSaveClick;
         save->interaction_user_data = (void *)(intptr_t)picker_id;
-    }
-    if (revert)
-    {
-        revert->on_click = Picker_HandleRevertClick;
-        revert->interaction_user_data = (void *)(intptr_t)picker_id;
     }
 }
 
@@ -536,6 +558,8 @@ void DestroyBottomPanel(void)
     ViewHostSystem_Destroy(panel);
     memset(values_colour_text, 0, sizeof values_colour_text);
     memset(picker_names, 0, sizeof picker_names);
+    picker_shown_base[PICKER_STYLE] = -1;
+    picker_shown_base[PICKER_EFFECTS] = -1;
 }
 
 // Draw the panel (its fields and chips are bound, so the view host's binding refresh keeps them current).
@@ -543,6 +567,8 @@ void DrawBottomPanel(void)
 {
     if (bottom_panel)
     {
+        Picker_RefreshLabels(bottom_panel->root, PICKER_STYLE);
+        Picker_RefreshLabels(bottom_panel->root, PICKER_EFFECTS);
         ViewHostSystem_Draw(bottom_panel);
     }
 }

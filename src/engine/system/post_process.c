@@ -23,8 +23,7 @@
 
 
 static bool post_loaded = false;                       // Shader compiled and ready
-static bool post_enabled = false;                      // Pass on/off
-static PostFxParams live_params = POSTFX_PARAMS(3.0f, 8.0f, 0.5f); // Editable parameters (16-bit look by default)
+static PostFxParams live_params = POSTFX_PARAMS_NEUTRAL; // Editable parameters (OFF until a style is applied)
 
 // ---- The settings table ------------------------------------------------------------------------------------------
 
@@ -37,19 +36,58 @@ static const PostFxChoice s_dither_choices[POSTFX_DITHER_COUNT] = {
 static const PostFxChoice s_grain_choices[POSTFX_GRAIN_COUNT] = {{"mono", "MONO"}, {"colour", "COLOUR"}};
 static const PostFxChoice s_palette_mode_choices[2] = {{"nearest", "NEAREST"}, {"ramp", "RAMP"}};
 
-// One row per setting: key, kind, where it is, range, whole numbers, choices. The keys "pixel", "levels", "dither" and
+// When a choice is in effect (PostFxField.active): each looks at the values of the struct its table describes.
+// How a retro pixel takes its colour only while the pixels are larger than one window pixel.
+static bool SamplingInEffect(const void *values)
+{
+    return ((const PostFxParams *)values)->pixel_size > 1.0f;
+}
+
+// The colour levels (and how they quantise) only while a level is above 1.
+static bool LevelsInEffect(const void *values)
+{
+    const PostFxParams *p = (const PostFxParams *)values;
+    return p->colour_levels > 1.0f || p->levels_rgb[0] > 1.0f || p->levels_rgb[1] > 1.0f || p->levels_rgb[2] > 1.0f;
+}
+
+// The dither pattern only while the dither has strength.
+static bool DitherInEffect(const void *values)
+{
+    return ((const PostFxParams *)values)->dither_strength > 0.0f;
+}
+
+// The grain's colour only while there is grain.
+static bool GrainInEffect(const void *values)
+{
+    return ((const PostFxParams *)values)->grain > 0.0f;
+}
+
+// The palette mapping only while the style has a palette.
+static bool PaletteInEffect(const void *values)
+{
+    return ((const PostFxParams *)values)->palette_count >= 2;
+}
+
+// The mask layout only while the mask has strength.
+static bool MaskInEffect(const void *values)
+{
+    return ((const PostFxEffects *)values)->mask_strength > 0.0f;
+}
+
+// One row per setting: key, kind, where it is, range, whole numbers, choices, when a choice is in effect. The keys "pixel", "levels", "dither" and
 // "palette_mode" are the original styles.json names, so older files still load.
 // TABLE_STRUCT names the struct the table being written describes (the macros read it where they are used).
-#define NUMBER(KEY, MEMBER, MIN, MAX, WHOLE) {KEY, POSTFX_FIELD_NUMBER, offsetof(TABLE_STRUCT, MEMBER), MIN, MAX, WHOLE, NULL, 0}
-#define CHOICE(KEY, MEMBER, CHOICES) \
-    {KEY, POSTFX_FIELD_CHOICE, offsetof(TABLE_STRUCT, MEMBER), 0.0f, 0.0f, false, CHOICES, (int)(sizeof CHOICES / sizeof CHOICES[0])}
-#define COLOUR(KEY, MEMBER) {KEY, POSTFX_FIELD_COLOUR, offsetof(TABLE_STRUCT, MEMBER), 0.0f, 1.0f, false, NULL, 0}
+#define NUMBER(KEY, MEMBER, MIN, MAX, WHOLE) {KEY, POSTFX_FIELD_NUMBER, offsetof(TABLE_STRUCT, MEMBER), MIN, MAX, WHOLE, NULL, 0, NULL}
+// ACTIVE: when the choice is in effect (one of the *InEffect functions above), or NULL for always.
+#define CHOICE(KEY, MEMBER, CHOICES, ACTIVE) \
+    {KEY, POSTFX_FIELD_CHOICE, offsetof(TABLE_STRUCT, MEMBER), 0.0f, 0.0f, false, CHOICES, (int)(sizeof CHOICES / sizeof CHOICES[0]), ACTIVE}
+#define COLOUR(KEY, MEMBER) {KEY, POSTFX_FIELD_COLOUR, offsetof(TABLE_STRUCT, MEMBER), 0.0f, 1.0f, false, NULL, 0, NULL}
 #define TABLE_STRUCT PostFxParams
 static const PostFxField s_fields[] = {
     // Pixels
     NUMBER("pixel", pixel_size, 1.0f, 64.0f, true),
     NUMBER("pixel_aspect", pixel_aspect, 0.25f, 4.0f, false),
-    CHOICE("sampling", sampling, s_sampling_choices),
+    CHOICE("sampling", sampling, s_sampling_choices, SamplingInEffect),
     NUMBER("chroma", chroma, 0.0f, 1.0f, false),
     // Tone
     NUMBER("exposure", exposure, -4.0f, 4.0f, false),
@@ -77,10 +115,10 @@ static const PostFxField s_fields[] = {
     NUMBER("levels_r", levels_rgb[0], 0.0f, 256.0f, false),
     NUMBER("levels_g", levels_rgb[1], 0.0f, 256.0f, false),
     NUMBER("levels_b", levels_rgb[2], 0.0f, 256.0f, false),
-    CHOICE("quantise", quantise, s_quantise_choices),
+    CHOICE("quantise", quantise, s_quantise_choices, LevelsInEffect),
     // Dither
     NUMBER("dither", dither_strength, 0.0f, 2.0f, false),
-    CHOICE("dither_type", dither_type, s_dither_choices),
+    CHOICE("dither_type", dither_type, s_dither_choices, DitherInEffect),
     NUMBER("dither_scale", dither_scale, 1.0f, 16.0f, true),
     NUMBER("dither_rate", dither_rate, 0.0f, 60.0f, false),
     NUMBER("dither_angle", dither_angle, -180.0f, 180.0f, false),
@@ -91,9 +129,9 @@ static const PostFxField s_fields[] = {
     // Grain
     NUMBER("grain", grain, 0.0f, 1.0f, false),
     NUMBER("grain_size", grain_size, 1.0f, 16.0f, true),
-    CHOICE("grain_colour", grain_colour, s_grain_choices),
+    CHOICE("grain_colour", grain_colour, s_grain_choices, GrainInEffect),
     // Palette mapping (the palette colours themselves are not a table setting)
-    CHOICE("palette_mode", palette_mode, s_palette_mode_choices),
+    CHOICE("palette_mode", palette_mode, s_palette_mode_choices, PaletteInEffect),
 };
 #undef TABLE_STRUCT
 
@@ -105,13 +143,13 @@ static const PostFxChoice s_switch_choices[POSTFX_SWITCH_COUNT] = {{"off", "OFF"
 #define TABLE_STRUCT PostFxEffects
 static const PostFxField s_effects_fields[] = {
     // Pattern
-    CHOICE("pattern", pattern, s_pattern_choices),
+    CHOICE("pattern", pattern, s_pattern_choices, NULL),
     NUMBER("pattern_spacing", pattern_spacing, 1.0f, 64.0f, true),
     NUMBER("pattern_thickness", pattern_thickness, 0.5f, 32.0f, false),
     NUMBER("pattern_angle", pattern_angle, -180.0f, 180.0f, false),
     NUMBER("pattern_dark", pattern_dark, 0.0f, 1.0f, false),
     // Mask
-    CHOICE("mask", mask, s_mask_choices),
+    CHOICE("mask", mask, s_mask_choices, MaskInEffect),
     NUMBER("mask_width", mask_width, 1.0f, 8.0f, true),
     NUMBER("mask_strength", mask_strength, 0.0f, 0.5f, false),
     // Vignette
@@ -129,7 +167,7 @@ static const PostFxField s_effects_fields[] = {
     // Cel
     NUMBER("cel_bands", cel_bands, 0.0f, 8.0f, true),
     // Custom filter
-    CHOICE("custom", custom, s_switch_choices),
+    CHOICE("custom", custom, s_switch_choices, NULL),
     NUMBER("custom_p1", custom_params[0], -100.0f, 100.0f, false),
     NUMBER("custom_p2", custom_params[1], -100.0f, 100.0f, false),
     NUMBER("custom_p3", custom_params[2], -100.0f, 100.0f, false),
@@ -260,24 +298,29 @@ void PostFX_SetEffects(const PostFxEffects *effects)
     }
 }
 
+static int base_effects = STYLE_INDEX_OFF; // The effects preset the live effects were last set from
+
 void PostFX_SetEffectsPreset(int preset)
 {
     const EffectsPreset *found = EffectsCatalogue_Get(preset);
-    static const PostFxEffects off = POSTFX_EFFECTS_NEUTRAL;
-    live_effects = found ? found->effects : off;
+    if (!found)
+    {
+        preset = STYLE_INDEX_OFF;
+        found = EffectsCatalogue_Get(preset); // OFF: every effect off
+    }
+    live_effects = found->effects;
+    base_effects = preset;
 }
 
-int PostFX_GetEffectsPreset(void)
+int PostFX_GetBaseEffects(void)
 {
-    int count = EffectsCatalogue_Count();
-    for (int i = 0; i < count; i++)
-    {
-        if (PostFX_EffectsEqual(&live_effects, &EffectsCatalogue_Get(i)->effects))
-        {
-            return i;
-        }
-    }
-    return POSTFX_STYLE_CUSTOM;
+    return base_effects;
+}
+
+bool PostFX_EffectsEdited(void)
+{
+    const EffectsPreset *base = EffectsCatalogue_Get(base_effects);
+    return !base || !PostFX_EffectsEqual(&live_effects, &base->effects);
 }
 
 // The look of one layer of the scene: whether it goes through the low-res pass, and with which parameters.
@@ -347,43 +390,43 @@ void PostFX_Shutdown(void)
     layer_active = false;
 }
 
-void PostFX_SetStyle(int style)
+// True when a look changes the image at all: anything but the neutral values (OFF). A neutral look is drawn straight
+// to the screen, so OFF costs nothing; there is no separate on / off switch to get out of step with the values.
+static bool ParamsActive(const PostFxParams *params)
 {
-    const RenderStyle *preset = (style > POSTFX_STYLE_OFF) ? StyleCatalogue_Get(style) : NULL;
-    if (!preset)
-    {
-        post_enabled = false; // OFF (or invalid): off, live values kept so the tab keeps showing them.
-    }
-    else
-    {
-        live_params = preset->params;
-        post_enabled = true;
-    }
-    LOG_INFO("POSTFX: style %d (shader loaded: %s)", (int)PostFX_GetStyle(), post_loaded ? "yes" : "NO");
+    static const PostFxParams neutral = POSTFX_PARAMS_NEUTRAL;
+    return !PostFX_ParamsEqual(params, &neutral);
 }
 
-int PostFX_GetStyle(void)
+static int base_style = POSTFX_STYLE_OFF; // The style the live values were last set from
+
+void PostFX_SetStyle(int style)
 {
-    if (!post_enabled)
+    const RenderStyle *preset = StyleCatalogue_Get(style);
+    if (!preset)
     {
-        return POSTFX_STYLE_OFF;
+        style = POSTFX_STYLE_OFF;
+        preset = StyleCatalogue_Get(style); // OFF: the neutral values
     }
-    int count = StyleCatalogue_Count();
-    for (int i = POSTFX_STYLE_OFF + 1; i < count; i++)
-    {
-        if (PostFX_ParamsEqual(&live_params, &StyleCatalogue_Get(i)->params))
-        {
-            return i;
-        }
-    }
-    return POSTFX_STYLE_CUSTOM;
+    live_params = preset->params;
+    base_style = style;
+    LOG_INFO("POSTFX: style %d (shader loaded: %s)", style, post_loaded ? "yes" : "NO");
+}
+
+int PostFX_GetBaseStyle(void)
+{
+    return base_style;
+}
+
+bool PostFX_StyleEdited(void)
+{
+    const RenderStyle *base = StyleCatalogue_Get(base_style);
+    return !base || !PostFX_ParamsEqual(&live_params, &base->params);
 }
 
 int PostFX_NextStyle(void)
 {
-    int current = PostFX_GetStyle();
-    // CUSTOM steps to OFF; styles step to the next (wrapping back to OFF).
-    return current == POSTFX_STYLE_CUSTOM ? POSTFX_STYLE_OFF : (current + 1) % StyleCatalogue_Count();
+    return (base_style + 1) % StyleCatalogue_Count(); // Wraps back to OFF
 }
 
 void PostFX_SetRenderScale(float scale)
@@ -391,16 +434,6 @@ void PostFX_SetRenderScale(float scale)
     // Clamped to [POSTFX_MIN_RENDER_SCALE, POSTFX_MAX_RENDER_SCALE]; a non-number (NaN fails the test) keeps 1 (none).
     render_scale = (scale >= POSTFX_MIN_RENDER_SCALE) ? fminf(scale, POSTFX_MAX_RENDER_SCALE)
                    : (scale < POSTFX_MIN_RENDER_SCALE) ? POSTFX_MIN_RENDER_SCALE : 1.0f;
-}
-
-void PostFX_SetEnabled(bool enabled)
-{
-    post_enabled = enabled;
-}
-
-bool PostFX_IsEnabled(void)
-{
-    return post_enabled;
 }
 
 PostFxParams PostFX_GetParams(void)
@@ -425,10 +458,10 @@ static int ScaleForParams(const PostFxParams *params)
 }
 
 
-// The global style: the pass switched on or off with the live (editable) parameters.
+// The global style: the live (editable) parameters, through the pass unless they are neutral.
 static LayerStyle GlobalLayerStyle(void)
 {
-    return (LayerStyle){.enabled = post_enabled, .params = live_params};
+    return (LayerStyle){.enabled = ParamsActive(&live_params), .params = live_params};
 }
 
 // ---- Per-world styles ------------------------------------------------------------------------
@@ -478,7 +511,7 @@ static LayerStyle StyleForWorldId(int style_id)
     {
         return GlobalLayerStyle();
     }
-    return (LayerStyle){.enabled = (style_id - 1 != POSTFX_STYLE_OFF), .params = style->params};
+    return (LayerStyle){.enabled = ParamsActive(&style->params), .params = style->params};
 }
 // Two layer styles draw identically when both are off, or both are on with the same parameters.
 static bool LayerStylesEqual(const LayerStyle *a, const LayerStyle *b)

@@ -22,8 +22,7 @@
 
 // Render styles are the presets of the style catalogue (system/style_catalogue.h), addressed by index: 0 is OFF (the
 // pass is off: zero overhead, output identical to drawing straight to the screen), 1.. are the catalogue's styles.
-#define POSTFX_STYLE_OFF 0     // The built-in OFF style
-#define POSTFX_STYLE_CUSTOM -1 // Reported by PostFX_GetStyle when the live values match no style
+#define POSTFX_STYLE_OFF 0 // The built-in OFF style (the neutral values)
 
 // How a palette style maps colours onto its palette (see post_process.fs).
 #define POSTFX_PALETTE_MAX 16 // Colours in one palette (the shader's uniform array size)
@@ -167,6 +166,9 @@ typedef struct PostFxField
     bool whole;           // NUMBER: rounded to whole numbers
     const PostFxChoice *choices; // CHOICE: the choices, indexed by value
     int choice_count;
+    // CHOICE: whether the choice is in effect for the values of the table's struct (for example the dither type only
+    // while the dither strength is above 0), so a panel can show it as applied only then; NULL = always.
+    bool (*active)(const void *values);
 } PostFxField;
 
 // The style settings table and its length.
@@ -190,12 +192,12 @@ void PostFX_Shutdown(void);
 // Recompile the shader from its file. True when it compiled (and now runs); false keeps the running version.
 bool PostFX_ReloadShader(void);
 
-// Apply a style (a catalogue index): OFF disables the pass; any other style copies its values into the live
-// parameters and enables it. Out-of-range indices are treated as OFF.
+// Apply a style (a catalogue index): its values become the live parameters (OFF's are neutral, so the pass stops) and
+// it becomes the base style. Out-of-range indices are treated as OFF.
 void PostFX_SetStyle(int style);
 
-// The style after the current one (wraps around, OFF included); from a custom look, OFF. The style hotkey applies it
-// through GraphicsSettings_SetRenderStyle, so the choice is saved.
+// The style after the base style (wraps around, OFF included). The style hotkey applies it through
+// GraphicsSettings_SetRenderStyle, so the choice is saved.
 int PostFX_NextStyle(void);
 
 // Resolution multiplier of layers that have no retro style (OFF): 1 draws them straight to the screen. Above 1 (at most
@@ -301,21 +303,20 @@ int PostFX_ActiveCelBands(void);
 PostFxEffects PostFX_GetEffects(void);
 void PostFX_SetEffects(const PostFxEffects *effects);
 
-// Apply an effects preset (an effects catalogue index; out of range = OFF, every effect off).
+// Apply an effects preset (an effects catalogue index; out of range = OFF, every effect off): the live effects become
+// its values and it becomes the base preset.
 void PostFX_SetEffectsPreset(int preset);
-// The effects preset the live effects currently equal, or POSTFX_STYLE_CUSTOM when they match none (OFF is index 0).
-int PostFX_GetEffectsPreset(void);
+// The effects preset the live effects were last set from, and whether they have been edited since.
+int PostFX_GetBaseEffects(void);
+bool PostFX_EffectsEdited(void);
 
-// The style whose values the live parameters currently equal, OFF while disabled, or POSTFX_STYLE_CUSTOM when
-// enabled with values that match no style.
-int PostFX_GetStyle(void);
+// The style the live parameters were last set from (PostFX_SetStyle; OFF at start-up), and whether they have been
+// edited since (they no longer equal the style's values).
+int PostFX_GetBaseStyle(void);
+bool PostFX_StyleEdited(void);
 
-// Enable / disable the pass without touching the parameters.
-void PostFX_SetEnabled(bool enabled);
-bool PostFX_IsEnabled(void);
-
-// The live look, and replacing it (clamped to the settings table's ranges). A changed look that matches no style is a
-// custom one (PostFX_GetStyle reports POSTFX_STYLE_CUSTOM).
+// The live look, and replacing it (clamped to the settings table's ranges). The pass runs whenever the look is not the
+// neutral one (OFF's values), so editing a value from OFF starts a look from neutral.
 PostFxParams PostFX_GetParams(void);
 void PostFX_SetParams(const PostFxParams *params);
 

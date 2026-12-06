@@ -7,7 +7,7 @@
     <!-- SETTINGS: one column per stage of the post-process shader, in the order it runs (post_process.fs). Every -->
     <!-- value is a row of the settings table (PostFX_Fields in post_process.c): a number or colour field is bound -->
     <!-- as style.<key> (id style_<key>), a choice is a row of blank chip slots style_<key>_<n> that C labels and  -->
-    <!-- wires. Ranges are the table's; a typed value is clamped to them. Typing a value also turns the pass on.    -->
+    <!-- wires (a chip is lit only while its choice is in effect). Ranges are the table's; a typed value is clamped.  -->
 <!-- padding="0" keeps the sheet's historic 5 px inset, as in the utility panel. -->
 <ViewHost id="bottom_panel" layout="stack" initial-view="styles_view" padding="0">
     <!-- Tabs. Option order MUST equal the View order below (option index == view index). -->
@@ -19,10 +19,10 @@
 
     <!-- STYLES: two pickers side by side. Styles: a chip per render style (OFF + up to 24 from resources/styles.json). -->
     <!-- Effects: a chip per effects preset (OFF + up to 16 from the same file's "effects" array). C fills the labels,  -->
-    <!-- wires the clicks and a binding that highlights the live entry (none = edited values), and hides the unused    -->
-    <!-- slots (a disabled element takes no space). Under each, SAVE AS saves the live values under the typed Name (an -->
-    <!-- entry of that name is replaced; spaces become _ and capitals small) and REVERT goes back to the chosen entry,   -->
-    <!-- dropping the edits made in SETTINGS or EFFECTS. A style may name an effects preset ("effects" in the file);    -->
+    <!-- wires the clicks and a binding that lights the base entry (the one the live values came from; "*" after its  -->
+    <!-- label while they are edited, and clicking it again drops the edits), and hides the unused slots (a disabled  -->
+    <!-- element takes no space). Under each, SAVE AS saves the live values under the typed Name (an entry of that    -->
+    <!-- name is replaced; spaces become _ and capitals small). A style may name an effects preset ("effects" in the  -->
     <!-- choosing it then applies that preset too.                                                                    -->
     <View id="styles_view" scroll="y" style="sheet">
         <Container id="styles_columns" layout="inline" width="fill" height="hug" padding="0">
@@ -59,7 +59,6 @@
                 <Container id="style_save_row" layout="inline" width="fill" height="hug" padding="0" gap="5,0">
                     <Textbox id="style_save_name" type="text" io="safe" width="fill" binding="style.save_name" />
                     <Button type="simple" id="style_save" text="SAVE AS STYLE" width="hug" />
-                    <Button type="simple" id="style_revert" text="REVERT" width="hug" />
                 </Container>
             </Container>
             <Container id="style_card_effects" style="card">
@@ -87,7 +86,6 @@
                 <Container id="effects_save_row" layout="inline" width="fill" height="hug" padding="0" gap="5,0">
                     <Textbox id="effects_save_name" type="text" io="safe" width="fill" binding="fx.save_name" />
                     <Button type="simple" id="effects_save" text="SAVE AS EFFECTS" width="hug" />
-                    <Button type="simple" id="effects_revert" text="REVERT" width="hug" />
                 </Container>
             </Container>
         </Container>
