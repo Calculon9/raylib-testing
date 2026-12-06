@@ -264,76 +264,15 @@ static void DrawPointLight(Matrix3x3 world_to_pixel, Vector2d centre, float heig
 }
 
 // ---- Shadows of point lights -------------------------------------------------------------------
-// A solid (an entity drawn with an extrusion) blocks a light on the ground. A point of the solid at height H throws its
-// shadow along the line from the light (at height h) through it, landing h / (h - H) times as far from under the light
-// (H < h). So a solid lower than the light casts a shadow that ends: the ground between where its base and its top
-// land. A solid as tall as the light, or taller, shadows out to the edge of the light's reach. A solid whose base is
-// above the light casts none on the ground, and nor does one round the light that rises above it.
+// The shadow regions come from Lighting_ForEachShadowRegion (the rule shared with the 3D view); here each is painted
+// black in the light's scratch image, where overlaps do no harm.
 
-#define LIGHT_SHADOW_ARC_STEP (PI / 8.0f) // Radians between the points of an unending shadow's far arc
-#define LIGHT_SHADOW_MAX_POINTS 16        // A region: 2 points, then 2 more or at most 10 arc points (a sweep up to pi)
-
-// A solid that may cast a shadow: its footprint (world-local) and the heights of its base and top.
-typedef struct ShadowCaster
+// Project one world-local shadow region through the world-to-pixel matrix (`context`) and fill it as a fan (it is
+// convex), stopping at the first point behind the camera (the shadow then leaks a little rather than smearing across
+// the view).
+static void FillShadowRegion(const Vector2d *region, int count, void *context)
 {
-    Vector2d footprint[MAX_SHAPE_VERTICES];
-    int count;
-    float base;
-    float top;
-} ShadowCaster;
-
-// Fill `out` with `entity` as a shadow caster for a light at `centre`, `height` up, with `radius`. False when it casts
-// none: not visible, not drawn as a solid, out of reach, its base above the light, or round the light and rising
-// above it.
-static bool ShadowCasterOf(const Newtonoid2d *entity, Vector2d centre, float height, float radius, ShadowCaster *out)
-{
-    const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
-    if (!(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE) || !extrusion ||
-        SpriteComponent_HasTexture(EntityRegistry_GetSprite(entity->id)) || entity->z >= height)
-    {
-        return false;
-    }
-    // Cheap reach test first: the light against a circle round the footprint's bounding box.
-    float reach = radius + (0.5f * (float)VectorMagnitude_2d(entity->bounds_size));
-    Vector2d offset = {entity->anchor_position.x - centre.x, entity->anchor_position.y - centre.y};
-    int count = (int)entity->surface.surface_vectors.count;
-    if (count < 3 || (offset.x * offset.x) + (offset.y * offset.y) > reach * reach)
-    {
-        return false;
-    }
-    out->count = count > MAX_SHAPE_VERTICES ? MAX_SHAPE_VERTICES : count;
-    out->base = entity->z;
-    out->top = entity->z + extrusion->height;
-    Newtonoid_TransformVertices(entity, out->footprint, out->count);
-    return !(out->top >= height && IsPointInPolygon(centre, out->footprint, ZERO_VECTOR_2D, out->count));
-}
-
-// Where the shadow of `point`, `point_height` up, lands for a light at `centre`, `height` up (point_height < height).
-static Vector2d ShadowLanding(Vector2d point, float point_height, Vector2d centre, float height)
-{
-    float scale = height / (height - point_height);
-    return (Vector2d){centre.x + ((point.x - centre.x) * scale), centre.y + ((point.y - centre.y) * scale)};
-}
-
-// True when some solid in `world` casts a shadow from the light (so it needs the shadowed path).
-static bool LightHasShadows(const World2d *world, Vector2d centre, float height, float radius)
-{
-    ShadowCaster caster;
-    Newtonoid2d *entity;
-    LArray_ForEach((LArray *)&world->objects, Newtonoid2d *, entity)
-    {
-        if (ShadowCasterOf(entity, centre, height, radius, &caster))
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-// Project world-local points through `world_to_pixel` and fill them as a fan (a convex region), stopping at the first
-// point behind the camera (the shadow then leaks a little rather than smearing across the view).
-static void FillShadowRegion(Matrix3x3 world_to_pixel, const Vector2d *region, int count)
-{
+    const Matrix3x3 world_to_pixel = *(const Matrix3x3 *)context;
     const ColourRgba black = {0, 0, 0, 255};
     Vector2d pixels[LIGHT_SHADOW_MAX_POINTS];
     int shown = 0;
@@ -345,79 +284,6 @@ static void FillShadowRegion(Matrix3x3 world_to_pixel, const Vector2d *region, i
     for (int k = 1; k + 1 < shown; k++)
     {
         Gfx_DrawTriangleColours(pixels[0], pixels[k], pixels[k + 1], black, black, black);
-    }
-}
-
-// Paint the shadows of the solids in `world` black, for a light at `centre`, `height` up, with `radius`. A caster's
-// shadow is everything its footprint sweeps as it is scaled from where its base lands to where its top lands: the
-// landed base (filled as triangles, as it may be concave) plus, for each footprint edge, the band between its two
-// landings (a trapezoid: the landed edges are parallel). When the top does not land within twice the radius (a solid
-// as tall as the light, or nearly), each band runs instead from the landed base edge out to an arc at twice the radius
-// (convex: inside the wedge from the light, beyond the edge, within the circle).
-static void DrawLightShadows(const World2d *world, Matrix3x3 world_to_pixel, Vector2d centre, float height, float radius)
-{
-    const float far = 2.0f * radius;
-    ShadowCaster caster;
-    Newtonoid2d *entity;
-    LArray_ForEach((LArray *)&world->objects, Newtonoid2d *, entity)
-    {
-        if (!ShadowCasterOf(entity, centre, height, radius, &caster))
-        {
-            continue;
-        }
-        const int count = caster.count;
-        Vector2d base[MAX_SHAPE_VERTICES];
-        Vector2d top[MAX_SHAPE_VERTICES];
-        bool ends = caster.top < height; // The top lands somewhere ...
-        for (int i = 0; i < count; i++)
-        {
-            base[i] = ShadowLanding(caster.footprint[i], caster.base, centre, height);
-            if (ends)
-            {
-                top[i] = ShadowLanding(caster.footprint[i], caster.top, centre, height);
-                float dx = top[i].x - centre.x;
-                float dy = top[i].y - centre.y;
-                ends = (dx * dx) + (dy * dy) <= far * far; // ... and within the drawn reach
-            }
-        }
-
-        // The landed base.
-        int triangles[3 * (MAX_SHAPE_VERTICES - 2)];
-        int triangle_count = Polygon_Triangulate(base, count, triangles);
-        for (int k = 0; k < triangle_count; k++)
-        {
-            Vector2d triangle[3] = {base[triangles[k * 3]], base[triangles[(k * 3) + 1]], base[triangles[(k * 3) + 2]]};
-            FillShadowRegion(world_to_pixel, triangle, 3);
-        }
-
-        // Each edge's band.
-        for (int i = 0; i < count; i++)
-        {
-            int next = (i + 1) % count;
-            Vector2d region[LIGHT_SHADOW_MAX_POINTS];
-            int points = 0;
-            region[points++] = base[i];
-            region[points++] = base[next];
-            if (ends)
-            {
-                region[points++] = top[next];
-                region[points++] = top[i];
-            }
-            else
-            {
-                // The far arc from the next corner's direction round to this one's, the short way.
-                float angle_a = atan2f(base[i].y - centre.y, base[i].x - centre.x);
-                float angle_b = atan2f(base[next].y - centre.y, base[next].x - centre.x);
-                float sweep = remainderf(angle_a - angle_b, (2.0f * PI));
-                int steps = 1 + (int)(fabsf(sweep) / LIGHT_SHADOW_ARC_STEP);
-                for (int s = 0; s <= steps; s++)
-                {
-                    float angle = angle_b + (sweep * (float)s / (float)steps);
-                    region[points++] = (Vector2d){centre.x + (far * cosf(angle)), centre.y + (far * sinf(angle))};
-                }
-            }
-            FillShadowRegion(world_to_pixel, region, points);
-        }
     }
 }
 // The ambience of a drawn world, or NULL when it has none (or is not drawn).
@@ -519,7 +385,7 @@ void UniverseRenderer_DrawLighting(Universe *u)
         Vector2d centre = EntityRegistry_GetEntity(light_ids[i])->anchor_position;
         const LightComponent *light = EntityRegistry_GetLight(light_ids[i]);
         float height = Lighting_PointLightHeight(light, EntityRegistry_GetEntity(light_ids[i]));
-        bool shadowed = LightHasShadows(world, centre, height, light->radius);
+        bool shadowed = Lighting_LightCastsShadows(world, centre, height, light->radius);
         if (shadowed)
         {
             LightMap_BeginShadowedLight();
@@ -527,7 +393,7 @@ void UniverseRenderer_DrawLighting(Universe *u)
         DrawPointLight(world_to_pixel, centre, height, light);
         if (shadowed)
         {
-            DrawLightShadows(world, world_to_pixel, centre, height, light->radius);
+            Lighting_ForEachShadowRegion(world, centre, height, light->radius, FillShadowRegion, &world_to_pixel);
             LightMap_EndShadowedLight();
         }
     }

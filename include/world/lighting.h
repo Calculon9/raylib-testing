@@ -26,4 +26,24 @@ float Lighting_PointLightHeight(const LightComponent *light, const Newtonoid2d *
 // be NULL). The one test shared by the light map and the wall shading.
 bool Lighting_IsLivePointLight(EntityId light_id, const LightComponent **out_light, const Newtonoid2d **out_entity);
 
+// ---- Ground shadows of point lights ----------------------------------------------------------
+// A solid (a visible entity drawn with an extrusion) blocks a point light on the ground of its world. The shadow is
+// handed out as convex regions of ground (world-local points) that together cover it; regions may overlap, so a
+// consumer paints them in a way that does not darken twice (the 2D light map paints them black, the 3D view marks them).
+// The one rule for both views.
+
+// Most points in one shadow region.
+#define LIGHT_SHADOW_MAX_POINTS 16
+
+// Receives one convex shadow region (`count` world-local points in order) with the caller's `context`.
+typedef void (*LightShadowRegionFn)(const Vector2d *region, int count, void *context);
+
+// True when some solid in `world` casts a shadow on the ground from a point light at `centre` (world-local), `height`
+// above the ground, reaching `radius`.
+bool Lighting_LightCastsShadows(const World2d *world, Vector2d centre, float height, float radius);
+
+// Hand every shadow region of the solids in `world` for that light to `region_fn`.
+void Lighting_ForEachShadowRegion(const World2d *world, Vector2d centre, float height, float radius,
+                                  LightShadowRegionFn region_fn, void *context);
+
 #endif

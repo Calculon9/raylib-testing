@@ -51,6 +51,27 @@ static void DrawFlatQuad(Vector2d a, Vector2d b, Vector2d c, Vector2d d, float z
     Gfx3d_DrawTriangle(texture, &v[0], &v[2], &v[3]);
 }
 
+// A polygon at height z facing up (a roof, or a flat body), triangulated (it may be concave), textured with one
+// texture coordinate per point (`uvs`) or plain with INVALID_TEXTURE_ID (`uvs` may then be NULL).
+static void DrawFlatPolygon(const Vector2d *points, int count, float z, ColourRgba colour, TextureId texture,
+                            const Vector2d *uvs)
+{
+    int indices[3 * (MAX_SHAPE_VERTICES - 2)];
+    int triangles = Polygon_Triangulate(points, count, indices);
+    const Vector3d up = {0.0f, 0.0f, 1.0f};
+    for (int t = 0; t < triangles; t++)
+    {
+        Gfx3dVertex v[3];
+        for (int k = 0; k < 3; k++)
+        {
+            int index = indices[(3 * t) + k];
+            Vector2d p = points[index];
+            v[k] = (Gfx3dVertex){{p.x, p.y, z}, up, colour, uvs ? uvs[index] : (Vector2d){0.0f, 0.0f}};
+        }
+        Gfx3d_DrawTriangle(texture, &v[0], &v[1], &v[2]);
+    }
+}
+
 // A nested world's ground: its present cells as flat tiles in their tile colours (the world's fill colour for plain
 // cells), each row's runs of equal colour merged into one quad, as the 2D view's ground fill does; a cell whose tile type
 // has a texture is its own quad with the texture, untinted, and breaks the run.
@@ -111,6 +132,127 @@ static void DrawWorldGround3d(World2d *world)
             run_start = (colour.a > 0) ? col : -1;
             run_colour = colour;
         }
+    }
+}
+
+// Draws one floor (a world's ground) from `context`, for DrawLitGround3d, which draws it once per lighting pass.
+typedef void (*GroundDrawFn)(const void *context);
+
+// DrawWorldGround3d as a GroundDrawFn (`context` is the World2d).
+static void DrawWorldGroundFn(const void *context)
+{
+    DrawWorldGround3d((World2d *)context);
+}
+
+// The root world's floor: one plain quad over part of the universe, for DrawRootFloorFn.
+typedef struct RootFloor
+{
+    Vector2d min;
+    Vector2d max;
+    ColourRgba colour;
+} RootFloor;
+
+// Draw the root world's floor (`context` is a RootFloor).
+static void DrawRootFloorFn(const void *context)
+{
+    const RootFloor *floor = (const RootFloor *)context;
+    DrawFlatQuad(floor->min, (Vector2d){floor->max.x, floor->min.y}, floor->max, (Vector2d){floor->min.x, floor->max.y},
+                 0.0f, floor->colour, INVALID_TEXTURE_ID);
+}
+
+// Mark one shadow region (a convex fan of ground points, from Lighting_ForEachShadowRegion) on the ground, in the
+// current shadow blend (marking or clearing).
+static void DrawShadowRegionFn(const Vector2d *region, int count, void *context)
+{
+    (void)context;
+    const Vector3d up = {0.0f, 0.0f, 1.0f};
+    const ColourRgba white = {255, 255, 255, 255}; // Opaque: the clear pass writes this alpha back
+    Gfx3dVertex first = {{region[0].x, region[0].y, 0.0f}, up, white, {0.0f, 0.0f}};
+    for (int k = 1; k + 1 < count; k++)
+    {
+        Gfx3dVertex b = {{region[k].x, region[k].y, 0.0f}, up, white, {0.0f, 0.0f}};
+        Gfx3dVertex c = {{region[k + 1].x, region[k + 1].y, 0.0f}, up, white, {0.0f, 0.0f}};
+        Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &first, &b, &c);
+    }
+}
+
+// A world's floor in its lighting, with the ground shadows of its point lights. The floor is drawn once lit by
+// everything except the point lights that some solid of the world blocks; then for each of those lights, its shadow
+// regions are marked, the floor is drawn again lit by that light alone (no sun or ambience) and added outside the
+// marks, and the marks are cleared (see Gfx3dBlend). So a shadow takes away exactly that light's share of the floor,
+// however many solids' shadows overlap there, and leaves the world's ambience and other lights alone.
+static void DrawLitGround3d(const World2d *world, const SceneLight *light, GroundDrawFn draw_ground,
+                            const void *ground)
+{
+    // The lighting of the first pass: the point lights that cast no shadow; the others are drawn on their own below.
+    SceneLight base = *light;
+    base.point_count = 0;
+    int shadowed[SCENE_MAX_POINT_LIGHTS];
+    int shadowed_count = 0;
+    for (int i = 0; i < light->point_count && i < SCENE_MAX_POINT_LIGHTS; i++)
+    {
+        const ScenePointLight *point = &light->points[i];
+        if (Lighting_LightCastsShadows(world, point->position, point->height, point->radius))
+        {
+            shadowed[shadowed_count++] = i;
+        }
+        else
+        {
+            base.points[base.point_count++] = *point;
+        }
+    }
+    Gfx3d_SetLight(&base);
+    draw_ground(ground);
+
+    for (int s = 0; s < shadowed_count; s++)
+    {
+        const ScenePointLight *point = &light->points[shadowed[s]];
+        SceneLight only = *light;
+        only.ambient_red = 0.0f; // No sun or ambience: they were in the first pass
+        only.ambient_green = 0.0f;
+        only.ambient_blue = 0.0f;
+        only.point_count = 1;
+        only.points[0] = *point;
+
+        Gfx3d_SetBlend(GFX3D_BLEND_MARK_SHADOW);
+        Lighting_ForEachShadowRegion(world, point->position, point->height, point->radius, DrawShadowRegionFn, NULL);
+        Gfx3d_SetBlend(GFX3D_BLEND_ADD_UNSHADOWED);
+        Gfx3d_SetLight(&only);
+        draw_ground(ground);
+        Gfx3d_SetBlend(GFX3D_BLEND_CLEAR_SHADOW);
+        Lighting_ForEachShadowRegion(world, point->position, point->height, point->radius, DrawShadowRegionFn, NULL);
+    }
+    Gfx3d_SetBlend(GFX3D_BLEND_NORMAL);
+}
+
+// Colour of the shadow an airborne body (z > 0) casts straight down on the ground, as in the 2D view
+// (world_renderer.c, entity_shadow_colour): dark and translucent.
+static const ColourRgba drop_shadow_colour = {0, 0, 0, 70};
+
+// The shadows airborne bodies of a world cast straight down: each visible body above the ground (z > 0) drawn as its
+// footprint on the ground in the shadow colour, unlit, as in the 2D view. A hair above the ground (half a flat body's
+// lift), so the depth test keeps it over the floor and under a flat body.
+static void DrawDropShadows3d(World2d *world)
+{
+    SceneLight unlit = SceneLight_Unlit();
+    bool lit = false; // The unlit lighting is set before the first shadow only
+    Newtonoid2d *entity;
+    LArray_ForEach(&world->objects, Newtonoid2d *, entity)
+    {
+        int count = (int)entity->surface.surface_vectors.count;
+        if (!(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE) || entity->z <= 0.0f || count < 3)
+        {
+            continue;
+        }
+        if (!lit)
+        {
+            Gfx3d_SetLight(&unlit);
+            lit = true;
+        }
+        count = (count > MAX_SHAPE_VERTICES) ? MAX_SHAPE_VERTICES : count;
+        Vector2d footprint[MAX_SHAPE_VERTICES];
+        Newtonoid_TransformVertices(entity, footprint, count);
+        DrawFlatPolygon(footprint, count, FLAT_BODY_LIFT * 0.5f, drop_shadow_colour, INVALID_TEXTURE_ID, NULL);
     }
 }
 
@@ -221,27 +363,6 @@ static void DrawOutlineLoop(const Vector2d *points, int count, float z, float wi
         const Vector2d a = points[i];
         const Vector2d b = points[(i + 1) % count];
         Gfx3d_DrawLine((Vector3d){a.x, a.y, z}, (Vector3d){b.x, b.y, z}, width, colour);
-    }
-}
-
-// A polygon at height z facing up (a roof, or a flat body), triangulated (it may be concave), textured with one
-// texture coordinate per point (`uvs`) or plain with INVALID_TEXTURE_ID (`uvs` may then be NULL).
-static void DrawFlatPolygon(const Vector2d *points, int count, float z, ColourRgba colour, TextureId texture,
-                            const Vector2d *uvs)
-{
-    int indices[3 * (MAX_SHAPE_VERTICES - 2)];
-    int triangles = Polygon_Triangulate(points, count, indices);
-    const Vector3d up = {0.0f, 0.0f, 1.0f};
-    for (int t = 0; t < triangles; t++)
-    {
-        Gfx3dVertex v[3];
-        for (int k = 0; k < 3; k++)
-        {
-            int index = indices[(3 * t) + k];
-            Vector2d p = points[index];
-            v[k] = (Gfx3dVertex){{p.x, p.y, z}, up, colour, uvs ? uvs[index] : (Vector2d){0.0f, 0.0f}};
-        }
-        Gfx3d_DrawTriangle(texture, &v[0], &v[1], &v[2]);
     }
 }
 
@@ -492,52 +613,62 @@ static Vector2d CameraRightInWorld(const Camera2d *camera, const World2d *world)
     return VectorNormalize_2d(right);
 }
 
-// One world: its placement, its lighting, then its ground (nested worlds) and its entities.
+// The lighting of a world in the 3D view: Lighting_ResolveForWorld with the cel shading effect's bands.
+static SceneLight ResolveWorldLight3d(const Universe *universe, const World2d *world)
+{
+    SceneLight light = Lighting_ResolveForWorld(universe, world);
+    light.shade_bands = PostFX_ActiveCelBands(); // Cel shading effect (0 = smooth)
+    return light;
+}
+
+// One world: its placement, its lighting, then its ground with its shadows and grid lines (nested worlds; the root
+// world's floor is drawn first, under everything), the shadows its airborne bodies drop, and its entities.
 static void DrawWorld3d(Universe *universe, World2d *world, Matrix4x4 pixel_projection, bool draw_ground)
 {
     Gfx3d_SetTransform(Matrix4x4_Multiply(pixel_projection, WorldModelMatrix(world)));
-    SceneLight light = Lighting_ResolveForWorld(universe, world);
-    light.shade_bands = PostFX_ActiveCelBands(); // Cel shading effect (0 = smooth)
+    SceneLight light = ResolveWorldLight3d(universe, world);
     if (draw_ground)
     {
         // The ground is lit like a roof: full brightness under the sun, darkened by the world's ambience.
-        Gfx3d_SetLight(&light);
-        DrawWorldGround3d(world);
+        DrawLitGround3d(world, &light, DrawWorldGroundFn, world);
         DrawWorldGridLines3d(world);
     }
+    DrawDropShadows3d(world);
     DrawWorldEntities3d(world, &light, CameraRightInWorld(&universe->camera, world));
 }
 
-// The universe grid under the worlds, in source space as the 2D view draws it: a line every `cell_size` across the visible
-// part of the universe (`view`, the camera's view box) in the grid line colour, and the x and y axes in their colours.
-// Drawn without writing depth, so the worlds' floors and solids drawn after paint over it, as in the 2D view.
-static void DrawUniverseGrid3d(const Universe *universe, CameraViewBox view, const UIWorldColours *colours,
-                               float cell_size)
+// The visible part of the universe on the ground: the camera's view box clipped to the universe's extent. False when
+// they do not overlap.
+static bool VisibleUniverseRect(const Universe *universe, CameraViewBox view, Vector2d *out_min, Vector2d *out_max)
 {
     float half_w = universe->resolution.x * 0.5f;
     float half_h = universe->resolution.y * 0.5f;
-    float min_x = fmaxf(view.origin.x, -half_w);
-    float max_x = fminf(view.origin.x + view.dimensions.x, half_w);
-    float min_y = fmaxf(view.origin.y, -half_h);
-    float max_y = fminf(view.origin.y + view.dimensions.y, half_h);
-    if (cell_size <= 0.0f || min_x > max_x || min_y > max_y)
+    *out_min = (Vector2d){fmaxf(view.origin.x, -half_w), fmaxf(view.origin.y, -half_h)};
+    *out_max = (Vector2d){fminf(view.origin.x + view.dimensions.x, half_w), fminf(view.origin.y + view.dimensions.y, half_h)};
+    return out_min->x <= out_max->x && out_min->y <= out_max->y;
+}
+
+// The universe grid on the visible part of the universe (`min` .. `max`), in source space as the 2D view draws it: a
+// line every `cell_size` in the grid line colour, and the x and y axes in their colours. Drawn without writing depth
+// (by the caller), so the worlds' floors and solids drawn after paint over it, as in the 2D view.
+static void DrawUniverseGrid3d(Vector2d min, Vector2d max, const UIWorldColours *colours, float cell_size)
+{
+    if (cell_size <= 0.0f)
     {
         return;
     }
-    Gfx3d_SetDepthWrite(false);
-    for (float x = floorf(min_x / cell_size) * cell_size; x <= max_x; x += cell_size)
+    for (float x = floorf(min.x / cell_size) * cell_size; x <= max.x; x += cell_size)
     {
-        Gfx3d_DrawLine((Vector3d){x, min_y, 0.0f}, (Vector3d){x, max_y, 0.0f}, UNIVERSE_GRID_LINE_WIDTH_PX,
+        Gfx3d_DrawLine((Vector3d){x, min.y, 0.0f}, (Vector3d){x, max.y, 0.0f}, UNIVERSE_GRID_LINE_WIDTH_PX,
                        colours->grid_line);
     }
-    for (float y = floorf(min_y / cell_size) * cell_size; y <= max_y; y += cell_size)
+    for (float y = floorf(min.y / cell_size) * cell_size; y <= max.y; y += cell_size)
     {
-        Gfx3d_DrawLine((Vector3d){min_x, y, 0.0f}, (Vector3d){max_x, y, 0.0f}, UNIVERSE_GRID_LINE_WIDTH_PX,
+        Gfx3d_DrawLine((Vector3d){min.x, y, 0.0f}, (Vector3d){max.x, y, 0.0f}, UNIVERSE_GRID_LINE_WIDTH_PX,
                        colours->grid_line);
     }
-    Gfx3d_DrawLine((Vector3d){min_x, 0.0f, 0.0f}, (Vector3d){max_x, 0.0f, 0.0f}, UNIVERSE_AXIS_WIDTH_PX, colours->axis_x);
-    Gfx3d_DrawLine((Vector3d){0.0f, min_y, 0.0f}, (Vector3d){0.0f, max_y, 0.0f}, UNIVERSE_AXIS_WIDTH_PX, colours->axis_y);
-    Gfx3d_SetDepthWrite(true);
+    Gfx3d_DrawLine((Vector3d){min.x, 0.0f, 0.0f}, (Vector3d){max.x, 0.0f, 0.0f}, UNIVERSE_AXIS_WIDTH_PX, colours->axis_x);
+    Gfx3d_DrawLine((Vector3d){0.0f, min.y, 0.0f}, (Vector3d){0.0f, max.y, 0.0f}, UNIVERSE_AXIS_WIDTH_PX, colours->axis_y);
 }
 
 void UniverseRenderer3d_DrawWorlds(Universe *universe, CameraViewBox view, const UIWorldColours *colours,
@@ -549,11 +680,20 @@ void UniverseRenderer3d_DrawWorlds(Universe *universe, CameraViewBox view, const
     }
     Matrix4x4 pixel_projection = Camera_PixelProjection(&universe->camera, game_viewport.tunnel.source_to_dest_mtx);
 
-    // The universe grid first (source space: the root world's frame), under everything.
-    Gfx3d_SetTransform(pixel_projection);
-    if (colours)
+    // First, under everything: the root world's floor over the visible universe in the background colour, lit and
+    // shadowed by the root world's lights, then the universe grid on it. Both are in source space (the root world's
+    // frame) and write no depth, so the worlds' floors and solids drawn after paint over them, as in the 2D view.
+    Vector2d min;
+    Vector2d max;
+    if (colours && VisibleUniverseRect(universe, view, &min, &max))
     {
-        DrawUniverseGrid3d(universe, view, colours, grid_cell_size);
+        Gfx3d_SetTransform(pixel_projection);
+        Gfx3d_SetDepthWrite(false);
+        SceneLight root_light = ResolveWorldLight3d(universe, &universe->root_world);
+        RootFloor floor = {min, max, colours->background};
+        DrawLitGround3d(&universe->root_world, &root_light, DrawRootFloorFn, &floor);
+        DrawUniverseGrid3d(min, max, colours, grid_cell_size);
+        Gfx3d_SetDepthWrite(true);
     }
 
     // Nested worlds in draw order (parents first), then the root world's own entities. The depth buffer sorts

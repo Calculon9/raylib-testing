@@ -28,6 +28,9 @@
 // Lines are cut where their w (depth in camera distances) drops below this: the near plane of Camera_ViewProjection
 // (CAMERA_NEAR_DEPTH_RATIO), so a cut end is still a sensible pixel and the depth test keeps it.
 #define LINE3D_MIN_W 0.11f // A little inside the near plane (0.1), so the line's depth pull keeps it in front of it
+// Clip depth (of 2) shadow marks are drawn nearer than the ground they lie on, so the depth test lets them over it
+// without fighting it: the lines' pull (line3d.vs DEPTH_PULL).
+#define SHADOW_MARK_DEPTH_PULL 0.0004f
 
 // One vertex as the shader reads it (vertexPosition, vertexTexCoord, vertexColor, vertexNormal).
 typedef struct Lit3dVertex
@@ -50,6 +53,7 @@ static Matrix4x4 lit3d_transform;  // World-local to pixels (homogeneous), from 
 static Matrix lit3d_frame_mvp;     // The frame's 2D pixel transform when the pass began
 static SceneLight lit3d_light;
 static bool lit3d_depth_write = true;  // Whether the pending draws write depth (Gfx3d_SetDepthWrite)
+static Gfx3dBlend lit3d_blend = GFX3D_BLEND_NORMAL; // How the pending triangles blend (Gfx3d_SetBlend)
 static unsigned int lit3d_texture = 0; // GPU texture of the buffered triangles (the default white one when plain)
 
 // Uniform locations, looked up once per load.
@@ -65,6 +69,7 @@ enum
     LIT3D_U_LIGHT_COUNT,
     LIT3D_U_LIGHTS,
     LIT3D_U_LIGHT_COLOURS,
+    LIT3D_U_DEPTH_PULL,
     LIT3D_U_COUNT
 };
 static int lit3d_uniforms[LIT3D_U_COUNT];
@@ -109,7 +114,7 @@ static bool Lit3d_Load(void)
     lit3d_shader = fresh;
     static const char *const names[LIT3D_U_COUNT] = {"uTransform", "uMode",       "uTowardSun", "uSunStrength",
                                                      "uSunAmbient", "uBands",     "uAmbient",   "uLightCount",
-                                                     "uLights",    "uLightColours"};
+                                                     "uLights",    "uLightColours", "uDepthPull"};
     for (int i = 0; i < LIT3D_U_COUNT; i++)
     {
         lit3d_uniforms[i] = GetShaderLocation(lit3d_shader, names[i]);
@@ -215,7 +220,39 @@ static Matrix4x4 Lit3d_ClipTransform(void)
     return Matrix4x4_Multiply(frame, lit3d_transform);
 }
 
-// Draw the buffered triangles with the current transform and lighting, then empty the buffer.
+// Set the GPU blending and depth writing for `blend`. The shadow modes use separate colour and alpha factors (result =
+// source x first + target x second, per channel group): MARK keeps the colour (0, 1) and zeroes the alpha (0, 0);
+// CLEAR keeps the colour and writes the source's alpha, which is 1 (1, 0); ADD_UNSHADOWED adds the source colour scaled
+// by the target's alpha (target alpha, 1), so a marked pixel (alpha 0) gains nothing, and keeps the alpha (0, 1). None of
+// them writes depth: the ground under them keeps its own. NORMAL is the 2D drawing's alpha blending and the pass's
+// depth writing (Gfx3d_SetDepthWrite).
+static void Lit3d_ApplyBlend(Gfx3dBlend blend)
+{
+    switch (blend)
+    {
+    case GFX3D_BLEND_MARK_SHADOW:
+        rlSetBlendFactorsSeparate(RL_ZERO, RL_ONE, RL_ZERO, RL_ZERO, RL_FUNC_ADD, RL_FUNC_ADD);
+        break;
+    case GFX3D_BLEND_CLEAR_SHADOW:
+        rlSetBlendFactorsSeparate(RL_ZERO, RL_ONE, RL_ONE, RL_ZERO, RL_FUNC_ADD, RL_FUNC_ADD);
+        break;
+    case GFX3D_BLEND_ADD_UNSHADOWED:
+        rlSetBlendFactorsSeparate(RL_DST_ALPHA, RL_ONE, RL_ZERO, RL_ONE, RL_FUNC_ADD, RL_FUNC_ADD);
+        break;
+    case GFX3D_BLEND_NORMAL:
+    default:
+        rlSetBlendMode(RL_BLEND_ALPHA);
+        if (lit3d_depth_write)
+        {
+            rlEnableDepthMask();
+        }
+        return;
+    }
+    rlSetBlendMode(RL_BLEND_CUSTOM_SEPARATE);
+    rlDisableDepthMask();
+}
+
+// Draw the buffered triangles with the current transform, lighting and blending, then empty the buffer.
 static void Lit3d_Flush(void)
 {
     if (lit3d_count == 0)
@@ -223,6 +260,8 @@ static void Lit3d_Flush(void)
         return;
     }
     rlUpdateVertexBuffer(lit3d_vbo, lit3d_vertices, lit3d_count * (int)sizeof(Lit3dVertex), 0);
+    // Blending first: a blend change makes rlgl draw its own (empty) batch, which may switch shaders.
+    Lit3d_ApplyBlend(lit3d_blend);
     rlEnableShader(lit3d_shader.id);
     rlSetUniformMatrix(lit3d_uniforms[LIT3D_U_TRANSFORM], ToRaylibMatrix(Lit3d_ClipTransform()));
     int texture_unit = 0;
@@ -255,6 +294,9 @@ static void Lit3d_Flush(void)
     rlSetUniform(lit3d_uniforms[LIT3D_U_LIGHT_COUNT], &light_count, RL_SHADER_UNIFORM_INT, 1);
     rlSetUniform(lit3d_uniforms[LIT3D_U_LIGHTS], lights, RL_SHADER_UNIFORM_VEC4, SCENE_MAX_POINT_LIGHTS);
     rlSetUniform(lit3d_uniforms[LIT3D_U_LIGHT_COLOURS], colours, RL_SHADER_UNIFORM_VEC3, SCENE_MAX_POINT_LIGHTS);
+    const bool marking = lit3d_blend == GFX3D_BLEND_MARK_SHADOW || lit3d_blend == GFX3D_BLEND_CLEAR_SHADOW;
+    float depth_pull = marking ? SHADOW_MARK_DEPTH_PULL : 0.0f;
+    rlSetUniform(lit3d_uniforms[LIT3D_U_DEPTH_PULL], &depth_pull, RL_SHADER_UNIFORM_FLOAT, 1);
 
     // Both sides of every triangle are drawn (either winding is accepted).
     rlActiveTextureSlot(0);
@@ -266,6 +308,7 @@ static void Lit3d_Flush(void)
     rlEnableBackfaceCulling();
     rlDisableTexture();
     rlDisableShader();
+    Lit3d_ApplyBlend(GFX3D_BLEND_NORMAL); // Lines and 2D drawing keep the usual blending
     lit3d_count = 0;
 }
 
@@ -369,6 +412,7 @@ bool Gfx3d_Begin(void)
     lit3d_light = SceneLight_Unlit();
     lit3d_texture = rlGetTextureIdDefault();
     lit3d_depth_write = true;
+    lit3d_blend = GFX3D_BLEND_NORMAL;
     lit3d_count = 0;
     rlEnableDepthTest();
     rlEnableDepthMask();
@@ -390,6 +434,15 @@ void Gfx3d_SetDepthWrite(bool enabled)
         {
             rlDisableDepthMask();
         }
+    }
+}
+
+void Gfx3d_SetBlend(Gfx3dBlend blend)
+{
+    if (lit3d_in_pass && blend != lit3d_blend)
+    {
+        Lit3d_Flush(); // The pending triangles keep the blending they were made with
+        lit3d_blend = blend;
     }
 }
 

@@ -47,6 +47,23 @@ void Gfx3d_SetLight(const SceneLight *light);
 // but leaves the depth buffer alone, so whatever is drawn after paints over it (the universe grid under the worlds).
 void Gfx3d_SetDepthWrite(bool enabled);
 
+// How the triangles that follow are combined with what is drawn. The three shadow modes cut one light out of the
+// ground where something blocks it, as multi-pass lighting: the ground is drawn lit without that light, its shadow
+// regions are marked, the ground is drawn again with only that light (ADD_UNSHADOWED adds it outside the marks), then
+// the marks are cleared. The marks live in the target's alpha, so overlapping regions mark a pixel once and the light
+// is never taken away twice. Marks are drawn a hair nearer than the ground they lie on (as lines are), and no shadow
+// mode writes depth.
+typedef enum Gfx3dBlend
+{
+    GFX3D_BLEND_NORMAL = 0,     // Drawn over what is there (the default)
+    GFX3D_BLEND_MARK_SHADOW,    // Colours untouched; the covered pixels are marked as shadowed
+    GFX3D_BLEND_ADD_UNSHADOWED, // The colour is added to what is there, except on marked pixels
+    GFX3D_BLEND_CLEAR_SHADOW    // Colours untouched; the covered pixels' marks are cleared (opaque again)
+} Gfx3dBlend;
+
+// Set the blending of the triangles that follow (GFX3D_BLEND_NORMAL at the start of each pass).
+void Gfx3d_SetBlend(Gfx3dBlend blend);
+
 // One triangle (either winding; both sides are drawn), textured from `texture` (modulated by the vertex colours) or plain
 // with INVALID_TEXTURE_ID.
 void Gfx3d_DrawTriangle(TextureId texture, const Gfx3dVertex *a, const Gfx3dVertex *b, const Gfx3dVertex *c);
