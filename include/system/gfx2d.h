@@ -120,6 +120,8 @@ void Gfx_DrawText(const char *text, Vector2d position, float size, float spacing
 // widened to it. The post-process pass raises it to one retro pixel inside a low-res layer, where a thinner line would
 // fall between pixel centres and vanish, and sets it back to 0 (no floor) afterwards.
 void Gfx_SetMinLineWidth(float width);
+// The current floor (0 = none), so the 3D view's lines (Gfx3d_DrawLine) keep to it too.
+float Gfx_GetMinLineWidth(void);
 
 // Clip every later draw to the window-pixel rectangle at `origin`, `size` pixels across, until
 // Gfx_EndClip. Used to keep the world layer inside the game viewport. One clip at a time (no nesting).

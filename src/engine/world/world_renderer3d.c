@@ -95,6 +95,112 @@ static void DrawWorldGround3d(World2d *world)
     }
 }
 
+// Grid line widths in window pixels, as the 2D view draws them: cell lines and the bold world border.
+#define GRID_LINE_WIDTH_PX 1.0f
+#define GRID_BORDER_WIDTH_PX 3.0f
+
+// Whether cell (col, row) of a grid is present (out of range reads as absent).
+static bool CellPresentAt(const Space2d *space, int col, int row)
+{
+    return col >= 0 && row >= 0 && col < space->columns && row < space->rows &&
+           Cell_IsPresent(space, (row * space->columns) + col);
+}
+
+// One kind of grid edge between two cells: none (both absent), a cell line (both present) or the border (one present).
+typedef enum GridEdge
+{
+    GRID_EDGE_NONE = 0,
+    GRID_EDGE_CELL,
+    GRID_EDGE_BORDER
+} GridEdge;
+
+// The edge between two cells by their presence.
+static GridEdge GridEdgeBetween(bool a, bool b)
+{
+    return (a && b) ? GRID_EDGE_CELL : ((a || b) ? GRID_EDGE_BORDER : GRID_EDGE_NONE);
+}
+
+// Draw one run of equal edges from `from` to `to` (world-local, on the ground).
+static void DrawGridRun(GridEdge edge, Vector2d from, Vector2d to, ColourRgba colour)
+{
+    if (edge != GRID_EDGE_NONE)
+    {
+        Gfx3d_DrawLine((Vector3d){from.x, from.y, 0.0f}, (Vector3d){to.x, to.y, 0.0f},
+                       (edge == GRID_EDGE_BORDER) ? GRID_BORDER_WIDTH_PX : GRID_LINE_WIDTH_PX, colour);
+    }
+}
+
+// A nested world's grid lines on its ground, in its line colour: a thin line between present cells and the bold border
+// round the present cells (carved shapes included), each line's runs of equal edges merged into one line.
+static void DrawWorldGridLines3d(World2d *world)
+{
+    const Space2d *space = &world->grid_space.space;
+    const ColourRgba colour = world->grid_space.colour_line;
+    const float gox = space->grid_origin.x;
+    const float goy = space->grid_origin.y;
+    // Lines along x, one per row boundary: the edge under each column is between the cells above and below it.
+    for (int line = 0; line <= space->rows; line++)
+    {
+        int run_start = 0;
+        GridEdge run = GRID_EDGE_NONE;
+        for (int col = 0; col <= space->columns; col++)
+        {
+            GridEdge edge = (col < space->columns) ? GridEdgeBetween(CellPresentAt(space, col, line - 1),
+                                                                     CellPresentAt(space, col, line))
+                                                   : GRID_EDGE_NONE;
+            if (edge != run)
+            {
+                DrawGridRun(run, (Vector2d){gox + run_start, goy + line}, (Vector2d){gox + col, goy + line}, colour);
+                run = edge;
+                run_start = col;
+            }
+        }
+    }
+    // Lines along y, one per column boundary.
+    for (int line = 0; line <= space->columns; line++)
+    {
+        int run_start = 0;
+        GridEdge run = GRID_EDGE_NONE;
+        for (int row = 0; row <= space->rows; row++)
+        {
+            GridEdge edge = (row < space->rows) ? GridEdgeBetween(CellPresentAt(space, line - 1, row),
+                                                                  CellPresentAt(space, line, row))
+                                                : GRID_EDGE_NONE;
+            if (edge != run)
+            {
+                DrawGridRun(run, (Vector2d){gox + line, goy + run_start}, (Vector2d){gox + line, goy + row}, colour);
+                run = edge;
+                run_start = row;
+            }
+        }
+    }
+}
+
+// A footprint vertex is a corner (an edge of the solid runs up it) where the outline turns by more than this.
+#define CORNER_MIN_TURN_COS 0.906f // cos(25 degrees)
+
+// Whether vertex i of a footprint is a real corner rather than one step round a curve: the directions of its two edges
+// differ by more than 25 degrees.
+static bool IsFootprintCorner(const Vector2d *points, int count, int i)
+{
+    Vector2d previous = points[(i + count - 1) % count];
+    Vector2d next = points[(i + 1) % count];
+    Vector2d in = VectorNormalize_2d(VectorDiff_2d(points[i], previous));
+    Vector2d out = VectorNormalize_2d(VectorDiff_2d(next, points[i]));
+    return VectorDot_2d(in, out) < CORNER_MIN_TURN_COS;
+}
+
+// A closed loop of points at height z as outline lines.
+static void DrawOutlineLoop(const Vector2d *points, int count, float z, float width, ColourRgba colour)
+{
+    for (int i = 0; i < count; i++)
+    {
+        const Vector2d a = points[i];
+        const Vector2d b = points[(i + 1) % count];
+        Gfx3d_DrawLine((Vector3d){a.x, a.y, z}, (Vector3d){b.x, b.y, z}, width, colour);
+    }
+}
+
 // A polygon at height z facing up (a roof, or a flat body), triangulated (it may be concave).
 static void DrawFlatPolygon(const Vector2d *points, int count, float z, ColourRgba colour)
 {
@@ -115,9 +221,10 @@ static void DrawFlatPolygon(const Vector2d *points, int count, float z, ColourRg
 
 // An extruded entity as a solid: each ring is the footprint scaled about its centre and lifted (from the body's own
 // height `base`); each wall band joins two rings, with its normal pointing away from the solid's centre line, and the top
-// ring (when it has any size) is the roof.
+// ring (when it has any size) is the roof. The outline (when `line_width` > 0) is the bottom and top rings and the line up
+// each real footprint corner through the rings (IsFootprintCorner), so a box shows its edges and a cylinder its rims.
 static void DrawSolid(const Vector2d *footprint, int count, const ExtrusionComponent *extrusion, float base,
-                      ColourRgba colour)
+                      ColourRgba colour, float line_width, ColourRgba line_colour)
 {
     ExtrusionRing rings[EXTRUSION_MAX_RINGS];
     int ring_count = Extrusion_BuildRings(extrusion, rings, EXTRUSION_MAX_RINGS);
@@ -174,6 +281,24 @@ static void DrawSolid(const Vector2d *footprint, int count, const ExtrusionCompo
     {
         DrawFlatPolygon(ring_points[ring_count - 1], count, base + rings[ring_count - 1].height, colour);
     }
+    if (line_width > 0.0f)
+    {
+        DrawOutlineLoop(ring_points[0], count, base + rings[0].height, line_width, line_colour);
+        DrawOutlineLoop(ring_points[ring_count - 1], count, base + rings[ring_count - 1].height, line_width, line_colour);
+        for (int r = 0; r + 1 < ring_count; r++)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (!IsFootprintCorner(footprint, count, i))
+                {
+                    continue; // A round footprint's vertices are not edges: no stripes up a cylinder or dome
+                }
+                Gfx3d_DrawLine((Vector3d){ring_points[r][i].x, ring_points[r][i].y, base + rings[r].height},
+                               (Vector3d){ring_points[r + 1][i].x, ring_points[r + 1][i].y, base + rings[r + 1].height},
+                               line_width, line_colour);
+            }
+        }
+    }
 }
 
 // Every visible entity of a world, in its own lighting: an entity carrying a point light is not lit by it (it sits in
@@ -219,11 +344,13 @@ static void DrawWorldEntities3d(World2d *world, const SceneLight *world_light)
         const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
         if (extrusion)
         {
-            DrawSolid(footprint, count, extrusion, entity->z, entity->fill_colour);
+            DrawSolid(footprint, count, extrusion, entity->z, entity->fill_colour, entity->line_width,
+                      entity->line_colour);
         }
         else
         {
             DrawFlatPolygon(footprint, count, entity->z + FLAT_BODY_LIFT, entity->fill_colour);
+            DrawOutlineLoop(footprint, count, entity->z + FLAT_BODY_LIFT, entity->line_width, entity->line_colour);
         }
     }
 }
@@ -239,6 +366,7 @@ static void DrawWorld3d(Universe *universe, World2d *world, Matrix4x4 pixel_proj
         // The ground is lit like a roof: full brightness under the sun, darkened by the world's ambience.
         Gfx3d_SetLight(&light);
         DrawWorldGround3d(world);
+        DrawWorldGridLines3d(world);
     }
     DrawWorldEntities3d(world, &light);
 }

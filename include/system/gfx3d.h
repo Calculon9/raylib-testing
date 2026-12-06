@@ -43,10 +43,16 @@ void Gfx3d_SetLight(const SceneLight *light);
 // One triangle (either winding; both sides are drawn).
 void Gfx3d_DrawTriangle(const Gfx3dVertex *a, const Gfx3dVertex *b, const Gfx3dVertex *c);
 
+// One line (world-local ends) `width` window pixels wide, in its own colour (unlit), depth-tested like the triangles and
+// drawn a hair nearer than the surface it lies on, as the 2D view's outlines and grid lines. A line with an end on or
+// behind the camera is skipped.
+void Gfx3d_DrawLine(Vector3d start, Vector3d end, float width, ColourRgba colour);
+
 // Draw what is pending and end the pass (depth testing off again, so 2D drawing is unaffected).
 void Gfx3d_End(void);
 
-// Recompile the 3D shader from its files (F5). True when it compiled; false keeps the running version.
+// Recompile the 3D shaders (surfaces and lines) from their files (F5). True when both compiled; one that does not keeps
+// its running version.
 bool Gfx3d_Reload(void);
 
 // Release the shader and its vertex buffer. Call before CloseWindow; safe when nothing was loaded.

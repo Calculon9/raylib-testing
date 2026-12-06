@@ -37,6 +37,11 @@ void Gfx_SetMinLineWidth(float width)
     min_line_width = width > 0.0f ? width : 0.0f;
 }
 
+float Gfx_GetMinLineWidth(void)
+{
+    return min_line_width;
+}
+
 void Gfx_DrawLine(Vector2d start, Vector2d end, float width, ColourRgba colour)
 {
     DrawLineEx(ToVector2(start), ToVector2(end), fmaxf(width, min_line_width), ToColor(colour));
