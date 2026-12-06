@@ -10,7 +10,7 @@
 *   coordinates change: mouse picking and viewport maths keep working untouched.
 *
 *   The live parameters are one editable PostFxParams struct. Presets copy values into it, and the
-*   Bottom panel's LOOK tab edits it directly, so a preset can be tweaked into a custom look.
+*   Bottom panel's SETTINGS tab edits it directly, so a preset can be tweaked into a custom look.
 *
 **********************************************************************************************/
 #ifndef POST_PROCESS_H
@@ -142,7 +142,7 @@ typedef struct PostFxParams
 
 // ---- The settings table -------------------------------------------------------------------------
 // One row per setting of PostFxParams (the palette colours aside): its styles.json key, what kind of value it is, where
-// it is and its range. The clamp, the style catalogue's loader and saver and the LOOK tab all read it.
+// it is and its range. The clamp, the style catalogue's loader and saver and the SETTINGS tab all read it.
 typedef enum PostFxFieldKind
 {
     POSTFX_FIELD_NUMBER = 0, // A float, kept within [minimum, maximum] (and whole when `whole`)
@@ -159,7 +159,7 @@ typedef struct PostFxChoice
 
 typedef struct PostFxField
 {
-    const char *key;      // styles.json key, and the LOOK tab binding name after "look."
+    const char *key;      // styles.json key, and the SETTINGS tab binding name after "style."
     PostFxFieldKind kind;
     size_t offset;        // Byte offset of the value in PostFxParams
     float minimum;        // NUMBER range
@@ -210,17 +210,22 @@ void PostFX_SetRenderScale(float render_scale);
 // layer is then drawn through the shader at full resolution while any is on). Each is a strength; 0 turns it off.
 typedef struct PostFxCrt
 {
-    float curve;    // Barrel bulge of the screen edges, with rounded black corners
-    float scanline; // How much every third window row is darkened
-    float grille;   // How much each window column favours its red, green or blue channel
-    float vignette; // Edge darkening
+    float curve;            // Barrel bulge of the screen edges, with rounded black corners
+    float scanline;         // How much one window row in every `scanline_spacing` is darkened
+    float grille;           // How much each column favours its red, green or blue channel
+    float vignette;         // Edge darkening
+    float scanline_spacing; // Window rows from one scanline to the next (whole, at least 2)
+    float grille_width;     // Window pixels per grille column (whole, at least 1)
 } PostFxCrt;
 
-// The strength each CRT effect has when it is on (the settings only toggle them).
+// The default strength of each CRT effect, and the default scanline spacing and grille column width (the EFFECTS tab
+// tunes them; graphics_settings.h holds their ranges).
 #define POSTFX_CRT_CURVE 0.10f
 #define POSTFX_CRT_SCANLINE 0.22f
 #define POSTFX_CRT_GRILLE 0.05f
 #define POSTFX_CRT_VIGNETTE 1.6f
+#define POSTFX_CRT_SCANLINE_SPACING 3.0f
+#define POSTFX_CRT_GRILLE_WIDTH 1.0f
 
 void PostFX_SetCrt(PostFxCrt crt);
 

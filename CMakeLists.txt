@@ -89,10 +89,12 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 
 set_property(TARGET ${PROJECT_NAME} PROPERTY VS_DEBUGGER_WORKING_DIRECTORY $<TARGET_FILE_DIR:${PROJECT_NAME}>)
 
-# Debug builds read the shaders from the source tree, so an edit saved there is picked up by RECOMPILE SHADERS (F5) in
-# the running game without a rebuild (other builds read the copy beside the executable; see include/system/shaders.h).
+# Debug builds use the source tree's resources for files edited while the game runs: the shaders (an edit is picked up
+# by RECOMPILE SHADERS, F5, without a rebuild) and styles.json (SAVE AS STYLE writes it, and the build's copy would
+# otherwise overwrite it). Other builds use the copy beside the executable; see include/system/shaders.h and
+# include/system/style_catalogue.h.
 target_compile_definitions(${PROJECT_NAME} PRIVATE
-    "$<$<CONFIG:Debug>:SHADER_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}/src/resources/shaders/\">")
+    "$<$<CONFIG:Debug>:RESOURCE_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}/src/resources/\">")
 
 if ("${PLATFORM}" STREQUAL "Web")
     add_custom_command(

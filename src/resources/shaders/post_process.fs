@@ -21,6 +21,7 @@ uniform float uPaletteMode; // 0 = nearest colour, 1 = ramp (brightness along th
 // CRT effect strengths, each 0 = off (set from C: POSTFX_CRT_* in post_process.h):
 //   x curve (barrel bulge, with rounded corners), y scanline darkening, z grille, w vignette.
 uniform vec4 uCrt;
+uniform vec2 uCrtSize;    // x window rows from one scanline to the next, y window pixels per grille column
 // The rest of the look, packed four to a vec4 (post_process_raylib.c, SetLookUniforms):
 uniform vec4 uPixel;      // pixel aspect, texels per retro pixel, chromatic aberration, soft (1) / sharp (0)
 uniform vec4 uTone;       // exposure (stops), brightness, contrast, gamma
@@ -325,13 +326,14 @@ void main()
 
     // The other CRT effects, each on its own. Scanlines and the grille follow WINDOW pixels (gl_FragCoord), not retro
     // pixels, as on a real tube.
-    if (uCrt.y > 0.0 && mod(gl_FragCoord.y, 3.0) < 1.0)
+    if (uCrt.y > 0.0 && mod(gl_FragCoord.y, uCrtSize.x) < 1.0)
     {
         colour.rgb *= 1.0 - uCrt.y;
     }
     if (uCrt.z > 0.0)
     {
-        float column = mod(gl_FragCoord.x, 3.0);
+        // Columns uCrtSize.y pixels wide, repeating red, green, blue.
+        float column = mod(gl_FragCoord.x / uCrtSize.y, 3.0);
         float g = uCrt.z;
         colour.rgb *= (column < 1.0)   ? vec3(1.0 + g, 1.0 - g, 1.0 - g)
                       : (column < 2.0) ? vec3(1.0 - g, 1.0 + g, 1.0 - g)

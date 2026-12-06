@@ -3,8 +3,8 @@
 #include "system/view_host_system.h"
 #include "ui/ui.h"
 
-// The left-column "visual" host (below the State Manager): world render style and, as they arrive,
-// camera and other look-and-feel controls. Loads visual_panel.xml onto visual_panel_viewport.
+// The left-column "visual" host (below the State Manager): the camera and the graphics options. Loads visual_panel.xml
+// onto visual_panel_viewport.
 void InitVisualPanel(void);
 
 // Destroy the visual panel and clear its cached UI references.

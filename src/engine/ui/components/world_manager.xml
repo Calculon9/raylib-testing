@@ -165,6 +165,14 @@
                 <Button type="simple" id="wm_style_15" text="" />
                 <Button type="simple" id="wm_style_16" text="" />
                 <Button type="simple" id="wm_style_17" text="" />
+                <Button type="simple" id="wm_style_18" text="" />
+                <Button type="simple" id="wm_style_19" text="" />
+                <Button type="simple" id="wm_style_20" text="" />
+                <Button type="simple" id="wm_style_21" text="" />
+                <Button type="simple" id="wm_style_22" text="" />
+                <Button type="simple" id="wm_style_23" text="" />
+                <Button type="simple" id="wm_style_24" text="" />
+                <Button type="simple" id="wm_style_25" text="" />
             </Container>
 
         </Container>

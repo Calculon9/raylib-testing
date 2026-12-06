@@ -80,7 +80,7 @@ static bool s_wm_signature_valid = false;
 static int s_wm_action_create_world = BUTTON_ACTION_CREATE_WORLD;
 static const TargetKind s_wm_chip_kinds[2] = { TARGET_KIND_WORLD, TARGET_KIND_CELL };
 
-// Render-style chip slots in the markup (wm_style_0 .. wm_style_17): slot i sets world style id i (0 inherit, then 1 +
+// Render-style chip slots in the markup (wm_style_0 .. wm_style_25): slot i sets world style id i (0 inherit, then 1 +
 // each catalogue index). s_wm_style_ids[i] == i is the click user data.
 #define WM_STYLE_CHIP_COUNT (1 + STYLE_CATALOGUE_MAX)
 static int s_wm_style_ids[WM_STYLE_CHIP_COUNT];
@@ -872,6 +872,36 @@ static void WorldManager_BindNewField(UIElement *root, const char *id, DataType 
     }
 }
 
+// Fill the render-style chip slots (FLAGS view): one per world style id, INHERIT then every catalogue style by its
+// label; the unused slots are hidden. Safe to call again when the catalogue changes (each chip's binding is replaced).
+static void WorldManager_RegisterStyleChips(UIElement *root)
+{
+    int style_ids = PostFX_WorldStyleCount();
+    for (int i = 0; i < WM_STYLE_CHIP_COUNT; i++)
+    {
+        char chip_id[16];
+        snprintf(chip_id, sizeof chip_id, "wm_style_%d", i);
+        UIElement *chip = WorldManager_Find(root, chip_id);
+        s_wm_style_ids[i] = i;
+        if (i < style_ids)
+        {
+            const char *label = (i == WORLD_STYLE_INHERIT) ? "INHERIT" : StyleCatalogue_Get(i - 1)->label;
+            PanelShared_SetupBoundChip(chip, label, HandleStyleChipClick, &s_wm_style_ids[i],
+                                       WorldManager_QueryStyleChip, i);
+        }
+        SetEnabledState(chip, i < style_ids);
+    }
+}
+
+void WorldManager_RefreshStyleChips(void)
+{
+    if (s_wm_panel)
+    {
+        WorldManager_RegisterStyleChips(s_wm_panel->root);
+        UpdateUISpace(s_wm_panel->root, s_wm_panel->seed_box); // A shown or hidden slot changes the layout
+    }
+}
+
 // Re-acquire every UIElement* the layout and the C click handlers need, from the loaded tree, and
 // wire the C-owned behaviour (flags, chips, buttons, NEW-view bindings, notes).
 static void WorldManager_RegisterElements(UIElement *root)
@@ -955,22 +985,7 @@ static void WorldManager_RegisterElements(UIElement *root)
     PanelShared_WireFlags(root, s_wm_cell_flags, ARRAY_COUNT(s_wm_cell_flags), FLAG_FAMILY_CELL);
 
     // --- Render-style chips (FLAGS view) ---
-    // One slot per world style id: INHERIT, then every catalogue style by its label; the unused slots are hidden.
-    int style_ids = PostFX_WorldStyleCount();
-    for (int i = 0; i < WM_STYLE_CHIP_COUNT; i++)
-    {
-        char chip_id[16];
-        snprintf(chip_id, sizeof chip_id, "wm_style_%d", i);
-        UIElement *chip = WorldManager_Find(root, chip_id);
-        s_wm_style_ids[i] = i;
-        if (i < style_ids)
-        {
-            const char *label = (i == WORLD_STYLE_INHERIT) ? "INHERIT" : StyleCatalogue_Get(i - 1)->label;
-            PanelShared_SetupBoundChip(chip, label, HandleStyleChipClick, &s_wm_style_ids[i],
-                                       WorldManager_QueryStyleChip, i);
-        }
-        SetEnabledState(chip, i < style_ids);
-    }
+    WorldManager_RegisterStyleChips(root);
 
     // --- DELETE WORLD and NEW WORLD ---
     s_wm_ui.delete_button = WorldManager_Find(root, "wm_delete_world");

@@ -57,6 +57,10 @@ static GraphicsSettings s_settings = {.window_mode = GRAPHICS_WINDOW_1800X900,
                                       .render_style = POSTFX_STYLE_OFF,
                                       .render_scale = 1.0f,
                                       .min_line_width = 1.0f,
+                                      .crt_strength = {POSTFX_CRT_CURVE, POSTFX_CRT_SCANLINE, POSTFX_CRT_GRILLE,
+                                                       POSTFX_CRT_VIGNETTE},
+                                      .scanline_spacing = (int)POSTFX_CRT_SCANLINE_SPACING,
+                                      .grille_width = (int)POSTFX_CRT_GRILLE_WIDTH,
                                       .cel = false,
                                       .cel_bands = 3,
                                       .bloom = false,
@@ -104,26 +108,51 @@ static float ClampMinLineWidth(float min_line_width)
     return fminf(fmaxf(min_line_width, GRAPHICS_MIN_LINE_WIDTH_MIN), GRAPHICS_MIN_LINE_WIDTH_MAX);
 }
 
-// settings.json key of each CRT effect, indexed by GraphicsCrtPart.
+// settings.json keys of each CRT effect (its switch and its strength) and its strength's maximum, indexed by
+// GraphicsCrtPart.
 static const char *const s_crt_keys[GRAPHICS_CRT_PART_COUNT] = {"crt_curve", "crt_scanlines", "crt_grille",
                                                                 "crt_vignette"};
+static const char *const s_crt_strength_keys[GRAPHICS_CRT_PART_COUNT] = {
+    "crt_curve_strength", "crt_scanlines_strength", "crt_grille_strength", "crt_vignette_strength"};
+static const float s_crt_strength_max[GRAPHICS_CRT_PART_COUNT] = {GRAPHICS_CRT_CURVE_MAX, GRAPHICS_CRT_SCANLINE_MAX,
+                                                                  GRAPHICS_CRT_GRILLE_MAX, GRAPHICS_CRT_VIGNETTE_MAX};
+#define KEY_SCANLINE_SPACING "scanline_spacing"
+#define KEY_GRILLE_WIDTH "grille_width"
 
-// Hand the CRT effects to the post-process pass: each on at its standard strength, off at 0.
+// Clamp a whole number into [minimum, maximum].
+static int ClampInt(int value, int minimum, int maximum)
+{
+    return value < minimum ? minimum : (value > maximum ? maximum : value);
+}
+
+// Clamp a CRT effect's strength into 0 .. its maximum; a non-number gives 0.
+static float ClampCrtStrength(GraphicsCrtPart part, float strength)
+{
+    return isfinite(strength) ? fminf(fmaxf(strength, 0.0f), s_crt_strength_max[part]) : 0.0f;
+}
+
+// Hand the CRT effects to the post-process pass: each on at its tuned strength, off at 0.
 static void ApplyCrt(void)
 {
+    float strength[GRAPHICS_CRT_PART_COUNT];
+    for (int part = 0; part < GRAPHICS_CRT_PART_COUNT; part++)
+    {
+        strength[part] = s_settings.crt[part] ? s_settings.crt_strength[part] : 0.0f;
+    }
     PostFX_SetCrt((PostFxCrt){
-        .curve = s_settings.crt[GRAPHICS_CRT_CURVE] ? POSTFX_CRT_CURVE : 0.0f,
-        .scanline = s_settings.crt[GRAPHICS_CRT_SCANLINES] ? POSTFX_CRT_SCANLINE : 0.0f,
-        .grille = s_settings.crt[GRAPHICS_CRT_GRILLE] ? POSTFX_CRT_GRILLE : 0.0f,
-        .vignette = s_settings.crt[GRAPHICS_CRT_VIGNETTE] ? POSTFX_CRT_VIGNETTE : 0.0f,
+        .curve = strength[GRAPHICS_CRT_CURVE],
+        .scanline = strength[GRAPHICS_CRT_SCANLINES],
+        .grille = strength[GRAPHICS_CRT_GRILLE],
+        .vignette = strength[GRAPHICS_CRT_VIGNETTE],
+        .scanline_spacing = (float)s_settings.scanline_spacing,
+        .grille_width = (float)s_settings.grille_width,
     });
 }
 
 // Clamp a cel band count into [MIN, MAX].
 static int ClampCelBands(int bands)
 {
-    return bands < GRAPHICS_CEL_BANDS_MIN ? GRAPHICS_CEL_BANDS_MIN
-                                          : (bands > GRAPHICS_CEL_BANDS_MAX ? GRAPHICS_CEL_BANDS_MAX : bands);
+    return ClampInt(bands, GRAPHICS_CEL_BANDS_MIN, GRAPHICS_CEL_BANDS_MAX);
 }
 
 // Clamp a bloom strength into 0 .. 1; a non-number gives 0.
@@ -135,8 +164,7 @@ static float ClampBloomStrength(float strength)
 // Clamp a bloom size into [MIN, MAX].
 static int ClampBloomSize(int size)
 {
-    return size < GRAPHICS_BLOOM_SIZE_MIN ? GRAPHICS_BLOOM_SIZE_MIN
-                                          : (size > GRAPHICS_BLOOM_SIZE_MAX ? GRAPHICS_BLOOM_SIZE_MAX : size);
+    return ClampInt(size, GRAPHICS_BLOOM_SIZE_MIN, GRAPHICS_BLOOM_SIZE_MAX);
 }
 
 // The settings-file name of a render style: its catalogue name, the same name the scene file uses.
@@ -164,7 +192,10 @@ static void SaveSettings(void)
     for (int part = 0; part < GRAPHICS_CRT_PART_COUNT; part++)
     {
         cJSON_AddBoolToObject(root, s_crt_keys[part], s_settings.crt[part]);
+        cJSON_AddNumberToObject(root, s_crt_strength_keys[part], s_settings.crt_strength[part]);
     }
+    cJSON_AddNumberToObject(root, KEY_SCANLINE_SPACING, s_settings.scanline_spacing);
+    cJSON_AddNumberToObject(root, KEY_GRILLE_WIDTH, s_settings.grille_width);
     cJSON_AddBoolToObject(root, KEY_CEL, s_settings.cel);
     cJSON_AddNumberToObject(root, KEY_CEL_BANDS, s_settings.cel_bands);
     cJSON_AddBoolToObject(root, KEY_BLOOM, s_settings.bloom);
@@ -258,6 +289,23 @@ void GraphicsSettings_Load(void)
             {
                 s_settings.crt[part] = cJSON_IsTrue(crt_legacy);
             }
+            const cJSON *strength = cJSON_GetObjectItemCaseSensitive(root, s_crt_strength_keys[part]);
+            if (cJSON_IsNumber(strength))
+            {
+                s_settings.crt_strength[part] = ClampCrtStrength((GraphicsCrtPart)part, (float)strength->valuedouble);
+            }
+        }
+        const cJSON *scanline_spacing = cJSON_GetObjectItemCaseSensitive(root, KEY_SCANLINE_SPACING);
+        const cJSON *grille_width = cJSON_GetObjectItemCaseSensitive(root, KEY_GRILLE_WIDTH);
+        if (cJSON_IsNumber(scanline_spacing))
+        {
+            s_settings.scanline_spacing =
+                ClampInt(scanline_spacing->valueint, GRAPHICS_SCANLINE_SPACING_MIN, GRAPHICS_SCANLINE_SPACING_MAX);
+        }
+        if (cJSON_IsNumber(grille_width))
+        {
+            s_settings.grille_width =
+                ClampInt(grille_width->valueint, GRAPHICS_GRILLE_WIDTH_MIN, GRAPHICS_GRILLE_WIDTH_MAX);
         }
         if (cJSON_IsBool(cel))
         {
@@ -441,6 +489,46 @@ void GraphicsSettings_SetCrtPart(GraphicsCrtPart part, bool enabled)
         return;
     }
     s_settings.crt[part] = enabled;
+    ApplyCrt();
+    SaveSettings();
+}
+
+void GraphicsSettings_SetCrtStrength(GraphicsCrtPart part, float strength)
+{
+    if (part < 0 || part >= GRAPHICS_CRT_PART_COUNT)
+    {
+        return;
+    }
+    strength = ClampCrtStrength(part, strength);
+    if (s_settings.crt_strength[part] == strength)
+    {
+        return;
+    }
+    s_settings.crt_strength[part] = strength;
+    ApplyCrt();
+    SaveSettings();
+}
+
+void GraphicsSettings_SetScanlineSpacing(int spacing)
+{
+    spacing = ClampInt(spacing, GRAPHICS_SCANLINE_SPACING_MIN, GRAPHICS_SCANLINE_SPACING_MAX);
+    if (s_settings.scanline_spacing == spacing)
+    {
+        return;
+    }
+    s_settings.scanline_spacing = spacing;
+    ApplyCrt();
+    SaveSettings();
+}
+
+void GraphicsSettings_SetGrilleWidth(int width)
+{
+    width = ClampInt(width, GRAPHICS_GRILLE_WIDTH_MIN, GRAPHICS_GRILLE_WIDTH_MAX);
+    if (s_settings.grille_width == width)
+    {
+        return;
+    }
+    s_settings.grille_width = width;
     ApplyCrt();
     SaveSettings();
 }

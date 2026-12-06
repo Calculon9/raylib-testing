@@ -7,7 +7,7 @@ RECOMPILE SHADERS button, or F5). Each shader recompiles on its own: one that co
 version straight away, one that does not is left out and the running version keeps going, with the GLSL
 error (and its line number) in the log. So a half-finished edit can be tried without risk.
 *
-In a debug build the files are read from the source tree (SHADER_SOURCE_DIR, set by CMake), so an edit
+In a debug build the files are read from the source tree (RESOURCE_SOURCE_DIR, set by CMake), so an edit
 saved there is picked up by the next recompile without a rebuild; otherwise from the copy CMake puts beside
 the executable.
 *
@@ -15,8 +15,8 @@ the executable.
 #ifndef SHADERS_H
 #define SHADERS_H
 
-#ifdef SHADER_SOURCE_DIR
-#define SHADER_DIR SHADER_SOURCE_DIR
+#ifdef RESOURCE_SOURCE_DIR
+#define SHADER_DIR RESOURCE_SOURCE_DIR "shaders/"
 #else
 #define SHADER_DIR "resources/shaders/"
 #endif

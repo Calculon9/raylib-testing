@@ -27,6 +27,9 @@ void ResetWorldManagerSpaceBasis(void);
 // Get the root UI element (for external systems like input handling).
 UIElement *GetWorldManagerRoot(void);
 
+// Re-label the render-style chips from the style catalogue (after a style is saved) and lay the panel out again.
+void WorldManager_RefreshStyleChips(void);
+
 // Get the panel system instance.
 struct ViewHostSystem *GetWorldManagerViewHost(void);
 

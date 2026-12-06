@@ -28,7 +28,7 @@ restart-only options on the next run.
 #define GRAPHICS_MIN_LINE_WIDTH_MIN 1.0f
 #define GRAPHICS_MIN_LINE_WIDTH_MAX 4.0f
 
-// The CRT effects, toggled one by one (Effects card); see PostFxCrt for what each does.
+// The CRT effects, toggled one by one (EFFECTS tab); see PostFxCrt for what each does.
 typedef enum GraphicsCrtPart
 {
     GRAPHICS_CRT_CURVE = 0,
@@ -37,6 +37,18 @@ typedef enum GraphicsCrtPart
     GRAPHICS_CRT_VIGNETTE,
     GRAPHICS_CRT_PART_COUNT
 } GraphicsCrtPart;
+
+// The highest strength each CRT effect may be tuned to (EFFECTS tab), indexed by GraphicsCrtPart; the lowest is 0.
+#define GRAPHICS_CRT_CURVE_MAX 0.5f
+#define GRAPHICS_CRT_SCANLINE_MAX 1.0f
+#define GRAPHICS_CRT_GRILLE_MAX 0.5f
+#define GRAPHICS_CRT_VIGNETTE_MAX 4.0f
+
+// Scanline spacing (window rows from one scanline to the next) and grille column width (window pixels).
+#define GRAPHICS_SCANLINE_SPACING_MIN 2
+#define GRAPHICS_SCANLINE_SPACING_MAX 8
+#define GRAPHICS_GRILLE_WIDTH_MIN 1
+#define GRAPHICS_GRILLE_WIDTH_MAX 4
 
 // The window size the game opens with (the "Window" chips; restart to apply). FULLSCREEN is a borderless window the
 // size of the monitor, so it fits a monitor of any resolution and alt-tabs instantly (no video mode change).
@@ -66,10 +78,13 @@ typedef struct GraphicsSettings
     bool msaa;                // 4x multisample anti-aliasing of the window (restart to apply)
     bool vsync;               // Wait for the display's refresh before showing a frame (live)
     int fps_cap;              // Target frames per second, GRAPHICS_FPS_CAP_UNLIMITED for none (live)
-    int render_style;         // Global world render style (a style catalogue index; 0 = OFF), set from the STYLE tab (live)
+    int render_style;         // Global world render style (a style catalogue index; 0 = OFF), set from the STYLES tab chips (live)
     float render_scale;       // Resolution multiplier of OFF-style layers, 0.25 .. 2; 1 = native (live)
     float min_line_width;     // Floor of an entity outline's on-screen width, in pixels (live)
     bool crt[GRAPHICS_CRT_PART_COUNT]; // Each CRT effect on the world layer, on top of any style (live)
+    float crt_strength[GRAPHICS_CRT_PART_COUNT]; // Each CRT effect's strength while it is on, 0 .. its maximum (kept while off)
+    int scanline_spacing;     // Window rows from one scanline to the next, GRAPHICS_SCANLINE_SPACING_MIN .. MAX
+    int grille_width;         // Window pixels per grille column, GRAPHICS_GRILLE_WIDTH_MIN .. MAX
     bool cel;                 // Cel shading of solids (live)
     int cel_bands;            // Tones when cel shading is on, GRAPHICS_CEL_BANDS_MIN .. MAX (kept while it is off)
     bool bloom;               // Bright parts of the world glow into their surroundings (live; system/bloom.h)
@@ -80,7 +95,8 @@ typedef struct GraphicsSettings
 } GraphicsSettings;
 
 // Read settings.json into the live settings. A missing file, or a missing or invalid key, keeps the default for that
-// option (1800 x 900 window, MSAA on, VSync off, 60 FPS, style OFF, render scale 1, min line 1, CRT effects and cel off, 3 bands,
+// option (1800 x 900 window, MSAA on, VSync off, 60 FPS, style OFF, render scale 1, min line 1, CRT effects off at the
+// POSTFX_CRT_* strengths, scanlines every 3 rows, 1 px grille columns, cel off, 3 bands,
 // bloom off at strength 0.6, size 2, custom filter off with every value 1). Call once, before
 // GraphicsSettings_ApplyWindowFlags.
 void GraphicsSettings_Load(void);
@@ -111,8 +127,13 @@ void GraphicsSettings_SetRenderStyle(int style);
 // Clamped to POSTFX_MIN_RENDER_SCALE .. POSTFX_MAX_RENDER_SCALE (see ClampRenderScale in graphics_settings.c).
 void GraphicsSettings_SetRenderScale(float render_scale);
 void GraphicsSettings_SetMinLineWidth(float min_line_width);
-// The effects, independent of the render style (STYLE tab, Effects card).
+// The effects, independent of the render style (Bottom panel, EFFECTS tab).
 void GraphicsSettings_SetCrtPart(GraphicsCrtPart part, bool enabled);
+// Clamped to 0 .. the effect's GRAPHICS_CRT_*_MAX.
+void GraphicsSettings_SetCrtStrength(GraphicsCrtPart part, float strength);
+// Clamped to GRAPHICS_SCANLINE_SPACING_MIN .. MAX and GRAPHICS_GRILLE_WIDTH_MIN .. MAX.
+void GraphicsSettings_SetScanlineSpacing(int spacing);
+void GraphicsSettings_SetGrilleWidth(int width);
 void GraphicsSettings_SetCel(bool enabled);
 void GraphicsSettings_SetCelBands(int bands);
 void GraphicsSettings_SetBloom(bool enabled);

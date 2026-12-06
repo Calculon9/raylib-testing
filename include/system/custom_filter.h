@@ -15,7 +15,7 @@ What the shader gets (see the comments in custom.fs):
   texture0    the lit world image (sample it at fragTexCoord)
   uTexSize    its size in pixels
   uTime       seconds since the game started
-  uParams     four numbers set from the Effects card (CUSTOM: P1 .. P4), for tuning without editing
+  uParams     four numbers set from the EFFECTS tab (Custom card: P1 .. P4), for tuning without editing
 *
 custom_filter_raylib.c is the only implementation file (the only one that includes raylib).
 *

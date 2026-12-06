@@ -33,6 +33,7 @@ static int loc_palette = -1;      // uPalette[16] (vec3)
 static int loc_palette_size = -1; // uPaletteSize: colours in use, 0 = no palette
 static int loc_palette_mode = -1; // uPaletteMode: 0 nearest, 1 ramp
 static int loc_crt = -1;          // uCrt: the CRT effect strengths (curve, scanline, grille, vignette)
+static int loc_crt_size = -1;     // uCrtSize: scanline spacing (rows), grille column width (pixels)
 // The look's other settings, packed four to a vec4 (see post_process.fs for what each component is).
 static int loc_pixel = -1;       // uPixel: aspect, texels per retro pixel, chroma, soft
 static int loc_tone = -1;        // uTone: exposure, brightness, contrast, gamma
@@ -100,6 +101,7 @@ static void UseBackendShader(Shader shader)
     loc_palette_size = GetShaderLocation(backend_shader, "uPaletteSize");
     loc_palette_mode = GetShaderLocation(backend_shader, "uPaletteMode");
     loc_crt = GetShaderLocation(backend_shader, "uCrt");
+    loc_crt_size = GetShaderLocation(backend_shader, "uCrtSize");
     loc_pixel = GetShaderLocation(backend_shader, "uPixel");
     loc_tone = GetShaderLocation(backend_shader, "uTone");
     loc_tone2 = GetShaderLocation(backend_shader, "uTone2");
@@ -271,12 +273,15 @@ void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float s
         // Retro layer and / or the CRT effect: through the shader.
         params = params ? params : &neutral;
         float crt_value[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float crt_size[2] = {POSTFX_CRT_SCANLINE_SPACING, POSTFX_CRT_GRILLE_WIDTH};
         if (crt)
         {
             crt_value[0] = crt->curve;
             crt_value[1] = crt->scanline;
             crt_value[2] = crt->grille;
             crt_value[3] = crt->vignette;
+            crt_size[0] = crt->scanline_spacing;
+            crt_size[1] = crt->grille_width;
         }
         float tex_size[2] = {width, height};
         SetShaderValue(backend_shader, loc_tex_size, tex_size, SHADER_UNIFORM_VEC2);
@@ -287,6 +292,7 @@ void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float s
         SetShaderValue(backend_shader, loc_palette_size, &palette_size, SHADER_UNIFORM_FLOAT);
         SetShaderValue(backend_shader, loc_palette_mode, &palette_mode, SHADER_UNIFORM_FLOAT);
         SetShaderValue(backend_shader, loc_crt, crt_value, SHADER_UNIFORM_VEC4);
+        SetShaderValue(backend_shader, loc_crt_size, crt_size, SHADER_UNIFORM_VEC2);
         SetLookUniforms(params, block);
         if (params->palette_count > 0)
         {

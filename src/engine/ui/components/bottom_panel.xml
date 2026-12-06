@@ -2,109 +2,214 @@
     <!-- Describes the Bottom panel (the band under the game viewport, between the left column and the utility    -->
     <!-- panel); runtime wiring is in bottom_panel_system.c. It is wide and short, so a tab lays its cards out as   -->
     <!-- side-by-side columns (an inline row of fill-width cards shares the width equally) and the world above stays -->
-    <!-- fully in view. Tabs: LOOK (the render style's values, tuned live; the STYLE tab picks the style).          -->
-    <!-- LOOK: one column per stage of the post-process shader, in the order it runs (post_process.fs). Every value -->
-    <!-- is a row of the settings table (PostFX_Fields in post_process.c): a number or colour field is bound as     -->
-    <!-- look.<key> (id look_<key>), a choice is a row of blank chip slots look_<key>_<n> that C labels and wires.  -->
-    <!-- Ranges are the table's; a typed value is clamped to them. Typing a value also turns the pass on.            -->
+    <!-- fully in view. Everything about how the world is drawn lives here. Tabs: STYLES (pick and save a render  -->
+    <!-- style), SETTINGS (the live style's values) and EFFECTS (the effects on top of any style).                -->
+    <!-- SETTINGS: one column per stage of the post-process shader, in the order it runs (post_process.fs). Every -->
+    <!-- value is a row of the settings table (PostFX_Fields in post_process.c): a number or colour field is bound -->
+    <!-- as style.<key> (id style_<key>), a choice is a row of blank chip slots style_<key>_<n> that C labels and  -->
+    <!-- wires. Ranges are the table's; a typed value is clamped to them. Typing a value also turns the pass on.    -->
 <!-- padding="0" keeps the sheet's historic 5 px inset, as in the utility panel. -->
-<ViewHost id="bottom_panel" layout="stack" initial-view="look_view" padding="0">
+<ViewHost id="bottom_panel" layout="stack" initial-view="styles_view" padding="0">
     <!-- Tabs. Option order MUST equal the View order below (option index == view index). -->
     <ViewSelector id="bottom_panel_views" type="enumerate" layout="inline_wrap" gap="0,0" width="fill" height="hug">
-        <Option text="LOOK" view="look_view" width="hug" />
+        <Option text="STYLES" view="styles_view" width="hug" />
+        <Option text="SETTINGS" view="settings_view" width="hug" />
+        <Option text="EFFECTS" view="effects_view" width="hug" />
     </ViewSelector>
-    <View id="look_view" scroll="y" style="sheet">
-        <Container id="look_columns" layout="inline" width="fill" height="hug" padding="0">
+
+    <!-- STYLES: a chip per style of the style catalogue (OFF + up to 24 from resources/styles.json). C fills the  -->
+    <!-- labels, wires the clicks and a binding that highlights the live style (none = edited values), and hides   -->
+    <!-- the unused slots (a disabled element takes no space). Under them, SAVE AS STYLE saves the live values as a -->
+    <!-- style under the typed Name (a style of that name is replaced; spaces become _ and capitals small) and      -->
+    <!-- REVERT goes back to the chosen style, dropping the edits made in SETTINGS.                                -->
+    <View id="styles_view" scroll="y" style="sheet">
+        <Container id="style_card_styles" style="card">
+            <Label text="Styles" style="title" />
+            <Container id="style_chips" width="fill" height="hug" style="chip-grid" columns="8">
+                <Button type="simple" id="style_0" text="" />
+                <Button type="simple" id="style_1" text="" />
+                <Button type="simple" id="style_2" text="" />
+                <Button type="simple" id="style_3" text="" />
+                <Button type="simple" id="style_4" text="" />
+                <Button type="simple" id="style_5" text="" />
+                <Button type="simple" id="style_6" text="" />
+                <Button type="simple" id="style_7" text="" />
+                <Button type="simple" id="style_8" text="" />
+                <Button type="simple" id="style_9" text="" />
+                <Button type="simple" id="style_10" text="" />
+                <Button type="simple" id="style_11" text="" />
+                <Button type="simple" id="style_12" text="" />
+                <Button type="simple" id="style_13" text="" />
+                <Button type="simple" id="style_14" text="" />
+                <Button type="simple" id="style_15" text="" />
+                <Button type="simple" id="style_16" text="" />
+                <Button type="simple" id="style_17" text="" />
+                <Button type="simple" id="style_18" text="" />
+                <Button type="simple" id="style_19" text="" />
+                <Button type="simple" id="style_20" text="" />
+                <Button type="simple" id="style_21" text="" />
+                <Button type="simple" id="style_22" text="" />
+                <Button type="simple" id="style_23" text="" />
+                <Button type="simple" id="style_24" text="" />
+            </Container>
+            <Label text="Name" />
+            <Container id="style_save_row" layout="inline" width="fill" height="hug" padding="0" gap="5,0">
+                <Textbox id="style_save_name" type="text" io="safe" width="fill" binding="style.save_name" />
+                <Button type="simple" id="style_save" text="SAVE AS STYLE" width="hug" />
+                <Button type="simple" id="style_revert" text="REVERT" width="hug" />
+            </Container>
+        </Container>
+    </View>
+
+    <View id="settings_view" enabled="false" scroll="y" style="sheet">
+        <Container id="settings_columns" layout="inline" width="fill" height="hug" padding="0">
             <!-- Pixels: size and shape of a retro pixel, how it takes its colour, and chromatic aberration. -->
-            <Container id="look_card_pixels" style="card">
+            <Container id="style_card_pixels" style="card">
                 <Label text="Pixels" style="title" />
-                <TextField id="look_pixel" label="Pixel" type="float" io="safe" field-layout="inline" binding="look.pixel" />
-                <TextField id="look_pixel_aspect" label="Aspect" type="float" io="safe" field-layout="inline" binding="look.pixel_aspect" />
-                <Container id="look_sampling_chips" width="fill" height="hug" style="chip-grid">
-                    <Button type="simple" id="look_sampling_0" text="" />
-                    <Button type="simple" id="look_sampling_1" text="" />
+                <TextField id="style_pixel" label="Pixel" type="float" io="safe" field-layout="inline" binding="style.pixel" />
+                <TextField id="style_pixel_aspect" label="Aspect" type="float" io="safe" field-layout="inline" binding="style.pixel_aspect" />
+                <Container id="style_sampling_chips" width="fill" height="hug" style="chip-grid">
+                    <Button type="simple" id="style_sampling_0" text="" />
+                    <Button type="simple" id="style_sampling_1" text="" />
                 </Container>
-                <TextField id="look_chroma" label="Chroma" type="float" io="safe" field-layout="inline" binding="look.chroma" />
+                <TextField id="style_chroma" label="Chroma" type="float" io="safe" field-layout="inline" binding="style.chroma" />
             </Container>
             <!-- Tone: exposure first, then brightness, contrast, gamma and the toe / shoulder curve. -->
-            <Container id="look_card_tone" style="card">
+            <Container id="style_card_tone" style="card">
                 <Label text="Tone" style="title" />
-                <TextField id="look_exposure" label="Exposure" type="float" io="safe" field-layout="inline" binding="look.exposure" />
-                <TextField id="look_brightness" label="Bright" type="float" io="safe" field-layout="inline" binding="look.brightness" />
-                <TextField id="look_contrast" label="Contrast" type="float" io="safe" field-layout="inline" binding="look.contrast" />
-                <TextField id="look_gamma" label="Gamma" type="float" io="safe" field-layout="inline" binding="look.gamma" />
-                <TextField id="look_toe" label="Toe" type="float" io="safe" field-layout="inline" binding="look.toe" />
-                <TextField id="look_shoulder" label="Shoulder" type="float" io="safe" field-layout="inline" binding="look.shoulder" />
+                <TextField id="style_exposure" label="Exposure" type="float" io="safe" field-layout="inline" binding="style.exposure" />
+                <TextField id="style_brightness" label="Bright" type="float" io="safe" field-layout="inline" binding="style.brightness" />
+                <TextField id="style_contrast" label="Contrast" type="float" io="safe" field-layout="inline" binding="style.contrast" />
+                <TextField id="style_gamma" label="Gamma" type="float" io="safe" field-layout="inline" binding="style.gamma" />
+                <TextField id="style_toe" label="Toe" type="float" io="safe" field-layout="inline" binding="style.toe" />
+                <TextField id="style_shoulder" label="Shoulder" type="float" io="safe" field-layout="inline" binding="style.shoulder" />
             </Container>
             <!-- Colour: strength, hue and white balance (Temp above 0 warmer, Tint above 0 magenta). -->
-            <Container id="look_card_colour" style="card">
+            <Container id="style_card_colour" style="card">
                 <Label text="Colour" style="title" />
-                <TextField id="look_saturation" label="Saturate" type="float" io="safe" field-layout="inline" binding="look.saturation" />
-                <TextField id="look_vibrance" label="Vibrance" type="float" io="safe" field-layout="inline" binding="look.vibrance" />
-                <TextField id="look_hue" label="Hue" type="float" io="safe" field-layout="inline" unit="deg" binding="look.hue" />
-                <TextField id="look_temperature" label="Temp" type="float" io="safe" field-layout="inline" binding="look.temperature" />
-                <TextField id="look_tint" label="Tint" type="float" io="safe" field-layout="inline" binding="look.tint" />
+                <TextField id="style_saturation" label="Saturate" type="float" io="safe" field-layout="inline" binding="style.saturation" />
+                <TextField id="style_vibrance" label="Vibrance" type="float" io="safe" field-layout="inline" binding="style.vibrance" />
+                <TextField id="style_hue" label="Hue" type="float" io="safe" field-layout="inline" unit="deg" binding="style.hue" />
+                <TextField id="style_temperature" label="Temp" type="float" io="safe" field-layout="inline" binding="style.temperature" />
+                <TextField id="style_tint" label="Tint" type="float" io="safe" field-layout="inline" binding="style.tint" />
             </Container>
             <!-- Split tone: shadows and highlights pulled toward two colours (only their hue counts), and the haze. Colour  -->
             <!-- fields are a label above a full-width textbox, so the colour text has the card's width.                    -->
-            <Container id="look_card_split" style="card">
+            <Container id="style_card_split" style="card">
                 <Label text="Split tone" style="title" />
                 <Label text="Shadows" />
-                <Textbox id="look_shadow_colour" type="text" io="safe" width="fill" binding="look.shadow_colour" />
+                <Textbox id="style_shadow_colour" type="text" io="safe" width="fill" binding="style.shadow_colour" />
                 <Label text="Highlights" />
-                <Textbox id="look_highlight_colour" type="text" io="safe" width="fill" binding="look.highlight_colour" />
-                <TextField id="look_split" label="Split" type="float" io="safe" field-layout="inline" binding="look.split" />
-                <TextField id="look_split_balance" label="Balance" type="float" io="safe" field-layout="inline" binding="look.split_balance" />
-                <TextField id="look_haze" label="Haze" type="float" io="safe" field-layout="inline" binding="look.haze" />
+                <Textbox id="style_highlight_colour" type="text" io="safe" width="fill" binding="style.highlight_colour" />
+                <TextField id="style_split" label="Split" type="float" io="safe" field-layout="inline" binding="style.split" />
+                <TextField id="style_split_balance" label="Balance" type="float" io="safe" field-layout="inline" binding="style.split_balance" />
+                <TextField id="style_haze" label="Haze" type="float" io="safe" field-layout="inline" binding="style.haze" />
                 <Label text="Haze col" />
-                <Textbox id="look_haze_colour" type="text" io="safe" width="fill" binding="look.haze_colour" />
+                <Textbox id="style_haze_colour" type="text" io="safe" width="fill" binding="style.haze_colour" />
             </Container>
             <!-- Levels: common and per-channel levels (0 or 1 = the common value), what they step, and the palette's mapping. -->
-            <Container id="look_card_levels" style="card">
+            <Container id="style_card_levels" style="card">
                 <Label text="Levels" style="title" />
-                <TextField id="look_levels" label="Levels" type="float" io="safe" field-layout="inline" binding="look.levels" />
-                <TextField id="look_levels_r" label="Red" type="float" io="safe" field-layout="inline" binding="look.levels_r" />
-                <TextField id="look_levels_g" label="Green" type="float" io="safe" field-layout="inline" binding="look.levels_g" />
-                <TextField id="look_levels_b" label="Blue" type="float" io="safe" field-layout="inline" binding="look.levels_b" />
-                <Container id="look_quantise_chips" width="fill" height="hug" style="chip-grid">
-                    <Button type="simple" id="look_quantise_0" text="" />
-                    <Button type="simple" id="look_quantise_1" text="" />
+                <TextField id="style_levels" label="Levels" type="float" io="safe" field-layout="inline" binding="style.levels" />
+                <TextField id="style_levels_r" label="Red" type="float" io="safe" field-layout="inline" binding="style.levels_r" />
+                <TextField id="style_levels_g" label="Green" type="float" io="safe" field-layout="inline" binding="style.levels_g" />
+                <TextField id="style_levels_b" label="Blue" type="float" io="safe" field-layout="inline" binding="style.levels_b" />
+                <Container id="style_quantise_chips" width="fill" height="hug" style="chip-grid">
+                    <Button type="simple" id="style_quantise_0" text="" />
+                    <Button type="simple" id="style_quantise_1" text="" />
                 </Container>
-                <Container id="look_palette_mode_chips" width="fill" height="hug" style="chip-grid">
-                    <Button type="simple" id="look_palette_mode_0" text="" />
-                    <Button type="simple" id="look_palette_mode_1" text="" />
+                <Container id="style_palette_mode_chips" width="fill" height="hug" style="chip-grid">
+                    <Button type="simple" id="style_palette_mode_0" text="" />
+                    <Button type="simple" id="style_palette_mode_1" text="" />
                 </Container>
             </Container>
             <!-- Dither: the pattern, its strength, cell size, rate (changes per second, 0 = still) and angle. -->
-            <Container id="look_card_dither" style="card">
+            <Container id="style_card_dither" style="card">
                 <Label text="Dither" style="title" />
-                <Container id="look_dither_type_chips" width="fill" height="hug" style="chip-grid">
-                    <Button type="simple" id="look_dither_type_0" text="" />
-                    <Button type="simple" id="look_dither_type_1" text="" />
-                    <Button type="simple" id="look_dither_type_2" text="" />
-                    <Button type="simple" id="look_dither_type_3" text="" />
-                    <Button type="simple" id="look_dither_type_4" text="" />
-                    <Button type="simple" id="look_dither_type_5" text="" />
-                    <Button type="simple" id="look_dither_type_6" text="" />
+                <Container id="style_dither_type_chips" width="fill" height="hug" style="chip-grid">
+                    <Button type="simple" id="style_dither_type_0" text="" />
+                    <Button type="simple" id="style_dither_type_1" text="" />
+                    <Button type="simple" id="style_dither_type_2" text="" />
+                    <Button type="simple" id="style_dither_type_3" text="" />
+                    <Button type="simple" id="style_dither_type_4" text="" />
+                    <Button type="simple" id="style_dither_type_5" text="" />
+                    <Button type="simple" id="style_dither_type_6" text="" />
                 </Container>
-                <TextField id="look_dither" label="Strength" type="float" io="safe" field-layout="inline" binding="look.dither" />
-                <TextField id="look_dither_scale" label="Scale" type="float" io="safe" field-layout="inline" binding="look.dither_scale" />
-                <TextField id="look_dither_rate" label="Rate" type="float" io="safe" field-layout="inline" unit="/s" binding="look.dither_rate" />
-                <TextField id="look_dither_angle" label="Angle" type="float" io="safe" field-layout="inline" unit="deg" binding="look.dither_angle" />
+                <TextField id="style_dither" label="Strength" type="float" io="safe" field-layout="inline" binding="style.dither" />
+                <TextField id="style_dither_scale" label="Scale" type="float" io="safe" field-layout="inline" binding="style.dither_scale" />
+                <TextField id="style_dither_rate" label="Rate" type="float" io="safe" field-layout="inline" unit="/s" binding="style.dither_rate" />
+                <TextField id="style_dither_angle" label="Angle" type="float" io="safe" field-layout="inline" unit="deg" binding="style.dither_angle" />
             </Container>
             <!-- Finish: edge lines (ink where brightness jumps by more than Edge lvl) and grain. -->
-            <Container id="look_card_finish" style="card">
+            <Container id="style_card_finish" style="card">
                 <Label text="Finish" style="title" />
-                <TextField id="look_edge" label="Edges" type="float" io="safe" field-layout="inline" binding="look.edge" />
-                <TextField id="look_edge_threshold" label="Edge lvl" type="float" io="safe" field-layout="inline" binding="look.edge_threshold" />
+                <TextField id="style_edge" label="Edges" type="float" io="safe" field-layout="inline" binding="style.edge" />
+                <TextField id="style_edge_threshold" label="Edge lvl" type="float" io="safe" field-layout="inline" binding="style.edge_threshold" />
                 <Label text="Edge col" />
-                <Textbox id="look_edge_colour" type="text" io="safe" width="fill" binding="look.edge_colour" />
-                <TextField id="look_grain" label="Grain" type="float" io="safe" field-layout="inline" binding="look.grain" />
-                <TextField id="look_grain_size" label="Grain sz" type="float" io="safe" field-layout="inline" binding="look.grain_size" />
-                <Container id="look_grain_colour_chips" width="fill" height="hug" style="chip-grid">
-                    <Button type="simple" id="look_grain_colour_0" text="" />
-                    <Button type="simple" id="look_grain_colour_1" text="" />
+                <Textbox id="style_edge_colour" type="text" io="safe" width="fill" binding="style.edge_colour" />
+                <TextField id="style_grain" label="Grain" type="float" io="safe" field-layout="inline" binding="style.grain" />
+                <TextField id="style_grain_size" label="Grain sz" type="float" io="safe" field-layout="inline" binding="style.grain_size" />
+                <Container id="style_grain_colour_chips" width="fill" height="hug" style="chip-grid">
+                    <Button type="simple" id="style_grain_colour_0" text="" />
+                    <Button type="simple" id="style_grain_colour_1" text="" />
                 </Container>
+            </Container>
+        </Container>
+    </View>
+
+    <!-- EFFECTS: independent of the style and combinable with any of it (saved in settings.json). One card per    -->
+    <!-- effect: its ON chip (fx_<name>, bound fx.<name> for its highlight; C wires the click) and its values       -->
+    <!-- (fx.<value>, clamped by the setting). A value is kept while its effect is off.                            -->
+    <View id="effects_view" enabled="false" scroll="y" style="sheet">
+        <Container id="fx_columns" layout="inline" width="fill" height="hug" padding="0">
+            <!-- Curve: bends the screen edges, with rounded black corners. -->
+            <Container id="fx_card_curve" style="card">
+                <Label text="Curve" style="title" />
+                <Button type="simple" id="fx_curve" text="ON" width="fill" binding="fx.curve" />
+                <TextField id="fx_curve_strength" label="Bulge" type="float" io="safe" field-layout="inline" binding="fx.curve_strength" />
+            </Container>
+            <!-- Scanlines: darkens one window row in every Spacing rows. -->
+            <Container id="fx_card_scanlines" style="card">
+                <Label text="Scanlines" style="title" />
+                <Button type="simple" id="fx_scanlines" text="ON" width="fill" binding="fx.scanlines" />
+                <TextField id="fx_scanline_strength" label="Dark" type="float" io="safe" field-layout="inline" binding="fx.scanline_strength" />
+                <TextField id="fx_scanline_spacing" label="Spacing" type="integer" io="safe" field-layout="inline" unit="px" binding="fx.scanline_spacing" />
+            </Container>
+            <!-- Grille: red, green and blue window columns, each Width pixels wide. -->
+            <Container id="fx_card_grille" style="card">
+                <Label text="Grille" style="title" />
+                <Button type="simple" id="fx_grille" text="ON" width="fill" binding="fx.grille" />
+                <TextField id="fx_grille_strength" label="Tint" type="float" io="safe" field-layout="inline" binding="fx.grille_strength" />
+                <TextField id="fx_grille_width" label="Width" type="integer" io="safe" field-layout="inline" unit="px" binding="fx.grille_width" />
+            </Container>
+            <!-- Vignette: darkens the screen towards its edges. -->
+            <Container id="fx_card_vignette" style="card">
+                <Label text="Vignette" style="title" />
+                <Button type="simple" id="fx_vignette" text="ON" width="fill" binding="fx.vignette" />
+                <TextField id="fx_vignette_strength" label="Dark" type="float" io="safe" field-layout="inline" binding="fx.vignette_strength" />
+            </Container>
+            <!-- Cel: snaps the shading of solids to Bands tones. -->
+            <Container id="fx_card_cel" style="card">
+                <Label text="Cel" style="title" />
+                <Button type="simple" id="fx_cel" text="ON" width="fill" binding="fx.cel" />
+                <TextField id="fx_cel_bands" label="Bands" type="integer" io="safe" field-layout="inline" binding="fx.cel_bands" />
+            </Container>
+            <!-- Bloom: near-white parts of the world (light sources, overbright light) glow, Strength 0 .. 1 and Size   -->
+            <!-- 1 .. 6 blur passes (the glow's reach grows as their square root).                                     -->
+            <Container id="fx_card_bloom" style="card">
+                <Label text="Bloom" style="title" />
+                <Button type="simple" id="fx_bloom" text="ON" width="fill" binding="fx.bloom" />
+                <TextField id="fx_bloom_strength" label="Strength" type="float" io="safe" field-layout="inline" binding="fx.bloom_strength" />
+                <TextField id="fx_bloom_size" label="Size" type="integer" io="safe" field-layout="inline" binding="fx.bloom_size" />
+            </Container>
+            <!-- Custom: your own filter, src/resources/shaders/custom.fs (F5 recompiles it); P1 .. P4 are its uParams. -->
+            <Container id="fx_card_custom" style="card">
+                <Label text="Custom" style="title" />
+                <Button type="simple" id="fx_custom" text="ON" width="fill" binding="fx.custom" />
+                <TextField id="fx_custom_p1" label="P1" type="float" io="safe" field-layout="inline" binding="fx.custom_p1" />
+                <TextField id="fx_custom_p2" label="P2" type="float" io="safe" field-layout="inline" binding="fx.custom_p2" />
+                <TextField id="fx_custom_p3" label="P3" type="float" io="safe" field-layout="inline" binding="fx.custom_p3" />
+                <TextField id="fx_custom_p4" label="P4" type="float" io="safe" field-layout="inline" binding="fx.custom_p4" />
             </Container>
         </Container>
     </View>

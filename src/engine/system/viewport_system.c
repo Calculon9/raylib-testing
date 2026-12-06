@@ -480,7 +480,7 @@ static void SolveDockLayout(const DockRow *rows, int row_count,
 
     // Step 1 - STATE_MANAGER (SCREEN / LEFT / RATIO): far left, width by the live left-panel ratio.
     // Hosts the Entity Mgmt (State Manager) panel. Its bottom edge stops at isual_top, where the
-    // STYLE / CAMERA host (visual panel) begins, mirroring the right column's utility host.
+    // CAMERA / GRAPHICS host (visual panel) begins, mirroring the right column's utility host.
     float visual_top = logical_screen.y - fmaxf(cfg->min_band_logical, floorf(logical_screen.y * cfg->visual_panel_height_factor));
     DOCK_WRITE_REGION(DOCK_REGION_STATE_MANAGER,
                       ZERO_VECTOR_2D,
