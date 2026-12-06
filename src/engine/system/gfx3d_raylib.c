@@ -31,7 +31,7 @@
 typedef struct Lit3dVertex
 {
     float x, y, z;                      // World-local position
-    float u, v;                         // Texture coordinate (the default white texture for now)
+    float u, v;                         // Texture coordinate
     unsigned char r, g, b, a;           // Surface colour
     float normal_x, normal_y, normal_z; // Outward unit normal
 } Lit3dVertex;
@@ -47,6 +47,7 @@ static int lit3d_count = 0;
 static Matrix4x4 lit3d_transform;  // World-local to pixels (homogeneous), from the engine
 static Matrix lit3d_frame_mvp;     // The frame's 2D pixel transform when the pass began
 static SceneLight lit3d_light;
+static unsigned int lit3d_texture = 0; // GPU texture of the buffered triangles (the default white one when plain)
 
 // Uniform locations, looked up once per load.
 enum
@@ -254,7 +255,7 @@ static void Lit3d_Flush(void)
 
     // Both sides of every triangle are drawn (either winding is accepted).
     rlActiveTextureSlot(0);
-    rlEnableTexture(rlGetTextureIdDefault());
+    rlEnableTexture(lit3d_texture);
     rlDisableBackfaceCulling();
     rlEnableVertexArray(lit3d_vao);
     rlDrawVertexArray(0, lit3d_count);
@@ -348,6 +349,7 @@ bool Gfx3d_Begin(void)
     lit3d_frame_mvp = MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection());
     lit3d_transform = IDENTITY_MATRIX_4x4;
     lit3d_light = SceneLight_Unlit();
+    lit3d_texture = rlGetTextureIdDefault();
     lit3d_count = 0;
     rlEnableDepthTest();
     rlEnableDepthMask();
@@ -377,21 +379,25 @@ void Gfx3d_SetLight(const SceneLight *light)
 static void Lit3d_Append(const Gfx3dVertex *vertex)
 {
     lit3d_vertices[lit3d_count++] =
-        (Lit3dVertex){vertex->position.x, vertex->position.y, vertex->position.z, 0.0f, 0.0f,
+        (Lit3dVertex){vertex->position.x, vertex->position.y, vertex->position.z, (float)vertex->uv.x, (float)vertex->uv.y,
                       vertex->colour.r,   vertex->colour.g,   vertex->colour.b,   vertex->colour.a,
                       vertex->normal.x,   vertex->normal.y,   vertex->normal.z};
 }
 
-void Gfx3d_DrawTriangle(const Gfx3dVertex *a, const Gfx3dVertex *b, const Gfx3dVertex *c)
+void Gfx3d_DrawTriangle(TextureId texture_id, const Gfx3dVertex *a, const Gfx3dVertex *b, const Gfx3dVertex *c)
 {
     if (!lit3d_in_pass || !a || !b || !c)
     {
         return;
     }
-    if (lit3d_count + 3 > LIT3D_MAX_VERTICES)
+    // A texture change or a full buffer draws what is pending first.
+    const Texture2D *texture = (texture_id != INVALID_TEXTURE_ID) ? TextureRegistry_Get(texture_id) : NULL;
+    unsigned int gpu_texture = texture ? texture->id : rlGetTextureIdDefault();
+    if ((lit3d_count > 0 && gpu_texture != lit3d_texture) || lit3d_count + 3 > LIT3D_MAX_VERTICES)
     {
         Lit3d_Flush();
     }
+    lit3d_texture = gpu_texture;
     Lit3d_Append(a);
     Lit3d_Append(b);
     Lit3d_Append(c);

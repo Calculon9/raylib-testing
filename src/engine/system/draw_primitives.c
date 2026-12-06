@@ -1230,6 +1230,67 @@ void DrawExtrudedProfileWireframe(const Vector2d *vertices, int count, const Ext
     }
 }
 
+void ExtrusionTexCoords_Measure(const Vector2d *vertices, int count, const ExtrusionRing *rings, int ring_count,
+                                ExtrusionTexCoords *out)
+{
+    // Along the perimeter: where each column starts (world units), so TILE and WRAP stay continuous round the corners
+    // even when neighbouring walls use different textures.
+    Vector2d centre = Polygon_AreaCentroid(vertices, count);
+    out->count = count;
+    out->perimeter = 0.0f;
+    float mean_radius = 0.0f;
+    for (int i = 0; i < count; i++)
+    {
+        out->perimeter_start[i] = out->perimeter;
+        int next = (i + 1) % count;
+        out->perimeter += sqrtf(((vertices[next].x - vertices[i].x) * (vertices[next].x - vertices[i].x)) +
+                                ((vertices[next].y - vertices[i].y) * (vertices[next].y - vertices[i].y)));
+        mean_radius += sqrtf(((vertices[i].x - centre.x) * (vertices[i].x - centre.x)) +
+                             ((vertices[i].y - centre.y) * (vertices[i].y - centre.y)));
+    }
+    mean_radius /= (float)count;
+
+    // Up the profile: the length walked from the ground to each ring, measured on a footprint of the mean radius, so a
+    // texture is spread evenly over a curved profile (a box's walls just measure their height).
+    out->arc[0] = 0.0f;
+    for (int r = 1; r < ring_count; r++)
+    {
+        float rise = rings[r].height - rings[r - 1].height;
+        float inset = (rings[r].scale - rings[r - 1].scale) * mean_radius;
+        out->arc[r] = out->arc[r - 1] + sqrtf((rise * rise) + (inset * inset));
+    }
+    out->arc_total = out->arc[ring_count - 1] > 0.0f ? out->arc[ring_count - 1] : 1.0f;
+}
+
+void ExtrusionTexCoords_Face(const ExtrusionTexCoords *m, const ExtrusionFace *face, int ring, int edge,
+                             Vector2d out_uv[4])
+{
+    // u: STRETCH 0 .. 1 across the column; TILE in tiles along the perimeter; WRAP the fraction of the perimeter walked.
+    // v: STRETCH / WRAP 1 at the ground to 0 at the top (the image stands upright); TILE in tiles up the profile
+    // (negative going up, so each tile's top is its upper edge; it repeats).
+    int next = (edge + 1) % m->count;
+    bool tile = face->mapping == EXTRUSION_TEXTURE_TILE && face->tile_size > 0.0f;
+    bool wrap = face->mapping == EXTRUSION_TEXTURE_WRAP && m->perimeter > 0.0f;
+    float edge_length = (next == 0 ? m->perimeter : m->perimeter_start[next]) - m->perimeter_start[edge];
+    float u0 = 0.0f;
+    float u1 = 1.0f;
+    if (tile)
+    {
+        u0 = m->perimeter_start[edge] / face->tile_size;
+        u1 = (m->perimeter_start[edge] + edge_length) / face->tile_size;
+    }
+    else if (wrap)
+    {
+        u0 = m->perimeter_start[edge] / m->perimeter;
+        u1 = (m->perimeter_start[edge] + edge_length) / m->perimeter;
+    }
+    float v0 = tile ? -m->arc[ring] / face->tile_size : 1.0f - (m->arc[ring] / m->arc_total);
+    float v1 = tile ? -m->arc[ring + 1] / face->tile_size : 1.0f - (m->arc[ring + 1] / m->arc_total);
+    out_uv[0] = (Vector2d){u0, v0};
+    out_uv[1] = (Vector2d){u1, v0};
+    out_uv[2] = (Vector2d){u1, v1};
+    out_uv[3] = (Vector2d){u0, v1};
+}
 void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRing *rings, int ring_count,
                          Matrix3x3 matrix, Vector3d up_column, const ExtrusionLook *look)
 {
@@ -1239,33 +1300,9 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
         return; // Flat top-down (or nothing to draw): the caller draws the plain footprint.
     }
 
-    // Along the perimeter: where each column starts (world units), so TILE and WRAP stay continuous round the corners
-    // even when neighbouring walls use different textures.
-    float perimeter_start[MAX_SHAPE_VERTICES];
-    float perimeter = 0.0f;
-    float mean_radius = 0.0f;
-    for (int i = 0; i < count; i++)
-    {
-        perimeter_start[i] = perimeter;
-        int next = (i + 1) % count;
-        perimeter += sqrtf(((vertices[next].x - vertices[i].x) * (vertices[next].x - vertices[i].x)) +
-                           ((vertices[next].y - vertices[i].y) * (vertices[next].y - vertices[i].y)));
-        mean_radius += sqrtf(((vertices[i].x - mesh->centre.x) * (vertices[i].x - mesh->centre.x)) +
-                             ((vertices[i].y - mesh->centre.y) * (vertices[i].y - mesh->centre.y)));
-    }
-    mean_radius /= (float)count;
-
-    // Up the profile: the length walked from the ground to each ring, measured on a footprint of the mean radius, so a
-    // texture is spread evenly over a curved profile (a box's walls just measure their height).
-    float arc[EXTRUSION_MAX_RINGS];
-    arc[0] = 0.0f;
-    for (int r = 1; r < ring_count; r++)
-    {
-        float rise = rings[r].height - rings[r - 1].height;
-        float inset = (rings[r].scale - rings[r - 1].scale) * mean_radius;
-        arc[r] = arc[r - 1] + sqrtf((rise * rise) + (inset * inset));
-    }
-    float arc_total = arc[ring_count - 1] > 0.0f ? arc[ring_count - 1] : 1.0f;
+    // How textures lie on the walls (shared with the 3D view: ExtrusionTexCoords_*).
+    ExtrusionTexCoords tex_coords;
+    ExtrusionTexCoords_Measure(vertices, count, rings, ring_count, &tex_coords);
 
     // Queue every front face, then draw far to near. With back faces culled a convex solid is exact. Which faces are
     // front is also kept for the outline pass below.
@@ -1311,27 +1348,7 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
         Vector2d uv[4] = {{0.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}};
         if (textured)
         {
-            bool tile = texture->mapping == EXTRUSION_TEXTURE_TILE && texture->tile_size > 0.0f;
-            bool wrap = texture->mapping == EXTRUSION_TEXTURE_WRAP && perimeter > 0.0f;
-            float edge_length = (next == 0 ? perimeter : perimeter_start[next]) - perimeter_start[i];
-            float u0 = 0.0f;
-            float u1 = 1.0f;
-            if (tile)
-            {
-                u0 = perimeter_start[i] / texture->tile_size;
-                u1 = (perimeter_start[i] + edge_length) / texture->tile_size;
-            }
-            else if (wrap)
-            {
-                u0 = perimeter_start[i] / perimeter;
-                u1 = (perimeter_start[i] + edge_length) / perimeter;
-            }
-            float v0 = tile ? -arc[r] / texture->tile_size : 1.0f - (arc[r] / arc_total);
-            float v1 = tile ? -arc[r + 1] / texture->tile_size : 1.0f - (arc[r + 1] / arc_total);
-            uv[0] = (Vector2d){u0, v0};
-            uv[1] = (Vector2d){u1, v0};
-            uv[2] = (Vector2d){u1, v1};
-            uv[3] = (Vector2d){u0, v1};
+            ExtrusionTexCoords_Face(&tex_coords, texture, r, i, uv);
         }
         // A textured face is tinted; a face with its own colour (an untextured material slot) is painted in it,
         // otherwise in the solid's fill.

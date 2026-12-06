@@ -20,13 +20,16 @@ into (the screen, or a post-process layer), whose 2D pixel transform the backend
 #include "common/common.h"     // ColourRgba
 #include "entities/light.h"    // SceneLight
 #include "math/cvectors3d.h"   // Matrix4x4, Vector3d
+#include "system/texture_registry.h" // TextureId
 
-// One vertex: a world-local position (z up) and the outward normal of its surface, with its colour.
+// One vertex: a world-local position (z up), the outward normal of its surface, its colour (the tint when textured) and
+// its texture coordinate (unused without a texture).
 typedef struct Gfx3dVertex
 {
     Vector3d position;
     Vector3d normal;
     ColourRgba colour;
+    Vector2d uv;
 } Gfx3dVertex;
 
 // Start a 3D pass (depth testing and writing on; the depth buffer is the one the frame cleared). False when the 3D
@@ -40,8 +43,9 @@ void Gfx3d_SetTransform(Matrix4x4 local_to_pixel);
 // The lighting of the triangles that follow (point lights in the same world-local space as the positions).
 void Gfx3d_SetLight(const SceneLight *light);
 
-// One triangle (either winding; both sides are drawn).
-void Gfx3d_DrawTriangle(const Gfx3dVertex *a, const Gfx3dVertex *b, const Gfx3dVertex *c);
+// One triangle (either winding; both sides are drawn), textured from `texture` (modulated by the vertex colours) or plain
+// with INVALID_TEXTURE_ID.
+void Gfx3d_DrawTriangle(TextureId texture, const Gfx3dVertex *a, const Gfx3dVertex *b, const Gfx3dVertex *c);
 
 // One line (world-local ends) `width` window pixels wide, in its own colour (unlit), depth-tested like the triangles and
 // drawn a hair nearer than the surface it lies on, as the 2D view's outlines and grid lines. A line with an end on or

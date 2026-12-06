@@ -1081,7 +1081,7 @@ static int CompareEntityDrawDepth(const void *a, const void *b)
 
 // The material slot that changes how a surface looks (a texture or a colour), or NULL when the surface draws in the
 // entity's fill colour (no material, no covering slot, or a covering slot with neither).
-static const MaterialSlot *LookSlotForSurface(const MaterialComponent *material, MaterialSurface surface,
+const MaterialSlot *WorldRenderer_LookSlotForSurface(const MaterialComponent *material, MaterialSurface surface,
                                               int wall_index)
 {
     const MaterialSlot *slot = Material_SlotForSurface(material, surface, wall_index);
@@ -1120,7 +1120,7 @@ static EntityDrawItem ResolveEntityDrawItem(const Newtonoid2d *newtonoid, const 
         item.height = extrusion->height;
         item.extrusion = extrusion;
     }
-    else if (LookSlotForSurface(material, MATERIAL_SURFACE_TOP, 0))
+    else if (WorldRenderer_LookSlotForSurface(material, MATERIAL_SURFACE_TOP, 0))
     {
         item.kind = ENTITY_DRAW_TEXTURED_POLYGON;
     }
@@ -1146,7 +1146,7 @@ static bool EntityDrawItemIsDeferred(const EntityDrawItem *item, bool projective
 // once; TILE repeats it every tile_size world units from the corner of the local bounds (not the centre, which would
 // split the first tile: a 1 x 1 body with 1-unit tiles would show four quarter tiles). u runs along local +x and v
 // along local +y, as for a sprite. WRAP has nothing to wrap round on a flat face, so it maps as STRETCH.
-static void ResolveTopTextureCoords(const Vector2d *local_vertices, int count, const MaterialSlot *slot,
+void WorldRenderer_TopTextureCoords(const Vector2d *local_vertices, int count, const MaterialSlot *slot,
                                     Vector2d *out_uvs)
 {
     Vector2d local_min = local_vertices[0];
@@ -1201,7 +1201,7 @@ static void DrawEntityTop(const Newtonoid2d *entity, const MaterialSlot *slot, M
     Vector2d world_vertices[MAX_SHAPE_VERTICES];
     Vector2d uvs[MAX_SHAPE_VERTICES];
     Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
-    ResolveTopTextureCoords(local_vertices, vertices_count, slot, uvs);
+    WorldRenderer_TopTextureCoords(local_vertices, vertices_count, slot, uvs);
     DrawTexturedPolygonInWorld(slot->texture_id, world_vertices, uvs, vertices_count, mtx, slot->tint);
     DrawPolygonOutline(world_vertices, vertices_count, mtx, height, light, entity->line_colour, line_width);
 }
@@ -1235,13 +1235,13 @@ static void DrawEntityRoof(const Newtonoid2d *entity, const MaterialSlot *slot, 
         return;
     }
     Vector2d uvs[MAX_SHAPE_VERTICES];
-    ResolveTopTextureCoords((const Vector2d *)entity->surface.surface_vectors.items, vertices_count, slot, uvs);
+    WorldRenderer_TopTextureCoords((const Vector2d *)entity->surface.surface_vectors.items, vertices_count, slot, uvs);
     DrawTexturedPolygonInWorld(slot->texture_id, roof_vertices, uvs, vertices_count, roof_mtx, slot->tint);
     DrawPolygonOutline(roof_vertices, vertices_count, roof_mtx, height, light, entity->line_colour, line_width);
 }
 
 // The wall-drawing form of a material slot (the same mapping values, in the drawing layer's own type).
-static ExtrusionFace ExtrusionFaceFromSlot(const MaterialSlot *slot)
+ExtrusionFace WorldRenderer_FaceFromSlot(const MaterialSlot *slot)
 {
     ExtrusionTextureMapping mapping = EXTRUSION_TEXTURE_STRETCH;
     if (slot->mapping == MATERIAL_MAPPING_TILE)
@@ -1378,11 +1378,11 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
         bool any_wall_face = false;
         for (int wall = 0; wall < vertices_count; wall++)
         {
-            const MaterialSlot *slot = LookSlotForSurface(item->material, MATERIAL_SURFACE_WALL, wall);
+            const MaterialSlot *slot = WorldRenderer_LookSlotForSurface(item->material, MATERIAL_SURFACE_WALL, wall);
             wall_faces[wall] = NULL;
             if (slot)
             {
-                wall_storage[wall] = ExtrusionFaceFromSlot(slot);
+                wall_storage[wall] = WorldRenderer_FaceFromSlot(slot);
                 wall_faces[wall] = &wall_storage[wall];
                 any_wall_face = true;
             }
@@ -1406,7 +1406,7 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
         if (top->scale > 0.0f)
         {
             Matrix3x3 roof_mtx = RaiseMatrix(body_mtx, height_column, top->height);
-            DrawEntityRoof(entity, LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), top->scale, roof_mtx,
+            DrawEntityRoof(entity, WorldRenderer_LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), top->scale, roof_mtx,
                            line_width, light, item->z + top->height);
             MaskEmissiveFootprint(entity, top->scale, roof_mtx, emissive);
         }
@@ -1419,7 +1419,7 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
         break;
     }
     case ENTITY_DRAW_TEXTURED_POLYGON:
-        DrawEntityTop(entity, LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), body_mtx, line_width, light,
+        DrawEntityTop(entity, WorldRenderer_LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), body_mtx, line_width, light,
                       item->z);
         MaskEmissiveFootprint(entity, 1.0f, body_mtx, emissive);
         break;

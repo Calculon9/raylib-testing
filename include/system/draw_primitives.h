@@ -87,6 +87,28 @@ typedef struct ExtrusionFace
     ColourRgba colour; // Used when there is no texture: the face's flat colour (alpha 0 = the solid's fill colour)
 } ExtrusionFace;
 
+// How textures lie on an extruded solid's walls, measured once per solid and shared by the 2D and 3D views: where each
+// wall starts along the perimeter (world units), the whole perimeter, and the length walked up the profile to each ring
+// (on a footprint of the mean radius, so a curved profile is covered evenly).
+typedef struct ExtrusionTexCoords
+{
+    int count; // Footprint vertices
+    float perimeter_start[MAX_SHAPE_VERTICES];
+    float perimeter;
+    float arc[EXTRUSION_MAX_RINGS];
+    float arc_total; // The full arc (1 when the profile has no length)
+} ExtrusionTexCoords;
+
+// Measure a solid (its footprint and rings, as for DrawExtrudedProfile) for ExtrusionTexCoords_Face.
+void ExtrusionTexCoords_Measure(const Vector2d *vertices, int count, const ExtrusionRing *rings, int ring_count,
+                                ExtrusionTexCoords *out);
+
+// The texture coordinates of the face between ring `ring` and the next, above footprint edge `edge`, painted with
+// `face` (see DrawExtrudedProfile for STRETCH / TILE / WRAP): corners in the order edge start low, edge end low, edge
+// end high, edge start high.
+void ExtrusionTexCoords_Face(const ExtrusionTexCoords *m, const ExtrusionFace *face, int ring, int edge,
+                             Vector2d out_uv[4]);
+
 // How an extruded solid is painted (everything DrawExtrudedProfile needs besides its shape and matrix), so a new look
 // option is one field here rather than another parameter on every call.
 typedef struct ExtrusionLook

@@ -21,6 +21,7 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "system/viewport_system.h"   // game_viewport
 #include "world/lighting.h"
 #include "world/world.h"
+#include "world/world_renderer.h" // WorldRenderer_LookSlotForSurface / TopTextureCoords / FaceFromSlot (materials)
 
 // A flat body is drawn this far (world-local units) above its height, so it is not hidden by the ground it lies on (the
 // depth test passes only nearer surfaces). Far too small to see.
@@ -37,18 +38,20 @@ static Matrix4x4 WorldModelMatrix(const World2d *world)
                        (Vector4d){0.0f, 0.0f, height_scale, 0.0f}, (Vector4d){m->col3.x, m->col3.y, 0.0f, 1.0f}};
 }
 
-// One flat quad facing up at height z, corners in order (two triangles).
-static void DrawFlatQuad(Vector2d a, Vector2d b, Vector2d c, Vector2d d, float z, ColourRgba colour)
+// One flat quad facing up at height z, corners in order (two triangles), textured once across it (a at u, v = 0, 0;
+// c at 1, 1) or plain with INVALID_TEXTURE_ID.
+static void DrawFlatQuad(Vector2d a, Vector2d b, Vector2d c, Vector2d d, float z, ColourRgba colour, TextureId texture)
 {
     const Vector3d up = {0.0f, 0.0f, 1.0f};
-    Gfx3dVertex v[4] = {{{a.x, a.y, z}, up, colour}, {{b.x, b.y, z}, up, colour},
-                        {{c.x, c.y, z}, up, colour}, {{d.x, d.y, z}, up, colour}};
-    Gfx3d_DrawTriangle(&v[0], &v[1], &v[2]);
-    Gfx3d_DrawTriangle(&v[0], &v[2], &v[3]);
+    Gfx3dVertex v[4] = {{{a.x, a.y, z}, up, colour, {0.0f, 0.0f}}, {{b.x, b.y, z}, up, colour, {1.0f, 0.0f}},
+                        {{c.x, c.y, z}, up, colour, {1.0f, 1.0f}}, {{d.x, d.y, z}, up, colour, {0.0f, 1.0f}}};
+    Gfx3d_DrawTriangle(texture, &v[0], &v[1], &v[2]);
+    Gfx3d_DrawTriangle(texture, &v[0], &v[2], &v[3]);
 }
 
 // A nested world's ground: its present cells as flat tiles in their tile colours (the world's fill colour for plain
-// cells), each row's runs of equal colour merged into one quad, as the 2D view's ground fill does.
+// cells), each row's runs of equal colour merged into one quad, as the 2D view's ground fill does; a cell whose tile type
+// has a texture is its own quad with the texture, untinted, and breaks the run.
 static void DrawWorldGround3d(World2d *world)
 {
     const GridSpace2d *grid = &world->grid_space;
@@ -61,8 +64,10 @@ static void DrawWorldGround3d(World2d *world)
         ColourRgba run_colour = {0};
         for (int col = 0; col <= space->columns; col++)
         {
-            // The colour of this cell (alpha 0 for an absent cell, or past the row's end, which closes the run).
+            // The colour of this cell (alpha 0 for an absent cell, or past the row's end, which closes the run), or its
+            // texture.
             ColourRgba colour = {0};
+            TextureId texture = INVALID_TEXTURE_ID;
             if (col < space->columns)
             {
                 int index = (row * space->columns) + col;
@@ -71,7 +76,12 @@ static void DrawWorldGround3d(World2d *world)
                     const Cell *cell = (const Cell *)((const char *)space->cells.items +
                                                       ((size_t)index * space->cells.elem_bytes));
                     colour = TilePalette_ColourForType(cell->tile_type, grid->colour_fill);
+                    texture = TilePalette_TextureForType(cell->tile_type);
                 }
+            }
+            if (texture != INVALID_TEXTURE_ID)
+            {
+                colour.a = 0; // Ends the current run below; the textured cell is drawn on its own
             }
             bool same = run_start >= 0 && colour.a > 0 && colour.r == run_colour.r && colour.g == run_colour.g &&
                         colour.b == run_colour.b && colour.a == run_colour.a;
@@ -87,7 +97,14 @@ static void DrawWorldGround3d(World2d *world)
                 float y0 = goy + (float)row;
                 float y1 = y0 + 1.0f;
                 DrawFlatQuad((Vector2d){x0, y0}, (Vector2d){x1, y0}, (Vector2d){x1, y1}, (Vector2d){x0, y1}, 0.0f,
-                             run_colour);
+                             run_colour, INVALID_TEXTURE_ID);
+            }
+            if (texture != INVALID_TEXTURE_ID)
+            {
+                float x0 = gox + (float)col;
+                float y0 = goy + (float)row;
+                DrawFlatQuad((Vector2d){x0, y0}, (Vector2d){x0 + 1.0f, y0}, (Vector2d){x0 + 1.0f, y0 + 1.0f},
+                             (Vector2d){x0, y0 + 1.0f}, 0.0f, (ColourRgba){255, 255, 255, 255}, texture);
             }
             run_start = (colour.a > 0) ? col : -1;
             run_colour = colour;
@@ -201,8 +218,10 @@ static void DrawOutlineLoop(const Vector2d *points, int count, float z, float wi
     }
 }
 
-// A polygon at height z facing up (a roof, or a flat body), triangulated (it may be concave).
-static void DrawFlatPolygon(const Vector2d *points, int count, float z, ColourRgba colour)
+// A polygon at height z facing up (a roof, or a flat body), triangulated (it may be concave), textured with one
+// texture coordinate per point (`uvs`) or plain with INVALID_TEXTURE_ID (`uvs` may then be NULL).
+static void DrawFlatPolygon(const Vector2d *points, int count, float z, ColourRgba colour, TextureId texture,
+                            const Vector2d *uvs)
 {
     int indices[3 * (MAX_SHAPE_VERTICES - 2)];
     int triangles = Polygon_Triangulate(points, count, indices);
@@ -212,20 +231,57 @@ static void DrawFlatPolygon(const Vector2d *points, int count, float z, ColourRg
         Gfx3dVertex v[3];
         for (int k = 0; k < 3; k++)
         {
-            Vector2d p = points[indices[(3 * t) + k]];
-            v[k] = (Gfx3dVertex){{p.x, p.y, z}, up, colour};
+            int index = indices[(3 * t) + k];
+            Vector2d p = points[index];
+            v[k] = (Gfx3dVertex){{p.x, p.y, z}, up, colour, uvs ? uvs[index] : (Vector2d){0.0f, 0.0f}};
         }
-        Gfx3d_DrawTriangle(&v[0], &v[1], &v[2]);
+        Gfx3d_DrawTriangle(texture, &v[0], &v[1], &v[2]);
     }
+}
+
+// How a surface is painted: its slot's texture tinted, or its slot's colour, else the entity's fill (no slot).
+typedef struct SurfacePaint
+{
+    TextureId texture; // INVALID_TEXTURE_ID: plain colour
+    ColourRgba colour; // The tint when textured
+} SurfacePaint;
+
+// The paint of a surface whose look slot is `slot` (WorldRenderer_LookSlotForSurface; NULL for none).
+static SurfacePaint PaintForSlot(const MaterialSlot *slot, ColourRgba fill)
+{
+    if (slot && slot->texture_id != INVALID_TEXTURE_ID)
+    {
+        return (SurfacePaint){slot->texture_id, slot->tint};
+    }
+    return (SurfacePaint){INVALID_TEXTURE_ID, (slot && slot->colour.a > 0) ? slot->colour : fill};
+}
+
+// An entity's TOP surface (a flat body, or a solid's roof) through the points `top` at height z, painted by its
+// material's TOP slot. The texture coordinates come from the LOCAL footprint (WorldRenderer_TopTextureCoords), as in
+// the 2D view, so the texture turns with the body and a roof's texture matches its footprint's.
+static void DrawEntityTop3d(const Newtonoid2d *entity, const MaterialComponent *material, const Vector2d *top, int count,
+                            float z)
+{
+    const MaterialSlot *slot = WorldRenderer_LookSlotForSurface(material, MATERIAL_SURFACE_TOP, 0);
+    SurfacePaint paint = PaintForSlot(slot, entity->fill_colour);
+    Vector2d uvs[MAX_SHAPE_VERTICES];
+    if (paint.texture != INVALID_TEXTURE_ID)
+    {
+        WorldRenderer_TopTextureCoords((const Vector2d *)entity->surface.surface_vectors.items, count, slot, uvs);
+    }
+    DrawFlatPolygon(top, count, z, paint.colour, paint.texture, (paint.texture != INVALID_TEXTURE_ID) ? uvs : NULL);
 }
 
 // An extruded entity as a solid: each ring is the footprint scaled about its centre and lifted (from the body's own
 // height `base`); each wall band joins two rings, with its normal pointing away from the solid's centre line, and the top
 // ring (when it has any size) is the roof. The outline (when `line_width` > 0) is the bottom and top rings and the line up
 // each real footprint corner through the rings (IsFootprintCorner), so a box shows its edges and a cylinder its rims.
-static void DrawSolid(const Vector2d *footprint, int count, const ExtrusionComponent *extrusion, float base,
-                      ColourRgba colour, float line_width, ColourRgba line_colour)
+static void DrawSolid(const Newtonoid2d *entity, const Vector2d *footprint, int count,
+                      const ExtrusionComponent *extrusion, const MaterialComponent *material, float base)
 {
+    const ColourRgba colour = entity->fill_colour;
+    const float line_width = entity->line_width;
+    const ColourRgba line_colour = entity->line_colour;
     ExtrusionRing rings[EXTRUSION_MAX_RINGS];
     int ring_count = Extrusion_BuildRings(extrusion, rings, EXTRUSION_MAX_RINGS);
     if (ring_count < 2)
@@ -242,6 +298,9 @@ static void DrawSolid(const Vector2d *footprint, int count, const ExtrusionCompo
                                            centre.y + ((footprint[i].y - centre.y) * rings[r].scale)};
         }
     }
+    // How textures lie on the walls (the 2D view's rule, ExtrusionTexCoords_*), and each wall's paint.
+    ExtrusionTexCoords tex_coords;
+    ExtrusionTexCoords_Measure(footprint, count, rings, ring_count, &tex_coords);
     for (int r = 0; r + 1 < ring_count; r++)
     {
         float z0 = base + rings[r].height;
@@ -269,17 +328,26 @@ static void DrawSolid(const Vector2d *footprint, int count, const ExtrusionCompo
             {
                 normal = VectorScale_3d(normal, -1.0f);
             }
-            Gfx3dVertex a = {p00, normal, colour};
-            Gfx3dVertex b = {p01, normal, colour};
-            Gfx3dVertex c = {p11, normal, colour};
-            Gfx3dVertex d = {p10, normal, colour};
-            Gfx3d_DrawTriangle(&a, &b, &c);
-            Gfx3d_DrawTriangle(&a, &c, &d);
+            // The wall's slot: its texture (tinted) with the 2D view's coordinates, or its colour, else the fill.
+            const MaterialSlot *slot = WorldRenderer_LookSlotForSurface(material, MATERIAL_SURFACE_WALL, i);
+            SurfacePaint paint = PaintForSlot(slot, colour);
+            Vector2d uv[4] = {{0.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}};
+            if (paint.texture != INVALID_TEXTURE_ID)
+            {
+                ExtrusionFace face = WorldRenderer_FaceFromSlot(slot);
+                ExtrusionTexCoords_Face(&tex_coords, &face, r, i, uv);
+            }
+            Gfx3dVertex a = {p00, normal, paint.colour, uv[0]};
+            Gfx3dVertex b = {p01, normal, paint.colour, uv[1]};
+            Gfx3dVertex c = {p11, normal, paint.colour, uv[2]};
+            Gfx3dVertex d = {p10, normal, paint.colour, uv[3]};
+            Gfx3d_DrawTriangle(paint.texture, &a, &b, &c);
+            Gfx3d_DrawTriangle(paint.texture, &a, &c, &d);
         }
     }
     if (rings[ring_count - 1].scale > 0.0f)
     {
-        DrawFlatPolygon(ring_points[ring_count - 1], count, base + rings[ring_count - 1].height, colour);
+        DrawEntityTop3d(entity, material, ring_points[ring_count - 1], count, base + rings[ring_count - 1].height);
     }
     if (line_width > 0.0f)
     {
@@ -342,14 +410,14 @@ static void DrawWorldEntities3d(World2d *world, const SceneLight *world_light)
         Vector2d footprint[MAX_SHAPE_VERTICES];
         Newtonoid_TransformVertices(entity, footprint, count);
         const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
+        const MaterialComponent *material = EntityRegistry_GetMaterial(entity->id);
         if (extrusion)
         {
-            DrawSolid(footprint, count, extrusion, entity->z, entity->fill_colour, entity->line_width,
-                      entity->line_colour);
+            DrawSolid(entity, footprint, count, extrusion, material, entity->z);
         }
         else
         {
-            DrawFlatPolygon(footprint, count, entity->z + FLAT_BODY_LIFT, entity->fill_colour);
+            DrawEntityTop3d(entity, material, footprint, count, entity->z + FLAT_BODY_LIFT);
             DrawOutlineLoop(footprint, count, entity->z + FLAT_BODY_LIFT, entity->line_width, entity->line_colour);
         }
     }

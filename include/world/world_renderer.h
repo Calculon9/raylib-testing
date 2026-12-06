@@ -14,6 +14,8 @@
 #include "entities/light.h" // SceneLight
 #include "world/universe.h"
 #include "world/world.h"
+#include "entities/material.h"     // MaterialSlot, MaterialSurface
+#include "system/draw_primitives.h" // ExtrusionFace
 
 // Draw one nested world in two parts: its ground (grid space and cells) and, separately, its entities (lit by the
 // world's resolved light) with the geometry editor's handles for it. The universe renderer draws every world's ground
@@ -25,6 +27,17 @@ void DrawWorldEntities(World2d *world, Camera2d *universe_camera);
 // ResolveWorldHeightColumn (zero under a flat camera): entities with an ExtrusionComponent are drawn
 // as solids with it under a tilted camera, their walls shaded by `light` (Lighting_ResolveForWorld).
 void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d height_column, const SceneLight *light);
+
+// How an entity's material paints its surfaces, shared by the 2D and 3D views:
+// - the slot that changes how a surface looks (a texture or a colour), or NULL when it draws in the entity's fill colour;
+// - the texture coordinates of the TOP surface from the footprint's LOCAL vertices (STRETCH over its bounds, TILE every
+//   tile_size units from its corner; WRAP maps as STRETCH on a flat face);
+// - a slot in the wall-drawing layer's own form (ExtrusionFace, for DrawExtrudedProfile and ExtrusionTexCoords_Face).
+const MaterialSlot *WorldRenderer_LookSlotForSurface(const MaterialComponent *material, MaterialSurface surface,
+                                                    int wall_index);
+void WorldRenderer_TopTextureCoords(const Vector2d *local_vertices, int count, const MaterialSlot *slot,
+                                    Vector2d *out_uvs);
+ExtrusionFace WorldRenderer_FaceFromSlot(const MaterialSlot *slot);
 
 // Outline every member of the central selection set (entities by their AABB, worlds by their
 // cached bounds). A world-space overlay pass that only reads the set + existing bounds.
