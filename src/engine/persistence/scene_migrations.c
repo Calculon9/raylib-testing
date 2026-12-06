@@ -20,15 +20,34 @@
 // Migration
 //----------------------------------------------------------------------------------
 
-// Upgrade a parsed document of schema `from_version` to SCENE_SCHEMA_CURRENT in place. Version 1 is the first and
-// current schema, so there is nothing to rewrite yet; the hook exists so the loader's flow never changes when a
-// later schema arrives. Returns false (with ctx->error set) when a step cannot be applied.
+// Schema 1 -> 2: every world gains "engine": "2d" (schema 1 predates the 3D engine, so all its worlds are 2D). A world
+// that somehow already has the key keeps it. False when memory for a key cannot be allocated.
+static bool SceneMigrate_1To2(cJSON *root)
+{
+    cJSON *world = NULL;
+    cJSON_ArrayForEach(world, cJSON_GetObjectItemCaseSensitive(root, "worlds"))
+    {
+        if (cJSON_IsObject(world) && !cJSON_GetObjectItemCaseSensitive(world, "engine") &&
+            !cJSON_AddStringToObject(world, "engine", "2d"))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Upgrade a parsed document of schema `from_version` to SCENE_SCHEMA_CURRENT in place: each step rewrites layout N to
+// N + 1 and falls through to the next. Returns false (with ctx->error set) when a step cannot be applied.
 bool SceneMigrate(SceneLoadCtx *ctx, cJSON *root, int from_version)
 {
-    (void)root;
     switch (from_version)
     {
-    // case 1: rewrite 1 -> 2 here, then fall through to the next step.
+    case 1:
+        if (!SceneMigrate_1To2(root))
+        {
+            return SceneLoad_Fail(ctx, "Cannot upgrade the scene from schema 1");
+        }
+        // fall through
     default:
         break;
     }
@@ -45,7 +64,7 @@ bool SceneMigrate(SceneLoadCtx *ctx, cJSON *root, int from_version)
 
 // Keys this version reads at each level of the document.
 static const char *const s_root_keys[] = {"schema_version", "meta", "camera", "worlds"};
-static const char *const s_world_keys[] = {"sid",       "kind",   "parent",     "gravity",    "flags",
+static const char *const s_world_keys[] = {"sid",       "kind",   "engine",     "parent",     "gravity",    "flags",
                                            "mode",      "fill",   "line",       "frame",      "grid",
                                            "container", "cells",  "entities",   "sleep_pairs", "noted_gone",
                                            "height_gravity", "style", "components",

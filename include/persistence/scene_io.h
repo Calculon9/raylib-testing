@@ -16,7 +16,7 @@ safe point per frame (SceneIO_Service, called right after ProcessCommandQueue).
 // Macros and Defines
 //----------------------------------------------------------------------------------
 #define SCENE_SCHEMA_MIN 1           // Oldest version this build can load (older files go through scene_migrations.c).
-#define SCENE_SCHEMA_CURRENT 1       // Version written by this build; a newer file is refused.
+#define SCENE_SCHEMA_CURRENT 2       // Version written by this build; a newer file is refused. 2: "engine" per world.
 #define SCENE_QUICK_SLOT "quicksave" // Slot used by the hotkeys and toolbar buttons: saves/quicksave.json.
 #define SCENE_MAX_ENTITIES 30000     // Hard cap on saved entities (ids are limited to about 32.7k in total).
 

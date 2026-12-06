@@ -169,7 +169,7 @@ SceneLoadStats SceneLoad_GetLastStats(void);
 SceneIOResult SceneIO_LoadText(const char *text, bool allow_rollback);
 
 // Schema migration (scene_migrations.c). Upgrades a parsed older document to SCENE_SCHEMA_CURRENT in place.
-// Returns false (with ctx->error set) when a migration step fails. Version 1 is current, so nothing is rewritten yet.
+// Returns false (with ctx->error set) when a migration step fails. 1 -> 2 stamps "engine": "2d" on every world.
 bool SceneMigrate(SceneLoadCtx *ctx, cJSON *root, int from_version);
 // Log (debug builds only) every key of the document that this version does not read. Unknown keys are ignored.
 void SceneMigrations_LogUnknownKeys(const cJSON *root);

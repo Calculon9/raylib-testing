@@ -16,6 +16,7 @@
 #include "math/coordinate_space.h"
 #include "persistence/scene_internal.h"
 #include "world/world.h"
+#include "world/world_kind.h"   // "engine": the kind of each world
 #include "system/post_process.h" // World style names (PostFX_WorldStyleName / FromName)
 #include "entities/entity_registry.h" // EntityRegistry_RemoveComponent (the root's previous world components)
 
@@ -205,7 +206,9 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World2d *world, bool is_root)
     const Space2d *space = &world->grid_space.space;
     const char *names[16];
 
-    SceneWrite_Printf(ctx, "{\"sid\":%d,\"kind\":\"%s\"", world_sid, is_root ? "root" : "world");
+    // "engine": which engine simulates the world (a World2d is always the 2D engine).
+    SceneWrite_Printf(ctx, "{\"sid\":%d,\"kind\":\"%s\",\"engine\":\"%s\"", world_sid, is_root ? "root" : "world",
+                      WorldKind_ToName(WORLD_KIND_2D));
     if (!is_root)
     {
         // A root-level world's parent is the root world (sid 1); an unresolved parent also reads as the root.
@@ -482,6 +485,19 @@ bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool i
     if (!kind || strcmp(kind, is_root ? "root" : "world") != 0)
     {
         return SceneLoad_Fail(ctx, "World %d has the wrong kind (%s expected)", sid, is_root ? "root" : "world");
+    }
+
+    // The engine that simulates the world (older files are stamped "2d" by the migration). This build runs 2D
+    // worlds only, so a 3D world refuses the file rather than being read as a malformed 2D one.
+    WorldKind engine = WORLD_KIND_2D;
+    if (!WorldKind_FromName(SceneJson_String(world_json, "engine"), &engine))
+    {
+        return SceneLoad_Fail(ctx, "World %d has a missing or unknown engine", sid);
+    }
+    if (engine != WORLD_KIND_2D)
+    {
+        return SceneLoad_Fail(ctx, "World %d is a %s world, which this build cannot load yet", sid,
+                              WorldKind_ToName(engine));
     }
 
     // Scalars and colours.
