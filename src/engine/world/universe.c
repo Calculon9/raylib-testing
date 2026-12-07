@@ -1563,6 +1563,12 @@ static bool PlanReparent(const Universe *u, EntityId world_id, EntityId new_pare
         return false;
     }
 
+    // Nesting with 3D worlds (either way) is not supported yet: a 3D world stays at the root and hosts nothing.
+    if (!Universe_IsRootWorldId(u, new_parent_id) && (world->kind == WORLD_KIND_3D || host->kind == WORLD_KIND_3D))
+    {
+        return false;
+    }
+
     // Depth cap, counting the whole subtree that travels with the world.
     int host_depth = Universe_GetDepth(u, new_parent_id);
     if (host_depth < 0 || host_depth + 1 + SubtreeHeight(u, world_id, 0) > UNIVERSE_MAX_WORLD_DEPTH)

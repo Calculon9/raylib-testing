@@ -14,6 +14,7 @@ WORLD MODULE
 #include "world/contact_persist.h" // ContactPersist (pure, header-only): which pairs touched on recent frames
 #include "world/sleep_wake.h" // Static sleepers and event waking (pure, header-only)
 #include "system/texture_registry.h" // TextureId (for TilePalette_TextureForType)
+#include "world/world_kind.h" // WorldKind (World2d.kind)
 
 //----------------------------------------------------------------------------------
 // Macros and Defines
@@ -68,6 +69,10 @@ typedef struct World2d
     Matrix2x2 bounds; // Cached ROOT-space AABB of the world's grid rectangle (composed through every ancestor); only meaningful when bounds_valid.
     bool bounds_valid;
     EntityId camera_marker_id; // Entity ID of this world's camera-position marker, if any.
+    // The engine that simulates the world, fixed at creation: the 2D engine (its `objects`), or the 3D engine (its
+    // bodies in `world3d`, see world/world3d.h; set by World3d_AttachToWorld). Everything above is shared by both.
+    WorldKind kind;
+    struct World3d *world3d; // WORLD_KIND_3D only (heap, so it survives the world array's compaction); else NULL
 } World2d;
 
 // Shared tile palette accessors, backed by the data-driven tile catalogue (tile_catalogue.c).

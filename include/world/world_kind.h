@@ -9,7 +9,7 @@
 typedef enum WorldKind
 {
     WORLD_KIND_2D = 0, // The 2D / 2.5D engine: footprints with height, today's solver
-    WORLD_KIND_3D,     // The 3D engine (not yet available in this build)
+    WORLD_KIND_3D,     // The 3D engine: rigid bodies in the world's World3d (world/world3d.h)
     WORLD_KIND_COUNT
 } WorldKind;
 

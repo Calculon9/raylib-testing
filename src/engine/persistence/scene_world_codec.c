@@ -17,6 +17,7 @@
 #include "persistence/scene_internal.h"
 #include "world/world.h"
 #include "world/world_kind.h"   // "engine": the kind of each world
+#include "world/world3d.h"      // World3d_AttachToWorld (a saved 3D world)
 #include "system/post_process.h" // World style names (PostFX_WorldStyleName / FromName)
 #include "entities/entity_registry.h" // EntityRegistry_RemoveComponent (the root's previous world components)
 
@@ -206,9 +207,10 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World2d *world, bool is_root)
     const Space2d *space = &world->grid_space.space;
     const char *names[16];
 
-    // "engine": which engine simulates the world (a World2d is always the 2D engine).
+    // "engine": which engine simulates the world. A 3D world's own fields are written as for any world; its bodies
+    // are not saved yet (they come with the 3D entity codec), so it loads empty.
     SceneWrite_Printf(ctx, "{\"sid\":%d,\"kind\":\"%s\",\"engine\":\"%s\"", world_sid, is_root ? "root" : "world",
-                      WorldKind_ToName(WORLD_KIND_2D));
+                      WorldKind_ToName(world->kind));
     if (!is_root)
     {
         // A root-level world's parent is the root world (sid 1); an unresolved parent also reads as the root.
@@ -487,17 +489,16 @@ bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool i
         return SceneLoad_Fail(ctx, "World %d has the wrong kind (%s expected)", sid, is_root ? "root" : "world");
     }
 
-    // The engine that simulates the world (older files are stamped "2d" by the migration). This build runs 2D
-    // worlds only, so a 3D world refuses the file rather than being read as a malformed 2D one.
+    // The engine that simulates the world (older files are stamped "2d" by the migration). The root is always 2D, and
+    // a 3D world is root-level (nesting with 3D worlds is not supported yet).
     WorldKind engine = WORLD_KIND_2D;
     if (!WorldKind_FromName(SceneJson_String(world_json, "engine"), &engine))
     {
         return SceneLoad_Fail(ctx, "World %d has a missing or unknown engine", sid);
     }
-    if (engine != WORLD_KIND_2D)
+    if (engine != WORLD_KIND_2D && is_root)
     {
-        return SceneLoad_Fail(ctx, "World %d is a %s world, which this build cannot load yet", sid,
-                              WorldKind_ToName(engine));
+        return SceneLoad_Fail(ctx, "The root world must be 2d, not %s", WorldKind_ToName(engine));
     }
 
     // Scalars and colours.
@@ -513,6 +514,10 @@ bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool i
         !SceneJson_Int(world_json, "parent", &parent, 1, 0, SCENE_MAX_SID))
     {
         return SceneLoad_Fail(ctx, "World %d has an invalid field", sid);
+    }
+    if (engine == WORLD_KIND_3D && parent > 1)
+    {
+        return SceneLoad_Fail(ctx, "World %d is a 3d world inside another world, which is not supported yet", sid);
     }
     const cJSON *mode_item = SceneJson_Item(world_json, "mode");
     if (mode_item && !cJSON_IsString(mode_item))
@@ -774,6 +779,13 @@ bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World2d 
     SceneJson_Float(world_json, "height_gravity", &world->height_gravity, NEWTONOID_HEIGHT_GRAVITY);
     SceneWorld_ApplyCommon(ctx, world_json, world);
     SceneWorld_AttachComponents(ctx, world_json, world); // The world's own components (AMBIENCE, LIGHT ...)
+    // A 3D world: made 3D now, with no bodies (they are not saved yet). Validated by SceneWorldCodec_Validate.
+    WorldKind engine = WORLD_KIND_2D;
+    WorldKind_FromName(SceneJson_String(world_json, "engine"), &engine);
+    if (engine == WORLD_KIND_3D && !World3d_AttachToWorld(world))
+    {
+        return SceneLoad_Fail(ctx, "A 3d world could not be created");
+    }
     *out_world = world;
     return true;
 }

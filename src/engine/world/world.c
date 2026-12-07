@@ -13,6 +13,7 @@
 #include "world/universe.h"
 #include "world/cell_walls.h"
 #include "world/contact_point.h"
+#include "world/world3d.h" // World3d_Destroy (a 3D world's bodies)
 #include "physics/physics.h"
 #include "system/entities/relation_system.h"
 #include "system/entities/rotor_system.h"
@@ -373,6 +374,8 @@ bool CreateWorld(GridSpace2d space_obj, float gravity, struct Universe *universe
     out_world->universe = universe;
     out_world->flags = WORLD_FLAG_VISIBLE | WORLD_FLAG_DRAGGABLE;
     out_world->style_id = 0; // Inherit the parent's (or the global) render style
+    out_world->kind = WORLD_KIND_2D; // A 3D world is made from a new world by World3d_AttachToWorld
+    out_world->world3d = NULL;
     out_world->grid_space.object.id = EntityRegistry_AllocateId();
 
     if (out_world->grid_space.object.id == INVALID_ENTITY_ID)
@@ -466,6 +469,7 @@ void DestroyWorld(World2d *world)
     ContactPersist_Free(&world->contact_persist);
     SleepWake_Free(&world->sleep_wake_scratch);
     ClearFlatMapInt(&world->resolved_collisions);
+    World3d_Destroy(&world->world3d); // A 3D world's bodies and solver (nothing for a 2D world)
     MemorySet(world, 0, sizeof(*world));
 }
 

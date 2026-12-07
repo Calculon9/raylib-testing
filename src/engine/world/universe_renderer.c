@@ -435,6 +435,7 @@ void UniverseRenderer_Draw(Universe *universe, CameraViewBox camera_view, Matrix
     }
     DrawUniverseGrid(universe, camera_view, camera_to_pixel_mtx, &world_colours);
     DrawUniverseWorlds(universe);
+    UniverseRenderer3d_DrawBodies(universe); // 3D worlds' blocks and bodies, over their ground
     DrawUniverseCameraMarker(universe, camera_to_pixel_mtx);
     DrawUniverseDebugOverlays();
 }

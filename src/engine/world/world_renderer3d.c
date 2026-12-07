@@ -24,6 +24,7 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "world/lighting.h"
 #include "world/world.h"
 #include "world/world_renderer.h" // WorldRenderer_LookSlotForSurface / TopTextureCoords / FaceFromSlot (materials)
+#include "world/world3d.h"        // 3D worlds: their bodies and blocks
 
 // A flat body is drawn this far (world-local units) above its height, so it is not hidden by the ground it lies on (the
 // depth test passes only nearer surfaces). Far too small to see.
@@ -613,6 +614,168 @@ static Vector2d CameraRightInWorld(const Camera2d *camera, const World2d *world)
     return VectorNormalize_2d(right);
 }
 
+// ---- 3D worlds: blocks and bodies ----------------------------------------------------------------------------------
+
+// Line width (window pixels) of the bodies' edges and the blocks' top edges.
+#define BODY3D_LINE_WIDTH_PX 1.0f
+// A sphere is drawn as this many bands round (longitude) and from pole to pole (latitude).
+#define SPHERE_SEGMENTS 16
+#define SPHERE_RINGS 10
+
+// One flat face of four corners (in order round it) with one normal, textured once across (corner 0 at u, v = 0, 0;
+// corner 2 at 1, 1) or plain with INVALID_TEXTURE_ID.
+static void DrawQuad3d(const Vector3d corners[4], Vector3d normal, ColourRgba colour, TextureId texture)
+{
+    const Vector2d uv[4] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}};
+    Gfx3dVertex v[4];
+    for (int i = 0; i < 4; i++)
+    {
+        v[i] = (Gfx3dVertex){corners[i], normal, colour, uv[i]};
+    }
+    Gfx3d_DrawTriangle(texture, &v[0], &v[1], &v[2]);
+    Gfx3d_DrawTriangle(texture, &v[0], &v[2], &v[3]);
+}
+
+// Whether cell (col, row) is drawn as a block: a present solid cell. (Absent cells are blocks to the bodies, as they
+// are walls in 2D, but like the 2D view the 3D view draws nothing for them.)
+static bool IsDrawnBlock(const Space2d *space, int col, int row)
+{
+    return CellPresentAt(space, col, row) && World3d_IsBlockCell(space, col, row);
+}
+
+// A 3D world's blocks (world3d.h): each present solid cell as a block WORLD3D_BLOCK_HEIGHT tall in its tile's colour
+// or texture, its top and the sides that do not meet another drawn block, with its top edges in the grid line colour.
+static void DrawWorldBlocks3d(World2d *world)
+{
+    const GridSpace2d *grid = &world->grid_space;
+    const Space2d *space = &grid->space;
+    const float h = WORLD3D_BLOCK_HEIGHT;
+    for (int row = 0; row < space->rows; row++)
+    {
+        for (int col = 0; col < space->columns; col++)
+        {
+            if (!IsDrawnBlock(space, col, row))
+            {
+                continue;
+            }
+            const Cell *cell = (const Cell *)((const char *)space->cells.items +
+                                              ((size_t)((row * space->columns) + col) * space->cells.elem_bytes));
+            TextureId texture = TilePalette_TextureForType(cell->tile_type);
+            ColourRgba colour = (texture != INVALID_TEXTURE_ID) ? (ColourRgba){255, 255, 255, 255}
+                                                                : TilePalette_ColourForType(cell->tile_type, grid->colour_fill);
+            const float x0 = space->grid_origin.x + (float)col;
+            const float y0 = space->grid_origin.y + (float)row;
+            const float x1 = x0 + 1.0f;
+            const float y1 = y0 + 1.0f;
+            const Vector3d top[4] = {{x0, y0, h}, {x1, y0, h}, {x1, y1, h}, {x0, y1, h}};
+            DrawQuad3d(top, (Vector3d){0.0f, 0.0f, 1.0f}, colour, texture);
+            // The sides, each (bottom edge then up) where the neighbour is not a drawn block.
+            if (!IsDrawnBlock(space, col - 1, row))
+            {
+                const Vector3d side[4] = {{x0, y1, 0.0f}, {x0, y0, 0.0f}, {x0, y0, h}, {x0, y1, h}};
+                DrawQuad3d(side, (Vector3d){-1.0f, 0.0f, 0.0f}, colour, texture);
+            }
+            if (!IsDrawnBlock(space, col + 1, row))
+            {
+                const Vector3d side[4] = {{x1, y0, 0.0f}, {x1, y1, 0.0f}, {x1, y1, h}, {x1, y0, h}};
+                DrawQuad3d(side, (Vector3d){1.0f, 0.0f, 0.0f}, colour, texture);
+            }
+            if (!IsDrawnBlock(space, col, row - 1))
+            {
+                const Vector3d side[4] = {{x0, y0, 0.0f}, {x1, y0, 0.0f}, {x1, y0, h}, {x0, y0, h}};
+                DrawQuad3d(side, (Vector3d){0.0f, -1.0f, 0.0f}, colour, texture);
+            }
+            if (!IsDrawnBlock(space, col, row + 1))
+            {
+                const Vector3d side[4] = {{x1, y1, 0.0f}, {x0, y1, 0.0f}, {x0, y1, h}, {x1, y1, h}};
+                DrawQuad3d(side, (Vector3d){0.0f, 1.0f, 0.0f}, colour, texture);
+            }
+            DrawOutlineLoop((const Vector2d[4]){{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}, 4, h, BODY3D_LINE_WIDTH_PX,
+                            grid->colour_line);
+        }
+    }
+}
+
+// A box body: its six faces (each with its own axis as the normal) and its twelve edges. The faces are listed by the
+// corners' bit indices (Body3d_BoxCorners: bit 0 = +x, bit 1 = +y, bit 2 = +z), each in order round the face.
+static void DrawBoxBody3d(const Body3d *body)
+{
+    static const int faces[6][4] = {{0, 2, 6, 4}, {1, 3, 7, 5}, {0, 1, 5, 4}, {2, 3, 7, 6}, {0, 1, 3, 2}, {4, 5, 7, 6}};
+    Vector3d corners[8];
+    Body3d_BoxCorners(body, corners);
+    Basis3d axes = Quaternion_ToBasis(body->orientation);
+    const Vector3d face_axes[3] = {axes.basis_u, axes.basis_v, axes.basis_w};
+    for (int f = 0; f < 6; f++)
+    {
+        // Faces come in pairs per axis: the even one on the - side, the odd one on the + side.
+        Vector3d normal = VectorScale_3d(face_axes[f / 2], (f & 1) ? 1.0f : -1.0f);
+        const Vector3d quad[4] = {corners[faces[f][0]], corners[faces[f][1]], corners[faces[f][2]], corners[faces[f][3]]};
+        DrawQuad3d(quad, normal, body->fill_colour, INVALID_TEXTURE_ID);
+    }
+    // Every edge joins two corners whose indices differ in one bit.
+    for (int i = 0; i < 8; i++)
+    {
+        for (int bit = 1; bit < 8; bit <<= 1)
+        {
+            if (!(i & bit))
+            {
+                Gfx3d_DrawLine(corners[i], corners[i | bit], BODY3D_LINE_WIDTH_PX, body->line_colour);
+            }
+        }
+    }
+}
+
+// The point of a unit sphere at latitude ring `ring` (0 = the bottom pole) and longitude `segment`, in the body's own
+// axes; it is also the outward normal there.
+static Vector3d SpherePoint(int ring, int segment)
+{
+    float latitude = PI * (((float)ring / (float)SPHERE_RINGS) - 0.5f);
+    float longitude = (2.0f * PI) * ((float)segment / (float)SPHERE_SEGMENTS);
+    return (Vector3d){cosf(latitude) * cosf(longitude), cosf(latitude) * sinf(longitude), sinf(latitude)};
+}
+
+// A sphere body: bands of quads between latitude rings, with smooth normals (each vertex's own direction), turned
+// with the body so its spin shows through the lighting of its facets.
+static void DrawSphereBody3d(const Body3d *body)
+{
+    const float radius = body->half_extents.x;
+    for (int ring = 0; ring < SPHERE_RINGS; ring++)
+    {
+        for (int segment = 0; segment < SPHERE_SEGMENTS; segment++)
+        {
+            const Vector3d local[4] = {SpherePoint(ring, segment), SpherePoint(ring, segment + 1),
+                                       SpherePoint(ring + 1, segment + 1), SpherePoint(ring + 1, segment)};
+            Gfx3dVertex v[4];
+            for (int i = 0; i < 4; i++)
+            {
+                Vector3d normal = Quaternion_RotateVector(body->orientation, local[i]);
+                v[i] = (Gfx3dVertex){VectorSum_3d(body->position, VectorScale_3d(normal, radius)), normal,
+                                     body->fill_colour, {0.0f, 0.0f}};
+            }
+            Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &v[0], &v[1], &v[2]);
+            Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &v[0], &v[2], &v[3]);
+        }
+    }
+}
+
+// Every body of a 3D world, in the world's lighting.
+static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light)
+{
+    Gfx3d_SetLight(light);
+    for (int i = 0; i < world3d->body_count; i++)
+    {
+        const Body3d *body = &world3d->bodies[i];
+        if (body->shape == BODY3D_SHAPE_BOX)
+        {
+            DrawBoxBody3d(body);
+        }
+        else
+        {
+            DrawSphereBody3d(body);
+        }
+    }
+}
+
 // The lighting of a world in the 3D view: Lighting_ResolveForWorld with the cel shading effect's bands.
 static SceneLight ResolveWorldLight3d(const Universe *universe, const World2d *world)
 {
@@ -635,6 +798,46 @@ static void DrawWorld3d(Universe *universe, World2d *world, Matrix4x4 pixel_proj
     }
     DrawDropShadows3d(world);
     DrawWorldEntities3d(world, &light, CameraRightInWorld(&universe->camera, world));
+    if (world->kind == WORLD_KIND_3D && world->world3d)
+    {
+        // A 3D world's blocks and bodies (its ground is drawn above like any world's).
+        Gfx3d_SetLight(&light);
+        DrawWorldBlocks3d(world);
+        DrawWorldBodies3d(world->world3d, &light);
+    }
+}
+
+void UniverseRenderer3d_DrawBodies(Universe *universe)
+{
+    if (!universe)
+    {
+        return;
+    }
+    // Only start a pass when some visible 3D world needs it.
+    bool any = false;
+    for (int i = 0; i < universe->world_count && !any; i++)
+    {
+        any = universe->worlds[i].kind == WORLD_KIND_3D && Universe_IsWorldVisible(universe, &universe->worlds[i]);
+    }
+    if (!any || !Gfx3d_Begin())
+    {
+        return;
+    }
+    Matrix4x4 pixel_projection = Camera_PixelProjection(&universe->camera, game_viewport.tunnel.source_to_dest_mtx);
+    for (int i = 0; i < universe->world_count; i++)
+    {
+        World2d *world = &universe->worlds[i];
+        if (world->kind != WORLD_KIND_3D || !world->world3d || !Universe_IsWorldVisible(universe, world))
+        {
+            continue;
+        }
+        Gfx3d_SetTransform(Matrix4x4_Multiply(pixel_projection, WorldModelMatrix(world)));
+        SceneLight light = ResolveWorldLight3d(universe, world);
+        Gfx3d_SetLight(&light);
+        DrawWorldBlocks3d(world);
+        DrawWorldBodies3d(world->world3d, &light);
+    }
+    Gfx3d_End();
 }
 
 // The visible part of the universe on the ground: the camera's view box clipped to the universe's extent. False when

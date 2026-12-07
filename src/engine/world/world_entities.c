@@ -132,6 +132,12 @@ static EntityId AddObjectToWorldChecked(World2d *world, Newtonoid2d *object, Ent
 // Public entry point: add an entity, rejecting spawn points in absent cells.
 EntityId AddObjectToWorld(World2d *world, Newtonoid2d *object, EntityId parent_id)
 {
+    // A 3D world simulates 3D bodies only (world3d.h): a 2D entity would sit there unsimulated.
+    if (world && world->kind != WORLD_KIND_2D)
+    {
+        LOG_WARN("Cannot add a 2D entity to a 3D world.\n");
+        return INVALID_ENTITY_ID;
+    }
     return AddObjectToWorldChecked(world, object, parent_id, true, false);
 }
 
@@ -290,6 +296,12 @@ EntityId MoveObjectBetweenWorlds(World2d *source_world, World2d *destination_wor
 {
     if (!source_world || !destination_world)// || source_world == destination_world)
     {
+        return INVALID_ENTITY_ID;
+    }
+    // Moves across kinds are not supported yet (a 2D entity would sit unsimulated in a 3D world).
+    if (destination_world->kind != WORLD_KIND_2D)
+    {
+        LOG_WARN("Cannot move entity %d into a 3D world.\n", object_id);
         return INVALID_ENTITY_ID;
     }
 

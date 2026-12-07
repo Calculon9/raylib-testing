@@ -32,6 +32,8 @@
 #include "world/tile_catalogue.h" // DisposeTileCatalogue (data-driven tile palette)
 #include "entities/health.h"
 #include "persistence/scene_io.h" // SceneIO_Service, SceneIO_RequestSave (Ctrl+S)
+#include "world/world3d.h"        // 3D worlds: World3d_Update, the Ctrl+Alt+3 demo
+#include "system/universe_system.h" // CreateNewWorld_Preset (the Ctrl+Alt+3 demo)
 #include "system/frame_profiler.h" // PROFILER
 
 // TEMPORARY dev-only sanity check (OFF by default, MUST stay 0 in shipped commits).
@@ -499,8 +501,16 @@ static void UpdateWorldSimulation(bool step_requested)
     {
         World2d *world = &G_Universe.worlds[world_index];
         // N5: a world is simulated only while it and every non-root ancestor are unpaused.
-        if (!Universe_IsWorldPaused(&G_Universe, world) || step_requested)
+        bool paused = Universe_IsWorldPaused(&G_Universe, world);
+        if (!paused || step_requested)
         {
+            if (world->kind == WORLD_KIND_3D)
+            {
+                // The 3D engine runs fixed steps from the frame's time (it keeps what is left over); a debug step
+                // of a paused world advances it by exactly one.
+                World3d_Update(world, paused ? WORLD3D_FIXED_STEP : frame_counter.delta_time);
+                continue;
+            }
             // Clamp the step so a slow frame cannot launch entities through one-cell walls.
             UpdateWorld(world, fminf(frame_counter.delta_time, MAX_PHYSICS_DELTA_TIME));
         }
@@ -1110,6 +1120,81 @@ static InputRouteResult TryHandleMarqueeRelease(const InputFrame *input,
     return INPUT_ROUTE_HANDLED;
 }
 
+// Add one demo body to a 3D world (a sphere when `half.y` is 0, else a box); logs and skips an invalid one.
+static void AddDemoBody3d(World3d *world3d, Vector3d position, Vector3d half, Quaternion3d orientation,
+                          Vector3d velocity, Vector3d spin, ColourRgba colour)
+{
+    Body3dParams params = {.shape = (half.y > 0.0f) ? BODY3D_SHAPE_BOX : BODY3D_SHAPE_SPHERE,
+                           .half_extents = half,
+                           .position = position,
+                           .orientation = orientation,
+                           .linear_velocity = velocity,
+                           .angular_velocity = spin,
+                           .mass = 1.0f,
+                           .restitution = 0.3f,
+                           .friction = 0.5f,
+                           .fill_colour = colour,
+                           .line_colour = (ColourRgba){40, 32, 28, 255}};
+    Body3d body;
+    if (!Body3d_Make(&params, &body) || World3d_AddBody(world3d, &body) < 0)
+    {
+        LOG_WARN("3D demo: a body could not be added.\n");
+    }
+}
+
+// Ctrl+Alt+3 (a development aid until the editor creates 3D worlds): a new 12 x 12 world made 3D, with a wall of solid
+// blocks (the first tile type whose behaviour is SOLID, when the catalogue has one), a stack of boxes, a tumbling box
+// and a row of spheres thrown in. The new world is selected, like the World Manager's NEW.
+static void CreateDemoWorld3d(void)
+{
+    CoordinateSpacePreset preset = {.resolution = {12.0f, 12.0f}, .basis = IDENTITY_BASIS_2D};
+    World2d *world = Universe_GetWorldById(&G_Universe, CreateNewWorld_Preset(true, preset));
+    if (!world || !World3d_AttachToWorld(world))
+    {
+        LOG_WARN("3D demo: the world could not be created.\n");
+        return;
+    }
+
+    // A wall of blocks down column 8 with a gap: the tile gives the colour, the SOLID flag the physics.
+    int solid_type = 0;
+    for (int type = 1; type < TilePalette_TypeCount() && solid_type == 0; type++)
+    {
+        solid_type = (TilePalette_BehaviourForType(type) & CELL_FLAG_SOLID) ? type : 0;
+    }
+    Space2d *space = &world->grid_space.space;
+    for (int row = 2; row < 10 && solid_type != 0; row++)
+    {
+        if (row == 6)
+        {
+            continue; // The gap
+        }
+        Cell *cell = (Cell *)((char *)space->cells.items + ((size_t)((row * space->columns) + 8) * space->cells.elem_bytes));
+        cell->tile_type = solid_type;
+        cell->flags |= CELL_FLAG_SOLID;
+    }
+
+    World3d *world3d = world->world3d;
+    const Vector3d box = {0.4f, 0.4f, 0.4f};
+    const Vector3d still = {0.0f, 0.0f, 0.0f};
+    for (int level = 0; level < 4; level++)
+    {
+        // A stack, each box a little above the one below so they settle onto each other.
+        AddDemoBody3d(world3d, (Vector3d){3.0f, 3.0f, 0.45f + (0.85f * (float)level)}, box, IDENTITY_QUATERNION, still,
+                      still, (ColourRgba){200, 120, 70, 255});
+    }
+    AddDemoBody3d(world3d, (Vector3d){5.0f, 7.0f, 4.0f}, (Vector3d){0.6f, 0.3f, 0.2f},
+                  Quaternion_FromAxisAngle(VectorNormalize_3d((Vector3d){1.0f, 1.0f, 0.0f}), 0.7f), (Vector3d){1.0f, 0.0f, 0.0f},
+                  (Vector3d){2.0f, 1.0f, 3.0f}, (ColourRgba){90, 140, 200, 255});
+    for (int i = 0; i < 6; i++)
+    {
+        AddDemoBody3d(world3d, (Vector3d){1.5f + (1.5f * (float)i), 10.0f, 2.0f + (0.5f * (float)i)},
+                      (Vector3d){0.3f, 0.0f, 0.0f}, IDENTITY_QUATERNION, (Vector3d){1.5f, -3.0f, 0.0f}, still,
+                      (ColourRgba){110, 180, 90, 255});
+    }
+    LOG_INFO("3D demo world #%u: %d bodies.\n", (unsigned)EntityId_GetSlotIndex(world->grid_space.object.id),
+             world3d->body_count);
+}
+
 // Route gameplay input for simulation, world-entity selection, dragging, and firing.
 InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult prior_result)
 {
@@ -1134,6 +1219,11 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
     if (input->ctrl_down && IsKeyDown(KEY_LEFT_ALT) && IsKeyPressed(KEY_R) && G_UIState.focused_element == NULL)
     {
         SceneIO_RequestSelfCheck();
+    }
+    // Ctrl+Alt+3 creates the 3D demo world (a development aid; same focus guard).
+    if (input->ctrl_down && IsKeyDown(KEY_LEFT_ALT) && IsKeyPressed(KEY_THREE) && G_UIState.focused_element == NULL)
+    {
+        CreateDemoWorld3d();
     }
 
     // Right Arrow advances every paused world through the normal simulation
