@@ -43,6 +43,14 @@ EntityId EntityRegistry_GetNextId(void);
 // Record or update the world storage location for an active entity (-1 for world root, >= 0 for world->objects).
 bool EntityRegistry_SetLocation(EntityId entity_id, EntityId world_id, int array_index);
 
+// Record or update the location of a 3D body (world/world3d.h): its world and its index in that world's bodies. A 3D
+// body's id is an entity id like any other (components attach to it), but EntityRegistry_GetEntity returns NULL for it
+// (it is not a Newtonoid2d); World3d_BodyOfId resolves it.
+bool EntityRegistry_SetBody3dLocation(EntityId entity_id, EntityId world_id, int body_index);
+
+// Read the location of a 3D body; false when the id is not a located 3D body.
+bool EntityRegistry_GetBody3dLocation(EntityId entity_id, EntityId *out_world_id, int *out_body_index);
+
 // Clear an entity location while preserving the ID for a world transfer.
 bool EntityRegistry_ClearLocation(EntityId entity_id);
 

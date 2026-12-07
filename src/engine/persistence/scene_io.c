@@ -29,6 +29,7 @@
 #include "system/ui/confirm_dialog.h"
 #include "system/universe_system.h"
 #include "world/universe.h"
+#include "world/world3d.h" // A 3D world's bodies take saved ids
 
 //----------------------------------------------------------------------------------
 // Module state
@@ -308,6 +309,28 @@ static bool SceneIO_AssignSids(SceneWriteCtx *ctx)
             {
                 ctx->sleeping_total++;
             }
+        }
+        // A 3D world's bodies, after its entities, in body order (they share the entities' id space and limit).
+        const World3d *bodies = (world->kind == WORLD_KIND_3D) ? world->world3d : NULL;
+        for (int i = 0; bodies && i < bodies->body_count; i++)
+        {
+            EntityId id = bodies->bodies[i].id;
+            if (id == INVALID_ENTITY_ID)
+            {
+                continue;
+            }
+            if (ctx->entity_total >= SCENE_MAX_ENTITIES)
+            {
+                SceneWrite_Fail(ctx, "Too many entities to save");
+                return false;
+            }
+            if (!SceneSid_Add(ctx, id, next_sid, world_sid, NULL))
+            {
+                ctx->warnings++;
+                continue;
+            }
+            next_sid++;
+            ctx->entity_total++;
         }
     }
     return true;

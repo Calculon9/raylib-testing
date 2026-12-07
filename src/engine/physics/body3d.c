@@ -143,6 +143,7 @@ bool Body3d_Make(const Body3dParams *params, Body3d *out)
     body.fill_colour = params->fill_colour;
     body.line_colour = params->line_colour;
     const float m = params->mass;
+    body.mass = m;
 
     // Shape, then the inertia tensor of the solid about its centre and own axes.
     Basis3d inertia = DiagonalBasis((Vector3d){1.0f, 1.0f, 1.0f});
@@ -169,6 +170,12 @@ bool Body3d_Make(const Body3dParams *params, Body3d *out)
             return false;
         }
         Vector2d centroid = {raw.first_x / raw.area, raw.first_y / raw.area};
+        // A footprint already centred (a saved body's) is left exactly as it is: taking away a rounding-sized centroid
+        // would move its corners by a hair on every load.
+        if (fabsf(centroid.x) < 1e-5f && fabsf(centroid.y) < 1e-5f)
+        {
+            centroid = (Vector2d){0.0f, 0.0f};
+        }
         float reach_x = 0.0f, reach_y = 0.0f;
         for (int i = 0; i < body.hull_count; i++)
         {

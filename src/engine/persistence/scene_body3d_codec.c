@@ -1,0 +1,328 @@
+/**********************************************************************************************
+*
+SCENE BODY 3D CODEC
+*
+The bodies of a 3D world (world/world3d.h) in a scene file: a "bodies" array beside the world's "entities", one
+object per line, in body order:
+  {"sid":12,"shape":"box","half":[x,y,z],"hull":[[x,y],...],"pos":[x,y,z],"rot":[x,y,z,w],"vel":[x,y,z],
+   "spin":[x,y,z],"mass":1,"restitution":0.3,"friction":0.5,"sensor":true,"asleep":true,"sleep_timer":0.3,
+   "fill":[r,g,b,a],"line":[r,g,b,a],"components":{...}}
+  - "shape" is "sphere" (half [r, r, r]), "box" (half extents) or "hull" (half [x, y] the footprint's reach, which is
+    worked out again on load, and z half the height; "hull" lists the footprint, centred on its centroid);
+  - "mass" 0 is a static body; "sensor" and "asleep" are written only when true;
+  - "components" is the component codec's object (scene_component_codec.c), so a body's components and its
+    references to other saved ids (a projectile's owner) load as an entity's do.
+Bodies take saved ids after the entities of their world (SceneIO_AssignSids), so they share one id space. The rest of
+a body's state (contacts, warm starts, touches) is rebuilt by the first step after loading.
+*
+**********************************************************************************************/
+#include "persistence/scene_internal.h"
+
+#include <math.h>
+#include <string.h>
+#include "common/log.h"
+#include "memory/cmemory.h"
+#include "world/world.h"
+#include "world/world3d.h"
+#include "entities/entity_registry.h"
+
+// The scene name of each body shape (Body3dShape order).
+static const char *const s_shape_names[BODY3D_SHAPE_COUNT] = {"sphere", "box", "hull"};
+
+// One parsed body: plain data only, so parsing can be repeated for validation without side effects.
+typedef struct SceneBody3dRecord
+{
+    int sid;
+    Body3dParams params;
+    Quaternion3d orientation; // As saved (the body's own, already unit), restored exactly after Body3d_Make
+    bool asleep;
+    float sleep_timer;
+    SceneComponentSet components;
+} SceneBody3dRecord;
+
+//----------------------------------------------------------------------------------
+// Writing
+//----------------------------------------------------------------------------------
+
+// [x,y,z].
+static void WriteVec3(SceneWriteCtx *ctx, Vector3d v)
+{
+    SceneWrite_Printf(ctx, "[");
+    SceneWrite_Float(ctx, v.x);
+    SceneWrite_Printf(ctx, ",");
+    SceneWrite_Float(ctx, v.y);
+    SceneWrite_Printf(ctx, ",");
+    SceneWrite_Float(ctx, v.z);
+    SceneWrite_Printf(ctx, "]");
+}
+
+// One body as a single JSON object.
+static void WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
+{
+    SceneWrite_Printf(ctx, "{\"sid\":%d,\"shape\":\"%s\",\"half\":", sid, s_shape_names[body->shape]);
+    WriteVec3(ctx, body->half_extents);
+    if (body->shape == BODY3D_SHAPE_HULL)
+    {
+        SceneWrite_Printf(ctx, ",\"hull\":[");
+        for (int i = 0; i < body->hull_count; i++)
+        {
+            SceneWrite_Printf(ctx, i == 0 ? "" : ",");
+            SceneWrite_Vec2(ctx, body->hull_points[i]);
+        }
+        SceneWrite_Printf(ctx, "]");
+    }
+    SceneWrite_Printf(ctx, ",\"pos\":");
+    WriteVec3(ctx, body->position);
+    SceneWrite_Printf(ctx, ",\"rot\":[");
+    SceneWrite_Float(ctx, body->orientation.x);
+    SceneWrite_Printf(ctx, ",");
+    SceneWrite_Float(ctx, body->orientation.y);
+    SceneWrite_Printf(ctx, ",");
+    SceneWrite_Float(ctx, body->orientation.z);
+    SceneWrite_Printf(ctx, ",");
+    SceneWrite_Float(ctx, body->orientation.w);
+    SceneWrite_Printf(ctx, "],\"vel\":");
+    WriteVec3(ctx, body->linear_velocity);
+    SceneWrite_Printf(ctx, ",\"spin\":");
+    WriteVec3(ctx, body->angular_velocity);
+    SceneWrite_Printf(ctx, ",\"mass\":");
+    SceneWrite_Float(ctx, body->mass);
+    SceneWrite_Printf(ctx, ",\"restitution\":");
+    SceneWrite_Float(ctx, body->restitution);
+    SceneWrite_Printf(ctx, ",\"friction\":");
+    SceneWrite_Float(ctx, body->friction);
+    if (body->sensor)
+    {
+        SceneWrite_Printf(ctx, ",\"sensor\":true");
+    }
+    if (body->asleep)
+    {
+        SceneWrite_Printf(ctx, ",\"asleep\":true");
+    }
+    SceneWrite_Printf(ctx, ",\"sleep_timer\":");
+    SceneWrite_Float(ctx, body->sleep_timer);
+    SceneWrite_Printf(ctx, ",\"fill\":");
+    SceneWrite_Colour(ctx, body->fill_colour);
+    SceneWrite_Printf(ctx, ",\"line\":");
+    SceneWrite_Colour(ctx, body->line_colour);
+    SceneComponentCodec_Write(ctx, body->id);
+    SceneWrite_Printf(ctx, "}");
+}
+
+void SceneBody3dCodec_Write(SceneWriteCtx *ctx, World2d *world)
+{
+    if (!world || world->kind != WORLD_KIND_3D || !world->world3d)
+    {
+        return;
+    }
+    const World3d *w = world->world3d;
+    SceneWrite_Printf(ctx, ",\n\"bodies\":[");
+    bool first = true;
+    for (int i = 0; i < w->body_count && !ctx->failed; i++)
+    {
+        int sid = SceneSid_Of(ctx, w->bodies[i].id);
+        if (sid == 0)
+        {
+            continue; // No id, or skipped by the sid pass
+        }
+        SceneWrite_Printf(ctx, first ? "\n" : ",\n");
+        WriteBody(ctx, &w->bodies[i], sid);
+        first = false;
+    }
+    SceneWrite_Printf(ctx, "\n]");
+}
+
+//----------------------------------------------------------------------------------
+// Loading
+//----------------------------------------------------------------------------------
+
+// Read `count` finite numbers from a JSON array of exactly that length.
+static bool ReadFloats(const cJSON *array, float *out, int count)
+{
+    if (!cJSON_IsArray(array) || cJSON_GetArraySize(array) != count)
+    {
+        return false;
+    }
+    for (int i = 0; i < count; i++)
+    {
+        const cJSON *item = cJSON_GetArrayItem(array, i);
+        if (!cJSON_IsNumber(item) || !isfinite((float)item->valuedouble))
+        {
+            return false;
+        }
+        out[i] = (float)item->valuedouble;
+    }
+    return true;
+}
+
+// A [x,y,z] member; absent -> fallback.
+static bool ReadVec3(const cJSON *json, const char *key, Vector3d *out, Vector3d fallback)
+{
+    const cJSON *item = SceneJson_Item(json, key);
+    if (!item)
+    {
+        *out = fallback;
+        return true;
+    }
+    float v[3];
+    if (!ReadFloats(item, v, 3))
+    {
+        return false;
+    }
+    *out = (Vector3d){v[0], v[1], v[2]};
+    return true;
+}
+
+// Parse one body object. No live state is touched. False (with ctx->error set) when malformed; the body is also
+// checked by Body3d_Make, so anything it would refuse is refused here.
+static bool ParseBody(SceneLoadCtx *ctx, const cJSON *json, SceneBody3dRecord *out)
+{
+    memset(out, 0, sizeof *out);
+    if (!cJSON_IsObject(json) || !SceneJson_Int(json, "sid", &out->sid, 0, 1, SCENE_MAX_SID) || out->sid == 0)
+    {
+        return SceneLoad_Fail(ctx, "A 3d body has a missing or invalid id");
+    }
+    Body3dParams *p = &out->params;
+    const char *shape = SceneJson_String(json, "shape");
+    int shape_index = -1;
+    for (int i = 0; shape && i < BODY3D_SHAPE_COUNT; i++)
+    {
+        shape_index = (strcmp(shape, s_shape_names[i]) == 0) ? i : shape_index;
+    }
+    if (shape_index < 0)
+    {
+        return SceneLoad_Fail(ctx, "3d body %d has an unknown shape", out->sid);
+    }
+    p->shape = (Body3dShape)shape_index;
+    float rot[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    const cJSON *rot_item = SceneJson_Item(json, "rot");
+    bool sensor = false;
+    if (!ReadVec3(json, "half", &p->half_extents, ZERO_VECTOR_3D) || !ReadVec3(json, "pos", &p->position, ZERO_VECTOR_3D) ||
+        !ReadVec3(json, "vel", &p->linear_velocity, ZERO_VECTOR_3D) ||
+        !ReadVec3(json, "spin", &p->angular_velocity, ZERO_VECTOR_3D) || (rot_item && !ReadFloats(rot_item, rot, 4)) ||
+        !SceneJson_Float(json, "mass", &p->mass, 1.0f) || !SceneJson_Float(json, "restitution", &p->restitution, 0.3f) ||
+        !SceneJson_Float(json, "friction", &p->friction, 0.5f) || !SceneJson_Bool(json, "sensor", &sensor, false) ||
+        !SceneJson_Bool(json, "asleep", &out->asleep, false) ||
+        !SceneJson_Float(json, "sleep_timer", &out->sleep_timer, 0.0f) ||
+        !SceneJson_Colour(json, "fill", &p->fill_colour, (ColourRgba){200, 200, 200, 255}) ||
+        !SceneJson_Colour(json, "line", &p->line_colour, (ColourRgba){40, 32, 28, 255}))
+    {
+        return SceneLoad_Fail(ctx, "3d body %d has an invalid field", out->sid);
+    }
+    p->sensor = sensor;
+    // The orientation must be a rotation (unit, within rounding).
+    out->orientation = (Quaternion3d){rot[0], rot[1], rot[2], rot[3]};
+    float length_sq = (rot[0] * rot[0]) + (rot[1] * rot[1]) + (rot[2] * rot[2]) + (rot[3] * rot[3]);
+    if (fabsf(length_sq - 1.0f) > 1e-3f)
+    {
+        return SceneLoad_Fail(ctx, "3d body %d has an orientation that is not a rotation", out->sid);
+    }
+    p->orientation = out->orientation;
+    if (p->shape == BODY3D_SHAPE_HULL)
+    {
+        const cJSON *hull = SceneJson_Item(json, "hull");
+        int count = cJSON_IsArray(hull) ? cJSON_GetArraySize(hull) : 0;
+        if (count < 3 || count > BODY3D_MAX_HULL_POINTS)
+        {
+            return SceneLoad_Fail(ctx, "3d body %d has an invalid hull", out->sid);
+        }
+        for (int i = 0; i < count; i++)
+        {
+            if (!SceneJson_ReadVec2(cJSON_GetArrayItem(hull, i), &p->hull_points[i]))
+            {
+                return SceneLoad_Fail(ctx, "3d body %d has an invalid hull corner", out->sid);
+            }
+        }
+        p->hull_count = count;
+    }
+    Body3d check;
+    if (!Body3d_Make(p, &check) || !(out->sleep_timer >= 0.0f))
+    {
+        return SceneLoad_Fail(ctx, "3d body %d is not a valid body", out->sid);
+    }
+    return SceneComponentCodec_Parse(ctx, SceneJson_Item(json, "components"), &out->components);
+}
+
+bool SceneBody3dCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, int world_sid, bool is_3d)
+{
+    const cJSON *bodies = SceneJson_Item(world_json, "bodies");
+    if (!bodies)
+    {
+        return true;
+    }
+    if (!cJSON_IsArray(bodies) || (!is_3d && cJSON_GetArraySize(bodies) > 0))
+    {
+        return SceneLoad_Fail(ctx, "World %d has a bodies list it cannot hold", world_sid);
+    }
+    SceneBody3dRecord *record = (SceneBody3dRecord *)TryAllocateBytes(sizeof(SceneBody3dRecord));
+    if (!record)
+    {
+        return SceneLoad_Fail(ctx, "Out of memory while validating 3d bodies");
+    }
+    bool ok = true;
+    const cJSON *entry = NULL;
+    cJSON_ArrayForEach(entry, bodies)
+    {
+        if (++ctx->entity_total > SCENE_MAX_ENTITIES)
+        {
+            ok = SceneLoad_Fail(ctx, "The file holds more than %d entities", SCENE_MAX_ENTITIES);
+            break;
+        }
+        if (!ParseBody(ctx, entry, record))
+        {
+            ok = false;
+            break;
+        }
+        if (ctx->kind_of_sid[record->sid] != SCENE_SID_UNUSED)
+        {
+            ok = SceneLoad_Fail(ctx, "Saved id %d is used twice", record->sid);
+            break;
+        }
+        ctx->kind_of_sid[record->sid] = SCENE_SID_ENTITY;
+    }
+    Deallocate((void **)&record, sizeof(SceneBody3dRecord));
+    return ok;
+}
+
+void SceneBody3dCodec_Build(SceneLoadCtx *ctx, World2d *world, const cJSON *world_json)
+{
+    const cJSON *bodies = SceneJson_Item(world_json, "bodies");
+    if (!cJSON_IsArray(bodies) || !world || world->kind != WORLD_KIND_3D)
+    {
+        return;
+    }
+    SceneBody3dRecord *record = (SceneBody3dRecord *)TryAllocateBytes(sizeof(SceneBody3dRecord));
+    if (!record)
+    {
+        SceneLoad_Warn(ctx, "Out of memory building the 3d bodies of a world: they were dropped");
+        return;
+    }
+    const cJSON *entry = NULL;
+    cJSON_ArrayForEach(entry, bodies)
+    {
+        Body3d body;
+        if (!ParseBody(ctx, entry, record) || !Body3d_Make(&record->params, &body))
+        {
+            continue; // Validated in phase A, so this is not expected
+        }
+        // The saved state Body3d_Make does not take: the exact orientation and the sleep state.
+        body.orientation = record->orientation;
+        body.asleep = record->asleep;
+        body.sleep_timer = record->sleep_timer;
+        EntityId id = SceneLoad_IdOfSid(ctx, record->sid);
+        // Components first, before the body is placed, as for an entity.
+        SceneComponentCodec_Attach(ctx, id, &record->components);
+        if (World3d_AddBodyWithId(world, &body, id) != INVALID_ENTITY_ID)
+        {
+            ctx->entity_loaded++;
+        }
+        else
+        {
+            ctx->entity_failed++;
+            EntityRegistry_ReleaseId(id);
+            ctx->new_id_of_sid[record->sid] = INVALID_ENTITY_ID;
+            SceneLoad_Warn(ctx, "3d body %d could not be placed in its world and was dropped", record->sid);
+        }
+    }
+    Deallocate((void **)&record, sizeof(SceneBody3dRecord));
+}

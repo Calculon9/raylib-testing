@@ -49,6 +49,7 @@
 #include "system/universe_system.h"
 #include "world/universe.h"
 #include "world/world_internal.h"
+#include "world/world3d.h" // World3d_BodyOfId (a built 3D body)
 
 //----------------------------------------------------------------------------------
 // Context helpers
@@ -279,16 +280,20 @@ static bool SceneLoad_CreateWorldsAndIds(SceneLoadCtx *ctx)
     for (int i = 0; i < ctx->world_total; i++)
     {
         const cJSON *entry = NULL;
-        cJSON_ArrayForEach(entry, SceneJson_Item(ctx->world_json[i], "entities"))
+        // A world's entities, then (a 3D world) its bodies: one id each.
+        for (int list = 0; list < 2; list++)
         {
-            int sid = 0;
-            SceneJson_Int(entry, "sid", &sid, 0, 1, SCENE_MAX_SID); // Validated in phase A.
-            EntityId id = EntityRegistry_AllocateId();
-            if (id == INVALID_ENTITY_ID)
+            cJSON_ArrayForEach(entry, SceneJson_Item(ctx->world_json[i], list == 0 ? "entities" : "bodies"))
             {
-                return SceneLoad_Fail(ctx, "The entity registry is full");
+                int sid = 0;
+                SceneJson_Int(entry, "sid", &sid, 0, 1, SCENE_MAX_SID); // Validated in phase A.
+                EntityId id = EntityRegistry_AllocateId();
+                if (id == INVALID_ENTITY_ID)
+                {
+                    return SceneLoad_Fail(ctx, "The entity registry is full");
+                }
+                ctx->new_id_of_sid[sid] = id;
             }
-            ctx->new_id_of_sid[sid] = id;
         }
     }
     return true;
@@ -304,16 +309,21 @@ static void SceneLoad_ReleaseUnbuiltIds(SceneLoadCtx *ctx)
     for (int i = 0; i < ctx->world_total; i++)
     {
         const cJSON *entry = NULL;
-        cJSON_ArrayForEach(entry, SceneJson_Item(ctx->world_json[i], "entities"))
+        // Entities and (a 3D world) bodies; a built body is found by World3d_BodyOfId, not EntityRegistry_GetEntity.
+        for (int list = 0; list < 2; list++)
         {
-            int sid = 0;
-            SceneJson_Int(entry, "sid", &sid, 0, 1, SCENE_MAX_SID);
-            EntityId id = SceneLoad_IdOfSid(ctx, sid);
-            if (id != INVALID_ENTITY_ID && EntityRegistry_IsIdActive(id) && !EntityRegistry_GetEntity(id))
+            cJSON_ArrayForEach(entry, SceneJson_Item(ctx->world_json[i], list == 0 ? "entities" : "bodies"))
             {
-                EntityRegistry_ReleaseId(id);
-                ctx->new_id_of_sid[sid] = INVALID_ENTITY_ID;
-                released++;
+                int sid = 0;
+                SceneJson_Int(entry, "sid", &sid, 0, 1, SCENE_MAX_SID);
+                EntityId id = SceneLoad_IdOfSid(ctx, sid);
+                if (id != INVALID_ENTITY_ID && EntityRegistry_IsIdActive(id) && !EntityRegistry_GetEntity(id) &&
+                    !World3d_BodyOfId(id, NULL))
+                {
+                    EntityRegistry_ReleaseId(id);
+                    ctx->new_id_of_sid[sid] = INVALID_ENTITY_ID;
+                    released++;
+                }
             }
         }
     }
@@ -363,6 +373,7 @@ static bool SceneLoad_BuildEntities(SceneLoadCtx *ctx)
                 ctx->new_id_of_sid[record->sid] = INVALID_ENTITY_ID; // Build released the id.
             }
         }
+        SceneBody3dCodec_Build(ctx, world, ctx->world_json[i]); // A 3D world's bodies
     }
     Deallocate((void **)&record, sizeof(SceneEntityRecord));
     return true;

@@ -18,6 +18,7 @@ and inertia. A body's position is its centre of mass (a hull's footprint is move
 
 #include <stdbool.h>
 #include "common/common.h"     // ColourRgba
+#include "entities/entity_id.h" // EntityId
 #include "math/cvectors3d.h"
 
 // Most corners of a hull's footprint (a 16-sided prism is a good cylinder).
@@ -34,6 +35,7 @@ typedef enum Body3dShape
 
 typedef struct Body3d
 {
+    EntityId id;           // Its entity id (components attach to it), or INVALID_ENTITY_ID for a body with no identity
     Body3dShape shape;
     // BOX: half its size along its own x, y, z axes. SPHERE: all three are the radius. HULL: x and y the footprint's
     // largest distance from its centre along each axis (a bound), z half its height.
@@ -44,6 +46,7 @@ typedef struct Body3d
     Quaternion3d orientation;
     Vector3d linear_velocity;  // World-local units per second
     Vector3d angular_velocity; // Radians per second about the world-local axes
+    float mass;                // As given (0 = static); kept so a save writes it back exactly
     float inv_mass;            // 0 = static
     Basis3d inv_inertia_local; // Inverse inertia tensor about the body's own axes; all zero = static
     float restitution;          // 0 .. 1

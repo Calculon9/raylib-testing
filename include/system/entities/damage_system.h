@@ -34,6 +34,20 @@ typedef struct HitEvent
 // its owner unless it has ENTITY_CAPABILITY_AFFECT_OWNER; every other target is hit (friendly fire on).
 bool DamageRules_CanHit(const Newtonoid2d *source, const Newtonoid2d *target);
 
+// The parts of the rules that need only ids, shared by the 2D and the 3D engines. OwnerAllows: a dealer `source_id`
+// may hurt `target_id` unless the target is the owner named by its ProjectileComponent (none: no owner) and
+// `affects_owner` is false. ApplyToHealth: take `amount` from the target's HealthComponent (when it has health left);
+// true when that defeated it (health reached 0).
+bool DamageRules_OwnerAllows(EntityId source_id, EntityId target_id, bool affects_owner);
+bool DamageRules_ApplyToHealth(EntityId target_id, float amount);
+
+// The 3D engine's hits (call after World3d_Update): every touch that began this frame between bodies, or between a
+// body and a wall or block, through the shared rules. A dealer is a body with a ProjectileComponent; it hurts the
+// body it touches by its DamageComponent amount (none: 0) unless that is its owner, a defeated body (health 0) is
+// removed, and the dealer is consumed (removed), as a 2D projectile is. A dealer touching a wall or block is consumed;
+// the floor does not consume it (it is the ground a lobbed shot lands on, as in 2D).
+void DamageSystem_UpdateWorld3d(World2d *world);
+
 // Remove `amount` health from a damageable target. A defeated target is scheduled for deletion
 // (delay 0, so it is removed at the start of the next update). Returns true when it was defeated.
 bool DamageSystem_ApplyAmount(World2d *world, Newtonoid2d *target, float amount);

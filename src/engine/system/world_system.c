@@ -33,6 +33,7 @@
 #include "entities/health.h"
 #include "persistence/scene_io.h" // SceneIO_Service, SceneIO_RequestSave (Ctrl+S)
 #include "world/world3d.h"        // 3D worlds: World3d_Update, the Ctrl+Alt+3 demo
+#include "system/entities/damage_system.h" // DamageSystem_UpdateWorld3d (3D worlds' hits)
 #include "system/universe_system.h" // CreateNewWorld_Preset (the Ctrl+Alt+3 demo)
 #include "system/frame_profiler.h" // PROFILER
 
@@ -509,6 +510,7 @@ static void UpdateWorldSimulation(bool step_requested)
                 // The 3D engine runs fixed steps from the frame's time (it keeps what is left over); a debug step
                 // of a paused world advances it by exactly one.
                 World3d_Update(world, paused ? WORLD3D_FIXED_STEP : frame_counter.delta_time);
+                DamageSystem_UpdateWorld3d(world); // Its touches through the shared damage rules
                 continue;
             }
             // Clamp the step so a slow frame cannot launch entities through one-cell walls.
@@ -1120,8 +1122,9 @@ static InputRouteResult TryHandleMarqueeRelease(const InputFrame *input,
     return INPUT_ROUTE_HANDLED;
 }
 
-// Add one demo body to a 3D world (a sphere when `half.y` is 0, else a box); logs and skips an invalid one.
-static void AddDemoBody3d(World3d *world3d, Vector3d position, Vector3d half, Quaternion3d orientation,
+// Queue one demo body for a 3D world (a sphere when `half.y` is 0, else a box): CMD_CREATE_BODY3D, so it is made at the
+// command drain like any created body.
+static void AddDemoBody3d(EntityId world_id, Vector3d position, Vector3d half, Quaternion3d orientation,
                           Vector3d velocity, Vector3d spin, ColourRgba colour)
 {
     Body3dParams params = {.shape = (half.y > 0.0f) ? BODY3D_SHAPE_BOX : BODY3D_SHAPE_SPHERE,
@@ -1135,15 +1138,14 @@ static void AddDemoBody3d(World3d *world3d, Vector3d position, Vector3d half, Qu
                            .friction = 0.5f,
                            .fill_colour = colour,
                            .line_colour = (ColourRgba){40, 32, 28, 255}};
-    Body3d body;
-    if (!Body3d_Make(&params, &body) || World3d_AddBody(world3d, &body) < 0)
+    if (!EnqueueCreateBody3d(world_id, &params))
     {
-        LOG_WARN("3D demo: a body could not be added.\n");
+        LOG_WARN("3D demo: a body could not be queued.\n");
     }
 }
 
-// Add one demo hull to a 3D world: a regular prism of `sides` corners, `radius` round and `half_height` half tall.
-static void AddDemoHull3d(World3d *world3d, Vector3d position, int sides, float radius, float half_height,
+// Queue one demo hull for a 3D world (CMD_CREATE_BODY3D): a regular prism of `sides` corners, `radius` round and `half_height` half tall.
+static void AddDemoHull3d(EntityId world_id, Vector3d position, int sides, float radius, float half_height,
                           Quaternion3d orientation, ColourRgba colour)
 {
     Body3dParams params = {.shape = BODY3D_SHAPE_HULL,
@@ -1161,10 +1163,9 @@ static void AddDemoHull3d(World3d *world3d, Vector3d position, int sides, float 
         float angle = (2.0f * PI) * (float)i / (float)sides;
         params.hull_points[i] = (Vector2d){radius * cosf(angle), radius * sinf(angle)};
     }
-    Body3d body;
-    if (!Body3d_Make(&params, &body) || World3d_AddBody(world3d, &body) < 0)
+    if (!EnqueueCreateBody3d(world_id, &params))
     {
-        LOG_WARN("3D demo: a hull could not be added.\n");
+        LOG_WARN("3D demo: a hull could not be queued.\n");
     }
 }
 
@@ -1200,7 +1201,7 @@ static void CreateDemoWorld3d(void)
         cell->flags |= CELL_FLAG_SOLID;
     }
 
-    World3d *world3d = world->world3d;
+    const EntityId world3d = world->grid_space.object.id; // The bodies are queued for this world
     const Vector3d box = {0.4f, 0.4f, 0.4f};
     const Vector3d still = {0.0f, 0.0f, 0.0f};
     for (int level = 0; level < 4; level++)
@@ -1225,8 +1226,7 @@ static void CreateDemoWorld3d(void)
     }
     AddDemoHull3d(world3d, (Vector3d){2.5f, 7.0f, 3.0f}, 6, 0.5f, 0.3f,
                   Quaternion_FromAxisAngle((Vector3d){1.0f, 0.0f, 0.0f}, 1.1f), (ColourRgba){170, 100, 170, 255});
-    LOG_INFO("3D demo world #%u: %d bodies.\n", (unsigned)EntityId_GetSlotIndex(world->grid_space.object.id),
-             world3d->body_count);
+    LOG_INFO("3D demo world #%u: bodies queued.\n", (unsigned)EntityId_GetSlotIndex(world->grid_space.object.id));
 }
 
 // Route gameplay input for simulation, world-entity selection, dragging, and firing.

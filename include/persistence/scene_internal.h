@@ -114,6 +114,7 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World2d *world, bool is_root);
 // Write ,"components":{...} for an entity (nothing when it has none of the serialised components).
 void SceneComponentCodec_Write(SceneWriteCtx *ctx, EntityId id);
 
+
 //----------------------------------------------------------------------------------
 // Loading (scene_load.c, scene_world_codec.c, scene_entity_codec.c, scene_component_codec.c)
 //----------------------------------------------------------------------------------
@@ -235,5 +236,12 @@ bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool i
 bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World2d **out_world);
 // Apply a saved root world onto the freshly reset root (flags, mode, colours, extents, cells).
 void SceneWorldCodec_ApplyRoot(SceneLoadCtx *ctx, const cJSON *world_json, World2d *root);
+
+// 3D bodies (scene_body3d_codec.c). Write: ,"bodies":[...] for a 3D world (nothing for a 2D one). Validate: parse the
+// world's bodies without touching live state and register their sids (a 2D world may not list any). Build: make and
+// place every body of a 3D world under the ids phase D allocated, components attached first.
+void SceneBody3dCodec_Write(SceneWriteCtx *ctx, World2d *world);
+bool SceneBody3dCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, int world_sid, bool is_3d);
+void SceneBody3dCodec_Build(SceneLoadCtx *ctx, World2d *world, const cJSON *world_json);
 
 #endif

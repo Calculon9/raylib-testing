@@ -152,8 +152,27 @@ void World3d_Destroy(struct World3d **world3d);
 // the grid (so a block face against the border counts as inside the solid).
 bool World3d_IsBlockCell(const Space2d *space, int col, int row);
 
-// Add a body; returns its index or -1 when the world is full or memory runs out.
+// Add a body as it is (its id unregistered); returns its index or -1 when the world is full or memory runs out. For
+// bodies with no identity (headless tests); everything else uses World3d_SpawnBody or World3d_AddBodyWithId.
 int World3d_AddBody(World3d *world3d, const Body3d *body);
+
+// Add a body to the 3D world `world` under the already allocated entity id `id` (components may already be attached
+// to it, as the loader does) and record its location in the registry. Returns `id`, or INVALID_ENTITY_ID (the id is
+// then left as it was) when the world is not 3D, is full, or memory runs out.
+EntityId World3d_AddBodyWithId(struct World2d *world, const Body3d *body, EntityId id);
+
+// Allocate an entity id for a new body and add it (World3d_AddBodyWithId). Returns the id, or INVALID_ENTITY_ID
+// (nothing allocated) on failure.
+EntityId World3d_SpawnBody(struct World2d *world, const Body3d *body);
+
+// The body named by entity id `id`, or NULL when it is not a live 3D body. `out_world` (may be NULL) receives its world.
+// The pointer is valid until a body is added to or removed from that world.
+Body3d *World3d_BodyOfId(EntityId id, struct World2d **out_world);
+
+// Remove a body and release its id (and so its components). The last body takes its place (its registry location is
+// updated), and the warm starts and touch records are cleared, as their keys name body indices. False when `id` is not
+// a 3D body.
+bool World3d_RemoveBody(EntityId id);
 
 // Advance a 3D world by a frame of `frame_dt` seconds in fixed steps (see the module comment). Its static
 // surroundings and gravity come from `world` (the World2d that owns it).

@@ -207,8 +207,8 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World2d *world, bool is_root)
     const Space2d *space = &world->grid_space.space;
     const char *names[16];
 
-    // "engine": which engine simulates the world. A 3D world's own fields are written as for any world; its bodies
-    // are not saved yet (they come with the 3D entity codec), so it loads empty.
+    // "engine": which engine simulates the world. A 3D world's own fields are written as for any world, and its
+    // bodies after its entities ("bodies", scene_body3d_codec.c).
     SceneWrite_Printf(ctx, "{\"sid\":%d,\"kind\":\"%s\",\"engine\":\"%s\"", world_sid, is_root ? "root" : "world",
                       WorldKind_ToName(world->kind));
     if (!is_root)
@@ -287,6 +287,7 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World2d *world, bool is_root)
         first_entity = false;
     }
     SceneWrite_Printf(ctx, "\n]");
+    SceneBody3dCodec_Write(ctx, world); // A 3D world's bodies (nothing for a 2D world)
 
     SceneEntityCodec_WriteSleepState(ctx, world, world_sid);
     SceneWrite_Printf(ctx, "}");
@@ -625,7 +626,8 @@ bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool i
     {
         return SceneLoad_Fail(ctx, "World %d has an invalid sleep section", sid);
     }
-    return true;
+    // A 3D world's bodies (registering their sids).
+    return SceneBody3dCodec_Validate(ctx, world_json, sid, engine == WORLD_KIND_3D);
 }
 
 //----------------------------------------------------------------------------------
@@ -779,7 +781,7 @@ bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World2d 
     SceneJson_Float(world_json, "height_gravity", &world->height_gravity, NEWTONOID_HEIGHT_GRAVITY);
     SceneWorld_ApplyCommon(ctx, world_json, world);
     SceneWorld_AttachComponents(ctx, world_json, world); // The world's own components (AMBIENCE, LIGHT ...)
-    // A 3D world: made 3D now, with no bodies (they are not saved yet). Validated by SceneWorldCodec_Validate.
+    // A 3D world: made 3D now; its bodies are built with the entities (SceneBody3dCodec_Build).
     WorldKind engine = WORLD_KIND_2D;
     WorldKind_FromName(SceneJson_String(world_json, "engine"), &engine);
     if (engine == WORLD_KIND_3D && !World3d_AttachToWorld(world))

@@ -1,5 +1,6 @@
 #include "system/command_system.h"
 #include <string.h>
+#include "world/world3d.h" // 3D bodies: create, move, delete
 #include "entities/entity_factory.h"
 #include "entities/entity_registry.h"
 #include "system/systems.h"
@@ -451,6 +452,41 @@ static void Exec_CreateEntity(const Command *c)
     }
 }
 
+// Add a body to a 3D world: made from its params here, at the drain, so a world deleted in between drops it.
+static void Exec_CreateBody3d(const Command *c)
+{
+    const CreateBody3dCommand *create = &c->data.create_body3d;
+    World2d *world = Universe_GetWorldById(&G_Universe, create->world_id);
+    Body3d body;
+    if (!world || world->kind != WORLD_KIND_3D || !Body3d_Make(&create->params, &body))
+    {
+        LOG_WARN("CMD_CREATE_BODY3D dropped: world %d is not a 3D world, or the body is invalid.\n", create->world_id);
+        return;
+    }
+    EntityId id = World3d_SpawnBody(world, &body);
+    if (id == INVALID_ENTITY_ID)
+    {
+        LOG_WARN("CMD_CREATE_BODY3D dropped: world %d could not take the body.\n", create->world_id);
+    }
+}
+
+// Place a 3D body and set its motion, waking it (what rested on it wakes through the solver's wake rules).
+static void Exec_MoveBody3d(const Command *c)
+{
+    const MoveBody3dCommand *move = &c->data.move_body3d;
+    Body3d *body = World3d_BodyOfId(move->body_id, NULL);
+    if (!body)
+    {
+        LOG_WARN("CMD_MOVE_BODY3D dropped: id=%d is not a 3D body.\n", move->body_id);
+        return;
+    }
+    body->position = move->position;
+    body->orientation = Quaternion_Normalize(move->orientation);
+    body->linear_velocity = move->linear_velocity;
+    body->angular_velocity = move->angular_velocity;
+    Body3d_Wake(body);
+}
+
 // Delete an entity from whichever world owns it, dropping it from the selection.
 static void Exec_DeleteEntity(const Command *c)
 {
@@ -460,6 +496,16 @@ static void Exec_DeleteEntity(const Command *c)
     if (Universe_GetWorldById(&G_Universe, entity_id) != NULL)
     {
         LOG_WARN("CMD_DELETE_ENTITY dropped: id=%d names a world, not an entity.\n", entity_id);
+        return;
+    }
+    // A 3D body (world3d.h) is removed from its world's bodies.
+    if (World3d_RemoveBody(entity_id))
+    {
+        if (SelectionSet_Remove((TargetRef){ .kind = TARGET_KIND_ENTITY, .as.entity = entity_id }))
+        {
+            UIState_SyncPrimaryFieldsFromSet();
+        }
+        LOG_INFO("Processed CMD_DELETE_ENTITY -> deleted 3D body id=%d\n", entity_id);
         return;
     }
     EntityId owner_world_id = INVALID_ENTITY_ID;
@@ -780,6 +826,8 @@ static void ExecuteCommandInternal(Command *c)
     {
     case CMD_CREATE_ENTITY:    Exec_CreateEntity(c); break;
     case CMD_DELETE_ENTITY:    Exec_DeleteEntity(c); break;
+    case CMD_CREATE_BODY3D:    Exec_CreateBody3d(c); break;
+    case CMD_MOVE_BODY3D:      Exec_MoveBody3d(c); break;
     case CMD_ADD_CELL:
     case CMD_DELETE_CELL:      Exec_CellPresence(c); break;
     case CMD_CREATE_WORLD:     Exec_CreateWorld(); break;
@@ -810,4 +858,25 @@ void ProcessCommandQueue(void)
         q_head = (q_head + 1) % COMMAND_QUEUE_CAPACITY;
         q_count--;
     }
+}
+
+// Enqueue adding a body to a 3D world (validated at drain time).
+bool EnqueueCreateBody3d(EntityId world_id, const Body3dParams *params)
+{
+    if (world_id == INVALID_ENTITY_ID || !params)
+    {
+        return false;
+    }
+    CreateBody3dCommand payload = {.world_id = world_id, .params = *params};
+    return EnqueueCommandWithQueueLog(CMD_CREATE_BODY3D, &payload, sizeof(payload), "CMD_CREATE_BODY3D");
+}
+
+// Enqueue placing a 3D body and setting its motion.
+bool EnqueueMoveBody3d(const MoveBody3dCommand *move)
+{
+    if (!move || move->body_id == INVALID_ENTITY_ID)
+    {
+        return false;
+    }
+    return EnqueueCommandWithQueueLog(CMD_MOVE_BODY3D, move, sizeof(*move), "CMD_MOVE_BODY3D");
 }

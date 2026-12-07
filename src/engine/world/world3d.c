@@ -15,6 +15,8 @@ events).
 #include "physics/newtonoid.h"     // NEWTONOID_TIME_TO_SLEEP (the sleep rule shared with the 2D engine)
 #include "world/world.h"
 #include "world/world_kind.h"
+#include "world/universe.h"           // G_Universe (World3d_BodyOfId resolves a body's world)
+#include "entities/entity_registry.h" // Body ids: allocation, location, release
 
 // Contact key kinds (the top four bits of a key, so a key is never 0). They match World3dTouchKind.
 enum
@@ -126,6 +128,14 @@ void World3d_Destroy(World3d **world3d)
         return;
     }
     World3d *w = *world3d;
+    // The bodies' ids go with them (and so their components), as a 2D world's entities' do.
+    for (int i = 0; i < w->body_count; i++)
+    {
+        if (w->bodies[i].id != INVALID_ENTITY_ID)
+        {
+            EntityRegistry_ReleaseId(w->bodies[i].id);
+        }
+    }
     FreeArray((void **)&w->bodies, w->body_capacity, sizeof(Body3d));
     FreeArray((void **)&w->contacts, w->contact_capacity, sizeof(Contact3d));
     FreeArray((void **)&w->warm, w->warm_capacity, sizeof(World3dWarm));
@@ -147,6 +157,105 @@ int World3d_AddBody(World3d *world3d, const Body3d *body)
     }
     world3d->bodies[world3d->body_count] = *body;
     return world3d->body_count++;
+}
+
+EntityId World3d_AddBodyWithId(World2d *world, const Body3d *body, EntityId id)
+{
+    if (!world || world->kind != WORLD_KIND_3D || !world->world3d || !body || id == INVALID_ENTITY_ID)
+    {
+        return INVALID_ENTITY_ID;
+    }
+    Body3d named = *body;
+    named.id = id;
+    int index = World3d_AddBody(world->world3d, &named);
+    if (index < 0)
+    {
+        return INVALID_ENTITY_ID;
+    }
+    if (!EntityRegistry_SetBody3dLocation(id, world->grid_space.object.id, index))
+    {
+        world->world3d->body_count--; // Undo the add: an unlocated body could never be found or removed
+        return INVALID_ENTITY_ID;
+    }
+    return id;
+}
+
+EntityId World3d_SpawnBody(World2d *world, const Body3d *body)
+{
+    if (!world || world->kind != WORLD_KIND_3D)
+    {
+        return INVALID_ENTITY_ID;
+    }
+    EntityId id = EntityRegistry_AllocateId();
+    if (id == INVALID_ENTITY_ID)
+    {
+        return INVALID_ENTITY_ID;
+    }
+    if (World3d_AddBodyWithId(world, body, id) == INVALID_ENTITY_ID)
+    {
+        EntityRegistry_ReleaseId(id);
+        return INVALID_ENTITY_ID;
+    }
+    return id;
+}
+
+Body3d *World3d_BodyOfId(EntityId id, World2d **out_world)
+{
+    EntityId world_id = INVALID_ENTITY_ID;
+    int index = -1;
+    if (!EntityRegistry_GetBody3dLocation(id, &world_id, &index))
+    {
+        return NULL;
+    }
+    World2d *world = Universe_GetWorldById(&G_Universe, world_id);
+    if (!world || !world->world3d || index < 0 || index >= world->world3d->body_count ||
+        world->world3d->bodies[index].id != id)
+    {
+        return NULL;
+    }
+    if (out_world)
+    {
+        *out_world = world;
+    }
+    return &world->world3d->bodies[index];
+}
+
+bool World3d_RemoveBody(EntityId id)
+{
+    World2d *world = NULL;
+    Body3d *body = World3d_BodyOfId(id, &world);
+    if (!body)
+    {
+        return false;
+    }
+    World3d *w = world->world3d;
+    int index = (int)(body - w->bodies);
+    int last = w->body_count - 1;
+    // The last body fills the gap, and the registry learns its new index.
+    if (index != last)
+    {
+        w->bodies[index] = w->bodies[last];
+        if (w->bodies[index].id != INVALID_ENTITY_ID)
+        {
+            EntityRegistry_SetBody3dLocation(w->bodies[index].id, world->grid_space.object.id, index);
+        }
+    }
+    w->body_count--;
+    // Keys name body indices, which have just changed: start the next step cold, with no remembered touches (so no
+    // spurious begin or end events), and wake everything so nothing sleeps over the gap.
+    w->contact_count = 0;
+    w->active_count = 0;
+    w->touch_previous_count = 0;
+    if (w->warm)
+    {
+        MemorySet(w->warm, 0, (size_t)w->warm_capacity * sizeof(World3dWarm));
+    }
+    for (int i = 0; i < w->body_count; i++)
+    {
+        Body3d_Wake(&w->bodies[i]);
+    }
+    EntityRegistry_ReleaseId(id);
+    return true;
 }
 
 const World3dEvent *World3d_Events(const World3d *world3d, int *out_count)

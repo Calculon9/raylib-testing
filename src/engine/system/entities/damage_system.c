@@ -9,6 +9,21 @@
 #include "entities/health.h"
 #include "world/world.h"
 #include "world/world_internal.h"
+#include "world/world3d.h" // 3D worlds' touch events and bodies
+
+bool DamageRules_OwnerAllows(EntityId source_id, EntityId target_id, bool affects_owner)
+{
+    // A source without a ProjectileComponent has no owner, so it may hit anything.
+    const ProjectileComponent *projectile = EntityRegistry_GetProjectile(source_id);
+    EntityId owner_id = projectile ? projectile->owner_id : INVALID_ENTITY_ID;
+    return owner_id != target_id || affects_owner;
+}
+
+bool DamageRules_ApplyToHealth(EntityId target_id, float amount)
+{
+    HealthComponent *health = EntityRegistry_GetHealth(target_id);
+    return HealthComponent_IsValid(health) && health->current_health > 0.0f && HealthComponent_ApplyDamage(health, amount);
+}
 
 // Pure rule: may `source` hurt `target`? See the header for the rules.
 bool DamageRules_CanHit(const Newtonoid2d *source, const Newtonoid2d *target)
@@ -17,12 +32,85 @@ bool DamageRules_CanHit(const Newtonoid2d *source, const Newtonoid2d *target)
     {
         return false;
     }
+    return DamageRules_OwnerAllows(source->id, target->id, (source->capabilities & ENTITY_CAPABILITY_AFFECT_OWNER) != 0);
+}
 
-    // A source without a ProjectileComponent has no owner, so it may hit anything.
-    const ProjectileComponent *projectile = EntityRegistry_GetProjectile(source->id);
-    EntityId owner_id = projectile ? projectile->owner_id : INVALID_ENTITY_ID;
-    return owner_id != target->id ||
-           (source->capabilities & ENTITY_CAPABILITY_AFFECT_OWNER) != 0;
+// One 3D body's id of an event side (INVALID_ENTITY_ID for the static world or an index out of range).
+static EntityId BodyIdOf(const World3d *w, int index)
+{
+    return (index >= 0 && index < w->body_count) ? w->bodies[index].id : INVALID_ENTITY_ID;
+}
+
+// Add `id` to the list of bodies to remove (once).
+static void MarkForRemoval(EntityId *list, int *count, int capacity, EntityId id)
+{
+    for (int i = 0; i < *count; i++)
+    {
+        if (list[i] == id)
+        {
+            return;
+        }
+    }
+    if (*count < capacity)
+    {
+        list[(*count)++] = id;
+    }
+}
+
+// One 3D hit: `source` (a dealer: it has a ProjectileComponent) touched `target`. With the 2D rules: the owner is
+// spared, the target loses the dealer's DamageComponent amount (defeated: removed), and the dealer is consumed.
+static void Resolve3dHit(EntityId source, EntityId target, EntityId *removals, int *removal_count, int capacity)
+{
+    if (!EntityRegistry_GetProjectile(source) || !DamageRules_OwnerAllows(source, target, false))
+    {
+        return;
+    }
+    const DamageComponent *damage = EntityRegistry_GetDamage(source);
+    if (DamageRules_ApplyToHealth(target, damage ? damage->amount : 0.0f))
+    {
+        MarkForRemoval(removals, removal_count, capacity, target);
+    }
+    MarkForRemoval(removals, removal_count, capacity, source);
+}
+
+void DamageSystem_UpdateWorld3d(World2d *world)
+{
+    World3d *w = world ? world->world3d : NULL;
+    int event_count = 0;
+    const World3dEvent *events = World3d_Events(w, &event_count);
+    if (!w || event_count == 0)
+    {
+        return;
+    }
+    // Removals wait until every event is read: removing a body renumbers the others.
+    EntityId removals[64];
+    int removal_count = 0;
+    for (int i = 0; i < event_count; i++)
+    {
+        const World3dEvent *e = &events[i];
+        if (!e->begin)
+        {
+            continue;
+        }
+        EntityId body = BodyIdOf(w, e->body);
+        if (e->kind == WORLD3D_TOUCH_BODY)
+        {
+            // Both ways: two dealers can each hit the other.
+            EntityId other = BodyIdOf(w, e->other);
+            Resolve3dHit(body, other, removals, &removal_count, 64);
+            Resolve3dHit(other, body, removals, &removal_count, 64);
+        }
+        else if (e->kind != WORLD3D_TOUCH_FLOOR && EntityRegistry_GetProjectile(body))
+        {
+            // A dealer that touches a wall or a block is consumed (DamageSystem_ResolveEnvironmentHit's rule). The
+            // floor is where a lobbed shot lands, as the 2D engine's ground is, so it does not consume.
+            MarkForRemoval(removals, &removal_count, 64, body);
+        }
+    }
+    for (int i = 0; i < removal_count; i++)
+    {
+        World3d_RemoveBody(removals[i]);
+    }
 }
 
 // Remove `amount` health from a damageable target and schedule its deletion when defeated.

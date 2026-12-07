@@ -26,8 +26,9 @@
 typedef struct EntitySlotRecord
 {
     EntityId world_id;          // Owning world entity ID, or INVALID_ENTITY_ID if none.
-    int array_index;            // -1 for world root, >= 0 for index in world->objects.
+    int array_index;            // -1 for world root, >= 0 for index in world->objects (or in world3d->bodies).
     bool has_location;          // Flag indicating whether location data is currently bound.
+    bool is_body3d;             // The location is a 3D body (world3d->bodies), not a Newtonoid2d in world->objects.
 } EntitySlotRecord;
 
 // Dense component storage with a sparse EntityId -> dense index lookup table.
@@ -420,6 +421,38 @@ bool EntityRegistry_SetLocation(EntityId entity_id, EntityId world_id, int array
     record->world_id = world_id;
     record->array_index = array_index;
     record->has_location = true;
+    record->is_body3d = false;
+    return true;
+}
+
+// Record or update the location of a 3D body: its world and its index in that world's World3d bodies.
+bool EntityRegistry_SetBody3dLocation(EntityId entity_id, EntityId world_id, int body_index)
+{
+    if (body_index < 0 || !EntityRegistry_SetLocation(entity_id, world_id, body_index))
+    {
+        return false;
+    }
+    EntitySlotRecord *record = (EntitySlotRecord *)SlotMap_Get(&registry.id_slots, (SlotHandle)entity_id);
+    record->is_body3d = true;
+    return true;
+}
+
+// Read the location of a 3D body; false when the id is not a located 3D body.
+bool EntityRegistry_GetBody3dLocation(EntityId entity_id, EntityId *out_world_id, int *out_body_index)
+{
+    EntitySlotRecord *record = (EntitySlotRecord *)SlotMap_Get(&registry.id_slots, (SlotHandle)entity_id);
+    if (!record || !record->has_location || !record->is_body3d)
+    {
+        return false;
+    }
+    if (out_world_id)
+    {
+        *out_world_id = record->world_id;
+    }
+    if (out_body_index)
+    {
+        *out_body_index = record->array_index;
+    }
     return true;
 }
 
@@ -435,6 +468,7 @@ bool EntityRegistry_ClearLocation(EntityId entity_id)
     record->world_id = INVALID_ENTITY_ID;
     record->array_index = -1;
     record->has_location = false;
+    record->is_body3d = false;
     return true;
 }
 
@@ -470,9 +504,10 @@ Newtonoid2d *EntityRegistry_GetEntity(EntityId entity_id)
 {
     EntityId world_id = INVALID_ENTITY_ID;
     int array_index = -1;
-    if (!EntityRegistry_GetLocation(entity_id, &world_id, &array_index))
+    if (!EntityRegistry_GetLocation(entity_id, &world_id, &array_index) ||
+        EntityRegistry_GetBody3dLocation(entity_id, NULL, NULL))
     {
-        return NULL;
+        return NULL; // Unplaced, or a 3D body (world3d.h: World3d_BodyOfId), which is not a Newtonoid2d
     }
 
     World2d *world = Universe_GetWorldById(&G_Universe, world_id);

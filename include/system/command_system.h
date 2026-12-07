@@ -4,6 +4,7 @@
 #include "entities/entity_flags.h"
 #include "entities/entity_factory.h"
 #include "system/systems.h"
+#include "physics/body3d.h" // Body3dParams (CMD_CREATE_BODY3D)
 
 typedef enum
 {
@@ -18,6 +19,8 @@ typedef enum
     CMD_ADD_CELL = 9,
     CMD_DELETE_CELL = 10,
     CMD_REPARENT_WORLD = 11, // Move a world (and its subtree) under another world or the root (drag to nest / un-nest)
+    CMD_CREATE_BODY3D = 12,  // Add a body to a 3D world (CreateBody3dCommand)
+    CMD_MOVE_BODY3D = 13,    // Place a 3D body and set its motion (MoveBody3dCommand). Deleting one is CMD_DELETE_ENTITY.
     
     // Toggle actions
     CMD_TOGGLE_DEBUG_DASHBOARD = 100,
@@ -102,11 +105,30 @@ typedef struct
     Matrix3x3 world_to_root;
 } ReparentWorldCommand;
 
+// Payload for CMD_CREATE_BODY3D: a new body (made by Body3d_Make at drain time) in the 3D world `world_id`.
+typedef struct
+{
+    EntityId world_id;
+    Body3dParams params;
+} CreateBody3dCommand;
+
+// Payload for CMD_MOVE_BODY3D: place a 3D body (by id, resolved at drain time) and set its motion; it is woken.
+typedef struct
+{
+    EntityId body_id;
+    Vector3d position;
+    Quaternion3d orientation;
+    Vector3d linear_velocity;
+    Vector3d angular_velocity;
+} MoveBody3dCommand;
+
 typedef struct
 {
     CommandType type;
     union
     {
+        CreateBody3dCommand create_body3d; // CMD_CREATE_BODY3D
+        MoveBody3dCommand move_body3d;     // CMD_MOVE_BODY3D
         EntityCreateParams create_entity;
         EntityId delete_entity;
         EntityId world_delete_id;
@@ -157,6 +179,11 @@ bool EnqueueRemoveComponent(EntityId entity_id, EntityComponentType component_ty
 // EnqueueAddCell also carries the tile_type to stamp on the cell when it is marked present (paint);
 // DELETE never reads or resets tile_type.
 // The world is identified by id; a world deleted before the drain drops the command (never applied elsewhere).
+// Enqueue adding a body to the 3D world `world_id` (refused at drain time when the world is not 3D or the params are
+// invalid). False when the queue is full.
+bool EnqueueCreateBody3d(EntityId world_id, const Body3dParams *params);
+// Enqueue placing a 3D body and setting its motion. False for an invalid id or a full queue.
+bool EnqueueMoveBody3d(const MoveBody3dCommand *move);
 bool EnqueueAddCell(EntityId world_id, int lattice_x, int lattice_y, int tile_type);
 bool EnqueueDeleteCell(EntityId world_id, int lattice_x, int lattice_y);
 void ProcessCommandQueue(void);

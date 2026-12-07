@@ -67,7 +67,7 @@ static const char *const s_root_keys[] = {"schema_version", "meta", "camera", "w
 static const char *const s_world_keys[] = {"sid",       "kind",   "engine",     "parent",     "gravity",    "flags",
                                            "mode",      "fill",   "line",       "frame",      "grid",
                                            "container", "cells",  "entities",   "sleep_pairs", "noted_gone",
-                                           "height_gravity", "style", "components",
+                                           "height_gravity", "style", "components", "bodies" /* a 3D world's */,
                                            "darkness" /* older files: now the root world's AMBIENCE */};
 static const char *const s_entity_keys[] = {
     "sid",       "parent",   "shape",       "pos",          "vel",         "acc",        "rot",       "ang_vel",
