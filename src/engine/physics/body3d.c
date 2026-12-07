@@ -13,6 +13,92 @@ static bool Vector3dIsFinite(Vector3d v)
     return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
 }
 
+// The diagonal matrix with d on its diagonal.
+static Basis3d DiagonalBasis(Vector3d d)
+{
+    return (Basis3d){{d.x, 0.0f, 0.0f}, {0.0f, d.y, 0.0f}, {0.0f, 0.0f, d.z}};
+}
+
+// The z of the cross product (b - a) x (c - a): > 0 when a, b, c turn counter-clockwise.
+static float Turn(Vector2d a, Vector2d b, Vector2d c)
+{
+    return ((b.x - a.x) * (c.y - a.y)) - ((b.y - a.y) * (c.x - a.x));
+}
+
+// The convex hull of `count` points into `out` (counter-clockwise, no collinear corners), by the monotone chain:
+// sort the points by x (then y), build the lower hull left to right and the upper hull right to left, each time
+// dropping the last corner while it does not turn left. Returns the hull's corner count (0 for invalid input).
+static int ConvexHull2d(const Vector2d *points, int count, Vector2d *out)
+{
+    if (count < 3 || count > BODY3D_MAX_HULL_POINTS)
+    {
+        return 0;
+    }
+    Vector2d sorted[BODY3D_MAX_HULL_POINTS];
+    for (int i = 0; i < count; i++)
+    {
+        // Insertion sort: at most 16 points.
+        Vector2d p = points[i];
+        int j = i;
+        while (j > 0 && (sorted[j - 1].x > p.x || (sorted[j - 1].x == p.x && sorted[j - 1].y > p.y)))
+        {
+            sorted[j] = sorted[j - 1];
+            j--;
+        }
+        sorted[j] = p;
+    }
+    Vector2d hull[2 * BODY3D_MAX_HULL_POINTS];
+    int k = 0;
+    for (int i = 0; i < count; i++) // Lower hull
+    {
+        while (k >= 2 && Turn(hull[k - 2], hull[k - 1], sorted[i]) <= 1e-9f)
+        {
+            k--;
+        }
+        hull[k++] = sorted[i];
+    }
+    for (int i = count - 2, lower = k + 1; i >= 0; i--) // Upper hull
+    {
+        while (k >= lower && Turn(hull[k - 2], hull[k - 1], sorted[i]) <= 1e-9f)
+        {
+            k--;
+        }
+        hull[k++] = sorted[i];
+    }
+    k--; // The last point repeats the first
+    for (int i = 0; i < k; i++)
+    {
+        out[i] = hull[i];
+    }
+    return (k >= 3) ? k : 0;
+}
+
+// The area integrals of a counter-clockwise polygon about the origin, summed over its edges (each edge with the origin
+// is a triangle of signed area cross / 2): the area, the first moments (for the centroid) and the second moments
+// sum_x2 = integral of x^2, sum_y2 = of y^2, sum_xy = of x y over the area.
+typedef struct PolygonMoments
+{
+    float area, first_x, first_y, sum_x2, sum_y2, sum_xy;
+} PolygonMoments;
+
+static PolygonMoments PolygonMomentsOf(const Vector2d *p, int count)
+{
+    PolygonMoments m = {0};
+    for (int i = 0; i < count; i++)
+    {
+        Vector2d a = p[i];
+        Vector2d b = p[(i + 1) % count];
+        float cross = (a.x * b.y) - (b.x * a.y);
+        m.area += cross * 0.5f;
+        m.first_x += (a.x + b.x) * cross / 6.0f;
+        m.first_y += (a.y + b.y) * cross / 6.0f;
+        m.sum_x2 += ((a.x * a.x) + (a.x * b.x) + (b.x * b.x)) * cross / 12.0f;
+        m.sum_y2 += ((a.y * a.y) + (a.y * b.y) + (b.y * b.y)) * cross / 12.0f;
+        m.sum_xy += ((a.x * b.y) + (2.0f * a.x * a.y) + (2.0f * b.x * b.y) + (b.x * a.y)) * cross / 24.0f;
+    }
+    return m;
+}
+
 bool Body3d_Make(const Body3dParams *params, Body3d *out)
 {
     if (!params || !out || params->shape < 0 || params->shape >= BODY3D_SHAPE_COUNT)
@@ -20,8 +106,23 @@ bool Body3d_Make(const Body3dParams *params, Body3d *out)
         return false;
     }
     const Vector3d h = params->half_extents;
-    bool size_ok = (params->shape == BODY3D_SHAPE_SPHERE) ? (isfinite(h.x) && h.x > 0.0f)
-                                                          : (Vector3dIsFinite(h) && h.x > 0.0f && h.y > 0.0f && h.z > 0.0f);
+    bool size_ok = false;
+    switch (params->shape)
+    {
+    case BODY3D_SHAPE_SPHERE:
+        size_ok = isfinite(h.x) && h.x > 0.0f;
+        break;
+    case BODY3D_SHAPE_BOX:
+        size_ok = Vector3dIsFinite(h) && h.x > 0.0f && h.y > 0.0f && h.z > 0.0f;
+        break;
+    default:
+        size_ok = isfinite(h.z) && h.z > 0.0f && params->hull_count >= 3 && params->hull_count <= BODY3D_MAX_HULL_POINTS;
+        for (int i = 0; size_ok && i < params->hull_count; i++)
+        {
+            size_ok = isfinite(params->hull_points[i].x) && isfinite(params->hull_points[i].y);
+        }
+        break;
+    }
     if (!size_ok || !isfinite(params->mass) || params->mass < 0.0f || !Vector3dIsFinite(params->position) ||
         !Vector3dIsFinite(params->linear_velocity) || !Vector3dIsFinite(params->angular_velocity) ||
         !isfinite(params->restitution) || params->restitution < 0.0f || params->restitution > 1.0f ||
@@ -32,34 +133,76 @@ bool Body3d_Make(const Body3dParams *params, Body3d *out)
 
     Body3d body = {0};
     body.shape = params->shape;
-    body.half_extents = (params->shape == BODY3D_SHAPE_SPHERE) ? (Vector3d){h.x, h.x, h.x} : h;
     body.position = params->position;
     body.orientation = Quaternion_Normalize(params->orientation);
     body.linear_velocity = params->linear_velocity;
     body.angular_velocity = params->angular_velocity;
     body.restitution = params->restitution;
     body.friction = params->friction;
+    body.sensor = params->sensor;
     body.fill_colour = params->fill_colour;
     body.line_colour = params->line_colour;
+    const float m = params->mass;
 
-    // Mass properties: zero mass is a static body (zero inverses); otherwise the solid shape's diagonal inertia.
-    if (params->mass > 0.0f)
+    // Shape, then the inertia tensor of the solid about its centre and own axes.
+    Basis3d inertia = DiagonalBasis((Vector3d){1.0f, 1.0f, 1.0f});
+    if (params->shape == BODY3D_SHAPE_SPHERE)
     {
-        const float m = params->mass;
-        Vector3d inertia;
-        if (params->shape == BODY3D_SHAPE_SPHERE)
+        body.half_extents = (Vector3d){h.x, h.x, h.x};
+        float i = 0.4f * m * h.x * h.x;
+        inertia = DiagonalBasis((Vector3d){i, i, i});
+    }
+    else if (params->shape == BODY3D_SHAPE_BOX)
+    {
+        body.half_extents = h;
+        // A box of half extents a, b, c: about x, m/12 ((2b)^2 + (2c)^2) = m/3 (b^2 + c^2), and so on.
+        inertia = DiagonalBasis((Vector3d){(m / 3.0f) * ((h.y * h.y) + (h.z * h.z)), (m / 3.0f) * ((h.x * h.x) + (h.z * h.z)),
+                                           (m / 3.0f) * ((h.x * h.x) + (h.y * h.y))});
+    }
+    else
+    {
+        // The footprint's convex hull, moved so its area centroid is at 0, 0 (the body's position is its centre of mass).
+        body.hull_count = ConvexHull2d(params->hull_points, params->hull_count, body.hull_points);
+        PolygonMoments raw = PolygonMomentsOf(body.hull_points, body.hull_count);
+        if (body.hull_count < 3 || !(raw.area > 1e-6f))
         {
-            float i = 0.4f * m * h.x * h.x;
-            inertia = (Vector3d){i, i, i};
+            return false;
         }
-        else
+        Vector2d centroid = {raw.first_x / raw.area, raw.first_y / raw.area};
+        float reach_x = 0.0f, reach_y = 0.0f;
+        for (int i = 0; i < body.hull_count; i++)
         {
-            // A box of half extents a, b, c: about x, m/12 ((2b)^2 + (2c)^2) = m/3 (b^2 + c^2), and so on.
-            inertia = (Vector3d){(m / 3.0f) * ((h.y * h.y) + (h.z * h.z)), (m / 3.0f) * ((h.x * h.x) + (h.z * h.z)),
-                                 (m / 3.0f) * ((h.x * h.x) + (h.y * h.y))};
+            body.hull_points[i] = VectorDiff_2d(body.hull_points[i], centroid);
+            reach_x = fmaxf(reach_x, fabsf(body.hull_points[i].x));
+            reach_y = fmaxf(reach_y, fabsf(body.hull_points[i].y));
+        }
+        body.half_extents = (Vector3d){reach_x, reach_y, h.z};
+
+        // A prism of height H over a footprint of area A, density rho = m / (A H). With the footprint's second moments
+        // Sxx = integral x^2, Syy = y^2, Sxy = x y (about its centroid) and integral z^2 over the height = H^3 / 12:
+        //   Ixx = rho (H Syy + A H^3 / 12), Iyy = rho (H Sxx + A H^3 / 12), Izz = rho H (Sxx + Syy),
+        //   and the product of inertia -rho H Sxy between x and y (none with z: the prism is symmetric in z).
+        PolygonMoments c = PolygonMomentsOf(body.hull_points, body.hull_count);
+        const float height = 2.0f * h.z;
+        const float rho = (m > 0.0f) ? m / (c.area * height) : 0.0f;
+        const float cap = c.area * height * height * height / 12.0f;
+        float ixx = rho * ((height * c.sum_y2) + cap);
+        float iyy = rho * ((height * c.sum_x2) + cap);
+        float izz = rho * height * (c.sum_x2 + c.sum_y2);
+        float ixy = -rho * height * c.sum_xy;
+        inertia = (Basis3d){{ixx, ixy, 0.0f}, {ixy, iyy, 0.0f}, {0.0f, 0.0f, izz}};
+    }
+
+    // Mass properties: zero mass is a static body (zero inverses).
+    if (m > 0.0f)
+    {
+        Basis3d inverse;
+        if (!Basis3d_Invert(inertia, &inverse))
+        {
+            return false;
         }
         body.inv_mass = 1.0f / m;
-        body.inv_inertia_local = (Vector3d){1.0f / inertia.x, 1.0f / inertia.y, 1.0f / inertia.z};
+        body.inv_inertia_local = inverse;
     }
     *out = body;
     return true;
@@ -67,16 +210,28 @@ bool Body3d_Make(const Body3dParams *params, Body3d *out)
 
 Basis3d Body3d_WorldInverseInertia(const Body3d *body)
 {
-    // R * D * R^T: scale each column of R by the diagonal (R * D), then multiply by the transpose.
+    // R * I^-1 * R^T: the tensor taken from the body's axes to the world's.
     Basis3d r = Quaternion_ToBasis(body->orientation);
-    Basis3d rd = {VectorScale_3d(r.basis_u, body->inv_inertia_local.x), VectorScale_3d(r.basis_v, body->inv_inertia_local.y),
-                  VectorScale_3d(r.basis_w, body->inv_inertia_local.z)};
-    return Basis3d_Multiply(rd, Basis3d_Transpose(r));
+    return Basis3d_Multiply(Basis3d_Multiply(r, body->inv_inertia_local), Basis3d_Transpose(r));
 }
 
 float Body3d_BoundingRadius(const Body3d *body)
 {
-    return (body->shape == BODY3D_SHAPE_SPHERE) ? body->half_extents.x : VectorMagnitude_3d(body->half_extents);
+    if (body->shape == BODY3D_SHAPE_SPHERE)
+    {
+        return body->half_extents.x;
+    }
+    if (body->shape == BODY3D_SHAPE_HULL)
+    {
+        float reach_sq = 0.0f;
+        for (int i = 0; i < body->hull_count; i++)
+        {
+            Vector2d p = body->hull_points[i];
+            reach_sq = fmaxf(reach_sq, (p.x * p.x) + (p.y * p.y));
+        }
+        return sqrtf(reach_sq + (body->half_extents.z * body->half_extents.z));
+    }
+    return VectorMagnitude_3d(body->half_extents);
 }
 
 bool Body3d_BoxCorners(const Body3d *body, Vector3d out_corners[8])
@@ -101,6 +256,25 @@ bool Body3d_BoxCorners(const Body3d *body, Vector3d out_corners[8])
     return true;
 }
 
+int Body3d_HullCorners(const Body3d *body, Vector3d out_corners[2 * BODY3D_MAX_HULL_POINTS])
+{
+    if (body->shape != BODY3D_SHAPE_HULL)
+    {
+        return 0;
+    }
+    Basis3d r = Quaternion_ToBasis(body->orientation);
+    Vector3d up = VectorScale_3d(r.basis_w, body->half_extents.z);
+    for (int i = 0; i < body->hull_count; i++)
+    {
+        Vector3d across = VectorSum_3d(VectorScale_3d(r.basis_u, body->hull_points[i].x),
+                                       VectorScale_3d(r.basis_v, body->hull_points[i].y));
+        Vector3d middle = VectorSum_3d(body->position, across);
+        out_corners[i] = VectorDiff_3d(middle, up);
+        out_corners[body->hull_count + i] = VectorSum_3d(middle, up);
+    }
+    return body->hull_count;
+}
+
 Vector3d Body3d_PointVelocity(const Body3d *body, Vector3d point)
 {
     Vector3d arm = VectorDiff_3d(point, body->position);
@@ -118,4 +292,13 @@ void Body3d_ApplyImpulse(Body3d *body, Vector3d impulse, Vector3d point, const B
     body->linear_velocity = VectorSum_3d(body->linear_velocity, VectorScale_3d(impulse, body->inv_mass));
     body->angular_velocity =
         VectorSum_3d(body->angular_velocity, Basis3d_MultiplyVector(*world_inv_inertia, VectorCross_3d(arm, impulse)));
+}
+
+void Body3d_Wake(Body3d *body)
+{
+    if (body)
+    {
+        body->asleep = false;
+        body->sleep_timer = 0.0f;
+    }
 }

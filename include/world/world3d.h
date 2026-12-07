@@ -20,18 +20,25 @@ THE WORLD AROUND THE BODIES (all static, from the world's own grid, world-local 
 *
 THE STEP (fixed, WORLD3D_FIXED_STEP; a frame runs as many steps as its time allows, at most WORLD3D_MAX_STEPS)
 follows the 2D solver's structure (world/contact_cache.h, whose settings it shares, ContactSolverConfig_Default):
-  1. gravity into the velocities;
-  2. detect: contacts of every body with the floor, walls and blocks, and of every overlapping pair, each with a
-     key naming the pair and the feature (which corner) so it can be matched next step;
-  3. warm start: each contact starts from the impulses its key carried last step;
-  4. velocity iterations: sequential impulses, the accumulated normal impulse clamped at >= 0, friction along two
-     tangents clamped to the Coulomb cone, bounce only above the restitution threshold;
-  5. position iterations (NGS, as in 2D): overlap removed by moving bodies, tracked by projection, never by adding
-     speed;
-  6. integrate positions and orientations, and store the impulses for the next step's warm start.
-Collision (first version): sphere against sphere, plane and box; a box by its corners against planes and boxes (each
-corner inside the other shape is a contact), so a box resting on a face has four contacts. Edge-to-edge contacts
-between boxes are not found yet (box hulls and full contact manifolds come next).
+  1. gravity into the awake bodies' velocities;
+  2. detect: contacts of every body with the floor, walls and blocks, and of every overlapping pair (sleepers
+     included, so their support is known), each with a key naming the pair and the feature so it can be matched next
+     step;
+  3. wake (the 2D engine's events, island-wide here): a sleeper touched by an awake body, embedded deeper than the
+     wake depth, or left touching nothing (its support lost) wakes;
+  4. touch events: a touch (a body against another body, the floor, a wall or a block) that starts or ends this step
+     is reported with its impact speed (World3d_Events); a sensor body's touches are reported and never solved;
+  5. warm start, velocity iterations (sequential impulses, the accumulated normal impulse clamped at >= 0, friction
+     along two tangents clamped to the Coulomb cone, bounce only above the restitution threshold) and position
+     iterations (NGS, as in 2D) over the contacts with an awake body;
+  6. integrate the awake bodies, store the impulses for the next step's warm start, and put islands to sleep: bodies
+     joined by contacts sleep together once every one of them has been slow for the shared time to sleep
+     (NEWTONOID_TIME_TO_SLEEP).
+COLLISION: sphere against sphere, planes, boxes and hulls (closest point); a box's or hull's corners against planes;
+and any two of box, hull and block as convex polyhedra by separating axes (every face normal of each and the cross
+products of their edge directions). On a face axis the incident face is clipped to the reference face and reduced to
+at most four contacts (the deepest, the furthest from it, and the two that span the widest area); on an edge axis
+the closest points of the two edges give one contact.
 *
 **********************************************************************************************/
 #ifndef WORLD3D_H
@@ -49,6 +56,10 @@ struct World2d;
 #define WORLD3D_MAX_STEPS 4               // Steps one frame may run (a slower frame runs the world slower)
 #define WORLD3D_BLOCK_HEIGHT 1.0f         // Height of a solid or absent cell's block (world-local units)
 #define WORLD3D_MAX_BODIES 4096
+// A body is slow enough to sleep below these speeds (units / s, rad / s). Lower than the 2D engine's 0.6 units / s:
+// a 3D body rolls and topples, and a ball rolling at half a cell a second must not freeze mid-roll.
+#define WORLD3D_SLEEP_LINEAR_SPEED 0.05f
+#define WORLD3D_SLEEP_ANGULAR_SPEED 0.05f
 
 // One contact of a step: body A against body B, or against the static world (body_b < 0).
 typedef struct Contact3d
@@ -74,20 +85,54 @@ typedef struct World3dWarm
     float lambda_n, lambda_t1, lambda_t2;
 } World3dWarm;
 
+// What a body touches in a touch event.
+typedef enum World3dTouchKind
+{
+    WORLD3D_TOUCH_BODY = 1, // Another body (`other` is its index)
+    WORLD3D_TOUCH_FLOOR,    // The floor (`other` 0)
+    WORLD3D_TOUCH_WALL,     // A border wall (`other` 0 .. 3: -x, +x, -y, +y)
+    WORLD3D_TOUCH_BLOCK     // A block (`other` is its cell index)
+} World3dTouchKind;
+
+// A touch that began or ended during the last World3d_Update (over all of its steps).
+typedef struct World3dEvent
+{
+    bool begin;            // true: began; false: ended
+    int body;              // The body (for a body pair, the lower index)
+    World3dTouchKind kind; // What it touches
+    int other;             // See World3dTouchKind
+    float impact_speed;    // Begin: the fastest closing speed at the touch (>= 0); end: 0
+    Vector3d point;        // Begin: a contact point (world-local); end: zero
+    Vector3d normal;       // Begin: the contact normal, from the other side toward `body`; end: zero
+    bool sensor;           // Either side is a sensor (the touch was reported but not pushed apart). Bodies are never
+                           // removed from a World3d yet, so an end event's indices still name the same bodies.
+} World3dEvent;
+
 typedef struct World3d
 {
     Body3d *bodies;
     int body_count;
     int body_capacity;
-    Contact3d *contacts;
+    Contact3d *contacts;       // This step's contacts: [0, active_count) solved, the rest only detected
     int contact_count;
+    int active_count;
     int contact_capacity;
     World3dWarm *warm;         // Open-addressed table (power of two), rebuilt each step
     int warm_capacity;
     int warm_log2;
     Basis3d *inv_inertia;      // Per body, for this step: world-space inverse inertia
     Vector3d *position_delta;  // Per body, for this step: the position phase's correction
+    int *island;               // Per body, for this step: union-find parent (sleeping islands)
     int scratch_capacity;
+    uint64_t *touches;         // This step's touches (contact keys without their feature), sorted
+    uint64_t *touches_previous; // Last step's
+    int touch_count;
+    int touch_previous_count;
+    int touch_capacity;
+    int touch_previous_capacity;
+    World3dEvent *events;      // Touch events of the last World3d_Update
+    int event_count;
+    int event_capacity;
     float accumulator;         // Seconds of simulation owed (less than one step after a frame)
     float restitution;         // The static world's material (floor, walls and blocks)
     float friction;
@@ -113,5 +158,8 @@ int World3d_AddBody(World3d *world3d, const Body3d *body);
 // Advance a 3D world by a frame of `frame_dt` seconds in fixed steps (see the module comment). Its static
 // surroundings and gravity come from `world` (the World2d that owns it).
 void World3d_Update(struct World2d *world, float frame_dt);
+
+// The touch events of the last World3d_Update (valid until the next one); *out_count receives how many.
+const World3dEvent *World3d_Events(const World3d *world3d, int *out_count);
 
 #endif // WORLD3D_H

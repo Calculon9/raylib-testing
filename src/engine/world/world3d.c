@@ -2,7 +2,8 @@
 *
 WORLD 3D MODULE (implementation)
 *
-The fixed-step rigid-body solver of 3D worlds (see world3d.h for the step and the static surroundings).
+The fixed-step rigid-body solver of 3D worlds (see world3d.h for the step, the static surroundings, sleeping and
+events).
 *
 **********************************************************************************************/
 #include "world/world3d.h"
@@ -11,35 +12,36 @@ The fixed-step rigid-body solver of 3D worlds (see world3d.h for the step and th
 #include "common/log.h"
 #include "math/coordinate_space.h" // Space2d, Cell, Cell_IsPresent, CELL_FLAG_SOLID
 #include "memory/cmemory.h"
+#include "physics/newtonoid.h"     // NEWTONOID_TIME_TO_SLEEP (the sleep rule shared with the 2D engine)
 #include "world/world.h"
 #include "world/world_kind.h"
 
-// Contact key kinds (the top four bits of a key, so a key is never 0).
+// Contact key kinds (the top four bits of a key, so a key is never 0). They match World3dTouchKind.
 enum
 {
-    KEY_KIND_PAIR = 1,
-    KEY_KIND_FLOOR = 2,
-    KEY_KIND_WALL = 3,
-    KEY_KIND_BLOCK = 4
+    KEY_KIND_PAIR = WORLD3D_TOUCH_BODY,
+    KEY_KIND_FLOOR = WORLD3D_TOUCH_FLOOR,
+    KEY_KIND_WALL = WORLD3D_TOUCH_WALL,
+    KEY_KIND_BLOCK = WORLD3D_TOUCH_BLOCK
 };
 
-// Contact features below 8 are a box's own corners (against a plane); this names a sphere's.
-#define FEATURE_SPHERE 16      // A sphere's single contact
+#define FEATURE_SPHERE 0xFFFFF   // A sphere's single contact (corners of a box or hull against a plane are 0 .. 31)
+#define FEATURE_MASK 0xFFFFFull  // The feature bits of a key (the low 20)
 
-// A contact key: its kind, body A, the other side (body B, the wall or the cell) and the feature. Keys depend only on
-// indices, so a contact is matched from step to step while the same corner touches the same thing.
+// A contact key: its kind (4 bits), body A (20), the other side (20: body B, the wall or the cell) and the feature
+// (20: which corner, face point or edge pair). Keys depend only on indices, so a contact is matched from step to step
+// while the same feature touches the same thing; without its feature, a key names the touch (for events).
 static uint64_t ContactKey3d(int kind, int body_a, int other, int feature)
 {
-    return ((uint64_t)kind << 60) | ((uint64_t)(body_a & 0xFFFFFF) << 36) | ((uint64_t)(other & 0xFFFFFF) << 12) |
-           (uint64_t)(feature & 0xFFF);
+    return ((uint64_t)kind << 60) | ((uint64_t)(body_a & 0xFFFFF) << 40) | ((uint64_t)(other & 0xFFFFF) << 20) |
+           (uint64_t)(feature & 0xFFFFF);
 }
 
 // The smallest power of two >= value (at least `minimum`), and its log2.
 static int NextPow2(int value, int minimum, int *out_log2)
 {
-    int capacity = minimum;
     int log2 = 0;
-    while ((1 << log2) < capacity)
+    while ((1 << log2) < minimum)
     {
         log2++;
     }
@@ -79,6 +81,15 @@ static bool GrowArray(void **items, int *capacity, int needed, size_t element_by
     return true;
 }
 
+// Release an array of `capacity` elements (safe when NULL).
+static void FreeArray(void **items, int capacity, size_t element_bytes)
+{
+    if (*items)
+    {
+        Deallocate(items, (size_t)capacity * element_bytes);
+    }
+}
+
 //----------------------------------------------------------------------------------
 // Life cycle
 //----------------------------------------------------------------------------------
@@ -95,9 +106,9 @@ bool World3d_AttachToWorld(World2d *world)
         LOG_ERROR("World3d_AttachToWorld: out of memory.\n");
         return false;
     }
-    // The 2D solver's settings (Kp, beta, slop, restitution threshold ...), with twice its velocity iterations: a face
-    // resting on a face has four contacts here where the 2D engine has one, and a stack of four cubes settles to rest
-    // at K = 8 but still rocks at K = 4 (measured, .agents/tasks/3d-engine-phase3/world3d_test.c).
+    // The 2D solver's settings (Kp, beta, slop, restitution threshold, wake depth ...), with twice its velocity
+    // iterations: a face resting on a face has four contacts here where the 2D engine has one, and a stack of four
+    // cubes settles to rest at K = 8 but still rocks at K = 4 (measured, .agents/tasks/3d-engine-phase3/world3d_test.c).
     world3d->config = ContactSolverConfig_Default();
     world3d->config.velocity_iterations = 8;
     // The static world's material is the world's container material (its walls and solid cells in 2D).
@@ -115,26 +126,15 @@ void World3d_Destroy(World3d **world3d)
         return;
     }
     World3d *w = *world3d;
-    if (w->bodies)
-    {
-        Deallocate((void **)&w->bodies, (size_t)w->body_capacity * sizeof(Body3d));
-    }
-    if (w->contacts)
-    {
-        Deallocate((void **)&w->contacts, (size_t)w->contact_capacity * sizeof(Contact3d));
-    }
-    if (w->warm)
-    {
-        Deallocate((void **)&w->warm, (size_t)w->warm_capacity * sizeof(World3dWarm));
-    }
-    if (w->inv_inertia)
-    {
-        Deallocate((void **)&w->inv_inertia, (size_t)w->scratch_capacity * sizeof(Basis3d));
-    }
-    if (w->position_delta)
-    {
-        Deallocate((void **)&w->position_delta, (size_t)w->scratch_capacity * sizeof(Vector3d));
-    }
+    FreeArray((void **)&w->bodies, w->body_capacity, sizeof(Body3d));
+    FreeArray((void **)&w->contacts, w->contact_capacity, sizeof(Contact3d));
+    FreeArray((void **)&w->warm, w->warm_capacity, sizeof(World3dWarm));
+    FreeArray((void **)&w->inv_inertia, w->scratch_capacity, sizeof(Basis3d));
+    FreeArray((void **)&w->position_delta, w->scratch_capacity, sizeof(Vector3d));
+    FreeArray((void **)&w->island, w->scratch_capacity, sizeof(int));
+    FreeArray((void **)&w->touches, w->touch_capacity, sizeof(uint64_t));
+    FreeArray((void **)&w->touches_previous, w->touch_previous_capacity, sizeof(uint64_t));
+    FreeArray((void **)&w->events, w->event_capacity, sizeof(World3dEvent));
     Deallocate((void **)world3d, sizeof(World3d));
 }
 
@@ -149,8 +149,17 @@ int World3d_AddBody(World3d *world3d, const Body3d *body)
     return world3d->body_count++;
 }
 
+const World3dEvent *World3d_Events(const World3d *world3d, int *out_count)
+{
+    if (out_count)
+    {
+        *out_count = world3d ? world3d->event_count : 0;
+    }
+    return world3d ? world3d->events : NULL;
+}
+
 //----------------------------------------------------------------------------------
-// Detection
+// Detection: the static world, planes and spheres
 //----------------------------------------------------------------------------------
 
 // What a step's detection needs to know about the world around the bodies.
@@ -189,8 +198,19 @@ static void EmitContact(World3d *w, int body_a, int body_b, Vector3d normal, Vec
         (Contact3d){.body_a = body_a, .body_b = body_b, .normal = normal, .point = point, .depth0 = depth, .key = key};
 }
 
-// Body `index` against the plane dot(n, p) = d (n points out of the solid side): a sphere's lowest point, or each box
-// corner, below it is a contact.
+// The corners of a box or hull (world-local); returns how many (0 for a sphere).
+static int BodyCorners(const Body3d *body, Vector3d out[2 * BODY3D_MAX_HULL_POINTS])
+{
+    if (body->shape == BODY3D_SHAPE_BOX)
+    {
+        Body3d_BoxCorners(body, out);
+        return 8;
+    }
+    return 2 * Body3d_HullCorners(body, out);
+}
+
+// Body `index` against the plane dot(n, p) = d (n points out of the solid side): a sphere's lowest point, or each
+// corner of a box or hull, below it is a contact.
 static void CollidePlane(World3d *w, int index, Vector3d n, float d, int key_kind, int key_other)
 {
     const Body3d *body = &w->bodies[index];
@@ -206,9 +226,9 @@ static void CollidePlane(World3d *w, int index, Vector3d n, float d, int key_kin
         EmitContact(w, index, -1, n, point, radius - centre_height, ContactKey3d(key_kind, index, key_other, FEATURE_SPHERE));
         return;
     }
-    Vector3d corners[8];
-    Body3d_BoxCorners(body, corners);
-    for (int k = 0; k < 8; k++)
+    Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
+    int count = BodyCorners(body, corners);
+    for (int k = 0; k < count; k++)
     {
         float height = VectorDot_3d(n, corners[k]) - d;
         if (height < 0.0f)
@@ -241,154 +261,500 @@ static bool NearestOpenFace(Vector3d p, Vector3d min, Vector3d max, unsigned ope
     return true;
 }
 
-// ---- Box against box (separating axes) ------------------------------------------------------------------------------
-// Two boxes touch only if their shadows overlap on every one of 15 axes: the three face directions of each and the nine
-// cross products of an edge of one with an edge of the other. The axis with the least overlap is the contact normal.
-// When it is a face direction, that face is the reference face: the other box's face that most opposes it (the
-// incident face) is clipped to the reference face's sides, and each clipped corner below the reference face is a
-// contact, so a box resting on another gets up to four. When it is an edge pair, the closest points of the two edges
-// give one contact. Faces are preferred over edges (and A's faces over B's) unless clearly worse, so a resting contact
-// does not flicker between them.
-
-// An oriented box: centre, unit axes and half extents.
-typedef struct Obb
-{
-    Vector3d centre;
-    Vector3d axis[3];
-    float half[3];
-} Obb;
-
-// The oriented box of a box body.
-static Obb ObbOfBody(const Body3d *body)
-{
-    Basis3d r = Quaternion_ToBasis(body->orientation);
-    return (Obb){body->position, {r.basis_u, r.basis_v, r.basis_w},
-                 {body->half_extents.x, body->half_extents.y, body->half_extents.z}};
-}
-
-// Half the length of a box's shadow on the unit axis `l`.
-static float ObbProjection(const Obb *box, Vector3d l)
-{
-    return (box->half[0] * fabsf(VectorDot_3d(box->axis[0], l))) + (box->half[1] * fabsf(VectorDot_3d(box->axis[1], l))) +
-           (box->half[2] * fabsf(VectorDot_3d(box->axis[2], l)));
-}
-
 // The sign of x, with 0 counted as +.
 static float SignOf(float x)
 {
     return (x < 0.0f) ? -1.0f : 1.0f;
 }
 
-// A point of a clipped face with an id that names it the same way every step (for warm starting): 0..3 an incident
-// face corner, 4 + 4 * plane + corner a crossing of the clip plane `plane` on the edge leaving that corner.
+// A sphere `s` against a box or hull `x`: the normal from `x` toward the sphere, the contact point and the depth.
+// Worked out in x's own axes, where a box is (-h, h) on each axis and a hull is its footprint times (-h.z, h.z): the
+// nearest point of the shape to the centre, or, with the centre inside, the nearest face to leave by. False when they
+// do not touch.
+static bool SphereSolidContact(const Body3d *s, const Body3d *x, Vector3d *out_normal, Vector3d *out_point,
+                               float *out_depth)
+{
+    Basis3d r = Quaternion_ToBasis(x->orientation);
+    Vector3d d = VectorDiff_3d(s->position, x->position);
+    Vector3d local = {VectorDot_3d(d, r.basis_u), VectorDot_3d(d, r.basis_v), VectorDot_3d(d, r.basis_w)};
+    const Vector3d h = x->half_extents;
+    const float radius = s->half_extents.x;
+
+    // The nearest point across (x, y): a box clamps; a hull keeps the point when it is inside the footprint, else
+    // takes the nearest point of its outline. `inside_depth` / `inside_normal` are the nearest side to leave by.
+    Vector2d across = {local.x, local.y};
+    bool inside_across = true;
+    float inside_depth = INFINITY;
+    Vector2d inside_normal = {0.0f, 0.0f};
+    if (x->shape == BODY3D_SHAPE_BOX)
+    {
+        inside_across = fabsf(local.x) < h.x && fabsf(local.y) < h.y;
+        across = (Vector2d){fminf(fmaxf(local.x, -h.x), h.x), fminf(fmaxf(local.y, -h.y), h.y)};
+        bool by_x = (h.x - fabsf(local.x)) < (h.y - fabsf(local.y));
+        inside_depth = by_x ? h.x - fabsf(local.x) : h.y - fabsf(local.y);
+        inside_normal = by_x ? (Vector2d){SignOf(local.x), 0.0f} : (Vector2d){0.0f, SignOf(local.y)};
+    }
+    else
+    {
+        float best_outside = INFINITY;
+        for (int i = 0; i < x->hull_count; i++)
+        {
+            Vector2d a = x->hull_points[i];
+            Vector2d b = x->hull_points[(i + 1) % x->hull_count];
+            Vector2d edge = VectorDiff_2d(b, a);
+            float length = VectorMagnitude_2d(edge);
+            if (length < 1e-9f)
+            {
+                continue;
+            }
+            Vector2d outward = {edge.y / length, -edge.x / length}; // Right of a counter-clockwise edge
+            float out_distance = ((across.x - a.x) * outward.x) + ((across.y - a.y) * outward.y);
+            if (out_distance > 0.0f)
+            {
+                inside_across = false;
+            }
+            if (-out_distance < inside_depth)
+            {
+                inside_depth = -out_distance;
+                inside_normal = outward;
+            }
+            // The nearest point of this edge to the centre (kept when it is the nearest of all edges).
+            float t = fminf(fmaxf((((local.x - a.x) * edge.x) + ((local.y - a.y) * edge.y)) / (length * length), 0.0f), 1.0f);
+            Vector2d on_edge = {a.x + (edge.x * t), a.y + (edge.y * t)};
+            float gap_sq = ((local.x - on_edge.x) * (local.x - on_edge.x)) + ((local.y - on_edge.y) * (local.y - on_edge.y));
+            if (gap_sq < best_outside)
+            {
+                best_outside = gap_sq;
+                if (!inside_across || out_distance > 0.0f)
+                {
+                    across = on_edge;
+                }
+            }
+        }
+        if (inside_across)
+        {
+            across = (Vector2d){local.x, local.y};
+        }
+    }
+
+    Vector3d nearest = {across.x, across.y, fminf(fmaxf(local.z, -h.z), h.z)};
+    Vector3d gap = VectorDiff_3d(local, nearest);
+    float distance = VectorMagnitude_3d(gap);
+    Vector3d normal_local;
+    if (distance > 1e-6f)
+    {
+        if (distance >= radius)
+        {
+            return false;
+        }
+        normal_local = VectorScale_3d(gap, 1.0f / distance);
+        *out_depth = radius - distance;
+    }
+    else
+    {
+        // The centre is inside: out through the nearest side or cap.
+        float cap_depth = h.z - fabsf(local.z);
+        if (cap_depth < inside_depth)
+        {
+            normal_local = (Vector3d){0.0f, 0.0f, SignOf(local.z)};
+            *out_depth = radius + cap_depth;
+        }
+        else
+        {
+            normal_local = (Vector3d){inside_normal.x, inside_normal.y, 0.0f};
+            *out_depth = radius + inside_depth;
+        }
+    }
+    *out_normal = Basis3d_MultiplyVector(r, normal_local);
+    *out_point = VectorSum_3d(x->position, Basis3d_MultiplyVector(r, nearest));
+    return true;
+}
+
+//----------------------------------------------------------------------------------
+// Detection: convex polyhedra (boxes, hulls, blocks) by separating axes
+//----------------------------------------------------------------------------------
+// Two convex solids touch only if their shadows overlap on every axis that could separate them: each face normal of
+// either, and the cross product of each edge direction of one with each of the other. The axis with the least overlap
+// is the contact normal. On a face axis that face is the reference face: the other solid's face most against it (the
+// incident face) is clipped to the reference face's sides, and each clipped point below the reference face is a
+// contact (reduced to four). On an edge axis the closest points of the two edges give one contact. Faces are
+// preferred over edges (and A's over B's) unless clearly worse, so a resting contact does not flicker between them.
+// Every solid here is a prism (a box is a four-sided one), so the faces are the two caps and one side per footprint
+// edge, and the edges are the cap outlines and the upright sides.
+
+#define POLY_MAX_POINTS BODY3D_MAX_HULL_POINTS
+#define POLY_MAX_VERTS (2 * POLY_MAX_POINTS)
+#define POLY_MAX_FACES (POLY_MAX_POINTS + 2)
+#define POLY_MAX_EDGES (3 * POLY_MAX_POINTS)
+#define CLIP_MAX_POINTS (2 * POLY_MAX_VERTS)
+
+typedef struct Polyhedron
+{
+    Vector3d centre;
+    int point_count; // Corners of the footprint (n): vertices 0 .. n-1 are the bottom, n .. 2n-1 the top
+    Vector3d vertex[POLY_MAX_VERTS];
+    int face_count;  // n + 2: 0 the bottom, 1 the top, 2 + i the side on footprint edge i
+    Vector3d face_normal[POLY_MAX_FACES]; // Outward unit normals
+    float face_offset[POLY_MAX_FACES];    // dot(normal, p) on the face
+    bool face_open[POLY_MAX_FACES];       // May be the contact face (false: a block face against another block)
+    int edge_count;  // 3n: 0 .. n-1 the bottom outline, n .. 2n-1 the top, 2n .. 3n-1 the uprights
+    int edge_v0[POLY_MAX_EDGES];
+    int edge_v1[POLY_MAX_EDGES];
+    Vector3d edge_dir[POLY_MAX_EDGES];    // Unit
+} Polyhedron;
+
+// The vertex indices of face `f` of a prism with n footprint corners, in counter-clockwise order seen from outside;
+// returns how many.
+static int FaceVertices(const Polyhedron *p, int f, int *out)
+{
+    const int n = p->point_count;
+    if (f == 0)
+    {
+        for (int i = 0; i < n; i++)
+        {
+            out[i] = n - 1 - i; // The bottom, seen from below, runs the other way
+        }
+        return n;
+    }
+    if (f == 1)
+    {
+        for (int i = 0; i < n; i++)
+        {
+            out[i] = n + i;
+        }
+        return n;
+    }
+    int i = f - 2;
+    int j = (i + 1) % n;
+    out[0] = i;
+    out[1] = j;
+    out[2] = n + j;
+    out[3] = n + i;
+    return 4;
+}
+
+// A prism: the counter-clockwise footprint `points` (n of them, in the solid's own x, y) from -half_height to
+// +half_height along its own z, placed at `centre` with axes `r`. Every face is open.
+static void BuildPrism(Polyhedron *p, Vector3d centre, Basis3d r, const Vector2d *points, int n, float half_height)
+{
+    p->centre = centre;
+    p->point_count = n;
+    Vector3d up = VectorScale_3d(r.basis_w, half_height);
+    for (int i = 0; i < n; i++)
+    {
+        Vector3d across = VectorSum_3d(VectorScale_3d(r.basis_u, points[i].x), VectorScale_3d(r.basis_v, points[i].y));
+        p->vertex[i] = VectorSum_3d(centre, VectorDiff_3d(across, up));
+        p->vertex[n + i] = VectorSum_3d(centre, VectorSum_3d(across, up));
+    }
+    // Faces: caps along -z and +z, sides to the right of each counter-clockwise footprint edge.
+    p->face_count = n + 2;
+    p->face_normal[0] = VectorScale_3d(r.basis_w, -1.0f);
+    p->face_normal[1] = r.basis_w;
+    for (int i = 0; i < n; i++)
+    {
+        Vector2d a = points[i];
+        Vector2d b = points[(i + 1) % n];
+        Vector2d e = VectorNormalize_2d(VectorDiff_2d(b, a));
+        p->face_normal[2 + i] = VectorSum_3d(VectorScale_3d(r.basis_u, e.y), VectorScale_3d(r.basis_v, -e.x));
+    }
+    p->face_offset[0] = VectorDot_3d(p->face_normal[0], p->vertex[0]);
+    p->face_offset[1] = VectorDot_3d(p->face_normal[1], p->vertex[n]);
+    for (int i = 0; i < n; i++)
+    {
+        p->face_offset[2 + i] = VectorDot_3d(p->face_normal[2 + i], p->vertex[i]);
+    }
+    for (int f = 0; f < p->face_count; f++)
+    {
+        p->face_open[f] = true;
+    }
+    // Edges: the bottom and top outlines, then the uprights.
+    p->edge_count = 3 * n;
+    for (int i = 0; i < n; i++)
+    {
+        int j = (i + 1) % n;
+        p->edge_v0[i] = i;
+        p->edge_v1[i] = j;
+        p->edge_v0[n + i] = n + i;
+        p->edge_v1[n + i] = n + j;
+        p->edge_v0[(2 * n) + i] = i;
+        p->edge_v1[(2 * n) + i] = n + i;
+    }
+    for (int e = 0; e < p->edge_count; e++)
+    {
+        p->edge_dir[e] = VectorNormalize_3d(VectorDiff_3d(p->vertex[p->edge_v1[e]], p->vertex[p->edge_v0[e]]));
+    }
+}
+
+// The polyhedron of a box or hull body.
+static void PolyhedronOfBody(const Body3d *body, Polyhedron *out)
+{
+    Basis3d r = Quaternion_ToBasis(body->orientation);
+    if (body->shape == BODY3D_SHAPE_BOX)
+    {
+        const Vector3d h = body->half_extents;
+        const Vector2d square[4] = {{-h.x, -h.y}, {h.x, -h.y}, {h.x, h.y}, {-h.x, h.y}};
+        BuildPrism(out, body->position, r, square, 4, h.z);
+        return;
+    }
+    BuildPrism(out, body->position, r, body->hull_points, body->hull_count, body->half_extents.z);
+}
+
+// The smallest and largest of dot(axis, v) over the vertices.
+static void ProjectPolyhedron(const Polyhedron *p, Vector3d axis, float *out_min, float *out_max)
+{
+    float lo = INFINITY, hi = -INFINITY;
+    for (int i = 0; i < 2 * p->point_count; i++)
+    {
+        float d = VectorDot_3d(axis, p->vertex[i]);
+        lo = fminf(lo, d);
+        hi = fmaxf(hi, d);
+    }
+    *out_min = lo;
+    *out_max = hi;
+}
+
+// A point of a clipped face with an id that names it the same way every step (for warm starting): below 32 an
+// incident vertex, else 32 + 32 * (clip plane) + (the id of the edge's first point, low 5 bits).
 typedef struct ClipPoint
 {
     Vector3d p;
     int id;
 } ClipPoint;
 
-// Clip the polygon `in` (count points) to the half-space dot(p - origin, n) <= limit (clip plane number `plane`);
-// returns the points kept (<= 8). A point on the plane is kept once, and an edge only makes a new point when it truly
-// crosses (one end each side), so a face lying exactly along a side keeps the same points from step to step.
-static int ClipPolygon(const ClipPoint *in, int count, Vector3d origin, Vector3d n, float limit, int plane, ClipPoint *out)
+// Clip the polygon `in` to the half-space dot(p - origin, n) <= 0 (clip plane number `plane`); returns the points kept.
+// A point on the plane is kept once, and an edge only makes a new point when it truly crosses (one end each side), so a
+// face lying exactly along a side keeps the same points from step to step.
+static int ClipPolygon(const ClipPoint *in, int count, Vector3d origin, Vector3d n, int plane, ClipPoint *out)
 {
     int kept = 0;
-    for (int i = 0; i < count; i++)
+    for (int i = 0; i < count && kept < CLIP_MAX_POINTS - 1; i++)
     {
         const ClipPoint *p = &in[i];
         const ClipPoint *q = &in[(i + 1) % count];
-        float dp = VectorDot_3d(VectorDiff_3d(p->p, origin), n) - limit;
-        float dq = VectorDot_3d(VectorDiff_3d(q->p, origin), n) - limit;
-        if (dp <= 0.0f && kept < 8)
+        float dp = VectorDot_3d(VectorDiff_3d(p->p, origin), n);
+        float dq = VectorDot_3d(VectorDiff_3d(q->p, origin), n);
+        if (dp <= 0.0f)
         {
             out[kept++] = *p;
         }
-        if (((dp < 0.0f && dq > 0.0f) || (dp > 0.0f && dq < 0.0f)) && kept < 8)
+        if ((dp < 0.0f && dq > 0.0f) || (dp > 0.0f && dq < 0.0f))
         {
-            // The edge crosses the plane: keep the crossing point, named by the plane and the edge's first corner.
             out[kept++] = (ClipPoint){VectorSum_3d(p->p, VectorScale_3d(VectorDiff_3d(q->p, p->p), dp / (dp - dq))),
-                                      4 + (4 * plane) + (p->id & 3)};
+                                      32 + (32 * plane) + (p->id & 31)};
         }
     }
     return kept;
 }
 
-// Box A (body_a) against box B (body_b, or the static world when < 0), with contacts keyed from `key_base`. Only the
-// faces of B set in `b_faces` (bit 2k: its -axis k face, bit 2k + 1: its +axis k face) may be the contact face (a
-// block's face against another block is inside the solid), and edge contacts are used only when `edges` is set.
-static void CollideBoxes(World3d *w, int body_a, int body_b, const Obb *a, const Obb *b, unsigned b_faces, bool edges,
-                         uint64_t key_base)
+// Reduce `count` contact candidates (points with their depths) to at most four that hold the manifold: the deepest,
+// the furthest from it, the one furthest from the line through those two, and the one furthest on the other side
+// (areas measured about the normal `n`). Writes the kept indices; returns how many.
+static int ReduceManifold(const ClipPoint *points, const float *depth, int count, Vector3d n, int *out)
 {
-    const Vector3d t = VectorDiff_3d(b->centre, a->centre); // From A toward B
+    if (count <= 4)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            out[i] = i;
+        }
+        return count;
+    }
+    int a = 0;
+    for (int i = 1; i < count; i++)
+    {
+        a = (depth[i] > depth[a]) ? i : a;
+    }
+    int b = (a == 0) ? 1 : 0;
+    for (int i = 0; i < count; i++)
+    {
+        Vector3d d = VectorDiff_3d(points[i].p, points[a].p);
+        Vector3d db = VectorDiff_3d(points[b].p, points[a].p);
+        b = (VectorDot_3d(d, d) > VectorDot_3d(db, db)) ? i : b;
+    }
+    // Signed area of (a, b, i) about n: one side positive, the other negative.
+    int c = -1, e = -1;
+    float best_c = 0.0f, best_e = 0.0f;
+    Vector3d ab = VectorDiff_3d(points[b].p, points[a].p);
+    for (int i = 0; i < count; i++)
+    {
+        float area = VectorDot_3d(VectorCross_3d(ab, VectorDiff_3d(points[i].p, points[a].p)), n);
+        if (area > best_c)
+        {
+            best_c = area;
+            c = i;
+        }
+        if (area < best_e)
+        {
+            best_e = area;
+            e = i;
+        }
+    }
+    int kept = 0;
+    out[kept++] = a;
+    out[kept++] = b;
+    if (c >= 0)
+    {
+        out[kept++] = c;
+    }
+    if (e >= 0)
+    {
+        out[kept++] = e;
+    }
+    return kept;
+}
+
+// The closest points of segments p0-p1 and q0-q1 (each kept on its segment).
+static void ClosestPointsOfSegments(Vector3d p0, Vector3d p1, Vector3d q0, Vector3d q1, Vector3d *out_p, Vector3d *out_q)
+{
+    Vector3d d1 = VectorDiff_3d(p1, p0);
+    Vector3d d2 = VectorDiff_3d(q1, q0);
+    Vector3d r = VectorDiff_3d(p0, q0);
+    float a = VectorDot_3d(d1, d1);
+    float e = VectorDot_3d(d2, d2);
+    float f = VectorDot_3d(d2, r);
+    float s = 0.0f, t = 0.0f;
+    if (a > 1e-12f && e > 1e-12f)
+    {
+        float b = VectorDot_3d(d1, d2);
+        float c = VectorDot_3d(d1, r);
+        float denominator = (a * e) - (b * b);
+        s = (denominator > 1e-12f) ? fminf(fmaxf(((b * f) - (c * e)) / denominator, 0.0f), 1.0f) : 0.0f;
+        t = ((b * s) + f) / e;
+        if (t < 0.0f)
+        {
+            t = 0.0f;
+            s = fminf(fmaxf(-c / a, 0.0f), 1.0f);
+        }
+        else if (t > 1.0f)
+        {
+            t = 1.0f;
+            s = fminf(fmaxf((b - c) / a, 0.0f), 1.0f);
+        }
+    }
+    *out_p = VectorSum_3d(p0, VectorScale_3d(d1, s));
+    *out_q = VectorSum_3d(q0, VectorScale_3d(d2, t));
+}
+
+// Of the edges of a prism parallel to edge `rep` (a bottom outline edge i: itself and top edge n + i; the upright
+// 2n: every upright), the one furthest along `l` (`toward_max`) or against it.
+static int SupportEdge(const Polyhedron *p, int rep, Vector3d l, bool toward_max)
+{
+    const int n = p->point_count;
+    int first = (rep < n) ? rep : 2 * n;
+    int step = (rep < n) ? n : 1;
+    int last = (rep < n) ? n + rep : (3 * n) - 1;
+    int best = first;
+    float best_d = VectorDot_3d(l, p->vertex[p->edge_v0[first]]);
+    for (int e = first + step; e <= last; e += step)
+    {
+        float d = VectorDot_3d(l, p->vertex[p->edge_v0[e]]);
+        if (toward_max ? (d > best_d) : (d < best_d))
+        {
+            best_d = d;
+            best = e;
+        }
+    }
+    return best;
+}
+
+// Whether pushing A along `push` (from B toward A) comes out of an open face of B: it must not follow (within about
+// 45 degrees) the outward normal of a closed face (a block's face against another block).
+static bool PushLeavesOpenFace(const Polyhedron *b, Vector3d push)
+{
+    for (int f = 0; f < b->face_count; f++)
+    {
+        if (!b->face_open[f] && VectorDot_3d(push, b->face_normal[f]) > 0.7f)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Solid A (body_a) against solid B (body_b, or the static world when < 0), with contacts keyed from `key_base`. Edge
+// contacts are used only when `edges` is set (a block's edges meet other blocks or the floor).
+static void CollidePolyhedra(World3d *w, int body_a, int body_b, const Polyhedron *a, const Polyhedron *b, bool edges,
+                             uint64_t key_base)
+{
+    const Vector3d between = VectorDiff_3d(b->centre, a->centre); // From A toward B
     float best_face_a = INFINITY, best_face_b = INFINITY, best_edge = INFINITY;
-    int face_a = -1, face_b = -1, edge_i = -1, edge_j = -1;
+    int face_a = -1, face_b = -1, edge_a = -1, edge_b = -1;
     Vector3d edge_axis = {0};
 
-    // A's and B's face directions.
-    for (int i = 0; i < 3; i++)
+    // A's faces: how far B reaches below each (its least projection against the face plane).
+    for (int f = 0; f < a->face_count; f++)
     {
-        float along = VectorDot_3d(t, a->axis[i]);
-        float overlap = ObbProjection(a, a->axis[i]) + ObbProjection(b, a->axis[i]) - fabsf(along);
+        float lo, hi;
+        ProjectPolyhedron(b, a->face_normal[f], &lo, &hi);
+        float overlap = a->face_offset[f] - lo;
         if (overlap < 0.0f)
         {
             return;
         }
-        // The push this face would give A (from B toward A) must not come out of a closed face of B: one whose outward
-        // normal it nearly follows.
-        Vector3d push = VectorScale_3d(a->axis[i], -SignOf(along));
-        bool allowed = true;
-        for (int m = 0; m < 3 && allowed; m++)
-        {
-            float follow = VectorDot_3d(push, b->axis[m]);
-            unsigned face_bit = 1u << ((2 * m) + ((follow > 0.0f) ? 1 : 0));
-            allowed = !(fabsf(follow) > 0.7f && !(b_faces & face_bit));
-        }
-        if (allowed && overlap < best_face_a)
+        if (overlap < best_face_a && PushLeavesOpenFace(b, VectorScale_3d(a->face_normal[f], -1.0f)))
         {
             best_face_a = overlap;
-            face_a = i;
+            face_a = f;
         }
     }
-    for (int j = 0; j < 3; j++)
+    // B's faces, likewise (only open ones may be the contact face, but every one can separate).
+    for (int f = 0; f < b->face_count; f++)
     {
-        float along = VectorDot_3d(t, b->axis[j]);
-        float overlap = ObbProjection(a, b->axis[j]) + ObbProjection(b, b->axis[j]) - fabsf(along);
+        float lo, hi;
+        ProjectPolyhedron(a, b->face_normal[f], &lo, &hi);
+        float overlap = b->face_offset[f] - lo;
         if (overlap < 0.0f)
         {
             return;
         }
-        // The face of B toward A: A lies on B's - side along this axis when t (A to B) points along +axis.
-        unsigned face_bit = 1u << ((2 * j) + ((along > 0.0f) ? 0 : 1));
-        if ((b_faces & face_bit) && overlap < best_face_b)
+        if (b->face_open[f] && overlap < best_face_b)
         {
             best_face_b = overlap;
-            face_b = j;
+            face_b = f;
         }
     }
-    // Edge pairs.
-    for (int i = 0; i < 3; i++)
+    // Edge pairs: each edge direction of A with each of B. A prism's edge directions are its bottom outline's (the top
+    // repeats them) and one upright (all are parallel), so only those n + 1 are visited; the edge used for a contact
+    // is then the one of that direction furthest toward the other solid (SupportEdge).
+    for (int ia = 0; ia <= a->point_count; ia++)
     {
-        for (int j = 0; j < 3; j++)
+        for (int jb = 0; jb <= b->point_count; jb++)
         {
-            Vector3d l = VectorCross_3d(a->axis[i], b->axis[j]);
+            const int i_rep = (ia < a->point_count) ? ia : 2 * a->point_count;
+            const int j_rep = (jb < b->point_count) ? jb : 2 * b->point_count;
+            Vector3d l = VectorCross_3d(a->edge_dir[i_rep], b->edge_dir[j_rep]);
             float length = VectorMagnitude_3d(l);
             if (length < 0.05f)
             {
-                // (Nearly) parallel edges, within about 3 degrees: their cross product's direction is mostly rounding
-                // error, so it is left to the face directions, which cover it.
+                // (Nearly) parallel edges, within about 3 degrees: the cross product's direction is mostly rounding
+                // error, so it is left to the face normals, which cover it.
                 continue;
             }
-            l = VectorScale_3d(l, 1.0f / length);
-            float overlap = ObbProjection(a, l) + ObbProjection(b, l) - fabsf(VectorDot_3d(t, l));
+            l = VectorScale_3d(l, SignOf(VectorDot_3d(l, between)) / length); // From A toward B
+            float a_lo, a_hi, b_lo, b_hi;
+            ProjectPolyhedron(a, l, &a_lo, &a_hi);
+            ProjectPolyhedron(b, l, &b_lo, &b_hi);
+            float overlap = a_hi - b_lo;
             if (overlap < 0.0f)
             {
                 return;
             }
-            if (edges && overlap < best_edge)
+            if (!edges || overlap >= best_edge)
+            {
+                continue;
+            }
+            // The pair only matters if these are the edges that meet: A's edge at its far side along l, B's at its
+            // near side (each edge's ends at its solid's extreme, within a hair; l is at right angles to both edges,
+            // so each edge's two ends project alike).
+            const int i = SupportEdge(a, i_rep, l, true);
+            const int j = SupportEdge(b, j_rep, l, false);
+            float a_reach = VectorDot_3d(l, a->vertex[a->edge_v0[i]]);
+            float b_reach = VectorDot_3d(l, b->vertex[b->edge_v0[j]]);
+            if (a_reach >= a_hi - 1e-3f && b_reach <= b_lo + 1e-3f)
             {
                 best_edge = overlap;
-                edge_i = i;
-                edge_j = j;
+                edge_a = i;
+                edge_b = j;
                 edge_axis = l;
             }
         }
@@ -400,99 +766,86 @@ static void CollideBoxes(World3d *w, int body_a, int body_b, const Obb *a, const
     const float absolute_tolerance = 0.005f;
     bool use_b = face_b >= 0 && best_face_b < (face_tolerance * best_face_a) - absolute_tolerance;
     float best_face = use_b ? best_face_b : best_face_a;
-    if (edge_i >= 0 && best_edge < (edge_tolerance * best_face) - absolute_tolerance)
+    if (edge_a >= 0 && best_edge < (edge_tolerance * best_face) - absolute_tolerance)
     {
-        // Edge against edge: the edge of each box furthest toward the other, along the axis.
-        Vector3d n = VectorScale_3d(edge_axis, SignOf(VectorDot_3d(t, edge_axis))); // From A toward B
-        Vector3d pa = a->centre;
-        Vector3d pb = b->centre;
-        for (int k = 0; k < 3; k++)
-        {
-            if (k != edge_i)
-            {
-                pa = VectorSum_3d(pa, VectorScale_3d(a->axis[k], a->half[k] * SignOf(VectorDot_3d(a->axis[k], n))));
-            }
-            if (k != edge_j)
-            {
-                pb = VectorSum_3d(pb, VectorScale_3d(b->axis[k], -b->half[k] * SignOf(VectorDot_3d(b->axis[k], n))));
-            }
-        }
-        // The closest points of the two edge lines pa + s da and pb + u db, kept on the edges.
-        Vector3d da = a->axis[edge_i];
-        Vector3d db = b->axis[edge_j];
-        Vector3d r = VectorDiff_3d(pa, pb);
-        float dot_ab = VectorDot_3d(da, db);
-        float denominator = 1.0f - (dot_ab * dot_ab);
-        float s = (denominator > 1e-6f) ? ((dot_ab * VectorDot_3d(db, r)) - VectorDot_3d(da, r)) / denominator : 0.0f;
-        s = fminf(fmaxf(s, -a->half[edge_i]), a->half[edge_i]);
-        float u = fminf(fmaxf(VectorDot_3d(db, VectorSum_3d(r, VectorScale_3d(da, s))), -b->half[edge_j]), b->half[edge_j]);
-        Vector3d on_a = VectorSum_3d(pa, VectorScale_3d(da, s));
-        Vector3d on_b = VectorSum_3d(pb, VectorScale_3d(db, u));
-        EmitContact(w, body_a, body_b, VectorScale_3d(n, -1.0f), VectorScale_3d(VectorSum_3d(on_a, on_b), 0.5f), best_edge,
-                    key_base | (uint64_t)((2 << 10) | ((edge_i * 3) + edge_j)));
+        Vector3d on_a, on_b;
+        ClosestPointsOfSegments(a->vertex[a->edge_v0[edge_a]], a->vertex[a->edge_v1[edge_a]], b->vertex[b->edge_v0[edge_b]],
+                                b->vertex[b->edge_v1[edge_b]], &on_a, &on_b);
+        EmitContact(w, body_a, body_b, VectorScale_3d(edge_axis, -1.0f), VectorScale_3d(VectorSum_3d(on_a, on_b), 0.5f),
+                    best_edge, key_base | (uint64_t)((1 << 19) | (edge_a << 6) | edge_b));
         return;
     }
-
     if ((use_b ? face_b : face_a) < 0)
     {
-        return; // Every face that could push is closed (the box is inside the solid between blocks)
+        return; // Every face that could push is closed (the solid is inside the blocks)
     }
 
-    // Face contact: the reference box's face toward the incident box.
-    const Obb *ref = use_b ? b : a;
-    const Obb *inc = use_b ? a : b;
-    const int k = use_b ? face_b : face_a;
-    Vector3d to_inc = VectorDiff_3d(inc->centre, ref->centre);
-    float side = SignOf(VectorDot_3d(to_inc, ref->axis[k]));
-    Vector3d n_ref = VectorScale_3d(ref->axis[k], side); // Out of the reference face, toward the incident box
-    Vector3d face_centre = VectorSum_3d(ref->centre, VectorScale_3d(n_ref, ref->half[k]));
-    const int ku = (k + 1) % 3;
-    const int kv = (k + 2) % 3;
-
-    // The incident face: the incident box's face most against n_ref, as four corners in order.
-    int j = 0;
-    for (int m = 1; m < 3; m++)
+    // Face contact: the reference face, and the incident solid's face most against it.
+    const Polyhedron *ref = use_b ? b : a;
+    const Polyhedron *inc = use_b ? a : b;
+    const int ref_face = use_b ? face_b : face_a;
+    const Vector3d n_ref = ref->face_normal[ref_face]; // Out of the reference face, toward the incident solid
+    int inc_face = 0;
+    for (int f = 1; f < inc->face_count; f++)
     {
-        if (fabsf(VectorDot_3d(inc->axis[m], n_ref)) > fabsf(VectorDot_3d(inc->axis[j], n_ref)))
+        if (VectorDot_3d(inc->face_normal[f], n_ref) < VectorDot_3d(inc->face_normal[inc_face], n_ref))
         {
-            j = m;
+            inc_face = f;
         }
     }
-    Vector3d inc_centre =
-        VectorSum_3d(inc->centre, VectorScale_3d(inc->axis[j], -inc->half[j] * SignOf(VectorDot_3d(inc->axis[j], n_ref))));
-    Vector3d iu = VectorScale_3d(inc->axis[(j + 1) % 3], inc->half[(j + 1) % 3]);
-    Vector3d iv = VectorScale_3d(inc->axis[(j + 2) % 3], inc->half[(j + 2) % 3]);
-    ClipPoint polygon[8] = {{VectorSum_3d(inc_centre, VectorSum_3d(iu, iv)), 0},
-                            {VectorSum_3d(inc_centre, VectorDiff_3d(iv, iu)), 1},
-                            {VectorDiff_3d(inc_centre, VectorSum_3d(iu, iv)), 2},
-                            {VectorSum_3d(inc_centre, VectorDiff_3d(iu, iv)), 3}};
-    ClipPoint clipped[8];
-    int count = 4;
-    // Clip it to the reference face's four sides.
-    count = ClipPolygon(polygon, count, face_centre, ref->axis[ku], ref->half[ku], 0, clipped);
-    count = ClipPolygon(clipped, count, face_centre, VectorScale_3d(ref->axis[ku], -1.0f), ref->half[ku], 1, polygon);
-    count = ClipPolygon(polygon, count, face_centre, ref->axis[kv], ref->half[kv], 2, clipped);
-    count = ClipPolygon(clipped, count, face_centre, VectorScale_3d(ref->axis[kv], -1.0f), ref->half[kv], 3, polygon);
-
-    // Each point below the reference face is a contact, half way between the two surfaces. The normal from B toward A
-    // is the reference normal when B is the reference box, else its reverse.
-    Vector3d normal = use_b ? n_ref : VectorScale_3d(n_ref, -1.0f);
-    const int face_id = (k * 2) + (side > 0.0f ? 1 : 0);
-    for (int p = 0; p < count; p++)
+    int inc_vertices[POLY_MAX_POINTS];
+    int inc_count = FaceVertices(inc, inc_face, inc_vertices);
+    ClipPoint polygon[CLIP_MAX_POINTS], clipped[CLIP_MAX_POINTS];
+    for (int i = 0; i < inc_count; i++)
     {
-        float separation = VectorDot_3d(VectorDiff_3d(polygon[p].p, face_centre), n_ref);
+        polygon[i] = (ClipPoint){inc->vertex[inc_vertices[i]], inc_vertices[i]};
+    }
+    // Clip it to each side of the reference face: the plane through each edge, facing outward (edge x normal for a
+    // counter-clockwise face).
+    int ref_vertices[POLY_MAX_POINTS];
+    int ref_count = FaceVertices(ref, ref_face, ref_vertices);
+    int count = inc_count;
+    for (int e = 0; e < ref_count && count > 0; e++)
+    {
+        Vector3d r0 = ref->vertex[ref_vertices[e]];
+        Vector3d r1 = ref->vertex[ref_vertices[(e + 1) % ref_count]];
+        Vector3d side = VectorNormalize_3d(VectorCross_3d(VectorDiff_3d(r1, r0), n_ref));
+        count = ClipPolygon(polygon, count, r0, side, e, clipped);
+        for (int i = 0; i < count; i++)
+        {
+            polygon[i] = clipped[i];
+        }
+    }
+
+    // The points below the reference face, at most four of them, each half way between the two surfaces. The normal
+    // from B toward A is the reference normal when B is the reference solid, else its reverse.
+    ClipPoint below[CLIP_MAX_POINTS];
+    float depth[CLIP_MAX_POINTS];
+    int below_count = 0;
+    for (int i = 0; i < count; i++)
+    {
+        float separation = VectorDot_3d(n_ref, polygon[i].p) - ref->face_offset[ref_face];
         if (separation < 0.0f)
         {
-            Vector3d point = VectorDiff_3d(polygon[p].p, VectorScale_3d(n_ref, 0.5f * separation));
-            EmitContact(w, body_a, body_b, normal, point, -separation,
-                        key_base | (uint64_t)(((use_b ? 1 : 0) << 10) | (face_id << 5) | polygon[p].id));
+            below[below_count] = (ClipPoint){VectorDiff_3d(polygon[i].p, VectorScale_3d(n_ref, 0.5f * separation)),
+                                             polygon[i].id};
+            depth[below_count++] = -separation;
         }
+    }
+    int kept[4];
+    int kept_count = ReduceManifold(below, depth, below_count, n_ref, kept);
+    Vector3d normal = use_b ? n_ref : VectorScale_3d(n_ref, -1.0f);
+    for (int i = 0; i < kept_count; i++)
+    {
+        const ClipPoint *p = &below[kept[i]];
+        EmitContact(w, body_a, body_b, normal, p->p, depth[kept[i]],
+                    key_base | (uint64_t)(((use_b ? 1 : 0) << 18) | (ref_face << 10) | (p->id & 0x3FF)));
     }
 }
 
 // Body `index` against the block of cell (col, row). A sphere touches its nearest point (or, when its centre is inside,
-// leaves by the nearest open face); a box is collided as a box against the block (CollideBoxes), with only the block's
-// open faces as contact faces. Faces against other blocks are closed (see World3d_IsBlockCell).
+// leaves by the nearest open face); a box or hull is collided as a solid against the block (CollidePolyhedra), with
+// only the block's open faces as contact faces. Faces against other blocks are closed (see World3d_IsBlockCell).
 static void CollideBlock(World3d *w, const StaticWorld *world, int index, int col, int row)
 {
     const Body3d *body = &w->bodies[index];
@@ -501,14 +854,15 @@ static void CollideBlock(World3d *w, const StaticWorld *world, int index, int co
     Vector3d min = {world->origin_x + (float)col, world->origin_y + (float)row, 0.0f};
     Vector3d max = {min.x + 1.0f, min.y + 1.0f, WORLD3D_BLOCK_HEIGHT};
     // Open faces: the four sides where the neighbour is not a block, and the top (the bottom stands on the floor).
-    unsigned open = (1u << 5);
-    open |= World3d_IsBlockCell(space, col - 1, row) ? 0u : (1u << 0);
-    open |= World3d_IsBlockCell(space, col + 1, row) ? 0u : (1u << 1);
-    open |= World3d_IsBlockCell(space, col, row - 1) ? 0u : (1u << 2);
-    open |= World3d_IsBlockCell(space, col, row + 1) ? 0u : (1u << 3);
+    bool open_west = !World3d_IsBlockCell(space, col - 1, row);
+    bool open_east = !World3d_IsBlockCell(space, col + 1, row);
+    bool open_south = !World3d_IsBlockCell(space, col, row - 1);
+    bool open_north = !World3d_IsBlockCell(space, col, row + 1);
 
     if (body->shape == BODY3D_SHAPE_SPHERE)
     {
+        unsigned open = (1u << 5) | (open_west ? 1u : 0u) | (open_east ? 2u : 0u) | (open_south ? 4u : 0u) |
+                        (open_north ? 8u : 0u);
         const Vector3d c = body->position;
         const float radius = body->half_extents.x;
         Vector3d nearest = {fminf(fmaxf(c.x, min.x), max.x), fminf(fmaxf(c.y, min.y), max.y), fminf(fmaxf(c.z, min.z), max.z)};
@@ -537,13 +891,20 @@ static void CollideBlock(World3d *w, const StaticWorld *world, int index, int co
         return;
     }
 
-    // A box: box against the block, as a box of its own (edges are not used: a block's edges meet other blocks or the
-    // floor, and its faces carry every contact a resting or sliding box needs).
-    Obb box = ObbOfBody(body);
-    Obb block = {{(min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f, (min.z + max.z) * 0.5f},
-                 {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}},
-                 {0.5f, 0.5f, WORLD3D_BLOCK_HEIGHT * 0.5f}};
-    CollideBoxes(w, index, -1, &box, &block, open, false, ContactKey3d(KEY_KIND_BLOCK, index, cell, 0));
+    // The block as a four-sided prism: its footprint's edges run -y, +x, +y, -x sides in turn (BuildPrism's side
+    // faces 2 .. 5), its bottom stands on the floor (closed) and its top is open.
+    const Vector2d square[4] = {{-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f}};
+    Polyhedron block;
+    BuildPrism(&block, (Vector3d){(min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f, WORLD3D_BLOCK_HEIGHT * 0.5f},
+               (Basis3d){{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}, square, 4, WORLD3D_BLOCK_HEIGHT * 0.5f);
+    block.face_open[0] = false;
+    block.face_open[2] = open_south;
+    block.face_open[3] = open_east;
+    block.face_open[4] = open_north;
+    block.face_open[5] = open_west;
+    Polyhedron solid;
+    PolyhedronOfBody(body, &solid);
+    CollidePolyhedra(w, index, -1, &solid, &block, false, ContactKey3d(KEY_KIND_BLOCK, index, cell, 0));
 }
 
 // Body `index` against the static world: the floor, the four border walls, and the blocks its bounds overlap.
@@ -588,43 +949,6 @@ static void CollideStatic(World3d *w, const StaticWorld *world, int index)
     }
 }
 
-// A sphere `s` against a box `x`: the normal from the box toward the sphere, the contact point and the depth. False
-// when they do not touch.
-static bool SphereBoxContact(const Body3d *s, const Body3d *x, Vector3d *out_normal, Vector3d *out_point, float *out_depth)
-{
-    Basis3d r = Quaternion_ToBasis(x->orientation);
-    Vector3d d = VectorDiff_3d(s->position, x->position);
-    Vector3d local = {VectorDot_3d(d, r.basis_u), VectorDot_3d(d, r.basis_v), VectorDot_3d(d, r.basis_w)};
-    const Vector3d h = x->half_extents;
-    Vector3d nearest = {fminf(fmaxf(local.x, -h.x), h.x), fminf(fmaxf(local.y, -h.y), h.y), fminf(fmaxf(local.z, -h.z), h.z)};
-    Vector3d gap = VectorDiff_3d(local, nearest);
-    float distance = VectorMagnitude_3d(gap);
-    const float radius = s->half_extents.x;
-    if (distance >= radius)
-    {
-        return false;
-    }
-    Vector3d normal_local;
-    if (distance > 1e-6f)
-    {
-        normal_local = VectorScale_3d(gap, 1.0f / distance);
-        *out_depth = radius - distance;
-    }
-    else
-    {
-        // The centre is inside the box: out through the nearest face.
-        float depth[3] = {h.x - fabsf(local.x), h.y - fabsf(local.y), h.z - fabsf(local.z)};
-        int axis = (depth[0] < depth[1]) ? ((depth[0] < depth[2]) ? 0 : 2) : ((depth[1] < depth[2]) ? 1 : 2);
-        const float side[3] = {local.x, local.y, local.z};
-        normal_local = (Vector3d){axis == 0 ? 1.0f : 0.0f, axis == 1 ? 1.0f : 0.0f, axis == 2 ? 1.0f : 0.0f};
-        normal_local = VectorScale_3d(normal_local, side[axis] >= 0.0f ? 1.0f : -1.0f);
-        *out_depth = radius + depth[axis];
-    }
-    *out_normal = Basis3d_MultiplyVector(r, normal_local);
-    *out_point = VectorSum_3d(x->position, Basis3d_MultiplyVector(r, nearest));
-    return true;
-}
-
 // Bodies a and b (a < b) against each other, when their bounding spheres meet.
 static void CollidePair(World3d *w, int a, int b)
 {
@@ -652,21 +976,283 @@ static void CollidePair(World3d *w, int a, int b)
     }
     if (body_a->shape == BODY3D_SHAPE_SPHERE || body_b->shape == BODY3D_SHAPE_SPHERE)
     {
-        // Sphere against box; the normal is found from the box toward the sphere, so it is flipped when A is the box.
+        // Sphere against a box or hull; the normal is found from the solid toward the sphere, so it is flipped when A
+        // is the solid.
         bool a_is_sphere = body_a->shape == BODY3D_SHAPE_SPHERE;
         Vector3d normal, point;
         float depth;
-        if (SphereBoxContact(a_is_sphere ? body_a : body_b, a_is_sphere ? body_b : body_a, &normal, &point, &depth))
+        if (SphereSolidContact(a_is_sphere ? body_a : body_b, a_is_sphere ? body_b : body_a, &normal, &point, &depth))
         {
             EmitContact(w, a, b, a_is_sphere ? normal : VectorScale_3d(normal, -1.0f), point, depth, pair | FEATURE_SPHERE);
         }
         return;
     }
 
-    // Box against box, every face and edge allowed.
-    Obb box_a = ObbOfBody(body_a);
-    Obb box_b = ObbOfBody(body_b);
-    CollideBoxes(w, a, b, &box_a, &box_b, 0x3Fu, true, pair);
+    // Two solids, every face and edge allowed.
+    Polyhedron solid_a, solid_b;
+    PolyhedronOfBody(body_a, &solid_a);
+    PolyhedronOfBody(body_b, &solid_b);
+    CollidePolyhedra(w, a, b, &solid_a, &solid_b, true, pair);
+}
+
+//----------------------------------------------------------------------------------
+// Wake, events, sensors
+//----------------------------------------------------------------------------------
+
+// Whether body `i` takes part in the solve this step: dynamic (has mass) and awake.
+static bool IsAwakeDynamic(const World3d *w, int i)
+{
+    return i >= 0 && w->bodies[i].inv_mass > 0.0f && !w->bodies[i].asleep;
+}
+
+// Whether body `i` is asleep.
+static bool IsAsleep(const World3d *w, int i)
+{
+    return i >= 0 && w->bodies[i].asleep;
+}
+
+// The wake rules (the 2D engine's events, applied until nothing changes, so a wake runs through a sleeping pile):
+// a sleeper that touches nothing has lost its support; one embedded deeper than the wake depth had the world change
+// under it; and one touched by an awake body is woken by it. Sensors wake nothing.
+static void WakeSleepers(World3d *w)
+{
+    // Support lost and embedding: count each sleeper's (non-sensor) contacts in the island scratch.
+    for (int i = 0; i < w->body_count; i++)
+    {
+        w->island[i] = 0;
+    }
+    for (int i = 0; i < w->contact_count; i++)
+    {
+        const Contact3d *k = &w->contacts[i];
+        if (w->bodies[k->body_a].sensor || (k->body_b >= 0 && w->bodies[k->body_b].sensor))
+        {
+            continue;
+        }
+        bool embedded = k->depth0 > w->config.wake_embed_depth;
+        w->island[k->body_a]++;
+        if (embedded && IsAsleep(w, k->body_a))
+        {
+            Body3d_Wake(&w->bodies[k->body_a]);
+        }
+        if (k->body_b >= 0)
+        {
+            w->island[k->body_b]++;
+            if (embedded && IsAsleep(w, k->body_b))
+            {
+                Body3d_Wake(&w->bodies[k->body_b]);
+            }
+        }
+    }
+    for (int i = 0; i < w->body_count; i++)
+    {
+        if (w->bodies[i].asleep && w->island[i] == 0)
+        {
+            Body3d_Wake(&w->bodies[i]);
+        }
+    }
+
+    // Awake bodies wake the sleepers they touch, until no more wake.
+    bool changed = true;
+    for (int pass = 0; changed && pass <= w->body_count; pass++)
+    {
+        changed = false;
+        for (int i = 0; i < w->contact_count; i++)
+        {
+            const Contact3d *k = &w->contacts[i];
+            if (k->body_b < 0 || w->bodies[k->body_a].sensor || w->bodies[k->body_b].sensor)
+            {
+                continue;
+            }
+            if (IsAwakeDynamic(w, k->body_a) && IsAsleep(w, k->body_b))
+            {
+                Body3d_Wake(&w->bodies[k->body_b]);
+                changed = true;
+            }
+            else if (IsAwakeDynamic(w, k->body_b) && IsAsleep(w, k->body_a))
+            {
+                Body3d_Wake(&w->bodies[k->body_a]);
+                changed = true;
+            }
+        }
+    }
+}
+
+// Append one event; dropped when memory runs out.
+static void PushEvent(World3d *w, World3dEvent event)
+{
+    if (GrowArray((void **)&w->events, &w->event_capacity, w->event_count + 1, sizeof(World3dEvent)))
+    {
+        w->events[w->event_count++] = event;
+    }
+}
+
+// A touch's key fields: what body A touches and which one.
+static World3dEvent EventOfTouch(uint64_t touch, bool begin)
+{
+    return (World3dEvent){.begin = begin,
+                          .body = (int)((touch >> 40) & 0xFFFFF),
+                          .kind = (World3dTouchKind)(touch >> 60),
+                          .other = (int)((touch >> 20) & 0xFFFFF)};
+}
+
+// Sort an array of keys in place (heap sort: no allocation, and no worst case).
+static void SortKeys(uint64_t *keys, int count)
+{
+    // Build a max-heap, then move the largest to the end one at a time.
+    for (int start = (count / 2) - 1; start >= 0; start--)
+    {
+        for (int root = start;;)
+        {
+            int child = (2 * root) + 1;
+            if (child >= count)
+            {
+                break;
+            }
+            if (child + 1 < count && keys[child + 1] > keys[child])
+            {
+                child++;
+            }
+            if (keys[root] >= keys[child])
+            {
+                break;
+            }
+            uint64_t swap = keys[root];
+            keys[root] = keys[child];
+            keys[child] = swap;
+            root = child;
+        }
+    }
+    for (int end = count - 1; end > 0; end--)
+    {
+        uint64_t swap = keys[0];
+        keys[0] = keys[end];
+        keys[end] = swap;
+        for (int root = 0;;)
+        {
+            int child = (2 * root) + 1;
+            if (child >= end)
+            {
+                break;
+            }
+            if (child + 1 < end && keys[child + 1] > keys[child])
+            {
+                child++;
+            }
+            if (keys[root] >= keys[child])
+            {
+                break;
+            }
+            swap = keys[root];
+            keys[root] = keys[child];
+            keys[child] = swap;
+            root = child;
+        }
+    }
+}
+
+// The touch events of this step: this step's touches (contact keys without the feature, sorted, unique) against last
+// step's. A new touch is a begin, with the fastest closing speed of its contacts; a vanished one is an end.
+static void UpdateTouches(World3d *w)
+{
+    if (!GrowArray((void **)&w->touches, &w->touch_capacity, w->contact_count, sizeof(uint64_t)))
+    {
+        return;
+    }
+    int count = 0;
+    for (int i = 0; i < w->contact_count; i++)
+    {
+        w->touches[count++] = w->contacts[i].key & ~FEATURE_MASK;
+    }
+    SortKeys(w->touches, count);
+    int unique = 0;
+    for (int i = 0; i < count; i++)
+    {
+        if (unique == 0 || w->touches[unique - 1] != w->touches[i])
+        {
+            w->touches[unique++] = w->touches[i];
+        }
+    }
+    w->touch_count = unique;
+
+    // Merge the two sorted lists: keys only in this step's began, keys only in last step's ended.
+    int p = 0, c = 0;
+    while (p < w->touch_previous_count || c < w->touch_count)
+    {
+        uint64_t prev = (p < w->touch_previous_count) ? w->touches_previous[p] : UINT64_MAX;
+        uint64_t cur = (c < w->touch_count) ? w->touches[c] : UINT64_MAX;
+        if (prev == cur)
+        {
+            p++;
+            c++;
+            continue;
+        }
+        if (cur < prev)
+        {
+            // Began: its fastest-closing contact gives the impact speed, point and normal.
+            World3dEvent event = EventOfTouch(cur, true);
+            for (int i = 0; i < w->contact_count; i++)
+            {
+                const Contact3d *k = &w->contacts[i];
+                if ((k->key & ~FEATURE_MASK) != cur)
+                {
+                    continue;
+                }
+                Vector3d relative = Body3d_PointVelocity(&w->bodies[k->body_a], k->point);
+                if (k->body_b >= 0)
+                {
+                    relative = VectorDiff_3d(relative, Body3d_PointVelocity(&w->bodies[k->body_b], k->point));
+                }
+                float closing = -VectorDot_3d(k->normal, relative);
+                if (closing >= event.impact_speed || (event.normal.x == 0.0f && event.normal.y == 0.0f && event.normal.z == 0.0f))
+                {
+                    event.impact_speed = fmaxf(closing, 0.0f);
+                    event.point = k->point;
+                    event.normal = k->normal;
+                }
+                event.sensor = w->bodies[k->body_a].sensor || (k->body_b >= 0 && w->bodies[k->body_b].sensor);
+            }
+            PushEvent(w, event);
+            c++;
+        }
+        else
+        {
+            World3dEvent event = EventOfTouch(prev, false);
+            event.sensor = w->bodies[event.body].sensor ||
+                           (event.kind == WORLD3D_TOUCH_BODY && w->bodies[event.other].sensor);
+            PushEvent(w, event);
+            p++;
+        }
+    }
+
+    // This step's touches become last step's (swap the buffers, so neither is reallocated every step).
+    uint64_t *swap_keys = w->touches_previous;
+    int swap_capacity = w->touch_previous_capacity;
+    w->touches_previous = w->touches;
+    w->touch_previous_capacity = w->touch_capacity;
+    w->touch_previous_count = w->touch_count;
+    w->touches = swap_keys;
+    w->touch_capacity = swap_capacity;
+    w->touch_count = 0;
+}
+
+// Put the contacts that are solved first: neither side a sensor, and at least one side awake and dynamic. The others
+// (between sleepers, or with a static body) were only needed for waking and events. Sets active_count.
+static void PartitionActiveContacts(World3d *w)
+{
+    int active = 0;
+    for (int i = 0; i < w->contact_count; i++)
+    {
+        const Contact3d *k = &w->contacts[i];
+        bool sensor = w->bodies[k->body_a].sensor || (k->body_b >= 0 && w->bodies[k->body_b].sensor);
+        if (!sensor && (IsAwakeDynamic(w, k->body_a) || IsAwakeDynamic(w, k->body_b)))
+        {
+            Contact3d swap = w->contacts[active];
+            w->contacts[active] = w->contacts[i];
+            w->contacts[i] = swap;
+            active++;
+        }
+    }
+    w->active_count = active;
 }
 
 //----------------------------------------------------------------------------------
@@ -682,18 +1268,27 @@ static void TangentsOf(Vector3d n, Vector3d *out_t1, Vector3d *out_t2)
     *out_t2 = VectorCross_3d(n, *out_t1);
 }
 
+// The inverse mass and inverse inertia a body has in the solve: none for a sleeper (it is not moved), as for slot 0
+// in the 2D solver.
+static float SolveInverseMass(const World3d *w, int i)
+{
+    return IsAwakeDynamic(w, i) ? w->bodies[i].inv_mass : 0.0f;
+}
+
 // 1 / the effective mass of the contact along direction `dir`: how much the bodies' relative speed along it changes
 // per unit impulse (inverse masses plus the turning each arm adds). 0 when nothing can move.
 static float InverseEffectiveMass(const World3d *w, const Contact3d *k, Vector3d dir)
 {
-    const Body3d *a = &w->bodies[k->body_a];
-    float sum = a->inv_mass +
-                VectorDot_3d(dir, VectorCross_3d(Basis3d_MultiplyVector(w->inv_inertia[k->body_a], VectorCross_3d(k->arm_a, dir)),
-                                                 k->arm_a));
-    if (k->body_b >= 0)
+    float sum = 0.0f;
+    if (IsAwakeDynamic(w, k->body_a))
     {
-        const Body3d *b = &w->bodies[k->body_b];
-        sum += b->inv_mass +
+        sum += w->bodies[k->body_a].inv_mass +
+               VectorDot_3d(dir, VectorCross_3d(Basis3d_MultiplyVector(w->inv_inertia[k->body_a], VectorCross_3d(k->arm_a, dir)),
+                                                k->arm_a));
+    }
+    if (IsAwakeDynamic(w, k->body_b))
+    {
+        sum += w->bodies[k->body_b].inv_mass +
                VectorDot_3d(dir, VectorCross_3d(Basis3d_MultiplyVector(w->inv_inertia[k->body_b], VectorCross_3d(k->arm_b, dir)),
                                                 k->arm_b));
     }
@@ -711,11 +1306,14 @@ static Vector3d RelativeVelocity(const World3d *w, const Contact3d *k)
     return v;
 }
 
-// Apply impulse `p` at the contact: + to A, - to B.
+// Apply impulse `p` at the contact: + to A, - to B (only to awake dynamic bodies).
 static void ApplyContactImpulse(World3d *w, const Contact3d *k, Vector3d p)
 {
-    Body3d_ApplyImpulse(&w->bodies[k->body_a], p, k->point, &w->inv_inertia[k->body_a]);
-    if (k->body_b >= 0)
+    if (IsAwakeDynamic(w, k->body_a))
+    {
+        Body3d_ApplyImpulse(&w->bodies[k->body_a], p, k->point, &w->inv_inertia[k->body_a]);
+    }
+    if (IsAwakeDynamic(w, k->body_b))
     {
         Body3d_ApplyImpulse(&w->bodies[k->body_b], VectorScale_3d(p, -1.0f), k->point, &w->inv_inertia[k->body_b]);
     }
@@ -746,18 +1344,16 @@ static const World3dWarm *FindWarm(const World3d *w, uint64_t key)
     return NULL;
 }
 
-// Rebuild the warm table from this step's contacts (load at most a half). On a failed allocation the table is
-// emptied, so the next step simply starts cold.
+// Rebuild the warm table from this step's contacts (load at most a half): the solved ones with their new impulses,
+// and those between sleepers with the impulses they carried, so a woken pile starts from its resting pushes. On a
+// failed allocation the table is emptied, so the next step simply starts cold.
 static void StoreWarm(World3d *w)
 {
     int log2 = 0;
     int capacity = NextPow2(w->contact_count * 2, 64, &log2);
     if (capacity != w->warm_capacity)
     {
-        if (w->warm)
-        {
-            Deallocate((void **)&w->warm, (size_t)w->warm_capacity * sizeof(World3dWarm));
-        }
+        FreeArray((void **)&w->warm, w->warm_capacity, sizeof(World3dWarm));
         w->warm = (World3dWarm *)TryAllocateBytes((size_t)capacity * sizeof(World3dWarm));
         w->warm_capacity = w->warm ? capacity : 0;
         w->warm_log2 = log2;
@@ -783,11 +1379,12 @@ static void StoreWarm(World3d *w)
     }
 }
 
-// Work out each contact's arms, tangents, effective masses, material and bounce target, and warm start it.
+// Work out each solved contact's arms, tangents, effective masses, material and bounce target, then warm start them;
+// the contacts that are not solved only pick up their stored impulses (kept for when they are solved again).
 static void PrepareContacts(World3d *w, const StaticWorld *world)
 {
     const ContactSolverConfig *config = &w->config;
-    for (int i = 0; i < w->contact_count; i++)
+    for (int i = 0; i < w->active_count; i++)
     {
         Contact3d *k = &w->contacts[i];
         const Body3d *a = &w->bodies[k->body_a];
@@ -809,7 +1406,8 @@ static void PrepareContacts(World3d *w, const StaticWorld *world)
         k->bias = (closing < -config->restitution_threshold) ? -restitution * closing : 0.0f;
     }
 
-    // Warm start: last step's impulses for each contact, applied now; the iterations only correct the change.
+    // Warm start: last step's impulses for each contact, applied now (solved ones only); the iterations only correct
+    // the change.
     for (int i = 0; i < w->contact_count; i++)
     {
         Contact3d *k = &w->contacts[i];
@@ -818,7 +1416,7 @@ static void PrepareContacts(World3d *w, const StaticWorld *world)
         k->lambda_n = warm ? warm->lambda_n : 0.0f;
         k->lambda_t1 = warm ? warm->lambda_t1 : 0.0f;
         k->lambda_t2 = warm ? warm->lambda_t2 : 0.0f;
-        if (warm)
+        if (warm && i < w->active_count)
         {
             Vector3d p = VectorSum_3d(VectorScale_3d(k->normal, k->lambda_n),
                                       VectorSum_3d(VectorScale_3d(k->tangent1, k->lambda_t1),
@@ -846,7 +1444,7 @@ static void VelocityIterations(World3d *w)
 {
     for (int iteration = 0; iteration < w->config.velocity_iterations; iteration++)
     {
-        for (int i = 0; i < w->contact_count; i++)
+        for (int i = 0; i < w->active_count; i++)
         {
             Contact3d *k = &w->contacts[i];
             SolveFriction(w, k, k->tangent1, k->mass_t1, &k->lambda_t1);
@@ -868,12 +1466,12 @@ static void PositionIterations(World3d *w)
     const ContactSolverConfig *config = &w->config;
     for (int iteration = 0; iteration < config->position_iterations; iteration++)
     {
-        for (int i = 0; i < w->contact_count; i++)
+        for (int i = 0; i < w->active_count; i++)
         {
             const Contact3d *k = &w->contacts[i];
-            const Body3d *a = &w->bodies[k->body_a];
-            const float inv_b = (k->body_b >= 0) ? w->bodies[k->body_b].inv_mass : 0.0f;
-            const float weights = a->inv_mass + inv_b;
+            const float inv_a = SolveInverseMass(w, k->body_a);
+            const float inv_b = SolveInverseMass(w, k->body_b);
+            const float weights = inv_a + inv_b;
             if (weights <= 0.0f)
             {
                 continue;
@@ -890,8 +1488,7 @@ static void PositionIterations(World3d *w)
                 continue;
             }
             float share = correction / weights;
-            w->position_delta[k->body_a] =
-                VectorSum_3d(w->position_delta[k->body_a], VectorScale_3d(k->normal, share * a->inv_mass));
+            w->position_delta[k->body_a] = VectorSum_3d(w->position_delta[k->body_a], VectorScale_3d(k->normal, share * inv_a));
             if (k->body_b >= 0)
             {
                 w->position_delta[k->body_b] =
@@ -901,8 +1498,83 @@ static void PositionIterations(World3d *w)
     }
 }
 
-// Grow the per-body scratch arrays (inverse inertia and position deltas) together to at least `count`. False when
-// memory runs out (both are then unchanged).
+//----------------------------------------------------------------------------------
+// Sleeping
+//----------------------------------------------------------------------------------
+
+// The island (union-find root) of body i, flattening the path as it goes.
+static int IslandRoot(int *parent, int i)
+{
+    while (parent[i] != i)
+    {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+    }
+    return i;
+}
+
+// Sleep timers and islands: an awake body slower than the sleep speeds gains time, any other restarts; the awake
+// bodies joined by solved contacts form islands, and an island whose every body has been slow for the time to sleep
+// falls asleep together (velocities zeroed), so nothing sleeps while something it rests on or holds up still moves.
+static void SleepIslands(World3d *w, float dt)
+{
+    const int count = w->body_count;
+    for (int i = 0; i < count; i++)
+    {
+        Body3d *body = &w->bodies[i];
+        w->island[i] = i;
+        if (!IsAwakeDynamic(w, i))
+        {
+            continue;
+        }
+        bool slow = VectorMagnitude_3d(body->linear_velocity) < WORLD3D_SLEEP_LINEAR_SPEED &&
+                    VectorMagnitude_3d(body->angular_velocity) < WORLD3D_SLEEP_ANGULAR_SPEED;
+        body->sleep_timer = slow ? body->sleep_timer + dt : 0.0f;
+    }
+    for (int i = 0; i < w->active_count; i++)
+    {
+        const Contact3d *k = &w->contacts[i];
+        if (IsAwakeDynamic(w, k->body_a) && IsAwakeDynamic(w, k->body_b))
+        {
+            int ra = IslandRoot(w->island, k->body_a);
+            int rb = IslandRoot(w->island, k->body_b);
+            if (ra != rb)
+            {
+                w->island[ra] = rb;
+            }
+        }
+    }
+    // Each island's least sleep time, kept at its root (in the position deltas' x, free after integration).
+    for (int i = 0; i < count; i++)
+    {
+        w->position_delta[i].x = INFINITY;
+    }
+    for (int i = 0; i < count; i++)
+    {
+        if (IsAwakeDynamic(w, i))
+        {
+            int root = IslandRoot(w->island, i);
+            w->position_delta[root].x = fminf(w->position_delta[root].x, w->bodies[i].sleep_timer);
+        }
+    }
+    for (int i = 0; i < count; i++)
+    {
+        if (IsAwakeDynamic(w, i) && w->position_delta[IslandRoot(w->island, i)].x >= NEWTONOID_TIME_TO_SLEEP)
+        {
+            Body3d *body = &w->bodies[i];
+            body->asleep = true;
+            body->linear_velocity = ZERO_VECTOR_3D;
+            body->angular_velocity = ZERO_VECTOR_3D;
+        }
+    }
+}
+
+//----------------------------------------------------------------------------------
+// The step
+//----------------------------------------------------------------------------------
+
+// Grow the per-body scratch arrays (inverse inertia, position deltas, islands) together to at least `count`. False
+// when memory runs out (all are then unchanged).
 static bool GrowScratch(World3d *w, int count)
 {
     if (count <= w->scratch_capacity)
@@ -916,28 +1588,20 @@ static bool GrowScratch(World3d *w, int count)
     }
     Basis3d *inertia = (Basis3d *)TryAllocateBytes((size_t)capacity * sizeof(Basis3d));
     Vector3d *deltas = (Vector3d *)TryAllocateBytes((size_t)capacity * sizeof(Vector3d));
-    if (!inertia || !deltas)
+    int *islands = (int *)TryAllocateBytes((size_t)capacity * sizeof(int));
+    if (!inertia || !deltas || !islands)
     {
-        if (inertia)
-        {
-            Deallocate((void **)&inertia, (size_t)capacity * sizeof(Basis3d));
-        }
-        if (deltas)
-        {
-            Deallocate((void **)&deltas, (size_t)capacity * sizeof(Vector3d));
-        }
+        FreeArray((void **)&inertia, capacity, sizeof(Basis3d));
+        FreeArray((void **)&deltas, capacity, sizeof(Vector3d));
+        FreeArray((void **)&islands, capacity, sizeof(int));
         return false;
     }
-    if (w->inv_inertia)
-    {
-        Deallocate((void **)&w->inv_inertia, (size_t)w->scratch_capacity * sizeof(Basis3d));
-    }
-    if (w->position_delta)
-    {
-        Deallocate((void **)&w->position_delta, (size_t)w->scratch_capacity * sizeof(Vector3d));
-    }
+    FreeArray((void **)&w->inv_inertia, w->scratch_capacity, sizeof(Basis3d));
+    FreeArray((void **)&w->position_delta, w->scratch_capacity, sizeof(Vector3d));
+    FreeArray((void **)&w->island, w->scratch_capacity, sizeof(int));
     w->inv_inertia = inertia;
     w->position_delta = deltas;
+    w->island = islands;
     w->scratch_capacity = capacity;
     return true;
 }
@@ -952,18 +1616,18 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
     }
     MemorySet(w->position_delta, 0, (size_t)count * sizeof(Vector3d));
 
-    // 1. Gravity, and this step's world-space inverse inertia of each body.
+    // 1. Gravity for the awake bodies, and this step's world-space inverse inertia of each body.
     for (int i = 0; i < count; i++)
     {
         Body3d *body = &w->bodies[i];
-        if (body->inv_mass > 0.0f)
+        if (IsAwakeDynamic(w, i))
         {
             body->linear_velocity = VectorSum_3d(body->linear_velocity, VectorScale_3d(gravity, dt));
         }
         w->inv_inertia[i] = Body3d_WorldInverseInertia(body);
     }
 
-    // 2. Detect.
+    // 2. Detect: every dynamic body against the static world, and every pair with a dynamic body (sleepers too).
     w->contact_count = 0;
     for (int i = 0; i < count; i++)
     {
@@ -980,17 +1644,22 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
         }
     }
 
-    // 3 to 5. Warm start, velocity iterations, position iterations.
+    // 3 and 4. Wake, events, and which contacts are solved.
+    WakeSleepers(w);
+    UpdateTouches(w);
+    PartitionActiveContacts(w);
+
+    // 5. Warm start, velocity iterations, position iterations.
     w->warm_hits = 0;
     PrepareContacts(w, world);
     VelocityIterations(w);
     PositionIterations(w);
 
-    // 6. Integrate, with the position phase's correction, and keep the impulses for the next step.
+    // 6. Integrate the awake bodies, with the position phase's correction; keep the impulses; sleep the quiet islands.
     for (int i = 0; i < count; i++)
     {
         Body3d *body = &w->bodies[i];
-        if (body->inv_mass <= 0.0f)
+        if (!IsAwakeDynamic(w, i))
         {
             continue;
         }
@@ -999,12 +1668,18 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
         body->orientation = Quaternion_Integrate(body->orientation, body->angular_velocity, dt);
     }
     StoreWarm(w);
+    SleepIslands(w, dt);
 }
 
 void World3d_Update(World2d *world, float frame_dt)
 {
     World3d *w = world ? world->world3d : NULL;
-    if (!w || !(frame_dt > 0.0f))
+    if (!w)
+    {
+        return;
+    }
+    w->event_count = 0; // This frame's events replace the last frame's
+    if (!(frame_dt > 0.0f))
     {
         return;
     }

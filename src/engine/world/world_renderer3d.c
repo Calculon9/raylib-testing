@@ -758,6 +758,43 @@ static void DrawSphereBody3d(const Body3d *body)
     }
 }
 
+// A hull body (a convex prism): its two caps (fans, as the footprint is convex), a side per footprint edge with its
+// outward normal, and its edges as a solid's outline: both cap outlines and an upright at each real corner
+// (IsFootprintCorner), so a 16-sided cylinder shows its rims and no stripes.
+static void DrawHullBody3d(const Body3d *body)
+{
+    Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
+    const int n = Body3d_HullCorners(body, corners);
+    Basis3d axes = Quaternion_ToBasis(body->orientation);
+    const Vector3d up = axes.basis_w;
+    const Vector3d down = VectorScale_3d(up, -1.0f);
+    const ColourRgba colour = body->fill_colour;
+    for (int i = 1; i + 1 < n; i++)
+    {
+        Gfx3dVertex top[3] = {{corners[n], up, colour, {0, 0}}, {corners[n + i], up, colour, {0, 0}},
+                              {corners[n + i + 1], up, colour, {0, 0}}};
+        Gfx3dVertex bottom[3] = {{corners[0], down, colour, {0, 0}}, {corners[i], down, colour, {0, 0}},
+                                 {corners[i + 1], down, colour, {0, 0}}};
+        Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &top[0], &top[1], &top[2]);
+        Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &bottom[0], &bottom[1], &bottom[2]);
+    }
+    for (int i = 0; i < n; i++)
+    {
+        int j = (i + 1) % n;
+        // The side's outward normal: to the right of the counter-clockwise footprint edge, in the body's axes.
+        Vector2d edge = VectorNormalize_2d(VectorDiff_2d(body->hull_points[j], body->hull_points[i]));
+        Vector3d normal = VectorSum_3d(VectorScale_3d(axes.basis_u, edge.y), VectorScale_3d(axes.basis_v, -edge.x));
+        const Vector3d side[4] = {corners[i], corners[j], corners[n + j], corners[n + i]};
+        DrawQuad3d(side, normal, colour, INVALID_TEXTURE_ID);
+        Gfx3d_DrawLine(corners[i], corners[j], BODY3D_LINE_WIDTH_PX, body->line_colour);
+        Gfx3d_DrawLine(corners[n + i], corners[n + j], BODY3D_LINE_WIDTH_PX, body->line_colour);
+        if (IsFootprintCorner(body->hull_points, n, i))
+        {
+            Gfx3d_DrawLine(corners[i], corners[n + i], BODY3D_LINE_WIDTH_PX, body->line_colour);
+        }
+    }
+}
+
 // Every body of a 3D world, in the world's lighting.
 static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light)
 {
@@ -765,13 +802,17 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light)
     for (int i = 0; i < world3d->body_count; i++)
     {
         const Body3d *body = &world3d->bodies[i];
-        if (body->shape == BODY3D_SHAPE_BOX)
+        switch (body->shape)
         {
+        case BODY3D_SHAPE_BOX:
             DrawBoxBody3d(body);
-        }
-        else
-        {
+            break;
+        case BODY3D_SHAPE_HULL:
+            DrawHullBody3d(body);
+            break;
+        default:
             DrawSphereBody3d(body);
+            break;
         }
     }
 }

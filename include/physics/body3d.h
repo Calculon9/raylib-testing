@@ -2,13 +2,15 @@
 *
 BODY 3D MODULE
 *
-A rigid body of the 3D engine (the 3D counterpart of Newtonoid2d): a sphere or a box with a position, an orientation
-(unit quaternion), linear and angular velocity, and its mass properties. Z is up, as everywhere in 3D (cvectors3d.h).
-Bodies live in their world's World3d (world/world3d.h), which integrates and collides them.
+A rigid body of the 3D engine (the 3D counterpart of Newtonoid2d): a sphere, a box or a convex prism (a hull: a
+convex footprint extruded straight up, the 3D form of a 2D entity's footprint and extrusion height) with a position,
+an orientation (unit quaternion), linear and angular velocity, and its mass properties. Z is up, as everywhere in 3D
+(cvectors3d.h). Bodies live in their world's World3d (world/world3d.h), which integrates, collides and sleeps them.
 *
-Mass properties: a body stores its inverse mass and the inverse of its inertia about its own axes (a sphere's and a
-box's inertia tensors are diagonal in their own axes). The world-space inverse inertia is R * diag * R^T for the
-body's rotation R (Body3d_WorldInverseInertia). A static body has zero inverse mass and inertia.
+Mass properties: a body stores its inverse mass and the inverse of its inertia tensor about its own axes (diagonal
+for a sphere and a box, a full symmetric 3x3 for a hull whose footprint is not symmetric). The world-space inverse
+inertia is R * I^-1 * R^T for the body's rotation R (Body3d_WorldInverseInertia). A static body has zero inverse mass
+and inertia. A body's position is its centre of mass (a hull's footprint is moved so its area centroid is at 0, 0).
 *
 **********************************************************************************************/
 #ifndef BODY3D_H
@@ -18,26 +20,37 @@ body's rotation R (Body3d_WorldInverseInertia). A static body has zero inverse m
 #include "common/common.h"     // ColourRgba
 #include "math/cvectors3d.h"
 
+// Most corners of a hull's footprint (a 16-sided prism is a good cylinder).
+#define BODY3D_MAX_HULL_POINTS 16
+
 // The shape of a body.
 typedef enum Body3dShape
 {
     BODY3D_SHAPE_SPHERE = 0,
     BODY3D_SHAPE_BOX,
+    BODY3D_SHAPE_HULL, // A convex prism: hull_points (its footprint) from -half_extents.z to +half_extents.z
     BODY3D_SHAPE_COUNT
 } Body3dShape;
 
 typedef struct Body3d
 {
     Body3dShape shape;
-    Vector3d half_extents; // BOX: half its size along its own x, y, z axes. SPHERE: x is the radius (y, z unused)
-    Vector3d position;     // Centre, world-local
+    // BOX: half its size along its own x, y, z axes. SPHERE: all three are the radius. HULL: x and y the footprint's
+    // largest distance from its centre along each axis (a bound), z half its height.
+    Vector3d half_extents;
+    int hull_count;                                // HULL: corners of the footprint
+    Vector2d hull_points[BODY3D_MAX_HULL_POINTS];  // HULL: the footprint, convex, counter-clockwise, centroid at 0, 0
+    Vector3d position;     // Centre of mass, world-local
     Quaternion3d orientation;
     Vector3d linear_velocity;  // World-local units per second
     Vector3d angular_velocity; // Radians per second about the world-local axes
     float inv_mass;            // 0 = static
-    Vector3d inv_inertia_local; // Inverse inertia about the body's own axes (diagonal); 0 = static
+    Basis3d inv_inertia_local; // Inverse inertia tensor about the body's own axes; all zero = static
     float restitution;          // 0 .. 1
     float friction;             // Coulomb coefficient, >= 0
+    bool sensor;                // Touches are reported (world3d.h events) but never pushed apart
+    bool asleep;                // Resting with its island: not moved and not solved until something wakes it
+    float sleep_timer;          // Seconds it has been slow enough to sleep
     ColourRgba fill_colour;
     ColourRgba line_colour;
 } Body3d;
@@ -46,7 +59,9 @@ typedef struct Body3d
 typedef struct Body3dParams
 {
     Body3dShape shape;
-    Vector3d half_extents; // As in Body3d
+    Vector3d half_extents; // BOX: as in Body3d. SPHERE: x is the radius. HULL: z is half the height (x, y unused)
+    int hull_count;        // HULL: points in hull_points (3 .. BODY3D_MAX_HULL_POINTS)
+    Vector2d hull_points[BODY3D_MAX_HULL_POINTS]; // HULL: the footprint (any order; its convex hull is used)
     Vector3d position;
     Quaternion3d orientation;
     Vector3d linear_velocity;
@@ -54,29 +69,40 @@ typedef struct Body3dParams
     float mass;            // > 0, or 0 for a static body
     float restitution;
     float friction;
+    bool sensor;
     ColourRgba fill_colour;
     ColourRgba line_colour;
 } Body3dParams;
 
-// A body from its params, with its mass properties worked out from the shape (a solid sphere: I = 2/5 m r^2; a solid
-// box: I = m/3 (b^2 + c^2) about each axis for half extents a, b, c). False (and *out untouched) when the shape, a
-// size, the mass or a material value is invalid or not finite.
+// A body from its params, with its mass properties worked out from the shape as a solid of uniform density (sphere:
+// I = 2/5 m r^2; box: m/3 (b^2 + c^2) about each axis for half extents a, b, c; hull: integrated over the footprint,
+// see body3d.c). A hull's footprint is replaced by its convex hull and moved so its centroid is at 0, 0 (`position`
+// is then where that centroid goes). False (and *out untouched) when the shape, a size, a hull footprint (fewer than
+// three corners, no area), the mass or a material value is invalid or not finite.
 bool Body3d_Make(const Body3dParams *params, Body3d *out);
 
-// The body's world-space inverse inertia tensor: R * diag(inv_inertia_local) * R^T.
+// The body's world-space inverse inertia tensor: R * I^-1 * R^T.
 Basis3d Body3d_WorldInverseInertia(const Body3d *body);
 
-// The bounding radius of the body about its centre (a sphere's radius, a box's half diagonal).
+// The bounding radius of the body about its centre (a sphere's radius, a box's half diagonal, a hull's furthest
+// corner).
 float Body3d_BoundingRadius(const Body3d *body);
 
 // The eight corners of a box (world-local), in the order of the bits of the index: bit 0 picks +x, bit 1 +y and bit 2
-// +z of its own axes (index 0 is the -x -y -z corner). A sphere fills nothing and returns false.
+// +z of its own axes (index 0 is the -x -y -z corner). A sphere or hull fills nothing and returns false.
 bool Body3d_BoxCorners(const Body3d *body, Vector3d out_corners[8]);
+
+// The corners of a hull (world-local): out_corners[i] is footprint corner i at the bottom, out_corners[count + i] at
+// the top. Returns the footprint's corner count (0 for a sphere or box).
+int Body3d_HullCorners(const Body3d *body, Vector3d out_corners[2 * BODY3D_MAX_HULL_POINTS]);
 
 // Velocity of the body's material at the world-local point `point` (linear plus angular x arm).
 Vector3d Body3d_PointVelocity(const Body3d *body, Vector3d point);
 
 // Apply the impulse `impulse` at the world-local point `point` (no effect on a static body).
 void Body3d_ApplyImpulse(Body3d *body, Vector3d impulse, Vector3d point, const Basis3d *world_inv_inertia);
+
+// Wake a sleeping body (its sleep timer restarts). Safe on an awake body.
+void Body3d_Wake(Body3d *body);
 
 #endif // BODY3D_H

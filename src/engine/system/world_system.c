@@ -1142,9 +1142,36 @@ static void AddDemoBody3d(World3d *world3d, Vector3d position, Vector3d half, Qu
     }
 }
 
+// Add one demo hull to a 3D world: a regular prism of `sides` corners, `radius` round and `half_height` half tall.
+static void AddDemoHull3d(World3d *world3d, Vector3d position, int sides, float radius, float half_height,
+                          Quaternion3d orientation, ColourRgba colour)
+{
+    Body3dParams params = {.shape = BODY3D_SHAPE_HULL,
+                           .half_extents = {0.0f, 0.0f, half_height},
+                           .hull_count = sides,
+                           .position = position,
+                           .orientation = orientation,
+                           .mass = 1.0f,
+                           .restitution = 0.3f,
+                           .friction = 0.5f,
+                           .fill_colour = colour,
+                           .line_colour = (ColourRgba){40, 32, 28, 255}};
+    for (int i = 0; i < sides && i < BODY3D_MAX_HULL_POINTS; i++)
+    {
+        float angle = (2.0f * PI) * (float)i / (float)sides;
+        params.hull_points[i] = (Vector2d){radius * cosf(angle), radius * sinf(angle)};
+    }
+    Body3d body;
+    if (!Body3d_Make(&params, &body) || World3d_AddBody(world3d, &body) < 0)
+    {
+        LOG_WARN("3D demo: a hull could not be added.\n");
+    }
+}
+
 // Ctrl+Alt+3 (a development aid until the editor creates 3D worlds): a new 12 x 12 world made 3D, with a wall of solid
-// blocks (the first tile type whose behaviour is SOLID, when the catalogue has one), a stack of boxes, a tumbling box
-// and a row of spheres thrown in. The new world is selected, like the World Manager's NEW.
+// blocks (the first tile type whose behaviour is SOLID, when the catalogue has one), a stack of boxes, a tumbling box,
+// a row of spheres thrown in, and hulls: a stack of three 16-sided discs and a tumbling hexagonal prism. The new world
+// is selected, like the World Manager's NEW.
 static void CreateDemoWorld3d(void)
 {
     CoordinateSpacePreset preset = {.resolution = {12.0f, 12.0f}, .basis = IDENTITY_BASIS_2D};
@@ -1191,6 +1218,13 @@ static void CreateDemoWorld3d(void)
                       (Vector3d){0.3f, 0.0f, 0.0f}, IDENTITY_QUATERNION, (Vector3d){1.5f, -3.0f, 0.0f}, still,
                       (ColourRgba){110, 180, 90, 255});
     }
+    for (int level = 0; level < 3; level++)
+    {
+        AddDemoHull3d(world3d, (Vector3d){5.0f, 3.0f, 0.27f + (0.55f * (float)level)}, 16, 0.4f, 0.25f, IDENTITY_QUATERNION,
+                      (ColourRgba){210, 190, 90, 255});
+    }
+    AddDemoHull3d(world3d, (Vector3d){2.5f, 7.0f, 3.0f}, 6, 0.5f, 0.3f,
+                  Quaternion_FromAxisAngle((Vector3d){1.0f, 0.0f, 0.0f}, 1.1f), (ColourRgba){170, 100, 170, 255});
     LOG_INFO("3D demo world #%u: %d bodies.\n", (unsigned)EntityId_GetSlotIndex(world->grid_space.object.id),
              world3d->body_count);
 }
