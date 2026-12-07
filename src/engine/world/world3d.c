@@ -18,6 +18,11 @@ events).
 #include "world/universe.h"           // G_Universe (World3d_BodyOfId resolves a body's world)
 #include "entities/entity_registry.h" // Body ids: allocation, location, release
 
+// Typed views of the World3d arrays (LArray items).
+#define BODIES(w) ((Body3d *)(w)->bodies.items)
+#define CONTACTS(w) ((Contact3d *)(w)->contacts.items)
+#define TOUCHES(list) ((uint64_t *)(list).items)
+
 // Contact key kinds (the top four bits of a key, so a key is never 0). They match World3dTouchKind.
 enum
 {
@@ -55,35 +60,8 @@ static int NextPow2(int value, int minimum, int *out_log2)
     return 1 << log2;
 }
 
-// Grow an array of `element_bytes` elements to at least `needed` (doubling). False when memory runs out (the array is
-// then unchanged).
-static bool GrowArray(void **items, int *capacity, int needed, size_t element_bytes)
-{
-    if (needed <= *capacity)
-    {
-        return true;
-    }
-    int fresh = (*capacity > 0) ? *capacity : 16;
-    while (fresh < needed)
-    {
-        fresh *= 2;
-    }
-    void *grown = TryAllocateBytes((size_t)fresh * element_bytes);
-    if (!grown)
-    {
-        return false;
-    }
-    if (*items)
-    {
-        MemoryCopy(grown, *items, (size_t)(*capacity) * element_bytes);
-        Deallocate(items, (size_t)(*capacity) * element_bytes);
-    }
-    *items = grown;
-    *capacity = fresh;
-    return true;
-}
-
-// Release an array of `capacity` elements (safe when NULL).
+// Release a plain heap array of `capacity` elements (safe when NULL): the warm table and the per-body scratch arrays,
+// which are a hash table and three arrays sized together rather than lists (the lists are LArrays).
 static void FreeArray(void **items, int capacity, size_t element_bytes)
 {
     if (*items)
@@ -116,6 +94,12 @@ bool World3d_AttachToWorld(World2d *world)
     // The static world's material is the world's container material (its walls and solid cells in 2D).
     world3d->restitution = world->grid_space.object.restitution;
     world3d->friction = world->grid_space.object.friction;
+    // The lists, as the 2D world's (LArray: they grow on push).
+    world3d->bodies = MakeLArray(16, sizeof(Body3d));
+    world3d->contacts = MakeLArray(64, sizeof(Contact3d));
+    world3d->touches = MakeLArray(64, sizeof(uint64_t));
+    world3d->touches_previous = MakeLArray(64, sizeof(uint64_t));
+    world3d->events = MakeLArray(16, sizeof(World3dEvent));
     world->world3d = world3d;
     world->kind = WORLD_KIND_3D;
     return true;
@@ -129,34 +113,32 @@ void World3d_Destroy(World3d **world3d)
     }
     World3d *w = *world3d;
     // The bodies' ids go with them (and so their components), as a 2D world's entities' do.
-    for (int i = 0; i < w->body_count; i++)
+    for (int i = 0; i < w->bodies.count; i++)
     {
-        if (w->bodies[i].id != INVALID_ENTITY_ID)
+        if (BODIES(w)[i].id != INVALID_ENTITY_ID)
         {
-            EntityRegistry_ReleaseId(w->bodies[i].id);
+            EntityRegistry_ReleaseId(BODIES(w)[i].id);
         }
     }
-    FreeArray((void **)&w->bodies, w->body_capacity, sizeof(Body3d));
-    FreeArray((void **)&w->contacts, w->contact_capacity, sizeof(Contact3d));
+    ClearLArray(&w->bodies);
+    ClearLArray(&w->contacts);
+    ClearLArray(&w->touches);
+    ClearLArray(&w->touches_previous);
+    ClearLArray(&w->events);
     FreeArray((void **)&w->warm, w->warm_capacity, sizeof(World3dWarm));
     FreeArray((void **)&w->inv_inertia, w->scratch_capacity, sizeof(Basis3d));
     FreeArray((void **)&w->position_delta, w->scratch_capacity, sizeof(Vector3d));
     FreeArray((void **)&w->island, w->scratch_capacity, sizeof(int));
-    FreeArray((void **)&w->touches, w->touch_capacity, sizeof(uint64_t));
-    FreeArray((void **)&w->touches_previous, w->touch_previous_capacity, sizeof(uint64_t));
-    FreeArray((void **)&w->events, w->event_capacity, sizeof(World3dEvent));
     Deallocate((void **)world3d, sizeof(World3d));
 }
 
 int World3d_AddBody(World3d *world3d, const Body3d *body)
 {
-    if (!world3d || !body || world3d->body_count >= WORLD3D_MAX_BODIES ||
-        !GrowArray((void **)&world3d->bodies, &world3d->body_capacity, world3d->body_count + 1, sizeof(Body3d)))
+    if (!world3d || !body || world3d->bodies.count >= WORLD3D_MAX_BODIES || !LArray_Push(&world3d->bodies, (void *)body))
     {
         return -1;
     }
-    world3d->bodies[world3d->body_count] = *body;
-    return world3d->body_count++;
+    return world3d->bodies.count - 1;
 }
 
 EntityId World3d_AddBodyWithId(World2d *world, const Body3d *body, EntityId id)
@@ -174,7 +156,7 @@ EntityId World3d_AddBodyWithId(World2d *world, const Body3d *body, EntityId id)
     }
     if (!EntityRegistry_SetBody3dLocation(id, world->grid_space.object.id, index))
     {
-        world->world3d->body_count--; // Undo the add: an unlocated body could never be found or removed
+        world->world3d->bodies.count--; // Undo the add: an unlocated body could never be found or removed
         return INVALID_ENTITY_ID;
     }
     return id;
@@ -208,8 +190,8 @@ Body3d *World3d_BodyOfId(EntityId id, World2d **out_world)
         return NULL;
     }
     World2d *world = Universe_GetWorldById(&G_Universe, world_id);
-    if (!world || !world->world3d || index < 0 || index >= world->world3d->body_count ||
-        world->world3d->bodies[index].id != id)
+    if (!world || !world->world3d || index < 0 || index >= world->world3d->bodies.count ||
+        BODIES(world->world3d)[index].id != id)
     {
         return NULL;
     }
@@ -217,7 +199,7 @@ Body3d *World3d_BodyOfId(EntityId id, World2d **out_world)
     {
         *out_world = world;
     }
-    return &world->world3d->bodies[index];
+    return &BODIES(world->world3d)[index];
 }
 
 bool World3d_RemoveBody(EntityId id)
@@ -229,30 +211,25 @@ bool World3d_RemoveBody(EntityId id)
         return false;
     }
     World3d *w = world->world3d;
-    int index = (int)(body - w->bodies);
-    int last = w->body_count - 1;
-    // The last body fills the gap, and the registry learns its new index.
-    if (index != last)
+    int index = (int)(body - BODIES(w));
+    // The last body fills the gap (LArray_SwapPopAt), and the registry learns its new index.
+    LArray_SwapPopAt(&w->bodies, index);
+    if (index < w->bodies.count && BODIES(w)[index].id != INVALID_ENTITY_ID)
     {
-        w->bodies[index] = w->bodies[last];
-        if (w->bodies[index].id != INVALID_ENTITY_ID)
-        {
-            EntityRegistry_SetBody3dLocation(w->bodies[index].id, world->grid_space.object.id, index);
-        }
+        EntityRegistry_SetBody3dLocation(BODIES(w)[index].id, world->grid_space.object.id, index);
     }
-    w->body_count--;
     // Keys name body indices, which have just changed: start the next step cold, with no remembered touches (so no
     // spurious begin or end events), and wake everything so nothing sleeps over the gap.
-    w->contact_count = 0;
+    w->contacts.count = 0;
     w->active_count = 0;
-    w->touch_previous_count = 0;
+    w->touches_previous.count = 0;
     if (w->warm)
     {
         MemorySet(w->warm, 0, (size_t)w->warm_capacity * sizeof(World3dWarm));
     }
-    for (int i = 0; i < w->body_count; i++)
+    for (int i = 0; i < w->bodies.count; i++)
     {
-        Body3d_Wake(&w->bodies[i]);
+        Body3d_Wake(&BODIES(w)[i]);
     }
     EntityRegistry_ReleaseId(id);
     return true;
@@ -262,9 +239,9 @@ const World3dEvent *World3d_Events(const World3d *world3d, int *out_count)
 {
     if (out_count)
     {
-        *out_count = world3d ? world3d->event_count : 0;
+        *out_count = world3d ? world3d->events.count : 0;
     }
-    return world3d ? world3d->events : NULL;
+    return world3d ? (const World3dEvent *)world3d->events.items : NULL;
 }
 
 //----------------------------------------------------------------------------------
@@ -299,12 +276,12 @@ bool World3d_IsBlockCell(const Space2d *space, int col, int row)
 // Add one contact (body_b < 0 for the static world); dropped when memory runs out.
 static void EmitContact(World3d *w, int body_a, int body_b, Vector3d normal, Vector3d point, float depth, uint64_t key)
 {
-    if (depth <= 0.0f || !GrowArray((void **)&w->contacts, &w->contact_capacity, w->contact_count + 1, sizeof(Contact3d)))
+    if (depth <= 0.0f)
     {
         return;
     }
-    w->contacts[w->contact_count++] =
-        (Contact3d){.body_a = body_a, .body_b = body_b, .normal = normal, .point = point, .depth0 = depth, .key = key};
+    Contact3d contact = {.body_a = body_a, .body_b = body_b, .normal = normal, .point = point, .depth0 = depth, .key = key};
+    LArray_Push(&w->contacts, &contact);
 }
 
 // The corners of a box or hull (world-local); returns how many (0 for a sphere).
@@ -322,7 +299,7 @@ static int BodyCorners(const Body3d *body, Vector3d out[2 * BODY3D_MAX_HULL_POIN
 // corner of a box or hull, below it is a contact.
 static void CollidePlane(World3d *w, int index, Vector3d n, float d, int key_kind, int key_other)
 {
-    const Body3d *body = &w->bodies[index];
+    const Body3d *body = &BODIES(w)[index];
     float centre_height = VectorDot_3d(n, body->position) - d;
     if (centre_height > Body3d_BoundingRadius(body))
     {
@@ -957,7 +934,7 @@ static void CollidePolyhedra(World3d *w, int body_a, int body_b, const Polyhedro
 // only the block's open faces as contact faces. Faces against other blocks are closed (see World3d_IsBlockCell).
 static void CollideBlock(World3d *w, const StaticWorld *world, int index, int col, int row)
 {
-    const Body3d *body = &w->bodies[index];
+    const Body3d *body = &BODIES(w)[index];
     const Space2d *space = world->space;
     const int cell = (row * space->columns) + col;
     Vector3d min = {world->origin_x + (float)col, world->origin_y + (float)row, 0.0f};
@@ -1019,7 +996,7 @@ static void CollideBlock(World3d *w, const StaticWorld *world, int index, int co
 // Body `index` against the static world: the floor, the four border walls, and the blocks its bounds overlap.
 static void CollideStatic(World3d *w, const StaticWorld *world, int index)
 {
-    const Body3d *body = &w->bodies[index];
+    const Body3d *body = &BODIES(w)[index];
     const Space2d *space = world->space;
     const float x0 = world->origin_x;
     const float y0 = world->origin_y;
@@ -1061,8 +1038,8 @@ static void CollideStatic(World3d *w, const StaticWorld *world, int index)
 // Bodies a and b (a < b) against each other, when their bounding spheres meet.
 static void CollidePair(World3d *w, int a, int b)
 {
-    const Body3d *body_a = &w->bodies[a];
-    const Body3d *body_b = &w->bodies[b];
+    const Body3d *body_a = &BODIES(w)[a];
+    const Body3d *body_b = &BODIES(w)[b];
     Vector3d between = VectorDiff_3d(body_a->position, body_b->position);
     float reach = Body3d_BoundingRadius(body_a) + Body3d_BoundingRadius(body_b);
     if (VectorDot_3d(between, between) >= reach * reach)
@@ -1111,13 +1088,13 @@ static void CollidePair(World3d *w, int a, int b)
 // Whether body `i` takes part in the solve this step: dynamic (has mass) and awake.
 static bool IsAwakeDynamic(const World3d *w, int i)
 {
-    return i >= 0 && w->bodies[i].inv_mass > 0.0f && !w->bodies[i].asleep;
+    return i >= 0 && BODIES(w)[i].inv_mass > 0.0f && !BODIES(w)[i].asleep;
 }
 
 // Whether body `i` is asleep.
 static bool IsAsleep(const World3d *w, int i)
 {
-    return i >= 0 && w->bodies[i].asleep;
+    return i >= 0 && BODIES(w)[i].asleep;
 }
 
 // The wake rules (the 2D engine's events, applied until nothing changes, so a wake runs through a sleeping pile):
@@ -1126,14 +1103,14 @@ static bool IsAsleep(const World3d *w, int i)
 static void WakeSleepers(World3d *w)
 {
     // Support lost and embedding: count each sleeper's (non-sensor) contacts in the island scratch.
-    for (int i = 0; i < w->body_count; i++)
+    for (int i = 0; i < w->bodies.count; i++)
     {
         w->island[i] = 0;
     }
-    for (int i = 0; i < w->contact_count; i++)
+    for (int i = 0; i < w->contacts.count; i++)
     {
-        const Contact3d *k = &w->contacts[i];
-        if (w->bodies[k->body_a].sensor || (k->body_b >= 0 && w->bodies[k->body_b].sensor))
+        const Contact3d *k = &CONTACTS(w)[i];
+        if (BODIES(w)[k->body_a].sensor || (k->body_b >= 0 && BODIES(w)[k->body_b].sensor))
         {
             continue;
         }
@@ -1141,45 +1118,45 @@ static void WakeSleepers(World3d *w)
         w->island[k->body_a]++;
         if (embedded && IsAsleep(w, k->body_a))
         {
-            Body3d_Wake(&w->bodies[k->body_a]);
+            Body3d_Wake(&BODIES(w)[k->body_a]);
         }
         if (k->body_b >= 0)
         {
             w->island[k->body_b]++;
             if (embedded && IsAsleep(w, k->body_b))
             {
-                Body3d_Wake(&w->bodies[k->body_b]);
+                Body3d_Wake(&BODIES(w)[k->body_b]);
             }
         }
     }
-    for (int i = 0; i < w->body_count; i++)
+    for (int i = 0; i < w->bodies.count; i++)
     {
-        if (w->bodies[i].asleep && w->island[i] == 0)
+        if (BODIES(w)[i].asleep && w->island[i] == 0)
         {
-            Body3d_Wake(&w->bodies[i]);
+            Body3d_Wake(&BODIES(w)[i]);
         }
     }
 
     // Awake bodies wake the sleepers they touch, until no more wake.
     bool changed = true;
-    for (int pass = 0; changed && pass <= w->body_count; pass++)
+    for (int pass = 0; changed && pass <= w->bodies.count; pass++)
     {
         changed = false;
-        for (int i = 0; i < w->contact_count; i++)
+        for (int i = 0; i < w->contacts.count; i++)
         {
-            const Contact3d *k = &w->contacts[i];
-            if (k->body_b < 0 || w->bodies[k->body_a].sensor || w->bodies[k->body_b].sensor)
+            const Contact3d *k = &CONTACTS(w)[i];
+            if (k->body_b < 0 || BODIES(w)[k->body_a].sensor || BODIES(w)[k->body_b].sensor)
             {
                 continue;
             }
             if (IsAwakeDynamic(w, k->body_a) && IsAsleep(w, k->body_b))
             {
-                Body3d_Wake(&w->bodies[k->body_b]);
+                Body3d_Wake(&BODIES(w)[k->body_b]);
                 changed = true;
             }
             else if (IsAwakeDynamic(w, k->body_b) && IsAsleep(w, k->body_a))
             {
-                Body3d_Wake(&w->bodies[k->body_a]);
+                Body3d_Wake(&BODIES(w)[k->body_a]);
                 changed = true;
             }
         }
@@ -1189,10 +1166,7 @@ static void WakeSleepers(World3d *w)
 // Append one event; dropped when memory runs out.
 static void PushEvent(World3d *w, World3dEvent event)
 {
-    if (GrowArray((void **)&w->events, &w->event_capacity, w->event_count + 1, sizeof(World3dEvent)))
-    {
-        w->events[w->event_count++] = event;
-    }
+    LArray_Push(&w->events, &event);
 }
 
 // A touch's key fields: what body A touches and which one.
@@ -1263,32 +1237,32 @@ static void SortKeys(uint64_t *keys, int count)
 // step's. A new touch is a begin, with the fastest closing speed of its contacts; a vanished one is an end.
 static void UpdateTouches(World3d *w)
 {
-    if (!GrowArray((void **)&w->touches, &w->touch_capacity, w->contact_count, sizeof(uint64_t)))
+    // This step's touch keys, sorted, with repeats dropped.
+    w->touches.count = 0;
+    for (int i = 0; i < w->contacts.count; i++)
     {
-        return;
+        uint64_t touch = CONTACTS(w)[i].key & ~FEATURE_MASK;
+        LArray_Push(&w->touches, &touch);
     }
-    int count = 0;
-    for (int i = 0; i < w->contact_count; i++)
-    {
-        w->touches[count++] = w->contacts[i].key & ~FEATURE_MASK;
-    }
-    SortKeys(w->touches, count);
+    uint64_t *touches = TOUCHES(w->touches);
+    const uint64_t *previous = TOUCHES(w->touches_previous);
+    SortKeys(touches, w->touches.count);
     int unique = 0;
-    for (int i = 0; i < count; i++)
+    for (int i = 0; i < w->touches.count; i++)
     {
-        if (unique == 0 || w->touches[unique - 1] != w->touches[i])
+        if (unique == 0 || touches[unique - 1] != touches[i])
         {
-            w->touches[unique++] = w->touches[i];
+            touches[unique++] = touches[i];
         }
     }
-    w->touch_count = unique;
+    w->touches.count = unique;
 
     // Merge the two sorted lists: keys only in this step's began, keys only in last step's ended.
     int p = 0, c = 0;
-    while (p < w->touch_previous_count || c < w->touch_count)
+    while (p < w->touches_previous.count || c < w->touches.count)
     {
-        uint64_t prev = (p < w->touch_previous_count) ? w->touches_previous[p] : UINT64_MAX;
-        uint64_t cur = (c < w->touch_count) ? w->touches[c] : UINT64_MAX;
+        uint64_t prev = (p < w->touches_previous.count) ? previous[p] : UINT64_MAX;
+        uint64_t cur = (c < w->touches.count) ? touches[c] : UINT64_MAX;
         if (prev == cur)
         {
             p++;
@@ -1299,17 +1273,17 @@ static void UpdateTouches(World3d *w)
         {
             // Began: its fastest-closing contact gives the impact speed, point and normal.
             World3dEvent event = EventOfTouch(cur, true);
-            for (int i = 0; i < w->contact_count; i++)
+            for (int i = 0; i < w->contacts.count; i++)
             {
-                const Contact3d *k = &w->contacts[i];
+                const Contact3d *k = &CONTACTS(w)[i];
                 if ((k->key & ~FEATURE_MASK) != cur)
                 {
                     continue;
                 }
-                Vector3d relative = Body3d_PointVelocity(&w->bodies[k->body_a], k->point);
+                Vector3d relative = Body3d_PointVelocity(&BODIES(w)[k->body_a], k->point);
                 if (k->body_b >= 0)
                 {
-                    relative = VectorDiff_3d(relative, Body3d_PointVelocity(&w->bodies[k->body_b], k->point));
+                    relative = VectorDiff_3d(relative, Body3d_PointVelocity(&BODIES(w)[k->body_b], k->point));
                 }
                 float closing = -VectorDot_3d(k->normal, relative);
                 if (closing >= event.impact_speed || (event.normal.x == 0.0f && event.normal.y == 0.0f && event.normal.z == 0.0f))
@@ -1318,7 +1292,7 @@ static void UpdateTouches(World3d *w)
                     event.point = k->point;
                     event.normal = k->normal;
                 }
-                event.sensor = w->bodies[k->body_a].sensor || (k->body_b >= 0 && w->bodies[k->body_b].sensor);
+                event.sensor = BODIES(w)[k->body_a].sensor || (k->body_b >= 0 && BODIES(w)[k->body_b].sensor);
             }
             PushEvent(w, event);
             c++;
@@ -1326,22 +1300,18 @@ static void UpdateTouches(World3d *w)
         else
         {
             World3dEvent event = EventOfTouch(prev, false);
-            event.sensor = w->bodies[event.body].sensor ||
-                           (event.kind == WORLD3D_TOUCH_BODY && w->bodies[event.other].sensor);
+            event.sensor = BODIES(w)[event.body].sensor ||
+                           (event.kind == WORLD3D_TOUCH_BODY && BODIES(w)[event.other].sensor);
             PushEvent(w, event);
             p++;
         }
     }
 
-    // This step's touches become last step's (swap the buffers, so neither is reallocated every step).
-    uint64_t *swap_keys = w->touches_previous;
-    int swap_capacity = w->touch_previous_capacity;
+    // This step's touches become last step's (swap the two lists, so neither is reallocated every step).
+    LArray swap = w->touches_previous;
     w->touches_previous = w->touches;
-    w->touch_previous_capacity = w->touch_capacity;
-    w->touch_previous_count = w->touch_count;
-    w->touches = swap_keys;
-    w->touch_capacity = swap_capacity;
-    w->touch_count = 0;
+    w->touches = swap;
+    w->touches.count = 0;
 }
 
 // Put the contacts that are solved first: neither side a sensor, and at least one side awake and dynamic. The others
@@ -1349,15 +1319,15 @@ static void UpdateTouches(World3d *w)
 static void PartitionActiveContacts(World3d *w)
 {
     int active = 0;
-    for (int i = 0; i < w->contact_count; i++)
+    for (int i = 0; i < w->contacts.count; i++)
     {
-        const Contact3d *k = &w->contacts[i];
-        bool sensor = w->bodies[k->body_a].sensor || (k->body_b >= 0 && w->bodies[k->body_b].sensor);
+        const Contact3d *k = &CONTACTS(w)[i];
+        bool sensor = BODIES(w)[k->body_a].sensor || (k->body_b >= 0 && BODIES(w)[k->body_b].sensor);
         if (!sensor && (IsAwakeDynamic(w, k->body_a) || IsAwakeDynamic(w, k->body_b)))
         {
-            Contact3d swap = w->contacts[active];
-            w->contacts[active] = w->contacts[i];
-            w->contacts[i] = swap;
+            Contact3d swap = CONTACTS(w)[active];
+            CONTACTS(w)[active] = CONTACTS(w)[i];
+            CONTACTS(w)[i] = swap;
             active++;
         }
     }
@@ -1381,7 +1351,7 @@ static void TangentsOf(Vector3d n, Vector3d *out_t1, Vector3d *out_t2)
 // in the 2D solver.
 static float SolveInverseMass(const World3d *w, int i)
 {
-    return IsAwakeDynamic(w, i) ? w->bodies[i].inv_mass : 0.0f;
+    return IsAwakeDynamic(w, i) ? BODIES(w)[i].inv_mass : 0.0f;
 }
 
 // 1 / the effective mass of the contact along direction `dir`: how much the bodies' relative speed along it changes
@@ -1391,13 +1361,13 @@ static float InverseEffectiveMass(const World3d *w, const Contact3d *k, Vector3d
     float sum = 0.0f;
     if (IsAwakeDynamic(w, k->body_a))
     {
-        sum += w->bodies[k->body_a].inv_mass +
+        sum += BODIES(w)[k->body_a].inv_mass +
                VectorDot_3d(dir, VectorCross_3d(Basis3d_MultiplyVector(w->inv_inertia[k->body_a], VectorCross_3d(k->arm_a, dir)),
                                                 k->arm_a));
     }
     if (IsAwakeDynamic(w, k->body_b))
     {
-        sum += w->bodies[k->body_b].inv_mass +
+        sum += BODIES(w)[k->body_b].inv_mass +
                VectorDot_3d(dir, VectorCross_3d(Basis3d_MultiplyVector(w->inv_inertia[k->body_b], VectorCross_3d(k->arm_b, dir)),
                                                 k->arm_b));
     }
@@ -1407,10 +1377,10 @@ static float InverseEffectiveMass(const World3d *w, const Contact3d *k, Vector3d
 // The relative velocity of A against B at the contact.
 static Vector3d RelativeVelocity(const World3d *w, const Contact3d *k)
 {
-    Vector3d v = Body3d_PointVelocity(&w->bodies[k->body_a], k->point);
+    Vector3d v = Body3d_PointVelocity(&BODIES(w)[k->body_a], k->point);
     if (k->body_b >= 0)
     {
-        v = VectorDiff_3d(v, Body3d_PointVelocity(&w->bodies[k->body_b], k->point));
+        v = VectorDiff_3d(v, Body3d_PointVelocity(&BODIES(w)[k->body_b], k->point));
     }
     return v;
 }
@@ -1420,11 +1390,11 @@ static void ApplyContactImpulse(World3d *w, const Contact3d *k, Vector3d p)
 {
     if (IsAwakeDynamic(w, k->body_a))
     {
-        Body3d_ApplyImpulse(&w->bodies[k->body_a], p, k->point, &w->inv_inertia[k->body_a]);
+        Body3d_ApplyImpulse(&BODIES(w)[k->body_a], p, k->point, &w->inv_inertia[k->body_a]);
     }
     if (IsAwakeDynamic(w, k->body_b))
     {
-        Body3d_ApplyImpulse(&w->bodies[k->body_b], VectorScale_3d(p, -1.0f), k->point, &w->inv_inertia[k->body_b]);
+        Body3d_ApplyImpulse(&BODIES(w)[k->body_b], VectorScale_3d(p, -1.0f), k->point, &w->inv_inertia[k->body_b]);
     }
 }
 
@@ -1459,7 +1429,7 @@ static const World3dWarm *FindWarm(const World3d *w, uint64_t key)
 static void StoreWarm(World3d *w)
 {
     int log2 = 0;
-    int capacity = NextPow2(w->contact_count * 2, 64, &log2);
+    int capacity = NextPow2(w->contacts.count * 2, 64, &log2);
     if (capacity != w->warm_capacity)
     {
         FreeArray((void **)&w->warm, w->warm_capacity, sizeof(World3dWarm));
@@ -1476,9 +1446,9 @@ static void StoreWarm(World3d *w)
         MemorySet(w->warm, 0, (size_t)capacity * sizeof(World3dWarm));
     }
     uint32_t mask = (uint32_t)capacity - 1u;
-    for (int i = 0; i < w->contact_count; i++)
+    for (int i = 0; i < w->contacts.count; i++)
     {
-        const Contact3d *k = &w->contacts[i];
+        const Contact3d *k = &CONTACTS(w)[i];
         uint32_t h = ContactWarm_Hash(k->key, log2);
         while (w->warm[h].key != 0u && w->warm[h].key != k->key)
         {
@@ -1495,9 +1465,9 @@ static void PrepareContacts(World3d *w, const StaticWorld *world)
     const ContactSolverConfig *config = &w->config;
     for (int i = 0; i < w->active_count; i++)
     {
-        Contact3d *k = &w->contacts[i];
-        const Body3d *a = &w->bodies[k->body_a];
-        const Body3d *b = (k->body_b >= 0) ? &w->bodies[k->body_b] : NULL;
+        Contact3d *k = &CONTACTS(w)[i];
+        const Body3d *a = &BODIES(w)[k->body_a];
+        const Body3d *b = (k->body_b >= 0) ? &BODIES(w)[k->body_b] : NULL;
         k->arm_a = VectorDiff_3d(k->point, a->position);
         k->arm_b = b ? VectorDiff_3d(k->point, b->position) : ZERO_VECTOR_3D;
         TangentsOf(k->normal, &k->tangent1, &k->tangent2);
@@ -1517,9 +1487,9 @@ static void PrepareContacts(World3d *w, const StaticWorld *world)
 
     // Warm start: last step's impulses for each contact, applied now (solved ones only); the iterations only correct
     // the change.
-    for (int i = 0; i < w->contact_count; i++)
+    for (int i = 0; i < w->contacts.count; i++)
     {
-        Contact3d *k = &w->contacts[i];
+        Contact3d *k = &CONTACTS(w)[i];
         const World3dWarm *warm = FindWarm(w, k->key);
         w->warm_hits += warm ? 1 : 0;
         k->lambda_n = warm ? warm->lambda_n : 0.0f;
@@ -1555,7 +1525,7 @@ static void VelocityIterations(World3d *w)
     {
         for (int i = 0; i < w->active_count; i++)
         {
-            Contact3d *k = &w->contacts[i];
+            Contact3d *k = &CONTACTS(w)[i];
             SolveFriction(w, k, k->tangent1, k->mass_t1, &k->lambda_t1);
             SolveFriction(w, k, k->tangent2, k->mass_t2, &k->lambda_t2);
             float speed = VectorDot_3d(k->normal, RelativeVelocity(w, k));
@@ -1577,7 +1547,7 @@ static void PositionIterations(World3d *w)
     {
         for (int i = 0; i < w->active_count; i++)
         {
-            const Contact3d *k = &w->contacts[i];
+            const Contact3d *k = &CONTACTS(w)[i];
             const float inv_a = SolveInverseMass(w, k->body_a);
             const float inv_b = SolveInverseMass(w, k->body_b);
             const float weights = inv_a + inv_b;
@@ -1627,10 +1597,10 @@ static int IslandRoot(int *parent, int i)
 // falls asleep together (velocities zeroed), so nothing sleeps while something it rests on or holds up still moves.
 static void SleepIslands(World3d *w, float dt)
 {
-    const int count = w->body_count;
+    const int count = w->bodies.count;
     for (int i = 0; i < count; i++)
     {
-        Body3d *body = &w->bodies[i];
+        Body3d *body = &BODIES(w)[i];
         w->island[i] = i;
         if (!IsAwakeDynamic(w, i))
         {
@@ -1642,7 +1612,7 @@ static void SleepIslands(World3d *w, float dt)
     }
     for (int i = 0; i < w->active_count; i++)
     {
-        const Contact3d *k = &w->contacts[i];
+        const Contact3d *k = &CONTACTS(w)[i];
         if (IsAwakeDynamic(w, k->body_a) && IsAwakeDynamic(w, k->body_b))
         {
             int ra = IslandRoot(w->island, k->body_a);
@@ -1663,14 +1633,14 @@ static void SleepIslands(World3d *w, float dt)
         if (IsAwakeDynamic(w, i))
         {
             int root = IslandRoot(w->island, i);
-            w->position_delta[root].x = fminf(w->position_delta[root].x, w->bodies[i].sleep_timer);
+            w->position_delta[root].x = fminf(w->position_delta[root].x, BODIES(w)[i].sleep_timer);
         }
     }
     for (int i = 0; i < count; i++)
     {
         if (IsAwakeDynamic(w, i) && w->position_delta[IslandRoot(w->island, i)].x >= NEWTONOID_TIME_TO_SLEEP)
         {
-            Body3d *body = &w->bodies[i];
+            Body3d *body = &BODIES(w)[i];
             body->asleep = true;
             body->linear_velocity = ZERO_VECTOR_3D;
             body->angular_velocity = ZERO_VECTOR_3D;
@@ -1718,7 +1688,7 @@ static bool GrowScratch(World3d *w, int count)
 // One fixed step of the whole world (see world3d.h).
 static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float dt)
 {
-    const int count = w->body_count;
+    const int count = w->bodies.count;
     if (count <= 0 || !GrowScratch(w, count))
     {
         return;
@@ -1728,7 +1698,7 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
     // 1. Gravity for the awake bodies, and this step's world-space inverse inertia of each body.
     for (int i = 0; i < count; i++)
     {
-        Body3d *body = &w->bodies[i];
+        Body3d *body = &BODIES(w)[i];
         if (IsAwakeDynamic(w, i))
         {
             body->linear_velocity = VectorSum_3d(body->linear_velocity, VectorScale_3d(gravity, dt));
@@ -1737,16 +1707,16 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
     }
 
     // 2. Detect: every dynamic body against the static world, and every pair with a dynamic body (sleepers too).
-    w->contact_count = 0;
+    w->contacts.count = 0;
     for (int i = 0; i < count; i++)
     {
-        if (w->bodies[i].inv_mass > 0.0f)
+        if (BODIES(w)[i].inv_mass > 0.0f)
         {
             CollideStatic(w, world, i);
         }
         for (int j = i + 1; j < count; j++)
         {
-            if (w->bodies[i].inv_mass > 0.0f || w->bodies[j].inv_mass > 0.0f)
+            if (BODIES(w)[i].inv_mass > 0.0f || BODIES(w)[j].inv_mass > 0.0f)
             {
                 CollidePair(w, i, j);
             }
@@ -1767,7 +1737,7 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
     // 6. Integrate the awake bodies, with the position phase's correction; keep the impulses; sleep the quiet islands.
     for (int i = 0; i < count; i++)
     {
-        Body3d *body = &w->bodies[i];
+        Body3d *body = &BODIES(w)[i];
         if (!IsAwakeDynamic(w, i))
         {
             continue;
@@ -1787,7 +1757,7 @@ void World3d_Update(World2d *world, float frame_dt)
     {
         return;
     }
-    w->event_count = 0; // This frame's events replace the last frame's
+    w->events.count = 0; // This frame's events replace the last frame's
     if (!(frame_dt > 0.0f))
     {
         return;

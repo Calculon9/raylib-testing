@@ -799,9 +799,9 @@ static void DrawHullBody3d(const Body3d *body)
 static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light)
 {
     Gfx3d_SetLight(light);
-    for (int i = 0; i < world3d->body_count; i++)
+    for (int i = 0; i < World3d_BodyCount(world3d); i++)
     {
-        const Body3d *body = &world3d->bodies[i];
+        const Body3d *body = &World3d_Bodies(world3d)[i];
         switch (body->shape)
         {
         case BODY3D_SHAPE_BOX:

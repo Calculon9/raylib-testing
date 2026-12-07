@@ -49,6 +49,7 @@ the closest points of the two edges give one contact.
 #include "physics/body3d.h"
 #include "world/contact_cache.h" // ContactSolverConfig (the settings shared with the 2D solver)
 #include "math/coordinate_space.h" // Space2d (the grid the static world is built from)
+#include "collections/linear_array.h" // LArray (bodies, contacts, touches, events)
 
 struct World2d;
 
@@ -110,35 +111,35 @@ typedef struct World3dEvent
 
 typedef struct World3d
 {
-    Body3d *bodies;
-    int body_count;
-    int body_capacity;
-    Contact3d *contacts;       // This step's contacts: [0, active_count) solved, the rest only detected
-    int contact_count;
+    LArray bodies;             // Body3d (World3d_Bodies / World3d_BodyCount)
+    LArray contacts;           // Contact3d, this step's: [0, active_count) solved, the rest only detected
     int active_count;
-    int contact_capacity;
+    LArray touches;            // uint64_t: this step's touches (contact keys without their feature), sorted
+    LArray touches_previous;   // uint64_t: last step's
+    LArray events;             // World3dEvent: the touch events of the last World3d_Update
     World3dWarm *warm;         // Open-addressed table (power of two), rebuilt each step
     int warm_capacity;
     int warm_log2;
     Basis3d *inv_inertia;      // Per body, for this step: world-space inverse inertia
     Vector3d *position_delta;  // Per body, for this step: the position phase's correction
     int *island;               // Per body, for this step: union-find parent (sleeping islands)
-    int scratch_capacity;
-    uint64_t *touches;         // This step's touches (contact keys without their feature), sorted
-    uint64_t *touches_previous; // Last step's
-    int touch_count;
-    int touch_previous_count;
-    int touch_capacity;
-    int touch_previous_capacity;
-    World3dEvent *events;      // Touch events of the last World3d_Update
-    int event_count;
-    int event_capacity;
+    int scratch_capacity;      // Of the three per-body arrays above, which grow together
     float accumulator;         // Seconds of simulation owed (less than one step after a frame)
     float restitution;         // The static world's material (floor, walls and blocks)
     float friction;
     ContactSolverConfig config;
     int warm_hits;             // Last step: contacts that found last step's impulses (of contact_count)
 } World3d;
+
+// A 3D world's bodies as an array (valid until a body is added or removed), and how many there are.
+static inline Body3d *World3d_Bodies(const World3d *world3d)
+{
+    return (Body3d *)world3d->bodies.items;
+}
+static inline int World3d_BodyCount(const World3d *world3d)
+{
+    return world3d->bodies.count;
+}
 
 // Make `world` a 3D world: its kind becomes WORLD_KIND_3D and it gets an empty World3d. Its 2D entities (if any)
 // are left alone and no longer simulated. False (world unchanged) when it is already 3D, is the root world, or memory

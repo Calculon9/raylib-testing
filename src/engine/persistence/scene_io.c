@@ -312,9 +312,9 @@ static bool SceneIO_AssignSids(SceneWriteCtx *ctx)
         }
         // A 3D world's bodies, after its entities, in body order (they share the entities' id space and limit).
         const World3d *bodies = (world->kind == WORLD_KIND_3D) ? world->world3d : NULL;
-        for (int i = 0; bodies && i < bodies->body_count; i++)
+        for (int i = 0; bodies && i < World3d_BodyCount(bodies); i++)
         {
-            EntityId id = bodies->bodies[i].id;
+            EntityId id = World3d_Bodies(bodies)[i].id;
             if (id == INVALID_ENTITY_ID)
             {
                 continue;

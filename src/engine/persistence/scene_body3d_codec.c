@@ -118,15 +118,15 @@ void SceneBody3dCodec_Write(SceneWriteCtx *ctx, World2d *world)
     const World3d *w = world->world3d;
     SceneWrite_Printf(ctx, ",\n\"bodies\":[");
     bool first = true;
-    for (int i = 0; i < w->body_count && !ctx->failed; i++)
+    for (int i = 0; i < World3d_BodyCount(w) && !ctx->failed; i++)
     {
-        int sid = SceneSid_Of(ctx, w->bodies[i].id);
+        int sid = SceneSid_Of(ctx, World3d_Bodies(w)[i].id);
         if (sid == 0)
         {
             continue; // No id, or skipped by the sid pass
         }
         SceneWrite_Printf(ctx, first ? "\n" : ",\n");
-        WriteBody(ctx, &w->bodies[i], sid);
+        WriteBody(ctx, &World3d_Bodies(w)[i], sid);
         first = false;
     }
     SceneWrite_Printf(ctx, "\n]");

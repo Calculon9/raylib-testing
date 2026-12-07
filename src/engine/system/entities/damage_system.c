@@ -38,7 +38,7 @@ bool DamageRules_CanHit(const Newtonoid2d *source, const Newtonoid2d *target)
 // One 3D body's id of an event side (INVALID_ENTITY_ID for the static world or an index out of range).
 static EntityId BodyIdOf(const World3d *w, int index)
 {
-    return (index >= 0 && index < w->body_count) ? w->bodies[index].id : INVALID_ENTITY_ID;
+    return (index >= 0 && index < World3d_BodyCount(w)) ? World3d_Bodies(w)[index].id : INVALID_ENTITY_ID;
 }
 
 // Add `id` to the list of bodies to remove (once).
