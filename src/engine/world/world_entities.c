@@ -7,6 +7,8 @@
 #include "world/world_internal.h"
 #include "world/universe.h"
 #include "entities/entity_registry.h"
+#include "entities/entity_factory.h" // EntityFactory_Body3dParamsOf (an entity moving into a 3D world)
+#include "world/world3d.h"         // World3d_AddBodyWithId
 
 static void FreeEntitySurfaceVectors(Newtonoid2d *entity)
 {
@@ -377,6 +379,46 @@ EntityId MoveObjectBetweenWorlds(World2d *source_world, World2d *destination_wor
     LOG_INFO("Moved entity %d from world %p to world %p as entity %d.\n",
              object_id, (void *)source_world, (void *)destination_world, destination_id);
     return destination_id;
+}
+
+EntityId MoveObjectIntoWorld3d(World2d *source_world, World2d *destination_world, EntityId object_id,
+                               Vector2d destination_coords)
+{
+    if (!source_world || !destination_world || destination_world->kind != WORLD_KIND_3D)
+    {
+        return INVALID_ENTITY_ID;
+    }
+    const Newtonoid2d *entity = (const Newtonoid2d *)GetEntityByID(source_world, object_id);
+    Body3dParams params;
+    Body3d body;
+    // The body it becomes (a hull of its footprint and extrusion height, standing at the drop point), made before
+    // anything changes, so a refusal leaves the entity where it was.
+    if (!entity || !EntityFactory_Body3dParamsOf(entity, BODY3D_SHAPE_HULL, destination_coords, &params) ||
+        !Body3d_Make(&params, &body))
+    {
+        LOG_WARN("Cannot move entity %d into a 3D world: it has no usable outline.\n", object_id);
+        return INVALID_ENTITY_ID;
+    }
+    // Detach the 2D entity, keeping its id and components (release_id false), then give the id to the body. The
+    // outline is the entity's own heap data and is no longer needed.
+    Newtonoid2d detached = *entity;
+    if (!RemoveRegisteredEntity(source_world, object_id, false))
+    {
+        return INVALID_ENTITY_ID;
+    }
+    if (World3d_AddBodyWithId(destination_world, &body, object_id) == INVALID_ENTITY_ID)
+    {
+        // Put it back as it was (no presence check: its cell may have become absent meanwhile).
+        if (AddObjectToWorldChecked(source_world, &detached, detached.parent_id, false, false) == INVALID_ENTITY_ID)
+        {
+            LOG_ERROR("Failed to restore entity %d after a refused move into a 3D world.\n", object_id);
+        }
+        return INVALID_ENTITY_ID;
+    }
+    FreeEntitySurfaceVectors(&detached);
+    RefreshWorldSpatialMap(source_world);
+    LOG_INFO("Moved entity %d into 3D world %d as a body.\n", object_id, destination_world->grid_space.object.id);
+    return object_id;
 }
 
 void DeregisterEntity(World2d *world, EntityId entity_id)

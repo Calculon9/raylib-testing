@@ -38,6 +38,7 @@
 static UIElement *s_sm_physics_card = NULL;
 static UIElement *s_sm_transform_card = NULL;
 static UIElement *s_sm_body3d_card = NULL;
+static UIElement *s_sm_look_card = NULL; // COMP view's LOOK card (a 3D body's look is on its PHYS card)
 
 // ============================================================================
 // Module State
@@ -585,13 +586,36 @@ static Newtonoid2d *StateManager_SelectedObject(void)
     Newtonoid2d *object = PanelShared_ResolveEntityRef(ref);
     return (object && object->id != INVALID_ENTITY_ID) ? object : NULL;
 }
+
+// The id of an ENTITY ref when it names a live 2D entity or a live 3D body (world3d.h), else INVALID_ENTITY_ID. The
+// COMP view works on ids (components are keyed by id), so it serves both kinds.
+static EntityId StateManager_LiveEntityId(TargetRef ref)
+{
+    if (ref.kind != TARGET_KIND_ENTITY)
+    {
+        return INVALID_ENTITY_ID;
+    }
+    Newtonoid2d *object = PanelShared_ResolveEntityRef(ref);
+    if (object && object->id != INVALID_ENTITY_ID)
+    {
+        return object->id;
+    }
+    return World3d_BodyOfId(ref.as.entity, NULL) ? ref.as.entity : INVALID_ENTITY_ID;
+}
+
+// The id of the primary selected entity or 3D body (StateManager_LiveEntityId), or INVALID_ENTITY_ID.
+static EntityId StateManager_SelectedId(void)
+{
+    TargetRef ref;
+    return PanelShared_PrimaryOfKind(TARGET_KIND_ENTITY, &ref) ? StateManager_LiveEntityId(ref) : INVALID_ENTITY_ID;
+}
 // The selected object's attached portal, or NULL when there is no selection or no portal. The
 // portal can go stale (selection changes, portal detaches), so it is re-resolved every call
 // rather than address-bound.
 static PortalComponent *StateManager_SelectedPortal(void)
 {
-    Newtonoid2d *object = StateManager_SelectedObject();
-    return object ? EntityRegistry_GetPortal(object->id) : NULL;
+    EntityId id = StateManager_SelectedId(); // A 2D entity or a 3D body
+    return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetPortal(id) : NULL;
 }
 
 // Portal field keys for the shared portal query/write pair below.
@@ -642,8 +666,8 @@ static bool StateManager_WritePortalField(int key, BindingValue value)
 // Re-resolved every call: Launcher attach/remove invalidates the pointer.
 static LauncherComponent *StateManager_SelectedLauncher(void)
 {
-    Newtonoid2d *object = StateManager_SelectedObject();
-    return object ? EntityRegistry_GetLauncher(object->id) : NULL;
+    EntityId id = StateManager_SelectedId(); // A 2D entity or a 3D body
+    return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetLauncher(id) : NULL;
 }
 
 // Launcher field keys for the shared launcher query/write pair below.
@@ -794,8 +818,8 @@ static bool StateManager_WriteLauncherField(int key, BindingValue value)
 static BindingValue StateManager_QueryProjectileTemplate(int key)
 {
     (void)key;
-    Newtonoid2d *object = StateManager_SelectedObject();
-    const ProjectileComponent *projectile = object ? EntityRegistry_GetProjectile(object->id) : NULL;
+    EntityId id = StateManager_SelectedId();
+    const ProjectileComponent *projectile = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetProjectile(id) : NULL;
     if (!projectile)
     {
         return (BindingValue){ .type = BIND_NONE };
@@ -848,8 +872,8 @@ static void HandleLauncherModeClick(UIElement *button)
 // Re-resolved every call: Sprite attach/remove invalidates the pointer.
 static SpriteComponent *StateManager_SelectedSprite(void)
 {
-    Newtonoid2d *object = StateManager_SelectedObject();
-    return object ? EntityRegistry_GetSprite(object->id) : NULL;
+    EntityId id = StateManager_SelectedId(); // A 2D entity or a 3D body
+    return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(id) : NULL;
 }
 
 // Sprite field keys for the shared sprite query/write pair below.
@@ -966,8 +990,8 @@ enum
 // The primary entity's material, or NULL when there is no selection or no material.
 static MaterialComponent *StateManager_SelectedMaterial(void)
 {
-    Newtonoid2d *object = StateManager_SelectedObject();
-    return object ? EntityRegistry_GetMaterial(object->id) : NULL;
+    EntityId id = StateManager_SelectedId(); // A 2D entity or a 3D body
+    return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetMaterial(id) : NULL;
 }
 
 // The slot a key addresses on the primary entity's material, or NULL when that slot does not exist.
@@ -1297,8 +1321,8 @@ static void HandleMaterialAddSlotClick(UIElement *button)
 // The selected object's attached extrusion, or NULL when there is no selection or no extrusion.
 static ExtrusionComponent *StateManager_SelectedExtrusion(void)
 {
-    Newtonoid2d *object = StateManager_SelectedObject();
-    return object ? EntityRegistry_GetExtrusion(object->id) : NULL;
+    EntityId id = StateManager_SelectedId(); // A 2D entity or a 3D body
+    return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetExtrusion(id) : NULL;
 }
 
 // Extrusion field keys for the shared query/write pair below.
@@ -1409,8 +1433,7 @@ static void HandleExtrusionProfileClick(UIElement *button)
 // The id the shared component cards act on in this panel: the primary selected entity (INVALID_ENTITY_ID with none).
 static EntityId StateManager_CardTarget(void)
 {
-    Newtonoid2d *object = StateManager_SelectedObject();
-    return object ? object->id : INVALID_ENTITY_ID;
+    return StateManager_SelectedId();
 }
 // DYNAMIC read for the UPRIGHT chip: 1 when the primary entity's sprite stands up, else 0 (also 0 with
 // no selection or no sprite), so the chip is amber while it is on.
@@ -1480,13 +1503,13 @@ static FlagTally StateManager_TallyComponent(EntityComponentType type)
         {
             continue;
         }
-        Newtonoid2d *o = StateManager_ResolveLiveEntity(ref);
-        if (!o)
+        EntityId id = StateManager_LiveEntityId(ref); // A 2D entity or a 3D body
+        if (id == INVALID_ENTITY_ID)
         {
             continue;
         }
         tally.applicable++;
-        if (EntityRegistry_HasComponent(o->id, type))
+        if (EntityRegistry_HasComponent(id, type))
         {
             tally.on++;
         }
@@ -1627,8 +1650,8 @@ static void StateManager_ApplyComponentToSelection(EntityComponentType type, boo
         {
             continue;
         }
-        Newtonoid2d *o = StateManager_ResolveLiveEntity(ref);
-        if (!o || EntityRegistry_HasComponent(o->id, type) == present)
+        EntityId id = StateManager_LiveEntityId(ref); // A 2D entity or a 3D body
+        if (id == INVALID_ENTITY_ID || EntityRegistry_HasComponent(id, type) == present)
         {
             continue;
         }
@@ -1636,15 +1659,16 @@ static void StateManager_ApplyComponentToSelection(EntityComponentType type, boo
         {
             // A new sprite covers its entity: its size is the entity's bounds, so a texture entered later fits the shape.
             EntityComponent entity_comp = comp;
-            if (type == ENTITY_COMPONENT_SPRITE && o->bounds_size.x > 0.0f && o->bounds_size.y > 0.0f)
+            Newtonoid2d *o = StateManager_ResolveLiveEntity(ref);
+            if (type == ENTITY_COMPONENT_SPRITE && o && o->bounds_size.x > 0.0f && o->bounds_size.y > 0.0f)
             {
                 entity_comp.data.sprite.size = o->bounds_size;
             }
-            EnqueueAttachComponent(o->id, &entity_comp);
+            EnqueueAttachComponent(id, &entity_comp);
         }
         else
         {
-            EnqueueRemoveComponent(o->id, type);
+            EnqueueRemoveComponent(id, type);
         }
     }
 }
@@ -1681,8 +1705,8 @@ static void HandleComponentToggleClick(UIElement *button)
     }
 
     StateManagerComponentSection *section = (StateManagerComponentSection *)button->interaction_user_data;
-    Newtonoid2d *primary = StateManager_SelectedObject();
-    if (!section->body || !primary || !EntityRegistry_HasComponent(primary->id, section->type))
+    EntityId primary = StateManager_SelectedId();
+    if (!section->body || primary == INVALID_ENTITY_ID || !EntityRegistry_HasComponent(primary, section->type))
     {
         return;
     }
@@ -1787,6 +1811,7 @@ static void StateManager_RegisterElements(UIElement *root)
     s_sm_physics_card = StateManager_Find(root, "physics");
     s_sm_transform_card = StateManager_Find(root, "transform");
     s_sm_body3d_card = StateManager_Find(root, "body3d");
+    s_sm_look_card = StateManager_Find(root, "comp_look");
     static const char *const s_body_float_ids[4] = {"sm_body_mass", "sm_body_restitution", "sm_body_friction",
                                                     "sm_body_emissive"};
     for (int i = 0; i < 4; i++)
@@ -2194,9 +2219,11 @@ static void RefreshComponentsSection(const Newtonoid2d *object)
 static void RefreshPhysView(Newtonoid2d *object)
 {
     // (Identity now lives in the header, resolved by StateManager_QueryHeader.)
-    HealthComponent *health = object ? EntityRegistry_GetHealth(object->id) : NULL;
-    DamageComponent *damage = object ? EntityRegistry_GetDamage(object->id) : NULL;
-    ProjectileComponent *projectile = object ? EntityRegistry_GetProjectile(object->id) : NULL;
+    // The component fields follow the selected id, which is also a 3D body's (its components are keyed by id).
+    const EntityId component_id = StateManager_SelectedId();
+    HealthComponent *health = (component_id != INVALID_ENTITY_ID) ? EntityRegistry_GetHealth(component_id) : NULL;
+    DamageComponent *damage = (component_id != INVALID_ENTITY_ID) ? EntityRegistry_GetDamage(component_id) : NULL;
+    ProjectileComponent *projectile = (component_id != INVALID_ENTITY_ID) ? EntityRegistry_GetProjectile(component_id) : NULL;
 
     // Refresh physics and gameplay numerical fields.
     TextboxField state_fields[] = {
@@ -2242,7 +2269,7 @@ static void RefreshPhysView(Newtonoid2d *object)
     // when the binding query returns nothing, so write the placeholder by hand while nothing is
     // selected. They are locked then, so no edit can be in progress; the binding pull restores the
     // real value as soon as an entity (with that component) is selected.
-    if (!object)
+    if (component_id == INVALID_ENTITY_ID)
     {
         WriteTextboxText(s_sm_ui.comp_portal_cooldown_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.comp_portal_target_tbox, UI_NO_VALUE_TEXT);
@@ -2281,7 +2308,7 @@ static void RefreshPhysView(Newtonoid2d *object)
     }
 
     // Material: show one card per existing slot, and ADD SLOT while there is room for another.
-    const MaterialComponent *material = object ? EntityRegistry_GetMaterial(object->id) : NULL;
+    const MaterialComponent *material = (component_id != INVALID_ENTITY_ID) ? EntityRegistry_GetMaterial(component_id) : NULL;
     int material_slots = material ? material->slot_count : 0;
     for (int slot = 0; slot < MATERIAL_MAX_SLOTS; slot++)
     {
@@ -2338,9 +2365,9 @@ static void StateManager_ShowSectionBody(StateManagerComponentSection *section, 
 //  * The attached card's caption, count, arrow, action button and body visibility come from the same
 //    tally, so the button always tells the truth about the next click.
 // With no entity selected every card is hidden and both empty-state lines are shown.
-static void RefreshComponentsView(const Newtonoid2d *object)
+static void RefreshComponentsView(EntityId object_id)
 {
-    if (!object || object->id == INVALID_ENTITY_ID)
+    if (object_id == INVALID_ENTITY_ID)
     {
         for (size_t i = 0; i < ARRAY_COUNT(s_sm_ui.comp_sections); i++)
         {
@@ -2385,7 +2412,7 @@ static void RefreshComponentsView(const Newtonoid2d *object)
 
         // ATTACHED: header row, plus the body when it has fields, the primary has the component and
         // the card is expanded. Values shown in the body are the primary's.
-        bool expandable = section->body && EntityRegistry_HasComponent(object->id, section->type);
+        bool expandable = section->body && EntityRegistry_HasComponent(object_id, section->type);
         // The fold mark is drawn (ui_icons.c) in the caption's first two character cells, left free by its two
         // leading spaces; a card with nothing to show has no mark.
         const char *arrow = "  ";
@@ -2521,7 +2548,8 @@ static void StateManager_ApplyLayout(void)
     int entity_count = PanelShared_CountKind(TARGET_KIND_ENTITY);
     bool multi = entity_count > 1;
     // A live primary entity exists: a stale ref (deleted or destroyed entity) counts as none.
-    bool has_target = StateManager_SelectedObject() != NULL;
+    bool has_target = StateManager_SelectedId() != INVALID_ENTITY_ID; // A 2D entity or a 3D body
+    bool body = has_target && Body3dFields_SelectedBody() != NULL;
 
     // Re-apply only when an input changed (this runs every frame while an entity is selected, and
     // the layout does string formatting and several enable/disable calls).
@@ -2542,13 +2570,16 @@ static void StateManager_ApplyLayout(void)
     // Header tint: amber while several entities are being edited together.
     PanelShared_HeaderSetTint(&s_sm_ui.header, multi);
 
-    // Tab row: always shown. In multi-select the SHAPE and TREE tabs are hidden (single-entity views).
-    SetEnabledState(s_sm_selector->buttons[SM_VIEW_SHAPE], !multi);
+    // Tab row: always shown. In multi-select the SHAPE and TREE tabs are hidden (single-entity views). A 3D body has no
+    // 2D flags or outline, so it also hides ATTRI and SHAPE (its look is on its PHYS card).
+    SetEnabledState(s_sm_selector->buttons[SM_VIEW_FLAGS], !body);
+    SetEnabledState(s_sm_selector->buttons[SM_VIEW_SHAPE], !multi && !body);
     SetEnabledState(s_sm_selector->buttons[SM_VIEW_TREE], !multi);
 
-    // Shown view: the remembered tab, clamped to the bulk-capable tabs in multi-select.
+    // Shown view: the remembered tab, clamped to the bulk-capable tabs in multi-select (and to PHYS / COMP / TREE
+    // for a 3D body).
     int desired = s_sm_entity_tab;
-    if (multi && desired > SM_VIEW_COMP)
+    if ((multi && desired > SM_VIEW_COMP) || (body && (desired == SM_VIEW_FLAGS || desired == SM_VIEW_SHAPE)))
     {
         desired = SM_VIEW_PHYS;
     }
@@ -2640,9 +2671,10 @@ void UpdateStateManagerSelectedObject(void)
     SetEnabledState(s_sm_body3d_card, body);
     SetEnabledState(s_sm_physics_card, !body);
     SetEnabledState(s_sm_transform_card, !body);
+    SetEnabledState(s_sm_look_card, !body);
 
     RefreshPhysView(object);
-    RefreshComponentsView(object);
+    RefreshComponentsView(StateManager_SelectedId()); // A 2D entity or a 3D body
     // The Target field only means something in TARGET aim mode, so it is shown only then.
     const LauncherComponent *launcher = object ? EntityRegistry_GetLauncher(object->id) : NULL;
     SetParentEnabledState(s_sm_ui.launcher_target_tbox, launcher && launcher->aim_mode == LAUNCHER_AIM_TARGET);

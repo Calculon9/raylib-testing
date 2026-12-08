@@ -442,6 +442,23 @@ void ExecuteCommand(CommandType type, const void *data)
 // Spawn an entity into the root world and select it.
 static void Exec_CreateEntity(const Command *c)
 {
+    // Created over a 3D world (the popup's create menu at the pointer): the entity is made a 3D body standing there,
+    // as the spawn tool makes one (the anchor is in root space; the world's own inverse gives its local floor point).
+    const Vector2d anchor = c->data.create_entity.physics.anchor_position;
+    World2d *world_3d = Universe_GetWorldById(&G_Universe, Universe_FindWorldAt(&G_Universe, anchor));
+    if (world_3d && world_3d->kind == WORLD_KIND_3D)
+    {
+        Vector2d local = TransformCoordinates(world_3d->tunnel.dest_to_source_mtx, anchor);
+        EntityId body_id = EntityFactory_SpawnBody3d(world_3d, &c->data.create_entity, local);
+        if (body_id != INVALID_ENTITY_ID)
+        {
+            SelectionSet_Clear();
+            SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_ENTITY, .as.entity = body_id });
+            UIState_SyncPrimaryFieldsFromSet();
+            LOG_INFO("Processed CMD_CREATE_ENTITY -> 3D body id=%d\n", body_id);
+        }
+        return;
+    }
     EntityId spawned_id = EntityFactory_Spawn(&G_Universe.root_world,
                                               &c->data.create_entity,
                                               G_Universe.root_world.grid_space.object.id);
@@ -745,6 +762,34 @@ static void Exec_MoveEntity(const Command *c)
     DragInteractionState *drag = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
     bool drag_follows_entity = drag && drag->has_capture && drag->target_kind == DRAG_TARGET_WORLD_ENTITY &&
                                drag->target && ((Newtonoid2d *)drag->target)->id == move->entity_id;
+
+    // Into a 3D world: the entity becomes a 3D body there (its id and components kept). A drag holding it ends, as it is
+    // no longer a 2D entity, and the body is selected for a user drag.
+    if (destination_world && destination_world->kind == WORLD_KIND_3D)
+    {
+        Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, move->entity_id, NULL);
+        if (entity)
+        {
+            entity->collision_role_mask = move->original_collision_role_mask; // Restored before it is converted
+        }
+        if (MoveObjectIntoWorld3d(source_world, destination_world, move->entity_id, move->destination_coords) ==
+            INVALID_ENTITY_ID)
+        {
+            return;
+        }
+        if (drag_follows_entity)
+        {
+            DragInteraction_ClearCapture(drag);
+        }
+        if (move->follow_selection)
+        {
+            SelectionSet_Clear();
+            SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_ENTITY, .as.entity = move->entity_id });
+            UIState_SyncPrimaryFieldsFromSet();
+        }
+        LOG_INFO("Processed CMD_MOVE_ENTITY -> id=%d is now a 3D body\n", move->entity_id);
+        return;
+    }
 
     EntityId moved_id = MoveObjectBetweenWorlds(source_world, destination_world, move->entity_id,
                                                 move->destination_parent_id, move->destination_coords);

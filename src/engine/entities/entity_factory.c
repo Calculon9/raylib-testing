@@ -236,7 +236,7 @@ EntityId EntityFactory_Spawn(World2d *world, const EntityCreateParams *params, E
 // most BODY3D_MAX_HULL_POINTS corners, taken evenly round a longer one) as a hull, box or sphere, its extrusion height
 // (else the footprint's smaller extent), its rotation as a turn about z, and its mass, materials and colours. False
 // when the footprint is unusable.
-static bool Body3dParamsOfEntity(const Newtonoid2d *entity, int shape3d, Vector2d ground_point, Body3dParams *out)
+bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, int shape3d, Vector2d ground_point, Body3dParams *out)
 {
     const LArray *outline = &entity->surface.surface_vectors;
     const int count = outline->count;
@@ -307,7 +307,7 @@ EntityId EntityFactory_SpawnBody3d(World2d *world, const EntityCreateParams *par
     EntityId id = entity->id;
     Body3dParams body_params;
     Body3d body;
-    bool made = Body3dParamsOfEntity(entity, params->has_shape3d ? params->shape3d : BODY3D_SHAPE_HULL, ground_point,
+    bool made = EntityFactory_Body3dParamsOf(entity, params->has_shape3d ? params->shape3d : BODY3D_SHAPE_HULL, ground_point,
                                      &body_params) &&
                 Body3d_Make(&body_params, &body) && World3d_AddBodyWithId(world, &body, id) != INVALID_ENTITY_ID;
     // The 2D entity itself is not kept: only its id (with its components) lives on, as the body's.

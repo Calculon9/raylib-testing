@@ -64,6 +64,7 @@ typedef struct EntityCreateParams
 
 // Forward declaration of World2d.
 typedef struct World2d World2d;
+struct Body3dParams; // physics/body3d.h
 
 // Create an entity with allocated EntityId and attach any preset components.
 // Returns an allocated Newtonoid2d with its ID assigned, or NULL on failure.
@@ -80,5 +81,10 @@ EntityId EntityFactory_Spawn(World2d *world, const EntityCreateParams *params, E
 // smaller extent), turned by its rotation about z, with its mass, materials, colours and SENSOR capability. Returns
 // the id, or INVALID_ENTITY_ID (nothing left behind) on failure.
 EntityId EntityFactory_SpawnBody3d(World2d *world, const EntityCreateParams *params, Vector2d ground_point);
+
+// The 2D-to-3D mapping on its own: the params of the 3D body `entity` becomes standing on the floor at the
+// world-local point `ground_point` (shape `shape3d`, a Body3dShape; see EntityFactory_SpawnBody3d). False when its
+// outline is unusable. Shared by the spawn path and moving an entity into a 3D world (MoveObjectIntoWorld3d).
+bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, int shape3d, Vector2d ground_point, struct Body3dParams *out);
 
 #endif
