@@ -470,6 +470,23 @@ static void Exec_CreateBody3d(const Command *c)
     }
 }
 
+// Spawn a prefab into a 3D world as a body (EntityFactory_SpawnBody3d) and select it, as CMD_CREATE_ENTITY selects
+// what it spawns.
+static void Exec_SpawnBody3d(const Command *c)
+{
+    const SpawnBody3dCommand *spawn = &c->data.spawn_body3d;
+    World2d *world = Universe_GetWorldById(&G_Universe, spawn->world_id);
+    EntityId id = world ? EntityFactory_SpawnBody3d(world, &spawn->params, spawn->ground_point) : INVALID_ENTITY_ID;
+    if (id == INVALID_ENTITY_ID)
+    {
+        LOG_WARN("CMD_SPAWN_BODY3D dropped: the prefab could not be made a body in world %d.\n", spawn->world_id);
+        return;
+    }
+    SelectionSet_Clear();
+    SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_ENTITY, .as.entity = id });
+    UIState_SyncPrimaryFieldsFromSet();
+}
+
 // Place a 3D body and set its motion, waking it (what rested on it wakes through the solver's wake rules).
 static void Exec_MoveBody3d(const Command *c)
 {
@@ -828,6 +845,7 @@ static void ExecuteCommandInternal(Command *c)
     case CMD_DELETE_ENTITY:    Exec_DeleteEntity(c); break;
     case CMD_CREATE_BODY3D:    Exec_CreateBody3d(c); break;
     case CMD_MOVE_BODY3D:      Exec_MoveBody3d(c); break;
+    case CMD_SPAWN_BODY3D:     Exec_SpawnBody3d(c); break;
     case CMD_ADD_CELL:
     case CMD_DELETE_CELL:      Exec_CellPresence(c); break;
     case CMD_CREATE_WORLD:     Exec_CreateWorld(); break;
@@ -879,4 +897,15 @@ bool EnqueueMoveBody3d(const MoveBody3dCommand *move)
         return false;
     }
     return EnqueueCommandWithQueueLog(CMD_MOVE_BODY3D, move, sizeof(*move), "CMD_MOVE_BODY3D");
+}
+
+// Enqueue spawning a prefab into a 3D world as a body.
+bool EnqueueSpawnBody3d(EntityId world_id, Vector2d ground_point, const EntityCreateParams *params)
+{
+    if (world_id == INVALID_ENTITY_ID || !params)
+    {
+        return false;
+    }
+    SpawnBody3dCommand payload = {.world_id = world_id, .ground_point = ground_point, .params = *params};
+    return EnqueueCommandWithQueueLog(CMD_SPAWN_BODY3D, &payload, sizeof(payload), "CMD_SPAWN_BODY3D");
 }

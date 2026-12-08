@@ -21,6 +21,7 @@ typedef enum
     CMD_REPARENT_WORLD = 11, // Move a world (and its subtree) under another world or the root (drag to nest / un-nest)
     CMD_CREATE_BODY3D = 12,  // Add a body to a 3D world (CreateBody3dCommand)
     CMD_MOVE_BODY3D = 13,    // Place a 3D body and set its motion (MoveBody3dCommand). Deleting one is CMD_DELETE_ENTITY.
+    CMD_SPAWN_BODY3D = 14,   // Spawn a prefab into a 3D world as a body (SpawnBody3dCommand, EntityFactory_SpawnBody3d)
     
     // Toggle actions
     CMD_TOGGLE_DEBUG_DASHBOARD = 100,
@@ -112,6 +113,15 @@ typedef struct
     Body3dParams params;
 } CreateBody3dCommand;
 
+// Payload for CMD_SPAWN_BODY3D: a prefab's create params made into a 3D body on the floor of world_id at the
+// world-local point ground_point.
+typedef struct
+{
+    EntityId world_id;
+    Vector2d ground_point;
+    EntityCreateParams params;
+} SpawnBody3dCommand;
+
 // Payload for CMD_MOVE_BODY3D: place a 3D body (by id, resolved at drain time) and set its motion; it is woken.
 typedef struct
 {
@@ -129,6 +139,7 @@ typedef struct
     {
         CreateBody3dCommand create_body3d; // CMD_CREATE_BODY3D
         MoveBody3dCommand move_body3d;     // CMD_MOVE_BODY3D
+        SpawnBody3dCommand spawn_body3d;   // CMD_SPAWN_BODY3D
         EntityCreateParams create_entity;
         EntityId delete_entity;
         EntityId world_delete_id;
@@ -184,6 +195,8 @@ bool EnqueueRemoveComponent(EntityId entity_id, EntityComponentType component_ty
 bool EnqueueCreateBody3d(EntityId world_id, const Body3dParams *params);
 // Enqueue placing a 3D body and setting its motion. False for an invalid id or a full queue.
 bool EnqueueMoveBody3d(const MoveBody3dCommand *move);
+// Enqueue spawning a prefab into a 3D world as a body (the spawn tool over a 3D world); the new body is selected.
+bool EnqueueSpawnBody3d(EntityId world_id, Vector2d ground_point, const EntityCreateParams *params);
 bool EnqueueAddCell(EntityId world_id, int lattice_x, int lattice_y, int tile_type);
 bool EnqueueDeleteCell(EntityId world_id, int lattice_x, int lattice_y);
 void ProcessCommandQueue(void);

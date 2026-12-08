@@ -5,6 +5,8 @@
 #include "entities/rotor.h"
 #include "entities/standard.h"
 #include "world/world.h"
+#include "world/world3d.h" // EntityFactory_SpawnBody3d: World3d_AddBodyWithId
+#include <math.h>          // fminf / fmaxf (the footprint's bounds)
 
 // Helper to clean up an allocated entity's surface vectors and struct allocation.
 static void FreeAllocatedEntity(Newtonoid2d *entity)
@@ -227,5 +229,92 @@ EntityId EntityFactory_Spawn(World2d *world, const EntityCreateParams *params, E
 
     // The world's objects array now owns the surface vector items; free the temporary struct.
     Deallocate((void **)&entity, sizeof(Newtonoid2d));
+    return id;
+}
+
+// The 3D body params of a made entity standing on the floor at `ground_point`: the footprint (its local outline, at
+// most BODY3D_MAX_HULL_POINTS corners, taken evenly round a longer one) as a hull, box or sphere, its extrusion height
+// (else the footprint's smaller extent), its rotation as a turn about z, and its mass, materials and colours. False
+// when the footprint is unusable.
+static bool Body3dParamsOfEntity(const Newtonoid2d *entity, int shape3d, Vector2d ground_point, Body3dParams *out)
+{
+    const LArray *outline = &entity->surface.surface_vectors;
+    const int count = outline->count;
+    if (count < 3)
+    {
+        return false;
+    }
+    // The footprint and its bounds.
+    Body3dParams params = {0};
+    int corners = (count > BODY3D_MAX_HULL_POINTS) ? BODY3D_MAX_HULL_POINTS : count;
+    Vector2d low = {INFINITY, INFINITY};
+    Vector2d high = {-INFINITY, -INFINITY};
+    for (int i = 0; i < corners; i++)
+    {
+        // Every (count / corners)-th vertex, so a 32-sided circle becomes an even 16-sided one.
+        const Vector2d p = *(const Vector2d *)LArray_Get((LArray *)outline, (int)(((long)i * count) / corners));
+        params.hull_points[i] = p;
+        low = (Vector2d){fminf(low.x, p.x), fminf(low.y, p.y)};
+        high = (Vector2d){fmaxf(high.x, p.x), fmaxf(high.y, p.y)};
+    }
+    params.hull_count = corners;
+    const Vector2d extent = VectorDiff_2d(high, low);
+    const float smaller = fminf(extent.x, extent.y);
+    const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
+    const float height = (extrusion && extrusion->height > 0.0f) ? extrusion->height : smaller;
+
+    params.shape = (Body3dShape)shape3d;
+    switch (params.shape)
+    {
+    case BODY3D_SHAPE_SPHERE:
+        params.half_extents = (Vector3d){smaller * 0.5f, 0.0f, 0.0f};
+        break;
+    case BODY3D_SHAPE_BOX:
+        params.half_extents = (Vector3d){extent.x * 0.5f, extent.y * 0.5f, height * 0.5f};
+        break;
+    default:
+        params.shape = BODY3D_SHAPE_HULL;
+        params.half_extents = (Vector3d){0.0f, 0.0f, height * 0.5f};
+        break;
+    }
+    const float half_height = (params.shape == BODY3D_SHAPE_SPHERE) ? params.half_extents.x : height * 0.5f;
+    // Standing on the floor, a hair above it so it starts free.
+    params.position = (Vector3d){ground_point.x, ground_point.y, half_height + 0.01f};
+    params.orientation = Quaternion_FromAxisAngle((Vector3d){0.0f, 0.0f, 1.0f}, entity->rotation);
+    params.mass = (entity->constraints & ENTITY_CONSTRAINT_STATIC) ? 0.0f : entity->mass;
+    params.restitution = entity->restitution;
+    params.friction = entity->friction;
+    params.sensor = (entity->capabilities & ENTITY_CAPABILITY_SENSOR) != 0;
+    params.fill_colour = entity->fill_colour;
+    params.line_colour = entity->line_colour;
+    *out = params;
+    return true;
+}
+
+EntityId EntityFactory_SpawnBody3d(World2d *world, const EntityCreateParams *params, Vector2d ground_point)
+{
+    if (!world || world->kind != WORLD_KIND_3D || !params)
+    {
+        return INVALID_ENTITY_ID;
+    }
+    // The entity as the 2D factory makes it: its id with every component attached, and its outline.
+    Newtonoid2d *entity = EntityFactory_Create(params);
+    if (!entity)
+    {
+        return INVALID_ENTITY_ID;
+    }
+    EntityId id = entity->id;
+    Body3dParams body_params;
+    Body3d body;
+    bool made = Body3dParamsOfEntity(entity, params->has_shape3d ? params->shape3d : BODY3D_SHAPE_HULL, ground_point,
+                                     &body_params) &&
+                Body3d_Make(&body_params, &body) && World3d_AddBodyWithId(world, &body, id) != INVALID_ENTITY_ID;
+    // The 2D entity itself is not kept: only its id (with its components) lives on, as the body's.
+    FreeAllocatedEntity(entity);
+    if (!made)
+    {
+        EntityRegistry_ReleaseId(id);
+        return INVALID_ENTITY_ID;
+    }
     return id;
 }
