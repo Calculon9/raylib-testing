@@ -31,6 +31,13 @@
 #include "world/target_resolver.h"              // TargetRef (primary selection payload)
 #include "ui/binding.h"                          // BindingValue / BIND_STRING
 #include <stdio.h>                               // snprintf for the read-only label text
+#include "system/ui/body3d_fields.h"           // The 3D Body card (sm.body.*)
+#include "world/world3d.h"                      // World3d_BodyOfId (the header of a 3D body)
+
+// The PHYS view's cards: the 2D Physics and Transform cards, and the 3D Body card shown in their place for a 3D body.
+static UIElement *s_sm_physics_card = NULL;
+static UIElement *s_sm_transform_card = NULL;
+static UIElement *s_sm_body3d_card = NULL;
 
 // ============================================================================
 // Module State
@@ -514,6 +521,12 @@ static UIBinding StateManager_ResolveBinding(const char *binding_string, UILoade
             .query_key = !strcmp(binding_string, "sm.header.sub") ? 1 : 0, // HEADER_KEY_SUB / _TITLE
             .value_type = BIND_STRING,
         };
+    }
+
+    // The 3D Body card (sm.body.*): the selected 3D body's fields (body3d_fields.c).
+    if (!strncmp(binding_string, "sm.body.", 8))
+    {
+        return Body3dFields_ResolveBinding(binding_string);
     }
 
     // STAGE 1: all other field values stay driven by the per-frame C refresh (RefreshPhysView
@@ -1508,6 +1521,23 @@ static BindingValue StateManager_QueryHeader(int key)
     int entity_count = PanelShared_CountKind(TARGET_KIND_ENTITY);
     TargetRef ref = { .kind = TARGET_KIND_NONE };
 
+    // A lone 3D body: named as such, with its slot and world.
+    World2d *body_world = NULL;
+    if (entity_count == 1 && PanelShared_PrimaryOfKind(TARGET_KIND_ENTITY, &ref) && World3d_BodyOfId(ref.as.entity, &body_world))
+    {
+        if (want_sub)
+        {
+            snprintf(out, out_bytes, "SLOT %u GEN %u WORLD %u", (unsigned)EntityId_GetSlotIndex(ref.as.entity),
+                     (unsigned)EntityId_GetGeneration(ref.as.entity),
+                     (unsigned)EntityId_GetSlotIndex(body_world->grid_space.object.id));
+        }
+        else
+        {
+            snprintf(out, out_bytes, "3D BODY #%d", (int)ref.as.entity);
+        }
+        return (BindingValue){ .type = BIND_STRING, .as.s = out };
+    }
+
     // A lone stale ref (entity deleted or destroyed) counts as no selection, like the field refresh.
     if (entity_count <= 0 || !PanelShared_PrimaryOfKind(TARGET_KIND_ENTITY, &ref) ||
         (entity_count == 1 && !StateManager_SelectedObject()))
@@ -1753,6 +1783,19 @@ static void StateManager_RegisterElements(UIElement *root)
 {
     // --- Header (title / sub-line / tint box) and tab row ---
     PanelShared_HeaderBind(&s_sm_ui.header, root, state_manager_panel->palette, "entity_header", "sm_header_title", "sm_header_sub");
+    // --- PHYS view cards (the 3D Body card replaces the other two for a 3D body), and its float fields' precision ---
+    s_sm_physics_card = StateManager_Find(root, "physics");
+    s_sm_transform_card = StateManager_Find(root, "transform");
+    s_sm_body3d_card = StateManager_Find(root, "body3d");
+    static const char *const s_body_float_ids[3] = {"sm_body_mass", "sm_body_restitution", "sm_body_friction"};
+    for (int i = 0; i < 3; i++)
+    {
+        UIElement *field = StateManager_Find(root, s_body_float_ids[i]);
+        if (field && field->data.textbox.binding)
+        {
+            field->data.textbox.binding->precision = 2; // The loader's default 0 would show whole numbers
+        }
+    }
     // --- Physics / geometry / gameplay textboxes (ALL re-acquired in Stage 1) ---
     s_sm_ui.mass_tbox                 = StateManager_Find(root, "sm_mass");
     s_sm_ui.restitution_tbox          = StateManager_Find(root, "sm_restitution");
@@ -2589,6 +2632,13 @@ void UpdateStateManagerSelectedObject(void)
     StateManager_ApplyLayout();
 
     Newtonoid2d *object = StateManager_SelectedObject();
+
+    // A 3D body shows its own card in place of the 2D Physics and Transform cards (its fields refresh through their
+    // bindings).
+    bool body = Body3dFields_SelectedBody() != NULL;
+    SetEnabledState(s_sm_body3d_card, body);
+    SetEnabledState(s_sm_physics_card, !body);
+    SetEnabledState(s_sm_transform_card, !body);
 
     RefreshPhysView(object);
     RefreshComponentsView(object);

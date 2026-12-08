@@ -1,0 +1,226 @@
+/**********************************************************************************************
+*
+BODY 3D FIELDS MODULE (implementation)
+*
+**********************************************************************************************/
+#include "system/ui/body3d_fields.h"
+
+#include <stdio.h>
+#include <string.h>
+#include "system/ui/panel_shared.h" // PanelShared_PrimaryOfKind
+#include "world/target_resolver.h"  // TargetRef
+#include "world/world3d.h"          // World3d_BodyOfId
+
+// The fields of the card, as binding keys.
+typedef enum Body3dField
+{
+    BODY3D_FIELD_SHAPE = 0,
+    BODY3D_FIELD_SIZE,
+    BODY3D_FIELD_POS,
+    BODY3D_FIELD_VEL,
+    BODY3D_FIELD_SPIN,
+    BODY3D_FIELD_MASS,
+    BODY3D_FIELD_RESTITUTION,
+    BODY3D_FIELD_FRICTION,
+    BODY3D_FIELD_STATE
+} Body3dField;
+
+// Text of the read-only fields (the query hands out a pointer into these).
+static char s_shape_text[32];
+static char s_state_text[32];
+
+Body3d *Body3dFields_SelectedBody(void)
+{
+    TargetRef ref;
+    return PanelShared_PrimaryOfKind(TARGET_KIND_ENTITY, &ref) ? World3d_BodyOfId(ref.as.entity, NULL) : NULL;
+}
+
+// The body's full size along its own axes: a box's extents, a sphere's diameter (in all three), a hull's footprint
+// reach across x and y and its height.
+static Vector3d BodySize(const Body3d *body)
+{
+    return VectorScale_3d(body->half_extents, 2.0f);
+}
+
+// Read one field of the selected body; BIND_NONE without one (the card is hidden then).
+static BindingValue Body3dFields_Query(int key)
+{
+    const Body3d *body = Body3dFields_SelectedBody();
+    if (!body)
+    {
+        return (BindingValue){.type = BIND_NONE};
+    }
+    switch ((Body3dField)key)
+    {
+    case BODY3D_FIELD_SHAPE:
+        if (body->shape == BODY3D_SHAPE_HULL)
+        {
+            snprintf(s_shape_text, sizeof s_shape_text, "Hull (%d corners)", body->hull_count);
+        }
+        else
+        {
+            snprintf(s_shape_text, sizeof s_shape_text, "%s", body->shape == BODY3D_SHAPE_BOX ? "Box" : "Sphere");
+        }
+        return (BindingValue){.type = BIND_STRING, .as.s = s_shape_text};
+    case BODY3D_FIELD_SIZE:
+        return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = BodySize(body)};
+    case BODY3D_FIELD_POS:
+        return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = body->position};
+    case BODY3D_FIELD_VEL:
+        return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = body->linear_velocity};
+    case BODY3D_FIELD_SPIN:
+        return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = body->angular_velocity};
+    case BODY3D_FIELD_MASS:
+        return (BindingValue){.type = BIND_FLOAT, .as.f = body->mass};
+    case BODY3D_FIELD_RESTITUTION:
+        return (BindingValue){.type = BIND_FLOAT, .as.f = body->restitution};
+    case BODY3D_FIELD_FRICTION:
+        return (BindingValue){.type = BIND_FLOAT, .as.f = body->friction};
+    case BODY3D_FIELD_STATE:
+        snprintf(s_state_text, sizeof s_state_text, "%s%s%s", body->asleep ? "asleep" : "awake",
+                 body->sensor ? ", sensor" : "", body->inv_mass <= 0.0f ? ", static" : "");
+        return (BindingValue){.type = BIND_STRING, .as.s = s_state_text};
+    default:
+        return (BindingValue){.type = BIND_NONE};
+    }
+}
+
+// Make the body again from `params` (Body3d_Make works the mass properties out), keeping its id. False (the body
+// unchanged) when the params are refused, so the field reverts.
+static bool RebuildBody(Body3d *body, const Body3dParams *params)
+{
+    Body3d rebuilt;
+    if (!Body3d_Make(params, &rebuilt))
+    {
+        return false;
+    }
+    rebuilt.id = body->id;
+    *body = rebuilt; // Awake (Body3d_Make makes an awake body)
+    return true;
+}
+
+// The params with the size `size` (full size, as BodySize): a box's half extents, a sphere's radius from x, a hull's
+// height from z and its footprint scaled so its reach across x and y matches. False for a size that is not positive.
+static bool ResizeParams(const Body3d *body, Vector3d size, Body3dParams *params)
+{
+    if (!(size.x > 0.0f) || !(size.y > 0.0f) || !(size.z > 0.0f))
+    {
+        return false;
+    }
+    Vector3d half = VectorScale_3d(size, 0.5f);
+    switch (body->shape)
+    {
+    case BODY3D_SHAPE_SPHERE:
+        params->half_extents = (Vector3d){half.x, half.x, half.x};
+        return true;
+    case BODY3D_SHAPE_BOX:
+        params->half_extents = half;
+        return true;
+    default:
+    {
+        // Scale the footprint about its centroid (at 0, 0) by the ratio of new to old reach on each axis.
+        float scale_x = (body->half_extents.x > 0.0f) ? half.x / body->half_extents.x : 1.0f;
+        float scale_y = (body->half_extents.y > 0.0f) ? half.y / body->half_extents.y : 1.0f;
+        for (int i = 0; i < params->hull_count; i++)
+        {
+            params->hull_points[i] = (Vector2d){params->hull_points[i].x * scale_x, params->hull_points[i].y * scale_y};
+        }
+        params->half_extents = (Vector3d){0.0f, 0.0f, half.z};
+        return true;
+    }
+    }
+}
+
+// Apply an edit to the selected body; false (the field reverts) for a wrong type, an invalid value or no body.
+static bool Body3dFields_Write(int key, BindingValue value)
+{
+    Body3d *body = Body3dFields_SelectedBody();
+    if (!body)
+    {
+        return false;
+    }
+    Body3dParams params = Body3d_ParamsOf(body);
+    switch ((Body3dField)key)
+    {
+    case BODY3D_FIELD_SIZE:
+        return value.type == BIND_VECTOR3D && ResizeParams(body, value.as.v3, &params) && RebuildBody(body, &params);
+    case BODY3D_FIELD_POS:
+    case BODY3D_FIELD_VEL:
+    case BODY3D_FIELD_SPIN:
+        if (value.type != BIND_VECTOR3D)
+        {
+            return false;
+        }
+        if (key == BODY3D_FIELD_POS)
+        {
+            params.position = value.as.v3;
+        }
+        else if (key == BODY3D_FIELD_VEL)
+        {
+            params.linear_velocity = value.as.v3;
+        }
+        else
+        {
+            params.angular_velocity = value.as.v3;
+        }
+        return RebuildBody(body, &params); // Validates the numbers; the mass properties come out the same
+    case BODY3D_FIELD_MASS:
+    case BODY3D_FIELD_RESTITUTION:
+    case BODY3D_FIELD_FRICTION:
+        if (value.type != BIND_FLOAT)
+        {
+            return false;
+        }
+        if (key == BODY3D_FIELD_MASS)
+        {
+            params.mass = value.as.f;
+        }
+        else if (key == BODY3D_FIELD_RESTITUTION)
+        {
+            params.restitution = value.as.f;
+        }
+        else
+        {
+            params.friction = value.as.f;
+        }
+        return RebuildBody(body, &params);
+    default:
+        return false; // Read-only
+    }
+}
+
+UIBinding Body3dFields_ResolveBinding(const char *binding_string)
+{
+    static const struct
+    {
+        const char *name;
+        Body3dField key;
+        BindingValueType type;
+        bool writable;
+    } bindings[] = {
+        {"sm.body.shape", BODY3D_FIELD_SHAPE, BIND_STRING, false},
+        {"sm.body.size", BODY3D_FIELD_SIZE, BIND_VECTOR3D, true},
+        {"sm.body.pos", BODY3D_FIELD_POS, BIND_VECTOR3D, true},
+        {"sm.body.vel", BODY3D_FIELD_VEL, BIND_VECTOR3D, true},
+        {"sm.body.spin", BODY3D_FIELD_SPIN, BIND_VECTOR3D, true},
+        {"sm.body.mass", BODY3D_FIELD_MASS, BIND_FLOAT, true},
+        {"sm.body.restitution", BODY3D_FIELD_RESTITUTION, BIND_FLOAT, true},
+        {"sm.body.friction", BODY3D_FIELD_FRICTION, BIND_FLOAT, true},
+        {"sm.body.state", BODY3D_FIELD_STATE, BIND_STRING, false},
+    };
+    for (size_t i = 0; binding_string && i < sizeof bindings / sizeof bindings[0]; i++)
+    {
+        if (!strcmp(binding_string, bindings[i].name))
+        {
+            return (UIBinding){
+                .kind = UI_BIND_SRC_QUERY,
+                .query = Body3dFields_Query,
+                .query_key = (int)bindings[i].key,
+                .value_type = bindings[i].type,
+                .write = bindings[i].writable ? Body3dFields_Write : NULL,
+                .write_key = (int)bindings[i].key,
+            };
+        }
+    }
+    return (UIBinding){.kind = UI_BIND_SRC_NONE};
+}

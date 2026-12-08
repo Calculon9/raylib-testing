@@ -36,6 +36,8 @@ static BindingType ResolveBindingType(DataType type)
         return BINDING_FLOAT;
     case VECTOR2D:
         return BINDING_VECTOR2D;
+    case VECTOR3D:
+        return BIND_VECTOR3D;
     case STRING64:
     case STRING128:
     case STRING256:

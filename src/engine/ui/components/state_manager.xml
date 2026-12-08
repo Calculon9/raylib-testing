@@ -84,6 +84,21 @@
             <TextField id="sm_basis_v" label="Basis v" type="vector2" io="safe" />
         </Container>
 
+        <!-- A 3D body (world3d.h): shown instead of the two cards above while the selection's primary is a 3D body. -->
+        <!-- Size is the full size (a sphere's diameter in x; a hull's footprint is scaled to the x and y given).   -->
+        <Container id="body3d" style="card" enabled="false">
+            <Label text="3D Body" style="title" />
+            <TextField id="sm_body_shape" label="Shape" io="readonly" binding="sm.body.shape" />
+            <TextField id="sm_body_size" label="Size" type="vector3" io="safe" binding="sm.body.size" />
+            <TextField id="sm_body_pos" label="Position" type="vector3" io="safe" binding="sm.body.pos" />
+            <TextField id="sm_body_vel" label="Velocity" type="vector3" io="safe" binding="sm.body.vel" />
+            <TextField id="sm_body_spin" label="Spin" type="vector3" io="safe" binding="sm.body.spin" />
+            <TextField id="sm_body_mass" label="Mass" type="float" io="safe" binding="sm.body.mass" />
+            <TextField id="sm_body_restitution" label="Restitution" type="float" io="safe" binding="sm.body.restitution" />
+            <TextField id="sm_body_friction" label="Friction" type="float" io="safe" binding="sm.body.friction" />
+            <TextField id="sm_body_state" label="State" io="readonly" binding="sm.body.state" />
+        </Container>
+
         <Button id="sm_delete" type="submit" text="DELETE" surface="danger" width="fill" height="fixed" />
     </View>
     <!-- ================= ATTRI view ================= -->

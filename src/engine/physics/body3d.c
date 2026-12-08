@@ -309,3 +309,25 @@ void Body3d_Wake(Body3d *body)
         body->sleep_timer = 0.0f;
     }
 }
+
+Body3dParams Body3d_ParamsOf(const Body3d *body)
+{
+    Body3dParams params = {.shape = body->shape,
+                           .half_extents = body->half_extents,
+                           .hull_count = body->hull_count,
+                           .position = body->position,
+                           .orientation = body->orientation,
+                           .linear_velocity = body->linear_velocity,
+                           .angular_velocity = body->angular_velocity,
+                           .mass = body->mass,
+                           .restitution = body->restitution,
+                           .friction = body->friction,
+                           .sensor = body->sensor,
+                           .fill_colour = body->fill_colour,
+                           .line_colour = body->line_colour};
+    for (int i = 0; i < body->hull_count && i < BODY3D_MAX_HULL_POINTS; i++)
+    {
+        params.hull_points[i] = body->hull_points[i];
+    }
+    return params;
+}

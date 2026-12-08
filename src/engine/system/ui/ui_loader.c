@@ -287,6 +287,7 @@ static BindingValueType UILoader_MapDataType(DataType type)
         case INT:       return BIND_INT;
         case FLOAT:     return BIND_FLOAT;
         case VECTOR2D:  return BIND_VECTOR2D;
+        case VECTOR3D:  return BIND_VECTOR3D;
         case STRING64:
         case STRING128:
         case STRING256: return BIND_STRING;
@@ -576,6 +577,8 @@ static DataType UILoader_ParseFieldDataType(const char *type_attr)
             return FLOAT;
         else if (!strcmp(type_attr, "vector2"))
             return VECTOR2D;
+        else if (!strcmp(type_attr, "vector3"))
+            return VECTOR3D;
         else if (!strcmp(type_attr, "text"))
             return STRING64; // Free text (for example a file path); up to 63 characters
     }
@@ -728,15 +731,16 @@ static UIBuildResult BuildTextField(mxml_node_t *node, UIElement *parent, const 
     if (!inline_field)
     {
         textbox->data.textbox.stacked_field = true;
-        if (data_type == VECTOR2D)
+        if (data_type == VECTOR2D || data_type == VECTOR3D)
         {
-            // Two control rows plus the standard stack gap; the label keeps a single control row so
-            // it sits level with the x box. Only a fixed-height row can be stacked.
+            // One control row per component (two or three) plus the standard stack gap between them; the label keeps
+            // a single control row so it sits level with the x box. Only a fixed-height row can be stacked.
             UIElement *label_cell = row->first_child;
             if (row->size.height_mode == AXIS_FIXED && label_cell)
             {
                 float control_height = row->size.dimensions.y;
-                row->size.dimensions.y = (2.0f * control_height) + ui_standard_stack_spacing.gap.y;
+                float rows = (data_type == VECTOR3D) ? 3.0f : 2.0f;
+                row->size.dimensions.y = (rows * control_height) + ((rows - 1.0f) * ui_standard_stack_spacing.gap.y);
                 label_cell->size.height_mode = AXIS_FIXED;
                 label_cell->size.dimensions.y = control_height;
                 textbox->data.textbox.stacked_vector = true;

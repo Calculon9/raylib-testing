@@ -353,28 +353,38 @@ typedef struct TextSpan
 
 // Split a formatted vector "(x,y)" into its two component spans, pointing into `text` (no copy).
 // The no-value placeholder (UI_NO_VALUE_TEXT) is shown in BOTH components; any other text without
-// a comma (for example "N/A") lands whole in `x_out` with an empty `y_out`.
-static void SplitVectorText(const char *text, TextSpan *x_out, TextSpan *y_out)
+// Split a vector's display text "(a,b)" or "(a,b,c)" into its count (2 or 3) components, brackets dropped. Text with
+// fewer commas (for example "N/A") lands whole in the first component; the no-value text is shown in every one.
+static void SplitVectorText(const char *text, TextSpan *out, int count)
 {
     const char *start = (text[0] == '(') ? text + 1 : text;
-    const char *comma = strchr(start, ',');
-    if (!comma)
+    const bool no_value = strcmp(text, UI_NO_VALUE_TEXT) == 0;
+    for (int i = 0; i < count; i++)
     {
-        *x_out = (TextSpan){text, strlen(text)};
-        *y_out = (strcmp(text, UI_NO_VALUE_TEXT) == 0) ? *x_out : (TextSpan){text, 0};
+        out[i] = no_value ? (TextSpan){text, strlen(text)} : (TextSpan){text, 0};
+    }
+    if (no_value || !strchr(start, ','))
+    {
+        out[0] = (TextSpan){text, strlen(text)};
         return;
     }
-    *x_out = (TextSpan){start, (size_t)(comma - start)};
-    size_t y_length = strlen(comma + 1);
-    // Drop the closing bracket of "(x,y)".
-    if (y_length > 0 && comma[y_length] == ')')
+    for (int i = 0; i < count; i++)
     {
-        y_length--;
+        const char *comma = (i + 1 < count) ? strchr(start, ',') : NULL;
+        size_t length = comma ? (size_t)(comma - start) : strlen(start);
+        // Drop the closing bracket of the last component.
+        if (!comma && length > 0 && start[length - 1] == ')')
+        {
+            length--;
+        }
+        out[i] = (TextSpan){start, length};
+        if (!comma)
+        {
+            return;
+        }
+        start = comma + 1;
     }
-    *y_out = (TextSpan){comma + 1, y_length};
-}
-
-// Draw `text` in the muted palette colour (muted_text, brown on cream) at a pixel position, clipped.
+}// Draw `text` in the muted palette colour (muted_text, brown on cream) at a pixel position, clipped.
 static void DrawMutedTextClipped(const char *text, Vector2d origin, UIClipRect clip)
 {
     Bitmap_Font font = FONT_MEDIUM_WITH_COLOUR(s_ui_palette->muted_text);
@@ -651,15 +661,17 @@ static void DrawTextAreaClipped(UIElement *e, UIClipRect clip)
 static void DrawStackedVectorClipped(UIElement *e, UIClipRect clip, DrawnBoxColours colours)
 {
     const UIBox full = e->screen_box;
+    // Two components (x, y) or three (x, y, z), one row each.
+    const int count = (e->data.textbox.data_type == VECTOR3D) ? 3 : 2;
     float row_height = ui_standard_control_size.dimensions.y * (float)s_ui_pixel_scale;
-    if (row_height * 2.0f > full.dimensions.y)
+    if (row_height * (float)count > full.dimensions.y)
     {
-        row_height = full.dimensions.y * 0.5f; // box shorter than two rows: share it equally
+        row_height = full.dimensions.y / (float)count; // box shorter than its rows: share it equally
     }
 
-    TextSpan components[2];
-    SplitVectorText(e->data.textbox.text.string, &components[0], &components[1]);
-    static const char *prefixes[2] = {"x", "y"};
+    TextSpan components[3];
+    SplitVectorText(e->data.textbox.text.string, components, count);
+    static const char *prefixes[3] = {"x", "y", "z"};
 
     // Metrics shared by both rows: the scaled value font, the prefix inset and the value shift.
     Bitmap_Font font = e->data.textbox.font;
@@ -668,11 +680,12 @@ static void DrawStackedVectorClipped(UIElement *e, UIClipRect clip, DrawnBoxColo
     const float inset = TextInsetPx(e);
     const float shift = UI_VECTOR_PREFIX_ADVANCE_PX * (float)s_ui_pixel_scale;
 
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < count; i++)
     {
-        // Row 0 sits at the top of the box and row 1 at the bottom; the spare height is the gap.
+        // The first row sits at the top of the box and the last at the bottom; the spare height is shared out as the
+        // gaps between them.
         UIBox row = {
-            {full.coords.x, full.coords.y + (float)i * (full.dimensions.y - row_height)},
+            {full.coords.x, full.coords.y + (float)i * (full.dimensions.y - row_height) / (float)(count - 1)},
             {full.dimensions.x, row_height}};
         DrawElementBoxClipped(e, row, clip, colours);
 

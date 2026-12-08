@@ -33,7 +33,8 @@ typedef enum
     VECTOR2D,
     STRING64,
     STRING128,
-    STRING256
+    STRING256,
+    VECTOR3D // A 3D vector (x, y, z): type="vector3" fields, shown as three stacked component boxes
 } DataType;
 
 typedef struct TextboxField

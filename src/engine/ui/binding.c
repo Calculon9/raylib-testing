@@ -38,6 +38,24 @@ static bool ParseVector2d(const char *text, Vector2d *out_vector)
     return true;
 }
 
+// Parse a 3D vector as "(x,y,z)" or "x,y,z".
+static bool ParseVector3d(const char *text, Vector3d *out_vector)
+{
+    if (!text || !out_vector)
+    {
+        return false;
+    }
+    Vector3d parsed = {0};
+    bool valid_parse = (sscanf(text, "(%f,%f,%f)", &parsed.x, &parsed.y, &parsed.z) == 3) ||
+                       (sscanf(text, "%f,%f,%f", &parsed.x, &parsed.y, &parsed.z) == 3);
+    if (!valid_parse)
+    {
+        return false;
+    }
+    *out_vector = parsed;
+    return true;
+}
+
 Binder *Binder_Create(BindingType type, void *target, ValidatorFn validator, void *user_data)
 {
     Binder *b = AllocBinder();
@@ -60,7 +78,8 @@ void Binder_Destroy(Binder *b)
 //------------------------------------------------------------------------------------------
 
 // FORMAT: value -> text buffer. Dispatches by type to the leaf format primitives so there is
-// exactly ONE home per format string (INT "%d", FLOAT "%.<precision>f", VECTOR2D "(%.2f,%.2f)").
+// exactly ONE home per format string (INT "%d", FLOAT "%.<precision>f", VECTOR2D "(%.2f,%.2f)", VECTOR3D
+// "(%.2f,%.2f,%.2f)").
 bool Binding_FormatValue(BindingValue value, int precision, char *out, size_t out_bytes)
 {
     if (!out || out_bytes == 0)
@@ -78,6 +97,9 @@ bool Binding_FormatValue(BindingValue value, int precision, char *out, size_t ou
         return true;
     case BIND_VECTOR2D:
         PipelineVectorToText(value.as.v, out, out_bytes);
+        return true;
+    case BIND_VECTOR3D:
+        snprintf(out, out_bytes, "(%.2f,%.2f,%.2f)", value.as.v3.x, value.as.v3.y, value.as.v3.z);
         return true;
     case BIND_STRING:
     {
@@ -163,6 +185,19 @@ bool Binding_ParseText(const char *text, BindingValueType type,
         out->type = BIND_VECTOR2D;
         return true;
     }
+    case BIND_VECTOR3D:
+    {
+        if (validator)
+        {
+            if (!validator(text, &out->as.v3, validator_ctx)) return false;
+        }
+        else if (!ParseVector3d(text, &out->as.v3))
+        {
+            return false;
+        }
+        out->type = BIND_VECTOR3D;
+        return true;
+    }
     case BIND_STRING:
     {
         // STRING is non-owning: point the value at the caller's source text. A validator, if
@@ -214,6 +249,10 @@ BindingValue Binding_ReadSource(const BindingSource *src)
             value.as.v = *(Vector2d *)src->address;
             value.type = BIND_VECTOR2D;
             break;
+        case BIND_VECTOR3D:
+            value.as.v3 = *(Vector3d *)src->address;
+            value.type = BIND_VECTOR3D;
+            break;
         case BIND_STRING:
             value.as.s = (const char *)src->address;
             value.type = BIND_STRING;
@@ -264,6 +303,9 @@ bool Binding_WriteSink(const BindingSink *sink, BindingValue value)
             return true;
         case BIND_VECTOR2D:
             *(Vector2d *)sink->address = value.as.v;
+            return true;
+        case BIND_VECTOR3D:
+            *(Vector3d *)sink->address = value.as.v3;
             return true;
         case BIND_STRING:
         {

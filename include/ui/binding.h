@@ -20,6 +20,7 @@ typedef enum BindingValueType
     BIND_FLOAT,
     BIND_VECTOR2D,
     BIND_STRING,
+    BIND_VECTOR3D, // Added after STRING so the historic values 0..4 stay as they are
 } BindingValueType;
 
 // ---- Back-compat aliases (identical integer values 0..4; no behaviour change) -----------
@@ -74,6 +75,7 @@ typedef struct BindingValue
         int i;
         float f;
         Vector2d v;    // complete type (binding.h includes math/cvectors.h)
+        Vector3d v3;   // BIND_VECTOR3D
         const char *s; // non-owning; points into caller storage for the duration of a call
     } as;
 } BindingValue;
