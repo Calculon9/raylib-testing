@@ -1787,8 +1787,9 @@ static void StateManager_RegisterElements(UIElement *root)
     s_sm_physics_card = StateManager_Find(root, "physics");
     s_sm_transform_card = StateManager_Find(root, "transform");
     s_sm_body3d_card = StateManager_Find(root, "body3d");
-    static const char *const s_body_float_ids[3] = {"sm_body_mass", "sm_body_restitution", "sm_body_friction"};
-    for (int i = 0; i < 3; i++)
+    static const char *const s_body_float_ids[4] = {"sm_body_mass", "sm_body_restitution", "sm_body_friction",
+                                                    "sm_body_emissive"};
+    for (int i = 0; i < 4; i++)
     {
         UIElement *field = StateManager_Find(root, s_body_float_ids[i]);
         if (field && field->data.textbox.binding)

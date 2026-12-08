@@ -287,6 +287,7 @@ static bool Body3dParamsOfEntity(const Newtonoid2d *entity, int shape3d, Vector2
     params.sensor = (entity->capabilities & ENTITY_CAPABILITY_SENSOR) != 0;
     params.fill_colour = entity->fill_colour;
     params.line_colour = entity->line_colour;
+    params.emissive = entity->emissive;
     *out = params;
     return true;
 }

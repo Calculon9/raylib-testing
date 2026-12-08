@@ -56,6 +56,7 @@ typedef struct Body3d
     float sleep_timer;          // Seconds it has been slow enough to sleep
     ColourRgba fill_colour;
     ColourRgba line_colour;
+    float emissive;             // Glow (0 .. NEWTONOID_MAX_EMISSIVE): above 0 it is drawn unlit, in its own colours
 } Body3d;
 
 // Settings of a new body.
@@ -75,6 +76,7 @@ typedef struct Body3dParams
     bool sensor;
     ColourRgba fill_colour;
     ColourRgba line_colour;
+    float emissive;        // As in Body3d (0 = lit as usual)
 } Body3dParams;
 
 // A body from its params, with its mass properties worked out from the shape as a solid of uniform density (sphere:
@@ -108,6 +110,15 @@ void Body3d_ApplyImpulse(Body3d *body, Vector3d impulse, Vector3d point, const B
 // The params that make `body` again (Body3d_Make(Body3d_ParamsOf(b)) gives the same body, id and sleep state aside):
 // for changing a size, mass or material and having the mass properties worked out again.
 Body3dParams Body3d_ParamsOf(const Body3d *body);
+
+// Most corners of a body's outline seen from above (Body3d_OutlineFromAbove).
+#define BODY3D_MAX_OUTLINE_POINTS (2 * BODY3D_MAX_HULL_POINTS)
+
+// The body's outline seen from straight above (world-local x, y; convex, counter-clockwise) and the heights of its
+// lowest and highest points: a box's or hull's corners projected and wrapped in their convex hull, a sphere as a
+// 16-sided circle. Returns the corner count (0 when it has no area from above). For its shadow on the floor.
+int Body3d_OutlineFromAbove(const Body3d *body, Vector2d out_points[BODY3D_MAX_OUTLINE_POINTS], float *out_base,
+                            float *out_top);
 
 // Wake a sleeping body (its sleep timer restarts). Safe on an awake body.
 void Body3d_Wake(Body3d *body);

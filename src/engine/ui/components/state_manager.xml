@@ -97,6 +97,10 @@
             <TextField id="sm_body_restitution" label="Restitution" type="float" io="safe" binding="sm.body.restitution" />
             <TextField id="sm_body_friction" label="Friction" type="float" io="safe" binding="sm.body.friction" />
             <TextField id="sm_body_state" label="State" io="readonly" binding="sm.body.state" />
+            <!-- LOOK: as the COMP view's LOOK card for a 2D entity (colours as text: #RRGGBB or a name). -->
+            <TextField id="sm_body_fill" label="Fill" type="text" io="safe" binding="sm.body.fill" />
+            <TextField id="sm_body_line" label="Line" type="text" io="safe" binding="sm.body.line" />
+            <TextField id="sm_body_emissive" label="Emissive" type="float" io="safe" binding="sm.body.emissive" />
         </Container>
 
         <Button id="sm_delete" type="submit" text="DELETE" surface="danger" width="fill" height="fixed" />

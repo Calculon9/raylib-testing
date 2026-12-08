@@ -10,6 +10,8 @@ BODY 3D FIELDS MODULE (implementation)
 #include "system/ui/panel_shared.h" // PanelShared_PrimaryOfKind
 #include "world/target_resolver.h"  // TargetRef
 #include "world/world3d.h"          // World3d_BodyOfId
+#include "colour/colour.h"          // Colour_ParseText / Colour_FormatText (the LOOK colours)
+#include "physics/newtonoid.h"     // NEWTONOID_MAX_EMISSIVE
 
 // The fields of the card, as binding keys.
 typedef enum Body3dField
@@ -22,12 +24,17 @@ typedef enum Body3dField
     BODY3D_FIELD_MASS,
     BODY3D_FIELD_RESTITUTION,
     BODY3D_FIELD_FRICTION,
-    BODY3D_FIELD_STATE
+    BODY3D_FIELD_STATE,
+    BODY3D_FIELD_FILL,     // LOOK: the fill colour as text ("#RRGGBB" or a name, Colour_ParseText)
+    BODY3D_FIELD_LINE,     // LOOK: the edge colour
+    BODY3D_FIELD_EMISSIVE  // LOOK: the glow, 0 .. NEWTONOID_MAX_EMISSIVE
 } Body3dField;
 
 // Text of the read-only fields (the query hands out a pointer into these).
 static char s_shape_text[32];
 static char s_state_text[32];
+static char s_fill_text[16];
+static char s_line_text[16];
 
 Body3d *Body3dFields_SelectedBody(void)
 {
@@ -80,6 +87,14 @@ static BindingValue Body3dFields_Query(int key)
         snprintf(s_state_text, sizeof s_state_text, "%s%s%s", body->asleep ? "asleep" : "awake",
                  body->sensor ? ", sensor" : "", body->inv_mass <= 0.0f ? ", static" : "");
         return (BindingValue){.type = BIND_STRING, .as.s = s_state_text};
+    case BODY3D_FIELD_FILL:
+        Colour_FormatText(body->fill_colour, s_fill_text, sizeof s_fill_text);
+        return (BindingValue){.type = BIND_STRING, .as.s = s_fill_text};
+    case BODY3D_FIELD_LINE:
+        Colour_FormatText(body->line_colour, s_line_text, sizeof s_line_text);
+        return (BindingValue){.type = BIND_STRING, .as.s = s_line_text};
+    case BODY3D_FIELD_EMISSIVE:
+        return (BindingValue){.type = BIND_FLOAT, .as.f = body->emissive};
     default:
         return (BindingValue){.type = BIND_NONE};
     }
@@ -184,6 +199,25 @@ static bool Body3dFields_Write(int key, BindingValue value)
             params.friction = value.as.f;
         }
         return RebuildBody(body, &params);
+    case BODY3D_FIELD_FILL:
+    case BODY3D_FIELD_LINE:
+    {
+        // The look changes nothing in the physics: set in place, no rebuild.
+        ColourRgba colour;
+        if (value.type != BIND_STRING || !Colour_ParseText(value.as.s, &colour))
+        {
+            return false;
+        }
+        *(key == BODY3D_FIELD_FILL ? &body->fill_colour : &body->line_colour) = colour;
+        return true;
+    }
+    case BODY3D_FIELD_EMISSIVE:
+        if (value.type != BIND_FLOAT || !(value.as.f >= 0.0f) || value.as.f > NEWTONOID_MAX_EMISSIVE)
+        {
+            return false;
+        }
+        body->emissive = value.as.f;
+        return true;
     default:
         return false; // Read-only
     }
@@ -207,6 +241,9 @@ UIBinding Body3dFields_ResolveBinding(const char *binding_string)
         {"sm.body.restitution", BODY3D_FIELD_RESTITUTION, BIND_FLOAT, true},
         {"sm.body.friction", BODY3D_FIELD_FRICTION, BIND_FLOAT, true},
         {"sm.body.state", BODY3D_FIELD_STATE, BIND_STRING, false},
+        {"sm.body.fill", BODY3D_FIELD_FILL, BIND_STRING, true},
+        {"sm.body.line", BODY3D_FIELD_LINE, BIND_STRING, true},
+        {"sm.body.emissive", BODY3D_FIELD_EMISSIVE, BIND_FLOAT, true},
     };
     for (size_t i = 0; binding_string && i < sizeof bindings / sizeof bindings[0]; i++)
     {

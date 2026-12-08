@@ -40,4 +40,13 @@ float Launcher_MuzzleDistance(const Newtonoid2d *shooter, const LauncherComponen
 // `shooter` may be invalidated by the call (the world's object array can reallocate).
 EntityId Launcher_Fire(World2d *world, Newtonoid2d *shooter, bool cursor_valid, Vector2d cursor_world);
 
+// Fire the launcher of the 3D body `shooter_id` (world/world3d.h) once, by the same rules: the direction along the
+// floor (LOCAL: the body's own x axis seen from above; CURSOR: towards `cursor_local`, a world-local floor point,
+// when `cursor_valid`; TARGET: towards the target body or entity), turned by aim_angle about z and raised by the
+// elevation, the launch speed from the muzzle energy, the shooter's own velocity added, recoil, cooldown. The shot is
+// a sphere body as wide as the template's shape, carrying the template's DamageComponent and a ProjectileComponent
+// owned by the shooter (so the shared damage rules apply), spawned just outside the shooter. Returns its id, or
+// INVALID_ENTITY_ID when nothing was fired.
+EntityId Launcher_FireBody3d(World2d *world, EntityId shooter_id, bool cursor_valid, Vector2d cursor_local);
+
 #endif

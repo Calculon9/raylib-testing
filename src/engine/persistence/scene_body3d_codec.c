@@ -6,7 +6,7 @@ The bodies of a 3D world (world/world3d.h) in a scene file: a "bodies" array bes
 object per line, in body order:
   {"sid":12,"shape":"box","half":[x,y,z],"hull":[[x,y],...],"pos":[x,y,z],"rot":[x,y,z,w],"vel":[x,y,z],
    "spin":[x,y,z],"mass":1,"restitution":0.3,"friction":0.5,"sensor":true,"asleep":true,"sleep_timer":0.3,
-   "fill":[r,g,b,a],"line":[r,g,b,a],"components":{...}}
+   "fill":[r,g,b,a],"line":[r,g,b,a],"emissive":1,"components":{...}}  ("emissive" only when above 0)
   - "shape" is "sphere" (half [r, r, r]), "box" (half extents) or "hull" (half [x, y] the footprint's reach, which is
     worked out again on load, and z half the height; "hull" lists the footprint, centred on its centroid);
   - "mass" 0 is a static body; "sensor" and "asleep" are written only when true;
@@ -105,6 +105,11 @@ static void WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
     SceneWrite_Colour(ctx, body->fill_colour);
     SceneWrite_Printf(ctx, ",\"line\":");
     SceneWrite_Colour(ctx, body->line_colour);
+    if (body->emissive > 0.0f)
+    {
+        SceneWrite_Printf(ctx, ",\"emissive\":");
+        SceneWrite_Float(ctx, body->emissive);
+    }
     SceneComponentCodec_Write(ctx, body->id);
     SceneWrite_Printf(ctx, "}");
 }
@@ -204,6 +209,7 @@ static bool ParseBody(SceneLoadCtx *ctx, const cJSON *json, SceneBody3dRecord *o
         !SceneJson_Float(json, "friction", &p->friction, 0.5f) || !SceneJson_Bool(json, "sensor", &sensor, false) ||
         !SceneJson_Bool(json, "asleep", &out->asleep, false) ||
         !SceneJson_Float(json, "sleep_timer", &out->sleep_timer, 0.0f) ||
+        !SceneJson_Float(json, "emissive", &p->emissive, 0.0f) ||
         !SceneJson_Colour(json, "fill", &p->fill_colour, (ColourRgba){200, 200, 200, 255}) ||
         !SceneJson_Colour(json, "line", &p->line_colour, (ColourRgba){40, 32, 28, 255}))
     {

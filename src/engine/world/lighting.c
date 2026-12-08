@@ -8,6 +8,7 @@
 #include "entities/extrusion.h" // ExtrusionComponent (a shadow caster's height)
 #include "entities/sprite.h"    // SpriteComponent_HasTexture (a sprite replaces the solid)
 #include "math/geometry.h"      // MAX_SHAPE_VERTICES, IsPointInPolygon, Polygon_Triangulate
+#include "world/world3d.h"     // A 3D body carrying a point light
 
 // Room for the lights a scene is expected to hold (one per world, a handful of worlds). A scene with more lights than
 // this still works: the first MAX_LIGHT_CANDIDATES are considered.
@@ -101,6 +102,31 @@ static void CollectWorldPointLights(EntityId world_id, SceneLight *scene)
     {
         const LightComponent *light = NULL;
         const Newtonoid2d *entity = NULL;
+        // A 3D body's light shines from its centre, raised or lowered by its anchor (BASE: the bottom of its height,
+        // MIDDLE: its centre, TOP: its top) and the height offset, as a 2D entity's does up its extrusion.
+        World2d *body_world = NULL;
+        const Body3d *body = World3d_BodyOfId(light_entities[i], &body_world);
+        if (body)
+        {
+            light = EntityRegistry_GetLight(light_entities[i]);
+            if (body_world->grid_space.object.id != world_id || !light || light->type != LIGHT_TYPE_POINT ||
+                !(light->intensity > 0.0f))
+            {
+                continue;
+            }
+            float anchor = (light->anchor == LIGHT_ANCHOR_TOP) ? body->half_extents.z
+                                                               : (light->anchor == LIGHT_ANCHOR_BASE ? -body->half_extents.z : 0.0f);
+            float scale = light->intensity / 255.0f;
+            scene->points[scene->point_count++] =
+                (ScenePointLight){.position = {body->position.x, body->position.y},
+                                  .height = fmaxf(0.0f, body->position.z + anchor + light->height_offset),
+                                  .radius = light->radius,
+                                  .red = (float)light->colour.r * scale,
+                                  .green = (float)light->colour.g * scale,
+                                  .blue = (float)light->colour.b * scale,
+                                  .entity_id = light_entities[i]};
+            continue;
+        }
         if (EntityRegistry_GetEntityWorldId(light_entities[i]) != world_id ||
             !Lighting_IsLivePointLight(light_entities[i], &light, &entity))
         {
@@ -199,18 +225,49 @@ static Vector2d ShadowLanding(Vector2d point, float point_height, Vector2d centr
     return (Vector2d){centre.x + ((point.x - centre.x) * scale), centre.y + ((point.y - centre.y) * scale)};
 }
 
-bool Lighting_LightCastsShadows(const World2d *world, Vector2d centre, float height, float radius)
+// A 3D body as a shadow caster (its outline from above and its lowest and highest points, Body3d_OutlineFromAbove),
+// by the same rules as a solid: not a sensor, in reach, its bottom below the light, and not round the light and rising
+// above it.
+static bool ShadowCasterOfBody(const Body3d *body, Vector2d centre, float height, float radius, ShadowCaster *out)
 {
-    ShadowCaster caster;
-    Newtonoid2d *entity;
-    LArray_ForEach((LArray *)&world->objects, Newtonoid2d *, entity)
+    Vector2d offset = {body->position.x - centre.x, body->position.y - centre.y};
+    float reach = radius + Body3d_BoundingRadius(body);
+    if (body->sensor || (offset.x * offset.x) + (offset.y * offset.y) > reach * reach)
     {
-        if (ShadowCasterOf(entity, centre, height, radius, &caster))
+        return false;
+    }
+    out->count = Body3d_OutlineFromAbove(body, out->footprint, &out->base, &out->top);
+    out->base = fmaxf(out->base, 0.0f); // A body sunk a hair into the floor shades from the floor up
+    return out->count >= 3 && out->base < height &&
+           !(out->top >= height && IsPointInPolygon(centre, out->footprint, ZERO_VECTOR_2D, out->count));
+}
+
+// The next shadow caster of `world` after `*cursor` (start it at 0): its solids (world->objects) first, then, in a 3D
+// world, its bodies. False when there are no more.
+static bool NextShadowCaster(const World2d *world, int *cursor, Vector2d centre, float height, float radius,
+                             ShadowCaster *out)
+{
+    const int entity_count = world->objects.count;
+    const int body_count = world->world3d ? World3d_BodyCount(world->world3d) : 0;
+    while (*cursor < entity_count + body_count)
+    {
+        int index = (*cursor)++;
+        bool found = (index < entity_count)
+                         ? ShadowCasterOf(&((const Newtonoid2d *)world->objects.items)[index], centre, height, radius, out)
+                         : ShadowCasterOfBody(&World3d_Bodies(world->world3d)[index - entity_count], centre, height, radius, out);
+        if (found)
         {
             return true;
         }
     }
     return false;
+}
+
+bool Lighting_LightCastsShadows(const World2d *world, Vector2d centre, float height, float radius)
+{
+    ShadowCaster caster;
+    int cursor = 0;
+    return NextShadowCaster(world, &cursor, centre, height, radius, &caster);
 }
 
 // A caster's shadow is everything its footprint sweeps as it is scaled from where its base lands to where its top
@@ -227,13 +284,9 @@ void Lighting_ForEachShadowRegion(const World2d *world, Vector2d centre, float h
     }
     const float far = 2.0f * radius;
     ShadowCaster caster;
-    Newtonoid2d *entity;
-    LArray_ForEach((LArray *)&world->objects, Newtonoid2d *, entity)
+    int cursor = 0;
+    while (NextShadowCaster(world, &cursor, centre, height, radius, &caster))
     {
-        if (!ShadowCasterOf(entity, centre, height, radius, &caster))
-        {
-            continue;
-        }
         const int count = caster.count;
         Vector2d base[MAX_SHAPE_VERTICES];
         Vector2d top[MAX_SHAPE_VERTICES];

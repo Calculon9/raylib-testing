@@ -12,6 +12,7 @@
 #include "world/universe.h"
 #include "world/world.h"
 #include "world/world_internal.h"
+#include "world/world3d.h" // Launcher_FireBody3d: 3D bodies
 
 #define LAUNCHER_DIRECTION_EPSILON 0.0001f // Smallest vector length treated as a direction
 
@@ -237,4 +238,135 @@ EntityId Launcher_Fire(World2d *world, Newtonoid2d *shooter, bool cursor_valid, 
         fired_launcher->cooldown_remaining = fired_launcher->cooldown;
     }
     return projectile_id;
+}
+
+// The horizontal unit direction of a 3D body's next shot (before aim_angle): see Launcher_FireBody3d. False when the
+// body's x axis points straight up or down (no direction along the floor) and no other rule gives one.
+static bool Launcher_Body3dBaseDirection(const Body3d *shooter, const LauncherComponent *launcher, bool cursor_valid,
+                                         Vector2d cursor_local, Vector2d *out_dir)
+{
+    // LOCAL (and every fallback): the body's own x axis, seen from above.
+    Vector3d axis = Quaternion_RotateVector(shooter->orientation, (Vector3d){1.0f, 0.0f, 0.0f});
+    Vector2d base = VectorNormalize_2d((Vector2d){axis.x, axis.y});
+    bool have = VectorMagnitude_2d(base) > LAUNCHER_DIRECTION_EPSILON;
+    const Vector2d here = {shooter->position.x, shooter->position.y};
+    Vector2d aim_point = here;
+    bool aimed = false;
+    if (launcher->aim_mode == LAUNCHER_AIM_CURSOR && cursor_valid)
+    {
+        aim_point = cursor_local;
+        aimed = true;
+    }
+    else if (launcher->aim_mode == LAUNCHER_AIM_TARGET && launcher->target_id != shooter->id)
+    {
+        // The target: a 3D body of the same world, by its generation-checked id.
+        World2d *target_world = NULL;
+        const Body3d *target = World3d_BodyOfId(launcher->target_id, &target_world);
+        if (target)
+        {
+            aim_point = (Vector2d){target->position.x, target->position.y};
+            aimed = true;
+        }
+    }
+    if (aimed)
+    {
+        Vector2d towards = VectorNormalize_2d(VectorDiff_2d(aim_point, here));
+        if (VectorMagnitude_2d(towards) > LAUNCHER_DIRECTION_EPSILON)
+        {
+            base = towards;
+            have = true;
+        }
+    }
+    *out_dir = base;
+    return have;
+}
+
+EntityId Launcher_FireBody3d(World2d *world, EntityId shooter_id, bool cursor_valid, Vector2d cursor_local)
+{
+    World2d *shooter_world = NULL;
+    const Body3d *shooter = World3d_BodyOfId(shooter_id, &shooter_world);
+    LauncherComponent *launcher = EntityRegistry_GetLauncher(shooter_id);
+    if (!shooter || shooter_world != world || !launcher || launcher->cooldown_remaining > 0.0f ||
+        EntityRegistry_GetProjectile(shooter_id))
+    {
+        return INVALID_ENTITY_ID; // Not a body here, no launcher, cooling down, or itself a shot
+    }
+    Vector2d base;
+    if (!Launcher_Body3dBaseDirection(shooter, launcher, cursor_valid, cursor_local, &base))
+    {
+        LOG_WARN("Cannot fire from body %d without an aim direction.\n", shooter_id);
+        return INVALID_ENTITY_ID;
+    }
+    // aim_angle turns the direction about z; elevation raises it out of the floor plane.
+    Vector2d along = VectorNormalize_2d(Launcher_RotateVector(base, launcher->aim_angle));
+    const float elevation = launcher->elevation;
+    const Vector3d direction = {along.x * cosf(elevation), along.y * cosf(elevation), sinf(elevation)};
+
+    // The template (an unknown one falls back to the bolt) and its launch speed, as for a 2D shooter.
+    ProjectileType type = launcher->projectile_type;
+    const ProjectileDefinition *definition = Projectile_GetDefinition(type);
+    if (!definition)
+    {
+        type = PROJECTILE_TEMPLATE_BOLT;
+        definition = Projectile_GetDefinition(type);
+    }
+    const float launch_speed = Projectile_LaunchSpeed(definition, launcher->muzzle_energy);
+    if (launch_speed <= 0.0f)
+    {
+        return INVALID_ENTITY_ID;
+    }
+
+    // The shot: a sphere as wide as the template's shape, just outside the shooter along the direction.
+    const NewtonoidPrimitiveParams *shape = &definition->primitive_params;
+    float radius = fmaxf(0.5f * fmaxf(shape->dimensions.x, shape->dimensions.y), shape->radius);
+    radius = fmaxf(radius, 0.03f);
+    float muzzle = (launcher->muzzle_distance > 0.0f) ? launcher->muzzle_distance
+                                                      : Body3d_BoundingRadius(shooter) + radius + 0.05f;
+    Body3dParams params = {.shape = BODY3D_SHAPE_SPHERE,
+                           .half_extents = {radius, 0.0f, 0.0f},
+                           .position = VectorSum_3d(shooter->position, VectorScale_3d(direction, muzzle)),
+                           .orientation = IDENTITY_QUATERNION,
+                           .linear_velocity = VectorSum_3d(shooter->linear_velocity, VectorScale_3d(direction, launch_speed)),
+                           .mass = definition->mass,
+                           .restitution = 0.3f,
+                           .friction = 0.5f,
+                           .fill_colour = definition->fill_colour,
+                           .line_colour = definition->line_colour};
+    Body3d shot;
+    if (!Body3d_Make(&params, &shot))
+    {
+        return INVALID_ENTITY_ID;
+    }
+
+    // Its id carries the template's damage and a projectile component owned by the shooter, for the shared rules.
+    EntityId shot_id = EntityRegistry_AllocateId();
+    DamageComponent damage;
+    ProjectileComponent projectile;
+    ProjectileComponentParams projectile_params = definition->projectile;
+    projectile_params.owner_id = shooter_id;
+    projectile_params.template_id = type;
+    bool ready = shot_id != INVALID_ENTITY_ID && DamageComponent_Initialise(&damage, &definition->damage) &&
+                 EntityRegistry_AttachDamage(shot_id, &damage) &&
+                 ProjectileComponent_Initialise(&projectile, &projectile_params) &&
+                 EntityRegistry_AttachProjectile(shot_id, &projectile) &&
+                 World3d_AddBodyWithId(world, &shot, shot_id) != INVALID_ENTITY_ID;
+    if (!ready)
+    {
+        if (shot_id != INVALID_ENTITY_ID)
+        {
+            EntityRegistry_ReleaseId(shot_id); // Also removes whatever was attached
+        }
+        return INVALID_ENTITY_ID;
+    }
+
+    // Recoil (the shooter may have moved in the bodies array: re-resolve) and the cooldown.
+    Body3d *recoiling = World3d_BodyOfId(shooter_id, NULL);
+    if (recoiling && recoiling->inv_mass > 0.0f && launcher->recoil_factor != 0.0f)
+    {
+        Vector3d kick = VectorScale_3d(direction, -launcher->recoil_factor * definition->mass * launch_speed * recoiling->inv_mass);
+        recoiling->linear_velocity = VectorSum_3d(recoiling->linear_velocity, kick);
+        Body3d_Wake(recoiling);
+    }
+    launcher->cooldown_remaining = launcher->cooldown;
+    return shot_id;
 }

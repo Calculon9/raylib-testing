@@ -15,5 +15,8 @@ typedef struct World2d World2d;
 // Tick the lifetime_remaining of every projectile in a world by delta_time seconds and consume those that
 // reach zero. Called once per UpdateWorld step, so a paused world (which is not stepped) does not age.
 void ProjectileSystem_Update(World2d *world, float delta_time);
+// The same for the bodies of a 3D world (world/world3d.h), once per frame the world runs: an expired shot is removed
+// (World3d_RemoveBody, after the walk). A 3D shot does not land (it bounces off the floor like any body).
+void ProjectileSystem_UpdateWorld3d(World2d *world, float delta_time);
 
 #endif

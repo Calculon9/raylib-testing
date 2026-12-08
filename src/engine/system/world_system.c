@@ -34,6 +34,8 @@
 #include "persistence/scene_io.h" // SceneIO_Service, SceneIO_RequestSave (Ctrl+S)
 #include "world/world3d.h"        // 3D worlds: World3d_Update, the Ctrl+Alt+3 demo
 #include "system/entities/damage_system.h" // DamageSystem_UpdateWorld3d (3D worlds' hits)
+#include "system/entities/launcher_system.h" // LauncherSystem_UpdateWorld3d
+#include "system/entities/projectile_system.h" // ProjectileSystem_UpdateWorld3d
 #include "system/universe_system.h" // CreateNewWorld_Preset (the Ctrl+Alt+3 demo)
 #include "system/frame_profiler.h" // PROFILER
 
@@ -509,8 +511,11 @@ static void UpdateWorldSimulation(bool step_requested)
             {
                 // The 3D engine runs fixed steps from the frame's time (it keeps what is left over); a debug step
                 // of a paused world advances it by exactly one.
-                World3d_Update(world, paused ? WORLD3D_FIXED_STEP : frame_counter.delta_time);
+                float world_dt = paused ? WORLD3D_FIXED_STEP : frame_counter.delta_time;
+                World3d_Update(world, world_dt);
                 DamageSystem_UpdateWorld3d(world); // Its touches through the shared damage rules
+                LauncherSystem_UpdateWorld3d(world, world_dt);   // Launcher cooldowns of its bodies
+                ProjectileSystem_UpdateWorld3d(world, world_dt); // Its shots' lifetimes
                 continue;
             }
             // Clamp the step so a slow frame cannot launch entities through one-cell walls.
@@ -610,6 +615,30 @@ static InputRouteResult TryHandleFireProjectile(const InputFrame *input, InputRo
     {
         // Re-resolve through the generation-checked registry immediately before firing: an earlier
         // shot in this loop may have changed the world (reallocation, or a deletion).
+        // A 3D body fires 3D shots (Launcher_FireBody3d), aimed with the pointer where it meets its world's floor.
+        World2d *body_world = NULL;
+        if (World3d_BodyOfId(shooter_ids[index], &body_world))
+        {
+            if (!EntityRegistry_GetLauncher(shooter_ids[index]))
+            {
+                continue;
+            }
+            any_launcher = true;
+            Ray3d ray;
+            float t = 0.0f;
+            bool cursor_valid = ViewportRegion_ContainsPixel(&game_viewport, input->pointer_position) &&
+                                World3d_RayToLocal(body_world, Camera_ScreenRay(&G_Universe.camera, input->pointer_position,
+                                                                                 game_viewport.tunnel.dest_to_source_mtx),
+                                                   &ray) &&
+                                Ray3d_IntersectPlane(ray, GROUND_PLANE_3D, &t);
+            Vector3d floor_point = cursor_valid ? Ray3d_PointAt(ray, t) : ZERO_VECTOR_3D;
+            if (Launcher_FireBody3d(body_world, shooter_ids[index], cursor_valid, (Vector2d){floor_point.x, floor_point.y}) !=
+                INVALID_ENTITY_ID)
+            {
+                any_fired = true;
+            }
+            continue;
+        }
         EntityId shooter_world_id = INVALID_ENTITY_ID;
         Newtonoid2d *shooter = Universe_GetEntityByID(&G_Universe, shooter_ids[index], &shooter_world_id);
         if (!shooter || !(shooter->status_flags & ENTITY_STATUS_FLAG_ALIVE) || IsProjectile(shooter))

@@ -14,5 +14,7 @@ typedef struct World2d World2d;
 // Tick the cooldown_remaining of every launcher in a world by delta_time seconds, clamping at zero.
 // Called once per UpdateWorld step, so a paused world (which is not stepped) does not count down.
 void LauncherSystem_Update(World2d *world, float delta_time);
+// The same for the bodies of a 3D world (world/world3d.h), once per frame the world runs.
+void LauncherSystem_UpdateWorld3d(World2d *world, float delta_time);
 
 #endif

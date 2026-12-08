@@ -25,16 +25,19 @@ static float Turn(Vector2d a, Vector2d b, Vector2d c)
     return ((b.x - a.x) * (c.y - a.y)) - ((b.y - a.y) * (c.x - a.x));
 }
 
+// Most points ConvexHull2d takes: a prism's corners seen from above (top and bottom).
+#define HULL2D_MAX_POINTS (2 * BODY3D_MAX_HULL_POINTS)
+
 // The convex hull of `count` points into `out` (counter-clockwise, no collinear corners), by the monotone chain:
 // sort the points by x (then y), build the lower hull left to right and the upper hull right to left, each time
 // dropping the last corner while it does not turn left. Returns the hull's corner count (0 for invalid input).
 static int ConvexHull2d(const Vector2d *points, int count, Vector2d *out)
 {
-    if (count < 3 || count > BODY3D_MAX_HULL_POINTS)
+    if (count < 3 || count > HULL2D_MAX_POINTS)
     {
         return 0;
     }
-    Vector2d sorted[BODY3D_MAX_HULL_POINTS];
+    Vector2d sorted[HULL2D_MAX_POINTS];
     for (int i = 0; i < count; i++)
     {
         // Insertion sort: at most 16 points.
@@ -47,7 +50,7 @@ static int ConvexHull2d(const Vector2d *points, int count, Vector2d *out)
         }
         sorted[j] = p;
     }
-    Vector2d hull[2 * BODY3D_MAX_HULL_POINTS];
+    Vector2d hull[2 * HULL2D_MAX_POINTS];
     int k = 0;
     for (int i = 0; i < count; i++) // Lower hull
     {
@@ -142,6 +145,7 @@ bool Body3d_Make(const Body3dParams *params, Body3d *out)
     body.sensor = params->sensor;
     body.fill_colour = params->fill_colour;
     body.line_colour = params->line_colour;
+    body.emissive = (isfinite(params->emissive) && params->emissive > 0.0f) ? params->emissive : 0.0f;
     const float m = params->mass;
     body.mass = m;
 
@@ -324,10 +328,44 @@ Body3dParams Body3d_ParamsOf(const Body3d *body)
                            .friction = body->friction,
                            .sensor = body->sensor,
                            .fill_colour = body->fill_colour,
-                           .line_colour = body->line_colour};
+                           .line_colour = body->line_colour,
+                           .emissive = body->emissive};
     for (int i = 0; i < body->hull_count && i < BODY3D_MAX_HULL_POINTS; i++)
     {
         params.hull_points[i] = body->hull_points[i];
     }
     return params;
+}
+
+int Body3d_OutlineFromAbove(const Body3d *body, Vector2d out_points[BODY3D_MAX_OUTLINE_POINTS], float *out_base,
+                            float *out_top)
+{
+    Vector2d projected[HULL2D_MAX_POINTS];
+    int count = 0;
+    if (body->shape == BODY3D_SHAPE_SPHERE)
+    {
+        // A ball looks round from above whatever its turn: a circle of its radius, its height its diameter.
+        const float r = body->half_extents.x;
+        for (int i = 0; i < BODY3D_MAX_HULL_POINTS; i++)
+        {
+            float angle = (2.0f * 3.14159265f) * (float)i / (float)BODY3D_MAX_HULL_POINTS;
+            out_points[i] = (Vector2d){body->position.x + (r * cosf(angle)), body->position.y + (r * sinf(angle))};
+        }
+        *out_base = body->position.z - r;
+        *out_top = body->position.z + r;
+        return BODY3D_MAX_HULL_POINTS;
+    }
+    // A box or hull: its corners, dropped onto the floor plane, wrapped.
+    Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
+    count = (body->shape == BODY3D_SHAPE_BOX) ? (Body3d_BoxCorners(body, corners), 8) : 2 * Body3d_HullCorners(body, corners);
+    float base = INFINITY, top = -INFINITY;
+    for (int i = 0; i < count; i++)
+    {
+        projected[i] = (Vector2d){corners[i].x, corners[i].y};
+        base = fminf(base, corners[i].z);
+        top = fmaxf(top, corners[i].z);
+    }
+    *out_base = base;
+    *out_top = top;
+    return ConvexHull2d(projected, count, out_points);
 }
