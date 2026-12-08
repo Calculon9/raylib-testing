@@ -828,6 +828,25 @@ static BindingValue WorldManager_QueryStyleChip(int key)
     return (BindingValue){ .type = BIND_INT, .as.i = (world && world->style_id == key) ? 1 : 0 };
 }
 // DELETE WORLD: enqueue deletes for the shown worlds by id (shared with the DELETE key). The selection is left alone; the delete command clears it as the DELETE key's does.
+// An engine chip of the NEW view was clicked: the next world's kind becomes the chip's (its query key).
+static void WorldManager_HandleNewKindClick(UIElement *chip)
+{
+    const WorldKind *kind = chip ? (const WorldKind *)chip->interaction_user_data : NULL;
+    if (kind)
+    {
+        G_Universe.next_kind = *kind;
+    }
+}
+
+// The kinds the engine chips stand for (their click user data).
+static const WorldKind s_wm_new_kinds[2] = {WORLD_KIND_2D, WORLD_KIND_3D};
+
+// Query for an engine chip's highlight: 1 while `key` (a WorldKind) is the next world's kind.
+static BindingValue WorldManager_QueryNewKind(int key)
+{
+    return (BindingValue){.type = BIND_INT, .as.i = ((int)G_Universe.next_kind == key) ? 1 : 0};
+}
+
 static void HandleDeleteWorldsClick(UIElement *button)
 {
     (void)button;
@@ -999,6 +1018,12 @@ static void WorldManager_RegisterElements(UIElement *root)
         new_world->on_click = HandleBtnSubmitClick;
         new_world->interaction_user_data = &s_wm_action_create_world;
     }
+
+    // --- NEW view: the engine chips (2D / 3D), each lit while it is the next world's kind ---
+    PanelShared_SetupBoundChip(WorldManager_Find(root, "wm_new_kind_2d"), "2D", WorldManager_HandleNewKindClick,
+                               (void *)&s_wm_new_kinds[0], WorldManager_QueryNewKind, WORLD_KIND_2D);
+    PanelShared_SetupBoundChip(WorldManager_Find(root, "wm_new_kind_3d"), "3D", WorldManager_HandleNewKindClick,
+                               (void *)&s_wm_new_kinds[1], WorldManager_QueryNewKind, WORLD_KIND_3D);
 
     // --- NEW view: bind the six next-world parameters once (fixed addresses) ---
     WorldManager_BindNewField(root, "wm_new_spawn", VECTOR2D, GetNextWorldSpawnOriginPtr(), 0);

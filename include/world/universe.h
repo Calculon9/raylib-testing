@@ -54,6 +54,7 @@ typedef struct Universe
     Vector2d next_basis_v;
     float next_gravity;
     int next_object_count;
+    WorldKind next_kind; // The engine of the next world (WORLD_KIND_2D by default); see Universe_CreateWorld
 } Universe;
 
 //----------------------------------------------------------------------------------
@@ -113,7 +114,8 @@ bool Universe_ValidateHostedPlacement(const Universe *u, const HostedProposal *p
 bool Universe_CellIsHosted(const Universe *u, EntityId world_id, int lx, int ly);
 
 // Create a new ROOT-LEVEL world using the universe creation params at `origin_in_parent` (universe units); returns its
-// id or INVALID_ENTITY_ID on failure. Worlds are nested afterwards by dragging (Universe_ReparentWorld).
+// id or INVALID_ENTITY_ID on failure. With next_kind WORLD_KIND_3D the world is a 3D world (World3d_AttachToWorld),
+// made before its starter objects, so it gets none (they are 2D entities). Worlds are nested afterwards by dragging (Universe_ReparentWorld).
 EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba line_colour,
                             ColourRgba camera_marker_colour, Vector2d origin_in_parent);
 

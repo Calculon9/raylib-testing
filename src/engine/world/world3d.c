@@ -1782,3 +1782,155 @@ void World3d_Update(World2d *world, float frame_dt)
         w->accumulator = 0.0f;
     }
 }
+
+//----------------------------------------------------------------------------------
+// Placement and picking
+//----------------------------------------------------------------------------------
+
+Matrix4x4 World3d_LocalToRootMatrix(const World2d *world)
+{
+    const Matrix3x3 *m = &world->tunnel.source_to_dest_mtx;
+    float height_scale = sqrtf((m->col1.x * m->col1.x) + (m->col1.y * m->col1.y));
+    return (Matrix4x4){(Vector4d){m->col1.x, m->col1.y, 0.0f, 0.0f}, (Vector4d){m->col2.x, m->col2.y, 0.0f, 0.0f},
+                       (Vector4d){0.0f, 0.0f, height_scale, 0.0f}, (Vector4d){m->col3.x, m->col3.y, 0.0f, 1.0f}};
+}
+
+// Where the ray enters a sphere body (t >= 0, or from inside, 0); false when it misses. The direction need not be
+// unit: |o + t d - c|^2 = r^2 is a t^2 + 2 b t + c = 0 with a = d.d.
+static bool RayHitsSphere(const Body3d *body, Ray3d ray, float *out_t)
+{
+    Vector3d offset = VectorDiff_3d(ray.origin, body->position);
+    float a = VectorDot_3d(ray.direction, ray.direction);
+    float b = VectorDot_3d(offset, ray.direction);
+    float c = VectorDot_3d(offset, offset) - (body->half_extents.x * body->half_extents.x);
+    float discriminant = (b * b) - (a * c);
+    if (a <= 0.0f || discriminant < 0.0f)
+    {
+        return false;
+    }
+    float root = sqrtf(discriminant);
+    float t_near = (-b - root) / a;
+    float t_far = (-b + root) / a;
+    if (t_far < 0.0f)
+    {
+        return false;
+    }
+    *out_t = (t_near > 0.0f) ? t_near : 0.0f;
+    return true;
+}
+
+// Where the ray enters a box or hull body: the interval of t inside every face's half-space (dot(n, p) <= offset),
+// narrowed one face at a time (a convex solid is the meeting of its faces' half-spaces). False when it is empty or
+// behind the origin.
+static bool RayHitsPrism(const Body3d *body, Ray3d ray, float *out_t)
+{
+    Polyhedron solid;
+    PolyhedronOfBody(body, &solid);
+    float t_enter = 0.0f;
+    float t_exit = INFINITY;
+    for (int f = 0; f < solid.face_count; f++)
+    {
+        float along = VectorDot_3d(solid.face_normal[f], ray.direction);
+        float height = VectorDot_3d(solid.face_normal[f], ray.origin) - solid.face_offset[f]; // > 0: outside this face
+        if (fabsf(along) < 1e-9f)
+        {
+            if (height > 0.0f)
+            {
+                return false; // Parallel to the face and outside it
+            }
+            continue;
+        }
+        float t = -height / along;
+        if (along < 0.0f)
+        {
+            t_enter = fmaxf(t_enter, t); // Entering through this face
+        }
+        else
+        {
+            t_exit = fminf(t_exit, t); // Leaving through it
+        }
+        if (t_enter > t_exit)
+        {
+            return false;
+        }
+    }
+    *out_t = t_enter;
+    return true;
+}
+
+int World3d_RayCast(const World3d *world3d, Ray3d ray, bool skip_sensors, float *out_t)
+{
+    if (!world3d)
+    {
+        return -1;
+    }
+    int best = -1;
+    float best_t = INFINITY;
+    for (int i = 0; i < world3d->bodies.count; i++)
+    {
+        const Body3d *body = &BODIES(world3d)[i];
+        if (skip_sensors && body->sensor)
+        {
+            continue;
+        }
+        float t = 0.0f;
+        bool hit = (body->shape == BODY3D_SHAPE_SPHERE) ? RayHitsSphere(body, ray, &t) : RayHitsPrism(body, ray, &t);
+        if (hit && t < best_t)
+        {
+            best_t = t;
+            best = i;
+        }
+    }
+    if (best >= 0 && out_t)
+    {
+        *out_t = best_t;
+    }
+    return best;
+}
+
+EntityId World3d_PickBody(const Universe *u, Ray3d source_ray, float *out_t)
+{
+    EntityId best = INVALID_ENTITY_ID;
+    float best_t = INFINITY;
+    for (int i = 0; u && i < u->world_count; i++)
+    {
+        const World2d *world = &u->worlds[i];
+        if (world->kind != WORLD_KIND_3D || !world->world3d || !Universe_IsWorldVisible(u, world))
+        {
+            continue;
+        }
+        // The ray in the world's local space (the same t names the same point in both, so hits compare directly).
+        Ray3d local;
+        if (!World3d_RayToLocal(world, source_ray, &local))
+        {
+            continue;
+        }
+        float t = 0.0f;
+        int index = World3d_RayCast(world->world3d, local, false, &t);
+        if (index >= 0 && t < best_t && BODIES(world->world3d)[index].id != INVALID_ENTITY_ID)
+        {
+            best_t = t;
+            best = BODIES(world->world3d)[index].id;
+        }
+    }
+    if (best != INVALID_ENTITY_ID && out_t)
+    {
+        *out_t = best_t;
+    }
+    return best;
+}
+
+bool World3d_RayToLocal(const World2d *world, Ray3d source_ray, Ray3d *out_local)
+{
+    // The origin is a point (w = 1); the direction a vector (w = 0), not renormalised, so t is kept.
+    Matrix4x4 to_local;
+    if (!world || !out_local || !Matrix4x4_Invert(World3d_LocalToRootMatrix(world), &to_local))
+    {
+        return false;
+    }
+    Vector4d o = Matrix4x4_MultiplyVector(to_local, (Vector4d){source_ray.origin.x, source_ray.origin.y, source_ray.origin.z, 1.0f});
+    Vector4d d = Matrix4x4_MultiplyVector(to_local, (Vector4d){source_ray.direction.x, source_ray.direction.y,
+                                                               source_ray.direction.z, 0.0f});
+    *out_local = (Ray3d){{o.x, o.y, o.z}, {d.x, d.y, d.z}};
+    return true;
+}

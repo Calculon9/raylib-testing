@@ -199,6 +199,12 @@
             <TextField id="wm_new_gravity" label="Gravity" type="float" io="safe" />
             <TextField id="wm_new_basis_u" label="Basis u" type="vector2" io="safe" />
             <TextField id="wm_new_basis_v" label="Basis v" type="vector2" io="safe" />
+            <!-- The engine of the new world (fixed for its life): the 2D / 2.5D engine or the 3D engine. -->
+            <Label text="Engine" style="title" />
+            <Container id="wm_new_kind_chips" width="fill" height="hug" style="chip-grid" columns="2">
+                <Button type="simple" id="wm_new_kind_2d" text="2D" />
+                <Button type="simple" id="wm_new_kind_3d" text="3D" />
+            </Container>
         </Container>
         <Button id="wm_new_world" type="submit" text="NEW WORLD" width="fill" height="fixed" />
     </View>

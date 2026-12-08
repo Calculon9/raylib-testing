@@ -1176,8 +1176,12 @@ static void AddDemoHull3d(EntityId world_id, Vector3d position, int sides, float
 static void CreateDemoWorld3d(void)
 {
     CoordinateSpacePreset preset = {.resolution = {12.0f, 12.0f}, .basis = IDENTITY_BASIS_2D};
+    // Made a 3D world by the creation params, as the World Manager's NEW with its 3D chip does.
+    WorldKind previous_kind = G_Universe.next_kind;
+    G_Universe.next_kind = WORLD_KIND_3D;
     World2d *world = Universe_GetWorldById(&G_Universe, CreateNewWorld_Preset(true, preset));
-    if (!world || !World3d_AttachToWorld(world))
+    G_Universe.next_kind = previous_kind;
+    if (!world || world->kind != WORLD_KIND_3D)
     {
         LOG_WARN("3D demo: the world could not be created.\n");
         return;

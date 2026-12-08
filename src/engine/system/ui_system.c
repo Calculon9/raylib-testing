@@ -37,6 +37,7 @@
 #include "entities/entity_registry.h"
 #include "entities/entity_catalogue.h"
 #include "system/ui/detail_strip_system.h"
+#include "world/world3d.h" // 3D bodies in the selection (World3d_BodyOfId)
 
 //----------------------------------------------------------------------------------
 // Module Variables Definition (local)
@@ -366,7 +367,10 @@ EntityId UIState_GetContextWorldId(void)
             // Universe_GetEntityByID reports the owning world's id; it is left INVALID when unresolved.
             if (!Universe_GetEntityByID(&G_Universe, primary.as.entity, &world_id))
             {
-                world_id = INVALID_ENTITY_ID;
+                // A 3D body's world is its location's (World3d_BodyOfId); anything else is unresolved.
+                World2d *body_world = NULL;
+                world_id = World3d_BodyOfId(primary.as.entity, &body_world) ? body_world->grid_space.object.id
+                                                                             : INVALID_ENTITY_ID;
             }
             break;
         case TARGET_KIND_CELL:
@@ -468,6 +472,12 @@ void UIState_ValidateSelection(void)
     }
 
     Newtonoid2d *selected_object = Universe_GetEntityByID(&G_Universe, G_UIState.selected_object_id, NULL);
+    if (!selected_object && World3d_BodyOfId(G_UIState.selected_object_id, NULL))
+    {
+        // A live 3D body: it has no Newtonoid2d pointer (panels resolve it by id), so there is nothing to re-sync.
+        UIState_ResyncPrimaryPointer(NULL);
+        return;
+    }
     if (!selected_object)
     {
         // The primary died (e.g. destroyed by damage). Do NOT clear through UIState_SetSelectedObject:
@@ -504,8 +514,10 @@ void UIState_ValidateSelectionSet(void)
             {
                 case TARGET_KIND_ENTITY:
                     // Drop entities whose id is no longer live.
+                    // Drop entities whose id is no longer live (a 3D body is live while World3d_BodyOfId finds it).
                     stale = !EntityRegistry_IsIdActive(member->as.entity) ||
-                            Universe_GetEntityByID(&G_Universe, member->as.entity, NULL) == NULL;
+                            (Universe_GetEntityByID(&G_Universe, member->as.entity, NULL) == NULL &&
+                             World3d_BodyOfId(member->as.entity, NULL) == NULL);
                     break;
                 case TARGET_KIND_WORLD:
                     // Drop worlds whose id no longer resolves (the root world is always live).

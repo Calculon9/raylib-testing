@@ -27,6 +27,7 @@ UNIVERSE SYSTEM MODULE
 #include "entities/entity_catalogue.h"
 #include "entities/entity_factory.h" // EntityFactory_Spawn (the default sun)
 #include "world/tile_catalogue.h" // InitTileCatalogue (data-driven tile palette)
+#include "world/world3d.h" // 3D bodies: picking and dragging
 
 static bool camera_diagnostic_printed = false;
 ColourRgba camera_marker_colour = {86, 139, 127, 230};
@@ -71,6 +72,68 @@ typedef struct GamePress
 // left_released. The escalated drag target itself is NOT stored: the DragInteraction capture
 // already holds the target + anchor, so only the fact that a move was armed matters afterwards.
 static GamePress g_game_press = {0};
+
+// A 3D body being dragged with the mouse (world3d.h): it slides on the level plane through the point where it was
+// grabbed (world-local height grab_height), keeping the grab point under the pointer, and is held still meanwhile.
+typedef struct BodyDrag
+{
+    bool active;
+    EntityId body_id;
+    float grab_height;   // World-local z of the grabbed point
+    Vector3d grab_offset; // Body centre minus the grabbed point (x and y used)
+} BodyDrag;
+static BodyDrag g_body_drag = {0};
+
+// The pointer's screen ray (source space, Camera_ScreenRay).
+static Ray3d PointerRay(Vector2d pixel)
+{
+    return Camera_ScreenRay(&G_Universe.camera, pixel, game_viewport.tunnel.dest_to_source_mtx);
+}
+
+// Arm a drag of the selected 3D body ody_id grabbed under pixel. False when it is not a body or the grab point
+// cannot be found (the ray misses it).
+static bool ArmBodyDrag(EntityId body_id, Vector2d pixel)
+{
+    World2d *world = NULL;
+    Body3d *body = World3d_BodyOfId(body_id, &world);
+    Ray3d local;
+    float t = 0.0f;
+    if (!body || !World3d_RayToLocal(world, PointerRay(pixel), &local) ||
+        World3d_RayCast(world->world3d, local, false, &t) < 0)
+    {
+        return false;
+    }
+    Vector3d grab = Ray3d_PointAt(local, t);
+    g_body_drag = (BodyDrag){.active = true, .body_id = body_id, .grab_height = grab.z,
+                             .grab_offset = VectorDiff_3d(body->position, grab)};
+    return true;
+}
+
+// Move the dragged body so its grab point is where the pointer's ray meets the grab plane (CMD_MOVE_BODY3D, with no
+// motion, so it hangs there until released). Ends the drag when the body is gone.
+static void DriveBodyDrag(Vector2d pixel)
+{
+    World2d *world = NULL;
+    Body3d *body = World3d_BodyOfId(g_body_drag.body_id, &world);
+    if (!body)
+    {
+        g_body_drag.active = false;
+        return;
+    }
+    Ray3d local;
+    float t = 0.0f;
+    Plane3d grab_plane = {{0.0f, 0.0f, 1.0f}, g_body_drag.grab_height};
+    if (!World3d_RayToLocal(world, PointerRay(pixel), &local) || !Ray3d_IntersectPlane(local, grab_plane, &t))
+    {
+        return; // The plane is behind the camera from here: the body stays where it is
+    }
+    Vector3d point = Ray3d_PointAt(local, t);
+    MoveBody3dCommand move = {.body_id = g_body_drag.body_id,
+                              .position = {point.x + g_body_drag.grab_offset.x, point.y + g_body_drag.grab_offset.y,
+                                           body->position.z},
+                              .orientation = body->orientation};
+    EnqueueMoveBody3d(&move);
+}
 
 // Report whether a target ref denotes a thing that can be dragged. ENTITY is always movable; a
 // WORLD is movable only when its id resolves to a live, draggable NESTED world (the universe root
@@ -197,6 +260,7 @@ void Universe_ResetTransientInput(void)
 {
     g_world_drag_id = INVALID_ENTITY_ID;
     g_game_press = (GamePress){0};
+    g_body_drag = (BodyDrag){0};
 }
 
 // Copy the camera's plain-value view state (focus, zoom, rotation, tilt, distance) into `out`. Frame and tunnel
@@ -481,13 +545,19 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             .armed_move   = false,
         };
         g_world_drag_id = INVALID_ENTITY_ID; // A new press starts with no world drag armed.
+        g_body_drag.active = false;
 
         // Only a plain (unmodified) press arms a move; a modified press is always a toggle-click,
         // so it never begins a drag (dragging to toggle is not a gesture the model supports).
         if (!g_game_press.modified)
         {
             TargetRef drag_target = EscalateDragTarget(g_game_press.select_ref, mouse_universe_coords);
-            if (drag_target.kind == TARGET_KIND_ENTITY)
+            if (drag_target.kind == TARGET_KIND_ENTITY && World3d_BodyOfId(drag_target.as.entity, NULL))
+            {
+                // A selected 3D body: dragged here, on its grab plane (no DragInteraction capture; see BodyDrag).
+                g_game_press.armed_move = ArmBodyDrag(drag_target.as.entity, mouse_pixel_coords);
+            }
+            else if (drag_target.kind == TARGET_KIND_ENTITY)
             {
                 // Entity leaf arm lives in the world stage (it owns the snapshot statics).
                 g_game_press.armed_move = WorldSystem_ArmEntityDragById(drag_target.as.entity, false);
@@ -524,7 +594,14 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
     else if (input->left_down && g_game_press.valid && cursor_in_game_viewport)
     {
         // DOWN: drive whatever was armed, or begin a marquee once an unselected-target press drags.
-        if (game_drag_ctx->has_capture)
+        if (g_body_drag.active)
+        {
+            if (DragInteraction_IsDragActive(game_drag_ctx, INPUT_DRAG_THRESHOLD_PIXELS))
+            {
+                DriveBodyDrag(mouse_pixel_coords);
+            }
+        }
+        else if (game_drag_ctx->has_capture)
         {
             // World container moves are applied here; entity captures are driven by the world
             // stage (it owns HandleCapturedEntityDrag), and the marquee just tracks the pointer.
@@ -688,6 +765,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
         }
 
         g_game_press.valid = false;
+        g_body_drag.active = false; // A dragged body is let go where it is (and falls)
     }
 
     Controller_Update(&cam_ctrl);

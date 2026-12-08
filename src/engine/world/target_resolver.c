@@ -40,6 +40,8 @@ point is represented as TARGET_KIND_WORLD with world_id == the root world's id, 
 #if TARGET_RESOLVER_DEBUG_LOCALPOINT
 #include "raylib.h" // TraceLog
 #endif
+#include "world/world3d.h"          // World3d_PickBody (3D bodies under the pointer)
+#include "system/viewport_system.h" // game_viewport (the pixel-to-source matrix of the screen ray)
 
 //----------------------------------------------------------------------------------
 // Internal helpers
@@ -277,6 +279,17 @@ TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vect
     // Cast away const for the picker APIs, which take non-const World2d* but do not mutate
     // during a pick. The universe is treated as read-only by this resolver.
     Universe *mutable_u = (Universe *)u;
+
+    // A 3D body under the pointer (picked by the camera's screen ray, so it is the one actually drawn there, in either
+    // view) wins over anything on the ground behind it.
+    EntityId body_id = World3d_PickBody(u, Camera_ScreenRay(&u->camera, pixel_coords, game_viewport.tunnel.dest_to_source_mtx),
+                                        NULL);
+    if (body_id != INVALID_ENTITY_ID)
+    {
+        ref.kind = TARGET_KIND_ENTITY;
+        ref.as.entity = body_id;
+        return ref;
+    }
 
     // A standing sprite under the pointer wins over anything on the ground behind it.
     Newtonoid2d *standing = PickUprightSpriteAt(mutable_u, pixel_coords);

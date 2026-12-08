@@ -25,21 +25,11 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "world/world.h"
 #include "world/world_renderer.h" // WorldRenderer_LookSlotForSurface / TopTextureCoords / FaceFromSlot (materials)
 #include "world/world3d.h"        // 3D worlds: their bodies and blocks
+#include "system/ui_system.h"     // SelectionSet_Contains (selected bodies are outlined)
 
 // A flat body is drawn this far (world-local units) above its height, so it is not hidden by the ground it lies on (the
 // depth test passes only nearer surfaces). Far too small to see.
 #define FLAT_BODY_LIFT 0.01f
-
-// A world's local-to-root placement as a 4x4: its 2D affine matrix for x and y, and heights scaled by the length of its
-// x axis (one local unit of height spans as many root units as one local unit across, as ResolveWorldHeightColumn
-// scales the 2D view's heights).
-static Matrix4x4 WorldModelMatrix(const World2d *world)
-{
-    const Matrix3x3 *m = &world->tunnel.source_to_dest_mtx;
-    float height_scale = sqrtf((m->col1.x * m->col1.x) + (m->col1.y * m->col1.y));
-    return (Matrix4x4){(Vector4d){m->col1.x, m->col1.y, 0.0f, 0.0f}, (Vector4d){m->col2.x, m->col2.y, 0.0f, 0.0f},
-                       (Vector4d){0.0f, 0.0f, height_scale, 0.0f}, (Vector4d){m->col3.x, m->col3.y, 0.0f, 1.0f}};
-}
 
 // One flat quad facing up at height z, corners in order (two triangles), textured once across it (a at u, v = 0, 0;
 // c at 1, 1) or plain with INVALID_TEXTURE_ID.
@@ -698,7 +688,7 @@ static void DrawWorldBlocks3d(World2d *world)
 
 // A box body: its six faces (each with its own axis as the normal) and its twelve edges. The faces are listed by the
 // corners' bit indices (Body3d_BoxCorners: bit 0 = +x, bit 1 = +y, bit 2 = +z), each in order round the face.
-static void DrawBoxBody3d(const Body3d *body)
+static void DrawBoxBody3d(const Body3d *body, float line_width, ColourRgba line_colour)
 {
     static const int faces[6][4] = {{0, 2, 6, 4}, {1, 3, 7, 5}, {0, 1, 5, 4}, {2, 3, 7, 6}, {0, 1, 3, 2}, {4, 5, 7, 6}};
     Vector3d corners[8];
@@ -719,7 +709,7 @@ static void DrawBoxBody3d(const Body3d *body)
         {
             if (!(i & bit))
             {
-                Gfx3d_DrawLine(corners[i], corners[i | bit], BODY3D_LINE_WIDTH_PX, body->line_colour);
+                Gfx3d_DrawLine(corners[i], corners[i | bit], line_width, line_colour);
             }
         }
     }
@@ -761,7 +751,7 @@ static void DrawSphereBody3d(const Body3d *body)
 // A hull body (a convex prism): its two caps (fans, as the footprint is convex), a side per footprint edge with its
 // outward normal, and its edges as a solid's outline: both cap outlines and an upright at each real corner
 // (IsFootprintCorner), so a 16-sided cylinder shows its rims and no stripes.
-static void DrawHullBody3d(const Body3d *body)
+static void DrawHullBody3d(const Body3d *body, float line_width, ColourRgba line_colour)
 {
     Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
     const int n = Body3d_HullCorners(body, corners);
@@ -786,32 +776,65 @@ static void DrawHullBody3d(const Body3d *body)
         Vector3d normal = VectorSum_3d(VectorScale_3d(axes.basis_u, edge.y), VectorScale_3d(axes.basis_v, -edge.x));
         const Vector3d side[4] = {corners[i], corners[j], corners[n + j], corners[n + i]};
         DrawQuad3d(side, normal, colour, INVALID_TEXTURE_ID);
-        Gfx3d_DrawLine(corners[i], corners[j], BODY3D_LINE_WIDTH_PX, body->line_colour);
-        Gfx3d_DrawLine(corners[n + i], corners[n + j], BODY3D_LINE_WIDTH_PX, body->line_colour);
+        Gfx3d_DrawLine(corners[i], corners[j], line_width, line_colour);
+        Gfx3d_DrawLine(corners[n + i], corners[n + j], line_width, line_colour);
         if (IsFootprintCorner(body->hull_points, n, i))
         {
-            Gfx3d_DrawLine(corners[i], corners[n + i], BODY3D_LINE_WIDTH_PX, body->line_colour);
+            Gfx3d_DrawLine(corners[i], corners[n + i], line_width, line_colour);
         }
     }
 }
 
-// Every body of a 3D world, in the world's lighting.
+// A sphere's selection outline: its three great circles (about its own axes), as its silhouette is round from every
+// side and a sphere has no edges to light up.
+static void DrawSphereOutline3d(const Body3d *body, float line_width, ColourRgba line_colour)
+{
+    const float radius = body->half_extents.x;
+    Basis3d axes = Quaternion_ToBasis(body->orientation);
+    const Vector3d planes[3][2] = {{axes.basis_u, axes.basis_v}, {axes.basis_v, axes.basis_w}, {axes.basis_w, axes.basis_u}};
+    for (int p = 0; p < 3; p++)
+    {
+        for (int s = 0; s < SPHERE_SEGMENTS; s++)
+        {
+            float a0 = (2.0f * PI) * (float)s / (float)SPHERE_SEGMENTS;
+            float a1 = (2.0f * PI) * (float)(s + 1) / (float)SPHERE_SEGMENTS;
+            Vector3d p0 = VectorSum_3d(VectorScale_3d(planes[p][0], cosf(a0) * radius), VectorScale_3d(planes[p][1], sinf(a0) * radius));
+            Vector3d p1 = VectorSum_3d(VectorScale_3d(planes[p][0], cosf(a1) * radius), VectorScale_3d(planes[p][1], sinf(a1) * radius));
+            Gfx3d_DrawLine(VectorSum_3d(body->position, p0), VectorSum_3d(body->position, p1), line_width, line_colour);
+        }
+    }
+}
+
+// The selection outline colour and width, as the 2D view's selection highlight (world_renderer.c).
+static const ColourRgba body_selection_colour = {64, 224, 255, 255};
+#define BODY3D_SELECTED_LINE_WIDTH_PX 2.5f
+
+// Every body of a 3D world, in the world's lighting; a selected one (in the selection set) is outlined in the
+// selection colour.
 static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light)
 {
     Gfx3d_SetLight(light);
     for (int i = 0; i < World3d_BodyCount(world3d); i++)
     {
         const Body3d *body = &World3d_Bodies(world3d)[i];
+        bool selected = body->id != INVALID_ENTITY_ID &&
+                        SelectionSet_Contains((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = body->id});
+        float width = selected ? BODY3D_SELECTED_LINE_WIDTH_PX : BODY3D_LINE_WIDTH_PX;
+        ColourRgba colour = selected ? body_selection_colour : body->line_colour;
         switch (body->shape)
         {
         case BODY3D_SHAPE_BOX:
-            DrawBoxBody3d(body);
+            DrawBoxBody3d(body, width, colour);
             break;
         case BODY3D_SHAPE_HULL:
-            DrawHullBody3d(body);
+            DrawHullBody3d(body, width, colour);
             break;
         default:
             DrawSphereBody3d(body);
+            if (selected)
+            {
+                DrawSphereOutline3d(body, width, colour);
+            }
             break;
         }
     }
@@ -829,7 +852,7 @@ static SceneLight ResolveWorldLight3d(const Universe *universe, const World2d *w
 // world's floor is drawn first, under everything), the shadows its airborne bodies drop, and its entities.
 static void DrawWorld3d(Universe *universe, World2d *world, Matrix4x4 pixel_projection, bool draw_ground)
 {
-    Gfx3d_SetTransform(Matrix4x4_Multiply(pixel_projection, WorldModelMatrix(world)));
+    Gfx3d_SetTransform(Matrix4x4_Multiply(pixel_projection, World3d_LocalToRootMatrix(world)));
     SceneLight light = ResolveWorldLight3d(universe, world);
     if (draw_ground)
     {
@@ -872,7 +895,7 @@ void UniverseRenderer3d_DrawBodies(Universe *universe)
         {
             continue;
         }
-        Gfx3d_SetTransform(Matrix4x4_Multiply(pixel_projection, WorldModelMatrix(world)));
+        Gfx3d_SetTransform(Matrix4x4_Multiply(pixel_projection, World3d_LocalToRootMatrix(world)));
         SceneLight light = ResolveWorldLight3d(universe, world);
         Gfx3d_SetLight(&light);
         DrawWorldBlocks3d(world);

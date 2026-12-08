@@ -17,6 +17,7 @@ UNIVERSE MODULE
 #include "camera/camera.h"
 #include "entities/entity_registry.h"
 #include "entities/health.h"
+#include "world/world3d.h" // World3d_AttachToWorld (a new world of kind 3D)
 
 Universe G_Universe = {0};
 extern ColourRgba camera_marker_colour;
@@ -177,6 +178,7 @@ void Universe_Init(Universe *u, Vector2d default_spawn, Vector2d default_new_wor
     u->next_basis_v = (Vector2d){0.0f, 1.0f};
     u->next_gravity = default_gravity;
     u->next_object_count = 0;
+    u->next_kind = WORLD_KIND_2D;
 
     // Default step: 15 % of the coord-space extent so successive spaces are offset but visible.
     u->spawn_step.x = (default_new_world_resolution.x > 0.0f) ? default_new_world_resolution.x * 0.15f : 5.0f;
@@ -220,6 +222,7 @@ void Universe_Reset(Universe *u)
     Vector2d saved_basis_v = u->next_basis_v;
     float saved_gravity = u->next_gravity;
     int saved_object_count = u->next_object_count;
+    WorldKind saved_kind = u->next_kind;
 
     for (int world_index = 0; world_index < u->world_count; world_index++)
     {
@@ -234,6 +237,7 @@ void Universe_Reset(Universe *u)
     u->next_basis_u = saved_basis_u;
     u->next_basis_v = saved_basis_v;
     u->next_object_count = saved_object_count;
+    u->next_kind = saved_kind;
 }
 
 // Override a world's grid origin and frame extents. The scene loader uses this for the root world, whose
@@ -725,6 +729,13 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
         return INVALID_ENTITY_ID;
     }
 
+    // The engine of the world, fixed now: a 3D world simulates 3D bodies (and so takes no 2D starter objects or camera
+    // marker, which AddObjectToWorld refuses for it).
+    if (u->next_kind == WORLD_KIND_3D && !World3d_AttachToWorld(new_world))
+    {
+        LOG_WARN("Universe_CreateWorld: the world could not be made 3D; it is a 2D world.\n");
+    }
+
     // The frame origin was set by NewGridSpace2d; mirror it and compute the root-space bounds.
     new_world->uni_coords_center = origin_in_parent;
 
@@ -733,20 +744,24 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
     // Advance the default spawn so the next world is offset by default.
     u->next_spawn = VectorSum_2d(u->next_spawn, u->spawn_step);
 
-    // Place marker in world-local space; world placement is applied by world transforms.
-    Vector2d cam_local_coords = {0.5f, 0.5f};
-    Newtonoid2d cam = CreateNewtonoid2d_Symmetric(24, 0.45f, camera_marker_colour, 1.0f,
-                                                  cam_local_coords, ZERO_VECTOR_2D, ZERO_VECTOR_2D);
+    // The camera marker and starter objects are 2D entities: a 3D world has neither.
+    if (new_world->kind == WORLD_KIND_2D)
+    {
+        // Place marker in world-local space; world placement is applied by world transforms.
+        Vector2d cam_local_coords = {0.5f, 0.5f};
+        Newtonoid2d cam = CreateNewtonoid2d_Symmetric(24, 0.45f, camera_marker_colour, 1.0f,
+                                                      cam_local_coords, ZERO_VECTOR_2D, ZERO_VECTOR_2D);
 
-    // Camera markers are visual-only entities and therefore do not participate in collisions.
-    Newtonoid_ConfigureMetadata(&cam, ENTITY_ROLE_CAMERA | ENTITY_ROLE_EFFECT, ENTITY_ROLE_NONE,
-                                ENTITY_CAPABILITY_NONE, ENTITY_CONSTRAINT_NONE,
-                                ENTITY_STATUS_FLAG_ALIVE, camera_marker_colour,
-                                camera_marker_colour);
-    new_world->camera_marker_id = AddObjectToWorld(new_world, &cam, new_world->grid_space.object.id);
+        // Camera markers are visual-only entities and therefore do not participate in collisions.
+        Newtonoid_ConfigureMetadata(&cam, ENTITY_ROLE_CAMERA | ENTITY_ROLE_EFFECT, ENTITY_ROLE_NONE,
+                                    ENTITY_CAPABILITY_NONE, ENTITY_CONSTRAINT_NONE,
+                                    ENTITY_STATUS_FLAG_ALIVE, camera_marker_colour,
+                                    camera_marker_colour);
+        new_world->camera_marker_id = AddObjectToWorld(new_world, &cam, new_world->grid_space.object.id);
 
-    // Populate the new world with randomly placed starter objects.
-    PopulateStarterObjects(new_world, u->next_object_count);
+        // Populate the new world with randomly placed starter objects.
+        PopulateStarterObjects(new_world, u->next_object_count);
+    }
 
     u->world_count++;
 

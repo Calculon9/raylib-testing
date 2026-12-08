@@ -52,6 +52,7 @@ the closest points of the two edges give one contact.
 #include "collections/linear_array.h" // LArray (bodies, contacts, touches, events)
 
 struct World2d;
+struct Universe;
 
 #define WORLD3D_FIXED_STEP (1.0f / 60.0f) // Seconds per step
 #define WORLD3D_MAX_STEPS 4               // Steps one frame may run (a slower frame runs the world slower)
@@ -178,6 +179,25 @@ bool World3d_RemoveBody(EntityId id);
 // Advance a 3D world by a frame of `frame_dt` seconds in fixed steps (see the module comment). Its static
 // surroundings and gravity come from `world` (the World2d that owns it).
 void World3d_Update(struct World2d *world, float frame_dt);
+
+// A world's local-to-root placement as a 4x4 (z up): its 2D affine matrix for x and y, and heights scaled by the length
+// of its x axis (one local unit of height spans as many root units as one local unit across, as the 2D view scales
+// heights). The one placement rule shared by the 3D drawing and 3D picking.
+Matrix4x4 World3d_LocalToRootMatrix(const struct World2d *world);
+
+// The first body the ray `ray` (world-local; its direction need not be unit) passes into, at origin + t * direction
+// with t >= 0: returns its index and writes t, or -1 when it misses every body. Sensors are skipped when
+// `skip_sensors`. Sphere: the quadratic; box and hull: the ray clipped by each face plane of the prism.
+int World3d_RayCast(const World3d *world3d, Ray3d ray, bool skip_sensors, float *out_t);
+
+// A source-space ray (Camera_ScreenRay) in `world`'s local space. The direction is not renormalised, so origin +
+// t * direction is the same point in both spaces for every t. False when the world's placement cannot be inverted.
+bool World3d_RayToLocal(const struct World2d *world, Ray3d source_ray, Ray3d *out_local);
+
+// The nearest body under a source-space ray in the visible 3D worlds (sensors included, so they can be selected): its
+// id, with the ray's t at the hit; INVALID_ENTITY_ID when the ray meets none. Works in both views (a flat camera
+// gives a straight-down ray).
+EntityId World3d_PickBody(const struct Universe *u, Ray3d source_ray, float *out_t);
 
 // The touch events of the last World3d_Update (valid until the next one); *out_count receives how many.
 const World3dEvent *World3d_Events(const World3d *world3d, int *out_count);
