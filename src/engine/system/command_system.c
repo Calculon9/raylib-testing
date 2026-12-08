@@ -439,26 +439,10 @@ void ExecuteCommand(CommandType type, const void *data)
 // Command executors (one per command; dispatched by ExecuteCommandInternal)
 // ============================================================================
 
-// Spawn an entity into the root world and select it.
+// Spawn an entity into the root world and select it. This holds over a 3D world too: an entity enters one by being
+// moved into it (CMD_MOVE_ENTITY), which makes it a 3D body.
 static void Exec_CreateEntity(const Command *c)
 {
-    // Created over a 3D world (the popup's create menu at the pointer): the entity is made a 3D body standing there,
-    // as the spawn tool makes one (the anchor is in root space; the world's own inverse gives its local floor point).
-    const Vector2d anchor = c->data.create_entity.physics.anchor_position;
-    World2d *world_3d = Universe_GetWorldById(&G_Universe, Universe_FindWorldAt(&G_Universe, anchor));
-    if (world_3d && world_3d->kind == WORLD_KIND_3D)
-    {
-        Vector2d local = TransformCoordinates(world_3d->tunnel.dest_to_source_mtx, anchor);
-        EntityId body_id = EntityFactory_SpawnBody3d(world_3d, &c->data.create_entity, local);
-        if (body_id != INVALID_ENTITY_ID)
-        {
-            SelectionSet_Clear();
-            SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_ENTITY, .as.entity = body_id });
-            UIState_SyncPrimaryFieldsFromSet();
-            LOG_INFO("Processed CMD_CREATE_ENTITY -> 3D body id=%d\n", body_id);
-        }
-        return;
-    }
     EntityId spawned_id = EntityFactory_Spawn(&G_Universe.root_world,
                                               &c->data.create_entity,
                                               G_Universe.root_world.grid_space.object.id);
@@ -485,23 +469,6 @@ static void Exec_CreateBody3d(const Command *c)
     {
         LOG_WARN("CMD_CREATE_BODY3D dropped: world %d could not take the body.\n", create->world_id);
     }
-}
-
-// Spawn a prefab into a 3D world as a body (EntityFactory_SpawnBody3d) and select it, as CMD_CREATE_ENTITY selects
-// what it spawns.
-static void Exec_SpawnBody3d(const Command *c)
-{
-    const SpawnBody3dCommand *spawn = &c->data.spawn_body3d;
-    World2d *world = Universe_GetWorldById(&G_Universe, spawn->world_id);
-    EntityId id = world ? EntityFactory_SpawnBody3d(world, &spawn->params, spawn->ground_point) : INVALID_ENTITY_ID;
-    if (id == INVALID_ENTITY_ID)
-    {
-        LOG_WARN("CMD_SPAWN_BODY3D dropped: the prefab could not be made a body in world %d.\n", spawn->world_id);
-        return;
-    }
-    SelectionSet_Clear();
-    SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_ENTITY, .as.entity = id });
-    UIState_SyncPrimaryFieldsFromSet();
 }
 
 // Place a 3D body and set its motion, waking it (what rested on it wakes through the solver's wake rules).
@@ -763,34 +730,8 @@ static void Exec_MoveEntity(const Command *c)
     bool drag_follows_entity = drag && drag->has_capture && drag->target_kind == DRAG_TARGET_WORLD_ENTITY &&
                                drag->target && ((Newtonoid2d *)drag->target)->id == move->entity_id;
 
-    // Into a 3D world: the entity becomes a 3D body there (its id and components kept). A drag holding it ends, as it is
-    // no longer a 2D entity, and the body is selected for a user drag.
-    if (destination_world && destination_world->kind == WORLD_KIND_3D)
-    {
-        Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, move->entity_id, NULL);
-        if (entity)
-        {
-            entity->collision_role_mask = move->original_collision_role_mask; // Restored before it is converted
-        }
-        if (MoveObjectIntoWorld3d(source_world, destination_world, move->entity_id, move->destination_coords) ==
-            INVALID_ENTITY_ID)
-        {
-            return;
-        }
-        if (drag_follows_entity)
-        {
-            DragInteraction_ClearCapture(drag);
-        }
-        if (move->follow_selection)
-        {
-            SelectionSet_Clear();
-            SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_ENTITY, .as.entity = move->entity_id });
-            UIState_SyncPrimaryFieldsFromSet();
-        }
-        LOG_INFO("Processed CMD_MOVE_ENTITY -> id=%d is now a 3D body\n", move->entity_id);
-        return;
-    }
-
+    // One path for both world kinds: MoveObjectBetweenWorlds makes the entity a 3D body when the destination is a 3D
+    // world (same id and components).
     EntityId moved_id = MoveObjectBetweenWorlds(source_world, destination_world, move->entity_id,
                                                 move->destination_parent_id, move->destination_coords);
     if (moved_id == INVALID_ENTITY_ID)
@@ -807,12 +748,20 @@ static void Exec_MoveEntity(const Command *c)
     // the selection alone, or a teleported projectile would replace the shooter.
     if (move->follow_selection)
     {
-        UIState_SetSelectedObjectById(moved_id);
+        UIState_SetSelectedObjectById(moved_id); // Also selects a 3D body
     }
 
     // Resolve the moved entity by id so this never depends on the selection.
     Newtonoid2d *moved_object = Universe_GetEntityByID(&G_Universe, moved_id, NULL);
-    if (moved_object)
+    if (!moved_object)
+    {
+        // It became a 3D body: a world-entity drag cannot hold it any more (a body is dragged by BodyDrag).
+        if (drag_follows_entity)
+        {
+            DragInteraction_ClearCapture(drag);
+        }
+    }
+    else
     {
         moved_object->collision_role_mask = move->original_collision_role_mask;
         if (drag_follows_entity)
@@ -890,7 +839,6 @@ static void ExecuteCommandInternal(Command *c)
     case CMD_DELETE_ENTITY:    Exec_DeleteEntity(c); break;
     case CMD_CREATE_BODY3D:    Exec_CreateBody3d(c); break;
     case CMD_MOVE_BODY3D:      Exec_MoveBody3d(c); break;
-    case CMD_SPAWN_BODY3D:     Exec_SpawnBody3d(c); break;
     case CMD_ADD_CELL:
     case CMD_DELETE_CELL:      Exec_CellPresence(c); break;
     case CMD_CREATE_WORLD:     Exec_CreateWorld(); break;
@@ -942,15 +890,4 @@ bool EnqueueMoveBody3d(const MoveBody3dCommand *move)
         return false;
     }
     return EnqueueCommandWithQueueLog(CMD_MOVE_BODY3D, move, sizeof(*move), "CMD_MOVE_BODY3D");
-}
-
-// Enqueue spawning a prefab into a 3D world as a body.
-bool EnqueueSpawnBody3d(EntityId world_id, Vector2d ground_point, const EntityCreateParams *params)
-{
-    if (world_id == INVALID_ENTITY_ID || !params)
-    {
-        return false;
-    }
-    SpawnBody3dCommand payload = {.world_id = world_id, .ground_point = ground_point, .params = *params};
-    return EnqueueCommandWithQueueLog(CMD_SPAWN_BODY3D, &payload, sizeof(payload), "CMD_SPAWN_BODY3D");
 }

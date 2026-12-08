@@ -587,20 +587,12 @@ static Newtonoid2d *StateManager_SelectedObject(void)
     return (object && object->id != INVALID_ENTITY_ID) ? object : NULL;
 }
 
-// The id of an ENTITY ref when it names a live 2D entity or a live 3D body (world3d.h), else INVALID_ENTITY_ID. The
-// COMP view works on ids (components are keyed by id), so it serves both kinds.
+// The id of an ENTITY ref when it names a live 2D entity or a live 3D body (Universe_FindObject), else
+// INVALID_ENTITY_ID. The COMP view works on ids (components are keyed by id), so it serves both kinds.
 static EntityId StateManager_LiveEntityId(TargetRef ref)
 {
-    if (ref.kind != TARGET_KIND_ENTITY)
-    {
-        return INVALID_ENTITY_ID;
-    }
-    Newtonoid2d *object = PanelShared_ResolveEntityRef(ref);
-    if (object && object->id != INVALID_ENTITY_ID)
-    {
-        return object->id;
-    }
-    return World3d_BodyOfId(ref.as.entity, NULL) ? ref.as.entity : INVALID_ENTITY_ID;
+    return (ref.kind == TARGET_KIND_ENTITY && Universe_FindObject(&G_Universe, ref.as.entity, NULL)) ? ref.as.entity
+                                                                                                    : INVALID_ENTITY_ID;
 }
 
 // The id of the primary selected entity or 3D body (StateManager_LiveEntityId), or INVALID_ENTITY_ID.

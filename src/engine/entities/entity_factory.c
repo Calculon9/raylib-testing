@@ -5,7 +5,7 @@
 #include "entities/rotor.h"
 #include "entities/standard.h"
 #include "world/world.h"
-#include "world/world3d.h" // EntityFactory_SpawnBody3d: World3d_AddBodyWithId
+#include "physics/body3d.h" // Body3dParams (EntityFactory_Body3dParamsOf)
 #include <math.h>          // fminf / fmaxf (the footprint's bounds)
 
 // Helper to clean up an allocated entity's surface vectors and struct allocation.
@@ -232,11 +232,13 @@ EntityId EntityFactory_Spawn(World2d *world, const EntityCreateParams *params, E
     return id;
 }
 
-// The 3D body params of a made entity standing on the floor at `ground_point`: the footprint (its local outline, at
-// most BODY3D_MAX_HULL_POINTS corners, taken evenly round a longer one) as a hull, box or sphere, its extrusion height
-// (else the footprint's smaller extent), its rotation as a turn about z, and its mass, materials and colours. False
-// when the footprint is unusable.
-bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, int shape3d, Vector2d ground_point, Body3dParams *out)
+// The 3D body params of an entity standing on the floor at `ground_point`. The shape follows the entity's own 3D look
+// (its extrusion), so the body is the solid the 2.5D view already draws: a SPHERE profile gives a ball as wide as the
+// footprint's smaller extent; any other profile (or none) the footprint (its local outline, at most
+// BODY3D_MAX_HULL_POINTS corners, taken evenly round a longer one) as a hull at its extrusion height (else the
+// footprint's smaller extent). Its rotation is a turn about z, its motion carries over in the floor plane (as a move
+// between 2D worlds keeps it), and its mass, materials and colours are kept. False when the footprint is unusable.
+bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, Vector2d ground_point, Body3dParams *out)
 {
     const LArray *outline = &entity->surface.surface_vectors;
     const int count = outline->count;
@@ -263,24 +265,23 @@ bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, int shape3d, Vector
     const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
     const float height = (extrusion && extrusion->height > 0.0f) ? extrusion->height : smaller;
 
-    params.shape = (Body3dShape)shape3d;
-    switch (params.shape)
+    if (extrusion && extrusion->profile == EXTRUSION_PROFILE_SPHERE)
     {
-    case BODY3D_SHAPE_SPHERE:
+        params.shape = BODY3D_SHAPE_SPHERE;
         params.half_extents = (Vector3d){smaller * 0.5f, 0.0f, 0.0f};
-        break;
-    case BODY3D_SHAPE_BOX:
-        params.half_extents = (Vector3d){extent.x * 0.5f, extent.y * 0.5f, height * 0.5f};
-        break;
-    default:
+    }
+    else
+    {
+        // A square footprint gives the same solid as a box, so a hull serves every prism.
         params.shape = BODY3D_SHAPE_HULL;
         params.half_extents = (Vector3d){0.0f, 0.0f, height * 0.5f};
-        break;
     }
     const float half_height = (params.shape == BODY3D_SHAPE_SPHERE) ? params.half_extents.x : height * 0.5f;
     // Standing on the floor, a hair above it so it starts free.
     params.position = (Vector3d){ground_point.x, ground_point.y, half_height + 0.01f};
     params.orientation = Quaternion_FromAxisAngle((Vector3d){0.0f, 0.0f, 1.0f}, entity->rotation);
+    params.linear_velocity = (Vector3d){entity->velocity.x, entity->velocity.y, 0.0f};
+    params.angular_velocity = (Vector3d){0.0f, 0.0f, entity->angular_velocity};
     params.mass = (entity->constraints & ENTITY_CONSTRAINT_STATIC) ? 0.0f : entity->mass;
     params.restitution = entity->restitution;
     params.friction = entity->friction;
@@ -290,32 +291,4 @@ bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, int shape3d, Vector
     params.emissive = entity->emissive;
     *out = params;
     return true;
-}
-
-EntityId EntityFactory_SpawnBody3d(World2d *world, const EntityCreateParams *params, Vector2d ground_point)
-{
-    if (!world || world->kind != WORLD_KIND_3D || !params)
-    {
-        return INVALID_ENTITY_ID;
-    }
-    // The entity as the 2D factory makes it: its id with every component attached, and its outline.
-    Newtonoid2d *entity = EntityFactory_Create(params);
-    if (!entity)
-    {
-        return INVALID_ENTITY_ID;
-    }
-    EntityId id = entity->id;
-    Body3dParams body_params;
-    Body3d body;
-    bool made = EntityFactory_Body3dParamsOf(entity, params->has_shape3d ? params->shape3d : BODY3D_SHAPE_HULL, ground_point,
-                                     &body_params) &&
-                Body3d_Make(&body_params, &body) && World3d_AddBodyWithId(world, &body, id) != INVALID_ENTITY_ID;
-    // The 2D entity itself is not kept: only its id (with its components) lives on, as the body's.
-    FreeAllocatedEntity(entity);
-    if (!made)
-    {
-        EntityRegistry_ReleaseId(id);
-        return INVALID_ENTITY_ID;
-    }
-    return id;
 }

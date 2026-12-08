@@ -753,19 +753,9 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             // nested-world targeting. mouse_universe_coords is already the root-world-local position
             // (it is exactly the value the popup assigns to anchor_position), so it is the spawn
             // anchor directly. Additive: this runs only on a genuine click with no drag/capture.
+            // Over a 3D world too: the entity is moved into one afterwards (a drag), which makes it a 3D body.
             const EntityCreateParams *src = Catalogue_GetParams(UIState_GetActivePrefab());
-            World2d *world_3d = Universe_GetWorldById(&G_Universe, Universe_FindWorldAt(&G_Universe, mouse_universe_coords));
-            Ray3d floor_ray;
-            float floor_t = 0.0f;
-            if (src && world_3d && world_3d->kind == WORLD_KIND_3D &&
-                World3d_RayToLocal(world_3d, PointerRay(mouse_pixel_coords), &floor_ray) &&
-                Ray3d_IntersectPlane(floor_ray, GROUND_PLANE_3D, &floor_t))
-            {
-                // Over a 3D world: the prefab becomes a body standing where the pointer meets its floor.
-                Vector3d floor_point = Ray3d_PointAt(floor_ray, floor_t);
-                EnqueueSpawnBody3d(world_3d->grid_space.object.id, (Vector2d){floor_point.x, floor_point.y}, src);
-            }
-            else if (src) // NULL when the catalogue is empty; a click then does nothing.
+            if (src) // NULL when the catalogue is empty; a click then does nothing.
             {
                 // Shallow copy is safe: a prefab-loaded EntityCreateParams has
                 // physics.surface.surface_vectors.items == NULL, so the copy aliases no heap buffer.

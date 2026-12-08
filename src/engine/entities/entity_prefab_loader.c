@@ -12,7 +12,6 @@
 #include "entities/entity_prefab.h"
 #include "entities/prefab_json.h" // Shared JSON read helpers (defined below)
 #include "filesystem/filesystem.h" // FS_ReadFileText / FS_FreeFileText
-#include "physics/body3d.h" // Body3dShape (the prefab's shape3d)
 
 // Size of the buffer holding a lower-cased launcher name (aim mode or projectile template).
 #define PREFAB_NAME_BUFFER_SIZE 32
@@ -1174,29 +1173,6 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 			return false;
 		}
 		params.physics.has_emissive = true;
-	}
-
-	// Optional top-level "shape3d": the shape the prefab takes when it is spawned into a 3D world ("hull", the default:
-	// its footprint extruded; "box": the footprint's bounding box; "sphere"). Any other value rejects the prefab.
-	const cJSON *shape3d = cJSON_GetObjectItemCaseSensitive(root, "shape3d");
-	if (shape3d)
-	{
-		static const struct { const char *name; Body3dShape shape; } s_shapes[] = {
-			{"hull", BODY3D_SHAPE_HULL}, {"box", BODY3D_SHAPE_BOX}, {"sphere", BODY3D_SHAPE_SPHERE}};
-		params.has_shape3d = false;
-		for (size_t i = 0; cJSON_IsString(shape3d) && i < sizeof s_shapes / sizeof s_shapes[0]; i++)
-		{
-			if (!strcmp(shape3d->valuestring, s_shapes[i].name))
-			{
-				params.shape3d = (int)s_shapes[i].shape;
-				params.has_shape3d = true;
-			}
-		}
-		if (!params.has_shape3d)
-		{
-			LOG_WARN("Prefab '%s': shape3d must be \"hull\", \"box\" or \"sphere\"; prefab rejected.\n", prefab_id->valuestring);
-			return false;
-		}
 	}
 
 	// Detect and parse portal component if present.

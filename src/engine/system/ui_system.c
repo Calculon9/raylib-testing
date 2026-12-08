@@ -37,7 +37,6 @@
 #include "entities/entity_registry.h"
 #include "entities/entity_catalogue.h"
 #include "system/ui/detail_strip_system.h"
-#include "world/world3d.h" // 3D bodies in the selection (World3d_BodyOfId)
 
 //----------------------------------------------------------------------------------
 // Module Variables Definition (local)
@@ -285,6 +284,15 @@ void UIState_SetSelectedObjectById(EntityId entity_id)
     }
 
     Newtonoid2d *selected_object = Universe_GetEntityByID(&G_Universe, entity_id, NULL);
+    if (!selected_object && Universe_FindObject(&G_Universe, entity_id, NULL))
+    {
+        // A 3D body has no Newtonoid2d to hand to UIState_SetSelection: replace the set with its id directly (the
+        // same single-select result) and derive the primary fields from it.
+        SelectionSet_Clear();
+        SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_ENTITY, .as.entity = entity_id });
+        UIState_SyncPrimaryFieldsFromSet();
+        return;
+    }
     UIState_SetSelectedObject(selected_object);
 }
 
@@ -364,14 +372,8 @@ EntityId UIState_GetContextWorldId(void)
             world_id = primary.as.world_id;
             break;
         case TARGET_KIND_ENTITY:
-            // Universe_GetEntityByID reports the owning world's id; it is left INVALID when unresolved.
-            if (!Universe_GetEntityByID(&G_Universe, primary.as.entity, &world_id))
-            {
-                // A 3D body's world is its location's (World3d_BodyOfId); anything else is unresolved.
-                World2d *body_world = NULL;
-                world_id = World3d_BodyOfId(primary.as.entity, &body_world) ? body_world->grid_space.object.id
-                                                                             : INVALID_ENTITY_ID;
-            }
+            // The world holding the entity or 3D body; left INVALID when unresolved.
+            Universe_FindObject(&G_Universe, primary.as.entity, &world_id);
             break;
         case TARGET_KIND_CELL:
             world_id = primary.as.cell.world_id;
@@ -472,7 +474,7 @@ void UIState_ValidateSelection(void)
     }
 
     Newtonoid2d *selected_object = Universe_GetEntityByID(&G_Universe, G_UIState.selected_object_id, NULL);
-    if (!selected_object && World3d_BodyOfId(G_UIState.selected_object_id, NULL))
+    if (!selected_object && Universe_FindObject(&G_Universe, G_UIState.selected_object_id, NULL))
     {
         // A live 3D body: it has no Newtonoid2d pointer (panels resolve it by id), so there is nothing to re-sync.
         UIState_ResyncPrimaryPointer(NULL);
@@ -513,11 +515,9 @@ void UIState_ValidateSelectionSet(void)
             switch (member->kind)
             {
                 case TARGET_KIND_ENTITY:
-                    // Drop entities whose id is no longer live.
-                    // Drop entities whose id is no longer live (a 3D body is live while World3d_BodyOfId finds it).
+                    // Drop entities (2D entities or 3D bodies) whose id is no longer live.
                     stale = !EntityRegistry_IsIdActive(member->as.entity) ||
-                            (Universe_GetEntityByID(&G_Universe, member->as.entity, NULL) == NULL &&
-                             World3d_BodyOfId(member->as.entity, NULL) == NULL);
+                            !Universe_FindObject(&G_Universe, member->as.entity, NULL);
                     break;
                 case TARGET_KIND_WORLD:
                     // Drop worlds whose id no longer resolves (the root world is always live).

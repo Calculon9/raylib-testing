@@ -203,6 +203,10 @@ bool Universe_ReparentWorld(Universe *u, EntityId world_id, EntityId new_parent_
 
 // Find an entity by universal ID and optionally return its owning world id.
 Newtonoid2d *Universe_GetEntityByID(const Universe *u, EntityId entity_id, EntityId *world_id_out);
+// Whether entity_id names a live object: a 2D entity or a 3D body (both are entity ids with components), optionally
+// returning the id of the world holding it. The kind-neutral lookup for code that works on ids (selection, panels,
+// components); Universe_GetEntityByID and World3d_BodyOfId give the object's data.
+bool Universe_FindObject(const Universe *u, EntityId entity_id, EntityId *world_id_out);
 // Check whether an entity pointer resolves to and is owned by the supplied world.
 bool Universe_IsEntityOwnedByWorld(const Universe *u, const World2d *world,
                                    const Newtonoid2d *entity);

@@ -53,11 +53,6 @@ typedef struct EntityCreateParams
     LightComponentParams light_params;
     MaterialComponentParams material_params;
     EntityMetadataParams metadata;   // Optional entity-level flag overrides (prefab "flags" block)
-    // The shape the entity takes as a 3D body (EntityFactory_SpawnBody3d; prefab "shape3d": "hull" | "box" | "sphere";
-    // absent: hull). HULL: its footprint extruded to its extrusion height; BOX: the footprint's bounding box at that
-    // height; SPHERE: a ball as wide as the footprint's smaller extent.
-    int shape3d;      // Body3dShape; used only when has_shape3d (else a hull)
-    bool has_shape3d;
     // Bitmask indicating which components to attach (EntityCreationComponentFlags).
     unsigned int component_flags;
 } EntityCreateParams;
@@ -75,16 +70,12 @@ Newtonoid2d *EntityFactory_Create(const EntityCreateParams *params);
 // Returns the allocated EntityId on success, or INVALID_ENTITY_ID on failure.
 EntityId EntityFactory_Spawn(World2d *world, const EntityCreateParams *params, EntityId parent_id);
 
-// Create the entity of `params` as a 3D body in the 3D world `world`, standing on the floor at the world-local point
-// `ground_point` (the 2D-to-3D mapping): its id and components are the entity's (made by EntityFactory_Create), its
-// shape comes from its footprint and extrusion height (params->shape3d; no extrusion: as tall as the footprint's
-// smaller extent), turned by its rotation about z, with its mass, materials, colours and SENSOR capability. Returns
-// the id, or INVALID_ENTITY_ID (nothing left behind) on failure.
-EntityId EntityFactory_SpawnBody3d(World2d *world, const EntityCreateParams *params, Vector2d ground_point);
-
-// The 2D-to-3D mapping on its own: the params of the 3D body `entity` becomes standing on the floor at the
-// world-local point `ground_point` (shape `shape3d`, a Body3dShape; see EntityFactory_SpawnBody3d). False when its
-// outline is unusable. Shared by the spawn path and moving an entity into a 3D world (MoveObjectIntoWorld3d).
-bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, int shape3d, Vector2d ground_point, struct Body3dParams *out);
+// The 2D-to-3D mapping: the params of the 3D body `entity` becomes standing on the floor at the world-local point
+// `ground_point`. Its shape follows its extrusion (a SPHERE profile: a ball as wide as the footprint's smaller extent;
+// otherwise its footprint as a hull at its extrusion height, or as tall as the footprint's smaller extent without
+// one); its rotation is a turn about z, its velocity and spin carry over in the floor plane, and its mass, materials,
+// colours and SENSOR capability are kept. False when its outline is unusable. Used when an entity is moved into a 3D
+// world (MoveObjectBetweenWorlds), the one way an entity becomes a body.
+bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, Vector2d ground_point, struct Body3dParams *out);
 
 #endif

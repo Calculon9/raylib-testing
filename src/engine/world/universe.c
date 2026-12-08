@@ -1771,6 +1771,30 @@ Newtonoid2d *Universe_GetEntityByID(const Universe *u, EntityId entity_id, Entit
     return entity;
 }
 
+// A live 2D entity (Universe_GetEntityByID), else a live 3D body (World3d_BodyOfId, which resolves through G_Universe;
+// there is only the one universe).
+bool Universe_FindObject(const Universe *u, EntityId entity_id, EntityId *world_id_out)
+{
+    if (!u)
+    {
+        return false;
+    }
+    if (Universe_GetEntityByID(u, entity_id, world_id_out))
+    {
+        return true;
+    }
+    World2d *body_world = NULL;
+    if (!World3d_BodyOfId(entity_id, &body_world))
+    {
+        return false;
+    }
+    if (world_id_out)
+    {
+        *world_id_out = body_world->grid_space.object.id;
+    }
+    return true;
+}
+
 // Confirm both entity identity and the world that currently owns the entity.
 bool Universe_IsEntityOwnedByWorld(const Universe *u, const World2d *world, const Newtonoid2d *entity)
 {
