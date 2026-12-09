@@ -100,6 +100,9 @@ void WorldSystem_TickSimulation(void);
 // movable, already-selected ENTITY; performs NO selection mutation (the entity is already selected).
 // Returns true iff a capture was armed. `modified` is reserved for signature symmetry and unused.
 bool WorldSystem_ArmEntityDragById(EntityId id, bool modified);
+// The world a dragged entity or 3D body held at window pixel `pixel` belongs in (where a drag moves it): the deepest
+// world with a present cell under the pointer (a hole hands it to the parent), else the root world.
+EntityId WorldSystem_ResolveDropWorld(Vector2d pixel);
 // Scene-restore support. Reset clears drag snapshots, multi-move arming and the game drag capture without
 // restoring any entity (never wakes). IsDragActive is true while a drag capture or snapshot exists.
 void WorldSystem_ResetTransientState(void);

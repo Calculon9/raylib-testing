@@ -333,17 +333,116 @@ static EntityId MoveObjectIntoWorld3d(World2d *source_world, World2d *destinatio
     return object_id;
 }
 
+// Re-apply the entity-level effects (flags, sensor rules) of every component the id already has to `entity`, as
+// attaching them did: a 3D body that becomes an entity keeps its components, but its new Newtonoid2d starts plain.
+static void ReapplyComponentLifecycles(Newtonoid2d *entity)
+{
+    for (int type = ENTITY_COMPONENT_NONE + 1; type <= ENTITY_COMPONENT_AMBIENCE; type++)
+    {
+        void *component = EntityRegistry_GetComponent(entity->id, (EntityComponentType)type);
+        if (component)
+        {
+            EntityLifecycle_ApplyAttachedComponent(entity, (EntityComponentType)type, component);
+        }
+    }
+}
+
+// Move the 3D body object_id of the 3D world source_world to the world-local point destination_coords of
+// destination_world, keeping its id and components. Into a 3D world it stays a body (at its height, its motion kept;
+// moved in place when it is the same world, as a portal does); into a 2D world it becomes the entity
+// EntityFactory_EntityOfBody3d maps it to (given an extrusion of the solid it was when the id has none). Returns the
+// id, or INVALID_ENTITY_ID (the body left where it was) when refused. The 3D-source branch of MoveObjectBetweenWorlds,
+// which has already checked the destination's bounds and walls.
+static EntityId MoveBodyOutOfWorld3d(World2d *source_world, World2d *destination_world, EntityId object_id,
+                                     EntityId destination_parent_id, Vector2d destination_coords)
+{
+    World2d *body_world = NULL;
+    Body3d *body = World3d_BodyOfId(object_id, &body_world);
+    if (!body || body_world != source_world)
+    {
+        LOG_WARN("Cannot move missing 3D body %d between worlds.\n", object_id);
+        return INVALID_ENTITY_ID;
+    }
+
+    if (destination_world->kind == WORLD_KIND_3D)
+    {
+        if (destination_world == source_world)
+        {
+            body->position.x = destination_coords.x;
+            body->position.y = destination_coords.y;
+            Body3d_Wake(body);
+            return object_id;
+        }
+        Body3d moved;
+        if (!World3d_DetachBody(object_id, &moved))
+        {
+            return INVALID_ENTITY_ID;
+        }
+        Body3d original = moved;
+        moved.position.x = destination_coords.x;
+        moved.position.y = destination_coords.y;
+        Body3d_Wake(&moved);
+        if (World3d_AddBodyWithId(destination_world, &moved, object_id) == INVALID_ENTITY_ID)
+        {
+            if (World3d_AddBodyWithId(source_world, &original, object_id) == INVALID_ENTITY_ID)
+            {
+                LOG_ERROR("Failed to restore 3D body %d after a refused move.\n", object_id);
+            }
+            return INVALID_ENTITY_ID;
+        }
+        return object_id;
+    }
+
+    // Into a 2D world: the entity is made (from the body, while its pointer is valid) before anything changes, so a
+    // refusal leaves the body where it was.
+    ExtrusionComponentParams extrusion_params;
+    Newtonoid2d *entity = EntityFactory_EntityOfBody3d(body, destination_coords, &extrusion_params);
+    if (!entity)
+    {
+        LOG_WARN("Cannot move 3D body %d into a 2D world: it has no usable outline.\n", object_id);
+        return INVALID_ENTITY_ID;
+    }
+    Body3d detached;
+    if (!World3d_DetachBody(object_id, &detached))
+    {
+        FreeEntitySurfaceVectors(entity);
+        Deallocate((void **)&entity, sizeof(Newtonoid2d));
+        return INVALID_ENTITY_ID;
+    }
+    if (AddObjectToWorld(destination_world, entity, destination_parent_id) == INVALID_ENTITY_ID)
+    {
+        if (World3d_AddBodyWithId(source_world, &detached, object_id) == INVALID_ENTITY_ID)
+        {
+            LOG_ERROR("Failed to restore 3D body %d after a refused move into a 2D world.\n", object_id);
+        }
+        FreeEntitySurfaceVectors(entity);
+        Deallocate((void **)&entity, sizeof(Newtonoid2d));
+        return INVALID_ENTITY_ID;
+    }
+    // The world's objects array now owns the outline; only the temporary struct is freed (as EntityFactory_Spawn).
+    Deallocate((void **)&entity, sizeof(Newtonoid2d));
+
+    ExtrusionComponent extrusion;
+    if (!EntityRegistry_HasComponent(object_id, ENTITY_COMPONENT_EXTRUSION) &&
+        ExtrusionComponent_Initialise(&extrusion, &extrusion_params))
+    {
+        EntityRegistry_AttachExtrusion(object_id, &extrusion);
+    }
+    Newtonoid2d *placed = (Newtonoid2d *)GetEntityByID(destination_world, object_id);
+    if (placed)
+    {
+        ReapplyComponentLifecycles(placed);
+    }
+    RefreshWorldSpatialMap(destination_world);
+    LOG_INFO("Moved 3D body %d into world %d as an entity.\n", object_id, destination_world->grid_space.object.id);
+    return object_id;
+}
+
 EntityId MoveObjectBetweenWorlds(World2d *source_world, World2d *destination_world, EntityId object_id,
                                  EntityId destination_parent_id, Vector2d destination_coords)
 {
     if (!source_world || !destination_world)// || source_world == destination_world)
     {
-        return INVALID_ENTITY_ID;
-    }
-    Newtonoid2d *source_entity = (Newtonoid2d *)GetEntityByID(source_world, object_id);
-    if (!source_entity)
-    {
-        LOG_WARN("Cannot move missing entity %d between worlds.\n", object_id);
         return INVALID_ENTITY_ID;
     }
 
@@ -363,10 +462,23 @@ EntityId MoveObjectBetweenWorlds(World2d *source_world, World2d *destination_wor
         return INVALID_ENTITY_ID;
     }
 
-    // Into a 3D world (after the same bounds and wall checks as a 2D move): the entity becomes a 3D body there.
+    // Across kinds, after the same bounds and wall checks as a 2D move: a 3D body moves out (MoveBodyOutOfWorld3d), and
+    // an entity moving into a 3D world becomes a body there.
+    if (source_world->kind == WORLD_KIND_3D)
+    {
+        return MoveBodyOutOfWorld3d(source_world, destination_world, object_id, destination_parent_id,
+                                    destination_coords);
+    }
     if (destination_world->kind == WORLD_KIND_3D)
     {
         return MoveObjectIntoWorld3d(source_world, destination_world, object_id, destination_coords);
+    }
+
+    Newtonoid2d *source_entity = (Newtonoid2d *)GetEntityByID(source_world, object_id);
+    if (!source_entity)
+    {
+        LOG_WARN("Cannot move missing entity %d between worlds.\n", object_id);
+        return INVALID_ENTITY_ID;
     }
 
     if (source_world == destination_world)

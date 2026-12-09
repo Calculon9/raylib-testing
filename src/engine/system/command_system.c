@@ -729,9 +729,11 @@ static void Exec_MoveEntity(const Command *c)
     DragInteractionState *drag = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
     bool drag_follows_entity = drag && drag->has_capture && drag->target_kind == DRAG_TARGET_WORLD_ENTITY &&
                                drag->target && ((Newtonoid2d *)drag->target)->id == move->entity_id;
+    // Only a 2D entity has a collision role mask to restore; a 3D body that becomes an entity keeps its new one.
+    const bool was_entity = Universe_GetEntityByID(&G_Universe, move->entity_id, NULL) != NULL;
 
-    // One path for both world kinds: MoveObjectBetweenWorlds makes the entity a 3D body when the destination is a 3D
-    // world (same id and components).
+    // One path for both world kinds: MoveObjectBetweenWorlds changes the form across kinds (an entity into a 3D world
+    // becomes a body, a body into a 2D world an entity), keeping the id and components.
     EntityId moved_id = MoveObjectBetweenWorlds(source_world, destination_world, move->entity_id,
                                                 move->destination_parent_id, move->destination_coords);
     if (moved_id == INVALID_ENTITY_ID)
@@ -763,7 +765,10 @@ static void Exec_MoveEntity(const Command *c)
     }
     else
     {
-        moved_object->collision_role_mask = move->original_collision_role_mask;
+        if (was_entity)
+        {
+            moved_object->collision_role_mask = move->original_collision_role_mask;
+        }
         if (drag_follows_entity)
         {
             drag->target = moved_object;

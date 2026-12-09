@@ -292,3 +292,118 @@ bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, Vector2d ground_poi
     *out = params;
     return true;
 }
+
+// Corners of a circle drawn as a polygon when a ball becomes a 2D entity (the size of a round prefab's outline).
+#define BODY3D_TO_ENTITY_CIRCLE_POINTS 32
+
+Newtonoid2d *EntityFactory_EntityOfBody3d(const Body3d *body, Vector2d anchor, ExtrusionComponentParams *out_extrusion)
+{
+    if (!body || !out_extrusion)
+    {
+        return NULL;
+    }
+    // The footprint, centred on the body. An upright body (its own z axis still pointing up) keeps its own footprint
+    // and its turn about z becomes the entity's rotation; a tipped one is flattened to its outline seen from above,
+    // unturned. Its height is what the extrusion is given.
+    Vector2d points[BODY3D_MAX_OUTLINE_POINTS > BODY3D_TO_ENTITY_CIRCLE_POINTS ? BODY3D_MAX_OUTLINE_POINTS
+                                                                               : BODY3D_TO_ENTITY_CIRCLE_POINTS];
+    int count = 0;
+    float rotation = 0.0f;
+    float height = 0.0f;
+    const Vector3d up = Quaternion_RotateVector(body->orientation, (Vector3d){0.0f, 0.0f, 1.0f});
+    if (body->shape == BODY3D_SHAPE_SPHERE)
+    {
+        // A ball looks the same any way up: a circle as wide as it.
+        const float radius = body->half_extents.x;
+        for (count = 0; count < BODY3D_TO_ENTITY_CIRCLE_POINTS; count++)
+        {
+            const float angle = (2.0f * PI * (float)count) / (float)BODY3D_TO_ENTITY_CIRCLE_POINTS;
+            points[count] = (Vector2d){radius * cosf(angle), radius * sinf(angle)};
+        }
+        height = 2.0f * radius;
+    }
+    else if (up.z > 0.999f)
+    {
+        if (body->shape == BODY3D_SHAPE_BOX)
+        {
+            const Vector2d h = {body->half_extents.x, body->half_extents.y};
+            points[0] = (Vector2d){-h.x, -h.y};
+            points[1] = (Vector2d){h.x, -h.y};
+            points[2] = (Vector2d){h.x, h.y};
+            points[3] = (Vector2d){-h.x, h.y};
+            count = 4;
+        }
+        else
+        {
+            for (count = 0; count < body->hull_count; count++)
+            {
+                points[count] = body->hull_points[count];
+            }
+        }
+        // The turn about z: where the body's own x axis now points in the floor plane.
+        const Vector3d x_axis = Quaternion_RotateVector(body->orientation, (Vector3d){1.0f, 0.0f, 0.0f});
+        rotation = atan2f(x_axis.y, x_axis.x);
+        height = 2.0f * body->half_extents.z;
+    }
+    else
+    {
+        float base = 0.0f;
+        float top = 0.0f;
+        count = Body3d_OutlineFromAbove(body, points, &base, &top);
+        for (int i = 0; i < count; i++)
+        {
+            points[i] = (Vector2d){points[i].x - body->position.x, points[i].y - body->position.y};
+        }
+        height = top - base;
+    }
+
+    // The outline as an authored polygon (convex, centred on its centroid) and its bounding size.
+    Newtonoid2dParams physics = {0};
+    bool was_concave = false;
+    if (count < 3 || !Polygon_BuildHitbox(points, count, &physics.hitbox, &was_concave))
+    {
+        return NULL;
+    }
+    Vector2d low = {INFINITY, INFINITY};
+    Vector2d high = {-INFINITY, -INFINITY};
+    for (int i = 0; i < physics.hitbox.count; i++)
+    {
+        const Vector2d p = physics.hitbox.vertices[i];
+        low = (Vector2d){fminf(low.x, p.x), fminf(low.y, p.y)};
+        high = (Vector2d){fmaxf(high.x, p.x), fmaxf(high.y, p.y)};
+    }
+    physics.width = high.x - low.x;
+    physics.height = high.y - low.y;
+    physics.anchor_position = anchor;
+    physics.velocity = (Vector2d){body->linear_velocity.x, body->linear_velocity.y};
+    // A static body (no mass) keeps a nominal mass and becomes a STATIC entity below.
+    physics.mass = (body->inv_mass > 0.0f) ? body->mass : 1.0f;
+    physics.restitution = body->restitution;
+    physics.friction = body->friction;
+    Newtonoid2d *entity = StandardEntity_Create(&physics);
+    if (!entity)
+    {
+        return NULL;
+    }
+    entity->id = body->id; // Its id, and so its components, carry over
+    entity->rotation = rotation;
+    SyncNewtonoidRotation(entity);
+    entity->angular_velocity = body->angular_velocity.z;
+    entity->fill_colour = body->fill_colour;
+    entity->line_colour = body->line_colour;
+    entity->emissive = Newtonoid_ClampEmissive(body->emissive);
+    if (body->inv_mass <= 0.0f)
+    {
+        entity->constraints |= ENTITY_CONSTRAINT_STATIC;
+    }
+    if (body->sensor)
+    {
+        entity->capabilities |= ENTITY_CAPABILITY_SENSOR;
+    }
+    // The solid it was, for its 2.5D look (attached by the caller only when the id has no extrusion of its own).
+    *out_extrusion = (ExtrusionComponentParams){
+        .height = (height > 0.0f) ? height : fminf(physics.width, physics.height),
+        .profile = (body->shape == BODY3D_SHAPE_SPHERE) ? EXTRUSION_PROFILE_SPHERE : EXTRUSION_PROFILE_BOX,
+    };
+    return entity;
+}

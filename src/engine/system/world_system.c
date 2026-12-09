@@ -889,6 +889,44 @@ static void HandleInterWorldEntityDrag(Newtonoid2d *dragged,
                       true); // User drag: the moved entity stays selected.
 }
 
+// The world a dragged entity or 3D body held at window pixel `pixel` belongs in: the deepest world under it, else the
+// root world.
+EntityId WorldSystem_ResolveDropWorld(Vector2d pixel)
+{
+    Vector2d uni_coords = ResolvePixelToWorldFrame(&G_Universe.root_world, pixel);
+
+    // No nested world under the pointer (INVALID_ENTITY_ID) means the destination is the root world.
+    EntityId destination_world_id = Universe_FindWorldAt(&G_Universe, uni_coords);
+    if (destination_world_id == INVALID_ENTITY_ID)
+    {
+        return Universe_GetRootWorldId(&G_Universe);
+    }
+    // An absent cell is "given back to the root world": if the pointer sits over an absent
+    // cell of the candidate nested world, demote the destination to the root so the drag
+    // takes the same cross-world path as dragging out of the world's rectangle. The cell is
+    // sampled with the same pointer-to-world-frame conversion the transfer itself uses.
+    // (Universe_FindWorldAt is left untouched so picking and painting still reach holes.)
+    // With nesting the walk climbs one ancestor at a time: a hole in a hosted world hands the drop to
+    // its parent, and so on until a world with a present cell under the pointer (or the root) is found.
+    while (!Universe_IsRootWorldId(&G_Universe, destination_world_id))
+    {
+        World2d *candidate_world = Universe_GetWorldById(&G_Universe, destination_world_id);
+        if (!candidate_world)
+        {
+            return Universe_GetRootWorldId(&G_Universe);
+        }
+        Vector2d candidate_local = ResolvePixelToWorldFrame(candidate_world, pixel);
+        if (Space_IsPointInPresentCell(&candidate_world->grid_space.space, candidate_local))
+        {
+            break;
+        }
+        EntityId parent_world_id = Universe_GetWorldParentId(&G_Universe, destination_world_id);
+        destination_world_id = (parent_world_id != INVALID_ENTITY_ID) ? parent_world_id
+                                                                      : Universe_GetRootWorldId(&G_Universe);
+    }
+    return destination_world_id;
+}
+
 // Process pointer drag updates for a captured world entity.
 static void HandleCapturedEntityDrag(DragInteractionState *game_drag_ctx)
 {
@@ -909,41 +947,7 @@ static void HandleCapturedEntityDrag(DragInteractionState *game_drag_ctx)
     World2d *source_world = Universe_GetWorldById(&G_Universe, source_world_id);
     Vector2d uni_coords = ResolvePixelToWorldFrame(&G_Universe.root_world,
                                                     game_drag_ctx->pointer_state.current_pos);
-
-    // No nested world under the pointer (INVALID_ENTITY_ID) means the destination is the root world.
-    EntityId destination_world_id = Universe_FindWorldAt(&G_Universe, uni_coords);
-    if (destination_world_id == INVALID_ENTITY_ID)
-    {
-        destination_world_id = Universe_GetRootWorldId(&G_Universe);
-    }
-    else
-    {
-        // An absent cell is "given back to the root world": if the pointer sits over an absent
-        // cell of the candidate nested world, demote the destination to the root so the drag
-        // takes the same cross-world path as dragging out of the world's rectangle. The cell is
-        // sampled with the same pointer-to-world-frame conversion the transfer itself uses.
-        // (Universe_FindWorldAt is left untouched so picking and painting still reach holes.)
-        // With nesting the walk climbs one ancestor at a time: a hole in a hosted world hands the drop to
-        // its parent, and so on until a world with a present cell under the pointer (or the root) is found.
-        while (!Universe_IsRootWorldId(&G_Universe, destination_world_id))
-        {
-            World2d *candidate_world = Universe_GetWorldById(&G_Universe, destination_world_id);
-            if (!candidate_world)
-            {
-                destination_world_id = Universe_GetRootWorldId(&G_Universe);
-                break;
-            }
-            Vector2d candidate_local = ResolvePixelToWorldFrame(
-                candidate_world, game_drag_ctx->pointer_state.current_pos);
-            if (Space_IsPointInPresentCell(&candidate_world->grid_space.space, candidate_local))
-            {
-                break;
-            }
-            EntityId parent_world_id = Universe_GetWorldParentId(&G_Universe, destination_world_id);
-            destination_world_id = (parent_world_id != INVALID_ENTITY_ID) ? parent_world_id
-                                                                          : Universe_GetRootWorldId(&G_Universe);
-        }
-    }
+    EntityId destination_world_id = WorldSystem_ResolveDropWorld(game_drag_ctx->pointer_state.current_pos);
 
     World2d *destination_world = Universe_GetWorldById(&G_Universe, destination_world_id);
     if (!dragged || !source_world || !destination_world)

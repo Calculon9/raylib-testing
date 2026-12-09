@@ -202,13 +202,17 @@ Body3d *World3d_BodyOfId(EntityId id, World2d **out_world)
     return &BODIES(world->world3d)[index];
 }
 
-bool World3d_RemoveBody(EntityId id)
+bool World3d_DetachBody(EntityId id, Body3d *out_body)
 {
     World2d *world = NULL;
     Body3d *body = World3d_BodyOfId(id, &world);
     if (!body)
     {
         return false;
+    }
+    if (out_body)
+    {
+        *out_body = *body; // Copied before the swap-pop below overwrites its slot
     }
     World3d *w = world->world3d;
     int index = (int)(body - BODIES(w));
@@ -230,6 +234,17 @@ bool World3d_RemoveBody(EntityId id)
     for (int i = 0; i < w->bodies.count; i++)
     {
         Body3d_Wake(&BODIES(w)[i]);
+    }
+    // The id stays allocated (its components with it) but no longer names a body here.
+    EntityRegistry_ClearLocation(id);
+    return true;
+}
+
+bool World3d_RemoveBody(EntityId id)
+{
+    if (!World3d_DetachBody(id, NULL))
+    {
+        return false;
     }
     EntityRegistry_ReleaseId(id);
     return true;

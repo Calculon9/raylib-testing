@@ -143,9 +143,10 @@ extern World2d world_1;
 //----------------------------------------------------------------------------------
 void UpdateWorld(World2d *world, float delta_time);
 EntityId AddObjectToWorld(World2d *world, Newtonoid2d *object, EntityId parent_id);
-// Move a 2D entity to destination_coords (world-local) in destination_world, keeping its id and components. Into a 3D
-// world it becomes a 3D body standing there (EntityFactory_Body3dParamsOf). Returns the id, or INVALID_ENTITY_ID (the
-// entity left where it was) when refused.
+// Move an entity or a 3D body to destination_coords (world-local) in destination_world, keeping its id and
+// components. Across kinds it changes form: a 2D entity moving into a 3D world becomes a 3D body standing there
+// (EntityFactory_Body3dParamsOf), and a 3D body moving into a 2D world becomes an entity (EntityFactory_EntityOfBody3d).
+// Returns the id, or INVALID_ENTITY_ID (it is left where it was) when refused.
 EntityId MoveObjectBetweenWorlds(World2d *source_world, World2d *destination_world,
                                  EntityId object_id, EntityId destination_parent_id,
                                  Vector2d destination_coords);

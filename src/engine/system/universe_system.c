@@ -75,12 +75,17 @@ static GamePress g_game_press = {0};
 
 // A 3D body being dragged with the mouse (world3d.h): it slides on the level plane through the point where it was
 // grabbed (world-local height grab_height), keeping the grab point under the pointer, and is held still meanwhile.
+// When the pointer leaves the body's world for another (WorldSystem_ResolveDropWorld, as an entity drag decides), the
+// body is moved there through CMD_MOVE_ENTITY: into a 2D world it becomes an entity, whose drag the world stage then
+// carries on; into another 3D world it stays a body and this drag goes on.
 typedef struct BodyDrag
 {
     bool active;
     EntityId body_id;
     float grab_height;   // World-local z of the grabbed point
     Vector3d grab_offset; // Body centre minus the grabbed point (x and y used)
+    EntityId pending_world_id; // World a move was queued to last frame (INVALID_ENTITY_ID: none)
+    EntityId refused_world_id; // World a queued move was refused into, not asked again during this drag
 } BodyDrag;
 static BodyDrag g_body_drag = {0};
 
@@ -105,12 +110,14 @@ static bool ArmBodyDrag(EntityId body_id, Vector2d pixel)
     }
     Vector3d grab = Ray3d_PointAt(local, t);
     g_body_drag = (BodyDrag){.active = true, .body_id = body_id, .grab_height = grab.z,
-                             .grab_offset = VectorDiff_3d(body->position, grab)};
+                             .grab_offset = VectorDiff_3d(body->position, grab),
+                             .pending_world_id = INVALID_ENTITY_ID, .refused_world_id = INVALID_ENTITY_ID};
     return true;
 }
 
 // Move the dragged body so its grab point is where the pointer's ray meets the grab plane (CMD_MOVE_BODY3D, with no
-// motion, so it hangs there until released). Ends the drag when the body is gone.
+// motion, so it hangs there until released), or into the world the pointer has moved to (see BodyDrag). Ends the drag
+// when the body is gone; when it has become an entity, that entity's drag is armed in its place.
 static void DriveBodyDrag(Vector2d pixel)
 {
     World2d *world = NULL;
@@ -118,8 +125,41 @@ static void DriveBodyDrag(Vector2d pixel)
     if (!body)
     {
         g_body_drag.active = false;
+        // Moved out into a 2D world: the drag goes on as the entity's, measured from the pointer as it is now (the
+        // entity starts at the pointer), as a drag that crosses into another world is re-seeded.
+        DragInteractionState *drag = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
+        if (drag && Universe_GetEntityByID(&G_Universe, g_body_drag.body_id, NULL) &&
+            WorldSystem_ArmEntityDragById(g_body_drag.body_id, false))
+        {
+            drag->pointer_state.initial_pos = drag->pointer_state.current_pos;
+            drag->pointer_state.previous_pos = drag->pointer_state.current_pos;
+        }
         return;
     }
+
+    // A move queued last frame has run by now (the command queue drains once a frame): it either took the body to
+    // another 3D world or was refused, and a refused world is not asked again.
+    if (g_body_drag.pending_world_id != INVALID_ENTITY_ID)
+    {
+        if (world->grid_space.object.id != g_body_drag.pending_world_id)
+        {
+            g_body_drag.refused_world_id = g_body_drag.pending_world_id;
+        }
+        g_body_drag.pending_world_id = INVALID_ENTITY_ID;
+    }
+    EntityId drop_world_id = WorldSystem_ResolveDropWorld(pixel);
+    World2d *drop_world = Universe_GetWorldById(&G_Universe, drop_world_id);
+    if (drop_world && drop_world != world && drop_world_id != g_body_drag.refused_world_id)
+    {
+        if (EnqueueMoveEntity(g_body_drag.body_id, world->grid_space.object.id, drop_world_id, drop_world_id,
+                              ResolvePixelToWorldFrame(drop_world, pixel), ENTITY_ROLE_NONE,
+                              true)) // User drag: it stays selected (the role mask is unused for a body)
+        {
+            g_body_drag.pending_world_id = drop_world_id;
+        }
+        return;
+    }
+
     Ray3d local;
     float t = 0.0f;
     Plane3d grab_plane = {{0.0f, 0.0f, 1.0f}, g_body_drag.grab_height};

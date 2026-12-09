@@ -60,6 +60,7 @@ typedef struct EntityCreateParams
 // Forward declaration of World2d.
 typedef struct World2d World2d;
 struct Body3dParams; // physics/body3d.h
+struct Body3d;       // physics/body3d.h
 
 // Create an entity with allocated EntityId and attach any preset components.
 // Returns an allocated Newtonoid2d with its ID assigned, or NULL on failure.
@@ -77,5 +78,15 @@ EntityId EntityFactory_Spawn(World2d *world, const EntityCreateParams *params, E
 // colours and SENSOR capability are kept. False when its outline is unusable. Used when an entity is moved into a 3D
 // world (MoveObjectBetweenWorlds), the one way an entity becomes a body.
 bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, Vector2d ground_point, struct Body3dParams *out);
+
+// The 3D-to-2D mapping (the reverse of EntityFactory_Body3dParamsOf): an allocated entity with the body's id, at the
+// world-local point `anchor`. Its outline is the body's own footprint turned by its turn about z while the body is
+// upright (a ball: a 32-sided circle), else the body's outline seen from above; its velocity and spin in the floor
+// plane, mass (a static body: a STATIC entity), restitution, friction, colours, glow and SENSOR carry over.
+// *out_extrusion receives the solid it was (its height; a ball: a SPHERE profile), for the caller to attach when the
+// id has no extrusion of its own. Nothing is registered: the caller adds the entity to a world (AddObjectToWorld) or
+// frees it. NULL when the outline is unusable.
+Newtonoid2d *EntityFactory_EntityOfBody3d(const struct Body3d *body, Vector2d anchor,
+                                          ExtrusionComponentParams *out_extrusion);
 
 #endif

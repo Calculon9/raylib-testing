@@ -176,6 +176,11 @@ Body3d *World3d_BodyOfId(EntityId id, struct World2d **out_world);
 // a 3D body.
 bool World3d_RemoveBody(EntityId id);
 
+// Take a body out of its world as World3d_RemoveBody does, but keep its id allocated (and so its components), with no
+// location, for it to live on elsewhere (a move to another world). The body is copied to `out_body` (may be NULL)
+// first. False when `id` is not a 3D body.
+bool World3d_DetachBody(EntityId id, Body3d *out_body);
+
 // Advance a 3D world by a frame of `frame_dt` seconds in fixed steps (see the module comment). Its static
 // surroundings and gravity come from `world` (the World2d that owns it).
 void World3d_Update(struct World2d *world, float frame_dt);
