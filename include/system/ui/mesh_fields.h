@@ -5,8 +5,9 @@ MESH FIELDS MODULE
 The fields of the COMP MESH card (state_manager.xml, card "comp_sec_mesh"): the selected 3D body's MeshComponent,
 bound by name ("sm.mesh.<field>") as query sources and write callbacks in the same way as the 3D Body card
 (body3d_fields.h). An edit is applied to the component at once; a new path loads the file through the mesh registry
-and is refused (the field reverts) when it cannot be loaded. The Y UP chip and the FIT button are wired by the panel
-(MeshFields_QueryYUp, MeshFields_ToggleYUp, MeshFields_FitBody).
+and is refused (the field reverts) when it cannot be loaded; so is a clip name the mesh does not have. The Y UP and PLAY
+chips and the FIT button are wired by the panel (MeshFields_QueryYUp / ToggleYUp, MeshFields_QueryPlaying /
+TogglePlaying, MeshFields_FitBody).
 *
 **********************************************************************************************/
 #ifndef MESH_FIELDS_H
@@ -15,7 +16,8 @@ and is refused (the field reverts) when it cannot be loaded. The Y UP chip and t
 #include <stdbool.h>
 #include "system/ui/ui_loader.h" // UIBinding
 
-// Resolve a "sm.mesh.*" binding name: path, scale, offset, tint. Any other name is UI_BIND_SRC_NONE.
+// Resolve a "sm.mesh.*" binding name: path, scale, offset, tint, clip, speed and clips (read-only: the mesh's clip names).
+// Any other name is UI_BIND_SRC_NONE.
 UIBinding MeshFields_ResolveBinding(const char *binding_string);
 
 // 1 while the selected body's mesh is y-up, else 0 (the Y UP chip's query source; `key` is unused).
@@ -23,6 +25,13 @@ int MeshFields_QueryYUp(int key);
 
 // Flip the selected body's mesh between y-up and z-up. False without a selected body carrying a mesh.
 bool MeshFields_ToggleYUp(void);
+
+// 1 while the selected body's mesh clip is playing, else 0 (the PLAY chip's query source; `key` is unused).
+int MeshFields_QueryPlaying(int key);
+
+// Pause the selected body's playing clip, or play it (MeshComponent_Play: a finished clip that does not loop starts
+// over). False without a selected body whose mesh has a clip.
+bool MeshFields_TogglePlaying(void);
 
 // Fit the selected body's collision shape to its mesh: the mesh's box (in the body's axes, after scale and offset) is
 // centred on the body by moving the offset, and the body is resized to it (Body3dFields_Resize; a sphere takes the

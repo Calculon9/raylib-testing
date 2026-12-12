@@ -37,8 +37,8 @@
 
 // Writable fields of the 3D Body card (state_manager.xml, sm.body.*): size, position, turn, velocity, spin, mass,
 // restitution, friction, fill, line, emissive, gravity scale and line width; then the COMP MESH card's path, scale,
-// offset and tint (a body-only component, sm.mesh.*), locked with them.
-#define STATE_MANAGER_BODY3D_FIELD_COUNT 17
+// offset, tint, clip and speed (a body-only component, sm.mesh.*), locked with them.
+#define STATE_MANAGER_BODY3D_FIELD_COUNT 19
 
 // The PHYS view's cards: the 2D Physics and Transform cards, and the 3D Body card shown in their place for a 3D body.
 static UIElement *s_sm_physics_card = NULL;
@@ -1452,6 +1452,19 @@ static void HandleMeshYUpClick(UIElement *button)
     MeshFields_ToggleYUp();
 }
 
+// DYNAMIC read for the MESH card's PLAY chip: 1 while the selected body's clip is playing (amber), else 0.
+static BindingValue StateManager_QueryMeshPlaying(int unused_key)
+{
+    return (BindingValue){.type = BIND_INT, .as.i = MeshFields_QueryPlaying(unused_key)};
+}
+
+// Click on the PLAY chip: pause the selected body's clip, or play it.
+static void HandleMeshPlayClick(UIElement *button)
+{
+    (void)button;
+    MeshFields_TogglePlaying();
+}
+
 // Click on the MESH card's FIT button: fit the selected body's shape to its mesh (MeshFields_FitBody).
 static void HandleMeshFitClick(UIElement *button)
 {
@@ -1839,9 +1852,10 @@ static void StateManager_RegisterElements(UIElement *root)
     s_sm_transform_card = StateManager_Find(root, "transform");
     s_sm_body3d_card = StateManager_Find(root, "body3d");
     s_sm_look_card = StateManager_Find(root, "comp_look");
-    static const char *const s_body_float_ids[6] = {"sm_body_mass",     "sm_body_restitution",   "sm_body_friction",
-                                                    "sm_body_emissive", "sm_body_gravity_scale", "sm_body_line_width"};
-    for (int i = 0; i < 6; i++)
+    static const char *const s_body_float_ids[7] = {"sm_body_mass",     "sm_body_restitution",   "sm_body_friction",
+                                                    "sm_body_emissive", "sm_body_gravity_scale", "sm_body_line_width",
+                                                    "sm_mesh_speed"};
+    for (int i = 0; i < 7; i++)
     {
         UIElement *field = StateManager_Find(root, s_body_float_ids[i]);
         if (field && field->data.textbox.binding)
@@ -1853,7 +1867,7 @@ static void StateManager_RegisterElements(UIElement *root)
         "sm_body_size", "sm_body_pos", "sm_body_turn", "sm_body_vel", "sm_body_spin", "sm_body_mass",
         "sm_body_restitution", "sm_body_friction", "sm_body_fill", "sm_body_line", "sm_body_emissive",
         "sm_body_gravity_scale", "sm_body_line_width", "sm_mesh_path", "sm_mesh_scale", "sm_mesh_offset",
-        "sm_mesh_tint"};
+        "sm_mesh_tint", "sm_mesh_clip", "sm_mesh_speed"};
     for (int i = 0; i < STATE_MANAGER_BODY3D_FIELD_COUNT; i++)
     {
         s_sm_ui.body_fields[i] = StateManager_Find(root, s_body_field_ids[i]);
@@ -2105,6 +2119,16 @@ static void StateManager_RegisterElements(UIElement *root)
                         .query = StateManager_QueryMeshYUp, .query_key = 0},
         };
         y_up_chip->data.button.binding = Binding_Create(binding);
+    }
+    UIElement *play_chip = StateManager_Find(root, "sm_mesh_play");
+    if (play_chip)
+    {
+        play_chip->on_click = HandleMeshPlayClick;
+        Binding binding = {
+            .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT,
+                        .query = StateManager_QueryMeshPlaying, .query_key = 0},
+        };
+        play_chip->data.button.binding = Binding_Create(binding);
     }
     UIElement *fit_button = StateManager_Find(root, "sm_mesh_fit");
     if (fit_button)
@@ -2685,10 +2709,10 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.body_fields[4], s_sm_ui.body_fields[5], s_sm_ui.body_fields[6], s_sm_ui.body_fields[7],
         s_sm_ui.body_fields[8], s_sm_ui.body_fields[9], s_sm_ui.body_fields[10], s_sm_ui.body_fields[11],
         s_sm_ui.body_fields[12], s_sm_ui.body_fields[13], s_sm_ui.body_fields[14], s_sm_ui.body_fields[15],
-        s_sm_ui.body_fields[16],
+        s_sm_ui.body_fields[16], s_sm_ui.body_fields[17], s_sm_ui.body_fields[18],
     };
     _Static_assert(COMPONENT_CARD_LIGHT_FIELDS == 7, "List every LIGHT card field above");
-    _Static_assert(STATE_MANAGER_BODY3D_FIELD_COUNT == 17, "List every 3D Body card and MESH field above");
+    _Static_assert(STATE_MANAGER_BODY3D_FIELD_COUNT == 19, "List every 3D Body card and MESH field above");
     // (The template name fields are always read-only, so they are deliberately not in this list.)
     PanelShared_SetFieldsLocked(fields, ARRAY_COUNT(fields), &s_sm_fields_locked, multi || !has_target);
 

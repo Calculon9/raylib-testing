@@ -470,6 +470,13 @@
                     <Container id="sm_mesh_chip_grid" width="fill" height="hug" style="chip-grid">
                         <Button type="simple" id="sm_mesh_y_up" text="Y UP" />
                     </Container>
+                    <!-- Animation (the mesh's .anim.json): the clip by name ("" = at rest), its play rate, and PLAY. -->
+                    <TextField id="sm_mesh_clips" label="Clips" io="readonly" binding="sm.mesh.clips" />
+                    <TextField id="sm_mesh_clip" label="Clip" type="text" io="safe" binding="sm.mesh.clip" />
+                    <TextField id="sm_mesh_speed" label="Speed" type="float" io="safe" binding="sm.mesh.speed" />
+                    <Container id="sm_mesh_play_grid" width="fill" height="hug" style="chip-grid">
+                        <Button type="simple" id="sm_mesh_play" text="PLAY" />
+                    </Container>
                     <!-- FIT: size the body's collision shape to the mesh and centre the mesh on it. -->
                     <Button type="simple" id="sm_mesh_fit" text="FIT SHAPE TO MESH" surface="button" width="fill" />
                     <Textbox id="comp_note_mesh" io="readonly" surface="transparent" enabled="false" />

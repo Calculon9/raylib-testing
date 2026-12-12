@@ -1,0 +1,31 @@
+{
+    "segments": {
+        "roof": {"pivot": [0.0, 1.0, 0.0], "parent": "walls"}
+    },
+    "clips": [
+        {
+            "name": "lift",
+            "length": 2.0,
+            "loop": true,
+            "tracks": {
+                "roof": [
+                    {"t": 0.0, "turn": [0, 0, 0], "move": [0, 0, 0]},
+                    {"t": 1.0, "turn": [0, 180, 0], "move": [0, 0.6, 0]},
+                    {"t": 2.0, "turn": [0, 360, 0], "move": [0, 0, 0]}
+                ]
+            }
+        },
+        {
+            "name": "hop",
+            "length": 0.8,
+            "loop": false,
+            "tracks": {
+                "walls": [
+                    {"t": 0.0, "move": [0, 0, 0]},
+                    {"t": 0.4, "turn": [0, 0, 10], "move": [0, 0.4, 0]},
+                    {"t": 0.8, "move": [0, 0, 0]}
+                ]
+            }
+        }
+    ]
+}

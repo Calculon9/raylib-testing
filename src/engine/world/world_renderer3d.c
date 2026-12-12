@@ -887,30 +887,36 @@ static ColourRgba MultiplyColours(ColourRgba a, ColourRgba b)
                         (unsigned char)((a.b * b.b) / 255), (unsigned char)((a.a * b.a) / 255)};
 }
 
-// A body drawn as its render mesh (MeshComponent) in place of its shape: every triangle of `loaded` turned from the
-// file's axes into the body's, scaled and offset by the component, then placed with the body's orientation and
-// position. Each part is drawn in its material's texture (or none) and colour, times the component's tint, lit by the
+// A body drawn as its render mesh (MeshComponent) in place of its shape: every triangle of `loaded` posed by its
+// segment in the component's clip (RenderMesh_Pose), turned from the file's axes into the body's, scaled and offset by
+// the component, then placed with the body's orientation and position. Each part is drawn in its material's texture (or none) and colour, times the component's tint, lit by the
 // current lighting. Normals are scaled by the inverse of the scale (the rule that keeps them square to a surface that
 // is stretched unevenly) before they are turned and made unit length again.
 static void DrawMeshBody3d(const Body3d *body, const MeshComponent *mesh, const RenderMesh *loaded)
 {
     const Basis3d axes = Quaternion_ToBasis(body->orientation);
     const Vector3d scale = mesh->scale;
+    // Its segments' pose in the current clip (all at rest without one), in the file's axes.
+    MeshSegmentPose poses[MESH_MAX_SEGMENTS];
+    RenderMesh_Pose(loaded, mesh->clip, mesh->time, poses);
     for (int p = 0; p < loaded->part_count; p++)
     {
         const MeshPart *part = &loaded->parts[p];
         const ColourRgba colour = MultiplyColours(part->colour, mesh->tint);
+        const MeshSegmentPose *pose = &poses[part->segment];
         for (int v = part->first_vertex; v + 2 < part->first_vertex + part->vertex_count; v += 3)
         {
             Gfx3dVertex corners[3];
             for (int k = 0; k < 3; k++)
             {
                 const MeshVertex *source = &loaded->vertices[v + k];
-                // Body-local point: the file's axes turned to the body's, scaled, then offset.
-                Vector3d local = MeshComponent_FileToBody(mesh, source->position);
+                // The segment's pose first (file axes: turned about its pivot, moved, then its parents'), then into the
+                // body-local point: the file's axes turned to the body's, scaled, then offset.
+                Vector3d posed = VectorSum_3d(Quaternion_RotateVector(pose->rotation, source->position), pose->translation);
+                Vector3d local = MeshComponent_FileToBody(mesh, posed);
                 local = (Vector3d){(local.x * scale.x) + mesh->offset.x, (local.y * scale.y) + mesh->offset.y,
                                    (local.z * scale.z) + mesh->offset.z};
-                Vector3d normal = MeshComponent_FileToBody(mesh, source->normal);
+                Vector3d normal = MeshComponent_FileToBody(mesh, Quaternion_RotateVector(pose->rotation, source->normal));
                 normal = (Vector3d){normal.x / scale.x, normal.y / scale.y, normal.z / scale.z};
                 // Into the world: the body's own axes (columns of its rotation) times the local coordinates.
                 Vector3d world_point = VectorSum_3d(

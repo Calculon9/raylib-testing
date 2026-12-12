@@ -16,6 +16,7 @@ pointers MeshRegistry_Get hands out stay put even when the record array itself m
 #include <stdlib.h> // strtol, strtof
 #include <string.h> // strcmp, strncmp, strlen
 
+#include "cJSON.h"                     // The rig file (.anim.json)
 #include "collections/linear_array.h" // LArray
 #include "memory/cmemory.h"           // AllocateBytes, Deallocate
 
@@ -31,6 +32,10 @@ typedef struct MeshRecord
     char path[MESH_REGISTRY_PATH_MAX];   // Load path, for load-once de-duplication
     LArray vertices;                     // MeshVertex, three per triangle (owned)
     LArray parts;                        // MeshPart (owned)
+    LArray segments;                     // MeshSegment (owned)
+    LArray clips;                        // MeshClip (owned)
+    LArray tracks;                       // MeshTrack (owned)
+    LArray keys;                         // MeshKey (owned)
     Vector3d bounds_min;
     Vector3d bounds_max;
 } MeshRecord;
@@ -54,6 +59,11 @@ typedef struct ObjReader
     LArray materials; // ObjMaterial
     LArray vertices;  // MeshVertex (handed to the record on success)
     LArray parts;     // MeshPart (handed to the record on success)
+    LArray segments;  // MeshSegment (handed to the record on success)
+    // What the faces that follow are drawn with and belong to (the current part's, once it has triangles).
+    int segment;
+    TextureId texture;
+    ColourRgba colour;
     int skipped;      // Faces or lines that could not be used (one warning at the end)
 } ObjReader;
 
@@ -250,27 +260,12 @@ static void ReadMaterialLibrary(ObjReader *reader, const char *name)
 // OBJ
 // ============================================================================
 
-// Switch the faces that follow to material `name`: the current part takes it when it has no triangles yet, otherwise
-// a new part starts. An unknown name gives a plain white part (with the reader's skip count raised).
-static void UseMaterial(ObjReader *reader, const char *name)
+// Begin a new part for the faces that follow, with the reader's current segment, texture and colour: the current part
+// takes them when it has no triangles yet, otherwise a new part starts after it.
+static void StartPart(ObjReader *reader)
 {
-    MeshPart part = {.first_vertex = reader->vertices.count, .colour = {255, 255, 255, 255},
-                     .texture = INVALID_TEXTURE_ID};
-    bool found = false;
-    for (int i = 0; i < reader->materials.count && !found; i++)
-    {
-        const ObjMaterial *material = (const ObjMaterial *)LArray_Get(&reader->materials, i);
-        if (strncmp(material->name, name, OBJ_MATERIAL_NAME_MAX - 1) == 0)
-        {
-            part.colour = material->colour;
-            part.texture = material->texture;
-            found = true;
-        }
-    }
-    if (!found)
-    {
-        reader->skipped++;
-    }
+    MeshPart part = {.first_vertex = reader->vertices.count, .segment = reader->segment,
+                     .texture = reader->texture, .colour = reader->colour};
     MeshPart *last = (MeshPart *)LArray_Get(&reader->parts, reader->parts.count - 1);
     if (last->vertex_count == 0)
     {
@@ -282,6 +277,63 @@ static void UseMaterial(ObjReader *reader, const char *name)
     }
 }
 
+// Switch the faces that follow to material `name`. An unknown name gives plain white (with the reader's skip count
+// raised).
+static void UseMaterial(ObjReader *reader, const char *name)
+{
+    reader->texture = INVALID_TEXTURE_ID;
+    reader->colour = (ColourRgba){255, 255, 255, 255};
+    bool found = false;
+    for (int i = 0; i < reader->materials.count && !found; i++)
+    {
+        const ObjMaterial *material = (const ObjMaterial *)LArray_Get(&reader->materials, i);
+        if (strncmp(material->name, name, OBJ_MATERIAL_NAME_MAX - 1) == 0)
+        {
+            reader->colour = material->colour;
+            reader->texture = material->texture;
+            found = true;
+        }
+    }
+    if (!found)
+    {
+        reader->skipped++;
+    }
+    StartPart(reader);
+}
+
+// The index of the segment named `name` in `segments`, or -1.
+static int FindSegment(LArray *segments, const char *name)
+{
+    for (int i = 0; i < segments->count; i++)
+    {
+        if (strcmp(((const MeshSegment *)LArray_Get(segments, i))->name, name) == 0)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// Switch the faces that follow to the segment named `name` (an `o` or `g` line), adding it on first sight. Past
+// MESH_MAX_SEGMENTS the faces stay in the current segment (with the skip count raised).
+static void UseSegment(ObjReader *reader, const char *name)
+{
+    int index = FindSegment(&reader->segments, name);
+    if (index < 0)
+    {
+        if (reader->segments.count >= MESH_MAX_SEGMENTS)
+        {
+            reader->skipped++;
+            return;
+        }
+        MeshSegment segment = {.parent = -1};
+        snprintf(segment.name, sizeof segment.name, "%s", name);
+        LArray_Push(&reader->segments, &segment);
+        index = reader->segments.count - 1;
+    }
+    reader->segment = index;
+    StartPart(reader);
+}
 // One OBJ index (1-based, or negative counting back from the end of a list of `count`) as a 0-based index, or -1 when
 // it is out of range.
 static int ResolveIndex(long index, int count)
@@ -453,6 +505,13 @@ static void ParseObj(ObjReader *reader, char *text)
                 UseMaterial(reader, name);
             }
         }
+        else if (LineStartsWith(cursor, "o", &rest) || LineStartsWith(cursor, "g", &rest))
+        {
+            // An object or group: its faces are one rigid segment (a group line with no name is the unnamed one).
+            char name[MESH_NAME_MAX] = "";
+            CopyLineValue(rest, name, sizeof name);
+            UseSegment(reader, name);
+        }
         else if (LineStartsWith(cursor, "mtllib", &rest))
         {
             char name[MESH_REGISTRY_PATH_MAX];
@@ -465,7 +524,7 @@ static void ParseObj(ObjReader *reader, char *text)
     }
 }
 
-// Free the reader's working lists; `keep_mesh` leaves its vertices and parts (handed to a record) alone.
+// Free the reader's working lists; `keep_mesh` leaves its vertices, parts and segments (handed to a record) alone.
 static void DisposeReader(ObjReader *reader, bool keep_mesh)
 {
     ClearLArray(&reader->positions);
@@ -476,11 +535,234 @@ static void DisposeReader(ObjReader *reader, bool keep_mesh)
     {
         ClearLArray(&reader->vertices);
         ClearLArray(&reader->parts);
+        ClearLArray(&reader->segments);
     }
 }
 
-// Read the OBJ at `path` into a new record (its id not yet set). False (nothing kept) when it cannot be read or makes
-// no triangles.
+// Give each segment its default pivot: the centre of the box round its own vertices (a segment with none keeps 0, 0, 0).
+static void SetDefaultPivots(LArray *segments, const LArray *parts, const LArray *vertices)
+{
+    Vector3d low[MESH_MAX_SEGMENTS];
+    Vector3d high[MESH_MAX_SEGMENTS];
+    bool seen[MESH_MAX_SEGMENTS] = {false};
+    const MeshVertex *vertex = (const MeshVertex *)vertices->items;
+    for (int p = 0; p < parts->count; p++)
+    {
+        const MeshPart *part = &((const MeshPart *)parts->items)[p];
+        for (int v = part->first_vertex; v < part->first_vertex + part->vertex_count; v++)
+        {
+            Vector3d point = vertex[v].position;
+            int s = part->segment;
+            if (!seen[s])
+            {
+                low[s] = high[s] = point;
+                seen[s] = true;
+            }
+            low[s] = (Vector3d){fminf(low[s].x, point.x), fminf(low[s].y, point.y), fminf(low[s].z, point.z)};
+            high[s] = (Vector3d){fmaxf(high[s].x, point.x), fmaxf(high[s].y, point.y), fmaxf(high[s].z, point.z)};
+        }
+    }
+    for (int s = 0; s < segments->count; s++)
+    {
+        MeshSegment *segment = (MeshSegment *)LArray_Get(segments, s);
+        segment->pivot = seen[s] ? VectorScale_3d(VectorSum_3d(low[s], high[s]), 0.5f) : ZERO_VECTOR_3D;
+    }
+}
+
+// ============================================================================
+// Rig and clips (.anim.json)
+// ============================================================================
+
+// The [x, y, z] array `item` into *out; `fallback` when it is NULL. False when it is present but not three numbers.
+static bool ReadJsonVec3(const cJSON *item, Vector3d fallback, Vector3d *out)
+{
+    if (!item)
+    {
+        *out = fallback;
+        return true;
+    }
+    if (!cJSON_IsArray(item) || cJSON_GetArraySize(item) != 3)
+    {
+        return false;
+    }
+    float v[3];
+    for (int i = 0; i < 3; i++)
+    {
+        const cJSON *number = cJSON_GetArrayItem(item, i);
+        if (!cJSON_IsNumber(number))
+        {
+            return false;
+        }
+        v[i] = (float)number->valuedouble;
+    }
+    *out = (Vector3d){v[0], v[1], v[2]};
+    return true;
+}
+
+// The rig file of the OBJ at `obj_path`: its name with a final ".obj" (any case) replaced by ".anim.json", or with
+// ".anim.json" added. False when it does not fit.
+static bool RigPathOf(const char *obj_path, char *out, size_t out_bytes)
+{
+    size_t length = strlen(obj_path);
+    size_t stem = length;
+    if (length >= 4 && obj_path[length - 4] == '.' && (obj_path[length - 3] | 32) == 'o' &&
+        (obj_path[length - 2] | 32) == 'b' && (obj_path[length - 1] | 32) == 'j')
+    {
+        stem = length - 4;
+    }
+    int written = snprintf(out, out_bytes, "%.*s.anim.json", (int)stem, obj_path);
+    return written >= 0 && (size_t)written < out_bytes;
+}
+
+// Read the "segments" object: each named segment's pivot and parent. Unknown names and bad values are warned about.
+static void ReadRigSegments(const char *rig_path, const cJSON *json, LArray *segments)
+{
+    for (const cJSON *entry = json ? json->child : NULL; entry; entry = entry->next)
+    {
+        int index = entry->string ? FindSegment(segments, entry->string) : -1;
+        if (index < 0 || !cJSON_IsObject(entry))
+        {
+            LOG_WARN("Mesh rig '%s': no segment '%s' in the mesh", rig_path, entry->string ? entry->string : "?");
+            continue;
+        }
+        MeshSegment *segment = (MeshSegment *)LArray_Get(segments, index);
+        if (!ReadJsonVec3(cJSON_GetObjectItemCaseSensitive(entry, "pivot"), segment->pivot, &segment->pivot))
+        {
+            LOG_WARN("Mesh rig '%s': segment '%s' has a bad pivot", rig_path, segment->name);
+        }
+        const cJSON *parent = cJSON_GetObjectItemCaseSensitive(entry, "parent");
+        if (cJSON_IsString(parent) && parent->valuestring[0] != '\0')
+        {
+            int parent_index = FindSegment(segments, parent->valuestring);
+            if (parent_index < 0 || parent_index == index)
+            {
+                LOG_WARN("Mesh rig '%s': segment '%s' has an unknown parent '%s'", rig_path, segment->name,
+                         parent->valuestring);
+            }
+            else
+            {
+                segment->parent = parent_index;
+            }
+        }
+    }
+    // Break any loop of parents (a segment that is its own ancestor would never be placed): walking up from each
+    // segment must end within the segment count.
+    for (int s = 0; s < segments->count; s++)
+    {
+        int steps = 0;
+        int at = s;
+        while (at >= 0 && steps <= segments->count)
+        {
+            at = ((const MeshSegment *)LArray_Get(segments, at))->parent;
+            steps++;
+        }
+        if (at >= 0)
+        {
+            MeshSegment *segment = (MeshSegment *)LArray_Get(segments, s);
+            LOG_WARN("Mesh rig '%s': segment '%s' is in a loop of parents; it follows none", rig_path, segment->name);
+            segment->parent = -1;
+        }
+    }
+}
+
+// Read one track's keys (a JSON array) into `keys`, in time order. Returns how many were read (bad keys are skipped).
+static int ReadTrackKeys(const char *rig_path, const cJSON *array, LArray *keys)
+{
+    const int first = keys->count;
+    const float radians_per_degree = PI / 180.0f;
+    for (const cJSON *item = cJSON_IsArray(array) ? array->child : NULL; item; item = item->next)
+    {
+        const cJSON *time = cJSON_GetObjectItemCaseSensitive(item, "t");
+        MeshKey key = {0};
+        Vector3d degrees;
+        if (!cJSON_IsNumber(time) ||
+            !ReadJsonVec3(cJSON_GetObjectItemCaseSensitive(item, "turn"), ZERO_VECTOR_3D, &degrees) ||
+            !ReadJsonVec3(cJSON_GetObjectItemCaseSensitive(item, "move"), ZERO_VECTOR_3D, &key.move))
+        {
+            LOG_WARN("Mesh rig '%s': a key needs \"t\" and three-number \"turn\" / \"move\"; skipped", rig_path);
+            continue;
+        }
+        key.time = (float)time->valuedouble;
+        key.turn = VectorScale_3d(degrees, radians_per_degree);
+        // Insertion into time order (a track has a handful of keys).
+        LArray_Push(keys, &key);
+        MeshKey *list = (MeshKey *)keys->items;
+        for (int i = keys->count - 1; i > first && list[i - 1].time > list[i].time; i--)
+        {
+            MeshKey swap = list[i - 1];
+            list[i - 1] = list[i];
+            list[i] = swap;
+        }
+    }
+    return keys->count - first;
+}
+
+// Read the "clips" array into clips, tracks and keys. A clip with no name or a length that is not above 0 is skipped.
+static void ReadRigClips(const char *rig_path, const cJSON *json, const LArray *segments, LArray *clips, LArray *tracks,
+                         LArray *keys)
+{
+    for (const cJSON *item = cJSON_IsArray(json) ? json->child : NULL; item; item = item->next)
+    {
+        const cJSON *name = cJSON_GetObjectItemCaseSensitive(item, "name");
+        const cJSON *length = cJSON_GetObjectItemCaseSensitive(item, "length");
+        const cJSON *loop = cJSON_GetObjectItemCaseSensitive(item, "loop");
+        if (!cJSON_IsString(name) || name->valuestring[0] == '\0' || !cJSON_IsNumber(length) ||
+            !(length->valuedouble > 0.0))
+        {
+            LOG_WARN("Mesh rig '%s': a clip needs a \"name\" and a \"length\" above 0; skipped", rig_path);
+            continue;
+        }
+        MeshClip clip = {.length = (float)length->valuedouble, .loop = !cJSON_IsFalse(loop),
+                         .first_track = tracks->count};
+        snprintf(clip.name, sizeof clip.name, "%s", name->valuestring);
+        const cJSON *track_set = cJSON_GetObjectItemCaseSensitive(item, "tracks");
+        for (const cJSON *entry = cJSON_IsObject(track_set) ? track_set->child : NULL; entry; entry = entry->next)
+        {
+            int segment = entry->string ? FindSegment((LArray *)segments, entry->string) : -1;
+            if (segment < 0)
+            {
+                LOG_WARN("Mesh rig '%s': clip '%s' animates an unknown segment '%s'", rig_path, clip.name,
+                         entry->string ? entry->string : "?");
+                continue;
+            }
+            MeshTrack track = {.segment = segment, .first_key = keys->count};
+            track.key_count = ReadTrackKeys(rig_path, entry, keys);
+            if (track.key_count > 0)
+            {
+                LArray_Push(tracks, &track);
+            }
+        }
+        clip.track_count = tracks->count - clip.first_track;
+        LArray_Push(clips, &clip);
+    }
+}
+
+// Read the rig file of the OBJ at `obj_path` (RigPathOf), when it exists: segment pivots and parents into `segments`,
+// and the clips, tracks and keys. A missing file is no rig; a malformed one is warned about and adds nothing.
+static void ReadRig(const char *obj_path, LArray *segments, LArray *clips, LArray *tracks, LArray *keys)
+{
+    char rig_path[MESH_REGISTRY_PATH_MAX];
+    size_t bytes = 0;
+    char *text = RigPathOf(obj_path, rig_path, sizeof rig_path) ? ReadWholeFile(rig_path, &bytes) : NULL;
+    if (!text)
+    {
+        return;
+    }
+    cJSON *json = cJSON_Parse(text);
+    Deallocate((void **)&text, bytes);
+    if (!cJSON_IsObject(json))
+    {
+        LOG_WARN("Mesh rig '%s' is not a JSON object; the mesh has no clips", rig_path);
+        cJSON_Delete(json);
+        return;
+    }
+    ReadRigSegments(rig_path, cJSON_GetObjectItemCaseSensitive(json, "segments"), segments);
+    ReadRigClips(rig_path, cJSON_GetObjectItemCaseSensitive(json, "clips"), segments, clips, tracks, keys);
+    cJSON_Delete(json);
+}
+
+// Read the OBJ at `path` (and its rig) into a new record (its id not yet set). False (nothing kept) when it cannot be
+// read or makes no triangles.
 static bool LoadObj(const char *path, MeshRecord *out)
 {
     size_t bytes = 0;
@@ -496,14 +778,20 @@ static bool LoadObj(const char *path, MeshRecord *out)
                         .normals = MakeLArray(256, sizeof(Vector3d)),
                         .materials = MakeLArray(4, sizeof(ObjMaterial)),
                         .vertices = MakeLArray(768, sizeof(MeshVertex)),
-                        .parts = MakeLArray(4, sizeof(MeshPart))};
-    // The faces before any usemtl are plain white.
-    MeshPart first = {.first_vertex = 0, .colour = {255, 255, 255, 255}, .texture = INVALID_TEXTURE_ID};
+                        .parts = MakeLArray(4, sizeof(MeshPart)),
+                        .segments = MakeLArray(4, sizeof(MeshSegment)),
+                        .segment = 0,
+                        .texture = INVALID_TEXTURE_ID,
+                        .colour = {255, 255, 255, 255}};
+    // The faces before any usemtl are plain white, and before any o / g in the unnamed segment 0.
+    MeshSegment unnamed = {.name = "", .parent = -1};
+    LArray_Push(&reader.segments, &unnamed);
+    MeshPart first = {.first_vertex = 0, .segment = 0, .colour = {255, 255, 255, 255}, .texture = INVALID_TEXTURE_ID};
     LArray_Push(&reader.parts, &first);
     ParseObj(&reader, text);
     Deallocate((void **)&text, bytes);
 
-    // Drop the parts left with no triangles (a usemtl followed by nothing), keeping the rest in order.
+    // Drop the parts left with no triangles (a usemtl or o followed by nothing), keeping the rest in order.
     int kept = 0;
     for (int i = 0; i < reader.parts.count; i++)
     {
@@ -535,12 +823,20 @@ static bool LoadObj(const char *path, MeshRecord *out)
         low = (Vector3d){fminf(low.x, p.x), fminf(low.y, p.y), fminf(low.z, p.z)};
         high = (Vector3d){fmaxf(high.x, p.x), fmaxf(high.y, p.y), fmaxf(high.z, p.z)};
     }
-    *out = (MeshRecord){.vertices = reader.vertices, .parts = reader.parts, .bounds_min = low, .bounds_max = high};
+    *out = (MeshRecord){.vertices = reader.vertices,
+                        .parts = reader.parts,
+                        .segments = reader.segments,
+                        .clips = MakeLArray(2, sizeof(MeshClip)),
+                        .tracks = MakeLArray(4, sizeof(MeshTrack)),
+                        .keys = MakeLArray(8, sizeof(MeshKey)),
+                        .bounds_min = low,
+                        .bounds_max = high};
     snprintf(out->path, sizeof out->path, "%s", path);
     DisposeReader(&reader, true);
+    SetDefaultPivots(&out->segments, &out->parts, &out->vertices);
+    ReadRig(path, &out->segments, &out->clips, &out->tracks, &out->keys);
     return true;
 }
-
 // ============================================================================
 // Registry
 // ============================================================================
@@ -597,11 +893,17 @@ bool MeshRegistry_Get(MeshId id, RenderMesh *out)
         return false;
     }
     *out = (RenderMesh){.vertices = (const MeshVertex *)record->vertices.items,
-                  .vertex_count = record->vertices.count,
-                  .parts = (const MeshPart *)record->parts.items,
-                  .part_count = record->parts.count,
-                  .bounds_min = record->bounds_min,
-                  .bounds_max = record->bounds_max};
+                        .vertex_count = record->vertices.count,
+                        .parts = (const MeshPart *)record->parts.items,
+                        .part_count = record->parts.count,
+                        .segments = (const MeshSegment *)record->segments.items,
+                        .segment_count = record->segments.count,
+                        .clips = (const MeshClip *)record->clips.items,
+                        .clip_count = record->clips.count,
+                        .tracks = (const MeshTrack *)record->tracks.items,
+                        .keys = (const MeshKey *)record->keys.items,
+                        .bounds_min = record->bounds_min,
+                        .bounds_max = record->bounds_max};
     return true;
 }
 
@@ -609,6 +911,102 @@ const char *MeshRegistry_GetPath(MeshId id)
 {
     const MeshRecord *record = RecordOf(id);
     return record ? record->path : NULL;
+}
+
+int RenderMesh_FindClip(const RenderMesh *mesh, const char *name)
+{
+    for (int i = 0; mesh && name && name[0] && i < mesh->clip_count; i++)
+    {
+        if (strcmp(mesh->clips[i].name, name) == 0)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// The turn and move of `track` at `time`: the nearest key before the first or after the last, else the straight-line
+// blend of the two keys round it.
+static void SampleTrack(const RenderMesh *mesh, const MeshTrack *track, float time, Vector3d *out_turn,
+                        Vector3d *out_move)
+{
+    const MeshKey *keys = &mesh->keys[track->first_key];
+    const int count = track->key_count;
+    if (time <= keys[0].time || count == 1)
+    {
+        *out_turn = keys[0].turn;
+        *out_move = keys[0].move;
+        return;
+    }
+    if (time >= keys[count - 1].time)
+    {
+        *out_turn = keys[count - 1].turn;
+        *out_move = keys[count - 1].move;
+        return;
+    }
+    int next = 1;
+    while (keys[next].time < time)
+    {
+        next++;
+    }
+    const MeshKey *a = &keys[next - 1];
+    const MeshKey *b = &keys[next];
+    const float span = b->time - a->time;
+    const float f = (span > 0.0f) ? (time - a->time) / span : 1.0f;
+    *out_turn = VectorSum_3d(a->turn, VectorScale_3d(VectorDiff_3d(b->turn, a->turn), f));
+    *out_move = VectorSum_3d(a->move, VectorScale_3d(VectorDiff_3d(b->move, a->move), f));
+}
+
+// The pose of segment `s` with its parents' applied: out[s] = parent's pose after its own local one (a point goes
+// through the local pose, then the parent's). `done` marks the segments already worked out.
+static void ResolvePose(const RenderMesh *mesh, int s, const MeshSegmentPose *local, MeshSegmentPose *out, bool *done)
+{
+    if (done[s])
+    {
+        return;
+    }
+    const int parent = mesh->segments[s].parent;
+    out[s] = local[s];
+    if (parent >= 0)
+    {
+        ResolvePose(mesh, parent, local, out, done); // Parents never loop (broken at load)
+        out[s].rotation = Quaternion_Multiply(out[parent].rotation, local[s].rotation);
+        out[s].translation = VectorSum_3d(Quaternion_RotateVector(out[parent].rotation, local[s].translation),
+                                          out[parent].translation);
+    }
+    done[s] = true;
+}
+
+void RenderMesh_Pose(const RenderMesh *mesh, int clip, float time, MeshSegmentPose out_poses[MESH_MAX_SEGMENTS])
+{
+    // Every segment's own pose: at rest, unless the clip has a track for it, which turns it about its pivot and moves
+    // it (p -> q (p - pivot) + pivot + move, so the translation is pivot + move - q pivot).
+    MeshSegmentPose local[MESH_MAX_SEGMENTS];
+    bool done[MESH_MAX_SEGMENTS] = {false};
+    const MeshSegmentPose rest = {.rotation = {.x = 0.0f, .y = 0.0f, .z = 0.0f, .w = 1.0f}, .translation = ZERO_VECTOR_3D};
+    for (int s = 0; s < mesh->segment_count; s++)
+    {
+        local[s] = rest;
+    }
+    if (clip >= 0 && clip < mesh->clip_count)
+    {
+        const MeshClip *c = &mesh->clips[clip];
+        for (int t = c->first_track; t < c->first_track + c->track_count; t++)
+        {
+            const MeshTrack *track = &mesh->tracks[t];
+            Vector3d turn, move;
+            SampleTrack(mesh, track, time, &turn, &move);
+            const Vector3d pivot = mesh->segments[track->segment].pivot;
+            const Quaternion3d q = Quaternion_FromTurns(turn);
+            local[track->segment] = (MeshSegmentPose){
+                .rotation = q,
+                .translation = VectorDiff_3d(VectorSum_3d(pivot, move), Quaternion_RotateVector(q, pivot))};
+        }
+    }
+    for (int s = 0; s < mesh->segment_count; s++)
+    {
+        ResolvePose(mesh, s, local, out_poses, done);
+    }
 }
 
 void MeshRegistry_Shutdown(void)
@@ -622,6 +1020,10 @@ void MeshRegistry_Shutdown(void)
         MeshRecord *record = (MeshRecord *)LArray_Get(&g_meshes, i);
         ClearLArray(&record->vertices);
         ClearLArray(&record->parts);
+        ClearLArray(&record->segments);
+        ClearLArray(&record->clips);
+        ClearLArray(&record->tracks);
+        ClearLArray(&record->keys);
     }
     ClearLArray(&g_meshes);
     g_meshes = (LArray){0};

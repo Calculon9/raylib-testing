@@ -46,7 +46,7 @@ _Static_assert(sizeof(LightComponent) == 36, "LightComponent changed: update the
 _Static_assert(sizeof(MaterialSlot) == 32, "MaterialSlot changed: update the scene codec");
 _Static_assert(sizeof(MaterialComponent) == 136, "MaterialComponent changed: update the scene codec");
 _Static_assert(sizeof(AmbienceComponent) == 8, "AmbienceComponent changed: update the scene codec");
-_Static_assert(sizeof(MeshComponent) == 36, "MeshComponent changed: update the scene codec");
+_Static_assert(sizeof(MeshComponent) == 48, "MeshComponent changed: update the scene codec");
 
 // Outcome of parsing one component object.
 typedef enum SceneParseResult
@@ -896,7 +896,16 @@ static void Scene_WriteMesh(SceneWriteCtx *ctx, const void *data)
     Scene_WriteVec3(ctx, mesh->offset);
     SceneWrite_Printf(ctx, ",\"tint\":");
     SceneWrite_Colour(ctx, mesh->tint);
-    SceneWrite_Printf(ctx, ",\"y_up\":%s}", SceneBoolText(mesh->y_up));
+    SceneWrite_Printf(ctx, ",\"y_up\":%s", SceneBoolText(mesh->y_up));
+    // The animation: the clip by name (handles are per run; "" for none), where it is and how it plays.
+    const MeshComponentParams params = MeshComponent_ParamsOf(mesh);
+    SceneWrite_Printf(ctx, ",\"clip\":");
+    SceneWrite_String(ctx, params.clip);
+    SceneWrite_Printf(ctx, ",\"time\":");
+    SceneWrite_Float(ctx, mesh->time);
+    SceneWrite_Printf(ctx, ",\"speed\":");
+    SceneWrite_Float(ctx, mesh->speed);
+    SceneWrite_Printf(ctx, ",\"playing\":%s}", SceneBoolText(mesh->playing));
 }
 
 // Parse a mesh into its params (the file is loaded later, by the binder). A missing key takes the default.
@@ -912,6 +921,12 @@ static SceneParseResult Scene_ParseMesh(SceneLoadCtx *ctx, const cJSON *json, Sc
     SCENE_REQUIRE(Scene_ReadVec3(json, "offset", &params->offset, params->offset));
     SCENE_REQUIRE(SceneJson_Colour(json, "tint", &params->tint, params->tint));
     SCENE_REQUIRE(SceneJson_Bool(json, "y_up", &params->y_up, params->y_up));
+    const char *clip = SceneJson_String(json, "clip");
+    SCENE_REQUIRE(SceneJson_Item(json, "clip") == NULL || clip != NULL);
+    snprintf(params->clip, sizeof params->clip, "%s", clip ? clip : ""); // A longer name is cut (and then not found)
+    SCENE_REQUIRE(SceneJson_Float(json, "time", &params->time, params->time));
+    SCENE_REQUIRE(SceneJson_Float(json, "speed", &params->speed, params->speed));
+    SCENE_REQUIRE(SceneJson_Bool(json, "playing", &params->playing, params->playing));
     if (path && strlen(path) >= sizeof params->path)
     {
         SceneLoad_Warn(ctx, "A mesh path is too long; dropped");

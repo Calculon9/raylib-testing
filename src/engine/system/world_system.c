@@ -30,6 +30,7 @@
 #include "entities/entity_catalogue.h"
 #include "system/texture_registry.h"
 #include "system/mesh_registry.h" // MeshRegistry_Shutdown
+#include "system/entities/mesh_animation_system.h" // MeshAnimationSystem_UpdateWorld3d
 #include "world/tile_catalogue.h" // DisposeTileCatalogue (data-driven tile palette)
 #include "entities/health.h"
 #include "persistence/scene_io.h" // SceneIO_Service, SceneIO_RequestSave (Ctrl+S)
@@ -524,6 +525,7 @@ static void UpdateWorldSimulation(bool step_requested)
                 DamageSystem_UpdateWorld3d(world); // Its touches through the shared damage rules
                 LauncherSystem_UpdateWorld3d(world, world_dt);   // Launcher cooldowns of its bodies
                 ProjectileSystem_UpdateWorld3d(world, world_dt); // Its shots' lifetimes
+                MeshAnimationSystem_UpdateWorld3d(world, world_dt); // Its bodies' playing mesh clips
                 continue;
             }
             // Clamp the step so a slow frame cannot launch entities through one-cell walls.
