@@ -104,6 +104,7 @@ void DamageSystem_UpdateWorld3d(World2d *world)
         {
             // A dealer that touches a wall or a block is consumed (DamageSystem_ResolveEnvironmentHit's rule). The
             // floor is where a lobbed shot lands, as the 2D engine's ground is, so it does not consume.
+            LOG_INFO("3D shot %d consumed: it touched a %s.\n", body, (e->kind == WORLD3D_TOUCH_FLOOR) ? "floor" : "wall or block");
             MarkForRemoval(removals, &removal_count, 64, body);
         }
     }

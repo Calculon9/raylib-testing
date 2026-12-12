@@ -71,6 +71,7 @@ void ProjectileSystem_UpdateWorld3d(World2d *world, float delta_time)
     }
     for (int i = 0; i < expired_count; i++)
     {
+        LOG_INFO("3D shot %d expired (its lifetime ran out).\n", expired[i]);
         World3d_RemoveBody(expired[i]);
     }
 }

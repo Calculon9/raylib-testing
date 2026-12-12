@@ -286,10 +286,22 @@ EntityId Launcher_FireBody3d(World2d *world, EntityId shooter_id, bool cursor_va
     World2d *shooter_world = NULL;
     const Body3d *shooter = World3d_BodyOfId(shooter_id, &shooter_world);
     LauncherComponent *launcher = EntityRegistry_GetLauncher(shooter_id);
-    if (!shooter || shooter_world != world || !launcher || launcher->cooldown_remaining > 0.0f ||
-        EntityRegistry_GetProjectile(shooter_id))
+    // Each refusal names its reason in the log, as a shot that never appears is otherwise silent.
+    if (!shooter || shooter_world != world || !launcher)
     {
-        return INVALID_ENTITY_ID; // Not a body here, no launcher, cooling down, or itself a shot
+        LOG_WARN("Body %d cannot fire: it is not a 3D body of this world, or has no launcher.\n", shooter_id);
+        return INVALID_ENTITY_ID;
+    }
+    if (launcher->cooldown_remaining > 0.0f)
+    {
+        LOG_WARN("Body %d cannot fire: its launcher is cooling down (%.2f s left; cooldowns only run while the world is unpaused).\n",
+                 shooter_id, (double)launcher->cooldown_remaining);
+        return INVALID_ENTITY_ID;
+    }
+    if (EntityRegistry_GetProjectile(shooter_id))
+    {
+        LOG_WARN("Body %d cannot fire: it is itself a projectile.\n", shooter_id);
+        return INVALID_ENTITY_ID;
     }
     Vector2d base;
     if (!Launcher_Body3dBaseDirection(shooter, launcher, cursor_valid, cursor_local, &base))
@@ -313,6 +325,7 @@ EntityId Launcher_FireBody3d(World2d *world, EntityId shooter_id, bool cursor_va
     const float launch_speed = Projectile_LaunchSpeed(definition, launcher->muzzle_energy);
     if (launch_speed <= 0.0f)
     {
+        LOG_WARN("Body %d cannot fire: projectile template %d has no launch speed.\n", shooter_id, (int)type);
         return INVALID_ENTITY_ID;
     }
 
@@ -335,6 +348,8 @@ EntityId Launcher_FireBody3d(World2d *world, EntityId shooter_id, bool cursor_va
     Body3d shot;
     if (!Body3d_Make(&params, &shot))
     {
+        LOG_WARN("Body %d cannot fire: the shot's body is invalid (radius %.3f, mass %.3f).\n", shooter_id,
+                 (double)radius, (double)definition->mass);
         return INVALID_ENTITY_ID;
     }
 
@@ -352,6 +367,8 @@ EntityId Launcher_FireBody3d(World2d *world, EntityId shooter_id, bool cursor_va
                  World3d_AddBodyWithId(world, &shot, shot_id) != INVALID_ENTITY_ID;
     if (!ready)
     {
+        LOG_WARN("Body %d cannot fire: the shot's id, damage, projectile or place in the world was refused.\n",
+                 shooter_id);
         if (shot_id != INVALID_ENTITY_ID)
         {
             EntityRegistry_ReleaseId(shot_id); // Also removes whatever was attached
@@ -368,5 +385,7 @@ EntityId Launcher_FireBody3d(World2d *world, EntityId shooter_id, bool cursor_va
         Body3d_Wake(recoiling);
     }
     launcher->cooldown_remaining = launcher->cooldown;
+    LOG_INFO("Body %d fired shot %d at (%.2f, %.2f, %.2f), speed %.2f.\n", shooter_id, shot_id, (double)params.position.x,
+             (double)params.position.y, (double)params.position.z, (double)launch_speed);
     return shot_id;
 }
