@@ -123,7 +123,8 @@ static void Target_ComposeComponents(char *out, size_t out_bytes, EntityId id)
 // Build the "Entity #<slot> (<roles>, <components>)" label for an entity ref. The Newtonoid2d
 // carries no name string, so the descriptive portion is synthesised purely from role flags and
 // attached components; empty lists show "-" (so a bare entity reads "Entity #3 (-, -)"). A
-// stale id that no longer resolves to a live object is labelled "Entity #<slot> (gone)".
+// stale id that no longer resolves to a live object is labelled "Entity #<slot> (gone)"; a 3D body reads
+// "3D body #<slot> (<components>)".
 static void Target_DescribeEntity(TargetRef ref, char *out, size_t out_bytes)
 {
     EntityId id = ref.as.entity;
@@ -143,6 +144,14 @@ static void Target_DescribeEntity(TargetRef ref, char *out, size_t out_bytes)
         return; // Buffer already full; snprintf NUL-terminated.
     }
 
+    if (!entity && Universe_FindObject(&G_Universe, id, NULL))
+    {
+        // A 3D body (no Newtonoid2d, so no 2D roles): named as one, with its components, which are keyed by id.
+        char body_components[96];
+        Target_ComposeComponents(body_components, sizeof(body_components), id);
+        snprintf(out, out_bytes, "3D body #%u (%s)", EntityId_GetSlotIndex(id), body_components);
+        return;
+    }
     if (!entity)
     {
         // The id no longer resolves to a live object (e.g. a hover ref held across a despawn).
