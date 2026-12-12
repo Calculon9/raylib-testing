@@ -761,39 +761,52 @@ static void DrawSphereBody3d(const Body3d *body)
 // WorldRenderer_TopTextureCoords and the sides by ExtrusionTexCoords_*), else its fill colour. Its edges are both cap
 // outlines and an upright at each real corner (IsFootprintCorner), so a box shows all twelve and a 16-sided disc its
 // rims only.
-static void DrawPrismBody3d(const Body3d *body, float line_width, ColourRgba line_colour)
+// A box's or hull's footprint (Body3d_Footprint) into `footprint` and its corners (world-local) into `corners`: the
+// bottom ring, then the top ring. Returns the footprint's corner count.
+static int PrismCorners(const Body3d *body, Vector2d footprint[BODY3D_MAX_HULL_POINTS],
+                        Vector3d corners[2 * BODY3D_MAX_HULL_POINTS])
 {
-    Vector2d footprint[BODY3D_MAX_HULL_POINTS];
-    int n = 0;
-    if (body->shape == BODY3D_SHAPE_BOX)
-    {
-        const Vector3d h = body->half_extents;
-        const Vector2d square[4] = {{-h.x, -h.y}, {h.x, -h.y}, {h.x, h.y}, {-h.x, h.y}};
-        for (n = 0; n < 4; n++)
-        {
-            footprint[n] = square[n];
-        }
-    }
-    else
-    {
-        for (n = 0; n < body->hull_count; n++)
-        {
-            footprint[n] = body->hull_points[n];
-        }
-    }
-    const float half_height = body->half_extents.z;
+    const int n = Body3d_Footprint(body, footprint);
     const Basis3d axes = Quaternion_ToBasis(body->orientation);
-    const Vector3d up = axes.basis_w;
-    const Vector3d down = VectorScale_3d(up, -1.0f);
-    // The corners: bottom ring then top ring.
-    Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
+    const Vector3d up = VectorScale_3d(axes.basis_w, body->half_extents.z);
     for (int i = 0; i < n; i++)
     {
         Vector3d across = VectorSum_3d(VectorScale_3d(axes.basis_u, footprint[i].x), VectorScale_3d(axes.basis_v, footprint[i].y));
         Vector3d middle = VectorSum_3d(body->position, across);
-        corners[i] = VectorDiff_3d(middle, VectorScale_3d(up, half_height));
-        corners[n + i] = VectorSum_3d(middle, VectorScale_3d(up, half_height));
+        corners[i] = VectorDiff_3d(middle, up);
+        corners[n + i] = VectorSum_3d(middle, up);
     }
+    return n;
+}
+
+// A box's or hull's edges: both cap outlines and an upright at each real corner (IsFootprintCorner). Also the selection
+// outline of a body drawn as a mesh, which shows the shape it collides as.
+static void DrawPrismOutline3d(const Body3d *body, float line_width, ColourRgba line_colour)
+{
+    Vector2d footprint[BODY3D_MAX_HULL_POINTS];
+    Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
+    const int n = PrismCorners(body, footprint, corners);
+    for (int i = 0; i < n; i++)
+    {
+        int j = (i + 1) % n;
+        Gfx3d_DrawLine(corners[i], corners[j], line_width, line_colour);
+        Gfx3d_DrawLine(corners[n + i], corners[n + j], line_width, line_colour);
+        if (IsFootprintCorner(footprint, n, i))
+        {
+            Gfx3d_DrawLine(corners[i], corners[n + i], line_width, line_colour);
+        }
+    }
+}
+
+static void DrawPrismBody3d(const Body3d *body, float line_width, ColourRgba line_colour)
+{
+    Vector2d footprint[BODY3D_MAX_HULL_POINTS];
+    Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
+    const int n = PrismCorners(body, footprint, corners);
+    const float half_height = body->half_extents.z;
+    const Basis3d axes = Quaternion_ToBasis(body->orientation);
+    const Vector3d up = axes.basis_w;
+    const Vector3d down = VectorScale_3d(up, -1.0f);
     const MaterialComponent *material = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMaterial(body->id) : NULL;
 
     // The caps: the TOP slot on both, laid by the footprint as a 2D roof is.
@@ -840,14 +853,8 @@ static void DrawPrismBody3d(const Body3d *body, float line_width, ColourRgba lin
         Gfx3dVertex d = {corners[n + i], normal, paint.colour, uv[3]};
         Gfx3d_DrawTriangle(paint.texture, &a, &b, &c);
         Gfx3d_DrawTriangle(paint.texture, &a, &c, &d);
-
-        Gfx3d_DrawLine(corners[i], corners[j], line_width, line_colour);
-        Gfx3d_DrawLine(corners[n + i], corners[n + j], line_width, line_colour);
-        if (IsFootprintCorner(footprint, n, i))
-        {
-            Gfx3d_DrawLine(corners[i], corners[n + i], line_width, line_colour);
-        }
     }
+    DrawPrismOutline3d(body, line_width, line_colour);
 }
 // A sphere's selection outline: its three great circles (about its own axes), as its silhouette is round from every
 // side and a sphere has no edges to light up.
@@ -872,6 +879,53 @@ static void DrawSphereOutline3d(const Body3d *body, float line_width, ColourRgba
 // The selection outline colour and width, as the 2D view's selection highlight (world_renderer.c).
 static const ColourRgba body_selection_colour = {64, 224, 255, 255};
 #define BODY3D_SELECTED_LINE_WIDTH_PX 2.5f
+
+// Colour `a` multiplied by colour `b`, channel by channel (white leaves the other as it is).
+static ColourRgba MultiplyColours(ColourRgba a, ColourRgba b)
+{
+    return (ColourRgba){(unsigned char)((a.r * b.r) / 255), (unsigned char)((a.g * b.g) / 255),
+                        (unsigned char)((a.b * b.b) / 255), (unsigned char)((a.a * b.a) / 255)};
+}
+
+// A body drawn as its render mesh (MeshComponent) in place of its shape: every triangle of `loaded` turned from the
+// file's axes into the body's, scaled and offset by the component, then placed with the body's orientation and
+// position. Each part is drawn in its material's texture (or none) and colour, times the component's tint, lit by the
+// current lighting. Normals are scaled by the inverse of the scale (the rule that keeps them square to a surface that
+// is stretched unevenly) before they are turned and made unit length again.
+static void DrawMeshBody3d(const Body3d *body, const MeshComponent *mesh, const RenderMesh *loaded)
+{
+    const Basis3d axes = Quaternion_ToBasis(body->orientation);
+    const Vector3d scale = mesh->scale;
+    for (int p = 0; p < loaded->part_count; p++)
+    {
+        const MeshPart *part = &loaded->parts[p];
+        const ColourRgba colour = MultiplyColours(part->colour, mesh->tint);
+        for (int v = part->first_vertex; v + 2 < part->first_vertex + part->vertex_count; v += 3)
+        {
+            Gfx3dVertex corners[3];
+            for (int k = 0; k < 3; k++)
+            {
+                const MeshVertex *source = &loaded->vertices[v + k];
+                // Body-local point: the file's axes turned to the body's, scaled, then offset.
+                Vector3d local = MeshComponent_FileToBody(mesh, source->position);
+                local = (Vector3d){(local.x * scale.x) + mesh->offset.x, (local.y * scale.y) + mesh->offset.y,
+                                   (local.z * scale.z) + mesh->offset.z};
+                Vector3d normal = MeshComponent_FileToBody(mesh, source->normal);
+                normal = (Vector3d){normal.x / scale.x, normal.y / scale.y, normal.z / scale.z};
+                // Into the world: the body's own axes (columns of its rotation) times the local coordinates.
+                Vector3d world_point = VectorSum_3d(
+                    body->position,
+                    VectorSum_3d(VectorSum_3d(VectorScale_3d(axes.basis_u, local.x), VectorScale_3d(axes.basis_v, local.y)),
+                                 VectorScale_3d(axes.basis_w, local.z)));
+                Vector3d world_normal = VectorNormalize_3d(
+                    VectorSum_3d(VectorSum_3d(VectorScale_3d(axes.basis_u, normal.x), VectorScale_3d(axes.basis_v, normal.y)),
+                                 VectorScale_3d(axes.basis_w, normal.z)));
+                corners[k] = (Gfx3dVertex){world_point, world_normal, colour, source->uv};
+            }
+            Gfx3d_DrawTriangle(part->texture, &corners[0], &corners[1], &corners[2]);
+        }
+    }
+}
 
 // Every body of a 3D world, in the world's lighting; a selected one (in the selection set) is outlined in the
 // selection colour.
@@ -917,6 +971,26 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
         // Its own outline width, as a 2D entity's; a selected one is at least the selection width.
         float width = selected ? fmaxf(body->line_width, BODY3D_SELECTED_LINE_WIDTH_PX) : body->line_width;
         ColourRgba colour = selected ? body_selection_colour : body->line_colour;
+        // A render mesh replaces the shape's look (the shape still collides). Selected, the shape it collides as is
+        // outlined over it, so its fit to the mesh can be seen.
+        const MeshComponent *mesh = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMesh(body->id) : NULL;
+        RenderMesh loaded;
+        if (MeshComponent_HasMesh(mesh) && MeshRegistry_Get(mesh->mesh_id, &loaded))
+        {
+            DrawMeshBody3d(body, mesh, &loaded);
+            if (selected)
+            {
+                if (body->shape == BODY3D_SHAPE_SPHERE)
+                {
+                    DrawSphereOutline3d(body, width, colour);
+                }
+                else
+                {
+                    DrawPrismOutline3d(body, width, colour);
+                }
+            }
+            continue;
+        }
         switch (body->shape)
         {
         case BODY3D_SHAPE_BOX:

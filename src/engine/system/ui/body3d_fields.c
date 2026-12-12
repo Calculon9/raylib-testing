@@ -163,6 +163,16 @@ static bool ResizeParams(const Body3d *body, Vector3d size, Body3dParams *params
     }
 }
 
+bool Body3dFields_Resize(Body3d *body, Vector3d size)
+{
+    if (!body)
+    {
+        return false;
+    }
+    Body3dParams params = Body3d_ParamsOf(body);
+    return ResizeParams(body, size, &params) && RebuildBody(body, &params);
+}
+
 // Apply an edit to the selected body; false (the field reverts) for a wrong type, an invalid value or no body.
 static bool Body3dFields_Write(int key, BindingValue value)
 {
@@ -175,7 +185,7 @@ static bool Body3dFields_Write(int key, BindingValue value)
     switch ((Body3dField)key)
     {
     case BODY3D_FIELD_SIZE:
-        return value.type == BIND_VECTOR3D && ResizeParams(body, value.as.v3, &params) && RebuildBody(body, &params);
+        return value.type == BIND_VECTOR3D && Body3dFields_Resize(body, value.as.v3);
     case BODY3D_FIELD_TURN:
         // Degrees in, a unit quaternion out; Body3d_Make refuses non-finite numbers, so the field reverts on those.
         if (value.type != BIND_VECTOR3D)

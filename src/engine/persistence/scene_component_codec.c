@@ -46,6 +46,7 @@ _Static_assert(sizeof(LightComponent) == 36, "LightComponent changed: update the
 _Static_assert(sizeof(MaterialSlot) == 32, "MaterialSlot changed: update the scene codec");
 _Static_assert(sizeof(MaterialComponent) == 136, "MaterialComponent changed: update the scene codec");
 _Static_assert(sizeof(AmbienceComponent) == 8, "AmbienceComponent changed: update the scene codec");
+_Static_assert(sizeof(MeshComponent) == 36, "MeshComponent changed: update the scene codec");
 
 // Outcome of parsing one component object.
 typedef enum SceneParseResult
@@ -832,6 +833,107 @@ static SceneParseResult Scene_ParseAmbience(SceneLoadCtx *ctx, const cJSON *json
 }
 
 //----------------------------------------------------------------------------------
+// Mesh
+//----------------------------------------------------------------------------------
+
+// Write [x,y,z].
+static void Scene_WriteVec3(SceneWriteCtx *ctx, Vector3d v)
+{
+    SceneWrite_Printf(ctx, "[");
+    SceneWrite_Float(ctx, v.x);
+    SceneWrite_Printf(ctx, ",");
+    SceneWrite_Float(ctx, v.y);
+    SceneWrite_Printf(ctx, ",");
+    SceneWrite_Float(ctx, v.z);
+    SceneWrite_Printf(ctx, "]");
+}
+
+// Read the [x,y,z] member `key` into *out (`fallback` when absent). False when it is present but not three numbers.
+static bool Scene_ReadVec3(const cJSON *json, const char *key, Vector3d *out, Vector3d fallback)
+{
+    const cJSON *item = SceneJson_Item(json, key);
+    if (!item)
+    {
+        *out = fallback;
+        return true;
+    }
+    if (!cJSON_IsArray(item) || cJSON_GetArraySize(item) != 3)
+    {
+        return false;
+    }
+    float v[3];
+    for (int i = 0; i < 3; i++)
+    {
+        const cJSON *number = cJSON_GetArrayItem(item, i);
+        if (!cJSON_IsNumber(number))
+        {
+            return false;
+        }
+        v[i] = (float)number->valuedouble;
+    }
+    *out = (Vector3d){v[0], v[1], v[2]};
+    return true;
+}
+
+// Write a mesh body. Only the mesh's PATH is saved (handles are per run); one with no mesh writes an empty path.
+static void Scene_WriteMesh(SceneWriteCtx *ctx, const void *data)
+{
+    const MeshComponent *mesh = (const MeshComponent *)data;
+    const char *path = MeshRegistry_GetPath(mesh->mesh_id);
+    if (!path)
+    {
+        if (MeshComponent_HasMesh(mesh))
+        {
+            ctx->warnings++; // A loaded mesh with no recorded path: it cannot be restored.
+        }
+        path = "";
+    }
+    SceneWrite_Printf(ctx, "{\"path\":");
+    SceneWrite_String(ctx, path);
+    SceneWrite_Printf(ctx, ",\"scale\":");
+    Scene_WriteVec3(ctx, mesh->scale);
+    SceneWrite_Printf(ctx, ",\"offset\":");
+    Scene_WriteVec3(ctx, mesh->offset);
+    SceneWrite_Printf(ctx, ",\"tint\":");
+    SceneWrite_Colour(ctx, mesh->tint);
+    SceneWrite_Printf(ctx, ",\"y_up\":%s}", SceneBoolText(mesh->y_up));
+}
+
+// Parse a mesh into its params (the file is loaded later, by the binder). A missing key takes the default.
+static SceneParseResult Scene_ParseMesh(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
+                                        EntityComponent *out)
+{
+    (void)out;
+    MeshComponentParams *params = &set->mesh_params;
+    *params = MeshComponent_DefaultParams();
+    const char *path = SceneJson_String(json, "path");
+    SCENE_REQUIRE(SceneJson_Item(json, "path") == NULL || path != NULL);
+    SCENE_REQUIRE(Scene_ReadVec3(json, "scale", &params->scale, params->scale));
+    SCENE_REQUIRE(Scene_ReadVec3(json, "offset", &params->offset, params->offset));
+    SCENE_REQUIRE(SceneJson_Colour(json, "tint", &params->tint, params->tint));
+    SCENE_REQUIRE(SceneJson_Bool(json, "y_up", &params->y_up, params->y_up));
+    if (path && strlen(path) >= sizeof params->path)
+    {
+        SceneLoad_Warn(ctx, "A mesh path is too long; dropped");
+        return SCENE_PARSE_DROP;
+    }
+    snprintf(params->path, sizeof params->path, "%s", path ? path : "");
+    return SCENE_PARSE_OK;
+}
+
+// Load the mesh through the registry and build the component. A mesh that fails to load (or bad numbers) drops the
+// component, so the body draws its own shape.
+static bool Scene_BindMesh(SceneLoadCtx *ctx, SceneComponentSet *set, EntityComponent *component)
+{
+    if (!MeshComponent_Initialise(&component->data.mesh, &set->mesh_params))
+    {
+        SceneLoad_Warn(ctx, "Mesh '%s' could not be loaded; mesh dropped", set->mesh_params.path);
+        return false;
+    }
+    return true;
+}
+
+//----------------------------------------------------------------------------------
 // Table
 //----------------------------------------------------------------------------------
 
@@ -853,6 +955,7 @@ static const SceneComponentCodec s_codecs[] = {
     [ENTITY_COMPONENT_LIGHT] = {"light", Scene_WriteLight, Scene_ParseLight, NULL},
     [ENTITY_COMPONENT_MATERIAL] = {"material", Scene_WriteMaterial, Scene_ParseMaterial, Scene_BindMaterial},
     [ENTITY_COMPONENT_AMBIENCE] = {"ambience", Scene_WriteAmbience, Scene_ParseAmbience, NULL},
+    [ENTITY_COMPONENT_MESH] = {"mesh", Scene_WriteMesh, Scene_ParseMesh, Scene_BindMesh},
 };
 // Every component type needs a row (a new type added to the enum fails the build here until it has one).
 _Static_assert(sizeof(s_codecs) / sizeof(s_codecs[0]) == ENTITY_COMPONENT_MAX + 1,

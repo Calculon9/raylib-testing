@@ -32,11 +32,13 @@
 #include "ui/binding.h"                          // BindingValue / BIND_STRING
 #include <stdio.h>                               // snprintf for the read-only label text
 #include "system/ui/body3d_fields.h"           // The 3D Body card (sm.body.*)
+#include "system/ui/mesh_fields.h"             // The COMP MESH card (sm.mesh.*)
 #include "world/world3d.h"                      // World3d_BodyOfId (the header of a 3D body)
 
 // Writable fields of the 3D Body card (state_manager.xml, sm.body.*): size, position, turn, velocity, spin, mass,
-// restitution, friction, fill, line, emissive, gravity scale and line width.
-#define STATE_MANAGER_BODY3D_FIELD_COUNT 13
+// restitution, friction, fill, line, emissive, gravity scale and line width; then the COMP MESH card's path, scale,
+// offset and tint (a body-only component, sm.mesh.*), locked with them.
+#define STATE_MANAGER_BODY3D_FIELD_COUNT 17
 
 // The PHYS view's cards: the 2D Physics and Transform cards, and the 3D Body card shown in their place for a 3D body.
 static UIElement *s_sm_physics_card = NULL;
@@ -107,7 +109,7 @@ typedef struct StateManagerComponentSection
 } StateManagerComponentSection;
 
 // Number of attachable component types listed in the COMP view.
-#define SM_COMP_SECTION_COUNT 11
+#define SM_COMP_SECTION_COUNT 12
 
 // Fixed GEOMETRY-view vertex-row slot count. One row per potential surface vector, so a selection
 // with more than this many vertices is capped (rows beyond the pool are not shown); matches the
@@ -535,6 +537,11 @@ static UIBinding StateManager_ResolveBinding(const char *binding_string, UILoade
     if (!strncmp(binding_string, "sm.body.", 8))
     {
         return Body3dFields_ResolveBinding(binding_string);
+    }
+    // The COMP MESH card (sm.mesh.*): the selected 3D body's render mesh (mesh_fields.c).
+    if (!strncmp(binding_string, "sm.mesh.", 8))
+    {
+        return MeshFields_ResolveBinding(binding_string);
     }
 
     // STAGE 1: all other field values stay driven by the per-frame C refresh (RefreshPhysView
@@ -1432,6 +1439,26 @@ static EntityId StateManager_CardTarget(void)
 {
     return StateManager_SelectedId();
 }
+// DYNAMIC read for the MESH card's Y UP chip: 1 while the selected body's mesh is y-up (amber), else 0.
+static BindingValue StateManager_QueryMeshYUp(int unused_key)
+{
+    return (BindingValue){.type = BIND_INT, .as.i = MeshFields_QueryYUp(unused_key)};
+}
+
+// Click on the Y UP chip: flip the selected body's mesh between y-up and z-up files.
+static void HandleMeshYUpClick(UIElement *button)
+{
+    (void)button;
+    MeshFields_ToggleYUp();
+}
+
+// Click on the MESH card's FIT button: fit the selected body's shape to its mesh (MeshFields_FitBody).
+static void HandleMeshFitClick(UIElement *button)
+{
+    (void)button;
+    MeshFields_FitBody();
+}
+
 // DYNAMIC read for the UPRIGHT chip: 1 when the primary entity's sprite stands up, else 0 (also 0 with
 // no selection or no sprite), so the chip is amber while it is on.
 static BindingValue StateManager_QuerySpriteUpright(int unused_key)
@@ -1753,6 +1780,7 @@ static void StateManager_RegisterComponentSections(UIElement *root)
         {ENTITY_COMPONENT_EXTRUSION, "extrusion", true},
         {ENTITY_COMPONENT_LIGHT, "light", true},
         {ENTITY_COMPONENT_MATERIAL, "material", true},
+        {ENTITY_COMPONENT_MESH, "mesh", true},
     };
 
     s_sm_ui.comp_attached_empty = StateManager_Find(root, "comp_attached_empty");
@@ -1824,7 +1852,8 @@ static void StateManager_RegisterElements(UIElement *root)
     static const char *const s_body_field_ids[STATE_MANAGER_BODY3D_FIELD_COUNT] = {
         "sm_body_size", "sm_body_pos", "sm_body_turn", "sm_body_vel", "sm_body_spin", "sm_body_mass",
         "sm_body_restitution", "sm_body_friction", "sm_body_fill", "sm_body_line", "sm_body_emissive",
-        "sm_body_gravity_scale", "sm_body_line_width"};
+        "sm_body_gravity_scale", "sm_body_line_width", "sm_mesh_path", "sm_mesh_scale", "sm_mesh_offset",
+        "sm_mesh_tint"};
     for (int i = 0; i < STATE_MANAGER_BODY3D_FIELD_COUNT; i++)
     {
         s_sm_ui.body_fields[i] = StateManager_Find(root, s_body_field_ids[i]);
@@ -2064,6 +2093,23 @@ static void StateManager_RegisterElements(UIElement *root)
                         .query = StateManager_QuerySpriteUpright, .query_key = 0},
         };
         upright_chip->data.button.binding = Binding_Create(binding);
+    }
+
+    // MESH card: the Y UP chip (amber while the mesh is y-up, the click flips it, as the UPRIGHT chip) and FIT.
+    UIElement *y_up_chip = StateManager_Find(root, "sm_mesh_y_up");
+    if (y_up_chip)
+    {
+        y_up_chip->on_click = HandleMeshYUpClick;
+        Binding binding = {
+            .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT,
+                        .query = StateManager_QueryMeshYUp, .query_key = 0},
+        };
+        y_up_chip->data.button.binding = Binding_Create(binding);
+    }
+    UIElement *fit_button = StateManager_Find(root, "sm_mesh_fit");
+    if (fit_button)
+    {
+        fit_button->on_click = HandleMeshFitClick;
     }
 
     // Aim-mode chips: the mode rides in interaction_user_data and a query source (keyed on the mode)
@@ -2638,10 +2684,11 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.body_fields[0], s_sm_ui.body_fields[1], s_sm_ui.body_fields[2], s_sm_ui.body_fields[3],
         s_sm_ui.body_fields[4], s_sm_ui.body_fields[5], s_sm_ui.body_fields[6], s_sm_ui.body_fields[7],
         s_sm_ui.body_fields[8], s_sm_ui.body_fields[9], s_sm_ui.body_fields[10], s_sm_ui.body_fields[11],
-        s_sm_ui.body_fields[12],
+        s_sm_ui.body_fields[12], s_sm_ui.body_fields[13], s_sm_ui.body_fields[14], s_sm_ui.body_fields[15],
+        s_sm_ui.body_fields[16],
     };
     _Static_assert(COMPONENT_CARD_LIGHT_FIELDS == 7, "List every LIGHT card field above");
-    _Static_assert(STATE_MANAGER_BODY3D_FIELD_COUNT == 13, "List every 3D Body card field above");
+    _Static_assert(STATE_MANAGER_BODY3D_FIELD_COUNT == 17, "List every 3D Body card and MESH field above");
     // (The template name fields are always read-only, so they are deliberately not in this list.)
     PanelShared_SetFieldsLocked(fields, ARRAY_COUNT(fields), &s_sm_fields_locked, multi || !has_target);
 

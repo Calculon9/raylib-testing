@@ -337,7 +337,7 @@ static EntityId MoveObjectIntoWorld3d(World2d *source_world, World2d *destinatio
 // attaching them did: a 3D body that becomes an entity keeps its components, but its new Newtonoid2d starts plain.
 static void ReapplyComponentLifecycles(Newtonoid2d *entity)
 {
-    for (int type = ENTITY_COMPONENT_NONE + 1; type <= ENTITY_COMPONENT_AMBIENCE; type++)
+    for (int type = ENTITY_COMPONENT_NONE + 1; type <= ENTITY_COMPONENT_MAX; type++)
     {
         void *component = EntityRegistry_GetComponent(entity->id, (EntityComponentType)type);
         if (component)

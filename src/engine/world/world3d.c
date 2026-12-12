@@ -264,7 +264,7 @@ void World3d_ApplyAttachedComponents(Body3d *body)
         return;
     }
     // Every component type the id has (the attach effects only add flags, so applying them again changes nothing).
-    for (int type = ENTITY_COMPONENT_NONE + 1; type <= ENTITY_COMPONENT_AMBIENCE; type++)
+    for (int type = ENTITY_COMPONENT_NONE + 1; type <= ENTITY_COMPONENT_MAX; type++)
     {
         const void *component = EntityRegistry_GetComponent(body->id, (EntityComponentType)type);
         if (component)

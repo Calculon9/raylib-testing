@@ -78,7 +78,8 @@ EntityDescription EntityRegistry_Describe(const Newtonoid2d *object);
 bool EntityRegistry_AttachComponent(EntityId entity_id, EntityComponentType type, const void *component_data);
 
 // The kind of target an id is, for EntityComponent_AppliesTo: a WORLD (its id carries the WORLD tag), a located 3D
-// BODY, else an ENTITY (a 2D entity, or an id not yet placed in a world).
+// BODY, a placed 2D ENTITY, or OBJECT (either) for an id not yet placed in a world, which the factory and the scene
+// loader attach components to before placing it.
 EntityComponentTarget EntityRegistry_TargetOf(EntityId entity_id);
 
 // Retrieve a pointer to the component data attached to an EntityId, or NULL if not attached.
@@ -234,6 +235,16 @@ AmbienceComponent *EntityRegistry_GetAmbience(EntityId entity_id);
 
 // Remove the AmbienceComponent from an EntityId. Returns false if none was attached.
 bool EntityRegistry_RemoveAmbience(EntityId entity_id);
+
+// Attach a MeshComponent to an EntityId (a 3D body's id: see EntityComponent_AppliesTo). Returns false if invalid or
+// already attached.
+bool EntityRegistry_AttachMesh(EntityId entity_id, const MeshComponent *mesh);
+
+// Retrieve the MeshComponent attached to an EntityId, or NULL if not attached.
+MeshComponent *EntityRegistry_GetMesh(EntityId entity_id);
+
+// Remove the MeshComponent from an EntityId. Returns false if none was attached.
+bool EntityRegistry_RemoveMesh(EntityId entity_id);
 
 // Copy the ids of every entity carrying a light into out_ids (up to capacity); returns the total count, which can exceed
 // capacity. Used to find the light that applies to a world.

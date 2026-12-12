@@ -63,6 +63,7 @@ typedef struct EntityRegistry
     ComponentStore light_components;
     ComponentStore material_components;
     ComponentStore ambience_components;
+    ComponentStore mesh_components;
     bool is_initialised;        // Initialisation state flag.
 } EntityRegistry;
 
@@ -298,7 +299,8 @@ void EntityRegistry_Init(void)
         ComponentStore_Init(&registry.extrusion_components, sizeof(ExtrusionComponent), 8) &&
         ComponentStore_Init(&registry.light_components, sizeof(LightComponent), 8) &&
         ComponentStore_Init(&registry.material_components, sizeof(MaterialComponent), 8) &&
-        ComponentStore_Init(&registry.ambience_components, sizeof(AmbienceComponent), 4);
+        ComponentStore_Init(&registry.ambience_components, sizeof(AmbienceComponent), 4) &&
+        ComponentStore_Init(&registry.mesh_components, sizeof(MeshComponent), 4);
 
     if (!component_stores_ready)
     {
@@ -317,6 +319,7 @@ void EntityRegistry_Init(void)
         ComponentStore_Clear(&registry.light_components);
         ComponentStore_Clear(&registry.material_components);
         ComponentStore_Clear(&registry.ambience_components);
+        ComponentStore_Clear(&registry.mesh_components);
         ClearSlotMap(&registry.id_slots);
         return;
     }
@@ -347,6 +350,7 @@ void EntityRegistry_Shutdown(void)
     ComponentStore_Clear(&registry.light_components);
     ComponentStore_Clear(&registry.material_components);
     ComponentStore_Clear(&registry.ambience_components);
+    ComponentStore_Clear(&registry.mesh_components);
     registry.is_initialised = false;
 }
 
@@ -565,9 +569,13 @@ EntityComponentTarget EntityRegistry_TargetOf(EntityId entity_id)
     {
         return COMPONENT_TARGET_WORLD;
     }
-    // A located 3D body; anything else (a 2D entity, or an id not placed yet, as the factory and loader attach before
-    // placing) counts as an entity.
-    return EntityRegistry_GetBody3dLocation(entity_id, NULL, NULL) ? COMPONENT_TARGET_BODY : COMPONENT_TARGET_ENTITY;
+    // A located 3D body, or a placed 2D entity. An id not placed yet (the factory and the scene loader attach before
+    // placing, a body's components included) may become either, so it takes what applies to either kind.
+    if (EntityRegistry_GetBody3dLocation(entity_id, NULL, NULL))
+    {
+        return COMPONENT_TARGET_BODY;
+    }
+    return EntityRegistry_GetEntity(entity_id) ? COMPONENT_TARGET_ENTITY : COMPONENT_TARGET_OBJECT;
 }
 
 // Attach component data of the specified EntityComponentType to an EntityId. A component that does not apply to the
@@ -617,6 +625,8 @@ bool EntityRegistry_AttachComponent(EntityId entity_id, EntityComponentType type
         return EntityRegistry_AttachMaterial(entity_id, (const MaterialComponent *)component_data);
     case ENTITY_COMPONENT_AMBIENCE:
         return EntityRegistry_AttachAmbience(entity_id, (const AmbienceComponent *)component_data);
+    case ENTITY_COMPONENT_MESH:
+        return EntityRegistry_AttachMesh(entity_id, (const MeshComponent *)component_data);
     case ENTITY_COMPONENT_NONE:
     default:
         return false;
@@ -656,6 +666,8 @@ void *EntityRegistry_GetComponent(EntityId entity_id, EntityComponentType type)
         return (void *)EntityRegistry_GetMaterial(entity_id);
     case ENTITY_COMPONENT_AMBIENCE:
         return (void *)EntityRegistry_GetAmbience(entity_id);
+    case ENTITY_COMPONENT_MESH:
+        return (void *)EntityRegistry_GetMesh(entity_id);
     case ENTITY_COMPONENT_NONE:
     default:
         return NULL;
@@ -695,6 +707,8 @@ bool EntityRegistry_RemoveComponent(EntityId entity_id, EntityComponentType type
         return EntityRegistry_RemoveMaterial(entity_id);
     case ENTITY_COMPONENT_AMBIENCE:
         return EntityRegistry_RemoveAmbience(entity_id);
+    case ENTITY_COMPONENT_MESH:
+        return EntityRegistry_RemoveMesh(entity_id);
     case ENTITY_COMPONENT_NONE:
     default:
         return false;
@@ -1454,6 +1468,38 @@ bool EntityRegistry_RemoveAmbience(EntityId entity_id)
         return false;
     }
     return ComponentStore_Remove(&registry.ambience_components, entity_id);
+}
+
+// ============================================================================
+// Component Accessors - Mesh Component
+// ============================================================================
+
+// Attach a MeshComponent to an EntityId (a 3D body's). Returns false if invalid or already attached.
+// No lifecycle hook: a mesh only changes how the body is drawn.
+bool EntityRegistry_AttachMesh(EntityId entity_id, const MeshComponent *mesh)
+{
+    return registry.is_initialised && MeshComponent_IsValid(mesh) && EntityRegistry_IsIdActive(entity_id) &&
+           ComponentStore_Attach(&registry.mesh_components, entity_id, mesh);
+}
+
+// Retrieve the MeshComponent attached to an EntityId, or NULL if not attached.
+MeshComponent *EntityRegistry_GetMesh(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return NULL;
+    }
+    return (MeshComponent *)ComponentStore_Get(&registry.mesh_components, entity_id);
+}
+
+// Remove the MeshComponent from an EntityId. Returns false if none was attached.
+bool EntityRegistry_RemoveMesh(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return false;
+    }
+    return ComponentStore_Remove(&registry.mesh_components, entity_id);
 }
 
 // Copy the ids of every entity that carries a light into out_ids (up to capacity) and return how many there are in

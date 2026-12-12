@@ -189,6 +189,7 @@ typedef struct SceneComponentSet
     EntityComponent items[ENTITY_COMPONENT_MAX + 1];
     SpriteComponentParams sprite_params;           // Texture path and placement; the sprite component holds only a handle.
     MaterialComponentParams material_params;       // Slot texture paths and settings; the component holds only handles.
+    MeshComponentParams mesh_params;               // Mesh path and placement; the mesh component holds only a handle.
 } SceneComponentSet;
 
 // Parse the "components" object of an entity (NULL = none). No live state is touched. False when malformed.

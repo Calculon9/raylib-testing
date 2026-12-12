@@ -179,6 +179,16 @@ bool ComponentCards_BuildDefault(EntityComponentType type, EntityComponent *out)
         }
         break;
     }
+    case ENTITY_COMPONENT_MESH:
+    {
+        // No file yet (the body keeps drawing its shape until one is entered in COMP MESH), unit scale, y up.
+        MeshComponentParams mesh_params = MeshComponent_DefaultParams();
+        if (!MeshComponent_Initialise(&comp.data.mesh, &mesh_params))
+        {
+            return false;
+        }
+        break;
+    }
     case ENTITY_COMPONENT_RELATION:
     case ENTITY_COMPONENT_NONE:
     default:
@@ -207,6 +217,7 @@ const char *ComponentCards_TypeName(EntityComponentType type)
     case ENTITY_COMPONENT_LIGHT: return "LIGHT";
     case ENTITY_COMPONENT_MATERIAL: return "MATERIAL";
     case ENTITY_COMPONENT_AMBIENCE: return "AMBIENCE";
+    case ENTITY_COMPONENT_MESH: return "MESH";
     default: return "?"; // NONE / WORLD are never listed
     }
 }

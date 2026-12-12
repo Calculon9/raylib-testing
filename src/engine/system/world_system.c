@@ -29,6 +29,7 @@
 #include "entities/entity_registry.h"
 #include "entities/entity_catalogue.h"
 #include "system/texture_registry.h"
+#include "system/mesh_registry.h" // MeshRegistry_Shutdown
 #include "world/tile_catalogue.h" // DisposeTileCatalogue (data-driven tile palette)
 #include "entities/health.h"
 #include "persistence/scene_io.h" // SceneIO_Service, SceneIO_RequestSave (Ctrl+S)
@@ -1317,6 +1318,7 @@ void UnloadGameplayScreen(void)
     // handles (it does not own the textures), so disposing the consumer before the owner is the
     // conventional, safe ordering.
     DisposeTileCatalogue();
+    MeshRegistry_Shutdown(); // The meshes' memory (their textures are the texture registry's, released next)
     TextureRegistry_Shutdown();
     // Release the prefab catalogue populated in InitGameplayScreen (symmetry with the other
     // boot-time inits torn down here).

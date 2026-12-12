@@ -23,4 +23,9 @@ Body3d *Body3dFields_SelectedBody(void);
 // is UI_BIND_SRC_NONE.
 UIBinding Body3dFields_ResolveBinding(const char *binding_string);
 
+// Give `body` the full size `size` (as its Size field: a box's extents, a sphere's diameter from x, a hull's footprint
+// reach across x and y and its height), working its mass properties out again. False (the body unchanged) for a size
+// that is not positive.
+bool Body3dFields_Resize(Body3d *body, Vector3d size);
+
 #endif // BODY3D_FIELDS_H

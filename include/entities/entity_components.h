@@ -14,6 +14,7 @@
 #include "entities/light.h"
 #include "entities/material.h"
 #include "entities/ambience.h"
+#include "entities/mesh.h"
 #include "entities/entity_id.h"
 
 // ============================================================================
@@ -93,11 +94,12 @@ typedef enum EntityComponentType
     ENTITY_COMPONENT_EXTRUSION = 11, // Visual height: a tilted camera draws the footprint as a solid (see ExtrusionComponent).
     ENTITY_COMPONENT_LIGHT = 12, // A directional light (the sun) that shades extruded walls (see LightComponent).
     ENTITY_COMPONENT_MATERIAL = 13, // Texture slots covering the entity's surfaces (see MaterialComponent).
-    ENTITY_COMPONENT_AMBIENCE = 14  // A world's ambient light: darkness and colour (see AmbienceComponent).
+    ENTITY_COMPONENT_AMBIENCE = 14, // A world's ambient light: darkness and colour (see AmbienceComponent).
+    ENTITY_COMPONENT_MESH = 15      // A 3D body's render mesh, drawn in place of its shape (see MeshComponent).
 } EntityComponentType;
 
 // Highest valid component type, for iteration bounds (e.g. EntityRegistry_Describe).
-#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_AMBIENCE
+#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_MESH
 
 // What a component can be attached to: a plain 2D entity, a world (its EntityId), a 3D body (world3d.h), or a mix.
 typedef enum EntityComponentTarget
@@ -114,8 +116,10 @@ typedef enum EntityComponentTarget
 // hold components; this table keeps each kind to what makes sense for it. LIGHT on a world is the world's own global
 // light (a SUN); AMBIENCE is a world's ambient light. ROTOR and GEAR are 2D mechanisms, and EXTRUSION is a 2D entity's
 // solid (a body's solid is its own shape, edited on the 3D Body card), so a body takes none of them; an EXTRUSION an
-// entity already had stays with its id as data, for when it becomes an entity again. The COMP views list only what
-// applies to their target (EntityRegistry_TargetOf), and EntityRegistry_AttachComponent refuses the rest.
+// entity already had stays with its id as data, for when it becomes an entity again. MESH is a 3D body's render mesh
+// (in place of its shape), so only a body takes it; like EXTRUSION, one a body had stays with the id while it is an
+// entity. The COMP views list only what applies to their target (EntityRegistry_TargetOf), and
+// EntityRegistry_AttachComponent refuses the rest.
 static inline EntityComponentTarget EntityComponent_AppliesTo(EntityComponentType type)
 {
     switch (type)
@@ -123,6 +127,8 @@ static inline EntityComponentTarget EntityComponent_AppliesTo(EntityComponentTyp
     case ENTITY_COMPONENT_WORLD:
     case ENTITY_COMPONENT_AMBIENCE:
         return COMPONENT_TARGET_WORLD;
+    case ENTITY_COMPONENT_MESH:
+        return COMPONENT_TARGET_BODY;
     case ENTITY_COMPONENT_LIGHT:
         return COMPONENT_TARGET_ALL;
     case ENTITY_COMPONENT_ROTOR:
@@ -154,6 +160,7 @@ typedef struct EntityComponent
         LightComponent light;
         MaterialComponent material;
         AmbienceComponent ambience;
+        MeshComponent mesh;
     } data;
 } EntityComponent;
 

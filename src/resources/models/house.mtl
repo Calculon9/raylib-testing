@@ -1,0 +1,7 @@
+# Materials of house.obj: the walls show the smiley texture, the roof is plain red.
+newmtl walls
+Kd 1.0 1.0 1.0
+map_Kd ../smiley_0.png
+
+newmtl roof
+Kd 0.65 0.18 0.12

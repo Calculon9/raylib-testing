@@ -454,6 +454,27 @@
                     <Textbox id="comp_note_material" io="readonly" surface="transparent" enabled="false" />
                 </Container>
             </Container>
+            <!-- MESH (3D bodies only): an OBJ render mesh drawn in place of the body's shape, which still collides. -->
+            <Container id="comp_sec_mesh" style="card">
+                <Container id="comp_hdr_mesh" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                    <Button type="simple" id="comp_tgl_mesh" text="> MESH" surface="transparent" width="fill" />
+                    <Button type="simple" id="comp_btn_mesh" text="REMOVE" surface="danger" size="action-remove" />
+                </Container>
+                <Container id="comp_body_mesh" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
+                    <!-- OBJ path (empty = none: the body keeps drawing its shape). Its MTL textures load with it. -->
+                    <TextField id="sm_mesh_path" label="File" type="text" io="safe" binding="sm.mesh.path" />
+                    <TextField id="sm_mesh_scale" label="Scale" type="vector3" io="safe" binding="sm.mesh.scale" />
+                    <TextField id="sm_mesh_offset" label="Offset" type="vector3" io="safe" binding="sm.mesh.offset" />
+                    <TextField id="sm_mesh_tint" label="Tint" type="text" io="safe" binding="sm.mesh.tint" />
+                    <!-- Y UP: the file has y up (Blender's OBJ default); off for a z-up file. -->
+                    <Container id="sm_mesh_chip_grid" width="fill" height="hug" style="chip-grid">
+                        <Button type="simple" id="sm_mesh_y_up" text="Y UP" />
+                    </Container>
+                    <!-- FIT: size the body's collision shape to the mesh and centre the mesh on it. -->
+                    <Button type="simple" id="sm_mesh_fit" text="FIT SHAPE TO MESH" surface="button" width="fill" />
+                    <Textbox id="comp_note_mesh" io="readonly" surface="transparent" enabled="false" />
+                </Container>
+            </Container>
             </Container>
         </Container>
         <Container id="comp_avail" style="section">
@@ -503,6 +524,10 @@
             <Container id="comp_avail_material" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
                 <Label id="comp_avail_name_material" text="  MATERIAL" padding="0" width="fill" />
                 <Button type="simple" id="comp_avail_btn_material" text="ADD" surface="button" size="action-add" />
+            </Container>
+            <Container id="comp_avail_mesh" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
+                <Label id="comp_avail_name_mesh" text="  MESH" padding="0" width="fill" />
+                <Button type="simple" id="comp_avail_btn_mesh" text="ADD" surface="button" size="action-add" />
             </Container>
             </Container>
         </Container>
