@@ -14,6 +14,7 @@ BODY 3D FIELDS MODULE (implementation)
 #include "colour/colour.h"          // Colour_ParseText / Colour_FormatText (the LOOK colours)
 #include "physics/newtonoid.h"     // NEWTONOID_MAX_EMISSIVE
 #include "common/common.h"        // PI (the turns are shown in degrees)
+#include "entities/entity_registry.h" // EntityRegistry_GetMesh (a reshaped body's mesh is kept in place)
 
 // Degrees per radian, for the TURN field.
 #define BODY3D_DEGREES_PER_RADIAN (180.0f / PI)
@@ -35,8 +36,17 @@ typedef enum Body3dField
     BODY3D_FIELD_LINE,     // LOOK: the edge colour
     BODY3D_FIELD_EMISSIVE, // LOOK: the glow, 0 .. NEWTONOID_MAX_EMISSIVE
     BODY3D_FIELD_GRAVITY_SCALE, // How strongly gravity pulls it (as a 2D entity's Grav. scale)
-    BODY3D_FIELD_LINE_WIDTH     // LOOK: its outline width in pixels, 0 .. NEWTONOID_MAX_LINE_WIDTH
+    BODY3D_FIELD_LINE_WIDTH,    // LOOK: its outline width in pixels, 0 .. NEWTONOID_MAX_LINE_WIDTH
+    BODY3D_FIELD_PIECE,         // SHAPE tab: which piece is chosen, and its shape ("Piece 2 of 3: box")
+    BODY3D_FIELD_PIECE_SIZE,    // The chosen piece's size (as the body's Size for a single shape)
+    BODY3D_FIELD_PIECE_OFFSET,  // Its centre in the body's axes, from the centre of mass
+    BODY3D_FIELD_PIECE_TURN     // Its turn in the body, in degrees (as Turn)
 } Body3dField;
+
+// The chosen piece of the selected body (the SHAPE tab's piece chips; the footprint editor edits it). Clamped to the
+// body's pieces wherever it is read.
+static int s_selected_piece = 0;
+static char s_piece_text[48];
 
 // Text of the read-only fields (the query hands out a pointer into these).
 static char s_shape_text[32];
@@ -50,11 +60,45 @@ Body3d *Body3dFields_SelectedBody(void)
     return PanelShared_PrimaryOfKind(TARGET_KIND_ENTITY, &ref) ? World3d_BodyOfId(ref.as.entity, NULL) : NULL;
 }
 
-// The body's full size along its own axes: a box's extents, a sphere's diameter (in all three), a hull's footprint
+// Whether the body is a single shape: one piece at its centre, in its own axes (sized as before pieces).
+static bool IsSingleShape(const Body3d *body)
+{
+    const Body3dPiece *piece = &body->pieces[0];
+    return body->piece_count == 1 && VectorMagnitude_3d(piece->offset) < 1e-5f &&
+           fabsf(fabsf(piece->orientation.w) - 1.0f) < 1e-6f;
+}
+
+// A piece's full size along its own axes: a box's extents, a sphere's diameter (in all three), a hull's footprint
 // reach across x and y and its height.
+static Vector3d PieceSize(const Body3dPiece *piece)
+{
+    return VectorScale_3d(piece->half_extents, 2.0f);
+}
+
+// The body's full size along its own axes: its single shape's (PieceSize), or the box round all its pieces.
 static Vector3d BodySize(const Body3d *body)
 {
-    return VectorScale_3d(body->half_extents, 2.0f);
+    if (IsSingleShape(body))
+    {
+        return PieceSize(&body->pieces[0]);
+    }
+    Vector3d low, high;
+    Body3d_LocalBounds(body, &low, &high);
+    return VectorDiff_3d(high, low);
+}
+
+int Body3dFields_SelectedPiece(const Body3d *body)
+{
+    if (!body || body->piece_count <= 0)
+    {
+        return 0;
+    }
+    return (s_selected_piece < body->piece_count) ? (s_selected_piece < 0 ? 0 : s_selected_piece) : body->piece_count - 1;
+}
+
+void Body3dFields_SelectPiece(int index)
+{
+    s_selected_piece = (index < 0) ? 0 : (index >= BODY3D_MAX_PIECES ? BODY3D_MAX_PIECES - 1 : index);
 }
 
 // Read one field of the selected body; BIND_NONE without one (the card is hidden then).
@@ -68,15 +112,35 @@ static BindingValue Body3dFields_Query(int key)
     switch ((Body3dField)key)
     {
     case BODY3D_FIELD_SHAPE:
-        if (body->shape == BODY3D_SHAPE_HULL)
+        if (body->piece_count > 1)
         {
-            snprintf(s_shape_text, sizeof s_shape_text, "Hull (%d corners)", body->hull_count);
+            snprintf(s_shape_text, sizeof s_shape_text, "Compound (%d pieces)", body->piece_count);
+        }
+        else if (body->pieces[0].shape == BODY3D_SHAPE_HULL)
+        {
+            snprintf(s_shape_text, sizeof s_shape_text, "Hull (%d corners)", body->pieces[0].hull_count);
         }
         else
         {
-            snprintf(s_shape_text, sizeof s_shape_text, "%s", body->shape == BODY3D_SHAPE_BOX ? "Box" : "Sphere");
+            snprintf(s_shape_text, sizeof s_shape_text, "%s", body->pieces[0].shape == BODY3D_SHAPE_BOX ? "Box" : "Sphere");
         }
         return (BindingValue){.type = BIND_STRING, .as.s = s_shape_text};
+    case BODY3D_FIELD_PIECE:
+    {
+        static const char *const names[BODY3D_SHAPE_COUNT] = {"sphere", "box", "hull"};
+        const int piece = Body3dFields_SelectedPiece(body);
+        snprintf(s_piece_text, sizeof s_piece_text, "Piece %d of %d: %s", piece + 1, body->piece_count,
+                 names[body->pieces[piece].shape]);
+        return (BindingValue){.type = BIND_STRING, .as.s = s_piece_text};
+    }
+    case BODY3D_FIELD_PIECE_SIZE:
+        return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = PieceSize(&body->pieces[Body3dFields_SelectedPiece(body)])};
+    case BODY3D_FIELD_PIECE_OFFSET:
+        return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = body->pieces[Body3dFields_SelectedPiece(body)].offset};
+    case BODY3D_FIELD_PIECE_TURN:
+        return (BindingValue){.type = BIND_VECTOR3D,
+                              .as.v3 = VectorScale_3d(Quaternion_ToTurns(body->pieces[Body3dFields_SelectedPiece(body)].orientation),
+                                                      BODY3D_DEGREES_PER_RADIAN)};
     case BODY3D_FIELD_SIZE:
         return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = BodySize(body)};
     case BODY3D_FIELD_POS:
@@ -131,46 +195,172 @@ static bool RebuildBody(Body3d *body, const Body3dParams *params)
     return true;
 }
 
-// The params with the size `size` (full size, as BodySize): a box's half extents, a sphere's radius from x, a hull's
-// height from z and its footprint scaled so its reach across x and y matches. False for a size that is not positive.
-static bool ResizeParams(const Body3d *body, Vector3d size, Body3dParams *params)
+// Give `piece` the full size `size` (as PieceSize): a box's half extents, a sphere's radius from x, a hull's height
+// from z and its footprint scaled so its reach across x and y matches. False for a size that is not positive.
+static bool ResizePiece(Body3dPiece *piece, Vector3d size)
 {
-    if (!(size.x > 0.0f) || !(size.y > 0.0f) || !(size.z > 0.0f))
+    if (!(size.x > 0.0f) || !(size.y > 0.0f) || !(size.z > 0.0f) || !isfinite(size.x) || !isfinite(size.y) ||
+        !isfinite(size.z))
     {
         return false;
     }
     Vector3d half = VectorScale_3d(size, 0.5f);
-    switch (body->shape)
+    switch (piece->shape)
     {
     case BODY3D_SHAPE_SPHERE:
-        params->half_extents = (Vector3d){half.x, half.x, half.x};
+        piece->half_extents = (Vector3d){half.x, half.x, half.x};
         return true;
     case BODY3D_SHAPE_BOX:
-        params->half_extents = half;
+        piece->half_extents = half;
         return true;
     default:
     {
         // Scale the footprint about its centroid (at 0, 0) by the ratio of new to old reach on each axis.
-        float scale_x = (body->half_extents.x > 0.0f) ? half.x / body->half_extents.x : 1.0f;
-        float scale_y = (body->half_extents.y > 0.0f) ? half.y / body->half_extents.y : 1.0f;
-        for (int i = 0; i < params->hull_count; i++)
+        float scale_x = (piece->half_extents.x > 0.0f) ? half.x / piece->half_extents.x : 1.0f;
+        float scale_y = (piece->half_extents.y > 0.0f) ? half.y / piece->half_extents.y : 1.0f;
+        for (int i = 0; i < piece->hull_count; i++)
         {
-            params->hull_points[i] = (Vector2d){params->hull_points[i].x * scale_x, params->hull_points[i].y * scale_y};
+            piece->hull_points[i] = (Vector2d){piece->hull_points[i].x * scale_x, piece->hull_points[i].y * scale_y};
         }
-        params->half_extents = (Vector3d){0.0f, 0.0f, half.z};
+        piece->half_extents = (Vector3d){piece->half_extents.x * scale_x, piece->half_extents.y * scale_y, half.z};
         return true;
     }
     }
 }
 
+bool Body3dFields_RebuildInPlace(Body3d *body, const Body3dParams *params)
+{
+    Body3d rebuilt;
+    if (!body || !Body3d_MakeInPlace(params, &rebuilt))
+    {
+        return false;
+    }
+    rebuilt.id = body->id;
+    World3d_ApplyAttachedComponents(&rebuilt);
+    // The body's centre moved to its new centre of mass; its render mesh, placed from that centre, is moved back by the
+    // same amount (in the body's axes) so it stays where it was drawn.
+    MeshComponent *mesh = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMesh(body->id) : NULL;
+    if (mesh)
+    {
+        const Vector3d moved = VectorDiff_3d(rebuilt.position, params->position);
+        mesh->offset = VectorDiff_3d(mesh->offset, Quaternion_RotateVector(Quaternion_Conjugate(rebuilt.orientation), moved));
+    }
+    *body = rebuilt; // Awake (Body3d_Make makes an awake body)
+    return true;
+}
+
 bool Body3dFields_Resize(Body3d *body, Vector3d size)
 {
-    if (!body)
+    if (!body || !(size.x > 0.0f) || !(size.y > 0.0f) || !(size.z > 0.0f))
     {
         return false;
     }
     Body3dParams params = Body3d_ParamsOf(body);
-    return ResizeParams(body, size, &params) && RebuildBody(body, &params);
+    if (IsSingleShape(body))
+    {
+        // A single shape is sized as it always was.
+        return ResizePiece(&params.pieces[0], size) && RebuildBody(body, &params);
+    }
+    // A group of pieces is scaled as a whole: the ratio of the new size to its box's on each axis.
+    const Vector3d old = BodySize(body);
+    if (!(old.x > 0.0f) || !(old.y > 0.0f) || !(old.z > 0.0f))
+    {
+        return false;
+    }
+    return Body3d_ScaleParams(&params, (Vector3d){size.x / old.x, size.y / old.y, size.z / old.z}) &&
+           RebuildBody(body, &params);
+}
+
+bool Body3dFields_SetPieceShape(Body3dShape shape)
+{
+    Body3d *body = Body3dFields_SelectedBody();
+    if (!body || shape < 0 || shape >= BODY3D_SHAPE_COUNT)
+    {
+        return false;
+    }
+    Body3dParams params = Body3d_ParamsOf(body);
+    Body3dPiece *piece = &params.pieces[Body3dFields_SelectedPiece(body)];
+    if (piece->shape == shape)
+    {
+        return true;
+    }
+    const Vector3d h = piece->half_extents; // A hull's x, y are its reach: the box round its footprint
+    if (shape == BODY3D_SHAPE_SPHERE)
+    {
+        // The ball round the shape's largest half size.
+        const float radius = fmaxf(h.x, fmaxf(h.y, h.z));
+        piece->half_extents = (Vector3d){radius, radius, radius};
+    }
+    else if (shape == BODY3D_SHAPE_BOX)
+    {
+        piece->half_extents = h;
+    }
+    else
+    {
+        // A hull: a box's four corners, or a ball's 12-sided outline (as tall as it is wide).
+        if (piece->shape == BODY3D_SHAPE_BOX)
+        {
+            piece->hull_count = Body3d_PieceFootprint(piece, piece->hull_points);
+        }
+        else
+        {
+            piece->hull_count = 12;
+            for (int i = 0; i < 12; i++)
+            {
+                const float angle = (2.0f * PI * (float)i) / 12.0f;
+                piece->hull_points[i] = (Vector2d){h.x * cosf(angle), h.x * sinf(angle)};
+            }
+        }
+        piece->half_extents = (Vector3d){0.0f, 0.0f, h.z};
+    }
+    piece->shape = shape;
+    return Body3dFields_RebuildInPlace(body, &params);
+}
+
+bool Body3dFields_AddPiece(void)
+{
+    Body3d *body = Body3dFields_SelectedBody();
+    if (!body || body->piece_count >= BODY3D_MAX_PIECES)
+    {
+        return false;
+    }
+    // A small box just beyond the body's +x side, so it is plain to see; then it is the chosen piece.
+    Vector3d low, high;
+    Body3d_LocalBounds(body, &low, &high);
+    Body3dParams params = Body3d_ParamsOf(body);
+    params.pieces[params.piece_count] = (Body3dPiece){.shape = BODY3D_SHAPE_BOX,
+                                                       .half_extents = {0.25f, 0.25f, 0.25f},
+                                                       .offset = {high.x + 0.25f, 0.0f, 0.0f},
+                                                       .orientation = IDENTITY_QUATERNION};
+    params.piece_count++;
+    if (!Body3dFields_RebuildInPlace(body, &params))
+    {
+        return false;
+    }
+    Body3dFields_SelectPiece(body->piece_count - 1);
+    return true;
+}
+
+bool Body3dFields_RemovePiece(void)
+{
+    Body3d *body = Body3dFields_SelectedBody();
+    if (!body || body->piece_count <= 1)
+    {
+        return false; // A body keeps at least one piece
+    }
+    const int index = Body3dFields_SelectedPiece(body);
+    Body3dParams params = Body3d_ParamsOf(body);
+    for (int i = index; i + 1 < params.piece_count; i++)
+    {
+        params.pieces[i] = params.pieces[i + 1];
+    }
+    params.piece_count--;
+    if (!Body3dFields_RebuildInPlace(body, &params))
+    {
+        return false;
+    }
+    Body3dFields_SelectPiece(index > 0 ? index - 1 : 0);
+    return true;
 }
 
 // Apply an edit to the selected body; false (the field reverts) for a wrong type, an invalid value or no body.
@@ -186,6 +376,30 @@ static bool Body3dFields_Write(int key, BindingValue value)
     {
     case BODY3D_FIELD_SIZE:
         return value.type == BIND_VECTOR3D && Body3dFields_Resize(body, value.as.v3);
+    case BODY3D_FIELD_PIECE_SIZE:
+    case BODY3D_FIELD_PIECE_OFFSET:
+    case BODY3D_FIELD_PIECE_TURN:
+    {
+        // The chosen piece, made again in place: the other pieces stay where they are in the world.
+        if (value.type != BIND_VECTOR3D)
+        {
+            return false;
+        }
+        Body3dPiece *piece = &params.pieces[Body3dFields_SelectedPiece(body)];
+        if (key == BODY3D_FIELD_PIECE_SIZE && !ResizePiece(piece, value.as.v3))
+        {
+            return false;
+        }
+        if (key == BODY3D_FIELD_PIECE_OFFSET)
+        {
+            piece->offset = value.as.v3;
+        }
+        if (key == BODY3D_FIELD_PIECE_TURN)
+        {
+            piece->orientation = Quaternion_FromTurns(VectorScale_3d(value.as.v3, 1.0f / BODY3D_DEGREES_PER_RADIAN));
+        }
+        return Body3dFields_RebuildInPlace(body, &params);
+    }
     case BODY3D_FIELD_TURN:
         // Degrees in, a unit quaternion out; Body3d_Make refuses non-finite numbers, so the field reverts on those.
         if (value.type != BIND_VECTOR3D)
@@ -299,6 +513,10 @@ UIBinding Body3dFields_ResolveBinding(const char *binding_string)
         {"sm.body.emissive", BODY3D_FIELD_EMISSIVE, BIND_FLOAT, true},
         {"sm.body.gravity_scale", BODY3D_FIELD_GRAVITY_SCALE, BIND_FLOAT, true},
         {"sm.body.line_width", BODY3D_FIELD_LINE_WIDTH, BIND_FLOAT, true},
+        {"sm.body.piece", BODY3D_FIELD_PIECE, BIND_STRING, false},
+        {"sm.body.piece_size", BODY3D_FIELD_PIECE_SIZE, BIND_VECTOR3D, true},
+        {"sm.body.piece_offset", BODY3D_FIELD_PIECE_OFFSET, BIND_VECTOR3D, true},
+        {"sm.body.piece_turn", BODY3D_FIELD_PIECE_TURN, BIND_VECTOR3D, true},
     };
     for (size_t i = 0; binding_string && i < sizeof bindings / sizeof bindings[0]; i++)
     {

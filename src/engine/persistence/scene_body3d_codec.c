@@ -9,6 +9,10 @@ object per line, in body order:
    "fill":[r,g,b,a],"line":[r,g,b,a],"emissive":1,"components":{...}}  ("emissive" only when above 0)
   - "shape" is "sphere" (half [r, r, r]), "box" (half extents) or "hull" (half [x, y] the footprint's reach, which is
     worked out again on load, and z half the height; "hull" lists the footprint, centred on its centroid);
+  - a compound body (body3d.h: more than one piece, or one off its centre or turned) also writes
+    "pieces":[{"shape","half","hull","offset":[x,y,z],"rot":[x,y,z,w]},...], its pieces with their offsets from the
+    centre of mass and their turns in the body; a reader takes it over the single shape keys, which then describe the
+    first piece (so an older reader still loads a body, as its first piece);
   - "mass" 0 is a static body; "sensor" and "asleep" are written only when true;
   - "components" is the component codec's object (scene_component_codec.c), so a body's components and its
     references to other saved ids (a projectile's owner) load as an entity's do.
@@ -57,18 +61,64 @@ static void WriteVec3(SceneWriteCtx *ctx, Vector3d v)
     SceneWrite_Printf(ctx, "]");
 }
 
+// A piece's shape keys: "shape", "half" and, for a hull, "hull" (its footprint), each after a comma unless `first`.
+static void WriteShape(SceneWriteCtx *ctx, const Body3dPiece *piece, bool first)
+{
+    SceneWrite_Printf(ctx, "%s\"shape\":\"%s\",\"half\":", first ? "" : ",", s_shape_names[piece->shape]);
+    WriteVec3(ctx, piece->half_extents);
+    if (piece->shape == BODY3D_SHAPE_HULL)
+    {
+        SceneWrite_Printf(ctx, ",\"hull\":[");
+        for (int i = 0; i < piece->hull_count; i++)
+        {
+            SceneWrite_Printf(ctx, i == 0 ? "" : ",");
+            SceneWrite_Vec2(ctx, piece->hull_points[i]);
+        }
+        SceneWrite_Printf(ctx, "]");
+    }
+}
+
+// [x,y,z,w].
+static void WriteQuaternion(SceneWriteCtx *ctx, Quaternion3d q)
+{
+    SceneWrite_Printf(ctx, "[");
+    SceneWrite_Float(ctx, q.x);
+    SceneWrite_Printf(ctx, ",");
+    SceneWrite_Float(ctx, q.y);
+    SceneWrite_Printf(ctx, ",");
+    SceneWrite_Float(ctx, q.z);
+    SceneWrite_Printf(ctx, ",");
+    SceneWrite_Float(ctx, q.w);
+    SceneWrite_Printf(ctx, "]");
+}
+
+// Whether the body is the single shape of before: one piece at its centre, in its own axes (then no "pieces").
+static bool IsSingleShape(const Body3d *body)
+{
+    const Body3dPiece *piece = &body->pieces[0];
+    return body->piece_count == 1 && piece->offset.x == 0.0f && piece->offset.y == 0.0f && piece->offset.z == 0.0f &&
+           piece->orientation.x == 0.0f && piece->orientation.y == 0.0f && piece->orientation.z == 0.0f;
+}
+
 // One body as a single JSON object.
 static void WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
 {
-    SceneWrite_Printf(ctx, "{\"sid\":%d,\"shape\":\"%s\",\"half\":", sid, s_shape_names[body->shape]);
-    WriteVec3(ctx, body->half_extents);
-    if (body->shape == BODY3D_SHAPE_HULL)
+    // The first piece's shape keys always (so a file reads as before for a single shape), then the full list of
+    // pieces with their offsets and turns when there is more than that (a reader takes "pieces" over the shape keys).
+    SceneWrite_Printf(ctx, "{\"sid\":%d,", sid);
+    WriteShape(ctx, &body->pieces[0], true);
+    if (!IsSingleShape(body))
     {
-        SceneWrite_Printf(ctx, ",\"hull\":[");
-        for (int i = 0; i < body->hull_count; i++)
+        SceneWrite_Printf(ctx, ",\"pieces\":[");
+        for (int i = 0; i < body->piece_count; i++)
         {
-            SceneWrite_Printf(ctx, i == 0 ? "" : ",");
-            SceneWrite_Vec2(ctx, body->hull_points[i]);
+            SceneWrite_Printf(ctx, i == 0 ? "{" : ",{");
+            WriteShape(ctx, &body->pieces[i], true);
+            SceneWrite_Printf(ctx, ",\"offset\":");
+            WriteVec3(ctx, body->pieces[i].offset);
+            SceneWrite_Printf(ctx, ",\"rot\":");
+            WriteQuaternion(ctx, body->pieces[i].orientation);
+            SceneWrite_Printf(ctx, "}");
         }
         SceneWrite_Printf(ctx, "]");
     }
@@ -204,6 +254,62 @@ static bool ReadVec3(const cJSON *json, const char *key, Vector3d *out, Vector3d
     return true;
 }
 
+// Read the "hull" footprint of `json` (3 .. BODY3D_MAX_HULL_POINTS corners). False (with ctx->error set) when invalid.
+static bool ReadHull(SceneLoadCtx *ctx, const cJSON *json, int sid, int *out_count, Vector2d *out_points)
+{
+    const cJSON *hull = SceneJson_Item(json, "hull");
+    int count = cJSON_IsArray(hull) ? cJSON_GetArraySize(hull) : 0;
+    if (count < 3 || count > BODY3D_MAX_HULL_POINTS)
+    {
+        return SceneLoad_Fail(ctx, "3d body %d has an invalid hull", sid);
+    }
+    for (int i = 0; i < count; i++)
+    {
+        if (!SceneJson_ReadVec2(cJSON_GetArrayItem(hull, i), &out_points[i]))
+        {
+            return SceneLoad_Fail(ctx, "3d body %d has an invalid hull corner", sid);
+        }
+    }
+    *out_count = count;
+    return true;
+}
+
+// The index of the shape named `name` (s_shape_names), or -1.
+static int ShapeIndexOf(const char *name)
+{
+    for (int i = 0; name && i < BODY3D_SHAPE_COUNT; i++)
+    {
+        if (strcmp(name, s_shape_names[i]) == 0)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// Parse one piece object of a body's "pieces": its shape keys, "offset" and "rot" (a rotation). False (with ctx->error
+// set) when malformed; the sizes themselves are checked by Body3d_Make with the rest of the body.
+static bool ParsePiece(SceneLoadCtx *ctx, const cJSON *json, int sid, Body3dPiece *out)
+{
+    *out = (Body3dPiece){.orientation = IDENTITY_QUATERNION};
+    const int shape = cJSON_IsObject(json) ? ShapeIndexOf(SceneJson_String(json, "shape")) : -1;
+    float rot[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    const cJSON *rot_item = SceneJson_Item(json, "rot");
+    if (shape < 0 || !ReadVec3(json, "half", &out->half_extents, ZERO_VECTOR_3D) ||
+        !ReadVec3(json, "offset", &out->offset, ZERO_VECTOR_3D) || (rot_item && !ReadFloats(rot_item, rot, 4)))
+    {
+        return SceneLoad_Fail(ctx, "3d body %d has an invalid piece", sid);
+    }
+    const float length_sq = (rot[0] * rot[0]) + (rot[1] * rot[1]) + (rot[2] * rot[2]) + (rot[3] * rot[3]);
+    if (fabsf(length_sq - 1.0f) > 1e-3f)
+    {
+        return SceneLoad_Fail(ctx, "3d body %d has a piece turned by something that is not a rotation", sid);
+    }
+    out->shape = (Body3dShape)shape;
+    out->orientation = (Quaternion3d){rot[0], rot[1], rot[2], rot[3]};
+    return out->shape != BODY3D_SHAPE_HULL || ReadHull(ctx, json, sid, &out->hull_count, out->hull_points);
+}
+
 // Parse one body object. No live state is touched. False (with ctx->error set) when malformed; the body is also
 // checked by Body3d_Make, so anything it would refuse is refused here.
 static bool ParseBody(SceneLoadCtx *ctx, const cJSON *json, SceneBody3dRecord *out)
@@ -275,22 +381,27 @@ static bool ParseBody(SceneLoadCtx *ctx, const cJSON *json, SceneBody3dRecord *o
         return SceneLoad_Fail(ctx, "3d body %d has an orientation that is not a rotation", out->sid);
     }
     p->orientation = out->orientation;
-    if (p->shape == BODY3D_SHAPE_HULL)
+    if (p->shape == BODY3D_SHAPE_HULL && !ReadHull(ctx, json, out->sid, &p->hull_count, p->hull_points))
     {
-        const cJSON *hull = SceneJson_Item(json, "hull");
-        int count = cJSON_IsArray(hull) ? cJSON_GetArraySize(hull) : 0;
-        if (count < 3 || count > BODY3D_MAX_HULL_POINTS)
+        return false;
+    }
+    // A compound body: its pieces (taken over the single shape keys above).
+    const cJSON *pieces = SceneJson_Item(json, "pieces");
+    if (pieces)
+    {
+        const int piece_count = cJSON_IsArray(pieces) ? cJSON_GetArraySize(pieces) : 0;
+        if (piece_count < 1 || piece_count > BODY3D_MAX_PIECES)
         {
-            return SceneLoad_Fail(ctx, "3d body %d has an invalid hull", out->sid);
+            return SceneLoad_Fail(ctx, "3d body %d has an invalid pieces list", out->sid);
         }
-        for (int i = 0; i < count; i++)
+        for (int i = 0; i < piece_count; i++)
         {
-            if (!SceneJson_ReadVec2(cJSON_GetArrayItem(hull, i), &p->hull_points[i]))
+            if (!ParsePiece(ctx, cJSON_GetArrayItem(pieces, i), out->sid, &p->pieces[i]))
             {
-                return SceneLoad_Fail(ctx, "3d body %d has an invalid hull corner", out->sid);
+                return false;
             }
         }
-        p->hull_count = count;
+        p->piece_count = piece_count;
     }
     Body3d check;
     if (!Body3d_Make(p, &check) || !(out->sleep_timer >= 0.0f))

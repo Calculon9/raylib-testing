@@ -477,8 +477,8 @@
                     <Container id="sm_mesh_play_grid" width="fill" height="hug" style="chip-grid">
                         <Button type="simple" id="sm_mesh_play" text="PLAY" />
                     </Container>
-                    <!-- FIT: size the body's collision shape to the mesh and centre the mesh on it. -->
-                    <Button type="simple" id="sm_mesh_fit" text="FIT SHAPE TO MESH" surface="button" width="fill" />
+                    <!-- FIT: one collision piece per mesh segment, each the tightest prism along one of the body's axes. -->
+                    <Button type="simple" id="sm_mesh_fit" text="FIT PIECES TO MESH" surface="button" width="fill" />
                     <Textbox id="comp_note_mesh" io="readonly" surface="transparent" enabled="false" />
                 </Container>
             </Container>
@@ -552,6 +552,33 @@
     <!-- dimmed-cream read-only style from the renderer. The vertex list is hug-height (like PHYS)  -->
     <!-- so the View's own scroll="y" scrolls it; disabled pool rows take no space.                  -->
     <View id="geometry_view" type="STATE_MANAGER_GEOMETRY_VIEW" scroll="y" style="sheet">
+        <!-- 3D bodies only: the pieces of its collision shape (body3d.h). A chip chooses a piece (only the body's   -->
+        <!-- pieces are shown); its shape chips, Size, Offset (body axes, from the centre of mass) and Turn edit it,  -->
+        <!-- and the footprint editor drags its corners. The Vertices card below lists the chosen piece's corners.    -->
+        <Container id="sm_pieces" style="card" enabled="false">
+            <Label text="Pieces" style="title" />
+            <Container id="sm_piece_chips" width="fill" height="hug" style="chip-grid">
+                <Button type="simple" id="sm_piece_chip0" text="1" />
+                <Button type="simple" id="sm_piece_chip1" text="2" />
+                <Button type="simple" id="sm_piece_chip2" text="3" />
+                <Button type="simple" id="sm_piece_chip3" text="4" />
+                <Button type="simple" id="sm_piece_chip4" text="5" />
+                <Button type="simple" id="sm_piece_chip5" text="6" />
+                <Button type="simple" id="sm_piece_chip6" text="7" />
+                <Button type="simple" id="sm_piece_chip7" text="8" />
+            </Container>
+            <TextField id="sm_body_piece" label="Chosen" io="readonly" binding="sm.body.piece" />
+            <Container id="sm_piece_shapes" width="fill" height="hug" style="chip-grid">
+                <Button type="simple" id="sm_piece_shape_sphere" text="SPHERE" />
+                <Button type="simple" id="sm_piece_shape_box" text="BOX" />
+                <Button type="simple" id="sm_piece_shape_hull" text="HULL" />
+            </Container>
+            <TextField id="sm_body_piece_size" label="Size" type="vector3" io="safe" binding="sm.body.piece_size" />
+            <TextField id="sm_body_piece_offset" label="Offset" type="vector3" io="safe" binding="sm.body.piece_offset" />
+            <TextField id="sm_body_piece_turn" label="Turn" type="vector3" io="safe" binding="sm.body.piece_turn" />
+            <Button type="simple" id="sm_piece_add" text="+ ADD PIECE" surface="button" width="fill" />
+            <Button type="simple" id="sm_piece_remove" text="REMOVE PIECE" surface="danger" width="fill" />
+        </Container>
         <Container id="geo_summary" style="card">
             <Label text="Surface" style="title" />
             <TextField id="geo_vertex_count" label="Vertices" type="integer" io="readonly" />

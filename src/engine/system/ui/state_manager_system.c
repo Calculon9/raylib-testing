@@ -37,14 +37,18 @@
 
 // Writable fields of the 3D Body card (state_manager.xml, sm.body.*): size, position, turn, velocity, spin, mass,
 // restitution, friction, fill, line, emissive, gravity scale and line width; then the COMP MESH card's path, scale,
-// offset, tint, clip and speed (a body-only component, sm.mesh.*), locked with them.
-#define STATE_MANAGER_BODY3D_FIELD_COUNT 19
+// offset, tint, clip and speed (a body-only component, sm.mesh.*), and the SHAPE view's piece size, offset and turn,
+// locked with them.
+#define STATE_MANAGER_BODY3D_FIELD_COUNT 22
 
 // The PHYS view's cards: the 2D Physics and Transform cards, and the 3D Body card shown in their place for a 3D body.
 static UIElement *s_sm_physics_card = NULL;
 static UIElement *s_sm_transform_card = NULL;
 static UIElement *s_sm_body3d_card = NULL;
 static UIElement *s_sm_look_card = NULL; // COMP view's LOOK card (a 3D body's look is on its PHYS card)
+// The SHAPE view's Pieces card (3D bodies only) and its piece chips (shown up to the body's piece count).
+static UIElement *s_sm_pieces_card = NULL;
+static UIElement *s_sm_piece_chips[BODY3D_MAX_PIECES] = {NULL};
 
 // ============================================================================
 // Module State
@@ -1465,7 +1469,46 @@ static void HandleMeshPlayClick(UIElement *button)
     MeshFields_TogglePlaying();
 }
 
-// Click on the MESH card's FIT button: fit the selected body's shape to its mesh (MeshFields_FitBody).
+// DYNAMIC read for piece chip `index`: 1 (amber) while it is the selected body's chosen piece.
+static BindingValue StateManager_QueryPieceChip(int index)
+{
+    const Body3d *body = Body3dFields_SelectedBody();
+    return (BindingValue){.type = BIND_INT, .as.i = (body && Body3dFields_SelectedPiece(body) == index) ? 1 : 0};
+}
+
+// DYNAMIC read for shape chip `shape`: 1 (amber) while the chosen piece has that shape.
+static BindingValue StateManager_QueryPieceShapeChip(int shape)
+{
+    const Body3d *body = Body3dFields_SelectedBody();
+    return (BindingValue){.type = BIND_INT,
+                          .as.i = (body && (int)body->pieces[Body3dFields_SelectedPiece(body)].shape == shape) ? 1 : 0};
+}
+
+// Click on a piece chip: choose that piece (its index rides in interaction_user_data).
+static void HandlePieceChipClick(UIElement *button)
+{
+    Body3dFields_SelectPiece((int)(intptr_t)button->interaction_user_data);
+}
+
+// Click on a shape chip: change the chosen piece to that shape (the shape rides in interaction_user_data).
+static void HandlePieceShapeClick(UIElement *button)
+{
+    Body3dFields_SetPieceShape((Body3dShape)(intptr_t)button->interaction_user_data);
+}
+
+// Click on + ADD PIECE / REMOVE PIECE.
+static void HandlePieceAddClick(UIElement *button)
+{
+    (void)button;
+    Body3dFields_AddPiece();
+}
+static void HandlePieceRemoveClick(UIElement *button)
+{
+    (void)button;
+    Body3dFields_RemovePiece();
+}
+
+// Click on the MESH card's FIT button: fit the selected body's pieces to its mesh (MeshFields_FitBody).
 static void HandleMeshFitClick(UIElement *button)
 {
     (void)button;
@@ -1867,7 +1910,8 @@ static void StateManager_RegisterElements(UIElement *root)
         "sm_body_size", "sm_body_pos", "sm_body_turn", "sm_body_vel", "sm_body_spin", "sm_body_mass",
         "sm_body_restitution", "sm_body_friction", "sm_body_fill", "sm_body_line", "sm_body_emissive",
         "sm_body_gravity_scale", "sm_body_line_width", "sm_mesh_path", "sm_mesh_scale", "sm_mesh_offset",
-        "sm_mesh_tint", "sm_mesh_clip", "sm_mesh_speed"};
+        "sm_mesh_tint", "sm_mesh_clip", "sm_mesh_speed", "sm_body_piece_size", "sm_body_piece_offset",
+        "sm_body_piece_turn"};
     for (int i = 0; i < STATE_MANAGER_BODY3D_FIELD_COUNT; i++)
     {
         s_sm_ui.body_fields[i] = StateManager_Find(root, s_body_field_ids[i]);
@@ -2120,6 +2164,57 @@ static void StateManager_RegisterElements(UIElement *root)
         };
         y_up_chip->data.button.binding = Binding_Create(binding);
     }
+    // SHAPE view: the Pieces card's chips (chosen piece, its shape; amber from query sources, the clicks own the
+    // writes) and its ADD / REMOVE buttons.
+    s_sm_pieces_card = StateManager_Find(root, "sm_pieces");
+    for (int i = 0; i < BODY3D_MAX_PIECES; i++)
+    {
+        char id[24];
+        snprintf(id, sizeof id, "sm_piece_chip%d", i);
+        UIElement *chip = StateManager_Find(root, id);
+        s_sm_piece_chips[i] = chip;
+        if (chip)
+        {
+            chip->on_click = HandlePieceChipClick;
+            chip->interaction_user_data = (void *)(intptr_t)i;
+            Binding binding = {.source = {.kind = BIND_SRC_QUERY, .value_type = BIND_INT,
+                                          .query = StateManager_QueryPieceChip, .query_key = i}};
+            chip->data.button.binding = Binding_Create(binding);
+        }
+    }
+    static const struct
+    {
+        const char *id;
+        Body3dShape shape;
+    } s_piece_shape_chips[] = {
+        {"sm_piece_shape_sphere", BODY3D_SHAPE_SPHERE},
+        {"sm_piece_shape_box", BODY3D_SHAPE_BOX},
+        {"sm_piece_shape_hull", BODY3D_SHAPE_HULL},
+    };
+    for (size_t i = 0; i < ARRAY_COUNT(s_piece_shape_chips); i++)
+    {
+        UIElement *chip = StateManager_Find(root, s_piece_shape_chips[i].id);
+        if (chip)
+        {
+            chip->on_click = HandlePieceShapeClick;
+            chip->interaction_user_data = (void *)(intptr_t)s_piece_shape_chips[i].shape;
+            Binding binding = {.source = {.kind = BIND_SRC_QUERY, .value_type = BIND_INT,
+                                          .query = StateManager_QueryPieceShapeChip,
+                                          .query_key = (int)s_piece_shape_chips[i].shape}};
+            chip->data.button.binding = Binding_Create(binding);
+        }
+    }
+    UIElement *add_piece = StateManager_Find(root, "sm_piece_add");
+    if (add_piece)
+    {
+        add_piece->on_click = HandlePieceAddClick;
+    }
+    UIElement *remove_piece = StateManager_Find(root, "sm_piece_remove");
+    if (remove_piece)
+    {
+        remove_piece->on_click = HandlePieceRemoveClick;
+    }
+
     UIElement *play_chip = StateManager_Find(root, "sm_mesh_play");
     if (play_chip)
     {
@@ -2531,14 +2626,20 @@ static void RefreshComponentsView(EntityId object_id)
 // nothing frame-bearing is selected) are hidden. Vertices past the fixed pool
 // (> STATE_MANAGER_GEOMETRY_ROW_COUNT) cannot occur for an in-budget shape, but the loop caps at
 // the pool size defensively. No per-frame allocation.
-// A selected 3D box or hull shows its footprint corners instead (Body3d_Footprint, body-local x, y: the corners the
-// in-world editor drags); a sphere has none and its SHAPE tab is hidden.
+// A selected 3D body shows its Pieces card, and the vertex rows list its chosen piece's footprint corners instead
+// (Body3d_PieceFootprint, the piece's own x, y: the corners the in-world editor drags; a sphere piece has none).
 static void RefreshGeometryView(const Newtonoid2d *object)
 {
     const Body3d *body = Body3dFields_SelectedBody();
+    // The Pieces card and only as many piece chips as the body has.
+    SetEnabledState(s_sm_pieces_card, body != NULL);
+    for (int i = 0; body && i < BODY3D_MAX_PIECES; i++)
+    {
+        SetEnabledState(s_sm_piece_chips[i], i < body->piece_count);
+    }
     // Static: the rows bind to their vector's address (BindTextboxData), so it must outlive this call.
     static Vector2d footprint[BODY3D_MAX_HULL_POINTS];
-    int footprint_count = body ? Body3d_Footprint(body, footprint) : 0;
+    int footprint_count = body ? Body3d_PieceFootprint(&body->pieces[Body3dFields_SelectedPiece(body)], footprint) : 0;
     bool is_valid = body ? footprint_count > 0 : (object != NULL && object->id != INVALID_ENTITY_ID);
 
     // Vertex-count readout: a NULL value pointer makes the field render the "-" placeholder.
@@ -2657,19 +2758,16 @@ static void StateManager_ApplyLayout(void)
     // Header tint: amber while several entities are being edited together.
     PanelShared_HeaderSetTint(&s_sm_ui.header, multi);
 
-    // Tab row: always shown. In multi-select the SHAPE and TREE tabs are hidden (single-entity views). A 3D box or hull
-    // shows its footprint corners on SHAPE; a sphere has no corners, so it hides SHAPE (its look is on its PHYS card).
-    // A body's FLAGS are the same sets as an entity's.
-    const Body3d *selected_body = body ? Body3dFields_SelectedBody() : NULL;
-    bool no_shape = selected_body && selected_body->shape == BODY3D_SHAPE_SPHERE;
+    // Tab row: always shown. In multi-select the SHAPE and TREE tabs are hidden (single-entity views). A 3D body's
+    // SHAPE tab edits the pieces of its collision shape. A body's FLAGS are the same sets as an entity's.
+    (void)body;
     SetEnabledState(s_sm_selector->buttons[SM_VIEW_FLAGS], true);
-    SetEnabledState(s_sm_selector->buttons[SM_VIEW_SHAPE], !multi && !no_shape);
+    SetEnabledState(s_sm_selector->buttons[SM_VIEW_SHAPE], !multi);
     SetEnabledState(s_sm_selector->buttons[SM_VIEW_TREE], !multi);
 
-    // Shown view: the remembered tab, clamped to the bulk-capable tabs in multi-select (and away from SHAPE for a
-    // sphere).
+    // Shown view: the remembered tab, clamped to the bulk-capable tabs in multi-select.
     int desired = s_sm_entity_tab;
-    if ((multi && desired > SM_VIEW_COMP) || (no_shape && desired == SM_VIEW_SHAPE))
+    if (multi && desired > SM_VIEW_COMP)
     {
         desired = SM_VIEW_PHYS;
     }
@@ -2709,10 +2807,11 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.body_fields[4], s_sm_ui.body_fields[5], s_sm_ui.body_fields[6], s_sm_ui.body_fields[7],
         s_sm_ui.body_fields[8], s_sm_ui.body_fields[9], s_sm_ui.body_fields[10], s_sm_ui.body_fields[11],
         s_sm_ui.body_fields[12], s_sm_ui.body_fields[13], s_sm_ui.body_fields[14], s_sm_ui.body_fields[15],
-        s_sm_ui.body_fields[16], s_sm_ui.body_fields[17], s_sm_ui.body_fields[18],
+        s_sm_ui.body_fields[16], s_sm_ui.body_fields[17], s_sm_ui.body_fields[18], s_sm_ui.body_fields[19],
+        s_sm_ui.body_fields[20], s_sm_ui.body_fields[21],
     };
     _Static_assert(COMPONENT_CARD_LIGHT_FIELDS == 7, "List every LIGHT card field above");
-    _Static_assert(STATE_MANAGER_BODY3D_FIELD_COUNT == 19, "List every 3D Body card and MESH field above");
+    _Static_assert(STATE_MANAGER_BODY3D_FIELD_COUNT == 22, "List every 3D Body card and MESH field above");
     // (The template name fields are always read-only, so they are deliberately not in this list.)
     PanelShared_SetFieldsLocked(fields, ARRAY_COUNT(fields), &s_sm_fields_locked, multi || !has_target);
 

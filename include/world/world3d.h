@@ -38,7 +38,9 @@ COLLISION: sphere against sphere, planes, boxes and hulls (closest point); a box
 and any two of box, hull and block as convex polyhedra by separating axes (every face normal of each and the cross
 products of their edge directions). On a face axis the incident face is clipped to the reference face and reduced to
 at most four contacts (the deepest, the furthest from it, and the two that span the widest area); on an edge axis
-the closest points of the two edges give one contact.
+the closest points of the two edges give one contact. A body collides piece by piece (body3d.h: up to
+BODY3D_MAX_PIECES spheres, boxes and hulls): every pair of pieces whose bounding spheres meet is tested as above, and a
+contact's key names both pieces, so warm starting follows each piece while a touch event stays one per pair of bodies.
 *
 **********************************************************************************************/
 #ifndef WORLD3D_H

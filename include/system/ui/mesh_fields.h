@@ -33,9 +33,13 @@ int MeshFields_QueryPlaying(int key);
 // over). False without a selected body whose mesh has a clip.
 bool MeshFields_TogglePlaying(void);
 
-// Fit the selected body's collision shape to its mesh: the mesh's box (in the body's axes, after scale and offset) is
-// centred on the body by moving the offset, and the body is resized to it (Body3dFields_Resize; a sphere takes the
-// largest side as its diameter). False without a selected body carrying a loaded mesh, or when the resize is refused.
+// Fit the selected body's collision pieces to its mesh (FIT PIECES TO MESH), replacing the pieces it had: one hull
+// piece per mesh segment with triangles (one round the whole mesh when it has more segments than a body has pieces),
+// each the tightest prism along one of the body's three axes round the segment's vertices as drawn at rest (seen along
+// the axis, wrapped in their convex hull, thinned to BODY3D_MAX_HULL_POINTS corners, pushed through their extent; the
+// least volume wins, the body's z on a tie). The body is rebuilt in place (Body3dFields_RebuildInPlace), so the pieces
+// sit on the mesh where it is drawn and the mesh stays put. A pyramid comes out as its closest prism. False without a
+// selected body carrying a loaded mesh, or when the pieces are refused.
 bool MeshFields_FitBody(void);
 
 #endif // MESH_FIELDS_H

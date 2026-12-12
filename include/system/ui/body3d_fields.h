@@ -19,13 +19,35 @@ Body3d_ParamsOf); editing the position or a velocity sets it directly. Every edi
 // The selection's primary 3D body, or NULL when the primary is not one (or nothing is selected).
 Body3d *Body3dFields_SelectedBody(void);
 
-// Resolve a "sm.body.*" binding name: shape, size, pos, vel, spin, mass, restitution, friction, state. Any other name
-// is UI_BIND_SRC_NONE.
+// Resolve a "sm.body.*" binding name: shape, size, pos, turn, vel, spin, mass, restitution, friction, state, fill,
+// line, emissive, gravity_scale, line_width, and the SHAPE tab's chosen piece: piece (read-only), piece_size,
+// piece_offset, piece_turn. Any other name is UI_BIND_SRC_NONE.
 UIBinding Body3dFields_ResolveBinding(const char *binding_string);
 
 // Give `body` the full size `size` (as its Size field: a box's extents, a sphere's diameter from x, a hull's footprint
 // reach across x and y and its height), working its mass properties out again. False (the body unchanged) for a size
 // that is not positive.
 bool Body3dFields_Resize(Body3d *body, Vector3d size);
+
+// Make `body` again from `params` in place (Body3d_MakeInPlace: each piece lands where the params put it in the
+// world), keeping its id and its components' effects; its render mesh's offset is moved by the shift of its centre of
+// mass, so the mesh stays where it was drawn. False (the body unchanged) when the params are refused. For edits that
+// reshape a body's pieces (the SHAPE tab, the footprint editor, fitting pieces to a mesh).
+bool Body3dFields_RebuildInPlace(Body3d *body, const Body3dParams *params);
+
+// The chosen piece of `body` on the SHAPE tab (0 .. piece_count - 1; the footprint editor edits it), and choosing one
+// (kept for whichever body is selected, clamped to its pieces when read).
+int Body3dFields_SelectedPiece(const Body3d *body);
+void Body3dFields_SelectPiece(int index);
+
+// Change the selected body's chosen piece to `shape`, sized from its current size (a ball round its largest half
+// size, a box round it, a hull of a box's four corners or a ball's 12-sided outline). False without a selected body.
+bool Body3dFields_SetPieceShape(Body3dShape shape);
+
+// Add a small box piece just beyond the selected body's +x side and choose it; remove the chosen piece (a body keeps
+// at least one). The other pieces stay where they are in the world. False when there is no room, nothing to remove or
+// no selected body.
+bool Body3dFields_AddPiece(void);
+bool Body3dFields_RemovePiece(void);
 
 #endif // BODY3D_FIELDS_H

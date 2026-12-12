@@ -2,15 +2,24 @@
 *
 BODY 3D MODULE
 *
-A rigid body of the 3D engine (the 3D counterpart of Newtonoid2d): a sphere, a box or a convex prism (a hull: a
-convex footprint extruded straight up, the 3D form of a 2D entity's footprint and extrusion height) with a position,
-an orientation (unit quaternion), linear and angular velocity, and its mass properties. Z is up, as everywhere in 3D
-(cvectors3d.h). Bodies live in their world's World3d (world/world3d.h), which integrates, collides and sleeps them.
+A rigid body of the 3D engine (the 3D counterpart of Newtonoid2d) with a position, an orientation (unit quaternion),
+linear and angular velocity, and its mass properties. Z is up, as everywhere in 3D (cvectors3d.h). Bodies live in
+their world's World3d (world/world3d.h), which integrates, collides and sleeps them.
 *
-Mass properties: a body stores its inverse mass and the inverse of its inertia tensor about its own axes (diagonal
-for a sphere and a box, a full symmetric 3x3 for a hull whose footprint is not symmetric). The world-space inverse
-inertia is R * I^-1 * R^T for the body's rotation R (Body3d_WorldInverseInertia). A static body has zero inverse mass
-and inertia. A body's position is its centre of mass (a hull's footprint is moved so its area centroid is at 0, 0).
+Its collision shape is a group of 1 .. BODY3D_MAX_PIECES PIECES (a compound collider), each a sphere, a box or a
+convex prism (a hull: a convex footprint extruded along the piece's own z, the 3D form of a 2D entity's footprint and
+extrusion height), placed in the body's axes by its own offset and orientation. The pieces are the body's collision
+shape only: a body drawn as a render mesh (entities/mesh.h) still collides as its pieces. A body of one piece at its
+centre is the single sphere, box or hull of before. Concave shapes are made of several convex pieces (an L of two
+boxes, a house of a box and a roof prism laid on its side).
+*
+Mass properties: a body stores its inverse mass and the inverse of its inertia tensor about its own axes, worked out
+from its pieces as one solid of uniform density: each piece's share of the mass is its share of the volume, the centre
+of mass is the volume-weighted centre of the pieces, and the inertia is each piece's own (turned into the body's axes)
+plus its mass times its offset's parallel-axis term. The world-space inverse inertia is R * I^-1 * R^T for the body's
+rotation R (Body3d_WorldInverseInertia). A static body has zero inverse mass and inertia. A body's position is its
+centre of mass: the pieces' offsets are measured from it (a hull's footprint is moved so its area centroid is at 0, 0
+and the move goes into the piece's offset).
 *
 **********************************************************************************************/
 #ifndef BODY3D_H
@@ -44,7 +53,10 @@ typedef struct Body3dFlags
 // roles, ALIVE, VISIBLE and SELECTABLE).
 Body3dFlags Body3d_DefaultFlags(void);
 
-// The shape of a body.
+// Most pieces a body's collision shape may have.
+#define BODY3D_MAX_PIECES 8
+
+// The shape of a piece.
 typedef enum Body3dShape
 {
     BODY3D_SHAPE_SPHERE = 0,
@@ -53,15 +65,36 @@ typedef enum Body3dShape
     BODY3D_SHAPE_COUNT
 } Body3dShape;
 
-typedef struct Body3d
+// One piece of a body's collision shape, in the body's axes.
+typedef struct Body3dPiece
 {
-    EntityId id;           // Its entity id (components attach to it), or INVALID_ENTITY_ID for a body with no identity
     Body3dShape shape;
     // BOX: half its size along its own x, y, z axes. SPHERE: all three are the radius. HULL: x and y the footprint's
     // largest distance from its centre along each axis (a bound), z half its height.
     Vector3d half_extents;
     int hull_count;                                // HULL: corners of the footprint
     Vector2d hull_points[BODY3D_MAX_HULL_POINTS];  // HULL: the footprint, convex, counter-clockwise, centroid at 0, 0
+    Vector3d offset;                               // Its centre in the body's axes, from the body's centre of mass
+    Quaternion3d orientation;                      // Its own axes in the body's (identity: the body's axes)
+} Body3dPiece;
+
+// A piece placed in the world: its shape with its world-local centre and orientation (the body's pose after the
+// piece's own). The hull points are borrowed from the piece.
+typedef struct Body3dPiecePose
+{
+    Body3dShape shape;
+    Vector3d position;
+    Quaternion3d orientation;
+    Vector3d half_extents;
+    int hull_count;
+    const Vector2d *hull_points;
+} Body3dPiecePose;
+
+typedef struct Body3d
+{
+    EntityId id;           // Its entity id (components attach to it), or INVALID_ENTITY_ID for a body with no identity
+    int piece_count;                         // 1 .. BODY3D_MAX_PIECES
+    Body3dPiece pieces[BODY3D_MAX_PIECES];   // Its collision shape (see the module comment)
     Vector3d position;     // Centre of mass, world-local
     Quaternion3d orientation;
     Vector3d linear_velocity;  // World-local units per second
@@ -82,13 +115,17 @@ typedef struct Body3d
     float line_width;           // Its outline width in window pixels (0 .. NEWTONOID_MAX_LINE_WIDTH), as a 2D entity's
 } Body3d;
 
-// Settings of a new body.
+// Settings of a new body. Its shape is either the single shape below (piece_count 0: one piece at the centre, in the
+// body's axes) or the `piece_count` pieces in `pieces` (offsets from any point of the body's frame: they are measured
+// again from the centre of mass when it is made).
 typedef struct Body3dParams
 {
     Body3dShape shape;
     Vector3d half_extents; // BOX: as in Body3d. SPHERE: x is the radius. HULL: z is half the height (x, y unused)
     int hull_count;        // HULL: points in hull_points (3 .. BODY3D_MAX_HULL_POINTS)
     Vector2d hull_points[BODY3D_MAX_HULL_POINTS]; // HULL: the footprint (any order; its convex hull is used)
+    int piece_count;       // 0: the single shape above; 1 .. BODY3D_MAX_PIECES: `pieces` (the fields above unused)
+    Body3dPiece pieces[BODY3D_MAX_PIECES]; // As in Body3d (a hull's footprint in any order; a box's x, y unused)
     Vector3d position;
     Quaternion3d orientation;
     Vector3d linear_velocity;
@@ -110,12 +147,45 @@ typedef struct Body3dParams
     float line_width;
 } Body3dParams;
 
-// A body from its params, with its mass properties worked out from the shape as a solid of uniform density (sphere:
-// I = 2/5 m r^2; box: m/3 (b^2 + c^2) about each axis for half extents a, b, c; hull: integrated over the footprint,
-// see body3d.c). A hull's footprint is replaced by its convex hull and moved so its centroid is at 0, 0 (`position`
-// is then where that centroid goes). False (and *out untouched) when the shape, a size, a hull footprint (fewer than
-// three corners, no area), the mass or a material value is invalid or not finite.
+// A body from its params, with its mass properties worked out from its pieces as a solid of uniform density (each
+// piece: sphere I = 2/5 m r^2; box m/3 (b^2 + c^2) about each axis for half extents a, b, c; hull integrated over the
+// footprint; then combined about the centre of mass, see the module comment). A hull's footprint is replaced by its
+// convex hull and moved so its centroid is at 0, 0, and the pieces' offsets are measured again from the centre of mass:
+// `position` is where that centre goes. False (and *out untouched) when there is no piece or too many, a shape, a size,
+// a hull footprint (fewer than three corners, no area), an offset, the mass or a material value is invalid or not
+// finite.
 bool Body3d_Make(const Body3dParams *params, Body3d *out);
+
+// Body3d_Make with `position` taken as the origin of the params' piece offsets, so every piece lands where the params
+// place it in the world: the body's position becomes that origin plus the centre of mass (turned by the orientation).
+// For edits that reshape a body in place (a dragged footprint corner, an added piece, a fitted mesh).
+bool Body3d_MakeInPlace(const Body3dParams *params, Body3d *out);
+
+// Piece `index` of the body placed in the world (Body3dPiecePose). The index must be below piece_count.
+Body3dPiecePose Body3d_PiecePose(const Body3d *body, int index);
+
+// The bounding radius of a piece about its own centre (a sphere's radius, a box's half diagonal, a hull's furthest
+// corner).
+float Body3d_PieceRadius(const Body3dPiece *piece);
+
+// The corners of a placed box or hull piece (world-local), returning how many (0 for a sphere). A box gives 8 in the
+// order of the bits of the index: bit 0 picks +x, bit 1 +y and bit 2 +z of its own axes (0 is the -x -y -z corner). A
+// hull gives 2n: out_corners[i] is footprint corner i at the bottom, out_corners[n + i] at the top.
+int Body3d_PoseCorners(const Body3dPiecePose *pose, Vector3d out_corners[2 * BODY3D_MAX_HULL_POINTS]);
+
+// A box or hull piece's footprint in its own x, y (counter-clockwise, centroid at 0, 0): a hull's hull_points, or a box's
+// four corners (-x -y, +x -y, +x +y, -x +y). Returns the corner count (0 for a sphere, which has none). Its corners
+// stand from -half_extents.z to +half_extents.z along the piece's own z, so a box reads as a four-cornered hull.
+int Body3d_PieceFootprint(const Body3dPiece *piece, Vector2d out_points[BODY3D_MAX_HULL_POINTS]);
+
+// The box round every piece of the body, in its own axes (from its centre of mass).
+void Body3d_LocalBounds(const Body3d *body, Vector3d *out_min, Vector3d *out_max);
+
+// Scale the shape of `params` by `scale` along the body's axes (each > 0): every piece's offset, and its size along
+// the body axes it lies on (a piece turned off the body's axes is scaled by the body scale seen along its own axes, so
+// a piece turned by a quarter turn is scaled exactly and one turned in between closely; a sphere takes the mean of
+// its three). Turns single-shape params into one piece. False for a scale that is not positive and finite.
+bool Body3d_ScaleParams(Body3dParams *params, Vector3d scale);
 
 // Bring the body's native state in line with its flags: `sensor` is the SENSOR capability or the NO_CONTACT_RESPONSE
 // constraint; STATIC or PINNED hold it still (no inverse mass or inertia, no motion; its mass kept), and without them a
@@ -129,22 +199,8 @@ bool Body3d_FlagsCollide(const Body3dFlags *a, const Body3dFlags *b);
 // The body's world-space inverse inertia tensor: R * I^-1 * R^T.
 Basis3d Body3d_WorldInverseInertia(const Body3d *body);
 
-// The bounding radius of the body about its centre (a sphere's radius, a box's half diagonal, a hull's furthest
-// corner).
+// The bounding radius of the body about its centre of mass: the furthest reach of any piece.
 float Body3d_BoundingRadius(const Body3d *body);
-
-// The eight corners of a box (world-local), in the order of the bits of the index: bit 0 picks +x, bit 1 +y and bit 2
-// +z of its own axes (index 0 is the -x -y -z corner). A sphere or hull fills nothing and returns false.
-bool Body3d_BoxCorners(const Body3d *body, Vector3d out_corners[8]);
-
-// The corners of a hull (world-local): out_corners[i] is footprint corner i at the bottom, out_corners[count + i] at
-// the top. Returns the footprint's corner count (0 for a sphere or box).
-int Body3d_HullCorners(const Body3d *body, Vector3d out_corners[2 * BODY3D_MAX_HULL_POINTS]);
-
-// The body's footprint in its own x, y (counter-clockwise, centroid at 0, 0): a hull's hull_points, or a box's four
-// corners (-x -y, +x -y, +x +y, -x +y). Returns the corner count (0 for a sphere, which has no corners). Its corners
-// stand from -half_extents.z to +half_extents.z along the body's own z, so a box reads as a four-cornered hull.
-int Body3d_Footprint(const Body3d *body, Vector2d out_points[BODY3D_MAX_HULL_POINTS]);
 
 // Velocity of the body's material at the world-local point `point` (linear plus angular x arm).
 Vector3d Body3d_PointVelocity(const Body3d *body, Vector3d point);
@@ -152,16 +208,22 @@ Vector3d Body3d_PointVelocity(const Body3d *body, Vector3d point);
 // Apply the impulse `impulse` at the world-local point `point` (no effect on a static body).
 void Body3d_ApplyImpulse(Body3d *body, Vector3d impulse, Vector3d point, const Basis3d *world_inv_inertia);
 
-// The params that make `body` again (Body3d_Make(Body3d_ParamsOf(b)) gives the same body, id and sleep state aside):
-// for changing a size, mass or material and having the mass properties worked out again.
+// The params that make `body` again (Body3d_Make(Body3d_ParamsOf(b)) gives the same body, id and sleep state aside),
+// in the pieces form: for changing a size, mass, material or piece and having the mass properties worked out again.
 Body3dParams Body3d_ParamsOf(const Body3d *body);
 
-// Most corners of a body's outline seen from above (Body3d_OutlineFromAbove).
+// Most corners of an outline seen from above (Body3d_OutlineFromAbove, Body3d_PoseOutlineFromAbove).
 #define BODY3D_MAX_OUTLINE_POINTS (2 * BODY3D_MAX_HULL_POINTS)
 
-// The body's outline seen from straight above (world-local x, y; convex, counter-clockwise) and the heights of its
-// lowest and highest points: a box's or hull's corners projected and wrapped in their convex hull, a sphere as a
-// 16-sided circle. Returns the corner count (0 when it has no area from above). For its shadow on the floor.
+// A placed piece's outline seen from straight above (world-local x, y; convex, counter-clockwise) and the heights of
+// its lowest and highest points: a box's or hull's corners projected and wrapped in their convex hull, a sphere as a
+// 16-sided circle. Returns the corner count (0 when it has no area from above). For its shadow from a light.
+int Body3d_PoseOutlineFromAbove(const Body3dPiecePose *pose, Vector2d out_points[BODY3D_MAX_OUTLINE_POINTS],
+                                float *out_base, float *out_top);
+
+// The whole body's outline seen from straight above: the convex hull of every piece's (Body3d_PoseOutlineFromAbove),
+// thinned evenly to BODY3D_MAX_OUTLINE_POINTS corners when it has more, with the lowest and highest point of all. A
+// concave group of pieces comes out as its convex wrap. For the body's floor shadow and its 2D footprint.
 int Body3d_OutlineFromAbove(const Body3d *body, Vector2d out_points[BODY3D_MAX_OUTLINE_POINTS], float *out_base,
                             float *out_top);
 

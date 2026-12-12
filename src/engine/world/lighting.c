@@ -114,8 +114,10 @@ static void CollectWorldPointLights(EntityId world_id, SceneLight *scene)
             {
                 continue;
             }
-            float anchor = (light->anchor == LIGHT_ANCHOR_TOP) ? body->half_extents.z
-                                                               : (light->anchor == LIGHT_ANCHOR_BASE ? -body->half_extents.z : 0.0f);
+            // The top and bottom of the body along its own z (its pieces' box), measured from its centre of mass.
+            Vector3d low, high;
+            Body3d_LocalBounds(body, &low, &high);
+            float anchor = (light->anchor == LIGHT_ANCHOR_TOP) ? high.z : (light->anchor == LIGHT_ANCHOR_BASE ? low.z : 0.0f);
             float scale = light->intensity / 255.0f;
             scene->points[scene->point_count++] =
                 (ScenePointLight){.position = {body->position.x, body->position.y},
@@ -225,38 +227,48 @@ static Vector2d ShadowLanding(Vector2d point, float point_height, Vector2d centr
     return (Vector2d){centre.x + ((point.x - centre.x) * scale), centre.y + ((point.y - centre.y) * scale)};
 }
 
-// A 3D body as a shadow caster (its outline from above and its lowest and highest points, Body3d_OutlineFromAbove),
-// by the same rules as a solid: not a sensor, in reach, its bottom below the light, and not round the light and rising
-// above it.
-static bool ShadowCasterOfBody(const Body3d *body, Vector2d centre, float height, float radius, ShadowCaster *out)
+// Piece `piece` of a 3D body as a shadow caster (its outline from above and its lowest and highest points,
+// Body3d_PoseOutlineFromAbove), by the same rules as a solid: not a sensor, in reach, its bottom below the light, and
+// not round the light and rising above it. Each piece casts its own shadow, so a concave group of pieces shades as its
+// shape. False for a piece past the body's count.
+static bool ShadowCasterOfBody(const Body3d *body, int piece, Vector2d centre, float height, float radius,
+                               ShadowCaster *out)
 {
-    Vector2d offset = {body->position.x - centre.x, body->position.y - centre.y};
-    float reach = radius + Body3d_BoundingRadius(body);
+    if (piece >= body->piece_count)
+    {
+        return false;
+    }
+    const Body3dPiecePose pose = Body3d_PiecePose(body, piece);
+    Vector2d offset = {pose.position.x - centre.x, pose.position.y - centre.y};
+    float reach = radius + Body3d_PieceRadius(&body->pieces[piece]);
     // A sensor or a hidden body (VISIBLE cleared, as for a 2D entity) casts no shadow.
     if (body->sensor || !(body->flags.status_flags & ENTITY_STATUS_FLAG_VISIBLE) ||
         (offset.x * offset.x) + (offset.y * offset.y) > reach * reach)
     {
         return false;
     }
-    out->count = Body3d_OutlineFromAbove(body, out->footprint, &out->base, &out->top);
+    out->count = Body3d_PoseOutlineFromAbove(&pose, out->footprint, &out->base, &out->top);
     out->base = fmaxf(out->base, 0.0f); // A body sunk a hair into the floor shades from the floor up
     return out->count >= 3 && out->base < height &&
            !(out->top >= height && IsPointInPolygon(centre, out->footprint, ZERO_VECTOR_2D, out->count));
 }
 
 // The next shadow caster of `world` after `*cursor` (start it at 0): its solids (world->objects) first, then, in a 3D
-// world, its bodies. False when there are no more.
+// world, its bodies' pieces. False when there are no more.
 static bool NextShadowCaster(const World2d *world, int *cursor, Vector2d centre, float height, float radius,
                              ShadowCaster *out)
 {
     const int entity_count = world->objects.count;
+    // Past the entities the cursor walks every body's piece slots (BODY3D_MAX_PIECES each; unused ones cast nothing).
     const int body_count = world->world3d ? World3d_BodyCount(world->world3d) : 0;
-    while (*cursor < entity_count + body_count)
+    while (*cursor < entity_count + (body_count * BODY3D_MAX_PIECES))
     {
         int index = (*cursor)++;
+        const int slot = index - entity_count;
         bool found = (index < entity_count)
                          ? ShadowCasterOf(&((const Newtonoid2d *)world->objects.items)[index], centre, height, radius, out)
-                         : ShadowCasterOfBody(&World3d_Bodies(world->world3d)[index - entity_count], centre, height, radius, out);
+                         : ShadowCasterOfBody(&World3d_Bodies(world->world3d)[slot / BODY3D_MAX_PIECES],
+                                              slot % BODY3D_MAX_PIECES, centre, height, radius, out);
         if (found)
         {
             return true;

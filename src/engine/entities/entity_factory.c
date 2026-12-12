@@ -323,11 +323,16 @@ Newtonoid2d *EntityFactory_EntityOfBody3d(const Body3d *body, Vector2d anchor, E
     int count = 0;
     float rotation = 0.0f;
     float height = 0.0f;
+    // A lone piece at the centre keeps its own shape (as before pieces); a group of pieces, or one moved off the centre
+    // or turned in the body, is flattened to the outline of them all seen from above.
+    const Body3dPiece *lone = &body->pieces[0];
+    const bool single = body->piece_count == 1 && VectorMagnitude_3d(lone->offset) < 1e-5f &&
+                        fabsf(fabsf(lone->orientation.w) - 1.0f) < 1e-6f;
     const Vector3d up = Quaternion_RotateVector(body->orientation, (Vector3d){0.0f, 0.0f, 1.0f});
-    if (body->shape == BODY3D_SHAPE_SPHERE)
+    if (single && lone->shape == BODY3D_SHAPE_SPHERE)
     {
         // A ball looks the same any way up: a circle as wide as it.
-        const float radius = body->half_extents.x;
+        const float radius = lone->half_extents.x;
         for (count = 0; count < BODY3D_TO_ENTITY_CIRCLE_POINTS; count++)
         {
             const float angle = (2.0f * PI * (float)count) / (float)BODY3D_TO_ENTITY_CIRCLE_POINTS;
@@ -335,28 +340,13 @@ Newtonoid2d *EntityFactory_EntityOfBody3d(const Body3d *body, Vector2d anchor, E
         }
         height = 2.0f * radius;
     }
-    else if (up.z > 0.999f)
+    else if (single && up.z > 0.999f)
     {
-        if (body->shape == BODY3D_SHAPE_BOX)
-        {
-            const Vector2d h = {body->half_extents.x, body->half_extents.y};
-            points[0] = (Vector2d){-h.x, -h.y};
-            points[1] = (Vector2d){h.x, -h.y};
-            points[2] = (Vector2d){h.x, h.y};
-            points[3] = (Vector2d){-h.x, h.y};
-            count = 4;
-        }
-        else
-        {
-            for (count = 0; count < body->hull_count; count++)
-            {
-                points[count] = body->hull_points[count];
-            }
-        }
+        count = Body3d_PieceFootprint(lone, points);
         // The turn about z: where the body's own x axis now points in the floor plane.
         const Vector3d x_axis = Quaternion_RotateVector(body->orientation, (Vector3d){1.0f, 0.0f, 0.0f});
         rotation = atan2f(x_axis.y, x_axis.x);
-        height = 2.0f * body->half_extents.z;
+        height = 2.0f * lone->half_extents.z;
     }
     else
     {
@@ -421,7 +411,7 @@ Newtonoid2d *EntityFactory_EntityOfBody3d(const Body3d *body, Vector2d anchor, E
     // The solid it was, for its 2.5D look (attached by the caller only when the id has no extrusion of its own).
     *out_extrusion = (ExtrusionComponentParams){
         .height = (height > 0.0f) ? height : fminf(physics.width, physics.height),
-        .profile = (body->shape == BODY3D_SHAPE_SPHERE) ? EXTRUSION_PROFILE_SPHERE : EXTRUSION_PROFILE_BOX,
+        .profile = (single && lone->shape == BODY3D_SHAPE_SPHERE) ? EXTRUSION_PROFILE_SPHERE : EXTRUSION_PROFILE_BOX,
     };
     return entity;
 }

@@ -8,8 +8,8 @@
 #include "system/mesh_registry.h" // MeshId, MESH_REGISTRY_PATH_MAX
 
 // Mesh component: a render mesh (an OBJ file, mesh_registry.h) drawn INSTEAD OF a 3D body's own shape. Only the look
-// changes: the body still collides, weighs and casts its floor shadow as its sphere, box or hull, so that shape is the
-// mesh's collision stand-in (fit its Size to the mesh). A BODY component (EntityComponent_AppliesTo).
+// changes: the body still collides, weighs and casts its shadows as its pieces (physics/body3d.h), so they are the
+// mesh's collision stand-in (FIT PIECES TO MESH fits one per mesh segment). A BODY component (EntityComponent_AppliesTo).
 //
 // The mesh sits in the body's own axes: each vertex is turned from the file's axes into the engine's (`y_up`: the file
 // has y up, as Blender writes OBJ by default, so its (x, y, z) is the body's (x, -z, y); otherwise it is used as it

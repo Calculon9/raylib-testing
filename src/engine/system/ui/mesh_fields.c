@@ -11,7 +11,9 @@ MESH FIELDS MODULE (implementation)
 
 #include "colour/colour.h"             // Colour_ParseText / Colour_FormatText
 #include "entities/entity_registry.h"  // EntityRegistry_GetMesh
-#include "system/ui/body3d_fields.h"   // Body3dFields_SelectedBody, Body3dFields_Resize
+#include "system/ui/body3d_fields.h"   // Body3dFields_SelectedBody, Body3dFields_RebuildInPlace
+#include <stdlib.h>                    // qsort (the fit's convex hull)
+#include "memory/cmemory.h"          // AllocateBytes / Deallocate (the fit's working lists)
 
 // The fields of the card, as binding keys.
 typedef enum MeshField
@@ -230,41 +232,200 @@ bool MeshFields_TogglePlaying(void)
     return true;
 }
 
+// The mesh vertex `v` (file axes, at rest) as drawn on the body: turned to the body's axes, scaled and offset, so in the
+// body's own frame from its centre of mass.
+static Vector3d MeshPointInBody(const MeshComponent *mesh, Vector3d v)
+{
+    Vector3d p = MeshComponent_FileToBody(mesh, v);
+    return (Vector3d){(p.x * mesh->scale.x) + mesh->offset.x, (p.y * mesh->scale.y) + mesh->offset.y,
+                      (p.z * mesh->scale.z) + mesh->offset.z};
+}
+
+// The area of a counter-clockwise polygon (the shoelace sum).
+static float PolygonArea(const Vector2d *points, int count)
+{
+    float twice = 0.0f;
+    for (int i = 0; i < count; i++)
+    {
+        const Vector2d a = points[i];
+        const Vector2d b = points[(i + 1) % count];
+        twice += (a.x * b.y) - (b.x * a.y);
+    }
+    return 0.5f * twice;
+}
+
+// Order points by x, then y (qsort).
+static int ComparePoints(const void *a, const void *b)
+{
+    const Vector2d *p = (const Vector2d *)a;
+    const Vector2d *q = (const Vector2d *)b;
+    return (p->x < q->x) ? -1 : (p->x > q->x) ? 1 : (p->y < q->y) ? -1 : (p->y > q->y) ? 1 : 0;
+}
+
+// The convex hull of `count` points (any number; `points` is sorted in place) into `out` (room for 2 * count + 1),
+// counter-clockwise with no collinear corners, by the monotone chain: the lower hull left to right, then the upper
+// right to left, each time dropping the last corner while it does not turn left. Returns the corner count.
+static int HullOfPoints(Vector2d *points, int count, Vector2d *out)
+{
+    qsort(points, (size_t)count, sizeof *points, ComparePoints);
+    int k = 0;
+    for (int i = 0; i < count; i++) // Lower hull
+    {
+        while (k >= 2 && ((out[k - 1].x - out[k - 2].x) * (points[i].y - out[k - 2].y)) -
+                                 ((out[k - 1].y - out[k - 2].y) * (points[i].x - out[k - 2].x)) <= 1e-12f)
+        {
+            k--;
+        }
+        out[k++] = points[i];
+    }
+    for (int i = count - 2, lower = k + 1; i >= 0; i--) // Upper hull
+    {
+        while (k >= lower && ((out[k - 1].x - out[k - 2].x) * (points[i].y - out[k - 2].y)) -
+                                     ((out[k - 1].y - out[k - 2].y) * (points[i].x - out[k - 2].x)) <= 1e-12f)
+        {
+            k--;
+        }
+        out[k++] = points[i];
+    }
+    return (k > 1) ? k - 1 : k; // The last corner repeats the first
+}
+// Thin a convex polygon to at most `budget` corners by dropping, one at a time, the corner whose triangle with its two
+// neighbours is smallest (it changes the outline least). The result stays convex, inside the original. Returns the
+// new count.
+static int ThinPolygon(Vector2d *points, int count, int budget)
+{
+    while (count > budget)
+    {
+        int smallest = 0;
+        float smallest_area = INFINITY;
+        for (int i = 0; i < count; i++)
+        {
+            const Vector2d a = points[(i + count - 1) % count];
+            const Vector2d b = points[i];
+            const Vector2d c = points[(i + 1) % count];
+            const float area = fabsf(((b.x - a.x) * (c.y - a.y)) - ((b.y - a.y) * (c.x - a.x)));
+            if (area < smallest_area)
+            {
+                smallest_area = area;
+                smallest = i;
+            }
+        }
+        for (int i = smallest; i + 1 < count; i++)
+        {
+            points[i] = points[i + 1];
+        }
+        count--;
+    }
+    return count;
+}
+
+// Fit one hull piece round `count` points (the body's frame): for each of the body's three axes, the points seen along
+// it are wrapped in their 2D convex hull (thinned to BODY3D_MAX_HULL_POINTS corners) and pushed through their extent
+// along it, and the prism with the least volume is kept. Its own z lies along that axis (a turn of 0, 120 or 240
+// degrees about (1, 1, 1), which carries x to y to z: its own x, y are then the other two axes in turn). `scratch`
+// holds 3 * count + 1 points. False when the points have no area along any axis.
+static bool FitPrismPiece(const Vector3d *points, int count, Vector2d *scratch, Body3dPiece *out)
+{
+    float best_volume = INFINITY;
+    // The body's z is tried first, so a tie (a box) keeps the piece upright in the body's own axes.
+    for (int step = 0; step < 3; step++)
+    {
+        const int axis = (step + 2) % 3;
+        // The piece's own x, y and z as body axes: z along `axis`, x and y the next two in turn (z, x, y).
+        const int ax = (axis + 1) % 3;
+        const int ay = (axis + 2) % 3;
+        Vector2d *flat = scratch;
+        Vector2d *hull = scratch + count;
+        float low = INFINITY, high = -INFINITY;
+        for (int i = 0; i < count; i++)
+        {
+            const float c[3] = {points[i].x, points[i].y, points[i].z};
+            flat[i] = (Vector2d){c[ax], c[ay]};
+            low = fminf(low, c[axis]);
+            high = fmaxf(high, c[axis]);
+        }
+        int corners = HullOfPoints(flat, count, hull);
+        if (corners < 3)
+        {
+            continue;
+        }
+        corners = ThinPolygon(hull, corners, BODY3D_MAX_HULL_POINTS);
+        const float volume = PolygonArea(hull, corners) * (high - low);
+        if (!(volume > 1e-9f) || volume >= best_volume)
+        {
+            continue;
+        }
+        best_volume = volume;
+        // The footprint as it lies (Body3d_Make centres it on its centroid and moves the offset to match); the offset
+        // is the middle of the extent along the piece's own z.
+        Body3dPiece piece = {.shape = BODY3D_SHAPE_HULL, .half_extents = {0.0f, 0.0f, 0.5f * (high - low)},
+                             .hull_count = corners};
+        for (int i = 0; i < corners; i++)
+        {
+            piece.hull_points[i] = hull[i];
+        }
+        const float middle = 0.5f * (low + high);
+        piece.offset = (Vector3d){axis == 0 ? middle : 0.0f, axis == 1 ? middle : 0.0f, axis == 2 ? middle : 0.0f};
+        const Vector3d diagonal = VectorNormalize_3d((Vector3d){1.0f, 1.0f, 1.0f});
+        piece.orientation = (axis == 2) ? IDENTITY_QUATERNION
+                                        : Quaternion_FromAxisAngle(diagonal, (axis == 0 ? 2.0f : 4.0f) * PI / 3.0f);
+        *out = piece;
+    }
+    return best_volume < INFINITY;
+}
+
 bool MeshFields_FitBody(void)
 {
     Body3d *body = Body3dFields_SelectedBody();
     MeshComponent *mesh = SelectedMesh();
     RenderMesh loaded;
-    if (!body || !mesh || !MeshRegistry_Get(mesh->mesh_id, &loaded))
+    if (!body || !mesh || !MeshRegistry_Get(mesh->mesh_id, &loaded) || loaded.vertex_count < 3)
     {
         return false;
     }
-    // The mesh's box in the body's axes: each corner of its file-axes box turned, scaled and offset as it is drawn.
-    Vector3d low = {INFINITY, INFINITY, INFINITY};
-    Vector3d high = {-INFINITY, -INFINITY, -INFINITY};
-    for (int corner = 0; corner < 8; corner++)
+    // Which segments have triangles: one piece each, or one piece round the whole mesh when there are more than a body
+    // can have.
+    int vertices_of[MESH_MAX_SEGMENTS] = {0};
+    int used = 0;
+    for (int p = 0; p < loaded.part_count; p++)
     {
-        Vector3d file_point = {(corner & 1) ? loaded.bounds_max.x : loaded.bounds_min.x,
-                               (corner & 2) ? loaded.bounds_max.y : loaded.bounds_min.y,
-                               (corner & 4) ? loaded.bounds_max.z : loaded.bounds_min.z};
-        Vector3d p = MeshComponent_FileToBody(mesh, file_point);
-        p = (Vector3d){(p.x * mesh->scale.x) + mesh->offset.x, (p.y * mesh->scale.y) + mesh->offset.y,
-                       (p.z * mesh->scale.z) + mesh->offset.z};
-        low = (Vector3d){fminf(low.x, p.x), fminf(low.y, p.y), fminf(low.z, p.z)};
-        high = (Vector3d){fmaxf(high.x, p.x), fmaxf(high.y, p.y), fmaxf(high.z, p.z)};
+        used += (vertices_of[loaded.parts[p].segment] == 0) ? 1 : 0;
+        vertices_of[loaded.parts[p].segment] += loaded.parts[p].vertex_count;
     }
-    Vector3d size = VectorDiff_3d(high, low);
-    if (body->shape == BODY3D_SHAPE_SPHERE)
+    const bool whole = used > BODY3D_MAX_PIECES;
+    Vector3d *points = (Vector3d *)AllocateBytes((size_t)loaded.vertex_count * sizeof(Vector3d));
+    const size_t scratch_bytes = ((size_t)loaded.vertex_count * 3 + 1) * sizeof(Vector2d);
+    Vector2d *scratch = (Vector2d *)AllocateBytes(scratch_bytes);
+    Body3dParams params = Body3d_ParamsOf(body);
+    params.piece_count = 0;
+    for (int s = 0; s < (whole ? 1 : loaded.segment_count); s++)
     {
-        float largest = fmaxf(size.x, fmaxf(size.y, size.z));
-        size = (Vector3d){largest, largest, largest};
+        // This segment's vertices (all of them for the whole mesh), as drawn on the body at rest.
+        int count = 0;
+        for (int p = 0; p < loaded.part_count; p++)
+        {
+            const MeshPart *part = &loaded.parts[p];
+            if (!whole && part->segment != s)
+            {
+                continue;
+            }
+            for (int v = part->first_vertex; v < part->first_vertex + part->vertex_count; v++)
+            {
+                points[count++] = MeshPointInBody(mesh, loaded.vertices[v].position);
+            }
+        }
+        if (count >= 3 && FitPrismPiece(points, count, scratch, &params.pieces[params.piece_count]))
+        {
+            params.piece_count++;
+        }
     }
-    if (!Body3dFields_Resize(body, size))
+    Deallocate((void **)&scratch, scratch_bytes);
+    Deallocate((void **)&points, (size_t)loaded.vertex_count * sizeof(Vector3d));
+    if (params.piece_count == 0)
     {
         return false;
     }
-    // Centre the mesh's box on the body's centre (the shape is centred on it), by moving the offset.
-    Vector3d centre = VectorScale_3d(VectorSum_3d(low, high), 0.5f);
-    mesh->offset = VectorDiff_3d(mesh->offset, centre);
-    return true;
+    // Rebuilt in place, from the body's current centre: the pieces land on the mesh as it is drawn, and the mesh keeps
+    // its place while the body moves to its new centre of mass.
+    return Body3dFields_RebuildInPlace(body, &params);
 }

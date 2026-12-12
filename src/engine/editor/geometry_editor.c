@@ -27,6 +27,7 @@ static VertexHandleTarget vertex_handle_target = {0};
 typedef struct
 {
     EntityId body_id;
+    int piece;  // Which of its pieces (the SHAPE tab's chosen one when grabbed)
     int corner;
     bool top;
 } FootprintHandleTarget;
@@ -158,29 +159,34 @@ static bool GeometryEditor_UpdateDrag(World2d *world, Vector2d pixel_coords, New
 // footprint (a box becomes a hull on its first edit) and its position is shifted by the centroid's move, so every
 // other corner stays where it is in the world. A sphere has no corners and only resizes (its Size field).
 
-// The selected 3D body whose footprint the editor edits (the toggle on and a box or hull selected), or NULL.
-// *out_world (may be NULL) receives its world.
-static Body3d *GeometryEditor_SelectedFootprintBody(World2d **out_world)
+// The selected 3D body whose chosen piece's footprint the editor edits (the toggle on and that piece a box or hull),
+// or NULL. *out_world (may be NULL) receives its world and *out_piece (may be NULL) the piece's index.
+static Body3d *GeometryEditor_SelectedFootprintBody(World2d **out_world, int *out_piece)
 {
     if (!UIState_IsGeometryEditActive())
     {
         return NULL;
     }
     Body3d *selected = Body3dFields_SelectedBody();
-    if (!selected || selected->shape == BODY3D_SHAPE_SPHERE)
+    const int piece = Body3dFields_SelectedPiece(selected);
+    if (!selected || selected->pieces[piece].shape == BODY3D_SHAPE_SPHERE)
     {
         return NULL;
+    }
+    if (out_piece)
+    {
+        *out_piece = piece;
     }
     return World3d_BodyOfId(selected->id, out_world);
 }
 
-// Footprint corner `point` (body-local x, y) on the body's bottom or top face, world-local.
-static Vector3d FootprintCornerPoint(const Body3d *body, Vector2d point, bool top)
+// Footprint corner `point` (the piece's own x, y) on the placed piece's bottom or top face, world-local.
+static Vector3d FootprintCornerPoint(const Body3dPiecePose *pose, Vector2d point, bool top)
 {
-    Basis3d axes = Quaternion_ToBasis(body->orientation);
+    Basis3d axes = Quaternion_ToBasis(pose->orientation);
     Vector3d across = VectorSum_3d(VectorScale_3d(axes.basis_u, point.x), VectorScale_3d(axes.basis_v, point.y));
-    Vector3d up = VectorScale_3d(axes.basis_w, top ? body->half_extents.z : -body->half_extents.z);
-    return VectorSum_3d(body->position, VectorSum_3d(across, up));
+    Vector3d up = VectorScale_3d(axes.basis_w, top ? pose->half_extents.z : -pose->half_extents.z);
+    return VectorSum_3d(pose->position, VectorSum_3d(across, up));
 }
 
 // The window pixel of world-local point `point` in `world` (world-local to root, then the camera's projection, as the
@@ -221,49 +227,47 @@ static bool FootprintIsConvex(const Vector2d *points, int count)
     return true;
 }
 
-// Make `body` again with the footprint `points` (count corners, convex and counter-clockwise, body-local), keeping its
-// id, its other settings and every corner's place in the world. Body3d_Make re-centres a footprint on its centroid,
-// so the centroid's shift (the difference of the corner sums over the count, as the corner set is unchanged) is added
-// to the position along the body's own axes, and the corners are put back in the given order so the dragged corner
-// keeps its index. Its motion is stopped, as a 2D entity's is while its vertices are dragged. False (the body
-// unchanged) when the new footprint is refused.
-static bool ReshapeBodyFootprint(Body3d *body, const Vector2d *points, int count)
+// Make `body` again with piece `piece`'s footprint `points` (count corners, convex and counter-clockwise, in the
+// piece's own x, y), keeping its id, its other settings and every corner of every piece in its place in the world
+// (Body3dFields_RebuildInPlace: Body3d_Make re-centres the footprint on its centroid and the body on its centre of mass,
+// and the in-place rebuild moves the body to match). The corners are put back in the given order afterwards (the
+// convex hull Body3d_Make takes may start at another corner; the corner set is unchanged, so its centring shift is the
+// difference of the corner sums over the count), so the dragged corner keeps its index. Its motion is stopped, as a 2D
+// entity's is while its vertices are dragged. False (the body unchanged) when the new footprint is refused.
+static bool ReshapeBodyFootprint(Body3d *body, int piece, const Vector2d *points, int count)
 {
     Body3dParams params = Body3d_ParamsOf(body);
-    params.shape = BODY3D_SHAPE_HULL; // A box's first edit makes it a hull of its four corners
-    params.half_extents = (Vector3d){0.0f, 0.0f, body->half_extents.z};
-    params.hull_count = count;
+    Body3dPiece *edited = &params.pieces[piece];
+    edited->shape = BODY3D_SHAPE_HULL; // A box's first edit makes it a hull of its four corners
+    edited->half_extents = (Vector3d){0.0f, 0.0f, edited->half_extents.z};
+    edited->hull_count = count;
     for (int i = 0; i < count; i++)
     {
-        params.hull_points[i] = points[i];
+        edited->hull_points[i] = points[i];
     }
     params.linear_velocity = ZERO_VECTOR_3D;
     params.angular_velocity = ZERO_VECTOR_3D;
-
-    Body3d rebuilt;
-    if (!Body3d_Make(&params, &rebuilt) || rebuilt.hull_count != count)
+    if (!Body3dFields_RebuildInPlace(body, &params))
     {
         return false;
+    }
+    Body3dPiece *made = &body->pieces[piece];
+    if (made->hull_count != count)
+    {
+        return true; // (A convex footprint keeps every corner, so this does not happen; the body is still whole.)
     }
     Vector2d given_sum = ZERO_VECTOR_2D;
     Vector2d made_sum = ZERO_VECTOR_2D;
     for (int i = 0; i < count; i++)
     {
         given_sum = VectorSum_2d(given_sum, points[i]);
-        made_sum = VectorSum_2d(made_sum, rebuilt.hull_points[i]);
+        made_sum = VectorSum_2d(made_sum, made->hull_points[i]);
     }
     Vector2d centroid = {(given_sum.x - made_sum.x) / (float)count, (given_sum.y - made_sum.y) / (float)count};
     for (int i = 0; i < count; i++)
     {
-        rebuilt.hull_points[i] = VectorDiff_2d(points[i], centroid);
+        made->hull_points[i] = VectorDiff_2d(points[i], centroid);
     }
-    Basis3d axes = Quaternion_ToBasis(body->orientation);
-    rebuilt.position = VectorSum_3d(body->position, VectorSum_3d(VectorScale_3d(axes.basis_u, centroid.x),
-                                                                 VectorScale_3d(axes.basis_v, centroid.y)));
-    rebuilt.id = body->id;
-    // Its components shape it again as they did (a locked portal stays held), as a Size edit does.
-    World3d_ApplyAttachedComponents(&rebuilt);
-    *body = rebuilt;
     return true;
 }
 
@@ -272,9 +276,11 @@ static bool ReshapeBodyFootprint(Body3d *body, const Vector2d *points, int count
 static bool GeometryEditor_TryBeginBodyDrag(Vector2d pixel)
 {
     World2d *world = NULL;
-    Body3d *body = GeometryEditor_SelectedFootprintBody(&world);
+    int piece = 0;
+    Body3d *body = GeometryEditor_SelectedFootprintBody(&world, &piece);
     Vector2d footprint[BODY3D_MAX_HULL_POINTS];
-    int count = body ? Body3d_Footprint(body, footprint) : 0;
+    int count = body ? Body3d_PieceFootprint(&body->pieces[piece], footprint) : 0;
+    const Body3dPiecePose pose = body ? Body3d_PiecePose(body, piece) : (Body3dPiecePose){0};
     float best_distance = GEOMETRY_EDITOR_HANDLE_RADIUS;
     int best_corner = -1;
     bool best_top = false;
@@ -283,7 +289,7 @@ static bool GeometryEditor_TryBeginBodyDrag(Vector2d pixel)
         for (int i = 0; i < count; i++)
         {
             Vector2d handle;
-            if (!ProjectWorldPoint(world, FootprintCornerPoint(body, footprint[i], face == 1), &handle))
+            if (!ProjectWorldPoint(world, FootprintCornerPoint(&pose, footprint[i], face == 1), &handle))
             {
                 continue;
             }
@@ -300,7 +306,8 @@ static bool GeometryEditor_TryBeginBodyDrag(Vector2d pixel)
     {
         return false;
     }
-    footprint_handle_target = (FootprintHandleTarget){.body_id = body->id, .corner = best_corner, .top = best_top};
+    footprint_handle_target = (FootprintHandleTarget){.body_id = body->id, .piece = piece, .corner = best_corner,
+                                                      .top = best_top};
     DragInteraction_BeginCapture(DragInteraction_GetContext(DRAG_CONTEXT_GAME), DRAG_TARGET_VERTEX_HANDLE,
                                  &footprint_handle_target, ZERO_VECTOR_2D);
     return true;
@@ -313,18 +320,21 @@ static bool GeometryEditor_UpdateBodyDrag(Vector2d pixel)
 {
     DragInteractionState *drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
     World2d *world = NULL;
-    Body3d *body = GeometryEditor_SelectedFootprintBody(&world);
+    int piece = 0;
+    Body3d *body = GeometryEditor_SelectedFootprintBody(&world, &piece);
     Vector2d footprint[BODY3D_MAX_HULL_POINTS];
-    int count = body ? Body3d_Footprint(body, footprint) : 0;
-    if (!body || body->id != footprint_handle_target.body_id || footprint_handle_target.corner >= count)
+    int count = body ? Body3d_PieceFootprint(&body->pieces[piece], footprint) : 0;
+    if (!body || body->id != footprint_handle_target.body_id || piece != footprint_handle_target.piece ||
+        footprint_handle_target.corner >= count)
     {
         DragInteraction_ClearCapture(drag_ctx);
         return false;
     }
 
-    // The face's plane: through the grabbed corner, square to the body's own z.
-    Basis3d axes = Quaternion_ToBasis(body->orientation);
-    Vector3d corner = FootprintCornerPoint(body, footprint[footprint_handle_target.corner], footprint_handle_target.top);
+    // The face's plane: through the grabbed corner, square to the piece's own z.
+    const Body3dPiecePose pose = Body3d_PiecePose(body, piece);
+    Basis3d axes = Quaternion_ToBasis(pose.orientation);
+    Vector3d corner = FootprintCornerPoint(&pose, footprint[footprint_handle_target.corner], footprint_handle_target.top);
     Plane3d face = {axes.basis_w, VectorDot_3d(axes.basis_w, corner)};
     Ray3d local;
     float t = 0.0f;
@@ -334,13 +344,13 @@ static bool GeometryEditor_UpdateBodyDrag(Vector2d pixel)
     {
         return true; // The plane is edge-on or behind the camera from here: the corner stays put
     }
-    // The hit point in the body's own x, y (its offset from the centre along its own axes).
-    Vector3d offset = VectorDiff_3d(Ray3d_PointAt(local, t), body->position);
+    // The hit point in the piece's own x, y (its offset from the piece's centre along its own axes).
+    Vector3d offset = VectorDiff_3d(Ray3d_PointAt(local, t), pose.position);
     footprint[footprint_handle_target.corner] = (Vector2d){VectorDot_3d(offset, axes.basis_u),
                                                            VectorDot_3d(offset, axes.basis_v)};
     if (FootprintIsConvex(footprint, count))
     {
-        ReshapeBodyFootprint(body, footprint, count);
+        ReshapeBodyFootprint(body, piece, footprint, count);
     }
     return true;
 }
@@ -371,21 +381,23 @@ static InputRouteResult UpdateBodyFootprintEditor(const InputFrame *input)
 void GeometryEditor_DrawBodyHandles(void)
 {
     World2d *world = NULL;
-    Body3d *body = GeometryEditor_SelectedFootprintBody(&world);
+    int piece = 0;
+    Body3d *body = GeometryEditor_SelectedFootprintBody(&world, &piece);
     Vector2d footprint[BODY3D_MAX_HULL_POINTS];
-    int count = body ? Body3d_Footprint(body, footprint) : 0;
+    int count = body ? Body3d_PieceFootprint(&body->pieces[piece], footprint) : 0;
+    const Body3dPiecePose pose = body ? Body3d_PiecePose(body, piece) : (Body3dPiecePose){0};
     for (int face = 0; face < 2; face++)
     {
         for (int i = 0; i < count; i++)
         {
             Vector2d handle;
-            if (!ProjectWorldPoint(world, FootprintCornerPoint(body, footprint[i], face == 1), &handle))
+            if (!ProjectWorldPoint(world, FootprintCornerPoint(&pose, footprint[i], face == 1), &handle))
             {
                 continue;
             }
             // As the 2D handles: the grabbed corner yellow, the others white, each with a black rim.
-            bool grabbed = footprint_handle_target.body_id == body->id && footprint_handle_target.corner == i &&
-                           footprint_handle_target.top == (face == 1);
+            bool grabbed = footprint_handle_target.body_id == body->id && footprint_handle_target.piece == piece &&
+                           footprint_handle_target.corner == i && footprint_handle_target.top == (face == 1);
             ColourRgba colour = grabbed ? (ColourRgba){253, 249, 0, 255} : (ColourRgba){255, 255, 255, 255};
             Gfx_DrawCircle(handle, 5.0f, colour);
             Gfx_DrawCircleOutline(handle, 5.0f, (ColourRgba){0, 0, 0, 255});
@@ -401,7 +413,7 @@ InputRouteResult UpdateGeometryEditor(World2d *world, const InputFrame *input)
     }
 
     // A selected 3D body (no 2D entity is selected then) edits its footprint instead.
-    if (!UIState_GetSelectedObject() && GeometryEditor_SelectedFootprintBody(NULL))
+    if (!UIState_GetSelectedObject() && GeometryEditor_SelectedFootprintBody(NULL, NULL))
     {
         return UpdateBodyFootprintEditor(input);
     }

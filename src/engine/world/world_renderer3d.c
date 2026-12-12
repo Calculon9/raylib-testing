@@ -722,11 +722,11 @@ static Vector3d SpherePoint(int ring, int segment)
     return (Vector3d){cosf(latitude) * cosf(longitude), cosf(latitude) * sinf(longitude), sinf(latitude)};
 }
 
-// A sphere body: bands of quads between latitude rings, with smooth normals (each vertex's own direction), turned
-// with the body so its spin shows through the lighting of its facets.
-static void DrawSphereBody3d(const Body3d *body)
+// A sphere piece `pose` of `body`: bands of quads between latitude rings, with smooth normals (each vertex's own
+// direction), turned with the piece so the body's spin shows through the lighting of its facets.
+static void DrawSphereBody3d(const Body3d *body, const Body3dPiecePose *pose)
 {
-    const float radius = body->half_extents.x;
+    const float radius = pose->half_extents.x;
     // Painted by its MATERIAL's TOP slot as a prism's caps are (a ball has one surface): the slot's colour, or its
     // texture wrapped round like a globe (u round the equator by segment, v pole to pole by ring), else the fill.
     const MaterialComponent *material = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMaterial(body->id) : NULL;
@@ -743,10 +743,10 @@ static void DrawSphereBody3d(const Body3d *body)
             for (int i = 0; i < 4; i++)
             {
                 Vector3d normal =
-                    Quaternion_RotateVector(body->orientation, SpherePoint(corner_ring[i], corner_segment[i]));
+                    Quaternion_RotateVector(pose->orientation, SpherePoint(corner_ring[i], corner_segment[i]));
                 Vector2d uv = {(float)corner_segment[i] / (float)SPHERE_SEGMENTS,
                                (float)corner_ring[i] / (float)SPHERE_RINGS};
-                v[i] = (Gfx3dVertex){VectorSum_3d(body->position, VectorScale_3d(normal, radius)), normal,
+                v[i] = (Gfx3dVertex){VectorSum_3d(pose->position, VectorScale_3d(normal, radius)), normal,
                                      paint.colour, uv};
             }
             Gfx3d_DrawTriangle(paint.texture, &v[0], &v[1], &v[2]);
@@ -755,37 +755,54 @@ static void DrawSphereBody3d(const Body3d *body)
     }
 }
 
-// A box or hull body as the prism it is (a box is a four-sided one): its footprint in its own axes (counter-clockwise),
+// A box or hull piece `pose` of `body` as the prism it is (a box is a four-sided one): its footprint in its own axes
+// (counter-clockwise),
 // two caps and a side per footprint edge, painted by its MATERIAL as a 2D solid is (WorldRenderer_LookSlotForSurface:
 // the TOP slot on both caps, the WALL slots on the sides; textures laid by the 2D view's rules, the caps by
 // WorldRenderer_TopTextureCoords and the sides by ExtrusionTexCoords_*), else its fill colour. Its edges are both cap
 // outlines and an upright at each real corner (IsFootprintCorner), so a box shows all twelve and a 16-sided disc its
 // rims only.
-// A box's or hull's footprint (Body3d_Footprint) into `footprint` and its corners (world-local) into `corners`: the
-// bottom ring, then the top ring. Returns the footprint's corner count.
-static int PrismCorners(const Body3d *body, Vector2d footprint[BODY3D_MAX_HULL_POINTS],
+// A placed box or hull piece's footprint (its own x, y: the hull's corners or the box's four) into `footprint` and its
+// corners (world-local) into `corners`: the bottom ring, then the top ring. Returns the footprint's corner count.
+static int PrismCorners(const Body3dPiecePose *pose, Vector2d footprint[BODY3D_MAX_HULL_POINTS],
                         Vector3d corners[2 * BODY3D_MAX_HULL_POINTS])
 {
-    const int n = Body3d_Footprint(body, footprint);
-    const Basis3d axes = Quaternion_ToBasis(body->orientation);
-    const Vector3d up = VectorScale_3d(axes.basis_w, body->half_extents.z);
+    int n = 0;
+    if (pose->shape == BODY3D_SHAPE_BOX)
+    {
+        const Vector3d h = pose->half_extents;
+        const Vector2d square[4] = {{-h.x, -h.y}, {h.x, -h.y}, {h.x, h.y}, {-h.x, h.y}};
+        for (n = 0; n < 4; n++)
+        {
+            footprint[n] = square[n];
+        }
+    }
+    else
+    {
+        for (n = 0; n < pose->hull_count; n++)
+        {
+            footprint[n] = pose->hull_points[n];
+        }
+    }
+    const Basis3d axes = Quaternion_ToBasis(pose->orientation);
+    const Vector3d up = VectorScale_3d(axes.basis_w, pose->half_extents.z);
     for (int i = 0; i < n; i++)
     {
         Vector3d across = VectorSum_3d(VectorScale_3d(axes.basis_u, footprint[i].x), VectorScale_3d(axes.basis_v, footprint[i].y));
-        Vector3d middle = VectorSum_3d(body->position, across);
+        Vector3d middle = VectorSum_3d(pose->position, across);
         corners[i] = VectorDiff_3d(middle, up);
         corners[n + i] = VectorSum_3d(middle, up);
     }
     return n;
 }
 
-// A box's or hull's edges: both cap outlines and an upright at each real corner (IsFootprintCorner). Also the selection
-// outline of a body drawn as a mesh, which shows the shape it collides as.
-static void DrawPrismOutline3d(const Body3d *body, float line_width, ColourRgba line_colour)
+// A placed box's or hull's edges: both cap outlines and an upright at each real corner (IsFootprintCorner). Also the
+// selection outline of a body drawn as a mesh, which shows the pieces it collides as.
+static void DrawPrismOutline3d(const Body3dPiecePose *pose, float line_width, ColourRgba line_colour)
 {
     Vector2d footprint[BODY3D_MAX_HULL_POINTS];
     Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
-    const int n = PrismCorners(body, footprint, corners);
+    const int n = PrismCorners(pose, footprint, corners);
     for (int i = 0; i < n; i++)
     {
         int j = (i + 1) % n;
@@ -798,13 +815,13 @@ static void DrawPrismOutline3d(const Body3d *body, float line_width, ColourRgba 
     }
 }
 
-static void DrawPrismBody3d(const Body3d *body, float line_width, ColourRgba line_colour)
+static void DrawPrismBody3d(const Body3d *body, const Body3dPiecePose *pose, float line_width, ColourRgba line_colour)
 {
     Vector2d footprint[BODY3D_MAX_HULL_POINTS];
     Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
-    const int n = PrismCorners(body, footprint, corners);
-    const float half_height = body->half_extents.z;
-    const Basis3d axes = Quaternion_ToBasis(body->orientation);
+    const int n = PrismCorners(pose, footprint, corners);
+    const float half_height = pose->half_extents.z;
+    const Basis3d axes = Quaternion_ToBasis(pose->orientation);
     const Vector3d up = axes.basis_w;
     const Vector3d down = VectorScale_3d(up, -1.0f);
     const MaterialComponent *material = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMaterial(body->id) : NULL;
@@ -854,11 +871,11 @@ static void DrawPrismBody3d(const Body3d *body, float line_width, ColourRgba lin
         Gfx3d_DrawTriangle(paint.texture, &a, &b, &c);
         Gfx3d_DrawTriangle(paint.texture, &a, &c, &d);
     }
-    DrawPrismOutline3d(body, line_width, line_colour);
+    DrawPrismOutline3d(pose, line_width, line_colour);
 }
-// A sphere's selection outline: its three great circles (about its own axes), as its silhouette is round from every
-// side and a sphere has no edges to light up.
-static void DrawSphereOutline3d(const Body3d *body, float line_width, ColourRgba line_colour)
+// A placed sphere piece's selection outline: its three great circles (about its own axes), as its silhouette is round
+// from every side and a sphere has no edges to light up.
+static void DrawSphereOutline3d(const Body3dPiecePose *body, float line_width, ColourRgba line_colour)
 {
     const float radius = body->half_extents.x;
     Basis3d axes = Quaternion_ToBasis(body->orientation);
@@ -977,39 +994,40 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
         // Its own outline width, as a 2D entity's; a selected one is at least the selection width.
         float width = selected ? fmaxf(body->line_width, BODY3D_SELECTED_LINE_WIDTH_PX) : body->line_width;
         ColourRgba colour = selected ? body_selection_colour : body->line_colour;
-        // A render mesh replaces the shape's look (the shape still collides). Selected, the shape it collides as is
-        // outlined over it, so its fit to the mesh can be seen.
+        // A render mesh replaces the pieces' look (the pieces still collide). Selected, the pieces it collides as are
+        // outlined over it, so their fit to the mesh can be seen.
         const MeshComponent *mesh = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMesh(body->id) : NULL;
         RenderMesh loaded;
-        if (MeshComponent_HasMesh(mesh) && MeshRegistry_Get(mesh->mesh_id, &loaded))
+        const bool meshed = MeshComponent_HasMesh(mesh) && MeshRegistry_Get(mesh->mesh_id, &loaded);
+        if (meshed)
         {
             DrawMeshBody3d(body, mesh, &loaded);
+        }
+        // Each piece: drawn as its solid (without a mesh), or only its outline when the body is selected.
+        for (int p = 0; p < body->piece_count; p++)
+        {
+            const Body3dPiecePose pose = Body3d_PiecePose(body, p);
+            const bool sphere = pose.shape == BODY3D_SHAPE_SPHERE;
+            if (!meshed && !sphere)
+            {
+                DrawPrismBody3d(body, &pose, width, colour); // Its edges come with it
+                continue;
+            }
+            if (!meshed)
+            {
+                DrawSphereBody3d(body, &pose);
+            }
             if (selected)
             {
-                if (body->shape == BODY3D_SHAPE_SPHERE)
+                if (sphere)
                 {
-                    DrawSphereOutline3d(body, width, colour);
+                    DrawSphereOutline3d(&pose, width, colour);
                 }
                 else
                 {
-                    DrawPrismOutline3d(body, width, colour);
+                    DrawPrismOutline3d(&pose, width, colour);
                 }
             }
-            continue;
-        }
-        switch (body->shape)
-        {
-        case BODY3D_SHAPE_BOX:
-        case BODY3D_SHAPE_HULL:
-            DrawPrismBody3d(body, width, colour);
-            break;
-        default:
-            DrawSphereBody3d(body);
-            if (selected)
-            {
-                DrawSphereOutline3d(body, width, colour);
-            }
-            break;
         }
     }
 }
@@ -1118,23 +1136,16 @@ static void SortWorldsFarToNear(const Universe *universe, EntityId *order, int c
 // no depth, would otherwise darken it with whichever world's ground lies behind it on screen (a tall body standing in
 // front of a darker world). Its outline on screen, the convex hull of its projected corners (a ball: three circles round
 // it), is masked at brightness 1, or at its glow when it is emissive (as an emissive wall). Nothing when any point is
-// behind the camera.
-static void MaskBodyFromLightMap(const Universe *universe, const World2d *world, const Body3d *body)
+// behind the camera. One piece `pose` of `body` at a time, so a concave group of pieces masks its own shape.
+static void MaskBodyFromLightMap(const Universe *universe, const World2d *world, const Body3d *body,
+                                 const Body3dPiecePose *pose)
 {
-    // The body's points, world-local: a box's or hull's corners, or three circles round a ball.
+    // The piece's points, world-local: a box's or hull's corners, or three circles round a ball.
     Vector3d points[MAX_SHAPE_VERTICES];
-    int count = 0;
-    if (body->shape == BODY3D_SHAPE_BOX)
+    int count = Body3d_PoseCorners(pose, points);
+    if (pose->shape == BODY3D_SHAPE_SPHERE)
     {
-        count = Body3d_BoxCorners(body, points) ? 8 : 0;
-    }
-    else if (body->shape == BODY3D_SHAPE_HULL)
-    {
-        count = 2 * Body3d_HullCorners(body, points);
-    }
-    else
-    {
-        const float radius = body->half_extents.x;
+        const float radius = pose->half_extents.x;
         for (int circle = 0; circle < 3; circle++)
         {
             for (int i = 0; i < 16; i++)
@@ -1145,7 +1156,7 @@ static void MaskBodyFromLightMap(const Universe *universe, const World2d *world,
                 const Vector3d offset = (circle == 0) ? (Vector3d){a, b, 0.0f}
                                         : (circle == 1) ? (Vector3d){a, 0.0f, b}
                                                         : (Vector3d){0.0f, a, b};
-                points[count++] = VectorSum_3d(body->position, offset);
+                points[count++] = VectorSum_3d(pose->position, offset);
             }
         }
     }
@@ -1225,7 +1236,11 @@ void UniverseRenderer3d_DrawBodies(Universe *universe)
             const SpriteComponent *sprite = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(body->id) : NULL;
             if ((body->flags.status_flags & ENTITY_STATUS_FLAG_VISIBLE) && !SpriteComponent_HasTexture(sprite))
             {
-                MaskBodyFromLightMap(universe, world, body);
+                for (int p = 0; p < body->piece_count; p++)
+                {
+                    const Body3dPiecePose pose = Body3d_PiecePose(body, p);
+                    MaskBodyFromLightMap(universe, world, body, &pose);
+                }
             }
         }
     }

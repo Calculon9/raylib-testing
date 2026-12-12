@@ -32,16 +32,24 @@ enum
     KEY_KIND_BLOCK = WORLD3D_TOUCH_BLOCK
 };
 
-#define FEATURE_SPHERE 0xFFFFF   // A sphere's single contact (corners of a box or hull against a plane are 0 .. 31)
-#define FEATURE_MASK 0xFFFFFull  // The feature bits of a key (the low 20)
+#define FEATURE_SPHERE 0xFFFFF     // A sphere's single contact (corners of a box or hull against a plane are 0 .. 31)
+#define FEATURE_MASK 0x3FFFFFFull  // The feature bits of a key (the low 26: the pieces and the shape feature)
 
-// A contact key: its kind (4 bits), body A (20), the other side (20: body B, the wall or the cell) and the feature
-// (20: which corner, face point or edge pair). Keys depend only on indices, so a contact is matched from step to step
-// while the same feature touches the same thing; without its feature, a key names the touch (for events).
+// A contact key: its kind (4 bits), body A (16), the other side (18: body B, the wall or the cell) and the feature
+// (26: the two pieces, 3 bits each, then 20 for which corner, face point or edge pair). Keys depend only on indices,
+// so a contact is matched from step to step while the same feature of the same piece touches the same thing; without
+// its feature, a key names the touch of the two bodies (for events), whichever of their pieces touch.
 static uint64_t ContactKey3d(int kind, int body_a, int other, int feature)
 {
-    return ((uint64_t)kind << 60) | ((uint64_t)(body_a & 0xFFFFF) << 40) | ((uint64_t)(other & 0xFFFFF) << 20) |
-           (uint64_t)(feature & 0xFFFFF);
+    return ((uint64_t)kind << 60) | ((uint64_t)(body_a & 0xFFFF) << 44) | ((uint64_t)(other & 0x3FFFF) << 26) |
+           (uint64_t)(feature & 0x3FFFFFF);
+}
+
+// The feature bits naming piece `piece_a` of body A and `piece_b` of the other side (0 for the static world), to be
+// or-ed into a key (they sit above the 20 bits of the shape feature).
+static uint64_t PieceBits(int piece_a, int piece_b)
+{
+    return ((uint64_t)(piece_a & 7) << 23) | ((uint64_t)(piece_b & 7) << 20);
 }
 
 // The smallest power of two >= value (at least `minimum`), and its log2.
@@ -371,42 +379,40 @@ static void EmitContact(World3d *w, int body_a, int body_b, Vector3d normal, Vec
     LArray_Push(&w->contacts, &contact);
 }
 
-// The corners of a box or hull (world-local); returns how many (0 for a sphere).
-static int BodyCorners(const Body3d *body, Vector3d out[2 * BODY3D_MAX_HULL_POINTS])
-{
-    if (body->shape == BODY3D_SHAPE_BOX)
-    {
-        Body3d_BoxCorners(body, out);
-        return 8;
-    }
-    return 2 * Body3d_HullCorners(body, out);
-}
-
-// Body `index` against the plane dot(n, p) = d (n points out of the solid side): a sphere's lowest point, or each
-// corner of a box or hull, below it is a contact.
+// Body `index` against the plane dot(n, p) = d (n points out of the solid side), piece by piece: a sphere's lowest
+// point, or each corner of a box or hull, below it is a contact.
 static void CollidePlane(World3d *w, int index, Vector3d n, float d, int key_kind, int key_other)
 {
     const Body3d *body = &BODIES(w)[index];
-    float centre_height = VectorDot_3d(n, body->position) - d;
-    if (centre_height > Body3d_BoundingRadius(body))
+    if (VectorDot_3d(n, body->position) - d > Body3d_BoundingRadius(body))
     {
         return;
     }
-    if (body->shape == BODY3D_SHAPE_SPHERE)
+    for (int p = 0; p < body->piece_count; p++)
     {
-        float radius = body->half_extents.x;
-        Vector3d point = VectorDiff_3d(body->position, VectorScale_3d(n, radius));
-        EmitContact(w, index, -1, n, point, radius - centre_height, ContactKey3d(key_kind, index, key_other, FEATURE_SPHERE));
-        return;
-    }
-    Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
-    int count = BodyCorners(body, corners);
-    for (int k = 0; k < count; k++)
-    {
-        float height = VectorDot_3d(n, corners[k]) - d;
-        if (height < 0.0f)
+        const Body3dPiecePose pose = Body3d_PiecePose(body, p);
+        const float centre_height = VectorDot_3d(n, pose.position) - d;
+        if (centre_height > Body3d_PieceRadius(&body->pieces[p]))
         {
-            EmitContact(w, index, -1, n, corners[k], -height, ContactKey3d(key_kind, index, key_other, k));
+            continue;
+        }
+        const uint64_t key = ContactKey3d(key_kind, index, key_other, 0) | PieceBits(p, 0);
+        if (pose.shape == BODY3D_SHAPE_SPHERE)
+        {
+            float radius = pose.half_extents.x;
+            Vector3d point = VectorDiff_3d(pose.position, VectorScale_3d(n, radius));
+            EmitContact(w, index, -1, n, point, radius - centre_height, key | FEATURE_SPHERE);
+            continue;
+        }
+        Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
+        int count = Body3d_PoseCorners(&pose, corners);
+        for (int k = 0; k < count; k++)
+        {
+            float height = VectorDot_3d(n, corners[k]) - d;
+            if (height < 0.0f)
+            {
+                EmitContact(w, index, -1, n, corners[k], -height, key | (uint64_t)k);
+            }
         }
     }
 }
@@ -440,12 +446,12 @@ static float SignOf(float x)
     return (x < 0.0f) ? -1.0f : 1.0f;
 }
 
-// A sphere `s` against a box or hull `x`: the normal from `x` toward the sphere, the contact point and the depth.
-// Worked out in x's own axes, where a box is (-h, h) on each axis and a hull is its footprint times (-h.z, h.z): the
-// nearest point of the shape to the centre, or, with the centre inside, the nearest face to leave by. False when they
-// do not touch.
-static bool SphereSolidContact(const Body3d *s, const Body3d *x, Vector3d *out_normal, Vector3d *out_point,
-                               float *out_depth)
+// A sphere piece `s` against a box or hull piece `x` (both placed, Body3d_PiecePose): the normal from `x` toward the
+// sphere, the contact point and the depth. Worked out in x's own axes, where a box is (-h, h) on each axis and a hull
+// is its footprint times (-h.z, h.z): the nearest point of the shape to the centre, or, with the centre inside, the
+// nearest face to leave by. False when they do not touch.
+static bool SphereSolidContact(const Body3dPiecePose *s, const Body3dPiecePose *x, Vector3d *out_normal,
+                               Vector3d *out_point, float *out_depth)
 {
     Basis3d r = Quaternion_ToBasis(x->orientation);
     Vector3d d = VectorDiff_3d(s->position, x->position);
@@ -658,18 +664,18 @@ static void BuildPrism(Polyhedron *p, Vector3d centre, Basis3d r, const Vector2d
     }
 }
 
-// The polyhedron of a box or hull body.
-static void PolyhedronOfBody(const Body3d *body, Polyhedron *out)
+// The polyhedron of a placed box or hull piece.
+static void PolyhedronOfPose(const Body3dPiecePose *pose, Polyhedron *out)
 {
-    Basis3d r = Quaternion_ToBasis(body->orientation);
-    if (body->shape == BODY3D_SHAPE_BOX)
+    Basis3d r = Quaternion_ToBasis(pose->orientation);
+    if (pose->shape == BODY3D_SHAPE_BOX)
     {
-        const Vector3d h = body->half_extents;
+        const Vector3d h = pose->half_extents;
         const Vector2d square[4] = {{-h.x, -h.y}, {h.x, -h.y}, {h.x, h.y}, {-h.x, h.y}};
-        BuildPrism(out, body->position, r, square, 4, h.z);
+        BuildPrism(out, pose->position, r, square, 4, h.z);
         return;
     }
-    BuildPrism(out, body->position, r, body->hull_points, body->hull_count, body->half_extents.z);
+    BuildPrism(out, pose->position, r, pose->hull_points, pose->hull_count, pose->half_extents.z);
 }
 
 // The smallest and largest of dot(axis, v) over the vertices.
@@ -1032,52 +1038,64 @@ static void CollideBlock(World3d *w, const StaticWorld *world, int index, int co
     bool open_south = !World3d_IsBlockCell(space, col, row - 1);
     bool open_north = !World3d_IsBlockCell(space, col, row + 1);
 
-    if (body->shape == BODY3D_SHAPE_SPHERE)
+    // The block as a four-sided prism: its footprint's edges run -y, +x, +y, -x sides in turn (BuildPrism's side
+    // faces 2 .. 5), its bottom stands on the floor (closed) and its top is open. Built once for every piece.
+    const Vector2d square[4] = {{-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f}};
+    Polyhedron block;
+    bool block_built = false;
+
+    for (int p = 0; p < body->piece_count; p++)
     {
-        unsigned open = (1u << 5) | (open_west ? 1u : 0u) | (open_east ? 2u : 0u) | (open_south ? 4u : 0u) |
-                        (open_north ? 8u : 0u);
-        const Vector3d c = body->position;
-        const float radius = body->half_extents.x;
+        const Body3dPiecePose pose = Body3d_PiecePose(body, p);
+        const uint64_t key = ContactKey3d(KEY_KIND_BLOCK, index, cell, 0) | PieceBits(p, 0);
+        // The piece's nearest point of the block's box: none of it can touch when that is beyond its reach.
+        const Vector3d c = pose.position;
         Vector3d nearest = {fminf(fmaxf(c.x, min.x), max.x), fminf(fmaxf(c.y, min.y), max.y), fminf(fmaxf(c.z, min.z), max.z)};
         Vector3d gap = VectorDiff_3d(c, nearest);
         float distance = VectorMagnitude_3d(gap);
-        if (distance >= radius)
+        if (distance >= Body3d_PieceRadius(&body->pieces[p]))
         {
-            return;
+            continue;
         }
-        Vector3d normal;
-        float depth;
-        if (distance > 1e-6f)
+        if (pose.shape == BODY3D_SHAPE_SPHERE)
         {
-            normal = VectorScale_3d(gap, 1.0f / distance);
-            depth = radius - distance;
+            unsigned open = (1u << 5) | (open_west ? 1u : 0u) | (open_east ? 2u : 0u) | (open_south ? 4u : 0u) |
+                            (open_north ? 8u : 0u);
+            const float radius = pose.half_extents.x;
+            Vector3d normal;
+            float depth;
+            if (distance > 1e-6f)
+            {
+                normal = VectorScale_3d(gap, 1.0f / distance);
+                depth = radius - distance;
+            }
+            else if (NearestOpenFace(c, min, max, open, &normal, &depth))
+            {
+                depth += radius;
+            }
+            else
+            {
+                continue;
+            }
+            EmitContact(w, index, -1, normal, nearest, depth, key | FEATURE_SPHERE);
+            continue;
         }
-        else if (NearestOpenFace(c, min, max, open, &normal, &depth))
+        if (!block_built)
         {
-            depth += radius;
+            BuildPrism(&block, (Vector3d){(min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f, WORLD3D_BLOCK_HEIGHT * 0.5f},
+                       (Basis3d){{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}, square, 4,
+                       WORLD3D_BLOCK_HEIGHT * 0.5f);
+            block.face_open[0] = false;
+            block.face_open[2] = open_south;
+            block.face_open[3] = open_east;
+            block.face_open[4] = open_north;
+            block.face_open[5] = open_west;
+            block_built = true;
         }
-        else
-        {
-            return;
-        }
-        EmitContact(w, index, -1, normal, nearest, depth, ContactKey3d(KEY_KIND_BLOCK, index, cell, FEATURE_SPHERE));
-        return;
+        Polyhedron solid;
+        PolyhedronOfPose(&pose, &solid);
+        CollidePolyhedra(w, index, -1, &solid, &block, false, key);
     }
-
-    // The block as a four-sided prism: its footprint's edges run -y, +x, +y, -x sides in turn (BuildPrism's side
-    // faces 2 .. 5), its bottom stands on the floor (closed) and its top is open.
-    const Vector2d square[4] = {{-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f}};
-    Polyhedron block;
-    BuildPrism(&block, (Vector3d){(min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f, WORLD3D_BLOCK_HEIGHT * 0.5f},
-               (Basis3d){{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}, square, 4, WORLD3D_BLOCK_HEIGHT * 0.5f);
-    block.face_open[0] = false;
-    block.face_open[2] = open_south;
-    block.face_open[3] = open_east;
-    block.face_open[4] = open_north;
-    block.face_open[5] = open_west;
-    Polyhedron solid;
-    PolyhedronOfBody(body, &solid);
-    CollidePolyhedra(w, index, -1, &solid, &block, false, ContactKey3d(KEY_KIND_BLOCK, index, cell, 0));
 }
 
 // Body `index` against the static world: the floor, the four border walls, and the blocks its bounds overlap.
@@ -1129,6 +1147,43 @@ static void CollideStatic(World3d *w, const StaticWorld *world, int index)
     }
 }
 
+// Piece `pa` (placed) of body a against piece `pb` of body b, with `pair` the key of the two bodies and pieces.
+static void CollidePieces(World3d *w, int a, int b, const Body3dPiecePose *pa, const Body3dPiecePose *pb, uint64_t pair)
+{
+    if (pa->shape == BODY3D_SHAPE_SPHERE && pb->shape == BODY3D_SHAPE_SPHERE)
+    {
+        Vector3d between = VectorDiff_3d(pa->position, pb->position);
+        float distance = VectorMagnitude_3d(between);
+        float radii = pa->half_extents.x + pb->half_extents.x;
+        if (distance < radii && distance > 1e-6f)
+        {
+            Vector3d normal = VectorScale_3d(between, 1.0f / distance); // From B toward A
+            Vector3d point = VectorSum_3d(pb->position, VectorScale_3d(normal, pb->half_extents.x));
+            EmitContact(w, a, b, normal, point, radii - distance, pair | FEATURE_SPHERE);
+        }
+        return;
+    }
+    if (pa->shape == BODY3D_SHAPE_SPHERE || pb->shape == BODY3D_SHAPE_SPHERE)
+    {
+        // Sphere against a box or hull; the normal is found from the solid toward the sphere, so it is flipped when A
+        // is the solid.
+        bool a_is_sphere = pa->shape == BODY3D_SHAPE_SPHERE;
+        Vector3d normal, point;
+        float depth;
+        if (SphereSolidContact(a_is_sphere ? pa : pb, a_is_sphere ? pb : pa, &normal, &point, &depth))
+        {
+            EmitContact(w, a, b, a_is_sphere ? normal : VectorScale_3d(normal, -1.0f), point, depth, pair | FEATURE_SPHERE);
+        }
+        return;
+    }
+
+    // Two solids, every face and edge allowed.
+    Polyhedron solid_a, solid_b;
+    PolyhedronOfPose(pa, &solid_a);
+    PolyhedronOfPose(pb, &solid_b);
+    CollidePolyhedra(w, a, b, &solid_a, &solid_b, true, pair);
+}
+
 // Bodies a and b (a < b) against each other, when their bounding spheres meet.
 static void CollidePair(World3d *w, int a, int b)
 {
@@ -1146,39 +1201,23 @@ static void CollidePair(World3d *w, int a, int b)
     {
         return;
     }
-    const uint64_t pair = ContactKey3d(KEY_KIND_PAIR, a, b, 0);
-
-    if (body_a->shape == BODY3D_SHAPE_SPHERE && body_b->shape == BODY3D_SHAPE_SPHERE)
+    // Every piece of A against every piece of B whose bounding spheres meet, each pair by its own test.
+    for (int pa = 0; pa < body_a->piece_count; pa++)
     {
-        float distance = VectorMagnitude_3d(between);
-        float radii = body_a->half_extents.x + body_b->half_extents.x;
-        if (distance < radii && distance > 1e-6f)
+        const Body3dPiecePose pose_a = Body3d_PiecePose(body_a, pa);
+        const float reach_a = Body3d_PieceRadius(&body_a->pieces[pa]);
+        for (int pb = 0; pb < body_b->piece_count; pb++)
         {
-            Vector3d normal = VectorScale_3d(between, 1.0f / distance); // From B toward A
-            Vector3d point = VectorSum_3d(body_b->position, VectorScale_3d(normal, body_b->half_extents.x));
-            EmitContact(w, a, b, normal, point, radii - distance, pair | FEATURE_SPHERE);
+            const Body3dPiecePose pose_b = Body3d_PiecePose(body_b, pb);
+            const Vector3d gap = VectorDiff_3d(pose_a.position, pose_b.position);
+            const float piece_reach = reach_a + Body3d_PieceRadius(&body_b->pieces[pb]);
+            if (VectorDot_3d(gap, gap) >= piece_reach * piece_reach)
+            {
+                continue;
+            }
+            CollidePieces(w, a, b, &pose_a, &pose_b, ContactKey3d(KEY_KIND_PAIR, a, b, 0) | PieceBits(pa, pb));
         }
-        return;
     }
-    if (body_a->shape == BODY3D_SHAPE_SPHERE || body_b->shape == BODY3D_SHAPE_SPHERE)
-    {
-        // Sphere against a box or hull; the normal is found from the solid toward the sphere, so it is flipped when A
-        // is the solid.
-        bool a_is_sphere = body_a->shape == BODY3D_SHAPE_SPHERE;
-        Vector3d normal, point;
-        float depth;
-        if (SphereSolidContact(a_is_sphere ? body_a : body_b, a_is_sphere ? body_b : body_a, &normal, &point, &depth))
-        {
-            EmitContact(w, a, b, a_is_sphere ? normal : VectorScale_3d(normal, -1.0f), point, depth, pair | FEATURE_SPHERE);
-        }
-        return;
-    }
-
-    // Two solids, every face and edge allowed.
-    Polyhedron solid_a, solid_b;
-    PolyhedronOfBody(body_a, &solid_a);
-    PolyhedronOfBody(body_b, &solid_b);
-    CollidePolyhedra(w, a, b, &solid_a, &solid_b, true, pair);
 }
 
 //----------------------------------------------------------------------------------
@@ -1273,9 +1312,9 @@ static void PushEvent(World3d *w, World3dEvent event)
 static World3dEvent EventOfTouch(uint64_t touch, bool begin)
 {
     return (World3dEvent){.begin = begin,
-                          .body = (int)((touch >> 40) & 0xFFFFF),
+                          .body = (int)((touch >> 44) & 0xFFFF),
                           .kind = (World3dTouchKind)(touch >> 60),
-                          .other = (int)((touch >> 20) & 0xFFFFF)};
+                          .other = (int)((touch >> 26) & 0x3FFFF)};
 }
 
 // Sort an array of keys in place (heap sort: no allocation, and no worst case).
@@ -1903,7 +1942,7 @@ Matrix4x4 World3d_LocalToRootMatrix(const World2d *world)
 
 // Where the ray enters a sphere body (t >= 0, or from inside, 0); false when it misses. The direction need not be
 // unit: |o + t d - c|^2 = r^2 is a t^2 + 2 b t + c = 0 with a = d.d.
-static bool RayHitsSphere(const Body3d *body, Ray3d ray, float *out_t)
+static bool RayHitsSphere(const Body3dPiecePose *body, Ray3d ray, float *out_t)
 {
     Vector3d offset = VectorDiff_3d(ray.origin, body->position);
     float a = VectorDot_3d(ray.direction, ray.direction);
@@ -1925,13 +1964,13 @@ static bool RayHitsSphere(const Body3d *body, Ray3d ray, float *out_t)
     return true;
 }
 
-// Where the ray enters a box or hull body: the interval of t inside every face's half-space (dot(n, p) <= offset),
-// narrowed one face at a time (a convex solid is the meeting of its faces' half-spaces). False when it is empty or
-// behind the origin.
-static bool RayHitsPrism(const Body3d *body, Ray3d ray, float *out_t)
+// Where the ray enters a placed box or hull piece: the interval of t inside every face's half-space (dot(n, p) <=
+// offset), narrowed one face at a time (a convex solid is the meeting of its faces' half-spaces). False when it is
+// empty or behind the origin.
+static bool RayHitsPrism(const Body3dPiecePose *pose, Ray3d ray, float *out_t)
 {
     Polyhedron solid;
-    PolyhedronOfBody(body, &solid);
+    PolyhedronOfPose(pose, &solid);
     float t_enter = 0.0f;
     float t_exit = INFINITY;
     for (int f = 0; f < solid.face_count; f++)
@@ -1979,12 +2018,17 @@ int World3d_RayCast(const World3d *world3d, Ray3d ray, EntityStatusFlags require
         {
             continue; // The ray passes through it (picking: not SELECTABLE)
         }
-        float t = 0.0f;
-        bool hit = (body->shape == BODY3D_SHAPE_SPHERE) ? RayHitsSphere(body, ray, &t) : RayHitsPrism(body, ray, &t);
-        if (hit && t < best_t)
+        // The nearest piece the ray enters is where it enters the body.
+        for (int p = 0; p < body->piece_count; p++)
         {
-            best_t = t;
-            best = i;
+            const Body3dPiecePose pose = Body3d_PiecePose(body, p);
+            float t = 0.0f;
+            bool hit = (pose.shape == BODY3D_SHAPE_SPHERE) ? RayHitsSphere(&pose, ray, &t) : RayHitsPrism(&pose, ray, &t);
+            if (hit && t < best_t)
+            {
+                best_t = t;
+                best = i;
+            }
         }
     }
     if (best >= 0 && out_t)
