@@ -34,6 +34,10 @@
 #include "system/ui/body3d_fields.h"           // The 3D Body card (sm.body.*)
 #include "world/world3d.h"                      // World3d_BodyOfId (the header of a 3D body)
 
+// Writable fields of the 3D Body card (state_manager.xml, sm.body.*): size, position, turn, velocity, spin, mass,
+// restitution, friction, fill, line and emissive.
+#define STATE_MANAGER_BODY3D_FIELD_COUNT 11
+
 // The PHYS view's cards: the 2D Physics and Transform cards, and the 3D Body card shown in their place for a 3D body.
 static UIElement *s_sm_physics_card = NULL;
 static UIElement *s_sm_transform_card = NULL;
@@ -197,6 +201,9 @@ typedef struct StateManagerUI
 
     // Light fields (LIGHT body of the COMP view); binding-owned (dynamic query/write)
     UIElement *light_fields[COMPONENT_CARD_LIGHT_FIELDS]; // The shared LIGHT card's fields (ComponentCards_BindLight)
+
+    // The 3D Body card's writable fields (binding-owned, sm.body.*), kept only to lock them with the other value fields
+    UIElement *body_fields[STATE_MANAGER_BODY3D_FIELD_COUNT];
 
     // Component readouts (portal fields live in the PORTAL body; the relation line is in the TREE view)
     UIElement *comp_portal_cooldown_tbox;   // Editable; binding-owned, no String64
@@ -1811,6 +1818,13 @@ static void StateManager_RegisterElements(UIElement *root)
             field->data.textbox.binding->precision = 2; // The loader's default 0 would show whole numbers
         }
     }
+    static const char *const s_body_field_ids[STATE_MANAGER_BODY3D_FIELD_COUNT] = {
+        "sm_body_size", "sm_body_pos", "sm_body_turn", "sm_body_vel", "sm_body_spin", "sm_body_mass",
+        "sm_body_restitution", "sm_body_friction", "sm_body_fill", "sm_body_line", "sm_body_emissive"};
+    for (int i = 0; i < STATE_MANAGER_BODY3D_FIELD_COUNT; i++)
+    {
+        s_sm_ui.body_fields[i] = StateManager_Find(root, s_body_field_ids[i]);
+    }
     // --- Physics / geometry / gameplay textboxes (ALL re-acquired in Stage 1) ---
     s_sm_ui.mass_tbox                 = StateManager_Find(root, "sm_mass");
     s_sm_ui.restitution_tbox          = StateManager_Find(root, "sm_restitution");
@@ -2603,8 +2617,13 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.extrusion_height_tbox, s_sm_ui.extrusion_top_scale_tbox, s_sm_ui.extrusion_segments_tbox,
         s_sm_ui.light_fields[0], s_sm_ui.light_fields[1], s_sm_ui.light_fields[2],
         s_sm_ui.light_fields[3], s_sm_ui.light_fields[4], s_sm_ui.light_fields[5], s_sm_ui.light_fields[6],
+        // The 3D Body card follows the same rule: it shows the primary body, named in the header.
+        s_sm_ui.body_fields[0], s_sm_ui.body_fields[1], s_sm_ui.body_fields[2], s_sm_ui.body_fields[3],
+        s_sm_ui.body_fields[4], s_sm_ui.body_fields[5], s_sm_ui.body_fields[6], s_sm_ui.body_fields[7],
+        s_sm_ui.body_fields[8], s_sm_ui.body_fields[9], s_sm_ui.body_fields[10],
     };
     _Static_assert(COMPONENT_CARD_LIGHT_FIELDS == 7, "List every LIGHT card field above");
+    _Static_assert(STATE_MANAGER_BODY3D_FIELD_COUNT == 11, "List every 3D Body card field above");
     // (The template name fields are always read-only, so they are deliberately not in this list.)
     PanelShared_SetFieldsLocked(fields, ARRAY_COUNT(fields), &s_sm_fields_locked, multi || !has_target);
 
