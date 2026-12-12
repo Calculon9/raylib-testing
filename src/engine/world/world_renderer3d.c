@@ -964,6 +964,74 @@ static void DrawWorld3d(Universe *universe, World2d *world, Matrix4x4 pixel_proj
     }
 }
 
+// Per-world render styles in the 3D view. The post-process pass draws each run of worlds that share a style as one
+// LAYER (PostFX_SelectWorldStyle, as the 2D view uses it): a layer is drawn into its own target and pasted onto the screen
+// when the next begins, so its depth goes with it. Inside a layer the depth buffer sorts everything; between layers the
+// later one is pasted over the earlier. So the worlds are drawn far to near: where two differently styled worlds overlap
+// on screen, the nearer is pasted last and covers the farther, which is right unless their solids interleave.
+
+// Switch the 3D pass to world style `style_id` (Universe_ResolveWorldStyle; WORLD_STYLE_INHERIT for the global style)
+// when it is not `*current`: the pass is ended first, so what it holds is drawn into the closing layer, and begun again
+// in the new one (Gfx3d_Begin takes the layer's own window-pixel transform). Its transform and light are set again by
+// the next draw, as every world sets its own.
+static void SelectWorldStyle3d(int *current, int style_id)
+{
+    if (style_id == *current)
+    {
+        return;
+    }
+    Gfx3d_End();
+    PostFX_SelectWorldStyle(style_id);
+    *current = style_id;
+    Gfx3d_Begin();
+}
+
+// How far a world is from the camera, for drawing far to near: the clip-space w (the depth along the view) of the centre
+// of its grid on its floor, through the camera's view-projection.
+static float WorldViewDepth(const Universe *universe, const World2d *world)
+{
+    const Space2d *space = &world->grid_space.space;
+    const Vector4d centre = {space->grid_origin.x + (0.5f * (float)space->columns),
+                             space->grid_origin.y + (0.5f * (float)space->rows), 0.0f, 1.0f};
+    const Matrix4x4 to_clip = Matrix4x4_Multiply(Camera_ViewProjection(&universe->camera), World3d_LocalToRootMatrix(world));
+    return Matrix4x4_MultiplyVector(to_clip, centre).w;
+}
+
+// The worlds of `order` (Universe_GetDrawOrder: parents first) reordered far to near by the distance of each one's
+// root-level ancestor, keeping each family's own parents-first order (a hosted world's floor lies on its parent's, at the
+// same depth, and must be drawn after it). In place; a stable insertion sort (there are at most UNIVERSE_MAX_WORLDS).
+static void SortWorldsFarToNear(const Universe *universe, EntityId *order, int count)
+{
+    float depth[UNIVERSE_MAX_WORLDS];
+    for (int i = 0; i < count; i++)
+    {
+        // The root-level ancestor: climb while the parent is a nested world.
+        EntityId top = order[i];
+        EntityId parent = Universe_GetWorldParentId(universe, top);
+        while (parent != INVALID_ENTITY_ID && !Universe_IsRootWorldId(universe, parent))
+        {
+            top = parent;
+            parent = Universe_GetWorldParentId(universe, top);
+        }
+        const World2d *ancestor = Universe_GetWorldById((Universe *)universe, top);
+        depth[i] = ancestor ? WorldViewDepth(universe, ancestor) : 0.0f;
+    }
+    for (int i = 1; i < count; i++)
+    {
+        const EntityId id = order[i];
+        const float d = depth[i];
+        int j = i - 1;
+        while (j >= 0 && depth[j] < d) // Farther first; equal depths (one family) keep their order
+        {
+            order[j + 1] = order[j];
+            depth[j + 1] = depth[j];
+            j--;
+        }
+        order[j + 1] = id;
+        depth[j + 1] = d;
+    }
+}
+
 void UniverseRenderer3d_DrawBodies(Universe *universe)
 {
     if (!universe)
@@ -981,6 +1049,8 @@ void UniverseRenderer3d_DrawBodies(Universe *universe)
         return;
     }
     Matrix4x4 pixel_projection = Camera_PixelProjection(&universe->camera, game_viewport.tunnel.source_to_dest_mtx);
+    // Each 3D world's bodies in its own render style, as the 2D view draws its worlds (back to the global style after).
+    int style = WORLD_STYLE_INHERIT;
     for (int i = 0; i < universe->world_count; i++)
     {
         World2d *world = &universe->worlds[i];
@@ -988,12 +1058,14 @@ void UniverseRenderer3d_DrawBodies(Universe *universe)
         {
             continue;
         }
+        SelectWorldStyle3d(&style, Universe_ResolveWorldStyle(universe, world));
         Gfx3d_SetTransform(Matrix4x4_Multiply(pixel_projection, World3d_LocalToRootMatrix(world)));
         SceneLight light = ResolveWorldLight3d(universe, world);
         Gfx3d_SetLight(&light);
         DrawWorldBlocks3d(world);
         DrawWorldBodies3d(world->world3d, &light, CameraRightInWorld(&universe->camera, world));
     }
+    SelectWorldStyle3d(&style, WORLD_STYLE_INHERIT);
     Gfx3d_End();
 }
 
@@ -1056,18 +1128,22 @@ void UniverseRenderer3d_DrawWorlds(Universe *universe, CameraViewBox view, const
         Gfx3d_SetDepthWrite(true);
     }
 
-    // Nested worlds in draw order (parents first), then the root world's own entities. The depth buffer sorts
-    // everything, so the order only matters for equal depths.
+    // Nested worlds far to near (each family parents first), each in its own render style, then the root world's own
+    // entities in the global style. Inside a style's layer the depth buffer sorts everything.
     EntityId order[UNIVERSE_MAX_WORLDS];
     int order_count = Universe_GetDrawOrder(universe, order, UNIVERSE_MAX_WORLDS);
+    SortWorldsFarToNear(universe, order, order_count);
+    int style = WORLD_STYLE_INHERIT; // The scene's layer is the global style's here
     for (int i = 0; i < order_count; i++)
     {
         World2d *world = Universe_GetWorldById(universe, order[i]);
         if (world && Universe_IsWorldVisible(universe, world))
         {
+            SelectWorldStyle3d(&style, Universe_ResolveWorldStyle(universe, world));
             DrawWorld3d(universe, world, pixel_projection, true);
         }
     }
+    SelectWorldStyle3d(&style, WORLD_STYLE_INHERIT);
     DrawWorld3d(universe, &universe->root_world, pixel_projection, false);
     Gfx3d_End();
 }
