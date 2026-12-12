@@ -32,12 +32,11 @@
 #include "world/tile_catalogue.h" // DisposeTileCatalogue (data-driven tile palette)
 #include "entities/health.h"
 #include "persistence/scene_io.h" // SceneIO_Service, SceneIO_RequestSave (Ctrl+S)
-#include "world/world3d.h"        // 3D worlds: World3d_Update, the Ctrl+Alt+3 demo
+#include "world/world3d.h"        // 3D worlds: World3d_Update, 3D bodies
 #include "system/entities/damage_system.h" // DamageSystem_UpdateWorld3d (3D worlds' hits)
 #include "system/entities/launcher_system.h" // LauncherSystem_UpdateWorld3d
 #include "system/entities/portal_system.h" // PortalSystem_UpdateWorld3d
 #include "system/entities/projectile_system.h" // ProjectileSystem_UpdateWorld3d
-#include "system/universe_system.h" // CreateNewWorld_Preset (the Ctrl+Alt+3 demo)
 #include "system/frame_profiler.h" // PROFILER
 
 // TEMPORARY dev-only sanity check (OFF by default, MUST stay 0 in shipped commits).
@@ -1163,117 +1162,6 @@ static InputRouteResult TryHandleMarqueeRelease(const InputFrame *input,
     return INPUT_ROUTE_HANDLED;
 }
 
-// Queue one demo body for a 3D world (a sphere when `half.y` is 0, else a box): CMD_CREATE_BODY3D, so it is made at the
-// command drain like any created body.
-static void AddDemoBody3d(EntityId world_id, Vector3d position, Vector3d half, Quaternion3d orientation,
-                          Vector3d velocity, Vector3d spin, ColourRgba colour)
-{
-    Body3dParams params = {.shape = (half.y > 0.0f) ? BODY3D_SHAPE_BOX : BODY3D_SHAPE_SPHERE,
-                           .half_extents = half,
-                           .position = position,
-                           .orientation = orientation,
-                           .linear_velocity = velocity,
-                           .angular_velocity = spin,
-                           .mass = 1.0f,
-                           .restitution = 0.3f,
-                           .friction = 0.5f,
-                           .fill_colour = colour,
-                           .line_colour = (ColourRgba){40, 32, 28, 255}};
-    if (!EnqueueCreateBody3d(world_id, &params))
-    {
-        LOG_WARN("3D demo: a body could not be queued.\n");
-    }
-}
-
-// Queue one demo hull for a 3D world (CMD_CREATE_BODY3D): a regular prism of `sides` corners, `radius` round and `half_height` half tall.
-static void AddDemoHull3d(EntityId world_id, Vector3d position, int sides, float radius, float half_height,
-                          Quaternion3d orientation, ColourRgba colour)
-{
-    Body3dParams params = {.shape = BODY3D_SHAPE_HULL,
-                           .half_extents = {0.0f, 0.0f, half_height},
-                           .hull_count = sides,
-                           .position = position,
-                           .orientation = orientation,
-                           .mass = 1.0f,
-                           .restitution = 0.3f,
-                           .friction = 0.5f,
-                           .fill_colour = colour,
-                           .line_colour = (ColourRgba){40, 32, 28, 255}};
-    for (int i = 0; i < sides && i < BODY3D_MAX_HULL_POINTS; i++)
-    {
-        float angle = (2.0f * PI) * (float)i / (float)sides;
-        params.hull_points[i] = (Vector2d){radius * cosf(angle), radius * sinf(angle)};
-    }
-    if (!EnqueueCreateBody3d(world_id, &params))
-    {
-        LOG_WARN("3D demo: a hull could not be queued.\n");
-    }
-}
-
-// Ctrl+Alt+3 (a development aid until the editor creates 3D worlds): a new 12 x 12 world made 3D, with a wall of solid
-// blocks (the first tile type whose behaviour is SOLID, when the catalogue has one), a stack of boxes, a tumbling box,
-// a row of spheres thrown in, and hulls: a stack of three 16-sided discs and a tumbling hexagonal prism. The new world
-// is selected, like the World Manager's NEW.
-static void CreateDemoWorld3d(void)
-{
-    CoordinateSpacePreset preset = {.resolution = {12.0f, 12.0f}, .basis = IDENTITY_BASIS_2D};
-    // Made a 3D world by the creation params, as the World Manager's NEW with its 3D chip does.
-    WorldKind previous_kind = G_Universe.next_kind;
-    G_Universe.next_kind = WORLD_KIND_3D;
-    World2d *world = Universe_GetWorldById(&G_Universe, CreateNewWorld_Preset(true, preset));
-    G_Universe.next_kind = previous_kind;
-    if (!world || world->kind != WORLD_KIND_3D)
-    {
-        LOG_WARN("3D demo: the world could not be created.\n");
-        return;
-    }
-
-    // A wall of blocks down column 8 with a gap: the tile gives the colour, the SOLID flag the physics.
-    int solid_type = 0;
-    for (int type = 1; type < TilePalette_TypeCount() && solid_type == 0; type++)
-    {
-        solid_type = (TilePalette_BehaviourForType(type) & CELL_FLAG_SOLID) ? type : 0;
-    }
-    Space2d *space = &world->grid_space.space;
-    for (int row = 2; row < 10 && solid_type != 0; row++)
-    {
-        if (row == 6)
-        {
-            continue; // The gap
-        }
-        Cell *cell = (Cell *)((char *)space->cells.items + ((size_t)((row * space->columns) + 8) * space->cells.elem_bytes));
-        cell->tile_type = solid_type;
-        cell->flags |= CELL_FLAG_SOLID;
-    }
-
-    const EntityId world3d = world->grid_space.object.id; // The bodies are queued for this world
-    const Vector3d box = {0.4f, 0.4f, 0.4f};
-    const Vector3d still = {0.0f, 0.0f, 0.0f};
-    for (int level = 0; level < 4; level++)
-    {
-        // A stack, each box a little above the one below so they settle onto each other.
-        AddDemoBody3d(world3d, (Vector3d){3.0f, 3.0f, 0.45f + (0.85f * (float)level)}, box, IDENTITY_QUATERNION, still,
-                      still, (ColourRgba){200, 120, 70, 255});
-    }
-    AddDemoBody3d(world3d, (Vector3d){5.0f, 7.0f, 4.0f}, (Vector3d){0.6f, 0.3f, 0.2f},
-                  Quaternion_FromAxisAngle(VectorNormalize_3d((Vector3d){1.0f, 1.0f, 0.0f}), 0.7f), (Vector3d){1.0f, 0.0f, 0.0f},
-                  (Vector3d){2.0f, 1.0f, 3.0f}, (ColourRgba){90, 140, 200, 255});
-    for (int i = 0; i < 6; i++)
-    {
-        AddDemoBody3d(world3d, (Vector3d){1.5f + (1.5f * (float)i), 10.0f, 2.0f + (0.5f * (float)i)},
-                      (Vector3d){0.3f, 0.0f, 0.0f}, IDENTITY_QUATERNION, (Vector3d){1.5f, -3.0f, 0.0f}, still,
-                      (ColourRgba){110, 180, 90, 255});
-    }
-    for (int level = 0; level < 3; level++)
-    {
-        AddDemoHull3d(world3d, (Vector3d){5.0f, 3.0f, 0.27f + (0.55f * (float)level)}, 16, 0.4f, 0.25f, IDENTITY_QUATERNION,
-                      (ColourRgba){210, 190, 90, 255});
-    }
-    AddDemoHull3d(world3d, (Vector3d){2.5f, 7.0f, 3.0f}, 6, 0.5f, 0.3f,
-                  Quaternion_FromAxisAngle((Vector3d){1.0f, 0.0f, 0.0f}, 1.1f), (ColourRgba){170, 100, 170, 255});
-    LOG_INFO("3D demo world #%u: bodies queued.\n", (unsigned)EntityId_GetSlotIndex(world->grid_space.object.id));
-}
-
 // Route gameplay input for simulation, world-entity selection, dragging, and firing.
 InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult prior_result)
 {
@@ -1298,11 +1186,6 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
     if (input->ctrl_down && IsKeyDown(KEY_LEFT_ALT) && IsKeyPressed(KEY_R) && G_UIState.focused_element == NULL)
     {
         SceneIO_RequestSelfCheck();
-    }
-    // Ctrl+Alt+3 creates the 3D demo world (a development aid; same focus guard).
-    if (input->ctrl_down && IsKeyDown(KEY_LEFT_ALT) && IsKeyPressed(KEY_THREE) && G_UIState.focused_element == NULL)
-    {
-        CreateDemoWorld3d();
     }
 
     // Right Arrow advances every paused world through the normal simulation
