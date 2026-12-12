@@ -2668,7 +2668,7 @@ void UpdateStateManagerSelectedObject(void)
     RefreshPhysView(object);
     RefreshComponentsView(StateManager_SelectedId()); // A 2D entity or a 3D body
     // The Target field only means something in TARGET aim mode, so it is shown only then.
-    const LauncherComponent *launcher = object ? EntityRegistry_GetLauncher(object->id) : NULL;
+    const LauncherComponent *launcher = StateManager_SelectedLauncher(); // A 2D entity's or a 3D body's
     SetParentEnabledState(s_sm_ui.launcher_target_tbox, launcher && launcher->aim_mode == LAUNCHER_AIM_TARGET);
     RefreshGeometryView(object);
     RefreshAncestryView();
@@ -2719,7 +2719,9 @@ void DrawStateManagerSystem(void)
 {
     if (state_manager_panel)
     {
-        Newtonoid2d *object = StateManager_SelectedObject();
+        // The primary's id, a 2D entity's or a 3D body's: the panel follows ids (components are keyed by id), so a body
+        // refreshes exactly as an entity does.
+        EntityId primary_entity = StateManager_SelectedId();
 
         // The layout (tabs, field lock, DELETE label) is a function of how many entities are selected
         // and which one is primary. SelectionSet_Add does not fire the selection callback, so detect
@@ -2727,7 +2729,6 @@ void DrawStateManagerSystem(void)
         static int last_entity_count = -1;
         static EntityId last_primary_entity = INVALID_ENTITY_ID;
         int entity_count = PanelShared_CountKind(TARGET_KIND_ENTITY);
-        EntityId primary_entity = object ? object->id : INVALID_ENTITY_ID;
         if (entity_count != last_entity_count || primary_entity != last_primary_entity)
         {
             last_entity_count = entity_count;
@@ -2736,7 +2737,7 @@ void DrawStateManagerSystem(void)
         }
 
         // Dynamic entities update continuously; otherwise update when state is marked dirty.
-        if (object || state_manager_refresh_dirty)
+        if (primary_entity != INVALID_ENTITY_ID || state_manager_refresh_dirty)
         {
             UpdateStateManagerSelectedObject();
             state_manager_refresh_dirty = false;
