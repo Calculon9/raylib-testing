@@ -343,6 +343,30 @@ int Body3d_HullCorners(const Body3d *body, Vector3d out_corners[2 * BODY3D_MAX_H
     return body->hull_count;
 }
 
+int Body3d_Footprint(const Body3d *body, Vector2d out_points[BODY3D_MAX_HULL_POINTS])
+{
+    if (body->shape == BODY3D_SHAPE_HULL)
+    {
+        for (int i = 0; i < body->hull_count; i++)
+        {
+            out_points[i] = body->hull_points[i];
+        }
+        return body->hull_count;
+    }
+    if (body->shape == BODY3D_SHAPE_BOX)
+    {
+        // The box's cross-section, counter-clockwise from its -x -y corner (its centroid is its centre).
+        const float hx = body->half_extents.x;
+        const float hy = body->half_extents.y;
+        out_points[0] = (Vector2d){-hx, -hy};
+        out_points[1] = (Vector2d){hx, -hy};
+        out_points[2] = (Vector2d){hx, hy};
+        out_points[3] = (Vector2d){-hx, hy};
+        return 4;
+    }
+    return 0;
+}
+
 Vector3d Body3d_PointVelocity(const Body3d *body, Vector3d point)
 {
     Vector3d arm = VectorDiff_3d(point, body->position);

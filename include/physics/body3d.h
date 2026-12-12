@@ -141,6 +141,11 @@ bool Body3d_BoxCorners(const Body3d *body, Vector3d out_corners[8]);
 // the top. Returns the footprint's corner count (0 for a sphere or box).
 int Body3d_HullCorners(const Body3d *body, Vector3d out_corners[2 * BODY3D_MAX_HULL_POINTS]);
 
+// The body's footprint in its own x, y (counter-clockwise, centroid at 0, 0): a hull's hull_points, or a box's four
+// corners (-x -y, +x -y, +x +y, -x +y). Returns the corner count (0 for a sphere, which has no corners). Its corners
+// stand from -half_extents.z to +half_extents.z along the body's own z, so a box reads as a four-cornered hull.
+int Body3d_Footprint(const Body3d *body, Vector2d out_points[BODY3D_MAX_HULL_POINTS]);
+
 // Velocity of the body's material at the world-local point `point` (linear plus angular x arm).
 Vector3d Body3d_PointVelocity(const Body3d *body, Vector3d point);
 

@@ -429,6 +429,7 @@ void UniverseRenderer_Draw(Universe *universe, CameraViewBox camera_view, Matrix
         // The 3D view: the same worlds as real 3D geometry with depth (world_renderer3d.c), instead of the grid and
         // the projected shapes below.
         UniverseRenderer3d_DrawWorlds(universe, camera_view, &world_colours, universe_grid_cell_size);
+        GeometryEditor_DrawBodyHandles(); // The selected body's footprint handles, over everything 3D
         DrawUniverseCameraMarker(universe, camera_to_pixel_mtx);
         DrawUniverseDebugOverlays();
         return;
@@ -436,6 +437,7 @@ void UniverseRenderer_Draw(Universe *universe, CameraViewBox camera_view, Matrix
     DrawUniverseGrid(universe, camera_view, camera_to_pixel_mtx, &world_colours);
     DrawUniverseWorlds(universe);
     UniverseRenderer3d_DrawBodies(universe); // 3D worlds' blocks and bodies, over their ground
+    GeometryEditor_DrawBodyHandles();        // The selected body's footprint handles, over the bodies
     DrawUniverseCameraMarker(universe, camera_to_pixel_mtx);
     DrawUniverseDebugOverlays();
 }

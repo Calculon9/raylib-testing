@@ -2461,12 +2461,18 @@ static void RefreshComponentsView(EntityId object_id)
 // nothing frame-bearing is selected) are hidden. Vertices past the fixed pool
 // (> STATE_MANAGER_GEOMETRY_ROW_COUNT) cannot occur for an in-budget shape, but the loop caps at
 // the pool size defensively. No per-frame allocation.
+// A selected 3D box or hull shows its footprint corners instead (Body3d_Footprint, body-local x, y: the corners the
+// in-world editor drags); a sphere has none and its SHAPE tab is hidden.
 static void RefreshGeometryView(const Newtonoid2d *object)
 {
-    bool is_valid = (object != NULL && object->id != INVALID_ENTITY_ID);
+    const Body3d *body = Body3dFields_SelectedBody();
+    // Static: the rows bind to their vector's address (BindTextboxData), so it must outlive this call.
+    static Vector2d footprint[BODY3D_MAX_HULL_POINTS];
+    int footprint_count = body ? Body3d_Footprint(body, footprint) : 0;
+    bool is_valid = body ? footprint_count > 0 : (object != NULL && object->id != INVALID_ENTITY_ID);
 
     // Vertex-count readout: a NULL value pointer makes the field render the "-" placeholder.
-    int count = is_valid ? (int)object->surface.surface_vectors.count : 0;
+    int count = !is_valid ? 0 : body ? footprint_count : (int)object->surface.surface_vectors.count;
     TextboxField count_field[] = {
         {s_sm_ui.geo_vertex_count_tbox, INT, is_valid ? (void *)&count : NULL, 0, UI_NO_VALUE_TEXT},
     };
@@ -2485,9 +2491,9 @@ static void RefreshGeometryView(const Newtonoid2d *object)
 
     // Local vertices as stored (relative to the anchor); the same Vector2d buffer the drag editor
     // reads and writes via surface.surface_vectors.items.
-    const Vector2d *verts = is_valid
-        ? (const Vector2d *)object->surface.surface_vectors.items
-        : NULL;
+    const Vector2d *verts = !is_valid ? NULL
+                            : body    ? footprint
+                                      : (const Vector2d *)object->surface.surface_vectors.items;
 
     for (int i = 0; i < STATE_MANAGER_GEOMETRY_ROW_COUNT; i++)
     {
@@ -2581,16 +2587,19 @@ static void StateManager_ApplyLayout(void)
     // Header tint: amber while several entities are being edited together.
     PanelShared_HeaderSetTint(&s_sm_ui.header, multi);
 
-    // Tab row: always shown. In multi-select the SHAPE and TREE tabs are hidden (single-entity views). A 3D body has no
-    // 2D outline, so it also hides SHAPE (its look is on its PHYS card); its FLAGS are the same sets as an entity's.
+    // Tab row: always shown. In multi-select the SHAPE and TREE tabs are hidden (single-entity views). A 3D box or hull
+    // shows its footprint corners on SHAPE; a sphere has no corners, so it hides SHAPE (its look is on its PHYS card).
+    // A body's FLAGS are the same sets as an entity's.
+    const Body3d *selected_body = body ? Body3dFields_SelectedBody() : NULL;
+    bool no_shape = selected_body && selected_body->shape == BODY3D_SHAPE_SPHERE;
     SetEnabledState(s_sm_selector->buttons[SM_VIEW_FLAGS], true);
-    SetEnabledState(s_sm_selector->buttons[SM_VIEW_SHAPE], !multi && !body);
+    SetEnabledState(s_sm_selector->buttons[SM_VIEW_SHAPE], !multi && !no_shape);
     SetEnabledState(s_sm_selector->buttons[SM_VIEW_TREE], !multi);
 
-    // Shown view: the remembered tab, clamped to the bulk-capable tabs in multi-select (and away from SHAPE for a 3D
-    // body).
+    // Shown view: the remembered tab, clamped to the bulk-capable tabs in multi-select (and away from SHAPE for a
+    // sphere).
     int desired = s_sm_entity_tab;
-    if ((multi && desired > SM_VIEW_COMP) || (body && desired == SM_VIEW_SHAPE))
+    if ((multi && desired > SM_VIEW_COMP) || (no_shape && desired == SM_VIEW_SHAPE))
     {
         desired = SM_VIEW_PHYS;
     }
