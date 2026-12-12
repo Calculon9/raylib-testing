@@ -118,6 +118,8 @@ static bool RebuildBody(Body3d *body, const Body3dParams *params)
         return false;
     }
     rebuilt.id = body->id;
+    // Its components shape it again as they did (a locked portal stays held).
+    World3d_ApplyAttachedComponents(&rebuilt);
     *body = rebuilt; // Awake (Body3d_Make makes an awake body)
     return true;
 }

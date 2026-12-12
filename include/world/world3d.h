@@ -50,6 +50,7 @@ the closest points of the two edges give one contact.
 #include "world/contact_cache.h" // ContactSolverConfig (the settings shared with the 2D solver)
 #include "math/coordinate_space.h" // Space2d (the grid the static world is built from)
 #include "collections/linear_array.h" // LArray (bodies, contacts, touches, events)
+#include "entities/entity_components.h" // EntityComponentType (the body side of component lifecycles)
 
 struct World2d;
 struct Universe;
@@ -180,6 +181,16 @@ bool World3d_RemoveBody(EntityId id);
 // location, for it to live on elsewhere (a move to another world). The body is copied to `out_body` (may be NULL)
 // first. False when `id` is not a 3D body.
 bool World3d_DetachBody(EntityId id, Body3d *out_body);
+
+// The body side of a component's lifecycle (entity_registry.h: EntityLifecycle_Apply*Component for a 2D entity):
+// what attaching or removing a component of `type` does to the body itself. Only a PORTAL changes one: it makes the
+// body a sensor and, with its lock_position, holds it in place (no inverse mass or inertia, its mass kept); removing
+// it undoes both. The registry calls these when it attaches to or removes from a located body.
+void World3d_ApplyAttachedComponent(Body3d *body, EntityComponentType type, const void *component_data);
+void World3d_ApplyDetachedComponent(Body3d *body, EntityComponentType type);
+// Apply the attach effects of every component the body's id already has (World3d_AddBodyWithId does, and so does
+// anything that makes a body again from its params).
+void World3d_ApplyAttachedComponents(Body3d *body);
 
 // Advance a 3D world by a frame of `frame_dt` seconds in fixed steps (see the module comment). Its static
 // surroundings and gravity come from `world` (the World2d that owns it).

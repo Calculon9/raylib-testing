@@ -35,6 +35,7 @@
 #include "world/world3d.h"        // 3D worlds: World3d_Update, the Ctrl+Alt+3 demo
 #include "system/entities/damage_system.h" // DamageSystem_UpdateWorld3d (3D worlds' hits)
 #include "system/entities/launcher_system.h" // LauncherSystem_UpdateWorld3d
+#include "system/entities/portal_system.h" // PortalSystem_UpdateWorld3d
 #include "system/entities/projectile_system.h" // ProjectileSystem_UpdateWorld3d
 #include "system/universe_system.h" // CreateNewWorld_Preset (the Ctrl+Alt+3 demo)
 #include "system/frame_profiler.h" // PROFILER
@@ -513,6 +514,7 @@ static void UpdateWorldSimulation(bool step_requested)
                 // of a paused world advances it by exactly one.
                 float world_dt = paused ? WORLD3D_FIXED_STEP : frame_counter.delta_time;
                 World3d_Update(world, world_dt);
+                PortalSystem_UpdateWorld3d(world); // Before damage: its removals renumber the event indices
                 DamageSystem_UpdateWorld3d(world); // Its touches through the shared damage rules
                 LauncherSystem_UpdateWorld3d(world, world_dt);   // Launcher cooldowns of its bodies
                 ProjectileSystem_UpdateWorld3d(world, world_dt); // Its shots' lifetimes

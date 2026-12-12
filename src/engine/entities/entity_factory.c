@@ -376,8 +376,9 @@ Newtonoid2d *EntityFactory_EntityOfBody3d(const Body3d *body, Vector2d anchor, E
     physics.height = high.y - low.y;
     physics.anchor_position = anchor;
     physics.velocity = (Vector2d){body->linear_velocity.x, body->linear_velocity.y};
-    // A static body (no mass) keeps a nominal mass and becomes a STATIC entity below.
-    physics.mass = (body->inv_mass > 0.0f) ? body->mass : 1.0f;
+    // A static body (no mass) keeps a nominal mass and becomes a STATIC entity below. A body held still by a component (a
+    // locked portal: no inverse mass, its mass kept) is not static: the component holds the entity again (PINNED).
+    physics.mass = (body->mass > 0.0f) ? body->mass : 1.0f;
     physics.restitution = body->restitution;
     physics.friction = body->friction;
     Newtonoid2d *entity = StandardEntity_Create(&physics);
@@ -392,7 +393,7 @@ Newtonoid2d *EntityFactory_EntityOfBody3d(const Body3d *body, Vector2d anchor, E
     entity->fill_colour = body->fill_colour;
     entity->line_colour = body->line_colour;
     entity->emissive = Newtonoid_ClampEmissive(body->emissive);
-    if (body->inv_mass <= 0.0f)
+    if (body->mass <= 0.0f)
     {
         entity->constraints |= ENTITY_CONSTRAINT_STATIC;
     }

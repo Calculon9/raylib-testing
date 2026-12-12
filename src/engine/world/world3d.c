@@ -149,6 +149,9 @@ EntityId World3d_AddBodyWithId(World2d *world, const Body3d *body, EntityId id)
     }
     Body3d named = *body;
     named.id = id;
+    // The id's components shape the body as they did whatever it was before (a loaded body, an entity moved in, a body
+    // from another world): a portal makes it a sensor and may hold it.
+    World3d_ApplyAttachedComponents(&named);
     int index = World3d_AddBody(world->world3d, &named);
     if (index < 0)
     {
@@ -200,6 +203,57 @@ Body3d *World3d_BodyOfId(EntityId id, World2d **out_world)
         *out_world = world;
     }
     return &BODIES(world->world3d)[index];
+}
+
+void World3d_ApplyAttachedComponent(Body3d *body, EntityComponentType type, const void *component_data)
+{
+    if (!body || type != ENTITY_COMPONENT_PORTAL)
+    {
+        return; // Only a portal changes a body (rotors and gears are 2D mechanisms)
+    }
+    // A portal is a sensor (entrants pass into it rather than bounce off), as a 2D portal is; with lock_position it is
+    // also held where it is, as a 2D portal is PINNED: no inverse mass or inertia (so nothing moves it and gravity does
+    // not pull it) and no motion. Its mass is kept, so letting it go (World3d_ApplyDetachedComponent) restores it.
+    body->sensor = true;
+    const PortalComponent *portal = (const PortalComponent *)component_data;
+    if (portal && portal->lock_position)
+    {
+        body->inv_mass = 0.0f;
+        body->inv_inertia_local = (Basis3d){{0}};
+        body->linear_velocity = ZERO_VECTOR_3D;
+        body->angular_velocity = ZERO_VECTOR_3D;
+    }
+}
+
+void World3d_ApplyDetachedComponent(Body3d *body, EntityComponentType type)
+{
+    if (!body || type != ENTITY_COMPONENT_PORTAL)
+    {
+        return;
+    }
+    // No longer a sensor, and its mass properties made again from its kept mass (Body3d_Make), so a held portal moves
+    // again; its id, place and motion stay.
+    body->sensor = false;
+    Body3dParams params = Body3d_ParamsOf(body);
+    Body3d rebuilt;
+    if (Body3d_Make(&params, &rebuilt))
+    {
+        rebuilt.id = body->id;
+        *body = rebuilt; // Awake (Body3d_Make makes an awake body)
+    }
+}
+
+void World3d_ApplyAttachedComponents(Body3d *body)
+{
+    if (!body || body->id == INVALID_ENTITY_ID)
+    {
+        return;
+    }
+    const PortalComponent *portal = EntityRegistry_GetPortal(body->id);
+    if (portal)
+    {
+        World3d_ApplyAttachedComponent(body, ENTITY_COMPONENT_PORTAL, portal);
+    }
 }
 
 bool World3d_DetachBody(EntityId id, Body3d *out_body)

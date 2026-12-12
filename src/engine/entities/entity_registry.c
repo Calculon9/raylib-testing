@@ -20,6 +20,7 @@
 #include "common/common.h"
 #include "world/world.h"
 #include "world/universe.h"
+#include "world/world3d.h" // The body side of component lifecycles (a portal on a 3D body)
 
 // Stored record for an entity slot: world location tracking only.
 // Component storage is separated into dedicated type-specific SlotMaps.
@@ -1051,6 +1052,11 @@ bool EntityRegistry_AttachPortal(EntityId entity_id, const PortalComponent *port
     {
         EntityLifecycle_ApplyAttachedComponent(entity, ENTITY_COMPONENT_PORTAL, portal);
     }
+    else
+    {
+        // A located 3D body takes the portal's body-side effects (world3d.h); an unplaced id gets them when it is added.
+        World3d_ApplyAttachedComponent(World3d_BodyOfId(entity_id, NULL), ENTITY_COMPONENT_PORTAL, portal);
+    }
 
     return true;
 }
@@ -1079,6 +1085,10 @@ bool EntityRegistry_RemovePortal(EntityId entity_id)
     if (entity)
     {
         EntityLifecycle_ApplyDetachedComponent(entity, ENTITY_COMPONENT_PORTAL);
+    }
+    else
+    {
+        World3d_ApplyDetachedComponent(World3d_BodyOfId(entity_id, NULL), ENTITY_COMPONENT_PORTAL);
     }
 
     // Clear the other endpoint's destination before removing this component.
