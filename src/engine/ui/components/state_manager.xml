@@ -91,6 +91,7 @@
             <TextField id="sm_body_shape" label="Shape" io="readonly" binding="sm.body.shape" />
             <TextField id="sm_body_size" label="Size" type="vector3" io="safe" binding="sm.body.size" />
             <TextField id="sm_body_pos" label="Position" type="vector3" io="safe" binding="sm.body.pos" />
+            <TextField id="sm_body_turn" label="Turn" type="vector3" io="safe" binding="sm.body.turn" />
             <TextField id="sm_body_vel" label="Velocity" type="vector3" io="safe" binding="sm.body.vel" />
             <TextField id="sm_body_spin" label="Spin" type="vector3" io="safe" binding="sm.body.spin" />
             <TextField id="sm_body_mass" label="Mass" type="float" io="safe" binding="sm.body.mass" />

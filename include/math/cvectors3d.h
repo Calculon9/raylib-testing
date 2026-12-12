@@ -126,6 +126,11 @@ Quaternion3d Quaternion_Conjugate(Quaternion3d q);
 Vector3d Quaternion_RotateVector(Quaternion3d q, Vector3d v);
 // The rotation matrix of the unit quaternion q (columns are the rotated x, y and z axes).
 Basis3d Quaternion_ToBasis(Quaternion3d q);
+// The rotation of turns about the fixed x, y and z axes (radians: roll x, then pitch y, then yaw z; z up), and back.
+// ToTurns gives roll and yaw in -pi .. pi and pitch in -pi/2 .. pi/2, so FromTurns(ToTurns(q)) is q (or -q, the same
+// rotation). For editing an orientation as three angles.
+Quaternion3d Quaternion_FromTurns(Vector3d turns);
+Vector3d Quaternion_ToTurns(Quaternion3d q);
 // q advanced by angular velocity `omega` (radians per second, world axes) over `dt` seconds, renormalised: the
 // standard first-order integration q' = q + dt/2 * (omega, 0) * q.
 Quaternion3d Quaternion_Integrate(Quaternion3d q, Vector3d omega, float dt);

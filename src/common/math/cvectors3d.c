@@ -111,6 +111,26 @@ Basis3d Quaternion_ToBasis(Quaternion3d q)
                      Quaternion_RotateVector(q, (Vector3d){0, 0, 1})};
 }
 
+Quaternion3d Quaternion_FromTurns(Vector3d turns)
+{
+    // Roll about x first, then pitch about y, then yaw about z: q = Rz * Ry * Rx (the rightmost applies first).
+    Quaternion3d roll = Quaternion_FromAxisAngle((Vector3d){1, 0, 0}, turns.x);
+    Quaternion3d pitch = Quaternion_FromAxisAngle((Vector3d){0, 1, 0}, turns.y);
+    Quaternion3d yaw = Quaternion_FromAxisAngle((Vector3d){0, 0, 1}, turns.z);
+    return Quaternion_Normalize(Quaternion_Multiply(yaw, Quaternion_Multiply(pitch, roll)));
+}
+
+Vector3d Quaternion_ToTurns(Quaternion3d q)
+{
+    // The standard z-y-x (yaw, pitch, roll) extraction. The pitch term is clamped so rounding just past +-1 (a body
+    // pointing straight up or down) gives +-90 degrees instead of NaN; there roll and yaw share one axis and the split
+    // between them is arbitrary, but they still rebuild the same orientation.
+    float sin_pitch = 2.0f * (q.w * q.y - q.z * q.x);
+    sin_pitch = (sin_pitch > 1.0f) ? 1.0f : (sin_pitch < -1.0f) ? -1.0f : sin_pitch;
+    return (Vector3d){atan2f(2.0f * (q.w * q.x + q.y * q.z), 1.0f - 2.0f * (q.x * q.x + q.y * q.y)), asinf(sin_pitch),
+                      atan2f(2.0f * (q.w * q.z + q.x * q.y), 1.0f - 2.0f * (q.y * q.y + q.z * q.z))};
+}
+
 Quaternion3d Quaternion_Integrate(Quaternion3d q, Vector3d omega, float dt)
 {
     // dq/dt = 1/2 (omega, 0) * q for an angular velocity in world axes.

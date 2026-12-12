@@ -86,6 +86,12 @@ typedef struct BodyDrag
     Vector3d grab_offset; // Body centre minus the grabbed point (x and y used)
     EntityId pending_world_id; // World a move was queued to last frame (INVALID_ENTITY_ID: none)
     EntityId refused_world_id; // World a queued move was refused into, not asked again during this drag
+    // A Shift+drag TURNS the body about the world's vertical axis through its centre instead of moving it: the angle
+    // the pointer sweeps round the centre (on the level plane at the centre's height) is added to the orientation it
+    // had when pressed.
+    bool turning;
+    Quaternion3d start_orientation;
+    float start_angle; // Pointer's angle round the centre at the press (radians, world-local)
 } BodyDrag;
 static BodyDrag g_body_drag = {0};
 
@@ -172,6 +178,65 @@ static void DriveBodyDrag(Vector2d pixel)
                               .position = {point.x + g_body_drag.grab_offset.x, point.y + g_body_drag.grab_offset.y,
                                            body->position.z},
                               .orientation = body->orientation};
+    EnqueueMoveBody3d(&move);
+}
+
+// The angle (radians, world-local, about z) of the point where the pointer's ray at `pixel` meets the level plane
+// through the body's centre, measured round that centre. False when the plane is behind the camera from there.
+static bool PointerAngleRoundBody(const World2d *world, const Body3d *body, Vector2d pixel, float *out_angle)
+{
+    Ray3d local;
+    float t = 0.0f;
+    Plane3d centre_plane = {{0.0f, 0.0f, 1.0f}, body->position.z};
+    if (!World3d_RayToLocal(world, PointerRay(pixel), &local) || !Ray3d_IntersectPlane(local, centre_plane, &t))
+    {
+        return false;
+    }
+    Vector3d point = Ray3d_PointAt(local, t);
+    *out_angle = atan2f(point.y - body->position.y, point.x - body->position.x);
+    return true;
+}
+
+// Arm a Shift+drag turn of the selected 3D body body_id pressed at pixel (BodyDrag.turning). False when it is not a
+// body or the pointer's angle round it cannot be found.
+static bool ArmBodyTurn(EntityId body_id, Vector2d pixel)
+{
+    World2d *world = NULL;
+    Body3d *body = World3d_BodyOfId(body_id, &world);
+    float angle = 0.0f;
+    if (!body || !PointerAngleRoundBody(world, body, pixel, &angle))
+    {
+        return false;
+    }
+    g_body_drag = (BodyDrag){.active = true, .body_id = body_id, .turning = true,
+                             .start_orientation = body->orientation, .start_angle = angle,
+                             .pending_world_id = INVALID_ENTITY_ID, .refused_world_id = INVALID_ENTITY_ID};
+    return true;
+}
+
+// Turn the body by the angle the pointer has swept round its centre since the press, about the world's vertical axis
+// (CMD_MOVE_BODY3D, in place and with no motion, so it hangs as it is turned and falls when released). Ends the turn
+// when the body is gone.
+static void DriveBodyTurn(Vector2d pixel)
+{
+    World2d *world = NULL;
+    Body3d *body = World3d_BodyOfId(g_body_drag.body_id, &world);
+    float angle = 0.0f;
+    if (!body)
+    {
+        g_body_drag.active = false;
+        return;
+    }
+    if (!PointerAngleRoundBody(world, body, pixel, &angle))
+    {
+        return;
+    }
+    // Pre-multiplying applies the sweep about the world's z after the press-time orientation, so a tipped body turns
+    // round the vertical, not round its own (tilted) axis.
+    Quaternion3d sweep = Quaternion_FromAxisAngle((Vector3d){0.0f, 0.0f, 1.0f}, angle - g_body_drag.start_angle);
+    MoveBody3dCommand move = {.body_id = g_body_drag.body_id,
+                              .position = body->position,
+                              .orientation = Quaternion_Multiply(sweep, g_body_drag.start_orientation)};
     EnqueueMoveBody3d(&move);
 }
 
@@ -589,7 +654,17 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
 
         // Only a plain (unmodified) press arms a move; a modified press is always a toggle-click,
         // so it never begins a drag (dragging to toggle is not a gesture the model supports).
-        if (!g_game_press.modified)
+        // The one exception: Shift pressed on an already-selected 3D body arms a TURN about its vertical axis
+        // (BodyDrag.turning). Released without dragging it is still the Shift toggle-click, as the turn only starts
+        // once the press drags; a Shift press anywhere else still drags an additive marquee.
+        if (g_game_press.modified && input->shift_down && !input->ctrl_down &&
+            g_game_press.select_ref.kind == TARGET_KIND_ENTITY &&
+            SelectionSet_Contains(g_game_press.select_ref) &&
+            World3d_BodyOfId(g_game_press.select_ref.as.entity, NULL))
+        {
+            g_game_press.armed_move = ArmBodyTurn(g_game_press.select_ref.as.entity, mouse_pixel_coords);
+        }
+        else if (!g_game_press.modified)
         {
             TargetRef drag_target = EscalateDragTarget(g_game_press.select_ref, mouse_universe_coords);
             if (drag_target.kind == TARGET_KIND_ENTITY && World3d_BodyOfId(drag_target.as.entity, NULL))
@@ -638,7 +713,14 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
         {
             if (DragInteraction_IsDragActive(game_drag_ctx, INPUT_DRAG_THRESHOLD_PIXELS))
             {
-                DriveBodyDrag(mouse_pixel_coords);
+                if (g_body_drag.turning)
+                {
+                    DriveBodyTurn(mouse_pixel_coords);
+                }
+                else
+                {
+                    DriveBodyDrag(mouse_pixel_coords);
+                }
             }
         }
         else if (game_drag_ctx->has_capture)

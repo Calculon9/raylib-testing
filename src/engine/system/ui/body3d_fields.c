@@ -12,6 +12,10 @@ BODY 3D FIELDS MODULE (implementation)
 #include "world/world3d.h"          // World3d_BodyOfId
 #include "colour/colour.h"          // Colour_ParseText / Colour_FormatText (the LOOK colours)
 #include "physics/newtonoid.h"     // NEWTONOID_MAX_EMISSIVE
+#include "common/common.h"        // PI (the turns are shown in degrees)
+
+// Degrees per radian, for the TURN field.
+#define BODY3D_DEGREES_PER_RADIAN (180.0f / PI)
 
 // The fields of the card, as binding keys.
 typedef enum Body3dField
@@ -19,6 +23,7 @@ typedef enum Body3dField
     BODY3D_FIELD_SHAPE = 0,
     BODY3D_FIELD_SIZE,
     BODY3D_FIELD_POS,
+    BODY3D_FIELD_TURN,     // The orientation as turns about x, y and z in degrees (Quaternion_ToTurns)
     BODY3D_FIELD_VEL,
     BODY3D_FIELD_SPIN,
     BODY3D_FIELD_MASS,
@@ -73,6 +78,9 @@ static BindingValue Body3dFields_Query(int key)
         return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = BodySize(body)};
     case BODY3D_FIELD_POS:
         return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = body->position};
+    case BODY3D_FIELD_TURN:
+        return (BindingValue){.type = BIND_VECTOR3D,
+                              .as.v3 = VectorScale_3d(Quaternion_ToTurns(body->orientation), BODY3D_DEGREES_PER_RADIAN)};
     case BODY3D_FIELD_VEL:
         return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = body->linear_velocity};
     case BODY3D_FIELD_SPIN:
@@ -159,6 +167,14 @@ static bool Body3dFields_Write(int key, BindingValue value)
     {
     case BODY3D_FIELD_SIZE:
         return value.type == BIND_VECTOR3D && ResizeParams(body, value.as.v3, &params) && RebuildBody(body, &params);
+    case BODY3D_FIELD_TURN:
+        // Degrees in, a unit quaternion out; Body3d_Make refuses non-finite numbers, so the field reverts on those.
+        if (value.type != BIND_VECTOR3D)
+        {
+            return false;
+        }
+        params.orientation = Quaternion_FromTurns(VectorScale_3d(value.as.v3, 1.0f / BODY3D_DEGREES_PER_RADIAN));
+        return RebuildBody(body, &params);
     case BODY3D_FIELD_POS:
     case BODY3D_FIELD_VEL:
     case BODY3D_FIELD_SPIN:
@@ -235,6 +251,7 @@ UIBinding Body3dFields_ResolveBinding(const char *binding_string)
         {"sm.body.shape", BODY3D_FIELD_SHAPE, BIND_STRING, false},
         {"sm.body.size", BODY3D_FIELD_SIZE, BIND_VECTOR3D, true},
         {"sm.body.pos", BODY3D_FIELD_POS, BIND_VECTOR3D, true},
+        {"sm.body.turn", BODY3D_FIELD_TURN, BIND_VECTOR3D, true},
         {"sm.body.vel", BODY3D_FIELD_VEL, BIND_VECTOR3D, true},
         {"sm.body.spin", BODY3D_FIELD_SPIN, BIND_VECTOR3D, true},
         {"sm.body.mass", BODY3D_FIELD_MASS, BIND_FLOAT, true},
