@@ -20,6 +20,7 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "math/geometry.h"            // MAX_SHAPE_VERTICES, Polygon_Triangulate, Polygon_AreaCentroid
 #include "system/gfx3d.h"
 #include "system/post_process.h"      // PostFX_ActiveCelBands (cel shading)
+#include "system/light_map.h"         // LightMap_AddMask (bodies kept out of the 2D view's light map)
 #include "system/viewport_system.h"   // game_viewport
 #include "world/lighting.h"
 #include "world/world.h"
@@ -1032,6 +1033,78 @@ static void SortWorldsFarToNear(const Universe *universe, EntityId *order, int c
     }
 }
 
+// Keep a body drawn in the 2D view out of that view's light map, as an extruded wall is (DrawExtrudedProfile): the
+// shader has already lit it with its own world's darkness and point lights, and the light map, a screen-space pass with
+// no depth, would otherwise darken it with whichever world's ground lies behind it on screen (a tall body standing in
+// front of a darker world). Its outline on screen, the convex hull of its projected corners (a ball: three circles round
+// it), is masked at brightness 1, or at its glow when it is emissive (as an emissive wall). Nothing when any point is
+// behind the camera.
+static void MaskBodyFromLightMap(const Universe *universe, const World2d *world, const Body3d *body)
+{
+    // The body's points, world-local: a box's or hull's corners, or three circles round a ball.
+    Vector3d points[MAX_SHAPE_VERTICES];
+    int count = 0;
+    if (body->shape == BODY3D_SHAPE_BOX)
+    {
+        count = Body3d_BoxCorners(body, points) ? 8 : 0;
+    }
+    else if (body->shape == BODY3D_SHAPE_HULL)
+    {
+        count = 2 * Body3d_HullCorners(body, points);
+    }
+    else
+    {
+        const float radius = body->half_extents.x;
+        for (int circle = 0; circle < 3; circle++)
+        {
+            for (int i = 0; i < 16; i++)
+            {
+                const float angle = (2.0f * PI * (float)i) / 16.0f;
+                const float a = radius * cosf(angle);
+                const float b = radius * sinf(angle);
+                const Vector3d offset = (circle == 0) ? (Vector3d){a, b, 0.0f}
+                                        : (circle == 1) ? (Vector3d){a, 0.0f, b}
+                                                        : (Vector3d){0.0f, a, b};
+                points[count++] = VectorSum_3d(body->position, offset);
+            }
+        }
+    }
+    if (count < 3)
+    {
+        return;
+    }
+    // Onto the window: world-local to root, then the camera's projection.
+    const Matrix4x4 to_root = World3d_LocalToRootMatrix(world);
+    Vector2d pixels[MAX_SHAPE_VERTICES];
+    for (int i = 0; i < count; i++)
+    {
+        const Vector4d root = Matrix4x4_MultiplyVector(to_root, (Vector4d){points[i].x, points[i].y, points[i].z, 1.0f});
+        bool in_front = false;
+        pixels[i] = Camera_ProjectPoint3d(&universe->camera, (Vector3d){root.x, root.y, root.z},
+                                          game_viewport.tunnel.source_to_dest_mtx, &in_front);
+        if (!in_front)
+        {
+            return;
+        }
+    }
+    Vector2d outline[MAX_SHAPE_VERTICES];
+    const int outline_count = ConvexHull_2d(pixels, count, outline);
+    // A mask takes at most LIGHT_MAP_MASK_MAX_POINTS points, so a longer outline is laid as a fan of convex pieces, each
+    // the first point and a run of up to LIGHT_MAP_MASK_MAX_POINTS - 1 consecutive ones (sharing their end points).
+    const float brightness = (body->emissive > 0.0f) ? body->emissive : 1.0f;
+    for (int start = 1; start + 1 < outline_count; start += LIGHT_MAP_MASK_MAX_POINTS - 2)
+    {
+        Vector2d piece[LIGHT_MAP_MASK_MAX_POINTS];
+        int piece_count = 0;
+        piece[piece_count++] = outline[0];
+        for (int i = start; i < outline_count && piece_count < LIGHT_MAP_MASK_MAX_POINTS; i++)
+        {
+            piece[piece_count++] = outline[i];
+        }
+        LightMap_AddMask(piece, piece_count, brightness);
+    }
+}
+
 void UniverseRenderer3d_DrawBodies(Universe *universe)
 {
     if (!universe)
@@ -1064,6 +1137,17 @@ void UniverseRenderer3d_DrawBodies(Universe *universe)
         Gfx3d_SetLight(&light);
         DrawWorldBlocks3d(world);
         DrawWorldBodies3d(world->world3d, &light, CameraRightInWorld(&universe->camera, world));
+        // Lit by the shader already, so each drawn body is kept out of the light map (a sprite in its place is a flat
+        // picture, lit by the light map as a 2D entity's sprite is).
+        for (int b = 0; b < World3d_BodyCount(world->world3d); b++)
+        {
+            const Body3d *body = &World3d_Bodies(world->world3d)[b];
+            const SpriteComponent *sprite = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(body->id) : NULL;
+            if ((body->flags.status_flags & ENTITY_STATUS_FLAG_VISIBLE) && !SpriteComponent_HasTexture(sprite))
+            {
+                MaskBodyFromLightMap(universe, world, body);
+            }
+        }
     }
     SelectWorldStyle3d(&style, WORLD_STYLE_INHERIT);
     Gfx3d_End();
