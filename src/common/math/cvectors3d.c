@@ -54,7 +54,14 @@ bool Basis3d_Invert(Basis3d m, Basis3d *out)
     Vector3d row2 = VectorCross_3d(m.basis_w, m.basis_u);
     Vector3d row3 = VectorCross_3d(m.basis_u, m.basis_v);
     float determinant = VectorDot_3d(m.basis_u, row1);
-    if (!out || fabsf(determinant) < CVECTORS3D_EPSILON)
+    // Singular when the columns are (nearly) flat, judged against their own size: |det| is at most the product of the
+    // column lengths (equal when they are at right angles), so the ratio says how flat they are whatever the scale. A
+    // fixed tolerance on |det| alone would refuse every small matrix, such as a light little body's inertia tensor
+    // (a 0.03-radius ball of mass 0.01 has a determinant near 5e-17).
+    const float column_product = VectorMagnitude_3d(m.basis_u) * VectorMagnitude_3d(m.basis_v) *
+                                 VectorMagnitude_3d(m.basis_w);
+    if (!out || !isfinite(determinant) || !(column_product > 0.0f) ||
+        fabsf(determinant) < CVECTORS3D_EPSILON * column_product)
     {
         return false;
     }
