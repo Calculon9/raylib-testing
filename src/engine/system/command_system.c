@@ -757,10 +757,18 @@ static void Exec_MoveEntity(const Command *c)
     Newtonoid2d *moved_object = Universe_GetEntityByID(&G_Universe, moved_id, NULL);
     if (!moved_object)
     {
-        // It became a 3D body: a world-entity drag cannot hold it any more (a body is dragged by BodyDrag).
+        // It became a 3D body: a world-entity drag cannot hold it any more, so the same press carries on as a body drag
+        // (as a body dragged out into a 2D world carries on as the new entity's drag). The 2D drag's snapshot named the
+        // entity that is gone, so it is dropped rather than restored on release.
         if (drag_follows_entity)
         {
+            const Vector2d pointer = drag->pointer_state.current_pos;
             DragInteraction_ClearCapture(drag);
+            WorldSystem_ForgetDragSnapshots();
+            if (World3d_BodyOfId(moved_id, NULL))
+            {
+                UniverseSystem_ContinueDragAsBody(moved_id, pointer);
+            }
         }
     }
     else

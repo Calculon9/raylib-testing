@@ -27,6 +27,9 @@ bool SetUniverseCameraBasis(Basis2d basis);
 void Universe_ResetTransientInput(void);
 void UniverseSystem_GetCameraState(Camera2d *out);
 void UniverseSystem_SetCameraState(const Camera2d *in);
+// Carry the current press on as a drag of the 3D body body_id (it has just become one, from the 2D entity the press was
+// dragging): grabbed under window pixel `pixel`, or at its centre when the pointer's ray misses it.
+void UniverseSystem_ContinueDragAsBody(EntityId body_id, Vector2d pixel);
 InputRouteResult UpdateUniverseSystem(const InputFrame *input, InputRouteResult prior_result);
 void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport);
 // Draw the universe and its worlds (inside the post-process scene, so render styles apply).

@@ -121,6 +121,21 @@ static bool ArmBodyDrag(EntityId body_id, Vector2d pixel)
     return true;
 }
 
+void UniverseSystem_ContinueDragAsBody(EntityId body_id, Vector2d pixel)
+{
+    if (ArmBodyDrag(body_id, pixel))
+    {
+        return;
+    }
+    // The ray misses it (it can land just beside the pointer): grab it at its centre, so it still follows the pointer.
+    const Body3d *body = World3d_BodyOfId(body_id, NULL);
+    if (body)
+    {
+        g_body_drag = (BodyDrag){.active = true, .body_id = body_id, .grab_height = body->position.z,
+                                 .pending_world_id = INVALID_ENTITY_ID, .refused_world_id = INVALID_ENTITY_ID};
+    }
+}
+
 // Move the dragged body so its grab point is where the pointer's ray meets the grab plane (CMD_MOVE_BODY3D, with no
 // motion, so it hangs there until released), or into the world the pointer has moved to (see BodyDrag). Ends the drag
 // when the body is gone; when it has become an entity, that entity's drag is armed in its place.

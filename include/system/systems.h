@@ -103,6 +103,9 @@ bool WorldSystem_ArmEntityDragById(EntityId id, bool modified);
 // The world a dragged entity or 3D body held at window pixel `pixel` belongs in (where a drag moves it): the deepest
 // world with a present cell under the pointer (a hole hands it to the parent), else the root world.
 EntityId WorldSystem_ResolveDropWorld(Vector2d pixel);
+// Drop the entity drag's motion snapshots without restoring them (and the multi-move arming): for when the dragged
+// entity no longer exists as a 2D entity (it became a 3D body), so a release must not write to it.
+void WorldSystem_ForgetDragSnapshots(void);
 // Scene-restore support. Reset clears drag snapshots, multi-move arming and the game drag capture without
 // restoring any entity (never wakes). IsDragActive is true while a drag capture or snapshot exists.
 void WorldSystem_ResetTransientState(void);

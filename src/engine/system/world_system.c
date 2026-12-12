@@ -112,6 +112,12 @@ void WorldSystem_ResetTransientState(void)
     DragInteraction_ResetContext(DRAG_CONTEXT_GAME);
 }
 
+void WorldSystem_ForgetDragSnapshots(void)
+{
+    g_drag_motion_snapshots.count = 0; // Capacity kept; nothing restored (the entities they name are gone)
+    g_multi_move_active = false;
+}
+
 // True while an entity drag is captured or any drag snapshot exists. A snapshot holds zeroed collision roles and
 // a loud-woken body, so saving in that state would record a transient condition.
 bool WorldSystem_IsDragActive(void)
