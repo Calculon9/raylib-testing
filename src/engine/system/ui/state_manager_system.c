@@ -850,10 +850,9 @@ static void HandleLauncherModeClick(UIElement *button)
         {
             continue;
         }
-        Newtonoid2d *object = PanelShared_ResolveEntityRef(ref);
-        LauncherComponent *launcher = (object && object->id != INVALID_ENTITY_ID)
-                                          ? EntityRegistry_GetLauncher(object->id)
-                                          : NULL;
+        // By id, so a 3D body's component is edited as a 2D entity's is.
+        EntityId id = StateManager_LiveEntityId(ref);
+        LauncherComponent *launcher = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetLauncher(id) : NULL;
         if (launcher)
         {
             launcher->aim_mode = mode;
@@ -1411,10 +1410,9 @@ static void HandleExtrusionProfileClick(UIElement *button)
         {
             continue;
         }
-        Newtonoid2d *object = PanelShared_ResolveEntityRef(ref);
-        ExtrusionComponent *extrusion = (object && object->id != INVALID_ENTITY_ID)
-                                            ? EntityRegistry_GetExtrusion(object->id)
-                                            : NULL;
+        // By id, so a 3D body's component is edited as a 2D entity's is.
+        EntityId id = StateManager_LiveEntityId(ref);
+        ExtrusionComponent *extrusion = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetExtrusion(id) : NULL;
         if (extrusion)
         {
             extrusion->profile = (uint8_t)profile;
@@ -1454,10 +1452,9 @@ static void HandleSpriteUprightClick(UIElement *button)
             {
                 continue;
             }
-            Newtonoid2d *object = PanelShared_ResolveEntityRef(ref);
-            SpriteComponent *sprite = (object && object->id != INVALID_ENTITY_ID)
-                                          ? EntityRegistry_GetSprite(object->id)
-                                          : NULL;
+            // By id, so a 3D body's component is edited as a 2D entity's is.
+            EntityId id = StateManager_LiveEntityId(ref);
+            SpriteComponent *sprite = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(id) : NULL;
             if (!sprite)
             {
                 continue;
