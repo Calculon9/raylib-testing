@@ -700,21 +700,30 @@ static Vector3d SpherePoint(int ring, int segment)
 static void DrawSphereBody3d(const Body3d *body)
 {
     const float radius = body->half_extents.x;
+    // Painted by its MATERIAL's TOP slot as a prism's caps are (a ball has one surface): the slot's colour, or its
+    // texture wrapped round like a globe (u round the equator by segment, v pole to pole by ring), else the fill.
+    const MaterialComponent *material = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMaterial(body->id) : NULL;
+    const SurfacePaint paint =
+        PaintForSlot(WorldRenderer_LookSlotForSurface(material, MATERIAL_SURFACE_TOP, 0), body->fill_colour);
     for (int ring = 0; ring < SPHERE_RINGS; ring++)
     {
         for (int segment = 0; segment < SPHERE_SEGMENTS; segment++)
         {
-            const Vector3d local[4] = {SpherePoint(ring, segment), SpherePoint(ring, segment + 1),
-                                       SpherePoint(ring + 1, segment + 1), SpherePoint(ring + 1, segment)};
+            // The quad's corners as (ring, segment) pairs, in the order they are drawn.
+            const int corner_ring[4] = {ring, ring, ring + 1, ring + 1};
+            const int corner_segment[4] = {segment, segment + 1, segment + 1, segment};
             Gfx3dVertex v[4];
             for (int i = 0; i < 4; i++)
             {
-                Vector3d normal = Quaternion_RotateVector(body->orientation, local[i]);
+                Vector3d normal =
+                    Quaternion_RotateVector(body->orientation, SpherePoint(corner_ring[i], corner_segment[i]));
+                Vector2d uv = {(float)corner_segment[i] / (float)SPHERE_SEGMENTS,
+                               (float)corner_ring[i] / (float)SPHERE_RINGS};
                 v[i] = (Gfx3dVertex){VectorSum_3d(body->position, VectorScale_3d(normal, radius)), normal,
-                                     body->fill_colour, {0.0f, 0.0f}};
+                                     paint.colour, uv};
             }
-            Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &v[0], &v[1], &v[2]);
-            Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &v[0], &v[2], &v[3]);
+            Gfx3d_DrawTriangle(paint.texture, &v[0], &v[1], &v[2]);
+            Gfx3d_DrawTriangle(paint.texture, &v[0], &v[2], &v[3]);
         }
     }
 }

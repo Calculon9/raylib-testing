@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "name": "",
+  "prefab_id": "crate_0",
+  "line_width": 2.0,
+  "preset": "standard",
+  "components": {
+    "extrusion": {
+      "height": 0.8
+    },
+    "material": {
+      "slots": [
+        { "colour": "#B5835A" }
+      ]
+    },
+    "physics": {
+      "width": 0.8,
+      "height": 0.8,
+      "mass": 1.0,
+      "restitution": 0.2,
+      "friction": 0.6,
+      "velocity": [0.0, 0.0],
+      "acceleration": [0.0, 0.0]
+    }
+  }
+}
