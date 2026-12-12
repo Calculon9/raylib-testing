@@ -6,6 +6,7 @@ BODY 3D MODULE (implementation)
 #include "physics/body3d.h"
 
 #include <math.h>
+#include "physics/newtonoid.h" // NEWTONOID_DEFAULT_LINE_WIDTH / NEWTONOID_MAX_LINE_WIDTH (a 2D entity's outline rules)
 
 // Whether every component of v is finite.
 static bool Vector3dIsFinite(Vector3d v)
@@ -150,6 +151,11 @@ bool Body3d_Make(const Body3dParams *params, Body3d *out)
     body.fill_colour = params->fill_colour;
     body.line_colour = params->line_colour;
     body.emissive = (isfinite(params->emissive) && params->emissive > 0.0f) ? params->emissive : 0.0f;
+    // A 2D entity's defaults when not given: full gravity, the default outline (a non-finite value also gives them).
+    body.gravity_scale = (params->has_gravity_scale && isfinite(params->gravity_scale)) ? params->gravity_scale : 1.0f;
+    body.line_width = (params->has_line_width && isfinite(params->line_width))
+                          ? fminf(fmaxf(params->line_width, 0.0f), NEWTONOID_MAX_LINE_WIDTH)
+                          : NEWTONOID_DEFAULT_LINE_WIDTH;
     const float m = params->mass;
     body.mass = m;
 
@@ -381,7 +387,11 @@ Body3dParams Body3d_ParamsOf(const Body3d *body)
                            .flags = body->flags,
                            .fill_colour = body->fill_colour,
                            .line_colour = body->line_colour,
-                           .emissive = body->emissive};
+                           .emissive = body->emissive,
+                           .has_gravity_scale = true,
+                           .gravity_scale = body->gravity_scale,
+                           .has_line_width = true,
+                           .line_width = body->line_width};
     for (int i = 0; i < body->hull_count && i < BODY3D_MAX_HULL_POINTS; i++)
     {
         params.hull_points[i] = body->hull_points[i];

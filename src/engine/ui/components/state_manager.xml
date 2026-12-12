@@ -102,6 +102,9 @@
             <TextField id="sm_body_fill" label="Fill" type="text" io="safe" binding="sm.body.fill" />
             <TextField id="sm_body_line" label="Line" type="text" io="safe" binding="sm.body.line" />
             <TextField id="sm_body_emissive" label="Emissive" type="float" io="safe" binding="sm.body.emissive" />
+            <!-- As a 2D entity's: how strongly gravity pulls it (1 normal, 0 none, negative reversed) and its outline width. -->
+            <TextField id="sm_body_gravity_scale" label="Grav. scale" type="float" io="safe" binding="sm.body.gravity_scale" />
+            <TextField id="sm_body_line_width" label="Line width" type="float" io="safe" unit="px" binding="sm.body.line_width" />
         </Container>
 
         <Button id="sm_delete" type="submit" text="DELETE" surface="danger" width="fill" height="fixed" />

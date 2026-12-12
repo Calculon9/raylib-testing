@@ -5,6 +5,7 @@ BODY 3D FIELDS MODULE (implementation)
 **********************************************************************************************/
 #include "system/ui/body3d_fields.h"
 
+#include <math.h> // isfinite (the gravity scale)
 #include <stdio.h>
 #include <string.h>
 #include "system/ui/panel_shared.h" // PanelShared_PrimaryOfKind
@@ -32,7 +33,9 @@ typedef enum Body3dField
     BODY3D_FIELD_STATE,
     BODY3D_FIELD_FILL,     // LOOK: the fill colour as text ("#RRGGBB" or a name, Colour_ParseText)
     BODY3D_FIELD_LINE,     // LOOK: the edge colour
-    BODY3D_FIELD_EMISSIVE  // LOOK: the glow, 0 .. NEWTONOID_MAX_EMISSIVE
+    BODY3D_FIELD_EMISSIVE, // LOOK: the glow, 0 .. NEWTONOID_MAX_EMISSIVE
+    BODY3D_FIELD_GRAVITY_SCALE, // How strongly gravity pulls it (as a 2D entity's Grav. scale)
+    BODY3D_FIELD_LINE_WIDTH     // LOOK: its outline width in pixels, 0 .. NEWTONOID_MAX_LINE_WIDTH
 } Body3dField;
 
 // Text of the read-only fields (the query hands out a pointer into these).
@@ -103,6 +106,10 @@ static BindingValue Body3dFields_Query(int key)
         return (BindingValue){.type = BIND_STRING, .as.s = s_line_text};
     case BODY3D_FIELD_EMISSIVE:
         return (BindingValue){.type = BIND_FLOAT, .as.f = body->emissive};
+    case BODY3D_FIELD_GRAVITY_SCALE:
+        return (BindingValue){.type = BIND_FLOAT, .as.f = body->gravity_scale};
+    case BODY3D_FIELD_LINE_WIDTH:
+        return (BindingValue){.type = BIND_FLOAT, .as.f = body->line_width};
     default:
         return (BindingValue){.type = BIND_NONE};
     }
@@ -236,6 +243,23 @@ static bool Body3dFields_Write(int key, BindingValue value)
         }
         body->emissive = value.as.f;
         return true;
+    case BODY3D_FIELD_GRAVITY_SCALE:
+        // Any finite scale, as a 2D entity's (negative reverses the pull); it acts from the next step, so wake it.
+        if (value.type != BIND_FLOAT || !isfinite(value.as.f))
+        {
+            return false;
+        }
+        body->gravity_scale = value.as.f;
+        Body3d_Wake(body);
+        return true;
+    case BODY3D_FIELD_LINE_WIDTH:
+        // The look only: set in place (0 hides the outline).
+        if (value.type != BIND_FLOAT || !(value.as.f >= 0.0f) || value.as.f > NEWTONOID_MAX_LINE_WIDTH)
+        {
+            return false;
+        }
+        body->line_width = value.as.f;
+        return true;
     default:
         return false; // Read-only
     }
@@ -263,6 +287,8 @@ UIBinding Body3dFields_ResolveBinding(const char *binding_string)
         {"sm.body.fill", BODY3D_FIELD_FILL, BIND_STRING, true},
         {"sm.body.line", BODY3D_FIELD_LINE, BIND_STRING, true},
         {"sm.body.emissive", BODY3D_FIELD_EMISSIVE, BIND_FLOAT, true},
+        {"sm.body.gravity_scale", BODY3D_FIELD_GRAVITY_SCALE, BIND_FLOAT, true},
+        {"sm.body.line_width", BODY3D_FIELD_LINE_WIDTH, BIND_FLOAT, true},
     };
     for (size_t i = 0; binding_string && i < sizeof bindings / sizeof bindings[0]; i++)
     {

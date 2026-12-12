@@ -913,7 +913,8 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
         }
         bool selected = body->id != INVALID_ENTITY_ID &&
                         SelectionSet_Contains((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = body->id});
-        float width = selected ? BODY3D_SELECTED_LINE_WIDTH_PX : BODY3D_LINE_WIDTH_PX;
+        // Its own outline width, as a 2D entity's; a selected one is at least the selection width.
+        float width = selected ? fmaxf(body->line_width, BODY3D_SELECTED_LINE_WIDTH_PX) : body->line_width;
         ColourRgba colour = selected ? body_selection_colour : body->line_colour;
         switch (body->shape)
         {

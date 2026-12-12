@@ -1801,7 +1801,9 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
         Body3d *body = &BODIES(w)[i];
         if (IsAwakeDynamic(w, i))
         {
-            body->linear_velocity = VectorSum_3d(body->linear_velocity, VectorScale_3d(gravity, dt));
+            // Scaled by the body's own gravity scale, as a 2D entity's pull is.
+            body->linear_velocity =
+                VectorSum_3d(body->linear_velocity, VectorScale_3d(gravity, dt * body->gravity_scale));
         }
         w->inv_inertia[i] = Body3d_WorldInverseInertia(body);
     }

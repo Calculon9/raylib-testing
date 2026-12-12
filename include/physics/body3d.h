@@ -78,6 +78,8 @@ typedef struct Body3d
     ColourRgba fill_colour;
     ColourRgba line_colour;
     float emissive;             // Glow (0 .. NEWTONOID_MAX_EMISSIVE): above 0 it is drawn unlit, in its own colours
+    float gravity_scale;        // How strongly its world's gravity pulls it (1 normal, 0 none, negative reversed), as a 2D entity's
+    float line_width;           // Its outline width in window pixels (0 .. NEWTONOID_MAX_LINE_WIDTH), as a 2D entity's
 } Body3d;
 
 // Settings of a new body.
@@ -100,6 +102,12 @@ typedef struct Body3dParams
     ColourRgba fill_colour;
     ColourRgba line_colour;
     float emissive;        // As in Body3d (0 = lit as usual)
+    // As in Body3d, each applied only when its has_ flag is set (as Newtonoid2dParams does), so params that never
+    // mention them give the defaults: a gravity scale of 1 and the default outline width.
+    bool has_gravity_scale;
+    float gravity_scale;
+    bool has_line_width;
+    float line_width;
 } Body3dParams;
 
 // A body from its params, with its mass properties worked out from the shape as a solid of uniform density (sphere:

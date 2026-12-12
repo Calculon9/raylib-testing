@@ -298,6 +298,10 @@ bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, Vector2d ground_poi
     params.fill_colour = entity->fill_colour;
     params.line_colour = entity->line_colour;
     params.emissive = entity->emissive;
+    params.has_gravity_scale = true;
+    params.gravity_scale = entity->gravity_scale;
+    params.has_line_width = true;
+    params.line_width = entity->line_width;
     *out = params;
     return true;
 }
@@ -402,6 +406,8 @@ Newtonoid2d *EntityFactory_EntityOfBody3d(const Body3d *body, Vector2d anchor, E
     entity->fill_colour = body->fill_colour;
     entity->line_colour = body->line_colour;
     entity->emissive = Newtonoid_ClampEmissive(body->emissive);
+    entity->gravity_scale = body->gravity_scale;
+    entity->line_width = Newtonoid_ClampLineWidth(body->line_width);
     // Its flags as they are (the same five sets), and a body with no mass is a STATIC entity.
     entity->roles = body->flags.roles;
     entity->collision_role_mask = body->flags.collision_role_mask;

@@ -125,6 +125,17 @@ static void WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
         SceneWrite_Printf(ctx, ",\"emissive\":");
         SceneWrite_Float(ctx, body->emissive);
     }
+    // Written only when not the default, as the entity codec does, so ordinary scenes are unchanged.
+    if (body->gravity_scale != 1.0f)
+    {
+        SceneWrite_Printf(ctx, ",\"gravity_scale\":");
+        SceneWrite_Float(ctx, body->gravity_scale);
+    }
+    if (body->line_width != NEWTONOID_DEFAULT_LINE_WIDTH)
+    {
+        SceneWrite_Printf(ctx, ",\"line_width\":");
+        SceneWrite_Float(ctx, body->line_width);
+    }
     SceneComponentCodec_Write(ctx, body->id);
     SceneWrite_Printf(ctx, "}");
 }
@@ -225,12 +236,16 @@ static bool ParseBody(SceneLoadCtx *ctx, const cJSON *json, SceneBody3dRecord *o
         !SceneJson_Bool(json, "asleep", &out->asleep, false) ||
         !SceneJson_Float(json, "sleep_timer", &out->sleep_timer, 0.0f) ||
         !SceneJson_Float(json, "emissive", &p->emissive, 0.0f) ||
+        !SceneJson_Float(json, "gravity_scale", &p->gravity_scale, 1.0f) ||
+        !SceneJson_Float(json, "line_width", &p->line_width, NEWTONOID_DEFAULT_LINE_WIDTH) ||
         !SceneJson_Colour(json, "fill", &p->fill_colour, (ColourRgba){200, 200, 200, 255}) ||
         !SceneJson_Colour(json, "line", &p->line_colour, (ColourRgba){40, 32, 28, 255}))
     {
         return SceneLoad_Fail(ctx, "3d body %d has an invalid field", out->sid);
     }
     p->sensor = sensor; // The older key: adds the SENSOR capability
+    p->has_gravity_scale = true; // Read above (absent: 1)
+    p->has_line_width = true;    // Read above (absent: the default outline)
     // Its flags, as a 2D entity's are read (absent: a new body's defaults, so older files load as they did).
     unsigned roles = 0, collides_with = 0, capabilities = 0, constraints = 0;
     bool visible = true, selectable = true;
