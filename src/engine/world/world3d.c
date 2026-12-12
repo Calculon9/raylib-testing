@@ -205,42 +205,56 @@ Body3d *World3d_BodyOfId(EntityId id, World2d **out_world)
     return &BODIES(world->world3d)[index];
 }
 
+// A stand-in 2D entity carrying the body's flags (and id), for the 2D component lifecycle to act on: the lifecycle only
+// reads and writes an entity's flags, its id and its spin, so running it on this and copying the flags back gives a
+// body exactly the flags a 2D entity would get.
+static Newtonoid2d LifecycleStandIn(const Body3d *body)
+{
+    Newtonoid2d stand_in = {0};
+    stand_in.id = body->id;
+    stand_in.roles = body->flags.roles;
+    stand_in.collision_role_mask = body->flags.collision_role_mask;
+    stand_in.capabilities = body->flags.capabilities;
+    stand_in.constraints = body->flags.constraints;
+    stand_in.status_flags = body->flags.status_flags;
+    return stand_in;
+}
+
+// Copy the stand-in's flags back to the body and bring its native state in line (Body3d_ApplyFlags).
+static void TakeFlagsFromStandIn(Body3d *body, const Newtonoid2d *stand_in)
+{
+    body->flags = (Body3dFlags){.roles = stand_in->roles,
+                                .collision_role_mask = stand_in->collision_role_mask,
+                                .capabilities = stand_in->capabilities,
+                                .constraints = stand_in->constraints,
+                                .status_flags = stand_in->status_flags};
+    Body3d_ApplyFlags(body);
+}
+
 void World3d_ApplyAttachedComponent(Body3d *body, EntityComponentType type, const void *component_data)
 {
-    if (!body || type != ENTITY_COMPONENT_PORTAL)
+    if (!body)
     {
-        return; // Only a portal changes a body (rotors and gears are 2D mechanisms)
+        return;
     }
-    // A portal is a sensor (entrants pass into it rather than bounce off), as a 2D portal is; with lock_position it is
-    // also held where it is, as a 2D portal is PINNED: no inverse mass or inertia (so nothing moves it and gravity does
-    // not pull it) and no motion. Its mass is kept, so letting it go (World3d_ApplyDetachedComponent) restores it.
-    body->sensor = true;
-    const PortalComponent *portal = (const PortalComponent *)component_data;
-    if (portal && portal->lock_position)
-    {
-        body->inv_mass = 0.0f;
-        body->inv_inertia_local = (Basis3d){{0}};
-        body->linear_velocity = ZERO_VECTOR_3D;
-        body->angular_velocity = ZERO_VECTOR_3D;
-    }
+    // The 2D rules (EntityLifecycle_ApplyAttachedComponent): a portal makes it a SENSOR with NO_CONTACT_RESPONSE and no
+    // collision mask, PINNED when it is locked; health makes it DAMAGEABLE.
+    Newtonoid2d stand_in = LifecycleStandIn(body);
+    EntityLifecycle_ApplyAttachedComponent(&stand_in, type, component_data);
+    TakeFlagsFromStandIn(body, &stand_in);
 }
 
 void World3d_ApplyDetachedComponent(Body3d *body, EntityComponentType type)
 {
-    if (!body || type != ENTITY_COMPONENT_PORTAL)
+    if (!body)
     {
         return;
     }
-    // No longer a sensor, and its mass properties made again from its kept mass (Body3d_Make), so a held portal moves
-    // again; its id, place and motion stay.
-    body->sensor = false;
-    Body3dParams params = Body3d_ParamsOf(body);
-    Body3d rebuilt;
-    if (Body3d_Make(&params, &rebuilt))
-    {
-        rebuilt.id = body->id;
-        *body = rebuilt; // Awake (Body3d_Make makes an awake body)
-    }
+    // The 2D rules undone (EntityLifecycle_ApplyDetachedComponent); a body no longer held has its mass back.
+    Newtonoid2d stand_in = LifecycleStandIn(body);
+    EntityLifecycle_ApplyDetachedComponent(&stand_in, type);
+    TakeFlagsFromStandIn(body, &stand_in);
+    Body3d_Wake(body);
 }
 
 void World3d_ApplyAttachedComponents(Body3d *body)
@@ -249,10 +263,14 @@ void World3d_ApplyAttachedComponents(Body3d *body)
     {
         return;
     }
-    const PortalComponent *portal = EntityRegistry_GetPortal(body->id);
-    if (portal)
+    // Every component type the id has (the attach effects only add flags, so applying them again changes nothing).
+    for (int type = ENTITY_COMPONENT_NONE + 1; type <= ENTITY_COMPONENT_AMBIENCE; type++)
     {
-        World3d_ApplyAttachedComponent(body, ENTITY_COMPONENT_PORTAL, portal);
+        const void *component = EntityRegistry_GetComponent(body->id, (EntityComponentType)type);
+        if (component)
+        {
+            World3d_ApplyAttachedComponent(body, (EntityComponentType)type, component);
+        }
     }
 }
 
@@ -1073,6 +1091,13 @@ static void CollideStatic(World3d *w, const StaticWorld *world, int index)
     const float y1 = y0 + (float)space->rows;
 
     CollidePlane(w, index, (Vector3d){0.0f, 0.0f, 1.0f}, 0.0f, KEY_KIND_FLOOR, 0);
+    // The walls and blocks are the world's container, a WALL with the default mask, as in 2D (world_contacts.c): a body
+    // meets them only when its mask holds WALL and its roles are in the container's mask. The floor is the ground, which
+    // every body stands on.
+    if (!(body->flags.collision_role_mask & ENTITY_ROLE_WALL) || !(ENTITY_DEFAULT_COLLISION_ROLE_MASK & body->flags.roles))
+    {
+        return;
+    }
     CollidePlane(w, index, (Vector3d){1.0f, 0.0f, 0.0f}, x0, KEY_KIND_WALL, 0);
     CollidePlane(w, index, (Vector3d){-1.0f, 0.0f, 0.0f}, -x1, KEY_KIND_WALL, 1);
     CollidePlane(w, index, (Vector3d){0.0f, 1.0f, 0.0f}, y0, KEY_KIND_WALL, 2);
@@ -1109,6 +1134,12 @@ static void CollidePair(World3d *w, int a, int b)
 {
     const Body3d *body_a = &BODIES(w)[a];
     const Body3d *body_b = &BODIES(w)[b];
+    // The 2D rule: a pair takes part only when each one's collision mask holds the other's roles. A sensor is still
+    // reported whatever the masks (a portal clears its mask, as in 2D, and must still see what enters it).
+    if (!body_a->sensor && !body_b->sensor && !Body3d_FlagsCollide(&body_a->flags, &body_b->flags))
+    {
+        return;
+    }
     Vector3d between = VectorDiff_3d(body_a->position, body_b->position);
     float reach = Body3d_BoundingRadius(body_a) + Body3d_BoundingRadius(body_b);
     if (VectorDot_3d(between, between) >= reach * reach)
@@ -1931,7 +1962,7 @@ static bool RayHitsPrism(const Body3d *body, Ray3d ray, float *out_t)
     return true;
 }
 
-int World3d_RayCast(const World3d *world3d, Ray3d ray, bool skip_sensors, float *out_t)
+int World3d_RayCast(const World3d *world3d, Ray3d ray, EntityStatusFlags required_status, float *out_t)
 {
     if (!world3d)
     {
@@ -1942,9 +1973,9 @@ int World3d_RayCast(const World3d *world3d, Ray3d ray, bool skip_sensors, float 
     for (int i = 0; i < world3d->bodies.count; i++)
     {
         const Body3d *body = &BODIES(world3d)[i];
-        if (skip_sensors && body->sensor)
+        if ((body->flags.status_flags & required_status) != required_status)
         {
-            continue;
+            continue; // The ray passes through it (picking: not SELECTABLE)
         }
         float t = 0.0f;
         bool hit = (body->shape == BODY3D_SHAPE_SPHERE) ? RayHitsSphere(body, ray, &t) : RayHitsPrism(body, ray, &t);
@@ -1979,7 +2010,8 @@ EntityId World3d_PickBody(const Universe *u, Ray3d source_ray, float *out_t)
             continue;
         }
         float t = 0.0f;
-        int index = World3d_RayCast(world->world3d, local, false, &t);
+        // Only bodies that can be picked, as 2D picking takes only ALIVE and SELECTABLE entities.
+        int index = World3d_RayCast(world->world3d, local, ENTITY_STATUS_FLAG_ALIVE | ENTITY_STATUS_FLAG_SELECTABLE, &t);
         if (index >= 0 && t < best_t && BODIES(world->world3d)[index].id != INVALID_ENTITY_ID)
         {
             best_t = t;

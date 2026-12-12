@@ -110,7 +110,7 @@ static bool ArmBodyDrag(EntityId body_id, Vector2d pixel)
     Ray3d local;
     float t = 0.0f;
     if (!body || !World3d_RayToLocal(world, PointerRay(pixel), &local) ||
-        World3d_RayCast(world->world3d, local, false, &t) < 0)
+        World3d_RayCast(world->world3d, local, 0, &t) < 0)
     {
         return false;
     }

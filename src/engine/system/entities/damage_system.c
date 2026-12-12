@@ -61,12 +61,19 @@ static void MarkForRemoval(EntityId *list, int *count, int capacity, EntityId id
 // spared, the target loses the dealer's DamageComponent amount (defeated: removed), and the dealer is consumed.
 static void Resolve3dHit(EntityId source, EntityId target, EntityId *removals, int *removal_count, int capacity)
 {
-    if (!EntityRegistry_GetProjectile(source) || !DamageRules_OwnerAllows(source, target, false))
+    // The shot's AFFECT_OWNER capability lets it hit its own shooter, as a 2D shot's does (DamageRules_CanHit).
+    const Body3d *source_body = World3d_BodyOfId(source, NULL);
+    const bool affect_owner = source_body && (source_body->flags.capabilities & ENTITY_CAPABILITY_AFFECT_OWNER);
+    if (!EntityRegistry_GetProjectile(source) || !DamageRules_OwnerAllows(source, target, affect_owner))
     {
         return;
     }
+    // Only a DAMAGEABLE, ALIVE target loses health (IsDamageable's rule for a 2D entity); the shot is spent either way.
+    const Body3d *target_body = World3d_BodyOfId(target, NULL);
+    const bool damageable = target_body && (target_body->flags.capabilities & ENTITY_CAPABILITY_DAMAGEABLE) &&
+                            (target_body->flags.status_flags & ENTITY_STATUS_FLAG_ALIVE);
     const DamageComponent *damage = EntityRegistry_GetDamage(source);
-    if (DamageRules_ApplyToHealth(target, damage ? damage->amount : 0.0f))
+    if (damageable && DamageRules_ApplyToHealth(target, damage ? damage->amount : 0.0f))
     {
         MarkForRemoval(removals, removal_count, capacity, target);
     }

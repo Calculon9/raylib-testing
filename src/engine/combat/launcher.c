@@ -343,6 +343,15 @@ EntityId Launcher_FireBody3d(World2d *world, EntityId shooter_id, bool cursor_va
                            .mass = definition->mass,
                            .restitution = 0.3f,
                            .friction = 0.5f,
+                           // The template's flags, as a 2D shot gets them: a PROJECTILE with its collision mask,
+                           // capabilities and constraints, and the usual status less what the template clears.
+                           .has_flags = true,
+                           .flags = {.roles = ENTITY_ROLE_PROJECTILE,
+                                     .collision_role_mask = definition->collision_role_mask,
+                                     .capabilities = definition->capabilities,
+                                     .constraints = definition->constraints,
+                                     .status_flags = (ENTITY_STATUS_FLAG_ALIVE | ENTITY_STATUS_DEFAULT_PRESENTATION) &
+                                                     ~definition->status_clear},
                            .fill_colour = definition->fill_colour,
                            .line_colour = definition->line_colour};
     Body3d shot;

@@ -1062,7 +1062,8 @@ bool EntityRegistry_AttachPortal(EntityId entity_id, const PortalComponent *port
     }
     else
     {
-        // A located 3D body takes the portal's body-side effects (world3d.h); an unplaced id gets them when it is added.
+        // A located 3D body takes the portal's flags through the body lifecycle (world3d.h); an unplaced id gets them
+        // when it is added.
         World3d_ApplyAttachedComponent(World3d_BodyOfId(entity_id, NULL), ENTITY_COMPONENT_PORTAL, portal);
     }
 
@@ -1209,6 +1210,11 @@ bool EntityRegistry_AttachHealth(EntityId entity_id, const HealthComponent *heal
     {
         EntityLifecycle_ApplyAttachedComponent(entity, ENTITY_COMPONENT_HEALTH, health);
     }
+    else
+    {
+        // A located 3D body takes the same flags (DAMAGEABLE) through the body lifecycle (world3d.h).
+        World3d_ApplyAttachedComponent(World3d_BodyOfId(entity_id, NULL), ENTITY_COMPONENT_HEALTH, health);
+    }
 
     return true;
 }
@@ -1237,6 +1243,10 @@ bool EntityRegistry_RemoveHealth(EntityId entity_id)
     if (entity)
     {
         EntityLifecycle_ApplyDetachedComponent(entity, ENTITY_COMPONENT_HEALTH);
+    }
+    else
+    {
+        World3d_ApplyDetachedComponent(World3d_BodyOfId(entity_id, NULL), ENTITY_COMPONENT_HEALTH);
     }
 
     return ComponentStore_Remove(&registry.health_components, entity_id);

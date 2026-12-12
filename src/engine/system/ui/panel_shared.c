@@ -9,6 +9,7 @@
 #include "system/ui_system.h"
 #include "world/universe.h"
 #include "entities/entity_registry.h"
+#include "world/world3d.h"               // 3D bodies' flags (Body3dFlags)
 
 // ============================================================================
 // Flag families (shared read / write / walk / query)
@@ -58,7 +59,22 @@ bool PanelShared_ReadFlags(TargetRef ref, FlagFamily family, uint32_t *out)
     case FLAG_FAMILY_COLLISION_MASK:
     {
         Newtonoid2d *o = PanelShared_ResolveEntityRef(ref);
-        if (!o) return false;
+        if (!o)
+        {
+            // A 3D body carries the same five sets (body3d.h: Body3dFlags); its SLEEPING is its own sleep.
+            const Body3d *body = (ref.kind == TARGET_KIND_ENTITY) ? World3d_BodyOfId(ref.as.entity, NULL) : NULL;
+            if (!body) return false;
+            switch (family)
+            {
+            case FLAG_FAMILY_ROLE:       *out = body->flags.roles; return true;
+            case FLAG_FAMILY_CAPABILITY: *out = body->flags.capabilities; return true;
+            case FLAG_FAMILY_CONSTRAINT: *out = body->flags.constraints; return true;
+            case FLAG_FAMILY_STATUS:
+                *out = body->flags.status_flags | (body->asleep ? ENTITY_STATUS_FLAG_SLEEPING : 0u);
+                return true;
+            default:                     *out = body->flags.collision_role_mask; return true;
+            }
+        }
         switch (family)
         {
         case FLAG_FAMILY_ROLE:           *out = o->roles; return true;
@@ -99,7 +115,24 @@ bool PanelShared_WriteFlags(TargetRef ref, FlagFamily family, uint32_t value)
     case FLAG_FAMILY_COLLISION_MASK:
     {
         Newtonoid2d *o = PanelShared_ResolveEntityRef(ref);
-        if (!o) return false;
+        if (!o)
+        {
+            // A 3D body: store the set, then bring its native state in line (a sensor, held still or let go) and wake it
+            // so the change acts at once. SLEEPING is not stored (it is the body's own sleep; see ApplyFlagToTarget).
+            Body3d *body = (ref.kind == TARGET_KIND_ENTITY) ? World3d_BodyOfId(ref.as.entity, NULL) : NULL;
+            if (!body) return false;
+            switch (family)
+            {
+            case FLAG_FAMILY_ROLE:       body->flags.roles = value; break;
+            case FLAG_FAMILY_CAPABILITY: body->flags.capabilities = value; break;
+            case FLAG_FAMILY_CONSTRAINT: body->flags.constraints = value; break;
+            case FLAG_FAMILY_STATUS:     body->flags.status_flags = value & ~(uint32_t)ENTITY_STATUS_FLAG_SLEEPING; break;
+            default:                     body->flags.collision_role_mask = value; break;
+            }
+            Body3d_ApplyFlags(body);
+            Body3d_Wake(body);
+            return true;
+        }
         switch (family)
         {
         case FLAG_FAMILY_ROLE:           o->roles = value; return true;
@@ -152,9 +185,24 @@ static void PanelShared_ApplyFlagToTarget(TargetRef ref, FlagFamily family, uint
     }
     else if (family == FLAG_FAMILY_STATUS && bit == ENTITY_STATUS_FLAG_SLEEPING)
     {
-        // A status read succeeded, so the entity resolves.
+        // A status read succeeded, so the entity (or 3D body) resolves.
         Newtonoid2d *object = PanelShared_ResolveEntityRef(ref);
-        if (value)
+        Body3d *body = object ? NULL : World3d_BodyOfId(ref.as.entity, NULL);
+        if (body)
+        {
+            // A body's sleep is the solver's: put to sleep still (it wakes as a sleeping 3D body does), or woken.
+            if (value)
+            {
+                body->asleep = true;
+                body->linear_velocity = ZERO_VECTOR_3D;
+                body->angular_velocity = ZERO_VECTOR_3D;
+            }
+            else
+            {
+                Body3d_Wake(body);
+            }
+        }
+        else if (value)
         {
             ApplySleep(object);
         }

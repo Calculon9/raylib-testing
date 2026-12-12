@@ -142,7 +142,11 @@ bool Body3d_Make(const Body3dParams *params, Body3d *out)
     body.angular_velocity = params->angular_velocity;
     body.restitution = params->restitution;
     body.friction = params->friction;
-    body.sensor = params->sensor;
+    body.flags = params->has_flags ? params->flags : Body3d_DefaultFlags();
+    if (params->sensor)
+    {
+        body.flags.capabilities |= ENTITY_CAPABILITY_SENSOR;
+    }
     body.fill_colour = params->fill_colour;
     body.line_colour = params->line_colour;
     body.emissive = (isfinite(params->emissive) && params->emissive > 0.0f) ? params->emissive : 0.0f;
@@ -215,8 +219,55 @@ bool Body3d_Make(const Body3dParams *params, Body3d *out)
         body.inv_mass = 1.0f / m;
         body.inv_inertia_local = inverse;
     }
+    // Its native state from its flags (a sensor, held still); a body just made is never held, so nothing is rebuilt.
+    Body3d_ApplyFlags(&body);
     *out = body;
     return true;
+}
+
+Body3dFlags Body3d_DefaultFlags(void)
+{
+    return (Body3dFlags){.roles = ENTITY_ROLE_NEWTONOID,
+                         .collision_role_mask = ENTITY_DEFAULT_COLLISION_ROLE_MASK,
+                         .capabilities = ENTITY_CAPABILITY_NONE,
+                         .constraints = ENTITY_CONSTRAINT_NONE,
+                         .status_flags = ENTITY_STATUS_FLAG_ALIVE | ENTITY_STATUS_DEFAULT_PRESENTATION};
+}
+
+void Body3d_ApplyFlags(Body3d *body)
+{
+    if (!body)
+    {
+        return;
+    }
+    body->sensor = (body->flags.capabilities & ENTITY_CAPABILITY_SENSOR) ||
+                   (body->flags.constraints & ENTITY_CONSTRAINT_NO_CONTACT_RESPONSE);
+    if (body->flags.constraints & (ENTITY_CONSTRAINT_STATIC | ENTITY_CONSTRAINT_PINNED))
+    {
+        // Held: nothing moves it and gravity does not pull it. Its mass stays, for when it is let go.
+        body->inv_mass = 0.0f;
+        body->inv_inertia_local = (Basis3d){{0}};
+        body->linear_velocity = ZERO_VECTOR_3D;
+        body->angular_velocity = ZERO_VECTOR_3D;
+        return;
+    }
+    if (body->inv_mass <= 0.0f && body->mass > 0.0f)
+    {
+        // Let go: its mass properties made again from its kept mass and shape (the fresh body is not held, so this
+        // does not come back here).
+        const Body3dParams params = Body3d_ParamsOf(body);
+        Body3d fresh;
+        if (Body3d_Make(&params, &fresh))
+        {
+            body->inv_mass = fresh.inv_mass;
+            body->inv_inertia_local = fresh.inv_inertia_local;
+        }
+    }
+}
+
+bool Body3d_FlagsCollide(const Body3dFlags *a, const Body3dFlags *b)
+{
+    return (a->collision_role_mask & b->roles) && (b->collision_role_mask & a->roles);
 }
 
 Basis3d Body3d_WorldInverseInertia(const Body3d *body)
@@ -326,7 +377,8 @@ Body3dParams Body3d_ParamsOf(const Body3d *body)
                            .mass = body->mass,
                            .restitution = body->restitution,
                            .friction = body->friction,
-                           .sensor = body->sensor,
+                           .has_flags = true, // The flags hold its sensor (the native field is derived)
+                           .flags = body->flags,
                            .fill_colour = body->fill_colour,
                            .line_colour = body->line_colour,
                            .emissive = body->emissive};

@@ -899,6 +899,11 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
             Gfx3d_SetLight(body_light);
             current = body_light;
         }
+        // A hidden body (VISIBLE cleared) draws nothing, as a hidden 2D entity; it still simulates and can be picked.
+        if (!(body->flags.status_flags & ENTITY_STATUS_FLAG_VISIBLE))
+        {
+            continue;
+        }
         // A sprite with a texture replaces the whole body, as it does a 2D entity's.
         const SpriteComponent *sprite = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(body->id) : NULL;
         if (SpriteComponent_HasTexture(sprite))

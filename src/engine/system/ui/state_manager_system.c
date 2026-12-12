@@ -2581,15 +2581,15 @@ static void StateManager_ApplyLayout(void)
     PanelShared_HeaderSetTint(&s_sm_ui.header, multi);
 
     // Tab row: always shown. In multi-select the SHAPE and TREE tabs are hidden (single-entity views). A 3D body has no
-    // 2D flags or outline, so it also hides ATTRI and SHAPE (its look is on its PHYS card).
-    SetEnabledState(s_sm_selector->buttons[SM_VIEW_FLAGS], !body);
+    // 2D outline, so it also hides SHAPE (its look is on its PHYS card); its FLAGS are the same sets as an entity's.
+    SetEnabledState(s_sm_selector->buttons[SM_VIEW_FLAGS], true);
     SetEnabledState(s_sm_selector->buttons[SM_VIEW_SHAPE], !multi && !body);
     SetEnabledState(s_sm_selector->buttons[SM_VIEW_TREE], !multi);
 
-    // Shown view: the remembered tab, clamped to the bulk-capable tabs in multi-select (and to PHYS / COMP / TREE
-    // for a 3D body).
+    // Shown view: the remembered tab, clamped to the bulk-capable tabs in multi-select (and away from SHAPE for a 3D
+    // body).
     int desired = s_sm_entity_tab;
-    if ((multi && desired > SM_VIEW_COMP) || (body && (desired == SM_VIEW_FLAGS || desired == SM_VIEW_SHAPE)))
+    if ((multi && desired > SM_VIEW_COMP) || (body && desired == SM_VIEW_SHAPE))
     {
         desired = SM_VIEW_PHYS;
     }

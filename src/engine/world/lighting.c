@@ -232,7 +232,9 @@ static bool ShadowCasterOfBody(const Body3d *body, Vector2d centre, float height
 {
     Vector2d offset = {body->position.x - centre.x, body->position.y - centre.y};
     float reach = radius + Body3d_BoundingRadius(body);
-    if (body->sensor || (offset.x * offset.x) + (offset.y * offset.y) > reach * reach)
+    // A sensor or a hidden body (VISIBLE cleared, as for a 2D entity) casts no shadow.
+    if (body->sensor || !(body->flags.status_flags & ENTITY_STATUS_FLAG_VISIBLE) ||
+        (offset.x * offset.x) + (offset.y * offset.y) > reach * reach)
     {
         return false;
     }

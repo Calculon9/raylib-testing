@@ -75,7 +75,7 @@ EntityId EntityFactory_Spawn(World2d *world, const EntityCreateParams *params, E
 // `ground_point`. Its shape follows its extrusion (a SPHERE profile: a ball as wide as the footprint's smaller extent;
 // otherwise its footprint as a hull at its extrusion height, or as tall as the footprint's smaller extent without
 // one); its rotation is a turn about z, its velocity and spin carry over in the floor plane, and its mass, materials,
-// colours and SENSOR capability are kept. False when its outline is unusable. Used when an entity is moved into a 3D
+// colours and flags (all five sets, less the transient sleep and landing state) are kept. False when its outline is unusable. Used when an entity is moved into a 3D
 // world (MoveObjectBetweenWorlds), the one way an entity becomes a body.
 bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, Vector2d ground_point, struct Body3dParams *out);
 

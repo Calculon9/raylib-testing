@@ -34,7 +34,7 @@ bool PortalSystem_LinkPair(EntityId first_portal_id, EntityId second_portal_id);
 
 // Check the portal and entrant rules that are independent of world ownership: the entrant is a live object other
 // than the portal, is not itself a portal, is not on the portal's cooldown, and has one of the portal's entrant roles
-// (a 3D body counts as a PROJECTILE when it has a ProjectileComponent, else a NEWTONOID).
+// (a 3D body's roles are its own flags, as an entity's are).
 bool PortalSystem_IsEntityEligible(EntityId portal_id, EntityId entrant_id);
 
 // Update cooldown state for all portal entities in a world. Called once per frame during system updates.

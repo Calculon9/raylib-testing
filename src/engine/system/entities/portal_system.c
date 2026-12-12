@@ -16,9 +16,9 @@ typedef struct PortalPlace
     EntityId world_id;             // The world holding it
     Vector2d position;             // World-local (a body's centre seen from above)
     EntityId parent_id;            // An entity's parent; a body's world (bodies have no parent)
-    EntityRoleFlags roles;         // An entity's roles; a body's derived ones (see PortalSystem_IsEntityEligible)
-    EntityRoleFlags collision_mask; // An entity's collision role mask (restored after the move); ENTITY_ROLE_NONE for a body
-    bool alive;                    // An entity's ALIVE flag; a located body is alive
+    EntityRoleFlags roles;          // Its roles (an entity's or a body's)
+    EntityRoleFlags collision_mask; // Its collision role mask (restored on an entity after the move)
+    bool alive;                     // Its ALIVE status flag
 } PortalPlace;
 
 // Find `id` as a 2D entity or a 3D body and fill *out. False when it is neither.
@@ -42,15 +42,13 @@ static bool PortalSystem_Locate(const Universe *universe, EntityId id, PortalPla
     {
         return false;
     }
-    // A body carries no role flags: a shot (it has a ProjectileComponent) counts as a PROJECTILE, anything else as a
-    // NEWTONOID, the roles a 2D shot and a 2D body have.
-    const EntityRoleFlags roles = EntityRegistry_GetProjectile(id) ? ENTITY_ROLE_PROJECTILE : ENTITY_ROLE_NEWTONOID;
+    // A body carries the same flags as an entity (body3d.h: Body3dFlags).
     *out = (PortalPlace){.world_id = body_world->grid_space.object.id,
                          .position = {body->position.x, body->position.y},
                          .parent_id = body_world->grid_space.object.id,
-                         .roles = roles,
-                         .collision_mask = ENTITY_ROLE_NONE,
-                         .alive = true};
+                         .roles = body->flags.roles,
+                         .collision_mask = body->flags.collision_role_mask,
+                         .alive = (body->flags.status_flags & ENTITY_STATUS_FLAG_ALIVE) != 0};
     return true;
 }
 

@@ -282,10 +282,19 @@ bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, Vector2d ground_poi
     params.orientation = Quaternion_FromAxisAngle((Vector3d){0.0f, 0.0f, 1.0f}, entity->rotation);
     params.linear_velocity = (Vector3d){entity->velocity.x, entity->velocity.y, 0.0f};
     params.angular_velocity = (Vector3d){0.0f, 0.0f, entity->angular_velocity};
-    params.mass = (entity->constraints & ENTITY_CONSTRAINT_STATIC) ? 0.0f : entity->mass;
+    // Its mass is kept: a STATIC (or PINNED) entity becomes a body held still by the same flag (Body3d_ApplyFlags).
+    params.mass = entity->mass;
     params.restitution = entity->restitution;
     params.friction = entity->friction;
-    params.sensor = (entity->capabilities & ENTITY_CAPABILITY_SENSOR) != 0;
+    // Its flags as they are (the same five sets), less the 2D engine's transient sleep and landing state.
+    params.has_flags = true;
+    params.flags = (Body3dFlags){
+        .roles = entity->roles,
+        .collision_role_mask = entity->collision_role_mask,
+        .capabilities = entity->capabilities,
+        .constraints = entity->constraints,
+        .status_flags = entity->status_flags &
+                        ~(uint32_t)(ENTITY_STATUS_FLAG_SLEEPING | ENTITY_STATUS_FLAG_WOKEN | ENTITY_STATUS_FLAG_LANDED)};
     params.fill_colour = entity->fill_colour;
     params.line_colour = entity->line_colour;
     params.emissive = entity->emissive;
@@ -393,13 +402,15 @@ Newtonoid2d *EntityFactory_EntityOfBody3d(const Body3d *body, Vector2d anchor, E
     entity->fill_colour = body->fill_colour;
     entity->line_colour = body->line_colour;
     entity->emissive = Newtonoid_ClampEmissive(body->emissive);
+    // Its flags as they are (the same five sets), and a body with no mass is a STATIC entity.
+    entity->roles = body->flags.roles;
+    entity->collision_role_mask = body->flags.collision_role_mask;
+    entity->capabilities = body->flags.capabilities;
+    entity->constraints = body->flags.constraints;
+    entity->status_flags = body->flags.status_flags;
     if (body->mass <= 0.0f)
     {
         entity->constraints |= ENTITY_CONSTRAINT_STATIC;
-    }
-    if (body->sensor)
-    {
-        entity->capabilities |= ENTITY_CAPABILITY_SENSOR;
     }
     // The solid it was, for its 2.5D look (attached by the caller only when the id has no extrusion of its own).
     *out_extrusion = (ExtrusionComponentParams){

@@ -25,6 +25,7 @@ a body's state (contacts, warm starts, touches) is rebuilt by the first step aft
 #include "world/world.h"
 #include "world/world3d.h"
 #include "entities/entity_registry.h"
+#include "entities/prefab_json.h" // Flag names (EntityRoleFlags_ToNames and the rest), as the entity codec writes them
 
 // The scene name of each body shape (Body3dShape order).
 static const char *const s_shape_names[BODY3D_SHAPE_COUNT] = {"sphere", "box", "hull"};
@@ -91,10 +92,24 @@ static void WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
     SceneWrite_Float(ctx, body->restitution);
     SceneWrite_Printf(ctx, ",\"friction\":");
     SceneWrite_Float(ctx, body->friction);
-    if (body->sensor)
-    {
-        SceneWrite_Printf(ctx, ",\"sensor\":true");
-    }
+    // Its flags as a 2D entity's are written (SceneEntityCodec_Write): the same keys and lower-case names, so a sensor
+    // is its SENSOR capability (the older "sensor" key is still read).
+    const char *names[16];
+    size_t count = EntityRoleFlags_ToNames(body->flags.roles, names, sizeof names / sizeof names[0]);
+    SceneWrite_Printf(ctx, ",\"roles\":");
+    SceneWrite_NameArray(ctx, names, count);
+    count = EntityRoleFlags_ToNames(body->flags.collision_role_mask, names, sizeof names / sizeof names[0]);
+    SceneWrite_Printf(ctx, ",\"collides_with\":");
+    SceneWrite_NameArray(ctx, names, count);
+    count = EntityCapabilityFlags_ToNames(body->flags.capabilities, names, sizeof names / sizeof names[0]);
+    SceneWrite_Printf(ctx, ",\"capabilities\":");
+    SceneWrite_NameArray(ctx, names, count);
+    count = EntityConstraintFlags_ToNames(body->flags.constraints, names, sizeof names / sizeof names[0]);
+    SceneWrite_Printf(ctx, ",\"constraints\":");
+    SceneWrite_NameArray(ctx, names, count);
+    SceneWrite_Printf(ctx, ",\"visible\":%s,\"selectable\":%s",
+                      (body->flags.status_flags & ENTITY_STATUS_FLAG_VISIBLE) ? "true" : "false",
+                      (body->flags.status_flags & ENTITY_STATUS_FLAG_SELECTABLE) ? "true" : "false");
     if (body->asleep)
     {
         SceneWrite_Printf(ctx, ",\"asleep\":true");
@@ -215,7 +230,28 @@ static bool ParseBody(SceneLoadCtx *ctx, const cJSON *json, SceneBody3dRecord *o
     {
         return SceneLoad_Fail(ctx, "3d body %d has an invalid field", out->sid);
     }
-    p->sensor = sensor;
+    p->sensor = sensor; // The older key: adds the SENSOR capability
+    // Its flags, as a 2D entity's are read (absent: a new body's defaults, so older files load as they did).
+    unsigned roles = 0, collides_with = 0, capabilities = 0, constraints = 0;
+    bool visible = true, selectable = true;
+    int unknown = 0;
+    const Body3dFlags defaults = Body3d_DefaultFlags();
+    if (!SceneJson_Flags(json, "roles", SceneFlag_Role, defaults.roles, &roles, &unknown) ||
+        !SceneJson_Flags(json, "collides_with", SceneFlag_Role, defaults.collision_role_mask, &collides_with, &unknown) ||
+        !SceneJson_Flags(json, "capabilities", SceneFlag_Capability, defaults.capabilities, &capabilities, &unknown) ||
+        !SceneJson_Flags(json, "constraints", SceneFlag_Constraint, defaults.constraints, &constraints, &unknown) ||
+        !SceneJson_Bool(json, "visible", &visible, true) || !SceneJson_Bool(json, "selectable", &selectable, true))
+    {
+        return SceneLoad_Fail(ctx, "3d body %d has invalid flags", out->sid);
+    }
+    p->has_flags = true;
+    p->flags = (Body3dFlags){.roles = (EntityRoleFlags)roles,
+                             .collision_role_mask = (EntityRoleFlags)collides_with,
+                             .capabilities = (EntityCapabilityFlags)capabilities,
+                             .constraints = (EntityConstraintFlags)constraints,
+                             .status_flags = (EntityStatusFlags)(ENTITY_STATUS_FLAG_ALIVE |
+                                                                 (visible ? ENTITY_STATUS_FLAG_VISIBLE : 0) |
+                                                                 (selectable ? ENTITY_STATUS_FLAG_SELECTABLE : 0))};
     // The orientation must be a rotation (unit, within rounding).
     out->orientation = (Quaternion3d){rot[0], rot[1], rot[2], rot[3]};
     float length_sq = (rot[0] * rot[0]) + (rot[1] * rot[1]) + (rot[2] * rot[2]) + (rot[3] * rot[3]);

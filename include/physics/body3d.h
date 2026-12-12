@@ -19,10 +19,30 @@ and inertia. A body's position is its centre of mass (a hull's footprint is move
 #include <stdbool.h>
 #include "common/common.h"     // ColourRgba
 #include "entities/entity_id.h" // EntityId
+#include "entities/entity_flags.h" // The flag sets a body carries, as a 2D entity does
 #include "math/cvectors3d.h"
 
 // Most corners of a hull's footprint (a 16-sided prism is a good cylinder).
 #define BODY3D_MAX_HULL_POINTS 16
+
+// The flags a body carries: the same five sets as a 2D entity (entity_flags.h), with the same meaning, so the FLAGS
+// tab, the conversions and the save file treat both kinds alike. A pair of bodies collides only when each one's
+// collision_role_mask holds the other's roles (sensors are still reported); the static world's walls and blocks count
+// as ENTITY_ROLE_WALL. Some bits have native state on a body, which Body3d_ApplyFlags derives from them: SENSOR or
+// NO_CONTACT_RESPONSE make it a sensor; STATIC or PINNED hold it still (no inverse mass or inertia, its mass kept).
+// SLEEPING is not stored here: it is the body's own `asleep` (the solver's sleep).
+typedef struct Body3dFlags
+{
+    EntityRoleFlags roles;
+    EntityRoleFlags collision_role_mask;
+    EntityCapabilityFlags capabilities;
+    EntityConstraintFlags constraints;
+    EntityStatusFlags status_flags;
+} Body3dFlags;
+
+// The flags of a new body when none are given: those of a new 2D entity (a NEWTONOID colliding with the default
+// roles, ALIVE, VISIBLE and SELECTABLE).
+Body3dFlags Body3d_DefaultFlags(void);
 
 // The shape of a body.
 typedef enum Body3dShape
@@ -51,7 +71,8 @@ typedef struct Body3d
     Basis3d inv_inertia_local; // Inverse inertia tensor about the body's own axes; all zero = static
     float restitution;          // 0 .. 1
     float friction;             // Coulomb coefficient, >= 0
-    bool sensor;                // Touches are reported (world3d.h events) but never pushed apart
+    Body3dFlags flags;          // Roles, collision mask, capabilities, constraints and status (see Body3dFlags)
+    bool sensor;                // Derived from `flags` (Body3d_ApplyFlags): touches are reported but never pushed apart
     bool asleep;                // Resting with its island: not moved and not solved until something wakes it
     float sleep_timer;          // Seconds it has been slow enough to sleep
     ColourRgba fill_colour;
@@ -73,7 +94,9 @@ typedef struct Body3dParams
     float mass;            // > 0, or 0 for a static body
     float restitution;
     float friction;
-    bool sensor;
+    bool sensor;           // Adds the SENSOR capability to the flags
+    bool has_flags;        // `flags` is set; false gives Body3d_DefaultFlags (so params that never mention flags work)
+    Body3dFlags flags;
     ColourRgba fill_colour;
     ColourRgba line_colour;
     float emissive;        // As in Body3d (0 = lit as usual)
@@ -85,6 +108,15 @@ typedef struct Body3dParams
 // is then where that centroid goes). False (and *out untouched) when the shape, a size, a hull footprint (fewer than
 // three corners, no area), the mass or a material value is invalid or not finite.
 bool Body3d_Make(const Body3dParams *params, Body3d *out);
+
+// Bring the body's native state in line with its flags: `sensor` is the SENSOR capability or the NO_CONTACT_RESPONSE
+// constraint; STATIC or PINNED hold it still (no inverse mass or inertia, no motion; its mass kept), and without them a
+// held body (zero inverse mass, mass above 0) has its mass properties worked out again. Call after changing `flags`.
+void Body3d_ApplyFlags(Body3d *body);
+
+// Whether a pair of bodies takes part in each other's contacts by their roles and masks (each one's
+// collision_role_mask holds the other's roles), the 2D rule.
+bool Body3d_FlagsCollide(const Body3dFlags *a, const Body3dFlags *b);
 
 // The body's world-space inverse inertia tensor: R * I^-1 * R^T.
 Basis3d Body3d_WorldInverseInertia(const Body3d *body);

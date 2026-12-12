@@ -202,9 +202,10 @@ void World3d_Update(struct World2d *world, float frame_dt);
 Matrix4x4 World3d_LocalToRootMatrix(const struct World2d *world);
 
 // The first body the ray `ray` (world-local; its direction need not be unit) passes into, at origin + t * direction
-// with t >= 0: returns its index and writes t, or -1 when it misses every body. Sensors are skipped when
-// `skip_sensors`. Sphere: the quadratic; box and hull: the ray clipped by each face plane of the prism.
-int World3d_RayCast(const World3d *world3d, Ray3d ray, bool skip_sensors, float *out_t);
+// with t >= 0: returns its index and writes t, or -1 when it misses every body. Bodies lacking any status bit of
+// `required_status` are passed through (0: none are). Sphere: the quadratic; box and hull: the ray clipped by each
+// face plane of the prism.
+int World3d_RayCast(const World3d *world3d, Ray3d ray, EntityStatusFlags required_status, float *out_t);
 
 // A source-space ray (Camera_ScreenRay) in `world`'s local space. The direction is not renormalised, so origin +
 // t * direction is the same point in both spaces for every t. False when the world's placement cannot be inverted.
