@@ -559,6 +559,17 @@ EntityDescription EntityRegistry_Describe(const Newtonoid2d *object)
 // Generic Component Dispatchers
 // ============================================================================
 
+EntityComponentTarget EntityRegistry_TargetOf(EntityId entity_id)
+{
+    if (EntityRegistry_HasComponent(entity_id, ENTITY_COMPONENT_WORLD))
+    {
+        return COMPONENT_TARGET_WORLD;
+    }
+    // A located 3D body; anything else (a 2D entity, or an id not placed yet, as the factory and loader attach before
+    // placing) counts as an entity.
+    return EntityRegistry_GetBody3dLocation(entity_id, NULL, NULL) ? COMPONENT_TARGET_BODY : COMPONENT_TARGET_ENTITY;
+}
+
 // Attach component data of the specified EntityComponentType to an EntityId. A component that does not apply to the
 // id's kind (a world, which carries the WORLD tag, or a plain entity; see EntityComponent_AppliesTo) is refused. The
 // WORLD tag itself is attached directly by world creation and is exempt.
@@ -570,10 +581,7 @@ bool EntityRegistry_AttachComponent(EntityId entity_id, EntityComponentType type
     }
     if (type != ENTITY_COMPONENT_WORLD)
     {
-        EntityComponentTarget kind = EntityRegistry_HasComponent(entity_id, ENTITY_COMPONENT_WORLD)
-                                         ? COMPONENT_TARGET_WORLD
-                                         : COMPONENT_TARGET_ENTITY;
-        if (!(EntityComponent_AppliesTo(type) & kind))
+        if (!(EntityComponent_AppliesTo(type) & EntityRegistry_TargetOf(entity_id)))
         {
             return false;
         }

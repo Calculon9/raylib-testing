@@ -1831,6 +1831,10 @@ void World3d_Update(World2d *world, float frame_dt)
     {
         return;
     }
+    // The static world's material is read from the world every update, as its gravity is below, so an edit in the World
+    // Manager (Restitution, Friction) applies at once.
+    w->restitution = world->grid_space.object.restitution;
+    w->friction = world->grid_space.object.friction;
     StaticWorld surroundings = {&world->grid_space.space, world->grid_space.space.grid_origin.x,
                                 world->grid_space.space.grid_origin.y, w->restitution, w->friction};
     // The 2D world's two pulls: in-plane along +y, and the height pull, which in 3D is along -z.

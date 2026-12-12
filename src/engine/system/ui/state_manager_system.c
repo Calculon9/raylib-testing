@@ -1500,7 +1500,9 @@ static FlagTally StateManager_TallyComponent(EntityComponentType type)
             continue;
         }
         EntityId id = StateManager_LiveEntityId(ref); // A 2D entity or a 3D body
-        if (id == INVALID_ENTITY_ID)
+        // Only objects the type applies to count (a body takes no ROTOR, GEAR or EXTRUSION): the cards and the bulk
+        // ADD / REMOVE both follow this tally, so neither offers a component to an object that cannot take it.
+        if (id == INVALID_ENTITY_ID || !(EntityComponent_AppliesTo(type) & EntityRegistry_TargetOf(id)))
         {
             continue;
         }
@@ -1647,9 +1649,10 @@ static void StateManager_ApplyComponentToSelection(EntityComponentType type, boo
             continue;
         }
         EntityId id = StateManager_LiveEntityId(ref); // A 2D entity or a 3D body
-        if (id == INVALID_ENTITY_ID || EntityRegistry_HasComponent(id, type) == present)
+        if (id == INVALID_ENTITY_ID || !(EntityComponent_AppliesTo(type) & EntityRegistry_TargetOf(id)) ||
+            EntityRegistry_HasComponent(id, type) == present)
         {
-            continue;
+            continue; // Stale, not applicable to this object's kind (as StateManager_TallyComponent), or already so
         }
         if (present)
         {
@@ -2389,6 +2392,7 @@ static void RefreshComponentsView(EntityId object_id)
     }
 
     int attached_count = 0;
+    int available_count = 0;
     for (size_t i = 0; i < ARRAY_COUNT(s_sm_ui.comp_sections); i++)
     {
         StateManagerComponentSection *section = &s_sm_ui.comp_sections[i];
@@ -2398,10 +2402,13 @@ static void RefreshComponentsView(EntityId object_id)
         bool attached = tally.on > 0;
         bool all_on = (PanelShared_TriState(tally.applicable, tally.on) == 1);
         bool multi = tally.applicable > 1;
+        // A type that applies to none of the selection (a ROTOR for a lone 3D body) shows neither card.
+        bool applicable = tally.applicable > 0;
 
-        // Exactly one of the two cards is shown for each type.
+        // Exactly one of the two cards is shown for each applicable type.
         SetEnabledState(section->section, attached);
-        SetEnabledState(section->avail_row, !attached);
+        SetEnabledState(section->avail_row, applicable && !attached);
+        available_count += (applicable && !attached) ? 1 : 0;
 
         if (!attached)
         {
@@ -2445,7 +2452,7 @@ static void RefreshComponentsView(EntityId object_id)
 
     // Empty-state lines for a half with no cards.
     SetEnabledState(s_sm_ui.comp_attached_empty, attached_count == 0);
-    SetEnabledState(s_sm_ui.comp_avail_empty, attached_count == SM_COMP_SECTION_COUNT);
+    SetEnabledState(s_sm_ui.comp_avail_empty, available_count == 0);
 }
 // Refresh the GEOMETRY view (v1): the selected object's surface-vector count and its per-vertex
 // LOCAL vectors. Reads surface.surface_vectors directly (the same LArray the in-world drag editor

@@ -99,18 +99,23 @@ typedef enum EntityComponentType
 // Highest valid component type, for iteration bounds (e.g. EntityRegistry_Describe).
 #define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_AMBIENCE
 
-// What a component can be attached to: a plain entity, a world (its EntityId), or both.
+// What a component can be attached to: a plain 2D entity, a world (its EntityId), a 3D body (world3d.h), or a mix.
 typedef enum EntityComponentTarget
 {
     COMPONENT_TARGET_ENTITY = 1 << 0,
     COMPONENT_TARGET_WORLD = 1 << 1,
-    COMPONENT_TARGET_BOTH = COMPONENT_TARGET_ENTITY | COMPONENT_TARGET_WORLD
+    COMPONENT_TARGET_BODY = 1 << 2,
+    COMPONENT_TARGET_OBJECT = COMPONENT_TARGET_ENTITY | COMPONENT_TARGET_BODY, // A 2D entity or a 3D body
+    COMPONENT_TARGET_BOTH = COMPONENT_TARGET_ENTITY | COMPONENT_TARGET_WORLD,
+    COMPONENT_TARGET_ALL = COMPONENT_TARGET_OBJECT | COMPONENT_TARGET_WORLD
 } EntityComponentTarget;
 
 // Which targets a component type applies to. Worlds are entities too (their id carries the WORLD tag), so a world can
 // hold components; this table keeps each kind to what makes sense for it. LIGHT on a world is the world's own global
-// light (a SUN); AMBIENCE is a world's ambient light. The COMP views list only what applies to their target, and
-// EntityRegistry_AttachComponent refuses the rest.
+// light (a SUN); AMBIENCE is a world's ambient light. ROTOR and GEAR are 2D mechanisms, and EXTRUSION is a 2D entity's
+// solid (a body's solid is its own shape, edited on the 3D Body card), so a body takes none of them; an EXTRUSION an
+// entity already had stays with its id as data, for when it becomes an entity again. The COMP views list only what
+// applies to their target (EntityRegistry_TargetOf), and EntityRegistry_AttachComponent refuses the rest.
 static inline EntityComponentTarget EntityComponent_AppliesTo(EntityComponentType type)
 {
     switch (type)
@@ -119,9 +124,13 @@ static inline EntityComponentTarget EntityComponent_AppliesTo(EntityComponentTyp
     case ENTITY_COMPONENT_AMBIENCE:
         return COMPONENT_TARGET_WORLD;
     case ENTITY_COMPONENT_LIGHT:
-        return COMPONENT_TARGET_BOTH;
-    default:
+        return COMPONENT_TARGET_ALL;
+    case ENTITY_COMPONENT_ROTOR:
+    case ENTITY_COMPONENT_GEAR:
+    case ENTITY_COMPONENT_EXTRUSION:
         return COMPONENT_TARGET_ENTITY;
+    default:
+        return COMPONENT_TARGET_OBJECT;
     }
 }
 

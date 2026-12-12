@@ -83,8 +83,8 @@ bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, Vector2d ground_poi
 // world-local point `anchor`. Its outline is the body's own footprint turned by its turn about z while the body is
 // upright (a ball: a 32-sided circle), else the body's outline seen from above; its velocity and spin in the floor
 // plane, mass (a static body: a STATIC entity), restitution, friction, colours, glow and SENSOR carry over.
-// *out_extrusion receives the solid it was (its height; a ball: a SPHERE profile), for the caller to attach when the
-// id has no extrusion of its own. Nothing is registered: the caller adds the entity to a world (AddObjectToWorld) or
+// *out_extrusion receives the solid it was (its height; a ball: a SPHERE profile), for the caller to give the entity's
+// extrusion (a body takes no EXTRUSION of its own: its shape is its solid). Nothing is registered: the caller adds the entity to a world (AddObjectToWorld) or
 // frees it. NULL when the outline is unusable.
 Newtonoid2d *EntityFactory_EntityOfBody3d(const struct Body3d *body, Vector2d anchor,
                                           ExtrusionComponentParams *out_extrusion);

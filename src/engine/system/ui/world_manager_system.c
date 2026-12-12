@@ -303,14 +303,14 @@ static BindingValue WorldManager_QueryHeader(const WMTargets *targets, bool want
         }
         else if (root)
         {
-            snprintf(out, out_bytes, "objects %d", (int)world->objects.count);
+            snprintf(out, out_bytes, "objects %d", World_ObjectCount(world));
         }
         else
         {
             snprintf(out, out_bytes, "%d/%d  res %dx%d  objects %d",
                      Universe_GetWorldIndexById(&G_Universe, world_id) + 1, GetWorldCount(),
                      (int)world->grid_space.space.columns, (int)world->grid_space.space.rows,
-                     (int)world->objects.count);
+                     World_ObjectCount(world));
         }
     }
     else
@@ -357,7 +357,7 @@ static BindingValue WorldManager_QueryWorldField(const WMTargets *targets, WMFie
     }
     if (field == WM_FIELD_OBJECTS)
     {
-        return (BindingValue){ .type = BIND_INT, .as.i = (int)world->objects.count };
+        return (BindingValue){ .type = BIND_INT, .as.i = World_ObjectCount(world) };
     }
     // The root world has no placement in a parent and no body of its own (restitution, friction), so those read
     // "N/A". Its resolution, basis and gravities are real and show read-only (the fields are locked for the root).

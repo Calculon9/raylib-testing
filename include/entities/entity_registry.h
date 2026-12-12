@@ -77,6 +77,10 @@ EntityDescription EntityRegistry_Describe(const Newtonoid2d *object);
 // Returns false if parameters are invalid, or if a component of this type is already attached.
 bool EntityRegistry_AttachComponent(EntityId entity_id, EntityComponentType type, const void *component_data);
 
+// The kind of target an id is, for EntityComponent_AppliesTo: a WORLD (its id carries the WORLD tag), a located 3D
+// BODY, else an ENTITY (a 2D entity, or an id not yet placed in a world).
+EntityComponentTarget EntityRegistry_TargetOf(EntityId entity_id);
+
 // Retrieve a pointer to the component data attached to an EntityId, or NULL if not attached.
 void *EntityRegistry_GetComponent(EntityId entity_id, EntityComponentType type);
 

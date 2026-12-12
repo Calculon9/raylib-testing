@@ -17,7 +17,8 @@ UNIVERSE MODULE
 #include "camera/camera.h"
 #include "entities/entity_registry.h"
 #include "entities/health.h"
-#include "world/world3d.h" // World3d_AttachToWorld (a new world of kind 3D)
+#include "world/world3d.h" // World3d_AttachToWorld (a new world of kind 3D), its starter bodies
+#include "entities/entity_factory.h" // EntityFactory_Body3dParamsOf (a 3D world's starter objects as bodies)
 
 Universe G_Universe = {0};
 extern ColourRgba camera_marker_colour;
@@ -84,6 +85,8 @@ static bool CreateAndBindWorld(Universe *u, GridSpace2d space_g, float gravity, 
     return true;
 }
 
+// Place `requested_count` starter objects (small six-sided bodies with default health, thrown in random directions) at
+// random free spots of a new world: 2D entities in a 2D world, the 3D bodies they map to in a 3D world.
 static void PopulateStarterObjects(World2d *world, int requested_count)
 {
     int object_count = requested_count;
@@ -134,8 +137,42 @@ static void PopulateStarterObjects(World2d *world, int requested_count)
                     break;
                 }
             }
+            // A 3D world's objects are its bodies: kept apart by their reach seen from above.
+            for (int body_index = 0; world->world3d && body_index < World3d_BodyCount(world->world3d); body_index++)
+            {
+                const Body3d *existing = &World3d_Bodies(world->world3d)[body_index];
+                const float dx = existing->position.x - object_coords.x;
+                const float dy = existing->position.y - object_coords.y;
+                const float reach = Body3d_BoundingRadius(existing) + half_width;
+                if ((dx * dx) + (dy * dy) < reach * reach)
+                {
+                    overlaps_existing = true;
+                    break;
+                }
+            }
 
-            if (!overlaps_existing)
+            if (!overlaps_existing && world->kind == WORLD_KIND_3D)
+            {
+                // A 3D world: the same object as the 3D body it maps to (as an entity moved into the world becomes),
+                // its id and default health kept. The 2D entity itself is never stored, so its outline is freed here.
+                Body3dParams body_params;
+                Body3d body;
+                if (EntityRegistry_AssignIdWithDefaultHealth(&object))
+                {
+                    if (EntityFactory_Body3dParamsOf(&object, object_coords, &body_params) &&
+                        Body3d_Make(&body_params, &body) &&
+                        World3d_AddBodyWithId(world, &body, object.id) != INVALID_ENTITY_ID)
+                    {
+                        placed = true;
+                    }
+                    else
+                    {
+                        EntityRegistry_ReleaseId(object.id);
+                    }
+                }
+                ClearLArray(&object.surface.surface_vectors);
+            }
+            else if (!overlaps_existing)
             {
                 // Allocate the id and attach default health in one step; unwind if the add fails.
                 if (EntityRegistry_AssignIdWithDefaultHealth(&object))
@@ -729,8 +766,8 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
         return INVALID_ENTITY_ID;
     }
 
-    // The engine of the world, fixed now: a 3D world simulates 3D bodies (and so takes no 2D starter objects or camera
-    // marker, which AddObjectToWorld refuses for it).
+    // The engine of the world, fixed now: a 3D world simulates 3D bodies (and so takes no camera marker, which
+    // AddObjectToWorld refuses for it; its starter objects are made bodies).
     if (u->next_kind == WORLD_KIND_3D && !World3d_AttachToWorld(new_world))
     {
         LOG_WARN("Universe_CreateWorld: the world could not be made 3D; it is a 2D world.\n");
@@ -744,7 +781,7 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
     // Advance the default spawn so the next world is offset by default.
     u->next_spawn = VectorSum_2d(u->next_spawn, u->spawn_step);
 
-    // The camera marker and starter objects are 2D entities: a 3D world has neither.
+    // The camera marker is a 2D entity: a 3D world has none.
     if (new_world->kind == WORLD_KIND_2D)
     {
         // Place marker in world-local space; world placement is applied by world transforms.
@@ -758,10 +795,9 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
                                     ENTITY_STATUS_FLAG_ALIVE, camera_marker_colour,
                                     camera_marker_colour);
         new_world->camera_marker_id = AddObjectToWorld(new_world, &cam, new_world->grid_space.object.id);
-
-        // Populate the new world with randomly placed starter objects.
-        PopulateStarterObjects(new_world, u->next_object_count);
     }
+    // Populate the new world with randomly placed starter objects (bodies in a 3D world).
+    PopulateStarterObjects(new_world, u->next_object_count);
 
     u->world_count++;
 

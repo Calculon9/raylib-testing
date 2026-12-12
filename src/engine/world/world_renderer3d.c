@@ -390,18 +390,19 @@ static void DrawEntityTop3d(const Newtonoid2d *entity, const MaterialComponent *
     DrawFlatPolygon(top, count, z, paint.colour, paint.texture, (paint.texture != INVALID_TEXTURE_ID) ? uvs : NULL);
 }
 
-// A sprite in place of the body, as in the 2D view: centred on the anchor plus its offset in the entity's own axes.
-// Flat, it lies on the ground at the body's height, turned with the body (u along its x axis, v along its y). Upright, it
+// A sprite in place of the body, as in the 2D view: centred on the anchor plus its offset in the object's own axes.
+// Flat, it lies on the ground at the object's height, turned with it (u along its x axis, v along its y). Upright, it
 // stands there as a billboard `size.x` wide and `size.y` tall, its feet on the ground, turned to face along the camera's
 // view (`camera_right` is the screen's rightward direction in the world's local space), so it faces the screen however
-// the camera orbits. It is lit like a surface facing the camera (upright) or the sky (flat).
-static void DrawSprite3d(const Newtonoid2d *entity, const SpriteComponent *sprite, Vector2d camera_right)
+// the camera orbits. It is lit like a surface facing the camera (upright) or the sky (flat). This is the core, for an
+// object at `anchor` (world-local) on the height `z` whose own x and y axes are `axis_x` and `axis_y` (unit, in the floor
+// plane); DrawSprite3d and DrawBodySprite3d give it a 2D entity's and a 3D body's placement.
+static void DrawSpriteAt3d(Vector2d anchor, Vector2d axis_x, Vector2d axis_y, float z, const SpriteComponent *sprite,
+                           Vector2d camera_right)
 {
-    Vector2d centre = VectorSum_2d(entity->anchor_position,
-                                   VectorSum_2d(VectorScale_2d(entity->local_axis_x, sprite->offset.x),
-                                                VectorScale_2d(entity->local_axis_y, sprite->offset.y)));
+    Vector2d centre = VectorSum_2d(anchor, VectorSum_2d(VectorScale_2d(axis_x, sprite->offset.x),
+                                                        VectorScale_2d(axis_y, sprite->offset.y)));
     const ColourRgba tint = sprite->tint;
-    const float z = entity->z;
     if (sprite->upright)
     {
         Vector2d half_across = VectorScale_2d(camera_right, sprite->size.x * 0.5f);
@@ -416,8 +417,8 @@ static void DrawSprite3d(const Newtonoid2d *entity, const SpriteComponent *sprit
         Gfx3d_DrawTriangle(sprite->texture_id, &v[0], &v[2], &v[3]);
         return;
     }
-    Vector2d half_x = VectorScale_2d(entity->local_axis_x, sprite->size.x * 0.5f);
-    Vector2d half_y = VectorScale_2d(entity->local_axis_y, sprite->size.y * 0.5f);
+    Vector2d half_x = VectorScale_2d(axis_x, sprite->size.x * 0.5f);
+    Vector2d half_y = VectorScale_2d(axis_y, sprite->size.y * 0.5f);
     const Vector3d up = {0.0f, 0.0f, 1.0f};
     const float lifted = z + FLAT_BODY_LIFT;
     Gfx3dVertex v[4] = {
@@ -427,6 +428,31 @@ static void DrawSprite3d(const Newtonoid2d *entity, const SpriteComponent *sprit
         {{centre.x - half_x.x + half_y.x, centre.y - half_x.y + half_y.y, lifted}, up, tint, {0.0f, 1.0f}}};
     Gfx3d_DrawTriangle(sprite->texture_id, &v[0], &v[1], &v[2]);
     Gfx3d_DrawTriangle(sprite->texture_id, &v[0], &v[2], &v[3]);
+}
+
+// A 2D entity's sprite (DrawSpriteAt3d): at its anchor and height, in its own axes.
+static void DrawSprite3d(const Newtonoid2d *entity, const SpriteComponent *sprite, Vector2d camera_right)
+{
+    DrawSpriteAt3d(entity->anchor_position, entity->local_axis_x, entity->local_axis_y, entity->z, sprite, camera_right);
+}
+
+// A 3D body's sprite (DrawSpriteAt3d), in place of the body as for a 2D entity: at its centre seen from above, on the
+// height of its lowest point (where a 2D entity's sprite stands, its feet on its ground), turned with the body's turn
+// about the vertical (its own x axis seen from above; a body tipped with x straight up keeps the world's axes).
+static void DrawBodySprite3d(const Body3d *body, const SpriteComponent *sprite, Vector2d camera_right)
+{
+    const Vector3d x_axis = Quaternion_RotateVector(body->orientation, (Vector3d){1.0f, 0.0f, 0.0f});
+    Vector2d axis_x = VectorNormalize_2d((Vector2d){x_axis.x, x_axis.y});
+    if (VectorMagnitude_2d(axis_x) < 0.5f)
+    {
+        axis_x = (Vector2d){1.0f, 0.0f};
+    }
+    const Vector2d axis_y = {-axis_x.y, axis_x.x};
+    Vector2d outline[BODY3D_MAX_OUTLINE_POINTS];
+    float base = body->position.z;
+    float top = base;
+    Body3d_OutlineFromAbove(body, outline, &base, &top);
+    DrawSpriteAt3d((Vector2d){body->position.x, body->position.y}, axis_x, axis_y, base, sprite, camera_right);
 }
 
 // An extruded entity as a solid: each ring is the footprint scaled about its centre and lifted (from the body's own
@@ -848,7 +874,7 @@ static const ColourRgba body_selection_colour = {64, 224, 255, 255};
 
 // Every body of a 3D world, in the world's lighting; a selected one (in the selection set) is outlined in the
 // selection colour.
-static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light)
+static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, Vector2d camera_right)
 {
     const SceneLight *current = NULL; // The lighting last handed to gfx3d (it flushes on a change)
     SceneLight own = {0};
@@ -872,6 +898,13 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light)
         {
             Gfx3d_SetLight(body_light);
             current = body_light;
+        }
+        // A sprite with a texture replaces the whole body, as it does a 2D entity's.
+        const SpriteComponent *sprite = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(body->id) : NULL;
+        if (SpriteComponent_HasTexture(sprite))
+        {
+            DrawBodySprite3d(body, sprite, camera_right);
+            continue;
         }
         bool selected = body->id != INVALID_ENTITY_ID &&
                         SelectionSet_Contains((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = body->id});
@@ -921,7 +954,7 @@ static void DrawWorld3d(Universe *universe, World2d *world, Matrix4x4 pixel_proj
         // A 3D world's blocks and bodies (its ground is drawn above like any world's).
         Gfx3d_SetLight(&light);
         DrawWorldBlocks3d(world);
-        DrawWorldBodies3d(world->world3d, &light);
+        DrawWorldBodies3d(world->world3d, &light, CameraRightInWorld(&universe->camera, world));
     }
 }
 
@@ -953,7 +986,7 @@ void UniverseRenderer3d_DrawBodies(Universe *universe)
         SceneLight light = ResolveWorldLight3d(universe, world);
         Gfx3d_SetLight(&light);
         DrawWorldBlocks3d(world);
-        DrawWorldBodies3d(world->world3d, &light);
+        DrawWorldBodies3d(world->world3d, &light, CameraRightInWorld(&universe->camera, world));
     }
     Gfx3d_End();
 }

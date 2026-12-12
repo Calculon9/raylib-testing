@@ -143,6 +143,8 @@ extern World2d world_1;
 //----------------------------------------------------------------------------------
 void UpdateWorld(World2d *world, float delta_time);
 EntityId AddObjectToWorld(World2d *world, Newtonoid2d *object, EntityId parent_id);
+// How many objects a world holds: its 2D entities plus, for a 3D world, its 3D bodies (the World Manager's count).
+int World_ObjectCount(const World2d *world);
 // Move an entity or a 3D body to destination_coords (world-local) in destination_world, keeping its id and
 // components. Across kinds it changes form: a 2D entity moving into a 3D world becomes a 3D body standing there
 // (EntityFactory_Body3dParamsOf), and a 3D body moving into a 2D world becomes an entity (EntityFactory_EntityOfBody3d).

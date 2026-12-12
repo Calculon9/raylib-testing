@@ -422,9 +422,21 @@ static EntityId MoveBodyOutOfWorld3d(World2d *source_world, World2d *destination
     // The world's objects array now owns the outline; only the temporary struct is freed (as EntityFactory_Spawn).
     Deallocate((void **)&entity, sizeof(Newtonoid2d));
 
+    // Its extrusion is the solid it was: as a body its height and roundness were edited on the 3D Body card, so an
+    // extrusion its id kept from before takes the body's height (and SPHERE exactly when it was a ball; a taper's or a
+    // dome's other settings are kept), and an id without one is given one.
+    ExtrusionComponent *kept = EntityRegistry_GetExtrusion(object_id);
     ExtrusionComponent extrusion;
-    if (!EntityRegistry_HasComponent(object_id, ENTITY_COMPONENT_EXTRUSION) &&
-        ExtrusionComponent_Initialise(&extrusion, &extrusion_params))
+    if (kept)
+    {
+        kept->height = extrusion_params.height;
+        const bool ball = extrusion_params.profile == EXTRUSION_PROFILE_SPHERE;
+        if (ball || kept->profile == EXTRUSION_PROFILE_SPHERE)
+        {
+            kept->profile = (uint8_t)extrusion_params.profile;
+        }
+    }
+    else if (ExtrusionComponent_Initialise(&extrusion, &extrusion_params))
     {
         EntityRegistry_AttachExtrusion(object_id, &extrusion);
     }
@@ -436,6 +448,16 @@ static EntityId MoveBodyOutOfWorld3d(World2d *source_world, World2d *destination
     RefreshWorldSpatialMap(destination_world);
     LOG_INFO("Moved 3D body %d into world %d as an entity.\n", object_id, destination_world->grid_space.object.id);
     return object_id;
+}
+
+int World_ObjectCount(const World2d *world)
+{
+    if (!world)
+    {
+        return 0;
+    }
+    // A 3D world holds no 2D entities, only bodies; a 2D world has no World3d.
+    return (int)world->objects.count + (world->world3d ? World3d_BodyCount(world->world3d) : 0);
 }
 
 EntityId MoveObjectBetweenWorlds(World2d *source_world, World2d *destination_world, EntityId object_id,
