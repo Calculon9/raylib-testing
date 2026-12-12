@@ -9,7 +9,9 @@ See cvectors3d.h for the conventions (Z up, column-major Matrix4x4, Basis3d as t
 
 #include <math.h>
 
-#define CVECTORS3D_EPSILON 1e-8f // Below this a length or determinant counts as zero
+// Below this a length counts as zero; a determinant counts as zero below this times its columns' lengths multiplied
+// (the inverses judge flatness relative to the matrix's own size).
+#define CVECTORS3D_EPSILON 1e-8f
 
 // ---- Vector3d --------------------------------------------------------------------------------------------------------
 
@@ -213,7 +215,17 @@ bool Matrix4x4_Invert(Matrix4x4 m, Matrix4x4 *out)
               a[8] * a[1] * a[6] - a[8] * a[2] * a[5];
 
     float determinant = a[0] * inv[0] + a[1] * inv[4] + a[2] * inv[8] + a[3] * inv[12];
-    if (!out || fabsf(determinant) < CVECTORS3D_EPSILON)
+    // Singular when the columns are (nearly) flat, judged against their own size, as in Basis3d_Invert: |det| is at
+    // most the product of the column lengths (Hadamard's inequality), so a small or strongly scaled matrix (a little
+    // world's placement, a long-range projection) is not refused just for being small.
+    float column_product = 1.0f;
+    for (int column = 0; column < 4; column++)
+    {
+        const float *c = &a[column * 4];
+        column_product *= sqrtf((c[0] * c[0]) + (c[1] * c[1]) + (c[2] * c[2]) + (c[3] * c[3]));
+    }
+    if (!out || !isfinite(determinant) || !(column_product > 0.0f) ||
+        fabsf(determinant) < CVECTORS3D_EPSILON * column_product)
     {
         return false;
     }
