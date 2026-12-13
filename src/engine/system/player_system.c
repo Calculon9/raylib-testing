@@ -10,14 +10,16 @@ PLAYER SYSTEM MODULE (implementation)
 #include "raylib.h"                  // DisableCursor / EnableCursor, GetMouseDelta, IsKeyDown, SetExitKey
 #include "camera/camera.h"           // Camera_PlaceEye, Camera_Heading, Camera_LookDirection
 #include "persistence/scene_io.h"    // SceneIO_SetStatus (the info strip's status line)
-#include "system/systems.h"          // frame_counter
+#include "system/graphics_settings.h" // The Look speed option
+#include "system/systems.h"          // frame_counter, TogglePause
+#include "world/world.h"             // World2d (its mode: RUNNING / PAUSED)
 #include "system/ui/body3d_fields.h" // Body3dFields_SelectedBody
 #include "system/universe_system.h"  // UniverseSystem_GetCameraState / SetCameraState
 #include "world/universe.h"          // G_Universe
 #include "world/world3d.h"           // World3d_BodyOfId, World3d_RayToLocal, World3d_RayCast, World3d_LocalToRootMatrix
 
 // Feel of the controls.
-#define PLAYER_LOOK_SENSITIVITY 0.0025f // Radians per pixel of mouse movement
+#define PLAYER_LOOK_SENSITIVITY 0.0025f // Radians per pixel of mouse movement at Look speed 1
 #define PLAYER_WALK_SPEED 4.0f          // World-local units per second
 #define PLAYER_WALK_RESPONSE 12.0f      // How fast the level velocity eases toward the wanted one (per second)
 #define PLAYER_WHEEL_STEP 0.75f         // Camera distance per wheel notch (source units)
@@ -132,7 +134,8 @@ void PlayerSystem_UpdateInput(const InputFrame *input)
     {
         return;
     }
-    if (IsKeyPressed(KEY_ESCAPE) || (input && input->ctrl_down && IsKeyPressed(KEY_P)))
+    const bool ctrl = input && input->ctrl_down;
+    if (IsKeyPressed(KEY_ESCAPE) || (ctrl && IsKeyPressed(KEY_P)))
     {
         PlayerSystem_Exit();
         return;
@@ -145,6 +148,12 @@ void PlayerSystem_UpdateInput(const InputFrame *input)
         PlayerSystem_Exit();
         return;
     }
+    // P (without Ctrl) runs or pauses the played body's world, as Space does a world in the editor.
+    if (!ctrl && IsKeyPressed(KEY_P))
+    {
+        TogglePause(world);
+        SceneIO_SetStatus(world->mode == RUNNING ? "World running" : "World paused");
+    }
 
     // Mouse look. Screen right is the heading turned clockwise on screen, which is a smaller rotation (see
     // Camera_Heading); moving the mouse down looks down, toward tilt 0.
@@ -154,8 +163,10 @@ void PlayerSystem_UpdateInput(const InputFrame *input)
         delta = (Vector2){0.0f, 0.0f};
         s_skip_mouse = false;
     }
-    s_rotation -= delta.x * PLAYER_LOOK_SENSITIVITY;
-    s_tilt = fminf(CAMERA_EYE_MAX_TILT, fmaxf(PLAYER_MIN_TILT, s_tilt - (delta.y * PLAYER_LOOK_SENSITIVITY)));
+    // The base rate times the Look speed option (GRAPHICS tab).
+    const float sensitivity = PLAYER_LOOK_SENSITIVITY * GraphicsSettings_Get()->look_speed;
+    s_rotation -= delta.x * sensitivity;
+    s_tilt = fminf(CAMERA_EYE_MAX_TILT, fmaxf(PLAYER_MIN_TILT, s_tilt - (delta.y * sensitivity)));
 
     // The wheel: up moves in toward the head (first person at 0), down out behind it.
     float wheel = input ? input->wheel_delta : 0.0f;
@@ -225,6 +236,11 @@ void PlayerSystem_PlaceCamera(void)
         if (World3d_RayCast(world->world3d, outside, 0, &t) >= 0)
         {
             allowed = fminf(allowed, start + t - PLAYER_CAMERA_MARGIN);
+        }
+        // The world's border walls and its blocks (solid and absent cells), from the head itself (it is not in one).
+        if (World3d_RayCastStatic(world, back, allowed + PLAYER_CAMERA_MARGIN, &t))
+        {
+            allowed = fminf(allowed, t - PLAYER_CAMERA_MARGIN);
         }
         // The floor (the world's ground at height 0).
         if (back.direction.z < -1e-6f)

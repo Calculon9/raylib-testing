@@ -74,6 +74,8 @@
             <TextField id="gfx_render_scale" label="Resolution" type="float" io="safe" unit="x" binding="gfx.render_scale" />
             <!-- Min line: the thinnest an entity outline is drawn when zoomed out (1 to 4 px). -->
             <TextField id="gfx_min_line" label="Min line" type="float" io="safe" unit="px" binding="gfx.min_line" />
+            <!-- Look speed: play mode's mouse-look speed, times its base rate (0.1 to 5). -->
+            <TextField id="gfx_look_speed" label="Look speed" type="float" io="safe" unit="x" binding="gfx.look_speed" />
             <!-- Recompile every shader from its file (debug builds read src/resources/shaders). One that does not       -->
             <!-- compile keeps its running version; the error goes to the LOG tab.                                    -->
             <Button type="simple" id="gfx_recompile" text="RECOMPILE SHADERS (F5)" width="fill" />

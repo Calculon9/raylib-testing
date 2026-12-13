@@ -108,6 +108,8 @@ EntityId WorldSystem_ResolveDropWorld(Vector2d pixel);
 // path an entity drag moves it by: its bounds follow, its plane motion is stopped and its space map is kept in step. For
 // tools that set an entity's place or turn directly (the transform tool).
 void WorldSystem_PlaceEntity(Newtonoid2d *entity, World2d *world, Vector2d anchor);
+// Switch a world between running and paused (Space in the editor, P in play mode); a world in neither mode is left.
+void TogglePause(World2d *world);
 // Drop the entity drag's motion snapshots without restoring them (and the multi-move arming): for when the dragged
 // entity no longer exists as a 2D entity (it became a 3D body), so a release must not write to it.
 void WorldSystem_ForgetDragSnapshots(void);

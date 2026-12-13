@@ -28,6 +28,7 @@ layers draw; this module only remembers the choices.
 #define KEY_EFFECTS "effects"
 #define KEY_RENDER_SCALE "render_scale"
 #define KEY_MIN_LINE_WIDTH "min_line_width"
+#define KEY_LOOK_SPEED "look_speed"
 #define KEY_WINDOW "window"
 
 // Each window mode's settings-file name and InitWindow size (0 x 0 = the monitor's size), indexed by GraphicsWindowMode.
@@ -50,7 +51,8 @@ static GraphicsSettings s_settings = {.window_mode = GRAPHICS_WINDOW_1800X900,
                                       .render_style = POSTFX_STYLE_OFF,
                                       .render_scale = 1.0f,
                                       .min_line_width = 1.0f,
-                                      .effects = STYLE_INDEX_OFF};
+                                      .effects = STYLE_INDEX_OFF,
+                                      .look_speed = 1.0f};
 
 // The restart-only values the window was created with (set by GraphicsSettings_ApplyWindowFlags).
 static bool s_window_msaa = true;
@@ -91,6 +93,16 @@ static float ClampMinLineWidth(float min_line_width)
     return fminf(fmaxf(min_line_width, GRAPHICS_MIN_LINE_WIDTH_MIN), GRAPHICS_MIN_LINE_WIDTH_MAX);
 }
 
+// Clamp the look speed into [MIN, MAX]; a non-number gives 1 (the base rate).
+static float ClampLookSpeed(float look_speed)
+{
+    if (!isfinite(look_speed))
+    {
+        return 1.0f;
+    }
+    return fminf(fmaxf(look_speed, GRAPHICS_LOOK_SPEED_MIN), GRAPHICS_LOOK_SPEED_MAX);
+}
+
 // Apply the live effects for the chosen style: the style's own preset when it names one, else the chosen preset.
 static void ApplyEffects(void)
 {
@@ -118,6 +130,7 @@ static void SaveSettings(void)
     cJSON_AddStringToObject(root, KEY_EFFECTS, effects ? effects->name : "off");
     cJSON_AddNumberToObject(root, KEY_RENDER_SCALE, s_settings.render_scale);
     cJSON_AddNumberToObject(root, KEY_MIN_LINE_WIDTH, s_settings.min_line_width);
+    cJSON_AddNumberToObject(root, KEY_LOOK_SPEED, s_settings.look_speed);
 
     char *text = cJSON_Print(root); // Formatted, so the file is easy to read and edit by hand
     if (!text || !FS_WriteFileText(GRAPHICS_SETTINGS_PATH, text))
@@ -151,6 +164,7 @@ void GraphicsSettings_Load(void)
         const cJSON *effects = cJSON_GetObjectItemCaseSensitive(root, KEY_EFFECTS);
         const cJSON *render_scale = cJSON_GetObjectItemCaseSensitive(root, KEY_RENDER_SCALE);
         const cJSON *min_line_width = cJSON_GetObjectItemCaseSensitive(root, KEY_MIN_LINE_WIDTH);
+        const cJSON *look_speed = cJSON_GetObjectItemCaseSensitive(root, KEY_LOOK_SPEED);
         const cJSON *window = cJSON_GetObjectItemCaseSensitive(root, KEY_WINDOW);
         // The window mode is stored by name; an unknown name keeps the default.
         for (int mode = 0; cJSON_IsString(window) && mode < GRAPHICS_WINDOW_MODE_COUNT; mode++)
@@ -190,6 +204,10 @@ void GraphicsSettings_Load(void)
         if (cJSON_IsNumber(min_line_width))
         {
             s_settings.min_line_width = ClampMinLineWidth((float)min_line_width->valuedouble);
+        }
+        if (cJSON_IsNumber(look_speed))
+        {
+            s_settings.look_speed = ClampLookSpeed((float)look_speed->valuedouble);
         }
     }
     cJSON_Delete(root); // Safe on NULL
@@ -343,6 +361,17 @@ void GraphicsSettings_SetMinLineWidth(float min_line_width)
         return;
     }
     s_settings.min_line_width = min_line_width; // Read by the renderer every frame
+    SaveSettings();
+}
+
+void GraphicsSettings_SetLookSpeed(float look_speed)
+{
+    look_speed = ClampLookSpeed(look_speed);
+    if (s_settings.look_speed == look_speed)
+    {
+        return;
+    }
+    s_settings.look_speed = look_speed; // Read by play mode every frame
     SaveSettings();
 }
 

@@ -209,6 +209,12 @@ Matrix4x4 World3d_LocalToRootMatrix(const struct World2d *world);
 // face plane of the prism.
 int World3d_RayCast(const World3d *world3d, Ray3d ray, EntityStatusFlags required_status, float *out_t);
 
+// Where the ray `ray` (world-local; its direction need not be unit) first meets the static world's walls or blocks
+// (see the module comment; not the floor) within origin + t * direction for 0 <= t <= max_t: true with *out_t set, or
+// false when it meets neither. A ray starting inside a block meets it at t = 0. The blocks are walked cell by cell along
+// the ray (a grid traversal), so its cost is the cells it crosses, not the grid's size.
+bool World3d_RayCastStatic(const struct World2d *world, Ray3d ray, float max_t, float *out_t);
+
 // A source-space ray (Camera_ScreenRay) in `world`'s local space. The direction is not renormalised, so origin +
 // t * direction is the same point in both spaces for every t. False when the world's placement cannot be inverted.
 bool World3d_RayToLocal(const struct World2d *world, Ray3d source_ray, Ray3d *out_local);

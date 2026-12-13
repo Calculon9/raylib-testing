@@ -28,6 +28,10 @@ restart-only options on the next run.
 #define GRAPHICS_MIN_LINE_WIDTH_MIN 1.0f
 #define GRAPHICS_MIN_LINE_WIDTH_MAX 4.0f
 
+// Play mode's mouse-look speed, a multiplier of its base rate (the "Look speed" option).
+#define GRAPHICS_LOOK_SPEED_MIN 0.1f
+#define GRAPHICS_LOOK_SPEED_MAX 5.0f
+
 // The window size the game opens with (the "Window" chips; restart to apply). FULLSCREEN is a borderless window the
 // size of the monitor, so it fits a monitor of any resolution and alt-tabs instantly (no video mode change).
 typedef enum GraphicsWindowMode
@@ -48,10 +52,12 @@ typedef struct GraphicsSettings
     float render_scale;       // Resolution multiplier of OFF-style layers, 0.25 .. 2; 1 = native (live)
     float min_line_width;     // Floor of an entity outline's on-screen width, in pixels (live)
     int effects;              // Chosen effects preset (an effects catalogue index; 0 = OFF), set from the STYLES tab (live)
+    float look_speed;         // Play mode's mouse-look speed, times its base rate (live; kept here as the one settings file)
 } GraphicsSettings;
 
 // Read settings.json into the live settings. A missing file, or a missing or invalid key, keeps the default for that
-// option (1800 x 900 window, MSAA on, VSync off, 60 FPS, style OFF, effects OFF, render scale 1, min line 1). Call
+// option (1800 x 900 window, MSAA on, VSync off, 60 FPS, style OFF, effects OFF, render scale 1, min line 1, look speed
+// 1). Call
 // once, before GraphicsSettings_ApplyWindowFlags.
 void GraphicsSettings_Load(void);
 
@@ -85,6 +91,8 @@ void GraphicsSettings_SetEffects(int preset);
 // Clamped to POSTFX_MIN_RENDER_SCALE .. POSTFX_MAX_RENDER_SCALE (see ClampRenderScale in graphics_settings.c).
 void GraphicsSettings_SetRenderScale(float render_scale);
 void GraphicsSettings_SetMinLineWidth(float min_line_width);
+// Clamped to GRAPHICS_LOOK_SPEED_MIN .. GRAPHICS_LOOK_SPEED_MAX.
+void GraphicsSettings_SetLookSpeed(float look_speed);
 // True when a restart-only option differs from the value the window was created with (so the UI can say a restart is
 // needed for it to take effect).
 bool GraphicsSettings_RestartPending(void);

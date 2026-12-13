@@ -2173,6 +2173,105 @@ static bool RayHitsPrism(const Body3dPiecePose *pose, Ray3d ray, float *out_t)
     return true;
 }
 
+bool World3d_RayCastStatic(const struct World2d *world, Ray3d ray, float max_t, float *out_t)
+{
+    if (!world || !(max_t >= 0.0f))
+    {
+        return false;
+    }
+    const Space2d *space = &world->grid_space.space;
+    const float x0 = space->grid_origin.x;
+    const float y0 = space->grid_origin.y;
+    const float x1 = x0 + (float)space->columns;
+    const float y1 = y0 + (float)space->rows;
+    const Vector3d o = ray.origin;
+    const Vector3d d = ray.direction;
+    float end = max_t;
+    bool hit = false;
+
+    // The border walls (upright planes of unlimited height): from inside the grid, where the ray leaves it across x or y.
+    const bool inside = o.x >= x0 && o.x <= x1 && o.y >= y0 && o.y <= y1;
+    if (inside)
+    {
+        const float t_x = (d.x > 1e-12f) ? (x1 - o.x) / d.x : ((d.x < -1e-12f) ? (x0 - o.x) / d.x : INFINITY);
+        const float t_y = (d.y > 1e-12f) ? (y1 - o.y) / d.y : ((d.y < -1e-12f) ? (y0 - o.y) / d.y : INFINITY);
+        const float t_wall = fminf(t_x, t_y);
+        if (t_wall <= end)
+        {
+            end = t_wall;
+            hit = true;
+        }
+    }
+    else
+    {
+        return false; // Outside the grid: the walls face inward and there are no blocks out there to meet
+    }
+
+    // The blocks, cell by cell along the ray (Amanatides and Woo's grid traversal). In each cell the ray spends
+    // t_enter .. t_leave; a block there is met at t_enter when the ray is within its height then, or where it comes down
+    // through the block's top inside that span.
+    int col = (int)floorf(o.x - x0);
+    int row = (int)floorf(o.y - y0);
+    col = col >= space->columns ? space->columns - 1 : col;
+    row = row >= space->rows ? space->rows - 1 : row;
+    const int step_x = (d.x > 0.0f) ? 1 : -1;
+    const int step_y = (d.y > 0.0f) ? 1 : -1;
+    // The t of the next cell edge across x and across y, and the t one cell's width takes.
+    const float delta_x = (fabsf(d.x) > 1e-12f) ? 1.0f / fabsf(d.x) : INFINITY;
+    const float delta_y = (fabsf(d.y) > 1e-12f) ? 1.0f / fabsf(d.y) : INFINITY;
+    float next_x = (fabsf(d.x) > 1e-12f) ? ((x0 + (float)(col + (step_x > 0 ? 1 : 0))) - o.x) / d.x : INFINITY;
+    float next_y = (fabsf(d.y) > 1e-12f) ? ((y0 + (float)(row + (step_y > 0 ? 1 : 0))) - o.y) / d.y : INFINITY;
+    float t_enter = 0.0f;
+    const int max_cells = space->columns + space->rows + 2;
+    for (int n = 0; n < max_cells && t_enter <= end; n++)
+    {
+        const float t_leave = fminf(fminf(next_x, next_y), end);
+        const float z_enter = o.z + (d.z * t_enter);
+        if (z_enter > WORLD3D_BLOCK_HEIGHT && d.z >= 0.0f)
+        {
+            break; // Above the blocks and not coming down: none can be met
+        }
+        if (World3d_IsBlockCell(space, col, row))
+        {
+            if (z_enter <= WORLD3D_BLOCK_HEIGHT)
+            {
+                end = t_enter;
+                hit = true;
+                break;
+            }
+            const float t_top = (WORLD3D_BLOCK_HEIGHT - o.z) / d.z; // d.z < 0 here (see above)
+            if (t_top <= t_leave)
+            {
+                end = fmaxf(t_enter, t_top);
+                hit = true;
+                break;
+            }
+        }
+        // On to the neighbouring cell across whichever edge comes first.
+        if (next_x < next_y)
+        {
+            t_enter = next_x;
+            next_x += delta_x;
+            col += step_x;
+        }
+        else
+        {
+            t_enter = next_y;
+            next_y += delta_y;
+            row += step_y;
+        }
+        if (col < 0 || row < 0 || col >= space->columns || row >= space->rows)
+        {
+            break; // Out of the grid: the border wall (found above) is what it meets
+        }
+    }
+    if (hit && out_t)
+    {
+        *out_t = end;
+    }
+    return hit;
+}
+
 int World3d_RayCast(const World3d *world3d, Ray3d ray, EntityStatusFlags required_status, float *out_t)
 {
     if (!world3d)

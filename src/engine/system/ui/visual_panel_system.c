@@ -358,6 +358,25 @@ static bool Visual_WriteMinLine(int key, BindingValue value)
     return true;
 }
 
+// Query / write for the Look speed field (play mode's mouse look, times its base rate). The setter clamps to 0.1 .. 5
+// and the field re-reads the clamped value.
+static BindingValue Visual_QueryLookSpeed(int key)
+{
+    (void)key;
+    return (BindingValue){ .type = BIND_FLOAT, .as.f = GraphicsSettings_Get()->look_speed };
+}
+
+static bool Visual_WriteLookSpeed(int key, BindingValue value)
+{
+    (void)key;
+    if (value.type != BIND_FLOAT)
+    {
+        return false; // Reject: the field reverts.
+    }
+    GraphicsSettings_SetLookSpeed(value.as.f);
+    return true;
+}
+
 // RECOMPILE SHADERS was clicked: recompile every shader from its file (the result goes to the log).
 static void Visual_HandleRecompileClick(UIElement *button)
 {
@@ -442,6 +461,11 @@ static void Visual_RegisterGraphicsElements(UIElement *root)
     if (min_line && min_line->data.textbox.binding)
     {
         min_line->data.textbox.binding->precision = 1; // Show 1.5, not 2
+    }
+    UIElement *look_speed = PanelShared_Find(root, "VisualPanel", "gfx_look_speed");
+    if (look_speed && look_speed->data.textbox.binding)
+    {
+        look_speed->data.textbox.binding->precision = 2; // Show 0.75, not 1
     }
     visual_gfx_restart_note = PanelShared_Find(root, "VisualPanel", "gfx_restart_note");
     if (visual_gfx_restart_note)
@@ -532,6 +556,15 @@ static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderConte
             .query = Visual_QueryMinLine,
             .value_type = BIND_FLOAT,
             .write = Visual_WriteMinLine,
+        };
+    }
+    if (binding_string && !strcmp(binding_string, "gfx.look_speed"))
+    {
+        return (UIBinding){
+            .kind = UI_BIND_SRC_QUERY,
+            .query = Visual_QueryLookSpeed,
+            .value_type = BIND_FLOAT,
+            .write = Visual_WriteLookSpeed,
         };
     }
     if (binding_string && !strcmp(binding_string, "gfx.fps_cap"))

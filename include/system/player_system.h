@@ -16,7 +16,10 @@ selection outlines are not drawn.
   face the heading (its +y, a y-up mesh's forward), with no spin.
 - The mouse wheel moves the camera between first person (at the head, distance 0) and third person (up to
   PLAYER_MAX_DISTANCE behind and above it along the view). In third person a ray back from the head keeps the camera in
-  front of other bodies and above the floor; while the camera is inside or just behind the head the body is not drawn.
+  front of other bodies, the world's border walls and blocks, and above the floor; while the camera is inside or just
+  behind the head the body is not drawn.
+- P runs or pauses the played body's world (as Space does in the editor).
+- The look speed is the GRAPHICS tab's Look speed option (GraphicsSettings.look_speed, saved in settings.json).
 *
 The camera is the universe camera placed as an eye (Camera_PlaceEye) each frame after the simulation, with a fixed field
 of view. The editor's camera is saved on entry and put back on exit, so the editor view is as it was. Nothing of play
