@@ -1,0 +1,529 @@
+/**********************************************************************************************
+*
+TRANSFORM GIZMO MODULE (implementation)
+*
+**********************************************************************************************/
+#include "editor/transform_gizmo.h"
+
+#include <math.h>
+
+#include "camera/camera.h"            // Camera_ProjectPoint3d, Camera_ScreenRay
+#include "input/drag_interaction.h"   // The game drag context (capture of a handle)
+#include "math/cvectors3d.h"
+#include "physics/newtonoid.h"        // SyncNewtonoidRotation
+#include "system/command_system.h"    // EnqueueMoveBody3d
+#include "system/gfx2d.h"             // Gfx_DrawLine / Gfx_DrawCircle
+#include "system/systems.h"           // WorldSystem_PlaceEntity
+#include "system/ui/body3d_fields.h"  // Body3dFields_SelectedBody
+#include "system/ui_system.h"         // UIState_GetSelectedObject
+#include "system/viewport_system.h"   // game_viewport
+#include "world/universe.h"           // G_Universe, Universe_GetEntityByID, Universe_GetWorldById
+#include "world/world3d.h"            // World3d_BodyOfId, World3d_RayToLocal, World3d_LocalToRootMatrix
+
+// Handle size on screen and how near the pointer must be to grab one (window pixels).
+#define GIZMO_SCREEN_LENGTH 80.0f
+#define GIZMO_PICK_DISTANCE 8.0f
+#define GIZMO_MIN_ARROW_PIXELS 12.0f // An arrow shorter than this on screen points (nearly) at the camera: hidden
+#define GIZMO_RING_SEGMENTS 48
+#define GIZMO_MOVE_SNAP 0.25f        // World units (Ctrl)
+#define GIZMO_TURN_SNAP (PI / 12.0f) // 15 degrees (Ctrl)
+
+// Handle ids: an axis (0 x, 1 y, 2 z; an arrow in MOVE, a ring in ROTATE) or the level-plane square (MOVE only).
+enum
+{
+    GIZMO_HANDLE_NONE = -1,
+    GIZMO_HANDLE_PLANE = 3
+};
+
+// What the tool acts on this frame: the selection's primary object in its world.
+typedef struct GizmoTarget
+{
+    bool is_body;
+    EntityId id;
+    World2d *world;
+    Body3d *body;          // A 3D body (is_body)
+    Newtonoid2d *entity;   // A 2D entity (!is_body)
+    Vector3d centre;       // World-local: a body's position, an entity's (anchor x, anchor y, height)
+    float length;          // The handles' length in world-local units (GIZMO_SCREEN_LENGTH on screen)
+} GizmoTarget;
+
+// A drag in progress: the handle, the object (by id) and how it stood at the grab, and the grab's own measure
+// (the distance along the arrow, the point on the plane, or the angle round the ring).
+typedef struct GizmoDrag
+{
+    int handle;
+    EntityId id;
+    bool is_body;
+    Vector3d start_centre;
+    Quaternion3d start_orientation; // A body
+    float start_rotation;           // An entity (radians about z)
+    float grab_along;               // MOVE arrow: the grab's distance along it from the start centre
+    Vector3d grab_point;            // MOVE plane: the grab's point on the level plane
+    float last_angle;               // ROTATE: the pointer's angle round the ring last frame
+    float swept;                    // ROTATE: the angle swept since the grab (unwrapped, so it can pass a half turn)
+} GizmoDrag;
+
+static TransformGizmoMode s_mode = TRANSFORM_GIZMO_OFF;
+static GizmoDrag s_drag = {.handle = GIZMO_HANDLE_NONE};
+static Vector2d s_pointer = {0.0f, 0.0f}; // The pointer last frame (for the hover colour)
+
+static const Vector3d s_axes[3] = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+
+TransformGizmoMode TransformGizmo_GetMode(void)
+{
+    return s_mode;
+}
+
+void TransformGizmo_CycleMode(void)
+{
+    s_mode = (TransformGizmoMode)(((int)s_mode + 1) % TRANSFORM_GIZMO_MODE_COUNT);
+    DragInteractionState *drag = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
+    if (drag && drag->has_capture && drag->target_kind == DRAG_TARGET_TRANSFORM_HANDLE)
+    {
+        DragInteraction_ClearCapture(drag);
+    }
+    s_drag.handle = GIZMO_HANDLE_NONE;
+}
+
+// ---- Placement ------------------------------------------------------------------------------------------------------
+
+// The window pixel of world-local point `point` of `world`; false when it is on or behind the camera.
+static bool ProjectPoint(const World2d *world, Vector3d point, Vector2d *out_pixel)
+{
+    Vector4d root = Matrix4x4_MultiplyVector(World3d_LocalToRootMatrix(world), (Vector4d){point.x, point.y, point.z, 1.0f});
+    bool in_front = false;
+    *out_pixel = Camera_ProjectPoint3d(&G_Universe.camera, (Vector3d){root.x, root.y, root.z},
+                                       game_viewport.tunnel.source_to_dest_mtx, &in_front);
+    return in_front;
+}
+
+// The pointer's ray at `pixel` in `world`'s local space; false when the world cannot be placed.
+static bool PointerRay(const World2d *world, Vector2d pixel, Ray3d *out)
+{
+    return World3d_RayToLocal(world, Camera_ScreenRay(&G_Universe.camera, pixel, game_viewport.tunnel.dest_to_source_mtx),
+                              out);
+}
+
+// The selection's primary object as a target (a 3D body, else a 2D entity), with its centre and handle length; false
+// when there is none. The handle length is GIZMO_SCREEN_LENGTH pixels at the centre, measured along x and y.
+static bool ResolveTarget(GizmoTarget *out)
+{
+    *out = (GizmoTarget){0};
+    Body3d *body = Body3dFields_SelectedBody();
+    if (body)
+    {
+        out->body = World3d_BodyOfId(body->id, &out->world);
+        out->is_body = out->body != NULL;
+        out->id = body->id;
+        out->centre = body->position;
+    }
+    else
+    {
+        Newtonoid2d *selected = UIState_GetSelectedObject();
+        EntityId world_id = INVALID_ENTITY_ID;
+        out->entity = selected ? Universe_GetEntityByID(&G_Universe, selected->id, &world_id) : NULL;
+        out->world = out->entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
+        if (out->entity)
+        {
+            out->id = out->entity->id;
+            out->centre = (Vector3d){out->entity->anchor_position.x, out->entity->anchor_position.y, out->entity->z};
+        }
+    }
+    if (!out->world || (!out->body && !out->entity))
+    {
+        return false;
+    }
+    Vector2d c, px, py;
+    if (!ProjectPoint(out->world, out->centre, &c) ||
+        !ProjectPoint(out->world, VectorSum_3d(out->centre, s_axes[0]), &px) ||
+        !ProjectPoint(out->world, VectorSum_3d(out->centre, s_axes[1]), &py))
+    {
+        return false;
+    }
+    const float per_unit = fmaxf(VectorMagnitude_2d(VectorDiff_2d(px, c)), VectorMagnitude_2d(VectorDiff_2d(py, c)));
+    out->length = GIZMO_SCREEN_LENGTH / fmaxf(per_unit, 1e-3f);
+    return true;
+}
+
+// Whether axis `axis` has a handle in the current mode for this target: every arrow and the plane square in MOVE; in
+// ROTATE every ring for a body, only z for a 2D entity (it turns only about the up axis).
+static bool HasHandle(const GizmoTarget *target, int handle)
+{
+    if (s_mode == TRANSFORM_GIZMO_MOVE)
+    {
+        return handle >= 0 && handle <= GIZMO_HANDLE_PLANE;
+    }
+    return handle >= 0 && handle < 3 && (target->is_body || handle == 2);
+}
+
+// The other two axes of axis `axis` (u, v: a ring round it runs from u toward v).
+static void AxesAround(int axis, Vector3d *out_u, Vector3d *out_v)
+{
+    *out_u = s_axes[(axis + 1) % 3];
+    *out_v = s_axes[(axis + 2) % 3];
+}
+
+// The screen outline of a handle as a polyline (`out`, up to GIZMO_RING_SEGMENTS + 1 points; `closed` when the last
+// point joins the first): an arrow's two ends, the plane square's four corners, or a ring's points. Points behind the
+// camera break it (their count is 0 then). False when the handle is not shown (an arrow seen end-on).
+static bool HandleOutline(const GizmoTarget *target, int handle, Vector2d *out, int *out_count, bool *out_closed)
+{
+    *out_count = 0;
+    *out_closed = false;
+    const float l = target->length;
+    if (s_mode == TRANSFORM_GIZMO_MOVE && handle < 3)
+    {
+        if (!ProjectPoint(target->world, target->centre, &out[0]) ||
+            !ProjectPoint(target->world, VectorSum_3d(target->centre, VectorScale_3d(s_axes[handle], l)), &out[1]) ||
+            VectorMagnitude_2d(VectorDiff_2d(out[1], out[0])) < GIZMO_MIN_ARROW_PIXELS)
+        {
+            return false;
+        }
+        *out_count = 2;
+        return true;
+    }
+    if (s_mode == TRANSFORM_GIZMO_MOVE)
+    {
+        // The square across x and y, from a quarter to two fifths of the arrows' length.
+        const float a = 0.25f * l, b = 0.4f * l;
+        const Vector3d corners[4] = {{a, a, 0}, {b, a, 0}, {b, b, 0}, {a, b, 0}};
+        for (int i = 0; i < 4; i++)
+        {
+            if (!ProjectPoint(target->world, VectorSum_3d(target->centre, corners[i]), &out[i]))
+            {
+                return false;
+            }
+        }
+        *out_count = 4;
+        *out_closed = true;
+        return true;
+    }
+    Vector3d u, v;
+    AxesAround(handle, &u, &v);
+    for (int i = 0; i < GIZMO_RING_SEGMENTS; i++)
+    {
+        const float t = (2.0f * PI * (float)i) / (float)GIZMO_RING_SEGMENTS;
+        const Vector3d p = VectorSum_3d(target->centre, VectorSum_3d(VectorScale_3d(u, cosf(t) * l), VectorScale_3d(v, sinf(t) * l)));
+        if (!ProjectPoint(target->world, p, &out[i]))
+        {
+            return false;
+        }
+    }
+    *out_count = GIZMO_RING_SEGMENTS;
+    *out_closed = true;
+    return true;
+}
+
+// The distance from `p` to segment a-b (window pixels).
+static float DistanceToSegment(Vector2d p, Vector2d a, Vector2d b)
+{
+    const Vector2d ab = VectorDiff_2d(b, a);
+    const float length_sq = (ab.x * ab.x) + (ab.y * ab.y);
+    float t = (length_sq > 1e-9f) ? (((p.x - a.x) * ab.x) + ((p.y - a.y) * ab.y)) / length_sq : 0.0f;
+    t = fminf(fmaxf(t, 0.0f), 1.0f);
+    return VectorMagnitude_2d(VectorDiff_2d(p, (Vector2d){a.x + (ab.x * t), a.y + (ab.y * t)}));
+}
+
+// Whether `p` is inside the convex polygon `points` (either winding).
+static bool InsidePolygon(Vector2d p, const Vector2d *points, int count)
+{
+    int sign = 0;
+    for (int i = 0; i < count; i++)
+    {
+        const Vector2d a = points[i], b = points[(i + 1) % count];
+        const float cross = ((b.x - a.x) * (p.y - a.y)) - ((b.y - a.y) * (p.x - a.x));
+        const int s = (cross > 0.0f) ? 1 : (cross < 0.0f ? -1 : 0);
+        if (s != 0 && sign != 0 && s != sign)
+        {
+            return false;
+        }
+        sign = (s != 0) ? s : sign;
+    }
+    return true;
+}
+
+// The handle under `pixel` (GIZMO_HANDLE_NONE for none): the plane square when the pointer is inside it, else the
+// arrow or ring nearest within GIZMO_PICK_DISTANCE.
+static int PickHandle(const GizmoTarget *target, Vector2d pixel)
+{
+    Vector2d outline[GIZMO_RING_SEGMENTS + 1];
+    int count = 0;
+    bool closed = false;
+    if (HasHandle(target, GIZMO_HANDLE_PLANE) && HandleOutline(target, GIZMO_HANDLE_PLANE, outline, &count, &closed) &&
+        InsidePolygon(pixel, outline, count))
+    {
+        return GIZMO_HANDLE_PLANE;
+    }
+    int best = GIZMO_HANDLE_NONE;
+    float best_distance = GIZMO_PICK_DISTANCE;
+    for (int handle = 0; handle < 3; handle++)
+    {
+        if (!HasHandle(target, handle) || !HandleOutline(target, handle, outline, &count, &closed))
+        {
+            continue;
+        }
+        const int segments = closed ? count : count - 1;
+        for (int i = 0; i < segments; i++)
+        {
+            const float d = DistanceToSegment(pixel, outline[i], outline[(i + 1) % count]);
+            if (d <= best_distance)
+            {
+                best_distance = d;
+                best = handle;
+            }
+        }
+    }
+    return best;
+}
+
+// ---- Dragging -------------------------------------------------------------------------------------------------------
+
+// Where the pointer's ray at `pixel` meets the plane through `point` with normal `normal` (either side); false when it
+// runs along it or meets it behind the camera.
+static bool RayOnPlane(const World2d *world, Vector2d pixel, Vector3d point, Vector3d normal, Vector3d *out)
+{
+    Ray3d ray;
+    float t = 0.0f;
+    if (!PointerRay(world, pixel, &ray) || !Ray3d_IntersectPlane(ray, (Plane3d){normal, VectorDot_3d(normal, point)}, &t))
+    {
+        return false;
+    }
+    *out = Ray3d_PointAt(ray, t);
+    return true;
+}
+
+// The plane an arrow along `axis` is dragged on: the one holding the axis that faces the camera most (its normal is
+// the view direction with its part along the axis taken out). False when the camera looks straight along the axis.
+static bool ArrowPlane(const World2d *world, Vector2d pixel, Vector3d axis, Vector3d *out_normal)
+{
+    Ray3d ray;
+    if (!PointerRay(world, pixel, &ray))
+    {
+        return false;
+    }
+    const Vector3d d = VectorNormalize_3d(ray.direction);
+    const Vector3d n = VectorDiff_3d(d, VectorScale_3d(axis, VectorDot_3d(d, axis)));
+    if (VectorMagnitude_3d(n) < 1e-3f)
+    {
+        return false;
+    }
+    *out_normal = VectorNormalize_3d(n);
+    return true;
+}
+
+// The pointer's distance along arrow `axis` from `origin` (where its ray meets the arrow's plane); false as ArrowPlane.
+static bool AlongArrow(const World2d *world, Vector2d pixel, Vector3d origin, Vector3d axis, float *out)
+{
+    Vector3d normal, hit;
+    if (!ArrowPlane(world, pixel, axis, &normal) || !RayOnPlane(world, pixel, origin, normal, &hit))
+    {
+        return false;
+    }
+    *out = VectorDot_3d(VectorDiff_3d(hit, origin), axis);
+    return true;
+}
+
+// The pointer's angle round ring `axis` about `centre` (radians, from u toward v); false when its ray misses the ring's
+// plane (the ring seen edge-on).
+static bool AngleRoundRing(const World2d *world, Vector2d pixel, Vector3d centre, int axis, float *out)
+{
+    Vector3d hit, u, v;
+    if (!RayOnPlane(world, pixel, centre, s_axes[axis], &hit))
+    {
+        return false;
+    }
+    AxesAround(axis, &u, &v);
+    const Vector3d offset = VectorDiff_3d(hit, centre);
+    *out = atan2f(VectorDot_3d(offset, v), VectorDot_3d(offset, u));
+    return true;
+}
+
+// `value` rounded to the nearest whole `step`.
+static float Snap(float value, float step)
+{
+    return roundf(value / step) * step;
+}
+
+// Put the target at `centre` turned to `orientation` (a body) or `rotation` (an entity, about z), held still: a body
+// through CMD_MOVE_BODY3D, an entity through its drag's placement with its height and turn set as the Transform card
+// sets them (a height is never below the ground).
+static void ApplyTransform(const GizmoTarget *target, Vector3d centre, Quaternion3d orientation, float rotation)
+{
+    if (target->is_body)
+    {
+        MoveBody3dCommand move = {.body_id = target->id, .position = centre, .orientation = orientation};
+        EnqueueMoveBody3d(&move);
+        return;
+    }
+    Newtonoid2d *entity = target->entity;
+    entity->rotation = rotation;
+    SyncNewtonoidRotation(entity);
+    entity->angular_velocity = 0.0f;
+    entity->z = fmaxf(centre.z, 0.0f);
+    entity->vz = 0.0f;
+    WorldSystem_PlaceEntity(entity, target->world, (Vector2d){centre.x, centre.y});
+}
+
+// Begin dragging handle `handle` of `target`, grabbed at `pixel`. False when the grab's measure cannot be taken (the
+// handle seen edge-on from here).
+static bool BeginDrag(const GizmoTarget *target, int handle, Vector2d pixel)
+{
+    GizmoDrag drag = {.handle = handle, .id = target->id, .is_body = target->is_body, .start_centre = target->centre,
+                      .start_orientation = target->is_body ? target->body->orientation : IDENTITY_QUATERNION,
+                      .start_rotation = target->is_body ? 0.0f : target->entity->rotation};
+    bool ok = false;
+    if (s_mode == TRANSFORM_GIZMO_MOVE && handle == GIZMO_HANDLE_PLANE)
+    {
+        ok = RayOnPlane(target->world, pixel, target->centre, s_axes[2], &drag.grab_point);
+    }
+    else if (s_mode == TRANSFORM_GIZMO_MOVE)
+    {
+        ok = AlongArrow(target->world, pixel, target->centre, s_axes[handle], &drag.grab_along);
+    }
+    else
+    {
+        ok = AngleRoundRing(target->world, pixel, target->centre, handle, &drag.last_angle);
+    }
+    if (ok)
+    {
+        s_drag = drag;
+    }
+    return ok;
+}
+
+// Carry the drag on to the pointer at `pixel` (Ctrl snaps). False when the dragged object is no longer the target.
+static bool UpdateDrag(const GizmoTarget *target, Vector2d pixel, bool snap)
+{
+    if (target->id != s_drag.id || target->is_body != s_drag.is_body)
+    {
+        return false;
+    }
+    const Vector3d start = s_drag.start_centre;
+    if (s_mode == TRANSFORM_GIZMO_MOVE)
+    {
+        Vector3d offset = ZERO_VECTOR_3D;
+        if (s_drag.handle == GIZMO_HANDLE_PLANE)
+        {
+            Vector3d hit;
+            if (!RayOnPlane(target->world, pixel, start, s_axes[2], &hit))
+            {
+                return true; // Edge-on from here: it stays put this frame
+            }
+            offset = VectorDiff_3d(hit, s_drag.grab_point);
+            offset.z = 0.0f;
+            if (snap)
+            {
+                offset = (Vector3d){Snap(offset.x, GIZMO_MOVE_SNAP), Snap(offset.y, GIZMO_MOVE_SNAP), 0.0f};
+            }
+        }
+        else
+        {
+            float along = 0.0f;
+            if (!AlongArrow(target->world, pixel, start, s_axes[s_drag.handle], &along))
+            {
+                return true;
+            }
+            float distance = along - s_drag.grab_along;
+            distance = snap ? Snap(distance, GIZMO_MOVE_SNAP) : distance;
+            offset = VectorScale_3d(s_axes[s_drag.handle], distance);
+        }
+        ApplyTransform(target, VectorSum_3d(start, offset), s_drag.start_orientation, s_drag.start_rotation);
+        return true;
+    }
+    // ROTATE: the swept angle, unwrapped frame by frame (each step taken the short way round), about the ring's axis.
+    float angle = 0.0f;
+    if (!AngleRoundRing(target->world, pixel, start, s_drag.handle, &angle))
+    {
+        return true;
+    }
+    float step = angle - s_drag.last_angle;
+    step = (step > PI) ? step - (2.0f * PI) : (step < -PI ? step + (2.0f * PI) : step);
+    s_drag.swept += step;
+    s_drag.last_angle = angle;
+    const float turn = snap ? Snap(s_drag.swept, GIZMO_TURN_SNAP) : s_drag.swept;
+    // A body: the turn about the world axis after its grab-time orientation (pre-multiplied, so a tipped body turns
+    // about the world's axis, as a Shift+drag turn does). An entity: added to its rotation about z.
+    ApplyTransform(target, start, Quaternion_Multiply(Quaternion_FromAxisAngle(s_axes[s_drag.handle], turn), s_drag.start_orientation),
+                   s_drag.start_rotation + turn);
+    return true;
+}
+
+InputRouteResult TransformGizmo_Update(const InputFrame *input)
+{
+    if (!input)
+    {
+        return INPUT_ROUTE_IGNORED;
+    }
+    s_pointer = input->pointer_position;
+    DragInteractionState *drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
+    const bool dragging = drag_ctx->has_capture && drag_ctx->target_kind == DRAG_TARGET_TRANSFORM_HANDLE;
+    GizmoTarget target;
+    const bool has_target = s_mode != TRANSFORM_GIZMO_OFF && ResolveTarget(&target);
+    if (dragging)
+    {
+        if (input->left_released)
+        {
+            s_drag.handle = GIZMO_HANDLE_NONE;
+            return INPUT_ROUTE_HANDLED;
+        }
+        if (!has_target || !UpdateDrag(&target, input->pointer_position, input->ctrl_down))
+        {
+            DragInteraction_ClearCapture(drag_ctx);
+            s_drag.handle = GIZMO_HANDLE_NONE;
+            return INPUT_ROUTE_HANDLED;
+        }
+        return INPUT_ROUTE_CAPTURED;
+    }
+    if (!has_target || !(input->left_pressed || (input->left_down && !drag_ctx->has_capture &&
+                                                 drag_ctx->pointer_state.left_button_hold_ticks == 1)))
+    {
+        return INPUT_ROUTE_IGNORED;
+    }
+    const int handle = PickHandle(&target, input->pointer_position);
+    if (handle == GIZMO_HANDLE_NONE || !BeginDrag(&target, handle, input->pointer_position))
+    {
+        return INPUT_ROUTE_IGNORED;
+    }
+    DragInteraction_BeginCapture(drag_ctx, DRAG_TARGET_TRANSFORM_HANDLE, &s_drag, ZERO_VECTOR_2D);
+    return INPUT_ROUTE_CAPTURED;
+}
+
+void TransformGizmo_Draw(void)
+{
+    GizmoTarget target;
+    if (s_mode == TRANSFORM_GIZMO_OFF || !ResolveTarget(&target))
+    {
+        return;
+    }
+    static const ColourRgba axis_colours[3] = {{230, 70, 70, 255}, {90, 200, 90, 255}, {80, 140, 255, 255}};
+    const ColourRgba active = {253, 249, 0, 255};
+    const ColourRgba plane_colour = {230, 230, 230, 255};
+    const int hovered = (s_drag.handle != GIZMO_HANDLE_NONE) ? s_drag.handle : PickHandle(&target, s_pointer);
+    Vector2d outline[GIZMO_RING_SEGMENTS + 1];
+    for (int handle = 0; handle <= GIZMO_HANDLE_PLANE; handle++)
+    {
+        int count = 0;
+        bool closed = false;
+        if (!HasHandle(&target, handle) || !HandleOutline(&target, handle, outline, &count, &closed))
+        {
+            continue;
+        }
+        const ColourRgba colour = (handle == hovered) ? active : (handle < 3 ? axis_colours[handle] : plane_colour);
+        const int segments = closed ? count : count - 1;
+        for (int i = 0; i < segments; i++)
+        {
+            Gfx_DrawLine(outline[i], outline[(i + 1) % count], (handle == hovered) ? 4.0f : 3.0f, colour);
+        }
+        if (s_mode == TRANSFORM_GIZMO_MOVE && handle < 3)
+        {
+            Gfx_DrawCircle(outline[1], 6.0f, colour); // The arrow's head
+            Gfx_DrawCircleOutline(outline[1], 6.0f, (ColourRgba){0, 0, 0, 255});
+        }
+    }
+    // The centre, so the pivot of a turn is plain to see.
+    Vector2d centre;
+    if (ProjectPoint(target.world, target.centre, &centre))
+    {
+        Gfx_DrawCircle(centre, 3.0f, plane_colour);
+    }
+}

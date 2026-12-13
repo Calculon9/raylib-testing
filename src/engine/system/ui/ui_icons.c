@@ -22,6 +22,7 @@ and sets the button's font colour to that role's text (ink or cream), so a glyph
 #include "world/world.h"            // TilePalette_TypeCount / TilePalette_ColourForType (active-type tint)
 #include "common/common.h"          // PI (float)
 #include "ui/ui.h"                  // UIElement / UIBox
+#include "editor/transform_gizmo.h"  // TransformGizmo_GetMode (the transform glyph)
 
 // ============================================================================
 // Shared glyph helpers (file-local)
@@ -269,6 +270,58 @@ void UIIcon_DrawGeometryEdit(UIElement *e)
     for (int i = 0; i < sides; i++)
     {
         DrawCircleV(verts[i], dot, ink);
+    }
+}
+
+// ============================================================================
+// Transform tool glyph
+// ============================================================================
+
+// Draw the transform tool pictogram for its mode: in ROTATE a ring (an arc of most of a circle) with an arrowhead at its
+// end, otherwise four short arrows out from the centre ("move this way or that"). Monochrome ink as the other glyphs.
+void UIIcon_DrawTransform(UIElement *e)
+{
+    UIIconFit f;
+    if (!UIIcon_Fit(e, &f))
+    {
+        return;
+    }
+    Color ink = UIIcon_Ink(e);
+    const float r = f.half * 0.85f;
+    const float head = fmaxf(2.0f, f.half * 0.3f);
+    if (TransformGizmo_GetMode() == TRANSFORM_GIZMO_ROTATE)
+    {
+        // A ring from 30 to 300 degrees, drawn as short segments, then an arrowhead at its end pointing along it.
+        const int steps = 18;
+        Vector2 last = {f.cx + (cosf(PI / 6.0f) * r), f.cy - (sinf(PI / 6.0f) * r)};
+        for (int i = 1; i <= steps; i++)
+        {
+            float a = (PI / 6.0f) + ((float)i / (float)steps) * (1.5f * PI);
+            Vector2 next = {f.cx + (cosf(a) * r), f.cy - (sinf(a) * r)};
+            DrawLineEx(last, next, f.stroke, ink);
+            last = next;
+        }
+        // The end is at 300 degrees; the ring runs on toward 300 + 90 (its tangent there, counter-clockwise on screen).
+        const float end = (PI / 6.0f) + (1.5f * PI);
+        Vector2 tangent = {-sinf(end), -cosf(end)};
+        Vector2 side = {cosf(end), -sinf(end)};
+        DrawTriangle((Vector2){last.x + (tangent.x * head), last.y + (tangent.y * head)},
+                     (Vector2){last.x + (side.x * head * 0.6f), last.y + (side.y * head * 0.6f)},
+                     (Vector2){last.x - (side.x * head * 0.6f), last.y - (side.y * head * 0.6f)}, ink);
+        DrawTriangle((Vector2){last.x + (tangent.x * head), last.y + (tangent.y * head)},
+                     (Vector2){last.x - (side.x * head * 0.6f), last.y - (side.y * head * 0.6f)},
+                     (Vector2){last.x + (side.x * head * 0.6f), last.y + (side.y * head * 0.6f)}, ink);
+        return;
+    }
+    // Four arrows: a cross with a small arrowhead (two strokes) at each end.
+    const Vector2 dirs[4] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    for (int i = 0; i < 4; i++)
+    {
+        Vector2 tip = {f.cx + (dirs[i].x * r), f.cy + (dirs[i].y * r)};
+        DrawLineEx((Vector2){f.cx, f.cy}, tip, f.stroke, ink);
+        Vector2 back = {tip.x - (dirs[i].x * head), tip.y - (dirs[i].y * head)};
+        DrawLineEx(tip, (Vector2){back.x + (dirs[i].y * head * 0.7f), back.y + (dirs[i].x * head * 0.7f)}, f.stroke, ink);
+        DrawLineEx(tip, (Vector2){back.x - (dirs[i].y * head * 0.7f), back.y - (dirs[i].x * head * 0.7f)}, f.stroke, ink);
     }
 }
 

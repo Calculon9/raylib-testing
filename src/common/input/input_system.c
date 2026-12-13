@@ -3,6 +3,7 @@
 #include <stddef.h>
 
 #include "editor/geometry_editor.h"
+#include "editor/transform_gizmo.h"
 #include "system/systems.h"
 #include "system/ui/confirm_dialog.h"
 #include "system/ui_system.h"
@@ -27,6 +28,16 @@ static InputRouteResult RouteGeometryEditorInput(const InputFrame *input, InputR
     return UpdateGeometryEditor(UIState_GetContextWorld(), input);
 }
 
+// The transform tool's handles, after the geometry editor's (whose handles win where they meet) and before selection.
+static InputRouteResult RouteTransformGizmoInput(const InputFrame *input, InputRouteResult prior_result)
+{
+    if (prior_result != INPUT_ROUTE_IGNORED)
+    {
+        return prior_result;
+    }
+    return TransformGizmo_Update(input);
+}
+
 static InputRouteResult RouteUniverseInput(const InputFrame *input, InputRouteResult prior_result)
 {
     return UpdateUniverseSystem(input, prior_result);
@@ -40,6 +51,7 @@ static InputRouteResult RouteWorldInput(const InputFrame *input, InputRouteResul
 static const InputRouteHandler input_route_chain[] = {
     RouteUIInput,
     RouteGeometryEditorInput,
+    RouteTransformGizmoInput,
     RouteUniverseInput,
     RouteWorldInput,
 };

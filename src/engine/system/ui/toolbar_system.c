@@ -34,6 +34,7 @@ input.
 #include "math/helpers.h"                // GetRandomFloat
 #include "entities/entity_catalogue.h"   // Catalogue_GetId (spawn hint prefab name)
 #include "world/world.h"                 // TilePalette_NameForType (paint hint tile name)
+#include "editor/transform_gizmo.h"      // The transform tool's mode (its button's state and hint)
 
 // ============================================================================
 // Panel + tool tuning (module-owned)
@@ -233,6 +234,21 @@ static void Toolbar_HintSpawn(const UIElement *e, char *out, size_t cap)
     Toolbar_AppendState(out, cap, UIState_IsToolActive(TOOL_SPAWN));
 }
 
+// Transform tool hint: its current mode.
+static void Toolbar_HintTransform(const UIElement *e, char *out, size_t cap)
+{
+    (void)e;
+    static const char *const names[] = {"OFF", "MOVE", "ROTATE"};
+    UIHint_AppendSegment(out, cap, "Mode: %s (click to step)", names[TransformGizmo_GetMode()]);
+}
+
+// Report whether the transform tool is on (MOVE or ROTATE), as a canonical 0/1 BIND_INT.
+static BindingValue Toolbar_QueryTransform(int unused_key)
+{
+    (void)unused_key;
+    return (BindingValue){.type = BIND_INT, .as.i = TransformGizmo_GetMode() != TRANSFORM_GIZMO_OFF ? 1 : 0};
+}
+
 // Geometry-edit toggle hint: report whether vertex editing is enabled.
 static void Toolbar_HintGeometryEdit(const UIElement *e, char *out, size_t cap)
 {
@@ -328,6 +344,16 @@ static UIBinding Toolbar_ResolveBinding(const char *binding_string, UILoaderCont
         }
     }
 
+    // Transform tool: lit while it is in MOVE or ROTATE.
+    if (!strcmp(binding_string, "tool.transform"))
+    {
+        return (UIBinding){
+            .kind = UI_BIND_SRC_QUERY,
+            .query = Toolbar_QueryTransform,
+            .query_key = 0,
+            .value_type = BIND_INT,
+        };
+    }
     // Geometry editor: independent flag (not part of the radio tool set).
     if (!strcmp(binding_string, "tool.geometry-edit"))
     {
@@ -479,6 +505,7 @@ void InitToolbar(void)
     // Independent geometry-edit toggle: bound to the geometry-edit flag like the others.
     // action="toggle-geometry-edit" resolves to CMD_TOGGLE_GEOMETRY_EDIT on click.
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_geometry_edit")))        b->on_draw = UIIcon_DrawGeometryEdit;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_transform")))            b->on_draw = UIIcon_DrawTransform;
 
     // File group glyphs (momentary quick-slot save / load).
     if ((b = PanelShared_Find(root, "Toolbar", "tool_save")))                   b->on_draw = UIIcon_DrawSave;
@@ -499,6 +526,7 @@ void InitToolbar(void)
     }
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_world_grid")))    b->on_hint = Toolbar_HintWorldGrid;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_geometry_edit"))) b->on_hint = Toolbar_HintGeometryEdit;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_transform")))     b->on_hint = Toolbar_HintTransform;
 
     // 3) Final layout update over the host's valid coordinate space.
     UpdateUISpace(toolbar->root, toolbar->seed_box);

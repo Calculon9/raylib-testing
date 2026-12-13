@@ -801,6 +801,14 @@ static void MoveEntityByDragDelta(Newtonoid2d *entity,
                         &world->cell_occupancy);
 }
 
+void WorldSystem_PlaceEntity(Newtonoid2d *entity, World2d *world, Vector2d anchor)
+{
+    if (entity && world)
+    {
+        MoveEntityByDragDelta(entity, world, anchor, ZERO_VECTOR_2D);
+    }
+}
+
 // Compute the world-space drag delta for an intra-world entity drag from the pointer's start/now
 // positions resolved into the given world's frame.
 static Vector2d ComputeIntraWorldDragDelta(World2d *source_world,

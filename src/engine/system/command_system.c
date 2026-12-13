@@ -1,4 +1,5 @@
 #include "system/command_system.h"
+#include "editor/transform_gizmo.h" // TransformGizmo_CycleMode (CMD_TOGGLE_TRANSFORM)
 #include <string.h>
 #include "world/world3d.h" // 3D bodies: create, move, delete
 #include "entities/entity_factory.h"
@@ -126,6 +127,8 @@ int CommandSystem_ResolveString(const char *cmd_string)
         return CMD_TOOL_SPAWN;
     else if (!strcmp(cmd_string, "toggle-geometry-edit"))
         return CMD_TOGGLE_GEOMETRY_EDIT;
+    else if (!strcmp(cmd_string, "toggle-transform"))
+        return CMD_TOGGLE_TRANSFORM;
     // Scene persistence (quick slot)
     else if (!strcmp(cmd_string, "save-scene"))
         return CMD_SAVE_SCENE;
@@ -382,6 +385,12 @@ void ExecuteCommand(CommandType type, const void *data)
         // overlay interaction, so this sits outside the CMD_TOOL_* radio logic above and outside
         // CommandSystem_ResolveToggleOverlay.
         UIState_ToggleGeometryEdit();
+        return;
+    }
+    if (type == CMD_TOGGLE_TRANSFORM)
+    {
+        // The transform tool's mode: OFF -> MOVE -> ROTATE -> OFF (independent of the radio tools, as geometry edit).
+        TransformGizmo_CycleMode();
         return;
     }
     // Scene save/load buttons. Save only queues a quick-slot request; SceneIO_Service performs it at the safe

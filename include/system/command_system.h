@@ -53,6 +53,9 @@ typedef enum
     // radio tools it is independent, so ExecuteCommand dispatches it to a simple flag toggle rather
     // than UIState_SetActiveTool. 205 leaves the retired-CMD_CYCLE_PREFAB gap at 204 undisturbed.
     CMD_TOGGLE_GEOMETRY_EDIT = 205,
+    // The transform tool (editor/transform_gizmo.h): cycles OFF -> MOVE -> ROTATE -> OFF. Also an input mode, so it sits
+    // beside the geometry-edit toggle for the same reason.
+    CMD_TOGGLE_TRANSFORM = 206,
 
     // Scene persistence buttons (toolbar file group). Momentary: not CMD_TOGGLE_* (no overlay) and not
     // CMD_TOOL_* (no active-tool change). ExecuteCommand queues a quick-slot save for

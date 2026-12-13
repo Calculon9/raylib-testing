@@ -46,5 +46,7 @@
         <!-- Independent geometry-edit toggle, bound to its flag (not part of the radio tool set). -->
         <!-- action="toggle-geometry-edit" -> CMD_TOGGLE_GEOMETRY_EDIT flips the flag independently. -->
         <Button id="toggle_geometry_edit" type="simple" surface="inactive" binding="tool.geometry-edit" action="toggle-geometry-edit" hint="Geometry edit: drag outline and corner handles" size="icon" />
+        <!-- The transform tool: each click steps OFF -> MOVE (axis arrows) -> ROTATE (axis rings) -> OFF. -->
+        <Button id="toggle_transform" type="simple" surface="inactive" binding="tool.transform" action="toggle-transform" hint="Transform: move / rotate the selection" size="icon" />
     </Container>
 </Container>
