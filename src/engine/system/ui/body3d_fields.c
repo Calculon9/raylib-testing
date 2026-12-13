@@ -66,6 +66,17 @@ Body3d *Body3dFields_SelectedBody(void)
     return PanelShared_PrimaryOfKind(TARGET_KIND_ENTITY, &ref) ? World3d_BodyOfId(ref.as.entity, NULL) : NULL;
 }
 
+// A convex piece's shared solid (NULL for any other shape), and its corner count (0 when it has none).
+static const Body3dConvex *PieceSolid(const Body3dPiece *piece)
+{
+    return (piece->shape == BODY3D_SHAPE_CONVEX) ? Body3dConvex_Get(piece->convex) : NULL;
+}
+static int CornerCount(const Body3dPiece *piece)
+{
+    const Body3dConvex *solid = PieceSolid(piece);
+    return solid ? solid->point_count : 0;
+}
+
 // Whether the body is a single shape: one piece at its centre, in its own axes (sized as before pieces).
 static bool IsSingleShape(const Body3d *body)
 {
@@ -120,11 +131,11 @@ static BindingValue Body3dFields_Query(int key)
         // A convex chosen piece's corner (piece axes, from its centre); none past its corners.
         const Body3dPiece *piece = &body->pieces[Body3dFields_SelectedPiece(body)];
         const int corner = key - BODY3D_FIELD_CORNER;
-        if (piece->shape != BODY3D_SHAPE_CONVEX || corner >= piece->convex.point_count)
+        if (corner >= CornerCount(piece))
         {
             return (BindingValue){.type = BIND_NONE};
         }
-        return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = piece->convex.points[corner]};
+        return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = PieceSolid(piece)->points[corner]};
     }
     switch ((Body3dField)key)
     {
@@ -139,7 +150,7 @@ static BindingValue Body3dFields_Query(int key)
         }
         else if (body->pieces[0].shape == BODY3D_SHAPE_CONVEX)
         {
-            snprintf(s_shape_text, sizeof s_shape_text, "Convex (%d corners)", body->pieces[0].convex.point_count);
+            snprintf(s_shape_text, sizeof s_shape_text, "Convex (%d corners)", CornerCount(&body->pieces[0]));
         }
         else
         {
@@ -257,13 +268,21 @@ static bool ResizePiece(Body3dPiece *piece, Vector3d size)
         const Vector3d old = piece->half_extents;
         const Vector3d k = {(old.x > 0.0f) ? half.x / old.x : 1.0f, (old.y > 0.0f) ? half.y / old.y : 1.0f,
                             (old.z > 0.0f) ? half.z / old.z : 1.0f};
-        for (int i = 0; i < piece->convex.point_count; i++)
+        // (A new shared solid from the scaled corners; the piece's old one is left to the store's collection.)
+        const Body3dConvex *solid = Body3dConvex_Get(piece->convex);
+        if (!solid)
         {
-            const Vector3d q = piece->convex.points[i];
-            piece->convex.points[i] = (Vector3d){q.x * k.x, q.y * k.y, q.z * k.z};
+            return false;
         }
+        Vector3d corners[BODY3D_MAX_CONVEX_POINTS];
+        for (int i = 0; i < solid->point_count; i++)
+        {
+            const Vector3d q = solid->points[i];
+            corners[i] = (Vector3d){q.x * k.x, q.y * k.y, q.z * k.z};
+        }
+        piece->convex = Body3dConvex_FromPoints(corners, solid->point_count);
         piece->half_extents = half;
-        return true;
+        return piece->convex != BODY3D_NO_CONVEX;
     }
     default:
     {
@@ -345,8 +364,8 @@ bool Body3dFields_SetPieceShape(Body3dShape shape)
         // A convex solid of the piece's own corners: a box's 8, a hull's footprint at both ends (its corners taken
         // evenly down to 12 when it has more, so there are at most 24), or for a ball 18 points round it (the six axis
         // directions and the twelve between pairs of them).
-        Body3dConvex *convex = &piece->convex;
-        convex->point_count = 0;
+        Vector3d corners[BODY3D_MAX_CONVEX_POINTS];
+        int corner_count = 0;
         if (piece->shape == BODY3D_SHAPE_HULL)
         {
             const int n = piece->hull_count;
@@ -354,16 +373,15 @@ bool Body3dFields_SetPieceShape(Body3dShape shape)
             for (int i = 0; i < kept; i++)
             {
                 const Vector2d q = piece->hull_points[(i * n) / kept];
-                convex->points[convex->point_count++] = (Vector3d){q.x, q.y, -h.z};
-                convex->points[convex->point_count++] = (Vector3d){q.x, q.y, h.z};
+                corners[corner_count++] = (Vector3d){q.x, q.y, -h.z};
+                corners[corner_count++] = (Vector3d){q.x, q.y, h.z};
             }
         }
         else if (piece->shape == BODY3D_SHAPE_BOX)
         {
             for (int i = 0; i < 8; i++)
             {
-                convex->points[convex->point_count++] =
-                    (Vector3d){(i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z};
+                corners[corner_count++] = (Vector3d){(i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z};
             }
         }
         else
@@ -375,20 +393,31 @@ bool Body3dFields_SetPieceShape(Body3dShape shape)
                                         {-d, 0, d}, {-d, 0, -d}, {0, d, d}, {0, d, -d}, {0, -d, d}, {0, -d, -d}};
             for (int i = 0; i < 18; i++)
             {
-                convex->points[convex->point_count++] = round[i];
+                corners[corner_count++] = round[i];
             }
+        }
+        // Its solid in the shared store (body3d.h).
+        piece->convex = Body3dConvex_FromPoints(corners, corner_count);
+        if (piece->convex == BODY3D_NO_CONVEX)
+        {
+            return false;
         }
     }
     else if (piece->shape == BODY3D_SHAPE_CONVEX && shape == BODY3D_SHAPE_HULL)
     {
         // From a convex solid to a prism: its corners seen along its own z, wrapped, as the footprint (through its
         // reach along z).
-        Vector2d flat[BODY3D_MAX_CONVEX_POINTS];
-        for (int i = 0; i < piece->convex.point_count; i++)
+        const Body3dConvex *solid = Body3dConvex_Get(piece->convex);
+        if (!solid)
         {
-            flat[i] = (Vector2d){piece->convex.points[i].x, piece->convex.points[i].y};
+            return false;
         }
-        int count = ConvexHull_2d(flat, piece->convex.point_count, piece->hull_points);
+        Vector2d flat[BODY3D_MAX_CONVEX_POINTS];
+        for (int i = 0; i < solid->point_count; i++)
+        {
+            flat[i] = (Vector2d){solid->points[i].x, solid->points[i].y};
+        }
+        int count = ConvexHull_2d(flat, solid->point_count, piece->hull_points);
         if (count > BODY3D_MAX_HULL_POINTS)
         {
             count = BODY3D_MAX_HULL_POINTS; // (A hull of at most 24 corners keeps its first 16; still convex)
@@ -440,45 +469,64 @@ void Body3dFields_SelectCorner(int index)
     s_selected_corner = (index < 0) ? 0 : (index >= BODY3D_MAX_CONVEX_POINTS ? BODY3D_MAX_CONVEX_POINTS - 1 : index);
 }
 
-// Make `body` again from `params` in place when piece `piece`'s convex solid there keeps `corners` corners (none
-// dropped as no longer a true corner, merged with another, or flattened away), with its motion stopped; false (the
-// body unchanged) otherwise.
-static bool RebuildKeepingCorners(Body3d *body, Body3dParams *params, int piece, int corners)
+// Make `body` again in place with piece `piece`'s convex solid made of corners[0 .. count), when that solid keeps all
+// `count` corners (none dropped as no longer a true corner, merged with another, or flattened away), with its motion
+// stopped; false (the body unchanged) otherwise. The corners are the piece's own (its axes, from its centre); the
+// solid comes from the shared store (body3d.h).
+static bool RebuildWithCorners(Body3d *body, int piece, const Vector3d *corners, int count)
 {
-    params->linear_velocity = ZERO_VECTOR_3D;
-    params->angular_velocity = ZERO_VECTOR_3D;
-    Body3d test;
-    if (!Body3d_MakeInPlace(params, &test) || test.pieces[piece].convex.point_count != corners)
+    Body3dParams params = Body3d_ParamsOf(body);
+    params.pieces[piece].convex = Body3dConvex_FromPoints(corners, count);
+    if (params.pieces[piece].convex == BODY3D_NO_CONVEX)
     {
         return false;
     }
-    return Body3dFields_RebuildInPlace(body, params);
+    params.linear_velocity = ZERO_VECTOR_3D;
+    params.angular_velocity = ZERO_VECTOR_3D;
+    Body3d test;
+    if (!Body3d_MakeInPlace(&params, &test) || CornerCount(&test.pieces[piece]) != count)
+    {
+        return false;
+    }
+    return Body3dFields_RebuildInPlace(body, &params);
+}
+
+// The corners of piece `piece` of `body` into out[] (at most BODY3D_MAX_CONVEX_POINTS); returns how many (0 when it is
+// not a convex piece).
+static int CopyCorners(const Body3d *body, int piece, Vector3d out[BODY3D_MAX_CONVEX_POINTS])
+{
+    const Body3dConvex *solid = PieceSolid(&body->pieces[piece]);
+    const int count = solid ? solid->point_count : 0;
+    for (int i = 0; i < count; i++)
+    {
+        out[i] = solid->points[i];
+    }
+    return count;
 }
 
 bool Body3dFields_SetCorner(Body3d *body, int piece, int corner, Vector3d point)
 {
-    if (!body || piece < 0 || piece >= body->piece_count || body->pieces[piece].shape != BODY3D_SHAPE_CONVEX ||
-        corner < 0 || corner >= body->pieces[piece].convex.point_count || !isfinite(point.x) || !isfinite(point.y) ||
-        !isfinite(point.z))
+    if (!body || piece < 0 || piece >= body->piece_count || corner < 0 ||
+        corner >= CornerCount(&body->pieces[piece]) || !isfinite(point.x) || !isfinite(point.y) || !isfinite(point.z))
     {
         return false;
     }
-    Body3dParams params = Body3d_ParamsOf(body);
-    params.pieces[piece].convex.points[corner] = point;
-    return RebuildKeepingCorners(body, &params, piece, body->pieces[piece].convex.point_count);
+    Vector3d corners[BODY3D_MAX_CONVEX_POINTS];
+    const int count = CopyCorners(body, piece, corners);
+    corners[corner] = point;
+    return RebuildWithCorners(body, piece, corners, count);
 }
 
 bool Body3dFields_AddCorner(void)
 {
     Body3d *body = Body3dFields_SelectedBody();
     const int piece = Body3dFields_SelectedPiece(body);
-    if (!body || body->pieces[piece].shape != BODY3D_SHAPE_CONVEX ||
-        body->pieces[piece].convex.point_count >= BODY3D_MAX_CONVEX_POINTS)
+    const Body3dConvex *convex = body ? PieceSolid(&body->pieces[piece]) : NULL;
+    if (!convex || convex->point_count >= BODY3D_MAX_CONVEX_POINTS)
     {
         return false;
     }
     // The new corner pulls the middle of the largest face outward, by a fifth of the piece's smallest reach.
-    const Body3dConvex *convex = &body->pieces[piece].convex;
     int largest = 0;
     float largest_area = -1.0f;
     for (int f = 0; f < convex->face_count; f++)
@@ -508,15 +556,14 @@ bool Body3dFields_AddCorner(void)
     middle = VectorScale_3d(middle, 1.0f / (float)count);
     const Vector3d h = body->pieces[piece].half_extents;
     const float lift = 0.2f * fmaxf(fminf(h.x, fminf(h.y, h.z)), 0.01f);
-    Body3dParams params = Body3d_ParamsOf(body);
-    Body3dConvex *edited = &params.pieces[piece].convex;
-    edited->points[edited->point_count++] =
-        VectorSum_3d(middle, VectorScale_3d(Body3d_ConvexFaceNormal(convex, largest), lift));
-    if (!RebuildKeepingCorners(body, &params, piece, edited->point_count))
+    Vector3d corners[BODY3D_MAX_CONVEX_POINTS];
+    int corner_count = CopyCorners(body, piece, corners);
+    corners[corner_count++] = VectorSum_3d(middle, VectorScale_3d(Body3d_ConvexFaceNormal(convex, largest), lift));
+    if (!RebuildWithCorners(body, piece, corners, corner_count))
     {
         return false;
     }
-    Body3dFields_SelectCorner(body->pieces[piece].convex.point_count - 1);
+    Body3dFields_SelectCorner(corner_count - 1);
     return true;
 }
 
@@ -524,21 +571,20 @@ bool Body3dFields_RemoveCorner(void)
 {
     Body3d *body = Body3dFields_SelectedBody();
     const int piece = Body3dFields_SelectedPiece(body);
-    if (!body || body->pieces[piece].shape != BODY3D_SHAPE_CONVEX || body->pieces[piece].convex.point_count <= 4)
+    Vector3d corners[BODY3D_MAX_CONVEX_POINTS];
+    int count = body ? CopyCorners(body, piece, corners) : 0;
+    if (count <= 4)
     {
         return false; // A solid needs at least four corners
     }
-    const int corner = (s_selected_corner < body->pieces[piece].convex.point_count) ? s_selected_corner
-                                                                                    : body->pieces[piece].convex.point_count - 1;
-    Body3dParams params = Body3d_ParamsOf(body);
-    Body3dConvex *edited = &params.pieces[piece].convex;
-    for (int i = corner; i + 1 < edited->point_count; i++)
+    const int corner = (s_selected_corner < count) ? s_selected_corner : count - 1;
+    for (int i = corner; i + 1 < count; i++)
     {
-        edited->points[i] = edited->points[i + 1];
+        corners[i] = corners[i + 1];
     }
-    edited->point_count--;
+    count--;
     // The rest must still span a solid of all their corners (removing one can leave another inside the rest).
-    if (!RebuildKeepingCorners(body, &params, piece, edited->point_count))
+    if (!RebuildWithCorners(body, piece, corners, count))
     {
         return false;
     }

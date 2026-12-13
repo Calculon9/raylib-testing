@@ -431,7 +431,8 @@ static bool GeometryEditor_UpdateCornerDrag(const InputFrame *input)
     Body3d *body = GeometryEditor_SelectedFootprintBody(&world, &piece);
     if (!body || body->id != footprint_handle_target.body_id || piece != footprint_handle_target.piece ||
         body->pieces[piece].shape != BODY3D_SHAPE_CONVEX ||
-        footprint_handle_target.corner >= body->pieces[piece].convex.point_count)
+        !Body3dConvex_Get(body->pieces[piece].convex) ||
+        footprint_handle_target.corner >= Body3dConvex_Get(body->pieces[piece].convex)->point_count)
     {
         DragInteraction_ClearCapture(drag_ctx);
         return false;

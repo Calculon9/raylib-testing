@@ -82,10 +82,11 @@ static void WriteShape(SceneWriteCtx *ctx, const Body3dPiece *piece, bool first)
     {
         // Its corners (its faces and edges are worked out again from them on load).
         SceneWrite_Printf(ctx, ",\"points\":[");
-        for (int i = 0; i < piece->convex.point_count; i++)
+        const Body3dConvex *convex = Body3dConvex_Get(piece->convex);
+        for (int i = 0; convex && i < convex->point_count; i++)
         {
             SceneWrite_Printf(ctx, i == 0 ? "" : ",");
-            WriteVec3(ctx, piece->convex.points[i]);
+            WriteVec3(ctx, convex->points[i]);
         }
         SceneWrite_Printf(ctx, "]");
     }
@@ -344,6 +345,7 @@ static bool ParsePiece(SceneLoadCtx *ctx, const cJSON *json, int sid, Body3dPiec
         {
             return SceneLoad_Fail(ctx, "3d body %d has a convex piece with an invalid corner list", sid);
         }
+        Vector3d corners[BODY3D_MAX_CONVEX_POINTS];
         for (int i = 0; i < count; i++)
         {
             float v[3];
@@ -351,9 +353,15 @@ static bool ParsePiece(SceneLoadCtx *ctx, const cJSON *json, int sid, Body3dPiec
             {
                 return SceneLoad_Fail(ctx, "3d body %d has an invalid convex corner", sid);
             }
-            out->convex.points[i] = (Vector3d){v[0], v[1], v[2]};
+            corners[i] = (Vector3d){v[0], v[1], v[2]};
         }
-        out->convex.point_count = count;
+        // Its solid in the shared store (body3d.h). Adding one touches no scene state: a solid no body uses is freed by
+        // the next collection, so a load that fails later leaves nothing behind.
+        out->convex = Body3dConvex_FromPoints(corners, count);
+        if (out->convex == BODY3D_NO_CONVEX)
+        {
+            return SceneLoad_Fail(ctx, "3d body %d has a convex piece whose corners make no solid", sid);
+        }
         return true;
     }
     return out->shape != BODY3D_SHAPE_HULL || ReadHull(ctx, json, sid, &out->hull_count, out->hull_points);

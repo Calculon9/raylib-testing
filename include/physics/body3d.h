@@ -26,6 +26,7 @@ and the move goes into the piece's offset).
 #define BODY3D_H
 
 #include <stdbool.h>
+#include <stdint.h>             // uint32_t (Body3dConvexId)
 #include "common/common.h"     // ColourRgba
 #include "entities/entity_id.h" // EntityId
 #include "entities/entity_flags.h" // The flag sets a body carries, as a 2D entity does
@@ -68,15 +69,24 @@ typedef enum Body3dShape
     BODY3D_SHAPE_SPHERE = 0,
     BODY3D_SHAPE_BOX,
     BODY3D_SHAPE_HULL,   // A convex prism: hull_points (its footprint) from -half_extents.z to +half_extents.z
-    BODY3D_SHAPE_CONVEX, // Any convex solid: the convex hull of `convex.points` (corners in 3D, e.g. a pyramid or a rock)
+    BODY3D_SHAPE_CONVEX, // Any convex solid: the convex hull of its corners (a shared solid, Body3dPiece.convex)
     BODY3D_SHAPE_COUNT
 } Body3dShape;
 
-// A convex piece's solid: its corners in the piece's own axes (centred on its centre of mass once made) and, worked out
-// by Body3d_Make from the corners (their 3D convex hull, flat-lying triangles merged into one face, corners that are
-// not true corners dropped), its faces as counter-clockwise corner loops seen from outside and its edges. Edges are
-// grouped by direction (parallel edges share a group), so the solver tests each direction once. Only `point_count` and
-// `points` are read from params; the rest is filled in.
+// A convex piece's solid: its corners in the piece's own axes and, worked out from the corners (their 3D convex hull,
+// flat-lying triangles merged into one face, corners that are not true corners dropped), its faces as counter-clockwise
+// corner loops seen from outside and its edges. Edges are grouped by direction (parallel edges share a group), so the
+// solver tests each direction once.
+//
+// SHARED CONVEX SOLIDS. A solid is about 700 bytes, so pieces do not hold one: they hold a Body3dConvexId into a shared
+// store (Body3dConvex_FromPoints makes or finds one; Body3dConvex_Get reads it). The store keeps each distinct solid
+// once, so bodies with the same convex shape (copies of one rock) share it. A solid never changes once made: an edit
+// makes another from the edited corners. Solids no longer used by any body are freed by a collection at a safe point
+// of the frame (World3d_CollectConvexSolids, after the command drain): it marks every live body's pieces and frees the
+// rest. So between collections an id read from a body (or from params made of one) stays valid.
+typedef uint32_t Body3dConvexId;
+#define BODY3D_NO_CONVEX ((Body3dConvexId)0)
+
 typedef struct Body3dConvex
 {
     int point_count;
@@ -91,6 +101,28 @@ typedef struct Body3dConvex
     int group_count;
 } Body3dConvex;
 
+// The solid of corners points[0 .. count) (piece axes; any order, at most BODY3D_MAX_CONVEX_POINTS): an existing one
+// when the store already has the same solid, else a new one. BODY3D_NO_CONVEX when the corners span no volume, are too
+// many, or memory runs out. The solid's own corners may differ from the given ones (duplicates merged, points that are
+// not true corners dropped); the order of those kept is kept.
+Body3dConvexId Body3dConvex_FromPoints(const Vector3d *points, int count);
+
+// The solid `id` names, or NULL for BODY3D_NO_CONVEX or an id that is not in use. Valid until the next collection.
+const Body3dConvex *Body3dConvex_Get(Body3dConvexId id);
+
+// Collection (see SHARED CONVEX SOLIDS): whether enough solids have been made since the last one for it to be worth
+// running; then Begin, Mark every id still held, and End, which frees the solids left unmarked.
+bool Body3dConvex_WantsCollect(void);
+void Body3dConvex_BeginCollect(void);
+void Body3dConvex_Mark(Body3dConvexId id);
+void Body3dConvex_EndCollect(void);
+
+// How many solids the store holds (for the stats and tests).
+int Body3dConvex_Count(void);
+
+// Free every solid (shutdown). Idempotent.
+void Body3dConvex_Shutdown(void);
+
 // One piece of a body's collision shape, in the body's axes.
 typedef struct Body3dPiece
 {
@@ -100,7 +132,8 @@ typedef struct Body3dPiece
     Vector3d half_extents;
     int hull_count;                                // HULL: corners of the footprint
     Vector2d hull_points[BODY3D_MAX_HULL_POINTS];  // HULL: the footprint, convex, counter-clockwise, centroid at 0, 0
-    Body3dConvex convex;                           // CONVEX: its solid (half_extents: its reach along each own axis)
+    Body3dConvexId convex;                         // CONVEX: its solid in the shared store (half_extents: its reach
+                                                   // along each own axis); centred on its centre of mass once made
     Vector3d offset;                               // Its centre in the body's axes, from the body's centre of mass
     Quaternion3d orientation;                      // Its own axes in the body's (identity: the body's axes)
     // It moves with segment `segment` of the body's animated render mesh (entities/mesh.h; FIT PIECES TO MESH links each

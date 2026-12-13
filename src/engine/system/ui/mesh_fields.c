@@ -397,7 +397,9 @@ static bool FitConvexPiece(const Vector3d *points, int count, Body3dPiece *out)
     const Vector3d centre = VectorScale_3d(VectorSum_3d(low, high), 0.5f);
     const float eps = fmaxf(VectorMagnitude_3d(VectorDiff_3d(high, low)), 1e-3f) * 1e-4f;
     Body3dPiece piece = {.shape = BODY3D_SHAPE_CONVEX, .offset = centre, .orientation = IDENTITY_QUATERNION};
-    for (int d = 0; d < 26 && piece.convex.point_count < BODY3D_MAX_CONVEX_POINTS; d++)
+    Vector3d corners[BODY3D_MAX_CONVEX_POINTS];
+    int corner_count = 0;
+    for (int d = 0; d < 26 && corner_count < BODY3D_MAX_CONVEX_POINTS; d++)
     {
         int best = 0;
         float best_reach = -INFINITY;
@@ -412,21 +414,23 @@ static bool FitConvexPiece(const Vector3d *points, int count, Body3dPiece *out)
         }
         const Vector3d corner = VectorDiff_3d(points[best], centre);
         bool known = false;
-        for (int k = 0; k < piece.convex.point_count && !known; k++)
+        for (int k = 0; k < corner_count && !known; k++)
         {
-            known = VectorMagnitude_3d(VectorDiff_3d(piece.convex.points[k], corner)) < eps;
+            known = VectorMagnitude_3d(VectorDiff_3d(corners[k], corner)) < eps;
         }
         if (!known)
         {
-            piece.convex.points[piece.convex.point_count++] = corner;
+            corners[corner_count++] = corner;
         }
     }
-    // Made once here only to check it has a volume (the body is made with it afterwards).
+    // Its solid in the shared store (none when the corners span no volume), then made once here only to check the piece
+    // (the body is made with it afterwards).
+    piece.convex = (corner_count >= 4) ? Body3dConvex_FromPoints(corners, corner_count) : BODY3D_NO_CONVEX;
     Body3dParams check = {.piece_count = 1, .orientation = IDENTITY_QUATERNION, .mass = 1.0f, .restitution = 0.0f,
                           .friction = 0.0f};
     check.pieces[0] = piece;
     Body3d made;
-    if (piece.convex.point_count < 4 || !Body3d_Make(&check, &made))
+    if (piece.convex == BODY3D_NO_CONVEX || !Body3d_Make(&check, &made))
     {
         return false;
     }

@@ -2334,6 +2334,32 @@ static bool RayHitsPrism(const Body3dPiecePose *pose, Ray3d ray, float *out_t)
     return true;
 }
 
+void World3d_CollectConvexSolids(const struct Universe *u)
+{
+    if (!u || !Body3dConvex_WantsCollect())
+    {
+        return;
+    }
+    // Mark every convex piece of every body of every 3D world (the root world is never 3D); the rest are freed.
+    Body3dConvex_BeginCollect();
+    for (int w = 0; w < u->world_count; w++)
+    {
+        const World3d *world3d = u->worlds[w].world3d;
+        for (int i = 0; world3d && i < world3d->bodies.count; i++)
+        {
+            const Body3d *body = &BODIES(world3d)[i];
+            for (int p = 0; p < body->piece_count; p++)
+            {
+                if (body->pieces[p].shape == BODY3D_SHAPE_CONVEX)
+                {
+                    Body3dConvex_Mark(body->pieces[p].convex);
+                }
+            }
+        }
+    }
+    Body3dConvex_EndCollect();
+}
+
 bool World3d_RayCastStatic(const struct World2d *world, Ray3d ray, float max_t, float *out_t)
 {
     if (!world || !(max_t >= 0.0f))

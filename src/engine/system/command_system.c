@@ -74,6 +74,11 @@ static bool EnqueueCommand(CommandType type, const void *payload, size_t payload
     return true;
 }
 
+int CommandSystem_PendingCount(void)
+{
+    return q_count;
+}
+
 static bool EnqueueCommandWithQueueLog(CommandType type, const void *payload,
                                        size_t payload_size, const char *command_name)
 {

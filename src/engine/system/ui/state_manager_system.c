@@ -2681,7 +2681,8 @@ static void RefreshGeometryView(const Newtonoid2d *object)
     SetEnabledState(s_sm_vertices_card, !convex);
     for (int i = 0; convex && i < BODY3D_MAX_CONVEX_POINTS; i++)
     {
-        SetParentEnabledState(s_sm_corner_rows[i], i < chosen->convex.point_count);
+        const Body3dConvex *solid = Body3dConvex_Get(chosen->convex); // Its shared solid (body3d.h)
+        SetParentEnabledState(s_sm_corner_rows[i], solid && i < solid->point_count);
     }
     // Static: the rows bind to their vector's address (BindTextboxData), so it must outlive this call.
     static Vector2d footprint[BODY3D_MAX_HULL_POINTS];

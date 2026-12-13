@@ -227,6 +227,11 @@ Matrix4x4 World3d_LocalToRootMatrix(const struct World2d *world);
 // face plane of the prism.
 int World3d_RayCast(const World3d *world3d, Ray3d ray, EntityStatusFlags required_status, float *out_t);
 
+// Free the shared convex solids (physics/body3d.h) that no body of any 3D world in `u` uses any more, when enough have
+// been made since the last time for it to be worth it. Call only where nothing else holds a solid's id: at the scene
+// service point, with the command queue empty (a queued CMD_CREATE_BODY3D's params hold ids).
+void World3d_CollectConvexSolids(const struct Universe *u);
+
 // Where the ray `ray` (world-local; its direction need not be unit) first meets the static world's walls or blocks
 // (see the module comment; not the floor) within origin + t * direction for 0 <= t <= max_t: true with *out_t set, or
 // false when it meets neither. A ray starting inside a block meets it at t = 0. The blocks are walked cell by cell along

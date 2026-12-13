@@ -514,6 +514,12 @@ static void UpdateWorldSimulation(bool step_requested)
     // mid-update while the scene is read. Undo and redo restore the scene at the same point.
     SceneIO_Service();
     Undo_Service();
+    // Free the shared convex solids no body uses any more (edits and loads leave old ones behind). Only with the queue
+    // empty: a queued body's params would hold ids the collection cannot see.
+    if (CommandSystem_PendingCount() == 0)
+    {
+        World3d_CollectConvexSolids(&G_Universe);
+    }
 
     for (int world_index = 0; world_index < G_Universe.world_count; world_index++)
     {
@@ -1372,4 +1378,5 @@ void UnloadGameplayScreen(void)
     // boot-time inits torn down here).
     DisposeEntityCatalogue();
     Projectile_DisposeTemplates(); // After the catalogue: its launcher params hold template ids
+    Body3dConvex_Shutdown();       // The shared convex solids (nothing draws or steps a body after this)
 }

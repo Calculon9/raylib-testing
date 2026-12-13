@@ -182,6 +182,9 @@ bool EnqueueRemoveComponent(EntityId entity_id, EntityComponentType component_ty
 // Enqueue adding a body to the 3D world `world_id` (refused at drain time when the world is not 3D or the params are
 // invalid). False when the queue is full. A 2D entity enters a 3D world through EnqueueMoveEntity instead.
 bool EnqueueCreateBody3d(EntityId world_id, const Body3dParams *params);
+
+// Commands queued and not yet run (0 right after a drain, unless the drain queued more).
+int CommandSystem_PendingCount(void);
 // Enqueue placing a 3D body and setting its motion. False for an invalid id or a full queue.
 bool EnqueueMoveBody3d(const MoveBody3dCommand *move);
 // Enqueue marking a cell PRESENT (add) / ABSENT (delete) by its owning world and lattice coordinate.

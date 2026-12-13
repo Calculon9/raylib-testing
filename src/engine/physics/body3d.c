@@ -6,6 +6,8 @@ BODY 3D MODULE (implementation)
 #include "physics/body3d.h"
 
 #include <math.h>
+#include <string.h>            // memcmp (the convex store's lookups)
+#include "memory/cmemory.h"    // TryAllocateBytes / Deallocate / MemorySet (the convex store)
 #include "physics/newtonoid.h" // NEWTONOID_DEFAULT_LINE_WIDTH / NEWTONOID_MAX_LINE_WIDTH (a 2D entity's outline rules)
 
 // Whether every component of v is finite.
@@ -452,6 +454,291 @@ static bool ConvexMassProperties(const Body3dConvex *convex, float *out_volume, 
     return true;
 }
 
+//----------------------------------------------------------------------------------
+// Shared convex solids (see body3d.h)
+//----------------------------------------------------------------------------------
+// Each solid is its own allocation (so a pointer to one stays put while the slot array grows); id = slot + 1. A hash
+// table (open addressing, linear probing, a power of two at most half full) finds a solid by its corners, so the same
+// solid is stored once. Freed slots are reused by later solids.
+
+static Body3dConvex **s_convex = NULL; // Per slot: the solid, or NULL when free
+static uint32_t *s_convex_hash = NULL; // Per slot: its corners' hash
+static bool *s_convex_marked = NULL;   // Per slot: marked by the collection in progress
+static int s_convex_slots = 0;         // Slots in use or freed (the highest id given out)
+static int s_convex_capacity = 0;
+static int s_convex_live = 0;          // Solids held
+static int s_convex_live_after_collect = 0;
+static Body3dConvexId *s_convex_table = NULL; // Hash table of ids (0 = empty)
+static int s_convex_table_capacity = 0;
+
+// FNV-1a over a solid's corner count and corners, as bytes (equal corners hash equal).
+static uint32_t ConvexHash(const Body3dConvex *convex)
+{
+    uint32_t hash = 2166136261u;
+    const unsigned char *bytes = (const unsigned char *)convex->points;
+    const size_t length = (size_t)convex->point_count * sizeof(Vector3d);
+    hash = (hash ^ (uint32_t)convex->point_count) * 16777619u;
+    for (size_t i = 0; i < length; i++)
+    {
+        hash = (hash ^ bytes[i]) * 16777619u;
+    }
+    return hash;
+}
+
+// Put id `id` (with hash `hash`) into the hash table, which has room.
+static void ConvexTableInsert(Body3dConvexId id, uint32_t hash)
+{
+    const uint32_t mask = (uint32_t)s_convex_table_capacity - 1u;
+    uint32_t at = hash & mask;
+    while (s_convex_table[at] != BODY3D_NO_CONVEX)
+    {
+        at = (at + 1u) & mask;
+    }
+    s_convex_table[at] = id;
+}
+
+// Rebuild the hash table at a capacity with room for every held solid at most half full. False when memory runs out
+// (the old table is kept).
+static bool ConvexTableRebuild(int wanted_live)
+{
+    int capacity = 64;
+    while (capacity < wanted_live * 2)
+    {
+        capacity *= 2;
+    }
+    Body3dConvexId *table = (Body3dConvexId *)TryAllocateBytes((size_t)capacity * sizeof(Body3dConvexId));
+    if (!table)
+    {
+        return false;
+    }
+    if (s_convex_table)
+    {
+        Deallocate((void **)&s_convex_table, (size_t)s_convex_table_capacity * sizeof(Body3dConvexId));
+    }
+    s_convex_table = table;
+    s_convex_table_capacity = capacity;
+    for (int slot = 0; slot < s_convex_slots; slot++)
+    {
+        if (s_convex[slot])
+        {
+            ConvexTableInsert((Body3dConvexId)(slot + 1), s_convex_hash[slot]);
+        }
+    }
+    return true;
+}
+
+// Grow the per-slot arrays to at least `wanted` slots. False when memory runs out (nothing changed).
+static bool ConvexGrowSlots(int wanted)
+{
+    if (wanted <= s_convex_capacity)
+    {
+        return true;
+    }
+    int capacity = (s_convex_capacity > 0) ? s_convex_capacity : 64;
+    while (capacity < wanted)
+    {
+        capacity *= 2;
+    }
+    Body3dConvex **solids = (Body3dConvex **)TryAllocateBytes((size_t)capacity * sizeof(Body3dConvex *));
+    uint32_t *hashes = (uint32_t *)TryAllocateBytes((size_t)capacity * sizeof(uint32_t));
+    bool *marked = (bool *)TryAllocateBytes((size_t)capacity * sizeof(bool));
+    if (!solids || !hashes || !marked)
+    {
+        if (solids) Deallocate((void **)&solids, (size_t)capacity * sizeof(Body3dConvex *));
+        if (hashes) Deallocate((void **)&hashes, (size_t)capacity * sizeof(uint32_t));
+        if (marked) Deallocate((void **)&marked, (size_t)capacity * sizeof(bool));
+        return false;
+    }
+    for (int slot = 0; slot < s_convex_slots; slot++)
+    {
+        solids[slot] = s_convex[slot];
+        hashes[slot] = s_convex_hash[slot];
+    }
+    if (s_convex)
+    {
+        Deallocate((void **)&s_convex, (size_t)s_convex_capacity * sizeof(Body3dConvex *));
+        Deallocate((void **)&s_convex_hash, (size_t)s_convex_capacity * sizeof(uint32_t));
+        Deallocate((void **)&s_convex_marked, (size_t)s_convex_capacity * sizeof(bool));
+    }
+    s_convex = solids;
+    s_convex_hash = hashes;
+    s_convex_marked = marked;
+    s_convex_capacity = capacity;
+    return true;
+}
+
+static Body3dConvexId ConvexStore(const Body3dConvex *given);
+
+Body3dConvexId Body3dConvex_FromPoints(const Vector3d *points, int count)
+{
+    if (!points || count < 4 || count > BODY3D_MAX_CONVEX_POINTS)
+    {
+        return BODY3D_NO_CONVEX;
+    }
+    // The solid of the corners (built on the stack; stored only when the store does not have it yet).
+    Body3dConvex solid;
+    MemorySet(&solid, 0, sizeof solid); // Unused bytes zeroed, so equal solids are equal byte for byte
+    solid.point_count = count;
+    for (int i = 0; i < count; i++)
+    {
+        if (!Vector3dIsFinite(points[i]))
+        {
+            return BODY3D_NO_CONVEX;
+        }
+        solid.points[i] = points[i];
+    }
+    if (!BuildConvexSolid(&solid))
+    {
+        return BODY3D_NO_CONVEX;
+    }
+    return ConvexStore(&solid);
+}
+
+// The id of solid `solid` (already built) in the store: the held one with the same corners, or a new copy.
+// BODY3D_NO_CONVEX when memory runs out.
+static Body3dConvexId ConvexStore(const Body3dConvex *given)
+{
+    const Body3dConvex solid = *given;
+    const uint32_t hash = ConvexHash(&solid);
+    // Already held: the same corners (and so the same solid: it is worked out from them alone).
+    if (s_convex_table)
+    {
+        const uint32_t mask = (uint32_t)s_convex_table_capacity - 1u;
+        for (uint32_t at = hash & mask; s_convex_table[at] != BODY3D_NO_CONVEX; at = (at + 1u) & mask)
+        {
+            const int slot = (int)s_convex_table[at] - 1;
+            const Body3dConvex *held = s_convex[slot];
+            if (s_convex_hash[slot] == hash && held->point_count == solid.point_count &&
+                memcmp(held->points, solid.points, (size_t)solid.point_count * sizeof(Vector3d)) == 0)
+            {
+                return s_convex_table[at];
+            }
+        }
+    }
+    // A new one: a free slot (or a new one at the end), the table kept at most half full.
+    if ((s_convex_live + 1) * 2 > s_convex_table_capacity && !ConvexTableRebuild(s_convex_live + 1))
+    {
+        return BODY3D_NO_CONVEX;
+    }
+    int slot = 0;
+    while (slot < s_convex_slots && s_convex[slot])
+    {
+        slot++;
+    }
+    if (slot == s_convex_slots && !ConvexGrowSlots(s_convex_slots + 1))
+    {
+        return BODY3D_NO_CONVEX;
+    }
+    Body3dConvex *stored = (Body3dConvex *)TryAllocateBytes(sizeof(Body3dConvex));
+    if (!stored)
+    {
+        return BODY3D_NO_CONVEX;
+    }
+    *stored = solid;
+    s_convex[slot] = stored;
+    s_convex_hash[slot] = hash;
+    s_convex_marked[slot] = false;
+    if (slot == s_convex_slots)
+    {
+        s_convex_slots++;
+    }
+    s_convex_live++;
+    ConvexTableInsert((Body3dConvexId)(slot + 1), hash);
+    return (Body3dConvexId)(slot + 1);
+}
+
+const Body3dConvex *Body3dConvex_Get(Body3dConvexId id)
+{
+    if (id == BODY3D_NO_CONVEX || (int)id > s_convex_slots)
+    {
+        return NULL;
+    }
+    return s_convex[id - 1];
+}
+
+bool Body3dConvex_WantsCollect(void)
+{
+    // Worth it once the store has grown well past what was in use after the last collection (edits make a solid per
+    // change; most of those are soon unused).
+    return s_convex_live > (s_convex_live_after_collect * 2) + 64;
+}
+
+void Body3dConvex_BeginCollect(void)
+{
+    for (int slot = 0; slot < s_convex_slots; slot++)
+    {
+        s_convex_marked[slot] = false;
+    }
+}
+
+void Body3dConvex_Mark(Body3dConvexId id)
+{
+    if (id != BODY3D_NO_CONVEX && (int)id <= s_convex_slots)
+    {
+        s_convex_marked[id - 1] = true;
+    }
+}
+
+void Body3dConvex_EndCollect(void)
+{
+    for (int slot = 0; slot < s_convex_slots; slot++)
+    {
+        if (s_convex[slot] && !s_convex_marked[slot])
+        {
+            Deallocate((void **)&s_convex[slot], sizeof(Body3dConvex)); // Sets the slot to NULL (free)
+            s_convex_live--;
+        }
+    }
+    // Trailing free slots are given back, so ids stay low; then the table is rebuilt without the freed solids.
+    while (s_convex_slots > 0 && !s_convex[s_convex_slots - 1])
+    {
+        s_convex_slots--;
+    }
+    s_convex_live_after_collect = s_convex_live;
+    if (s_convex_table)
+    {
+        MemorySet(s_convex_table, 0, (size_t)s_convex_table_capacity * sizeof(Body3dConvexId));
+        for (int slot = 0; slot < s_convex_slots; slot++)
+        {
+            if (s_convex[slot])
+            {
+                ConvexTableInsert((Body3dConvexId)(slot + 1), s_convex_hash[slot]);
+            }
+        }
+    }
+}
+
+int Body3dConvex_Count(void)
+{
+    return s_convex_live;
+}
+
+void Body3dConvex_Shutdown(void)
+{
+    for (int slot = 0; slot < s_convex_slots; slot++)
+    {
+        if (s_convex[slot])
+        {
+            Deallocate((void **)&s_convex[slot], sizeof(Body3dConvex));
+        }
+    }
+    if (s_convex)
+    {
+        Deallocate((void **)&s_convex, (size_t)s_convex_capacity * sizeof(Body3dConvex *));
+        Deallocate((void **)&s_convex_hash, (size_t)s_convex_capacity * sizeof(uint32_t));
+        Deallocate((void **)&s_convex_marked, (size_t)s_convex_capacity * sizeof(bool));
+    }
+    if (s_convex_table)
+    {
+        Deallocate((void **)&s_convex_table, (size_t)s_convex_table_capacity * sizeof(Body3dConvexId));
+    }
+    s_convex_slots = 0;
+    s_convex_capacity = 0;
+    s_convex_live = 0;
+    s_convex_live_after_collect = 0;
+    s_convex_table_capacity = 0;
+}
+
 // One piece as Body3d_Make prepares it: checked, its orientation made unit length, a hull's footprint made convex and
 // centred (the centring moved into the offset), its reach filled in, and its volume and inertia per unit of mass about
 // its own centre in its own axes. False when the piece is unusable.
@@ -486,28 +773,40 @@ static bool PreparePiece(const Body3dPiece *in, Body3dPiece *out, float *out_vol
     {
         // The hull of its corners, centred on its centre of mass (the centring moved into the offset, so its corners
         // stay where they were in the body), its reach along each own axis as its half extents.
-        out->convex.point_count = (in->convex.point_count < BODY3D_MAX_CONVEX_POINTS) ? in->convex.point_count
-                                                                                      : BODY3D_MAX_CONVEX_POINTS;
-        for (int i = 0; i < out->convex.point_count; i++)
-        {
-            out->convex.points[i] = in->convex.points[i];
-        }
+        const Body3dConvex *given = Body3dConvex_Get(in->convex);
         Vector3d centre;
-        if (!BuildConvexSolid(&out->convex) || !ConvexMassProperties(&out->convex, out_volume, &centre, out_unit_inertia))
+        if (!given || !ConvexMassProperties(given, out_volume, &centre, out_unit_inertia))
         {
             return false;
         }
-        // A solid already centred (a saved piece's) is left as it is, as a hull's footprint is.
+        // A solid already centred (a made piece's, or a saved one's) is shared as it is, as a hull's footprint is left;
+        // otherwise its corners are moved so the centre of mass is at 0 and the moved solid is the piece's. The inertia
+        // per unit of mass about the centre does not change with the move.
+        out->convex = in->convex;
         if (VectorMagnitude_3d(centre) < 1e-5f)
         {
             centre = ZERO_VECTOR_3D;
         }
-        Vector3d reach = ZERO_VECTOR_3D;
-        for (int i = 0; i < out->convex.point_count; i++)
+        else
         {
-            Vector3d *p = &out->convex.points[i];
-            *p = VectorDiff_3d(*p, centre);
-            reach = (Vector3d){fmaxf(reach.x, fabsf(p->x)), fmaxf(reach.y, fabsf(p->y)), fmaxf(reach.z, fabsf(p->z))};
+            // The same solid with its corners moved (faces and edges are by corner index, so they carry over).
+            Body3dConvex moved = *given;
+            for (int i = 0; i < moved.point_count; i++)
+            {
+                moved.points[i] = VectorDiff_3d(moved.points[i], centre);
+            }
+            out->convex = ConvexStore(&moved);
+            if (out->convex == BODY3D_NO_CONVEX)
+            {
+                return false;
+            }
+        }
+        const Body3dConvex *solid = Body3dConvex_Get(out->convex);
+        Vector3d reach = ZERO_VECTOR_3D;
+        for (int i = 0; i < solid->point_count; i++)
+        {
+            const Vector3d p = solid->points[i];
+            reach = (Vector3d){fmaxf(reach.x, fabsf(p.x)), fmaxf(reach.y, fabsf(p.y)), fmaxf(reach.z, fabsf(p.z))};
         }
         out->half_extents = reach;
         out->offset = VectorSum_3d(out->offset, Quaternion_RotateVector(out->orientation, centre));
@@ -781,10 +1080,11 @@ float Body3d_PieceRadius(const Body3dPiece *piece)
     }
     if (piece->shape == BODY3D_SHAPE_CONVEX)
     {
+        const Body3dConvex *convex = Body3dConvex_Get(piece->convex);
         float reach = 0.0f;
-        for (int i = 0; i < piece->convex.point_count; i++)
+        for (int i = 0; convex && i < convex->point_count; i++)
         {
-            reach = fmaxf(reach, VectorMagnitude_3d(piece->convex.points[i]));
+            reach = fmaxf(reach, VectorMagnitude_3d(convex->points[i]));
         }
         return reach;
     }
@@ -815,7 +1115,7 @@ static Body3dPiecePose PieceAt(const Body3d *body, int index, Vector3d offset, Q
         .half_extents = piece->half_extents,
         .hull_count = piece->hull_count,
         .hull_points = piece->hull_points,
-        .convex = &piece->convex};
+        .convex = Body3dConvex_Get(piece->convex)};
 }
 
 Body3dPiecePose Body3d_PiecePose(const Body3d *body, int index)
@@ -877,6 +1177,10 @@ int Body3d_PoseCorners(const Body3dPiecePose *pose, Vector3d out_corners[2 * BOD
     }
     if (pose->shape == BODY3D_SHAPE_CONVEX)
     {
+        if (!pose->convex)
+        {
+            return 0;
+        }
         for (int i = 0; i < pose->convex->point_count; i++)
         {
             out_corners[i] = VectorSum_3d(pose->position, Basis3d_MultiplyVector(r, pose->convex->points[i]));
@@ -910,7 +1214,7 @@ void Body3d_LocalBounds(const Body3d *body, Vector3d *out_min, Vector3d *out_max
         const Body3dPiece *piece = &body->pieces[i];
         const Body3dPiecePose pose = {.shape = piece->shape, .position = piece->offset, .orientation = piece->orientation,
                                       .half_extents = piece->half_extents, .hull_count = piece->hull_count,
-                                      .hull_points = piece->hull_points, .convex = &piece->convex};
+                                      .hull_points = piece->hull_points, .convex = Body3dConvex_Get(piece->convex)};
         Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
         int count = Body3d_PoseCorners(&pose, corners);
         if (count == 0)
@@ -980,12 +1284,27 @@ bool Body3d_ScaleParams(Body3dParams *params, Vector3d scale)
                                              piece->half_extents.z * k[2]};
             break;
         case BODY3D_SHAPE_CONVEX:
-            for (int c = 0; c < piece->convex.point_count; c++)
+        {
+            // A scaled copy of the solid (scaling along the piece's axes keeps every face flat, so its faces and edges
+            // carry over by corner index), as another shared solid.
+            const Body3dConvex *given = Body3dConvex_Get(piece->convex);
+            if (!given)
             {
-                const Vector3d q = piece->convex.points[c];
-                piece->convex.points[c] = (Vector3d){q.x * k[0], q.y * k[1], q.z * k[2]};
+                return false;
+            }
+            Body3dConvex scaled = *given;
+            for (int c = 0; c < scaled.point_count; c++)
+            {
+                const Vector3d q = scaled.points[c];
+                scaled.points[c] = (Vector3d){q.x * k[0], q.y * k[1], q.z * k[2]};
+            }
+            piece->convex = ConvexStore(&scaled);
+            if (piece->convex == BODY3D_NO_CONVEX)
+            {
+                return false;
             }
             break;
+        }
         default:
             for (int c = 0; c < piece->hull_count; c++)
             {
