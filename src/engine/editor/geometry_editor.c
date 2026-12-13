@@ -167,6 +167,8 @@ static bool GeometryEditor_UpdateDrag(World2d *world, Vector2d pixel_coords, New
 // drag slides the corner across the grabbed face's plane, the body is made again from its params with the new
 // footprint (a box becomes a hull on its first edit) and its position is shifted by the centroid's move, so every
 // other corner stays where it is in the world. A sphere has no corners and only resizes (its Size field).
+// Handles sit on the pieces at REST (Body3d_RestPiecePose): an edit changes the rest shape, so a piece that follows an
+// animated mesh segment is edited where it stands at rest, not where the clip has carried it.
 
 // The selected 3D body whose chosen piece's footprint the editor edits (the toggle on and that piece a box or hull),
 // or NULL. *out_world (may be NULL) receives its world and *out_piece (may be NULL) the piece's index.
@@ -289,7 +291,7 @@ static bool GeometryEditor_TryBeginBodyDrag(Vector2d pixel)
     Body3d *body = GeometryEditor_SelectedFootprintBody(&world, &piece);
     Vector2d footprint[BODY3D_MAX_HULL_POINTS];
     int count = body ? Body3d_PieceFootprint(&body->pieces[piece], footprint) : 0;
-    const Body3dPiecePose pose = body ? Body3d_PiecePose(body, piece) : (Body3dPiecePose){0};
+    const Body3dPiecePose pose = body ? Body3d_RestPiecePose(body, piece) : (Body3dPiecePose){0};
     float best_distance = GEOMETRY_EDITOR_HANDLE_RADIUS;
     int best_corner = -1;
     bool best_top = false;
@@ -341,7 +343,7 @@ static bool GeometryEditor_UpdateBodyDrag(Vector2d pixel)
     }
 
     // The face's plane: through the grabbed corner, square to the piece's own z.
-    const Body3dPiecePose pose = Body3d_PiecePose(body, piece);
+    const Body3dPiecePose pose = Body3d_RestPiecePose(body, piece);
     Basis3d axes = Quaternion_ToBasis(pose.orientation);
     Vector3d corner = FootprintCornerPoint(&pose, footprint[footprint_handle_target.corner], footprint_handle_target.top);
     Plane3d face = {axes.basis_w, VectorDot_3d(axes.basis_w, corner)};
@@ -390,7 +392,7 @@ static bool GeometryEditor_TryBeginCornerDrag(Vector2d pixel)
     {
         return false;
     }
-    const Body3dPiecePose pose = Body3d_PiecePose(body, piece);
+    const Body3dPiecePose pose = Body3d_RestPiecePose(body, piece);
     Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
     const int count = Body3d_PoseCorners(&pose, corners);
     float best_distance = GEOMETRY_EDITOR_HANDLE_RADIUS;
@@ -434,7 +436,7 @@ static bool GeometryEditor_UpdateCornerDrag(const InputFrame *input)
         DragInteraction_ClearCapture(drag_ctx);
         return false;
     }
-    const Body3dPiecePose pose = Body3d_PiecePose(body, piece);
+    const Body3dPiecePose pose = Body3d_RestPiecePose(body, piece);
     Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
     Body3d_PoseCorners(&pose, corners);
     const Vector3d corner = corners[footprint_handle_target.corner];
@@ -479,7 +481,7 @@ static bool GeometryEditor_UpdateCornerDrag(const InputFrame *input)
 // white, each with a black rim, as the other handles.
 static void GeometryEditor_DrawCornerHandles(const World2d *world, const Body3d *body, int piece)
 {
-    const Body3dPiecePose pose = Body3d_PiecePose(body, piece);
+    const Body3dPiecePose pose = Body3d_RestPiecePose(body, piece);
     Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
     const int count = Body3d_PoseCorners(&pose, corners);
     for (int i = 0; i < count; i++)
@@ -535,7 +537,7 @@ void GeometryEditor_DrawBodyHandles(void)
     }
     Vector2d footprint[BODY3D_MAX_HULL_POINTS];
     int count = body ? Body3d_PieceFootprint(&body->pieces[piece], footprint) : 0;
-    const Body3dPiecePose pose = body ? Body3d_PiecePose(body, piece) : (Body3dPiecePose){0};
+    const Body3dPiecePose pose = body ? Body3d_RestPiecePose(body, piece) : (Body3dPiecePose){0};
     for (int face = 0; face < 2; face++)
     {
         for (int i = 0; i < count; i++)

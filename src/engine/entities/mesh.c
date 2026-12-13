@@ -153,6 +153,28 @@ Vector3d MeshComponent_FileToBody(const MeshComponent *component, Vector3d file_
     return component->y_up ? (Vector3d){file_vector.x, -file_vector.z, file_vector.y} : file_vector;
 }
 
+void MeshComponent_PlacePiece(const MeshComponent *component, const MeshSegmentPose *pose, Vector3d rest_offset,
+                              Quaternion3d rest_orientation, Vector3d *out_offset, Quaternion3d *out_orientation)
+{
+    // The file-to-body turn as a rotation: a quarter turn about x for a y-up file (the swap in FileToBody), else none.
+    const Quaternion3d file_to_body = component->y_up ? Quaternion_FromAxisAngle((Vector3d){1.0f, 0.0f, 0.0f}, PI * 0.5f)
+                                                      : IDENTITY_QUATERNION;
+    const Vector3d scale = component->scale;
+    // The mesh point under the piece's centre, in the file's axes at rest: undo the offset, the scale and the turn.
+    const Vector3d unscaled = {(rest_offset.x - component->offset.x) / scale.x, (rest_offset.y - component->offset.y) / scale.y,
+                               (rest_offset.z - component->offset.z) / scale.z};
+    const Vector3d file_point = Quaternion_RotateVector(Quaternion_Conjugate(file_to_body), unscaled);
+    // Posed by the segment, then back into the body as the mesh is drawn (turned, scaled, offset).
+    const Vector3d posed = VectorSum_3d(Quaternion_RotateVector(pose->rotation, file_point), pose->translation);
+    const Vector3d turned = MeshComponent_FileToBody(component, posed);
+    *out_offset = (Vector3d){(turned.x * scale.x) + component->offset.x, (turned.y * scale.y) + component->offset.y,
+                             (turned.z * scale.z) + component->offset.z};
+    // The segment's turn in the body's axes (conjugated by the file-to-body turn), after the piece's own.
+    const Quaternion3d body_turn =
+        Quaternion_Multiply(Quaternion_Multiply(file_to_body, pose->rotation), Quaternion_Conjugate(file_to_body));
+    *out_orientation = Quaternion_Normalize(Quaternion_Multiply(body_turn, rest_orientation));
+}
+
 void MeshComponent_Advance(MeshComponent *component, float dt)
 {
     if (!component || !component->playing || component->clip < 0)

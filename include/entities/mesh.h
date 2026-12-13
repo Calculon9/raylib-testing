@@ -23,6 +23,10 @@
 // seconds. While `playing`, MeshComponent_Advance moves the time on by `speed` times the world's time (its world must
 // be running, as a launcher's cooldown), wrapping round a looping clip and stopping at either end of one that does
 // not loop. With no clip (-1) the mesh is drawn at rest.
+//
+// COLLISION: a piece of the body linked to a segment (Body3dPiece.follows_segment, set by FIT PIECES TO MESH) moves and
+// turns with that segment each frame (MeshComponent_PlacePiece, applied by the mesh animation system), so a lifted roof
+// collides where it is drawn. The body's mass properties stay those of its rest pose.
 typedef struct MeshComponent
 {
     MeshId mesh_id;    // INVALID_MESH_ID: the body draws its own shape
@@ -70,6 +74,14 @@ MeshComponentParams MeshComponent_ParamsOf(const MeshComponent *component);
 
 // A point or direction of the mesh, in the file's axes, turned into the body's axes (the y-up swap when `y_up`).
 Vector3d MeshComponent_FileToBody(const MeshComponent *component, Vector3d file_vector);
+
+// Where a collision piece that follows a segment goes when the segment is posed by `pose` (RenderMesh_Pose): the piece
+// is at rest at `rest_offset` turned by `rest_orientation` (the body's axes, from its centre of mass, as the mesh's offset
+// is), and moves and turns with the segment's mesh points as the mesh is drawn. Its centre lands exactly where the mesh
+// point under it goes; its turn is the segment's, seen in the body's axes, which is exact for an even scale (with an
+// uneven one the mesh is stretched, which a rigid piece cannot follow).
+void MeshComponent_PlacePiece(const MeshComponent *component, const MeshSegmentPose *pose, Vector3d rest_offset,
+                              Quaternion3d rest_orientation, Vector3d *out_offset, Quaternion3d *out_orientation);
 
 // Move a playing clip on by `dt` seconds of world time times its speed: round a looping clip, or to either end of one
 // that does not loop, where it stops playing. Nothing without a clip or while it is not playing.

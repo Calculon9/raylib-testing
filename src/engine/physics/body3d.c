@@ -460,11 +460,14 @@ static bool PreparePiece(const Body3dPiece *in, Body3dPiece *out, float *out_vol
     const Vector3d h = in->half_extents;
     if (in->shape < 0 || in->shape >= BODY3D_SHAPE_COUNT || !Vector3dIsFinite(in->offset) ||
         !isfinite(in->orientation.x) || !isfinite(in->orientation.y) || !isfinite(in->orientation.z) ||
-        !isfinite(in->orientation.w))
+        !isfinite(in->orientation.w) || (in->follows_segment && in->segment < 0))
     {
         return false;
     }
-    *out = (Body3dPiece){.shape = in->shape, .offset = in->offset, .orientation = Quaternion_Normalize(in->orientation)};
+    // The segment link is carried as it is (the mesh animation system reads it; an index past the mesh's segments is
+    // simply not followed).
+    *out = (Body3dPiece){.shape = in->shape, .offset = in->offset, .orientation = Quaternion_Normalize(in->orientation),
+                         .follows_segment = in->follows_segment, .segment = in->follows_segment ? in->segment : 0};
     switch (in->shape)
     {
     case BODY3D_SHAPE_SPHERE:
@@ -793,23 +796,40 @@ float Body3d_BoundingRadius(const Body3d *body)
     float reach = 0.0f;
     for (int i = 0; i < body->piece_count; i++)
     {
-        reach = fmaxf(reach, VectorMagnitude_3d(body->pieces[i].offset) + Body3d_PieceRadius(&body->pieces[i]));
+        // Where the piece is this frame: its placement while the body is placed (an animated piece), else at rest.
+        const Vector3d offset = body->placed ? body->placements[i].offset : body->pieces[i].offset;
+        reach = fmaxf(reach, VectorMagnitude_3d(offset) + Body3d_PieceRadius(&body->pieces[i]));
     }
     return reach;
 }
 
-Body3dPiecePose Body3d_PiecePose(const Body3d *body, int index)
+// Piece `index` of `body` in the world with its centre at `offset` and its axes at `orientation` (both in the body's
+// axes): the body's pose after the piece's own (its offset turned by the body).
+static Body3dPiecePose PieceAt(const Body3d *body, int index, Vector3d offset, Quaternion3d orientation)
 {
     const Body3dPiece *piece = &body->pieces[index];
-    // The piece's centre and axes in the world: the body's pose after the piece's own (its offset turned by the body).
     return (Body3dPiecePose){
         .shape = piece->shape,
-        .position = VectorSum_3d(body->position, Quaternion_RotateVector(body->orientation, piece->offset)),
-        .orientation = Quaternion_Multiply(body->orientation, piece->orientation),
+        .position = VectorSum_3d(body->position, Quaternion_RotateVector(body->orientation, offset)),
+        .orientation = Quaternion_Multiply(body->orientation, orientation),
         .half_extents = piece->half_extents,
         .hull_count = piece->hull_count,
         .hull_points = piece->hull_points,
         .convex = &piece->convex};
+}
+
+Body3dPiecePose Body3d_PiecePose(const Body3d *body, int index)
+{
+    if (body->placed)
+    {
+        return PieceAt(body, index, body->placements[index].offset, body->placements[index].orientation);
+    }
+    return PieceAt(body, index, body->pieces[index].offset, body->pieces[index].orientation);
+}
+
+Body3dPiecePose Body3d_RestPiecePose(const Body3d *body, int index)
+{
+    return PieceAt(body, index, body->pieces[index].offset, body->pieces[index].orientation);
 }
 
 int Body3d_PieceFootprint(const Body3dPiece *piece, Vector2d out_points[BODY3D_MAX_HULL_POINTS])

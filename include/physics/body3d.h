@@ -103,7 +103,19 @@ typedef struct Body3dPiece
     Body3dConvex convex;                           // CONVEX: its solid (half_extents: its reach along each own axis)
     Vector3d offset;                               // Its centre in the body's axes, from the body's centre of mass
     Quaternion3d orientation;                      // Its own axes in the body's (identity: the body's axes)
+    // It moves with segment `segment` of the body's animated render mesh (entities/mesh.h; FIT PIECES TO MESH links each
+    // piece to the segment it was fitted round). The offset and orientation above stay its place at rest; the mesh
+    // animation system places it each frame through Body3d.placements. The body module only carries the link.
+    bool follows_segment;
+    int segment;
 } Body3dPiece;
+
+// Where a piece is in its body's axes for this frame when that differs from its rest place (an animated piece).
+typedef struct Body3dPiecePlacement
+{
+    Vector3d offset;
+    Quaternion3d orientation;
+} Body3dPiecePlacement;
 
 // A piece placed in the world: its shape with its world-local centre and orientation (the body's pose after the
 // piece's own). The hull points are borrowed from the piece.
@@ -141,6 +153,11 @@ typedef struct Body3d
     float emissive;             // Glow (0 .. NEWTONOID_MAX_EMISSIVE): above 0 it is drawn unlit, in its own colours
     float gravity_scale;        // How strongly its world's gravity pulls it (1 normal, 0 none, negative reversed), as a 2D entity's
     float line_width;           // Its outline width in window pixels (0 .. NEWTONOID_MAX_LINE_WIDTH), as a 2D entity's
+    // While `placed`, its pieces collide and draw at `placements` (set each frame by the mesh animation system for a body
+    // whose pieces follow its mesh's segments) instead of their rest offsets and orientations. Its mass properties stay
+    // those of the rest pose. A new or remade body is not placed until the next frame places it.
+    bool placed;
+    Body3dPiecePlacement placements[BODY3D_MAX_PIECES];
 } Body3d;
 
 // Settings of a new body. Its shape is either the single shape below (piece_count 0: one piece at the centre, in the
@@ -189,8 +206,13 @@ bool Body3d_Make(const Body3dParams *params, Body3d *out);
 // For edits that reshape a body in place (a dragged footprint corner, an added piece, a fitted mesh).
 bool Body3d_MakeInPlace(const Body3dParams *params, Body3d *out);
 
-// Piece `index` of the body placed in the world (Body3dPiecePose). The index must be below piece_count.
+// Piece `index` of the body placed in the world (Body3dPiecePose): at its placement while the body is `placed`, else
+// at rest. The index must be below piece_count.
 Body3dPiecePose Body3d_PiecePose(const Body3d *body, int index);
+
+// Piece `index` of the body placed in the world at REST (its own offset and orientation, ignoring any placement): what
+// the editor's handles edit, since an edit changes the rest shape.
+Body3dPiecePose Body3d_RestPiecePose(const Body3d *body, int index);
 
 // The bounding radius of a piece about its own centre (a sphere's radius, a box's half diagonal, a hull's furthest
 // corner).
@@ -233,7 +255,8 @@ bool Body3d_FlagsCollide(const Body3dFlags *a, const Body3dFlags *b);
 // The body's world-space inverse inertia tensor: R * I^-1 * R^T.
 Basis3d Body3d_WorldInverseInertia(const Body3d *body);
 
-// The bounding radius of the body about its centre of mass: the furthest reach of any piece.
+// The bounding radius of the body about its centre of mass: the furthest reach of any piece (at its placement while the
+// body is placed).
 float Body3d_BoundingRadius(const Body3d *body);
 
 // Velocity of the body's material at the world-local point `point` (linear plus angular x arm).

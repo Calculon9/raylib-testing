@@ -478,6 +478,10 @@ bool MeshFields_FitBody(void)
         if (count >= 3 && (FitConvexPiece(points, count, &params.pieces[params.piece_count]) ||
                            FitPrismPiece(points, count, scratch, &params.pieces[params.piece_count])))
         {
+            // A piece fitted round one segment moves with it when the mesh is animated (one round the whole mesh
+            // follows none: its segments move apart).
+            params.pieces[params.piece_count].follows_segment = !whole;
+            params.pieces[params.piece_count].segment = whole ? 0 : s;
             params.piece_count++;
         }
     }

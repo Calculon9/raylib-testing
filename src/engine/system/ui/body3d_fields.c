@@ -52,7 +52,7 @@ static int s_selected_corner = 0;
 // The chosen piece of the selected body (the SHAPE tab's piece chips; the footprint editor edits it). Clamped to the
 // body's pieces wherever it is read.
 static int s_selected_piece = 0;
-static char s_piece_text[48];
+static char s_piece_text[80]; // "Piece 2 of 8: convex, follows <segment name>"
 
 // Text of the read-only fields (the query hands out a pointer into these).
 static char s_shape_text[32];
@@ -150,8 +150,25 @@ static BindingValue Body3dFields_Query(int key)
     {
         static const char *const names[BODY3D_SHAPE_COUNT] = {"sphere", "box", "hull", "convex"};
         const int piece = Body3dFields_SelectedPiece(body);
-        snprintf(s_piece_text, sizeof s_piece_text, "Piece %d of %d: %s", piece + 1, body->piece_count,
-                 names[body->pieces[piece].shape]);
+        const int written = snprintf(s_piece_text, sizeof s_piece_text, "Piece %d of %d: %s", piece + 1,
+                                     body->piece_count, names[body->pieces[piece].shape]);
+        // A piece that moves with a mesh segment names it (by its name in the mesh, or its number when unnamed).
+        const MeshComponent *mesh = EntityRegistry_GetMesh(body->id);
+        RenderMesh loaded;
+        if (body->pieces[piece].follows_segment && written > 0 && (size_t)written < sizeof s_piece_text && mesh &&
+            MeshRegistry_Get(mesh->mesh_id, &loaded) && body->pieces[piece].segment < loaded.segment_count)
+        {
+            const char *name = loaded.segments[body->pieces[piece].segment].name;
+            if (name[0] != '\0')
+            {
+                snprintf(s_piece_text + written, sizeof s_piece_text - (size_t)written, ", follows %s", name);
+            }
+            else
+            {
+                snprintf(s_piece_text + written, sizeof s_piece_text - (size_t)written, ", follows segment %d",
+                         body->pieces[piece].segment);
+            }
+        }
         return (BindingValue){.type = BIND_STRING, .as.s = s_piece_text};
     }
     case BODY3D_FIELD_PIECE_SIZE:

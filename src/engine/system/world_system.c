@@ -532,10 +532,16 @@ static void UpdateWorldSimulation(bool step_requested)
                 LauncherSystem_UpdateWorld3d(world, world_dt);   // Launcher cooldowns of its bodies
                 ProjectileSystem_UpdateWorld3d(world, world_dt); // Its shots' lifetimes
                 MeshAnimationSystem_UpdateWorld3d(world, world_dt); // Its bodies' playing mesh clips
+                MeshAnimationSystem_PlaceWorld3d(world);            // Their segment-following pieces at the new pose
                 continue;
             }
             // Clamp the step so a slow frame cannot launch entities through one-cell walls.
             UpdateWorld(world, fminf(frame_counter.delta_time, MAX_PHYSICS_DELTA_TIME));
+        }
+        else if (world->kind == WORLD_KIND_3D)
+        {
+            // Paused: nothing moves on, but a clip chosen or a time typed in still moves the pieces that follow it.
+            MeshAnimationSystem_PlaceWorld3d(world);
         }
     }
 

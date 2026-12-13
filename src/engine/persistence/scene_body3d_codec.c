@@ -10,8 +10,9 @@ object per line, in body order:
   - "shape" is "sphere" (half [r, r, r]), "box" (half extents) or "hull" (half [x, y] the footprint's reach, which is
     worked out again on load, and z half the height; "hull" lists the footprint, centred on its centroid);
   - a compound body (body3d.h: more than one piece, or one off its centre or turned) also writes
-    "pieces":[{"shape","half","hull","points","offset":[x,y,z],"rot":[x,y,z,w]},...] ("points": a "convex" piece's
-    corners, [[x,y,z],...]; a body whose first piece is convex always has the list), its pieces with their offsets from the
+    "pieces":[{"shape","half","hull","points","offset":[x,y,z],"rot":[x,y,z,w],"segment":n},...] ("points": a "convex"
+    piece's corners, [[x,y,z],...]; "segment": the render mesh segment it follows, written only when it follows one; a
+    body whose first piece is convex, or follows a segment, always has the list), its pieces with their rest offsets from the
     centre of mass and their turns in the body; a reader takes it over the single shape keys, which then describe the
     first piece (so an older reader still loads a body, as its first piece);
   - "mass" 0 is a static body; "sensor" and "asleep" are written only when true;
@@ -109,7 +110,9 @@ static void WriteQuaternion(SceneWriteCtx *ctx, Quaternion3d q)
 static bool IsSingleShape(const Body3d *body)
 {
     const Body3dPiece *piece = &body->pieces[0];
-    return body->piece_count == 1 && piece->shape != BODY3D_SHAPE_CONVEX && piece->offset.x == 0.0f && piece->offset.y == 0.0f && piece->offset.z == 0.0f &&
+    // A piece that follows a mesh segment also needs the list (its "segment" key lives there).
+    return body->piece_count == 1 && piece->shape != BODY3D_SHAPE_CONVEX && !piece->follows_segment &&
+           piece->offset.x == 0.0f && piece->offset.y == 0.0f && piece->offset.z == 0.0f &&
            piece->orientation.x == 0.0f && piece->orientation.y == 0.0f && piece->orientation.z == 0.0f;
 }
 
@@ -131,6 +134,10 @@ static void WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
             WriteVec3(ctx, body->pieces[i].offset);
             SceneWrite_Printf(ctx, ",\"rot\":");
             WriteQuaternion(ctx, body->pieces[i].orientation);
+            if (body->pieces[i].follows_segment)
+            {
+                SceneWrite_Printf(ctx, ",\"segment\":%d", body->pieces[i].segment); // The mesh segment it follows
+            }
             SceneWrite_Printf(ctx, "}");
         }
         SceneWrite_Printf(ctx, "]");
@@ -320,6 +327,14 @@ static bool ParsePiece(SceneLoadCtx *ctx, const cJSON *json, int sid, Body3dPiec
     }
     out->shape = (Body3dShape)shape;
     out->orientation = (Quaternion3d){rot[0], rot[1], rot[2], rot[3]};
+    // The render mesh segment it follows ("segment", optional: absent follows none).
+    int segment = -1;
+    if (!SceneJson_Int(json, "segment", &segment, -1, 0, 1 << 20))
+    {
+        return SceneLoad_Fail(ctx, "3d body %d has a piece with an invalid segment", sid);
+    }
+    out->follows_segment = (segment >= 0);
+    out->segment = out->follows_segment ? segment : 0;
     if (out->shape == BODY3D_SHAPE_CONVEX)
     {
         // Its corners, 4 .. BODY3D_MAX_CONVEX_POINTS of them.
