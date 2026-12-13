@@ -23,7 +23,8 @@ void SyncUniverseCameraToViewport(void);
 CameraController *GetUniverseCameraController(void);
 bool SetUniverseCameraBasis(Basis2d basis);
 // Scene-restore support: clear the world-drag id and pending game press; read and apply the camera's
-// plain-value view state (focus, zoom, rotation, tilt, distance). Set also syncs the controller targets.
+// plain-value view state (focus, zoom, rotation, tilt, distance, focus height, far ratio and the 3D view flag). Set also
+// syncs the controller targets.
 void Universe_ResetTransientInput(void);
 void UniverseSystem_GetCameraState(Camera2d *out);
 void UniverseSystem_SetCameraState(const Camera2d *in);

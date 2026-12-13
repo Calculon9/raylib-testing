@@ -1,6 +1,7 @@
 #include "system/command_system.h"
 #include "editor/transform_gizmo.h" // TransformGizmo_CycleMode (CMD_TOGGLE_TRANSFORM)
 #include "editor/undo.h"            // Undo_NoteEdit (edit commands take an undo step)
+#include "system/player_system.h"   // PlayerSystem_Toggle (CMD_TOGGLE_PLAY)
 #include <string.h>
 #include "world/world3d.h" // 3D bodies: create, move, delete
 #include "entities/entity_factory.h"
@@ -152,6 +153,8 @@ int CommandSystem_ResolveString(const char *cmd_string)
         return CMD_TOGGLE_GEOMETRY_EDIT;
     else if (!strcmp(cmd_string, "toggle-transform"))
         return CMD_TOGGLE_TRANSFORM;
+    else if (!strcmp(cmd_string, "toggle-play"))
+        return CMD_TOGGLE_PLAY;
     // Scene persistence (quick slot)
     else if (!strcmp(cmd_string, "save-scene"))
         return CMD_SAVE_SCENE;
@@ -414,6 +417,12 @@ void ExecuteCommand(CommandType type, const void *data)
     {
         // The transform tool's mode: OFF -> MOVE -> ROTATE -> OFF (independent of the radio tools, as geometry edit).
         TransformGizmo_CycleMode();
+        return;
+    }
+    if (type == CMD_TOGGLE_PLAY)
+    {
+        // Play mode on the selected 3D body (refused, with a status line, without one that can move).
+        PlayerSystem_Toggle();
         return;
     }
     // Scene save/load buttons. Save only queues a quick-slot request; SceneIO_Service performs it at the safe

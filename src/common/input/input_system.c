@@ -5,6 +5,7 @@
 #include "editor/geometry_editor.h"
 #include "editor/transform_gizmo.h"
 #include "editor/undo.h" // Undo_BeginFrame
+#include "system/player_system.h" // Play mode owns the frame while it is on
 #include "system/systems.h"
 #include "system/ui/confirm_dialog.h"
 #include "system/ui_system.h"
@@ -75,6 +76,17 @@ InputRouteResult UpdateInputSystem(const InputFrame *input)
         InputRouteResult modal_result = ConfirmDialog_Update(input);
         WorldSystem_TickSimulation();
         return modal_result;
+    }
+
+    // Play mode gate (system/player_system.h): the player owns the frame. Its input first (look, walk), then the
+    // simulation as usual (the world runs or stays paused as it was), then the camera on the body where it has moved to.
+    // None of the editor's route chain runs, so no panel, tool, selection or editor hotkey sees the frame.
+    if (PlayerSystem_IsActive())
+    {
+        PlayerSystem_UpdateInput(input);
+        WorldSystem_TickSimulation();
+        PlayerSystem_PlaceCamera();
+        return INPUT_ROUTE_HANDLED;
     }
 
     InputRouteResult result = INPUT_ROUTE_IGNORED;

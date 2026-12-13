@@ -36,6 +36,7 @@ input.
 #include "world/world.h"                 // TilePalette_NameForType (paint hint tile name)
 #include "editor/transform_gizmo.h"      // The transform tool's mode (its button's state and hint)
 #include "editor/undo.h"                 // Undo_NoteEdit (a nudge is an undo step)
+#include "system/player_system.h"        // PlayerSystem_IsActive (the play button's state)
 
 // ============================================================================
 // Panel + tool tuning (module-owned)
@@ -252,6 +253,13 @@ static BindingValue Toolbar_QueryTransform(int unused_key)
     return (BindingValue){.type = BIND_INT, .as.i = TransformGizmo_GetMode() != TRANSFORM_GIZMO_OFF ? 1 : 0};
 }
 
+// Report whether play mode is on, as a canonical 0/1 BIND_INT.
+static BindingValue Toolbar_QueryPlay(int unused_key)
+{
+    (void)unused_key;
+    return (BindingValue){.type = BIND_INT, .as.i = PlayerSystem_IsActive() ? 1 : 0};
+}
+
 // Geometry-edit toggle hint: report whether vertex editing is enabled.
 static void Toolbar_HintGeometryEdit(const UIElement *e, char *out, size_t cap)
 {
@@ -353,6 +361,16 @@ static UIBinding Toolbar_ResolveBinding(const char *binding_string, UILoaderCont
         return (UIBinding){
             .kind = UI_BIND_SRC_QUERY,
             .query = Toolbar_QueryTransform,
+            .query_key = 0,
+            .value_type = BIND_INT,
+        };
+    }
+    // Play mode: lit while it is on.
+    if (!strcmp(binding_string, "tool.play"))
+    {
+        return (UIBinding){
+            .kind = UI_BIND_SRC_QUERY,
+            .query = Toolbar_QueryPlay,
             .query_key = 0,
             .value_type = BIND_INT,
         };
@@ -509,6 +527,7 @@ void InitToolbar(void)
     // action="toggle-geometry-edit" resolves to CMD_TOGGLE_GEOMETRY_EDIT on click.
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_geometry_edit")))        b->on_draw = UIIcon_DrawGeometryEdit;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_transform")))            b->on_draw = UIIcon_DrawTransform;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_play")))                 b->on_draw = UIIcon_DrawPlay;
 
     // File group glyphs (momentary quick-slot save / load).
     if ((b = PanelShared_Find(root, "Toolbar", "tool_save")))                   b->on_draw = UIIcon_DrawSave;

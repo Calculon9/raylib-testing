@@ -69,6 +69,8 @@ void UIIcon_DrawCollisions(UIElement *e);
 void UIIcon_DrawGeometryEdit(UIElement *e);
 // The transform tool's glyph: four-way arrows in MOVE (and OFF), a ring with an arrowhead in ROTATE.
 void UIIcon_DrawTransform(UIElement *e);
+// The play button's glyph: a right-pointing triangle outline ("play").
+void UIIcon_DrawPlay(UIElement *e);
 
 // Save glyph (floppy disk outline) and Load glyph (open folder) for the toolbar file group. Ink via UIIcon_Ink,
 // so the buttons carry a constant-off binding like the other glyph buttons.

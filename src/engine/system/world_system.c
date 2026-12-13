@@ -35,6 +35,7 @@
 #include "entities/health.h"
 #include "persistence/scene_io.h" // SceneIO_Service, SceneIO_RequestSave (Ctrl+S)
 #include "editor/undo.h"          // Undo and redo (Ctrl+Z / Ctrl+Y), their service point and edit hooks
+#include "system/player_system.h" // Play mode (Ctrl+P)
 #include "world/world3d.h"        // 3D worlds: World3d_Update, 3D bodies
 #include "system/entities/damage_system.h" // DamageSystem_UpdateWorld3d (3D worlds' hits)
 #include "system/entities/launcher_system.h" // LauncherSystem_UpdateWorld3d
@@ -1212,6 +1213,12 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
     if (input->ctrl_down && IsKeyDown(KEY_LEFT_ALT) && IsKeyPressed(KEY_R) && G_UIState.focused_element == NULL)
     {
         SceneIO_RequestSelfCheck();
+    }
+    // Ctrl+P enters play mode on the selected 3D body (system/player_system.h; it leaves with Esc or Ctrl+P, handled
+    // there, since play mode skips this stage). Same focus guard.
+    if (input->ctrl_down && IsKeyPressed(KEY_P) && G_UIState.focused_element == NULL)
+    {
+        PlayerSystem_Toggle();
     }
     // Ctrl+Z undoes the last edit; Ctrl+Y or Ctrl+Shift+Z redoes it (serviced at the same point; same focus guard, so a
     // textbox keeps its own keys).

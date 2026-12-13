@@ -384,7 +384,8 @@ void Universe_ResetTransientInput(void)
     g_body_drag = (BodyDrag){0};
 }
 
-// Copy the camera's plain-value view state (focus, zoom, rotation, tilt, distance) into `out`. Frame and tunnel
+// Copy the camera's plain-value view state (focus, zoom, rotation, tilt, distance, focus height, far ratio, 3D view)
+// into `out`. Frame and tunnel
 // members hold pointers and matrices owned by the live camera, so they are deliberately left untouched in `out`.
 void UniverseSystem_GetCameraState(Camera2d *out)
 {
@@ -398,6 +399,9 @@ void UniverseSystem_GetCameraState(Camera2d *out)
     out->rotation = camera->rotation;
     out->tilt = camera->tilt;
     out->distance = camera->distance;
+    out->focus_height = camera->focus_height;
+    out->far_ratio = camera->far_ratio;
+    out->view_3d = camera->view_3d;
 }
 
 // Apply a saved view state to the universe camera. The controller targets are set equal to the new values so
@@ -414,6 +418,9 @@ void UniverseSystem_SetCameraState(const Camera2d *in)
     camera->rotation = in->rotation;
     camera->tilt = in->tilt;
     camera->distance = in->distance;
+    camera->focus_height = in->focus_height;
+    camera->far_ratio = in->far_ratio;
+    camera->view_3d = in->view_3d;
 
     if (cam_ctrl.camera == camera)
     {

@@ -27,6 +27,7 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "world/world_renderer.h" // WorldRenderer_LookSlotForSurface / TopTextureCoords / FaceFromSlot (materials)
 #include "world/world3d.h"        // 3D worlds: their bodies and blocks
 #include "system/ui_system.h"     // SelectionSet_Contains (selected bodies are outlined)
+#include "system/player_system.h" // Play mode: no outlines, and the played body hidden up close
 
 // A flat body is drawn this far (world-local units) above its height, so it is not hidden by the ground it lies on (the
 // depth test passes only nearer surfaces). Far too small to see.
@@ -1024,8 +1025,9 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
             Gfx3d_SetLight(body_light);
             current = body_light;
         }
-        // A hidden body (VISIBLE cleared) draws nothing, as a hidden 2D entity; it still simulates and can be picked.
-        if (!(body->flags.status_flags & ENTITY_STATUS_FLAG_VISIBLE))
+        // A hidden body (VISIBLE cleared) draws nothing, as a hidden 2D entity; it still simulates and can be picked. Nor
+        // does the played body while the camera is inside or right behind its head (play mode).
+        if (!(body->flags.status_flags & ENTITY_STATUS_FLAG_VISIBLE) || PlayerSystem_HidesBody(body->id))
         {
             continue;
         }
@@ -1036,7 +1038,8 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
             DrawBodySprite3d(body, sprite, camera_right);
             continue;
         }
-        bool selected = body->id != INVALID_ENTITY_ID &&
+        // (Play mode shows the scene as the game does: no selection outlines.)
+        bool selected = body->id != INVALID_ENTITY_ID && !PlayerSystem_IsActive() &&
                         SelectionSet_Contains((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = body->id});
         // Its own outline width, as a 2D entity's; a selected one is at least the selection width.
         float width = selected ? fmaxf(body->line_width, BODY3D_SELECTED_LINE_WIDTH_PX) : body->line_width;

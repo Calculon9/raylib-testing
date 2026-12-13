@@ -52,6 +52,9 @@ typedef struct Camera2d
     // Height (source-space units, z up) of the point the camera looks at. The 2D view keeps it 0, so its ground
     // mapping is unchanged; the 3D view functions below (Camera_ViewProjection ..) use it.
     float focus_height;
+    // How far the 3D view (and the visible ground box) reaches, in camera distances; <= 0 = CAMERA_FAR_DEPTH_RATIO. The
+    // player camera (system/player_system.h) puts its focus close to the eye, so it reaches much further in distances.
+    float far_ratio;
     // The 3D view: worlds are drawn as real 3D geometry with a depth buffer (world_renderer3d.c) through the same
     // camera, instead of the 2D view's projected shapes. Simulation and editing are the same in both views.
     bool view_3d;
@@ -134,6 +137,27 @@ Vector3d Camera_GetHeightColumn(const Camera2d *cam, Matrix3x3 viewport_to_pixel
 // focus_height, rotation, zoom, tilt, distance) also define a 3D view-projection. A point is (x, y, z) in the camera's
 // source space with z the height in the same units (z up), and it lands on the same pixel as the 2D ground mapping
 // plus height column puts it. A flat camera (tilt 0) is an orthographic top-down projection, as the 2D view is.
+
+// The camera's far limit in camera distances: its far_ratio, or CAMERA_FAR_DEPTH_RATIO when that is unset.
+float Camera_FarDepthRatio(const Camera2d *cam);
+
+// Steepest tilt the eye camera may take: about 170 degrees from straight down, i.e. 80 degrees above level. The orbit
+// controls keep 0 .. CAMERA_MAX_TILT; only Camera_PlaceEye goes past it (looking level and up).
+#define CAMERA_EYE_MAX_TILT 2.97f
+
+// Place the camera as an eye: at source-space point `eye` (z up), facing yaw `rotation` (the camera's rotation) and
+// `tilt` (radians from straight down, 0 .. CAMERA_EYE_MAX_TILT; PI / 2 looks level), with a horizontal field of view of
+// `fov` radians. The orbit camera's focus is put `focus_distance` source units ahead of the eye (its distance and zoom
+// worked out to match), with its focus_height, so the ground mapping and the 3D view both see from the eye.
+void Camera_PlaceEye(Camera2d *cam, Vector3d eye, float rotation, float tilt, float fov, float focus_distance);
+
+// The camera's heading on the ground: the unit source-space direction (x, y) that points up the screen, which a tilted
+// camera looks toward. It depends on the rotation only.
+Vector2d Camera_Heading(const Camera2d *cam);
+
+// The unit source-space direction (z up) the camera looks along: its heading tipped down by its tilt (straight down at
+// tilt 0, level at PI / 2).
+Vector3d Camera_LookDirection(const Camera2d *cam);
 
 // The 4x4 view-projection matrix: source space (x, y, z) to OpenGL-style clip space (x right and y up in -1 .. 1 over
 // the camera's view, depth -1 at the near plane to 1 at the far one, CAMERA_NEAR / FAR_DEPTH_RATIO camera distances).

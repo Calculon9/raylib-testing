@@ -325,6 +325,25 @@ void UIIcon_DrawTransform(UIElement *e)
     }
 }
 
+// Draw the play pictogram: a triangle pointing right, outlined in the monochrome ink like the other glyphs.
+void UIIcon_DrawPlay(UIElement *e)
+{
+    UIIconFit f;
+    if (!UIIcon_Fit(e, &f))
+    {
+        return;
+    }
+    Color ink = UIIcon_Ink(e);
+    const float r = f.half * 0.8f;
+    // Its three corners: top-left, bottom-left and the point on the right (nudged right so it looks centred).
+    const Vector2 top = {f.cx - (r * 0.6f), f.cy - r};
+    const Vector2 bottom = {f.cx - (r * 0.6f), f.cy + r};
+    const Vector2 point = {f.cx + (r * 0.9f), f.cy};
+    DrawLineEx(top, bottom, f.stroke, ink);
+    DrawLineEx(bottom, point, f.stroke, ink);
+    DrawLineEx(point, top, f.stroke, ink);
+}
+
 // ============================================================================
 // Toggle glyphs (ink from UIIcon_Ink: the button font colour set by the binding refresh)
 // ============================================================================

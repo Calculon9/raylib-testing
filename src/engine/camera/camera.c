@@ -332,11 +332,18 @@ void UpdateCameraFull(Camera2d *cam)
     // The focus point keeps scale 1 (so zoom means what it always did), ground further up the screen
     // shrinks toward a horizon at y = -d / tan(tilt), and tilt = 0 is the identity (flat top-down).
     // The bottom row is what makes the product projective; TransformCoordinates does the divide.
+    //
+    // A focus raised above the ground (focus_height H, the eye camera's) puts the ground at view height Z = -H * zoom
+    // instead of 0. The same projection (see Camera_GetHeightColumn) then sends a ground point to
+    // (X, Y cos(tilt) + Hz sin(tilt)) / (1 - Y sin(tilt) / d + Hz cos(tilt) / d) with Hz = H * zoom, which is still one
+    // projective 3x3 (the third column gains the constant terms), so the ground mapping always matches the 3D view.
     Matrix3x3 M_persp = IDENTITY_MATRIX_3x3;
     if (cam->tilt > CAMERA_TILT_EPSILON)
     {
         float d = cam->distance > 0.0f ? cam->distance : CAMERA_DEFAULT_DISTANCE;
+        float raised = cam->focus_height * cam->zoom;
         M_persp.col2 = (Vector3d){0.0f, cosf(cam->tilt), -sinf(cam->tilt) / d};
+        M_persp.col3 = (Vector3d){0.0f, raised * sinf(cam->tilt), 1.0f + (raised * cosf(cam->tilt) / d)};
     }
 
     // Combine and invert. The viewport-centre translation is applied after the perspective, so the
@@ -385,6 +392,65 @@ static Vector2d Camera_ViewHalfSize(const Camera2d *cam)
                       (cam->tunnel.source_frame->local_max.y - cam->tunnel.source_frame->local_min.y) * 0.5f};
 }
 
+float Camera_FarDepthRatio(const Camera2d *cam)
+{
+    return (cam && cam->far_ratio > 0.0f) ? cam->far_ratio : CAMERA_FAR_DEPTH_RATIO;
+}
+
+Vector2d Camera_Heading(const Camera2d *cam)
+{
+    if (!cam)
+    {
+        return (Vector2d){0.0f, 1.0f};
+    }
+    // "Up the screen" is view (0, -1) (view y grows down the screen); view X, Y are [u v] * (p - focus), so the source
+    // direction is the inverse of that 2x2 applied to (0, -1), made unit length (the zoom drops out).
+    Basis2d basis = Basis_BuildFromRotationScale(cam->rotation, (Vector2d){1.0f, 1.0f});
+    float det = (basis.u.x * basis.v.y) - (basis.v.x * basis.u.y);
+    if (fabsf(det) < 1e-12f)
+    {
+        return (Vector2d){0.0f, 1.0f};
+    }
+    Vector2d heading = {basis.v.x / det, -basis.u.x / det}; // Inverse * (0, -1): (-v.x * -1, u.x * -1) / det
+    float length = sqrtf((heading.x * heading.x) + (heading.y * heading.y));
+    return (Vector2d){heading.x / length, heading.y / length};
+}
+
+Vector3d Camera_LookDirection(const Camera2d *cam)
+{
+    if (!cam || cam->tilt <= CAMERA_TILT_EPSILON)
+    {
+        return (Vector3d){0.0f, 0.0f, -1.0f};
+    }
+    // The eye sits at view (0, d sin(tilt), d cos(tilt)) from the focus, so it looks along view (0, -sin, -cos): the
+    // heading by sin(tilt) across and down by cos(tilt).
+    Vector2d heading = Camera_Heading(cam);
+    float s = sinf(cam->tilt);
+    return (Vector3d){heading.x * s, heading.y * s, -cosf(cam->tilt)};
+}
+
+void Camera_PlaceEye(Camera2d *cam, Vector3d eye, float rotation, float tilt, float fov, float focus_distance)
+{
+    if (!cam || !cam->tunnel.source_frame || !isfinite(tilt) || !isfinite(rotation) || !(fov > 0.0f) ||
+        !(focus_distance > 0.0f))
+    {
+        return;
+    }
+    cam->rotation = rotation;
+    cam->tilt = fminf(CAMERA_EYE_MAX_TILT, fmaxf(CAMERA_TILT_EPSILON * 2.0f, tilt));
+    // The pinhole distance (view units) that gives the field of view over the view's half width, and the zoom that
+    // makes it `focus_distance` source units (a view unit is 1 / zoom source units).
+    Vector2d half = Camera_ViewHalfSize(cam);
+    float d = half.x / tanf(fov * 0.5f);
+    cam->distance = d;
+    cam->zoom = d / focus_distance;
+    // The focus straight ahead of the eye, at its own height.
+    Vector3d look = Camera_LookDirection(cam);
+    cam->source_focus_coords = (Vector2d){eye.x + (look.x * focus_distance), eye.y + (look.y * focus_distance)};
+    cam->focus_height = eye.z + (look.z * focus_distance);
+    UpdateCameraFull(cam);
+}
+
 Matrix4x4 Camera_ViewProjection(const Camera2d *cam)
 {
     if (!cam || !cam->tunnel.source_frame)
@@ -411,7 +477,7 @@ Matrix4x4 Camera_ViewProjection(const Camera2d *cam)
     // z = a * w + b / d.
     float d = cam->distance > 0.0f ? cam->distance : CAMERA_DEFAULT_DISTANCE;
     float n = CAMERA_NEAR_DEPTH_RATIO * d;
-    float f = CAMERA_FAR_DEPTH_RATIO * d;
+    float f = Camera_FarDepthRatio(cam) * d;
     Vector2d half = Camera_ViewHalfSize(cam);
     Matrix4x4 projection;
     if (cam->tilt > CAMERA_TILT_EPSILON)
@@ -585,12 +651,13 @@ float Camera_VerifyProjection(const Camera2d *cam, Matrix3x3 viewport_to_pixel)
 
 // This function calculates the camera's view box in coordinates based on the provided transformation.
 // The viewport region constrains the area of interest, and the transformation matrix maps camera coordinates to pixel coordinates. The function returns a CameraViewBox struct containing the origin and dimensions of the camera's view in source space.
+static CameraViewBox ViewportBoundsWithin(const ViewportRegion *viewport, Matrix3x3 space_to_pixel_mtx, float far_ratio);
+
 CameraViewBox GetCameraView(Camera2d *cam, ViewportRegion viewport, Matrix3x3 M_cam_to_pixel)
 {
-    // The camera pointer is not needed: the view box is fully determined by the viewport
-    // rectangle and the space-to-pixel matrix, so delegate to the shared helper.
-    (void)cam;
-    return GetViewportBoundsInSpace(&viewport, M_cam_to_pixel);
+    // The view box is determined by the viewport rectangle and the space-to-pixel matrix; the camera adds only how far
+    // it reaches (its far ratio, so the eye camera's long view keeps its ground).
+    return ViewportBoundsWithin(&viewport, M_cam_to_pixel, Camera_FarDepthRatio(cam));
 }
 
 // Compute the axis-aligned box, in the source space of space_to_pixel_mtx, that covers a
@@ -601,6 +668,12 @@ CameraViewBox GetCameraView(Camera2d *cam, ViewportRegion viewport, Matrix3x3 M_
 // non-positive dimension as "unknown" and draw everything rather than cull.
 CameraViewBox GetViewportBoundsInSpace(const ViewportRegion *viewport, Matrix3x3 space_to_pixel_mtx)
 {
+    return ViewportBoundsWithin(viewport, space_to_pixel_mtx, CAMERA_FAR_DEPTH_RATIO);
+}
+
+// GetViewportBoundsInSpace with ground up to `far_ratio` camera distances away kept (see below).
+static CameraViewBox ViewportBoundsWithin(const ViewportRegion *viewport, Matrix3x3 space_to_pixel_mtx, float far_ratio)
+{
     Matrix3x3 M_pixel_to_space = MatrixInvert_3x3(space_to_pixel_mtx);
 
     // Perspective view: pixels above the horizon see no ground, and ground near the horizon is
@@ -610,7 +683,7 @@ CameraViewBox GetViewportBoundsInSpace(const ViewportRegion *viewport, Matrix3x3
     // further than CAMERA_FAR_DEPTH_RATIO" is the half-plane  w >= 1 / CAMERA_FAR_DEPTH_RATIO.
     if (MatrixIsProjective(M_pixel_to_space))
     {
-        const float min_w = 1.0f / CAMERA_FAR_DEPTH_RATIO;
+        const float min_w = 1.0f / far_ratio;
         Vector2d rect[4] = {
             viewport->pixel_origin,
             {viewport->pixel_end.x, viewport->pixel_origin.y},
