@@ -17,6 +17,7 @@
 #include "system/gfx2d.h" // Gfx_SetMinLineWidth (keeps thin lines visible in a low-res layer)
 #include "system/style_catalogue.h" // The style presets and names
 #include "system/shaders.h" // SHADER_PATH (the source tree's file in a debug build)
+#include "system/light_map.h" // LightMap_TakeImage (a lit scene's light map, applied in the shader)
 
 // Shader body location: the source tree's in a debug build, else the copy beside the exe (system/shaders.h).
 #define POST_SHADER_PATH SHADER_PATH("post_process.fs")
@@ -411,6 +412,25 @@ static bool layer_screen = false;     // The open layer is presented with the sc
 static float layer_block = 1.0f;      // Target texels per retro pixel, each way (2 with SOFT sampling, else 1)
 static Vector2d scene_origin = {0};   // Window-pixel top-left of the scene region
 static Vector2d scene_size = {0};     // Window-pixel size of the scene region
+static int layer_slot = -1;           // The backend target slot the open layer draws into
+
+// A LIT scene (PostFX_BeginScene with `lit`: the 2D view's light map is laid over it) keeps its layers and presents them
+// only at PostFX_EndScene, after the light map has been built, so the shader can multiply the light in BEFORE the look
+// (grading, levels, dither): lit colours then land on the levels like any other. Every layer of a lit scene goes into
+// its own target (even one that would otherwise be drawn straight to the screen), held until it is presented.
+#define POSTFX_MAX_PENDING_LAYERS 8
+typedef struct PendingLayer
+{
+    int slot;          // Its target
+    float scale;       // Window pixels per texel
+    float block;       // Texels per retro pixel (0: no retro style)
+    bool retro;
+    bool screen;       // Presented with the screen effects
+    LayerStyle style;
+} PendingLayer;
+static bool scene_lit = false; // The open scene is lit and the shader can apply the light map
+static PendingLayer pending_layers[POSTFX_MAX_PENDING_LAYERS];
+static int pending_count = 0;
 
 // Read the shader body and hand it to the backend to compile.
 void PostFX_Init(void)
@@ -591,6 +611,25 @@ static bool LayerStylesEqual(const LayerStyle *a, const LayerStyle *b)
     return !a->enabled || PostFX_ParamsEqual(&a->params, &b->params);
 }
 
+// Present one finished layer: through the shader with its look (a retro layer), the screen effects and / or `light` (the
+// light map, may be NULL), else a plain copy. Block 0 tells the shader the layer has no retro pixels to snap to.
+static void PresentLayer(const PendingLayer *layer, const PostFxLightMap *light)
+{
+    PostFXBackend_Present(layer->slot, scene_origin, scene_size, layer->scale, layer->block,
+                          layer->retro ? &layer->style.params : NULL, layer->screen ? &live_effects : NULL, light);
+}
+
+// Present the lit scene's held layers in the order they were drawn (each over the last), then free their targets.
+static void PresentPendingLayers(const PostFxLightMap *light)
+{
+    for (int i = 0; i < pending_count; i++)
+    {
+        PresentLayer(&pending_layers[i], light);
+    }
+    pending_count = 0;
+    PostFXBackend_ReleaseReserved();
+}
+
 // Start drawing the layer described by layer_style. A layer with a retro style is drawn into a low-res target; one without
 // is supersampled when the render scale is above 1, and otherwise drawn straight to the screen.
 //
@@ -606,9 +645,9 @@ static void OpenLayer(void)
     layer_retro = layer_style.enabled && post_loaded; // A retro style needs the shader; without it the layer is plain
     layer_screen = PostFX_EffectsUseScreen(&live_effects) && post_loaded; // So do the screen effects
     float scale = layer_retro ? (float)ScaleForParams(&layer_style.params) : 1.0f / render_scale;
-    if (!layer_retro && !layer_screen && render_scale == 1.0f)
+    if (!layer_retro && !layer_screen && render_scale == 1.0f && !scene_lit)
     {
-        return; // Plain layer, no supersampling and no screen effect: straight to the screen.
+        return; // Plain layer, no supersampling, no screen effect and no light map: straight to the screen.
     }
     // SOFT sampling: the retro layer is drawn at twice the density (two texels per retro pixel each way) and the shader
     // averages each 2 x 2 block into its retro pixel (one smoothly filtered sample at the block's centre).
@@ -625,7 +664,19 @@ static void OpenLayer(void)
 
     // Smooth filtering only for a supersampled layer (scale <= 1). A reduced-resolution layer (render scale below 1)
     // is enlarged with point filtering so its pixels stay crisp blocks, like a retro layer, instead of blurring.
-    PostFXBackend_BeginTarget(width, height, scale, scene_origin, soft || (!layer_retro && scale <= 1.0f));
+    const bool smooth = soft || (!layer_retro && scale <= 1.0f);
+    layer_slot = PostFXBackend_BeginTarget(width, height, scale, scene_origin, smooth, scene_lit);
+    if (layer_slot < 0 && scene_lit)
+    {
+        // Every target is held by this lit scene's earlier layers: present them now (unlit, the map is not built yet)
+        // to free their targets. Only a scene with more styled layers than targets gets here.
+        PresentPendingLayers(NULL);
+        layer_slot = PostFXBackend_BeginTarget(width, height, scale, scene_origin, smooth, true);
+    }
+    if (layer_slot < 0)
+    {
+        return; // No target to be had: straight to the screen.
+    }
     layer_scale = scale;
     layer_active = true;
     // Inside a low-res layer a line thinner than one retro pixel would fall between pixel centres and vanish, so every
@@ -645,17 +696,25 @@ static void CloseLayer(void)
     layer_active = false;
     Gfx_SetMinLineWidth(0.0f); // Draws after this point are no longer low-res: lines keep their own width.
     PostFXBackend_EndTarget();
-    // Block 0 tells the shader the layer has no retro pixels to snap to (screen effects only, or supersampling).
-    PostFXBackend_Present(scene_origin, scene_size, layer_scale, layer_retro ? layer_block : 0.0f,
-                          layer_retro ? &layer_style.params : NULL, layer_screen ? &live_effects : NULL);
+    const PendingLayer layer = {.slot = layer_slot, .scale = layer_scale, .block = layer_retro ? layer_block : 0.0f,
+                                .retro = layer_retro, .screen = layer_screen, .style = layer_style};
+    if (scene_lit && pending_count < POSTFX_MAX_PENDING_LAYERS)
+    {
+        pending_layers[pending_count++] = layer; // Presented at PostFX_EndScene, with the light map
+        return;
+    }
+    PresentLayer(&layer, NULL);
 }
 
-void PostFX_BeginScene(Vector2d pixel_origin, Vector2d pixel_end)
+void PostFX_BeginScene(Vector2d pixel_origin, Vector2d pixel_end, bool lit)
 {
-    // The scene opens even without the shader: retro layers then draw plain, but supersampling still works.
+    // The scene opens even without the shader: retro layers then draw plain, but supersampling still works. A lit scene
+    // needs the shader to apply its light map; without it the caller lays the map over the screen afterwards instead.
     scene_origin = pixel_origin;
     scene_size = (Vector2d){pixel_end.x - pixel_origin.x, pixel_end.y - pixel_origin.y};
     scene_open = true;
+    scene_lit = lit && post_loaded;
+    pending_count = 0;
     layer_style = GlobalLayerStyle();
     OpenLayer();
 }
@@ -677,12 +736,31 @@ void PostFX_SelectWorldStyle(int style_id)
     OpenLayer();
 }
 
+void PostFX_EndDrawing(void)
+{
+    // The last layer is finished: presented now (an unlit scene) or held for PostFX_EndScene (a lit one).
+    if (scene_open)
+    {
+        CloseLayer();
+    }
+}
+
+bool PostFX_AppliesLightMap(void)
+{
+    return scene_open && scene_lit;
+}
+
 void PostFX_EndScene(void)
 {
     if (!scene_open)
     {
         return;
     }
-    CloseLayer();
+    CloseLayer(); // (Nothing when PostFX_EndDrawing has closed it)
+    // A lit scene's layers, with the light map built since PostFX_EndDrawing multiplied in (none built: as they are).
+    PostFxLightMap light = {0};
+    const bool built = scene_lit && LightMap_TakeImage(&light.texture_id, &light.origin, &light.size);
+    PresentPendingLayers(built ? &light : NULL);
     scene_open = false;
+    scene_lit = false;
 }

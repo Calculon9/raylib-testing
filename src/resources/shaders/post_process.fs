@@ -7,12 +7,17 @@
 // This keeps one shader body shared between both GLSL dialects.
 //
 // One render style's look (PostFxParams), applied in this order: pixels (snapping, aspect, soft sampling, chromatic
-// aberration), tone, colour, split tone, haze, levels and dither (or a palette), edge lines, grain, then the screen
-// effects (pattern, mask, vignette; the warp bends where the image is read). Every setting at its neutral value leaves
-// the image unchanged. The texture is the world drawn at retro
+// aberration), the 2D view's light map (when the scene is lit), tone, colour, split tone, haze, edge lines, grain,
+// levels and dither (or a palette), then the screen effects (pattern, mask, vignette; the warp bends where the image is
+// read). Every setting at its neutral value leaves the image unchanged. The texture is the world drawn at retro
 // resolution (uPixel.y texels per retro pixel each way), enlarged by the caller.
 
 uniform sampler2D texture0;
+// The 2D view's light map (system/light_map.h), stored at half scale (0.5 = unchanged, 1 = twice as bright), and where
+// it lies: light map uv = uLightPlace.xy * texture uv + uLightPlace.zw (both with v up the screen). uLightOn 0: unlit.
+uniform sampler2D uLightMap;
+uniform vec4 uLightPlace;
+uniform float uLightOn;
 uniform vec2 uTexSize;   // Render texture size in texels
 uniform float uLevels;   // Levels per colour channel; <= 1 disables quantising
 uniform float uDither;   // Dither strength (0 = off, ~1 = one full level of noise)
@@ -332,6 +337,16 @@ void main()
         colour = texture2D(texture0, uv);
     }
 
+    // Lighting (the 2D view's light map, when the scene is lit): the light at this retro pixel's centre (so a retro
+    // pixel keeps one colour), or at this point for a layer without retro pixels, decoded from half scale. Applied
+    // first, as light falls on the scene before any camera look, and before the levels so lit colours land on them.
+    if (uLightOn > 0.5)
+    {
+        vec2 light_uv = (uPixel.y > 0.0) ? (cell + 0.5) * blockSize() / uTexSize : uv;
+        colour.rgb = clamp(colour.rgb * 2.0 * texture2D(uLightMap, uLightPlace.xy * light_uv + uLightPlace.zw).rgb,
+                           0.0, 1.0);
+    }
+
     // Tone, colour and split tone, then haze toward the top of the screen (texture y runs up the screen).
     vec3 c = grade(colour.rgb);
     if (uHighlight.w > 0.0)
@@ -339,12 +354,6 @@ void main()
         float height = clamp(uv.y, 0.0, 1.0);
         c = mix(c, uHazeColour.rgb, uHighlight.w * height * height);
     }
-
-    // Levels and dither (or the palette). The threshold's cell is the retro pixel, or with the screen grid the window
-    // pixel this fragment covers (gl_FragCoord), so a big retro pixel of one colour gets a fine pattern across it, as
-    // the PS1 dithered at its output resolution.
-    vec2 dither_cell = (uDitherGrid > 0.5) ? floor(gl_FragCoord.xy) : cell;
-    c = quantise(c, ditherThreshold(dither_cell) - 0.5);
 
     // Edge lines: where brightness changes sharply between neighbouring retro pixels (in the source, before grading).
     if (uEdge.w > 0.0 && uPixel.y > 0.0)
@@ -371,6 +380,14 @@ void main()
                          : vec3(hash3(vec3(grain_cell, grain_frame)));
         c = clamp(c + (grain - 0.5) * uFinish.y, 0.0, 1.0);
     }
+
+    // Levels and dither (or the palette), LAST of the look's colour changes: everything above (the lighting, grading,
+    // haze, edge lines and grain) is reduced with the image, so every pixel of the look lands on a level or a palette
+    // colour. Only the screen effects below (a tube's pattern, mask and vignette) sit on top of it. The threshold's cell
+    // is the retro pixel, or with the screen grid the window pixel this fragment covers (gl_FragCoord), so a big retro
+    // pixel of one colour gets a fine pattern across it, as the PS1 dithered at its output resolution.
+    vec2 dither_cell = (uDitherGrid > 0.5) ? floor(gl_FragCoord.xy) : cell;
+    c = quantise(c, ditherThreshold(dither_cell) - 0.5);
     colour.rgb = c;
 
     // The screen effects, each on its own. The pattern and the mask follow WINDOW pixels (gl_FragCoord), not retro

@@ -20,6 +20,7 @@ static Vector2d s_origin = {0}; // Window-pixel region the image covers
 static int s_width = 0;
 static int s_height = 0;
 static bool s_adding = false; // LightMap_BeginLights has switched to additive blending
+static bool s_finished = false; // LightMap_End has finished a map not yet taken by the post-process
 
 // The wall masks of this frame: each a run of points in one shared array (no allocation per frame).
 #define LIGHT_MAP_MAX_MASKS 4096       // Walls masked per frame
@@ -129,6 +130,20 @@ void LightMap_End(void)
     }
     EndTextureMode(); // Resets the translation
     Gfx_ResumeClip();
+    s_finished = true; // Ready for the post-process (LightMap_TakeImage)
+}
+
+bool LightMap_TakeImage(unsigned int *out_texture_id, Vector2d *out_origin, Vector2d *out_size)
+{
+    if (!s_finished || !IsRenderTextureValid(s_target))
+    {
+        return false;
+    }
+    s_finished = false;
+    *out_texture_id = s_target.texture.id;
+    *out_origin = s_origin;
+    *out_size = (Vector2d){(float)s_width, (float)s_height};
+    return true;
 }
 
 void LightMap_ClearMasks(void)

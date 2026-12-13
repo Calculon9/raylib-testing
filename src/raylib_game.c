@@ -458,10 +458,13 @@ void DrawGameplayScreen(void)
     Vector2d viewport_size = {game_viewport.pixel_end.x - game_viewport.pixel_origin.x,
                               game_viewport.pixel_end.y - game_viewport.pixel_origin.y};
     Gfx_BeginClip(game_viewport.pixel_origin, viewport_size);
-    PostFX_BeginScene(game_viewport.pixel_origin, game_viewport.pixel_end);
+    // A lit frame (the 2D view's ambience or point lights) holds its layers until the light map is built, then the
+    // post-process multiplies the light in before its levels and dither, so lit colours are reduced like the rest.
+    PostFX_BeginScene(game_viewport.pixel_origin, game_viewport.pixel_end, UniverseLightingActive());
     DrawUniverse();
+    PostFX_EndDrawing();
+    DrawUniverseLighting(); // Builds the light map (laid over the viewport here only when the post-process cannot)
     PostFX_EndScene();
-    DrawUniverseLighting(); // World ambience and point lights over the world layer (nothing while no world is dark)
     // Your own filter (resources/shaders/custom.fs) over the lit world layer, before bloom so what it brightens blooms.
     const PostFxEffects effects = PostFX_GetEffects();
     if (effects.custom == POSTFX_SWITCH_ON)

@@ -370,10 +370,23 @@ void PostFX_SelectWorldStyle(int style_id);
 // The scene is rendered at 1/pixel_size of the region's resolution, but callers keep drawing in
 // ordinary window-pixel coordinates: a transform maps them onto the small target. When the pass is
 // off this does nothing, so world drawing goes straight to the screen as before.
-void PostFX_BeginScene(Vector2d pixel_origin, Vector2d pixel_end);
+//
+// `lit`: the 2D view's light map will be built for this frame (UniverseRenderer_LightingActive). The scene's layers are
+// then held and presented at PostFX_EndScene with the map multiplied in by the shader BEFORE the look, so lit colours
+// are graded, reduced to the levels and dithered like the rest (with the pass off, PostFX_AppliesLightMap is false and
+// the caller lays the map over the screen afterwards instead).
+void PostFX_BeginScene(Vector2d pixel_origin, Vector2d pixel_end, bool lit);
 
-// Finish the world layer: enlarge the low-res image back into the region through the shader. No-op
-// when the pass is off.
+// The world is drawn: finish the last layer (an unlit scene presents it now). Other off-screen drawing (building the
+// light map) may happen between this and PostFX_EndScene.
+void PostFX_EndDrawing(void);
+
+// Whether the open scene applies the light map itself (it is lit and the shader is running), so the caller must not lay
+// it over the screen.
+bool PostFX_AppliesLightMap(void);
+
+// Finish the world layer: enlarge the low-res image back into the region through the shader (a lit scene: every held
+// layer, with the light map built since PostFX_EndDrawing). No-op when the pass is off.
 void PostFX_EndScene(void);
 
 #endif // POST_PROCESS_H

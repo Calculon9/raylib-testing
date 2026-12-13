@@ -310,19 +310,28 @@ static void DrawWorldAmbience(Universe *u, World2d *world, const AmbienceCompone
                             LightMap_Encode(AmbienceComponent_AmbientLight(ambience)));
 }
 
-void UniverseRenderer_DrawLighting(Universe *u)
+// What the light map pass needs to know about this frame: the draw order, whether a drawn world is dark, and the point
+// lights to draw (live POINT lights with some intensity in a drawn world, at the front of `light_ids`; a light carried
+// by a world itself is that world's global light, a SUN, so it is not drawn here). Returns whether the pass runs: in the
+// 2D view (the 3D view lights every surface per pixel in its shader, ambience included), while any drawn world is dark
+// or any point light is drawn (lights brighten even a fully lit world, the map reaching 2x); otherwise the map would be
+// "unchanged" everywhere and is skipped.
+static bool ScanLighting(Universe *u, EntityId draw_order[UNIVERSE_MAX_WORLDS], int *out_draw_count,
+                         EntityId light_ids[LIGHTING_MAX_LIGHTS], int *out_drawn_lights,
+                         const AmbienceComponent **out_root_ambience)
 {
-    // The 3D view lights every surface per pixel in its shader (ambience included), so the 2D view's screen-space
-    // light map is not laid over it.
+    *out_draw_count = 0;
+    *out_drawn_lights = 0;
+    *out_root_ambience = NULL;
     if (!u || u->camera.view_3d)
     {
-        return;
+        return false;
     }
-    EntityId draw_order[UNIVERSE_MAX_WORLDS];
-    int draw_count = Universe_GetDrawOrder(u, draw_order, UNIVERSE_MAX_WORLDS);
+    const int draw_count = Universe_GetDrawOrder(u, draw_order, UNIVERSE_MAX_WORLDS);
+    *out_draw_count = draw_count;
 
-    // Nothing to do unless some drawn world is dark (a fully lit scene skips the light map altogether).
     const AmbienceComponent *root_ambience = DrawnWorldAmbience(u, &u->root_world);
+    *out_root_ambience = root_ambience;
     bool any_dark = root_ambience && root_ambience->darkness > 0.0f;
     for (int i = 0; !any_dark && i < draw_count; i++)
     {
@@ -330,9 +339,6 @@ void UniverseRenderer_DrawLighting(Universe *u)
         any_dark = ambience && ambience->darkness > 0.0f;
     }
 
-    // The point lights to draw: live POINT lights with some intensity in a drawn world, kept in place at the front of
-    // light_ids. A light carried by a world itself is that world's global light (a SUN), so it is not drawn here.
-    EntityId light_ids[LIGHTING_MAX_LIGHTS];
     int light_count = EntityRegistry_GetLightEntities(light_ids, LIGHTING_MAX_LIGHTS);
     light_count = light_count > LIGHTING_MAX_LIGHTS ? LIGHTING_MAX_LIGHTS : light_count;
     int drawn_lights = 0;
@@ -349,10 +355,28 @@ void UniverseRenderer_DrawLighting(Universe *u)
         }
         light_ids[drawn_lights++] = light_ids[i];
     }
+    *out_drawn_lights = drawn_lights;
+    return any_dark || drawn_lights > 0;
+}
 
-    // Lights brighten even a fully lit world (the map can reach 2x), so the pass runs while any world is dark or any
-    // point light is drawn; otherwise the map would be "unchanged" everywhere and is skipped.
-    if (!any_dark && drawn_lights == 0)
+bool UniverseRenderer_LightingActive(Universe *u)
+{
+    EntityId draw_order[UNIVERSE_MAX_WORLDS];
+    EntityId light_ids[LIGHTING_MAX_LIGHTS];
+    int draw_count = 0;
+    int drawn_lights = 0;
+    const AmbienceComponent *root_ambience = NULL;
+    return ScanLighting(u, draw_order, &draw_count, light_ids, &drawn_lights, &root_ambience);
+}
+
+void UniverseRenderer_DrawLighting(Universe *u)
+{
+    EntityId draw_order[UNIVERSE_MAX_WORLDS];
+    EntityId light_ids[LIGHTING_MAX_LIGHTS];
+    int draw_count = 0;
+    int drawn_lights = 0;
+    const AmbienceComponent *root_ambience = NULL;
+    if (!ScanLighting(u, draw_order, &draw_count, light_ids, &drawn_lights, &root_ambience))
     {
         return;
     }
@@ -401,7 +425,12 @@ void UniverseRenderer_DrawLighting(Universe *u)
     }
 
     LightMap_End();
-    LightMap_Apply();
+    // The post-process multiplies the map into the scene itself when it can (before its levels and dither, so lit
+    // colours are reduced like the rest); otherwise it is laid over the finished viewport here.
+    if (!PostFX_AppliesLightMap())
+    {
+        LightMap_Apply();
+    }
 }
 void UniverseRenderer_Draw(Universe *universe, CameraViewBox camera_view, Matrix3x3 camera_to_pixel_mtx)
 {

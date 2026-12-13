@@ -930,6 +930,11 @@ void DrawUniverseLighting(void)
     UniverseRenderer_DrawLighting(&G_Universe);
 }
 
+bool UniverseLightingActive(void)
+{
+    return UniverseRenderer_LightingActive(&G_Universe);
+}
+
 void DrawUniverseOverlays(void)
 {
     // Overlay the selection highlight pass on top of the drawn worlds/entities, in world space.

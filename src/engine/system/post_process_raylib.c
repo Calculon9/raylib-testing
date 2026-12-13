@@ -18,9 +18,11 @@
 
 // A few render targets are kept, one per distinct size, because a scene can present several layers a frame at different
 // pixel sizes (a world with its own style). Recreating a target every layer would allocate GPU memory every frame.
-#define BACKEND_TARGET_SLOTS 4
+// A lit scene keeps every layer's target until its end (reserved slots), so there are enough for several layers.
+#define BACKEND_TARGET_SLOTS 8
 static Shader backend_shader = {0};
 static RenderTexture2D backend_targets[BACKEND_TARGET_SLOTS] = {0};
+static bool backend_reserved[BACKEND_TARGET_SLOTS] = {false}; // Held by a lit scene's layer until it is presented
 static int backend_current_slot = -1;  // The target the open (or last presented) layer draws into
 static int backend_next_evict = 0;     // Round-robin slot to recycle when every slot holds another size
 static bool backend_shader_loaded = false;
@@ -50,6 +52,9 @@ static int loc_dither_grid = -1; // uDitherGrid: 0 cells of retro pixels, 1 of w
 static int loc_edge = -1;        // uEdge: edge colour, edge strength
 static int loc_finish = -1;      // uFinish: edge threshold, grain, grain size, grain rate
 static int loc_time = -1;        // uTime: seconds since start (animated dither and grain)
+static int loc_light_map = -1;   // uLightMap: the 2D view's light map texture
+static int loc_light_place = -1; // uLightPlace: light map uv = xy * texture uv + zw
+static int loc_light_on = -1;    // uLightOn: 1 while a light map is multiplied in
 
 // Build the full fragment shader (platform header + body) and compile it into `out`. The header declares the version,
 // the in/out variables and the FRAG_TEXCOORD / OUT_COLOUR #defines the body is written against, so one body serves
@@ -120,6 +125,9 @@ static void UseBackendShader(Shader shader)
     loc_edge = GetShaderLocation(backend_shader, "uEdge");
     loc_finish = GetShaderLocation(backend_shader, "uFinish");
     loc_time = GetShaderLocation(backend_shader, "uTime");
+    loc_light_map = GetShaderLocation(backend_shader, "uLightMap");
+    loc_light_place = GetShaderLocation(backend_shader, "uLightPlace");
+    loc_light_on = GetShaderLocation(backend_shader, "uLightOn");
     backend_shader_loaded = true;
 }
 
@@ -158,6 +166,7 @@ void PostFXBackend_Shutdown(void)
             UnloadRenderTexture(backend_targets[i]);
         }
         backend_targets[i] = (RenderTexture2D){0};
+        backend_reserved[i] = false;
     }
     backend_current_slot = -1;
     backend_next_evict = 0;
@@ -170,13 +179,18 @@ void PostFXBackend_Shutdown(void)
     backend_shader_loaded = false;
 }
 
-// Find or create the render target of exactly this size and make it the current one. A slot already holding that size is
-// reused; otherwise an empty slot is filled, or (when every slot holds another size) the next slot in turn is recycled.
-static void EnsureTarget(int width, int height)
+// Find or create a render target of exactly this size among the slots no lit layer holds, and make it the current one.
+// A free slot already holding that size is reused; otherwise an empty slot is filled, or (when every free slot holds
+// another size) a free slot is recycled, taken in turn. False when every slot is reserved.
+static bool EnsureTarget(int width, int height)
 {
     int empty_slot = -1;
     for (int i = 0; i < BACKEND_TARGET_SLOTS; i++)
     {
+        if (backend_reserved[i])
+        {
+            continue;
+        }
         if (!IsRenderTextureValid(backend_targets[i]))
         {
             if (empty_slot < 0)
@@ -188,26 +202,47 @@ static void EnsureTarget(int width, int height)
         if (backend_targets[i].texture.width == width && backend_targets[i].texture.height == height)
         {
             backend_current_slot = i;
-            return;
+            return true;
         }
     }
 
     int slot = empty_slot;
+    for (int tries = 0; slot < 0 && tries < BACKEND_TARGET_SLOTS; tries++)
+    {
+        const int candidate = backend_next_evict;
+        backend_next_evict = (backend_next_evict + 1) % BACKEND_TARGET_SLOTS;
+        if (!backend_reserved[candidate])
+        {
+            slot = candidate;
+            UnloadRenderTexture(backend_targets[slot]);
+        }
+    }
     if (slot < 0)
     {
-        slot = backend_next_evict;
-        backend_next_evict = (backend_next_evict + 1) % BACKEND_TARGET_SLOTS;
-        UnloadRenderTexture(backend_targets[slot]);
+        return false;
     }
     backend_targets[slot] = LoadRenderTexture(width, height);
     // Clamping stops edge rows wrapping round; the filter is set per layer in BeginTarget.
     SetTextureWrap(backend_targets[slot].texture, TEXTURE_WRAP_CLAMP);
     backend_current_slot = slot;
+    return true;
 }
 
-void PostFXBackend_BeginTarget(int width, int height, float scale, Vector2d region_origin, bool smooth)
+void PostFXBackend_ReleaseReserved(void)
 {
-    EnsureTarget(width, height);
+    for (int i = 0; i < BACKEND_TARGET_SLOTS; i++)
+    {
+        backend_reserved[i] = false;
+    }
+}
+
+int PostFXBackend_BeginTarget(int width, int height, float scale, Vector2d region_origin, bool smooth, bool reserve)
+{
+    if (!EnsureTarget(width, height))
+    {
+        return -1;
+    }
+    backend_reserved[backend_current_slot] = reserve;
     // Point filtering keeps enlarged retro pixels sharp; bilinear averages a supersampled target's texels as it is
     // shrunk (at 2x, each window pixel samples exactly between four texels, so it is their mean).
     SetTextureFilter(backend_targets[backend_current_slot].texture, smooth ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT);
@@ -221,6 +256,7 @@ void PostFXBackend_BeginTarget(int width, int height, float scale, Vector2d regi
     // Matrix calls apply to later vertices in reverse order, so this translates first, then scales.
     rlScalef(1.0f / scale, 1.0f / scale, 1.0f);
     rlTranslatef(-(float)region_origin.x, -(float)region_origin.y, 0.0f);
+    return backend_current_slot;
 }
 void PostFXBackend_EndTarget(void)
 {
@@ -276,14 +312,14 @@ static void SetEffectsUniforms(const PostFxEffects *e)
     SetShaderValue(backend_shader, loc_warp, warp, SHADER_UNIFORM_VEC2);
 }
 
-void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float scale, float block,
-                           const PostFxParams *params, const PostFxEffects *effects)
+void PostFXBackend_Present(int slot, Vector2d region_origin, Vector2d region_size, float scale, float block,
+                           const PostFxParams *params, const PostFxEffects *effects, const PostFxLightMap *light)
 {
-    if (backend_current_slot < 0 || !IsRenderTextureValid(backend_targets[backend_current_slot]))
+    if (slot < 0 || slot >= BACKEND_TARGET_SLOTS || !IsRenderTextureValid(backend_targets[slot]))
     {
         return; // Nothing was drawn into a target
     }
-    const Texture2D *target_texture = &backend_targets[backend_current_slot].texture;
+    const Texture2D *target_texture = &backend_targets[slot].texture;
     float width = (float)target_texture->width;
     float height = (float)target_texture->height;
 
@@ -295,9 +331,25 @@ void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float s
     BeginScissorMode((int)region_origin.x, (int)region_origin.y, (int)region_size.x, (int)region_size.y);
     static const PostFxParams neutral = POSTFX_PARAMS_NEUTRAL; // Every setting neutral: the shader leaves the colours alone
     static const PostFxEffects no_effects = POSTFX_EFFECTS_NEUTRAL; // Every effect off
-    if (params || effects)
+    if (params || effects || light)
     {
-        // Retro layer and / or the screen effects: through the shader.
+        // Retro layer, the screen effects and / or the light map: through the shader.
+        // The light map's place: texture uv (v up the screen) to light map uv (v up its image, which is the region from
+        // `light->origin`). The layer covers width * scale by height * scale window pixels from region_origin (it can
+        // overshoot the region by part of a texel), the map light->size from light->origin.
+        const float light_on = light ? 1.0f : 0.0f;
+        SetShaderValue(backend_shader, loc_light_on, &light_on, SHADER_UNIFORM_FLOAT);
+        if (light)
+        {
+            const float sx = (width * scale) / (float)light->size.x;
+            const float sy = (height * scale) / (float)light->size.y;
+            const float ox = (float)(region_origin.x - light->origin.x) / (float)light->size.x;
+            const float top = (float)(region_origin.y - light->origin.y) / (float)light->size.y;
+            // u: from the layer's left edge; v: 1 at the map's top, so a layer point v up its own height lies
+            // (1 - v) * height * scale below the layer's top, which is `top` (in map heights) below the map's top.
+            float place[4] = {sx, sy, ox, 1.0f - top - sy};
+            SetShaderValue(backend_shader, loc_light_place, place, SHADER_UNIFORM_VEC4);
+        }
         params = params ? params : &neutral;
         SetEffectsUniforms(effects ? effects : &no_effects);
         float tex_size[2] = {width, height};
@@ -315,6 +367,14 @@ void PostFXBackend_Present(Vector2d region_origin, Vector2d region_size, float s
             SetShaderValueV(backend_shader, loc_palette, params->palette, SHADER_UNIFORM_VEC3, params->palette_count);
         }
         BeginShaderMode(backend_shader);
+        if (light)
+        {
+            // A second texture for the draw (raylib binds it to its own unit while the shader is active).
+            const Texture2D light_texture = {.id = light->texture_id, .width = (int)light->size.x,
+                                             .height = (int)light->size.y, .mipmaps = 1,
+                                             .format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+            SetShaderValueTexture(backend_shader, loc_light_map, light_texture);
+        }
         DrawTexturePro(*target_texture, source, dest, (Vector2){0.0f, 0.0f}, 0.0f, WHITE);
         EndShaderMode();
     }

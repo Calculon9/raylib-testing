@@ -49,8 +49,13 @@ void LightMap_EndShadowedLight(void);
 // Stop drawing into the light map and restore the viewport clip.
 void LightMap_End(void);
 
-// Multiply the region by twice the light map (a pixel's colour times the light at that pixel, decoded).
+// Multiply the region by twice the light map (a pixel's colour times the light at that pixel, decoded). Used when the
+// post-process does not apply the map itself (PostFX_AppliesLightMap false).
 void LightMap_Apply(void);
+
+// The map finished by LightMap_End since the last call, for the post-process to multiply into the scene's layers: its
+// texture handle and the window-pixel region it covers. False when none was finished since (nothing lit this frame).
+bool LightMap_TakeImage(unsigned int *out_texture_id, Vector2d *out_origin, Vector2d *out_size);
 
 // Release the image. Call before CloseWindow; safe when nothing was made.
 void LightMap_Shutdown(void);
