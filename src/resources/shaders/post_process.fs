@@ -102,22 +102,33 @@ vec2 rotate(vec2 p, float angle)
     return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
 }
 
+// The golden ratio's fraction: added to every Bayer threshold once per change (wrapped round 1), the most evenly spread
+// sequence of offsets, so no two nearby changes look alike.
+const float GOLDEN_FRACTION = 0.6180340;
+
 // The dither threshold (0 .. 1) of cell `cell` (a retro pixel, or a window pixel on the screen grid). Low thresholds
 // round down first, so the halftone, lines and crosshatch patterns (low at their centres) grow dark marks as the colour
-// darkens. With a rate the pattern changes that many times a second: it JUMPS to a random place each change (every
-// pattern is regular, so moving it a fixed step per change would read as the whole pattern sliding, a "rain" of
-// checks or dots, rather than as a dither that flickers in place).
+// darkens. With a rate the pattern changes that many times a second:
+// - BAYER stays where it is and its thresholds are turned round instead (every cell's threshold plus the same amount,
+//   wrapped round 1: temporal dithering). The set of thresholds stays evenly spread, so each colour keeps exactly its
+//   share of raised pixels, but WHICH pixels are raised changes: the dots blink in place. Moving the grid instead, by a
+//   step or even to a random place, reads as the pattern shuffling about (the eye pairs the new grid with the nearest
+//   match of the old one and sees motion).
+// - NOISE and the drawn patterns jump to a random place each change (never a fixed slide, which shows as a wave).
 float ditherThreshold(vec2 cell)
 {
     float type = uDitherSet.x;
     float scale = max(uDitherSet.y, 1.0);
     float frame = (uDitherSet.z > 0.0) ? floor(uTime * uDitherSet.z) : 0.0;
     vec2 jump = (uDitherSet.z > 0.0) ? frameJump(mod(frame, 1024.0)) : vec2(0.0);
-    vec2 p = floor(cell / scale) + jump;
-    if (type < 0.5) { return bayer2(p); }
-    if (type < 1.5) { return bayer4(p); }
-    if (type < 2.5) { return bayer8(p); }
-    if (type < 3.5) { return noise(p); }
+    vec2 p = floor(cell / scale);
+    // The turn in whole steps of the grid's n^2 thresholds, so the turned thresholds are the same set in another order
+    // (their average stays exactly 0.5: no brightness pulse from change to change).
+    float turn = fract(mod(frame, 1024.0) * GOLDEN_FRACTION);
+    if (type < 0.5) { return fract(bayer2(p) + floor(turn * 4.0) / 4.0); }
+    if (type < 1.5) { return fract(bayer4(p) + floor(turn * 16.0) / 16.0); }
+    if (type < 2.5) { return fract(bayer8(p) + floor(turn * 64.0) / 64.0); }
+    if (type < 3.5) { return noise(p + jump); }
 
     // The drawn patterns jump too: to a random place within their period (0 .. PATTERN_PERIOD cells), not a slide.
     vec2 q = rotate(cell / scale + jump * (PATTERN_PERIOD / 256.0), uDitherSet.w) / PATTERN_PERIOD;

@@ -169,10 +169,10 @@ static const PostFxField s_fields[] = {
     COLOUR_IF("haze_colour", haze_colour, HazeInEffect),
     // Colours: the levels (unused while a palette replaces them) and how colours are matched, by levels or palette.
     // The palette colours themselves are not a table setting.
-    NUMBER_IF("levels", colour_levels, 0.0f, 256.0f, false, 8.0f, LevelsUsed),
-    NUMBER_IF("levels_r", levels_rgb[0], 0.0f, 256.0f, false, 8.0f, LevelsUsed),
-    NUMBER_IF("levels_g", levels_rgb[1], 0.0f, 256.0f, false, 8.0f, LevelsUsed),
-    NUMBER_IF("levels_b", levels_rgb[2], 0.0f, 256.0f, false, 4.0f, LevelsUsed),
+    NUMBER_IF("levels", colour_levels, 0.0f, 256.0f, true, 8.0f, LevelsUsed),
+    NUMBER_IF("levels_r", levels_rgb[0], 0.0f, 256.0f, true, 8.0f, LevelsUsed),
+    NUMBER_IF("levels_g", levels_rgb[1], 0.0f, 256.0f, true, 8.0f, LevelsUsed),
+    NUMBER_IF("levels_b", levels_rgb[2], 0.0f, 256.0f, true, 4.0f, LevelsUsed),
     CHOICE("quantise", quantise, s_quantise_choices, QuantiseInEffect, "levels"),
     // Dither
     NUMBER("dither", dither_strength, 0.0f, 2.0f, false, 0.5f),
