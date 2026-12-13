@@ -46,6 +46,7 @@ static int loc_highlight = -1;   // uHighlight: highlight colour, haze
 static int loc_haze = -1;        // uHazeColour: haze colour, quantise
 static int loc_levels_rgb = -1;  // uLevelsRgb: red, green, blue levels, grain colour
 static int loc_dither_set = -1;  // uDitherSet: type, scale, rate, angle (radians)
+static int loc_dither_grid = -1; // uDitherGrid: 0 cells of retro pixels, 1 of window pixels
 static int loc_edge = -1;        // uEdge: edge colour, edge strength
 static int loc_finish = -1;      // uFinish: edge threshold, grain, grain size, grain rate
 static int loc_time = -1;        // uTime: seconds since start (animated dither and grain)
@@ -115,6 +116,7 @@ static void UseBackendShader(Shader shader)
     loc_haze = GetShaderLocation(backend_shader, "uHazeColour");
     loc_levels_rgb = GetShaderLocation(backend_shader, "uLevelsRgb");
     loc_dither_set = GetShaderLocation(backend_shader, "uDitherSet");
+    loc_dither_grid = GetShaderLocation(backend_shader, "uDitherGrid");
     loc_edge = GetShaderLocation(backend_shader, "uEdge");
     loc_finish = GetShaderLocation(backend_shader, "uFinish");
     loc_time = GetShaderLocation(backend_shader, "uTime");
@@ -254,6 +256,8 @@ static void SetLookUniforms(const PostFxParams *p, float block)
     SetShaderValue(backend_shader, loc_haze, haze, SHADER_UNIFORM_VEC4);
     SetShaderValue(backend_shader, loc_levels_rgb, levels_rgb, SHADER_UNIFORM_VEC4);
     SetShaderValue(backend_shader, loc_dither_set, dither_set, SHADER_UNIFORM_VEC4);
+    const float dither_grid = (p->dither_grid == POSTFX_DITHER_GRID_SCREEN) ? 1.0f : 0.0f;
+    SetShaderValue(backend_shader, loc_dither_grid, &dither_grid, SHADER_UNIFORM_FLOAT);
     SetShaderValue(backend_shader, loc_edge, edge, SHADER_UNIFORM_VEC4);
     SetShaderValue(backend_shader, loc_finish, finish, SHADER_UNIFORM_VEC4);
     SetShaderValue(backend_shader, loc_time, &time, SHADER_UNIFORM_FLOAT);

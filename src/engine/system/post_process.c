@@ -33,6 +33,8 @@ static const PostFxChoice s_quantise_choices[POSTFX_QUANTISE_COUNT] = {{"colour"
 static const PostFxChoice s_dither_choices[POSTFX_DITHER_COUNT] = {
     {"bayer", "BAYER"}, {"noise", "NOISE"}, {"halftone", "HALFTONE"}, {"lines", "LINES"}, {"crosshatch", "HATCH"}};
 static const PostFxChoice s_grain_choices[POSTFX_GRAIN_COUNT] = {{"mono", "MONO"}, {"colour", "COLOUR"}};
+static const PostFxChoice s_dither_grid_choices[POSTFX_DITHER_GRID_COUNT] = {{"retro", "RETRO PX"},
+                                                                             {"screen", "SCREEN PX"}};
 
 // When a choice is in effect (PostFxField.active): each looks at the values of the struct its table describes.
 // How a retro pixel takes its colour only while the pixels are larger than one window pixel.
@@ -181,6 +183,8 @@ static const PostFxField s_fields[] = {
     NUMBER_IF("dither_scale", dither_scale, 1.0f, 16.0f, true, POSTFX_DRAG_ONLY, DitherInEffect),
     NUMBER_IF("dither_rate", dither_rate, 0.0f, 60.0f, false, 4.0f, DitherInEffect),
     NUMBER_IF("dither_angle", dither_angle, -180.0f, 180.0f, false, POSTFX_DRAG_ONLY, DitherInEffect),
+    // Whether the cells are counted in retro pixels or window pixels (a fine pattern inside large pixels).
+    CHOICE("dither_grid", dither_grid, s_dither_grid_choices, DitherInEffect, "dither"),
     // Edge lines
     NUMBER("edge", edge, 0.0f, 1.0f, false, 0.5f),
     NUMBER_IF("edge_threshold", edge_threshold, 0.0f, 1.0f, false, POSTFX_DRAG_ONLY, EdgeInEffect),

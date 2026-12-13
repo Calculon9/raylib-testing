@@ -38,6 +38,7 @@ uniform vec4 uDitherSet;  // type (0 bayer2, 1 bayer4, 2 bayer8, 3 noise, 4 half
 uniform vec4 uEdge;       // edge colour, edge strength
 uniform vec4 uFinish;     // edge threshold, grain, grain size, grain rate (new patterns per second, 0 = static)
 uniform float uTime;      // Seconds since start
+uniform float uDitherGrid; // 0: dither cells of retro pixels; 1: of window pixels (a fine pattern inside big pixels)
 
 const float PATTERN_PERIOD = 4.0; // Retro pixels between halftone dots, lines and hatching (times the dither scale)
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
@@ -315,8 +316,11 @@ void main()
         c = mix(c, uHazeColour.rgb, uHighlight.w * height * height);
     }
 
-    // Levels and dither (or the palette).
-    c = quantise(c, ditherThreshold(cell) - 0.5);
+    // Levels and dither (or the palette). The threshold's cell is the retro pixel, or with the screen grid the window
+    // pixel this fragment covers (gl_FragCoord), so a big retro pixel of one colour gets a fine pattern across it, as
+    // the PS1 dithered at its output resolution.
+    vec2 dither_cell = (uDitherGrid > 0.5) ? floor(gl_FragCoord.xy) : cell;
+    c = quantise(c, ditherThreshold(dither_cell) - 0.5);
 
     // Edge lines: where brightness changes sharply between neighbouring retro pixels (in the source, before grading).
     if (uEdge.w > 0.0 && uPixel.y > 0.0)

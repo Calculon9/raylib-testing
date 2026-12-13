@@ -197,6 +197,11 @@
             <TextField id="style_dither_scale" label="Cell size" type="float" io="safe" binding="style.dither_scale" />
             <TextField id="style_dither_rate" label="Changes" type="float" io="safe" unit="/s" binding="style.dither_rate" />
             <TextField id="style_dither_angle" label="Angle" type="float" io="safe" unit="deg" binding="style.dither_angle" />
+            <!-- Grid: cells counted in retro pixels, or in screen pixels (a fine PS1-style pattern inside big pixels). -->
+            <Container id="style_dither_grid_chips" width="fill" height="hug" style="chip-grid">
+                <Button type="simple" id="style_dither_grid_0" text="" />
+                <Button type="simple" id="style_dither_grid_1" text="" />
+            </Container>
         </Container>
         <!-- Edge lines: ink where brightness jumps by more than Threshold between neighbouring retro pixels. -->
         <Container id="style_card_edges" style="card">

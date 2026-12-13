@@ -58,6 +58,16 @@ typedef enum PostFxDitherType
     POSTFX_DITHER_COUNT
 } PostFxDitherType;
 
+// What the dither pattern's cells are counted in (the "dither_grid" setting). With SCREEN a retro pixel keeps one colour
+// but the threshold changes from window pixel to window pixel inside it, so large pixels show a fine dither pattern,
+// as the PS1 dithered its 24-bit colour down to 15 bits at the output's own resolution.
+typedef enum PostFxDitherGrid
+{
+    POSTFX_DITHER_GRID_RETRO = 0,  // Cells of dither_scale retro pixels (the pattern as big as the pixels; the default)
+    POSTFX_DITHER_GRID_SCREEN = 1, // Cells of dither_scale window pixels (a fine pattern inside large pixels)
+    POSTFX_DITHER_GRID_COUNT
+} PostFxDitherGrid;
+
 // How the grain varies (the "grain_colour" setting).
 typedef enum PostFxGrainColour
 {
@@ -110,6 +120,7 @@ typedef struct PostFxParams
     float dither_scale;    // Retro pixels per dither cell (whole numbers)
     float dither_rate;     // Pattern changes per second (0 = still)
     float dither_angle;    // Degrees the halftone, lines and crosshatch patterns are turned
+    int dither_grid;       // PostFxDitherGrid: dither cells over retro pixels, or over window pixels
     // Edge lines: ink drawn where the colour changes sharply
     float edge;            // How strongly (0 = none)
     float edge_threshold;  // Brightness step that counts as an edge (0 .. 1)
