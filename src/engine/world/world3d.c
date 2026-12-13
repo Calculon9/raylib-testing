@@ -9,6 +9,7 @@ events).
 #include "world/world3d.h"
 
 #include <math.h>
+#include <stdlib.h> // qsort (the broad phase)
 #include "common/log.h"
 #include "math/coordinate_space.h" // Space2d, Cell, Cell_IsPresent, CELL_FLAG_SOLID
 #include "memory/cmemory.h"
@@ -108,6 +109,7 @@ bool World3d_AttachToWorld(World2d *world)
     world3d->touches = MakeLArray(64, sizeof(uint64_t));
     world3d->touches_previous = MakeLArray(64, sizeof(uint64_t));
     world3d->events = MakeLArray(16, sizeof(World3dEvent));
+    world3d->pairs = MakeLArray(64, sizeof(uint64_t));
     world->world3d = world3d;
     world->kind = WORLD_KIND_3D;
     return true;
@@ -133,6 +135,8 @@ void World3d_Destroy(World3d **world3d)
     ClearLArray(&w->touches);
     ClearLArray(&w->touches_previous);
     ClearLArray(&w->events);
+    ClearLArray(&w->pairs);
+    FreeArray((void **)&w->sweep, w->sweep_capacity, sizeof(World3dSweepEntry));
     FreeArray((void **)&w->warm, w->warm_capacity, sizeof(World3dWarm));
     FreeArray((void **)&w->inv_inertia, w->scratch_capacity, sizeof(Basis3d));
     FreeArray((void **)&w->position_delta, w->scratch_capacity, sizeof(Vector3d));
@@ -1994,6 +1998,149 @@ static bool GrowScratch(World3d *w, int count)
     return true;
 }
 
+// How much wider than a body's bounding sphere the broad phase's extents are (world-local units).
+#define BROAD_PHASE_MARGIN 1e-3f
+
+// qsort orders: sweep entries by their start (then body, so equal starts sort the same way every time), and pairs as
+// plain numbers ((lower << 32) | higher sorts by the lower index, then the higher).
+static int CompareSweepEntries(const void *a, const void *b)
+{
+    const World3dSweepEntry *x = (const World3dSweepEntry *)a;
+    const World3dSweepEntry *y = (const World3dSweepEntry *)b;
+    if (x->min != y->min)
+    {
+        return (x->min < y->min) ? -1 : 1;
+    }
+    return (x->body > y->body) - (x->body < y->body);
+}
+static int ComparePairs(const void *a, const void *b)
+{
+    const uint64_t x = *(const uint64_t *)a;
+    const uint64_t y = *(const uint64_t *)b;
+    return (x > y) - (x < y);
+}
+
+// Broad phase (sort and sweep): the pairs of bodies whose bounding spheres' boxes overlap and that hold a dynamic body,
+// into w->pairs, sorted. Each body's sphere (its position and Body3d_BoundingRadius, the same reach CollidePair tests)
+// gives an interval along the sweep axis; the entries are kept sorted by its start from step to step, so re-sorting is an
+// insertion sort over nearly sorted data (about linear), and a sweep then meets only the bodies whose intervals overlap.
+// The sweep axis is x or y, whichever the bodies' centres spread along more (switching only when the other is clearly
+// wider, so it does not flip back and forth; a switch, or a change in the body count, sorts afresh). The pairs are
+// sorted at the end so CollidePair runs in exactly the order the all-pairs loop did, which keeps the contacts, and so
+// the solver's results, the same as before. False when memory runs out (the caller then tests every pair).
+static bool FindCandidatePairs(World3d *w, int count)
+{
+    w->pairs.count = 0;
+    if (count > w->sweep_capacity)
+    {
+        int capacity = w->sweep_capacity > 0 ? w->sweep_capacity : 16;
+        while (capacity < count)
+        {
+            capacity *= 2;
+        }
+        World3dSweepEntry *grown = (World3dSweepEntry *)TryAllocateBytes((size_t)capacity * sizeof(World3dSweepEntry));
+        if (!grown)
+        {
+            return false;
+        }
+        FreeArray((void **)&w->sweep, w->sweep_capacity, sizeof(World3dSweepEntry));
+        w->sweep = grown;
+        w->sweep_capacity = capacity;
+        w->sweep_count = 0; // Rebuilt below
+    }
+
+    // The axis the centres spread along more (hysteresis: the other must be half as wide again to take over).
+    float low_x = INFINITY, high_x = -INFINITY, low_y = INFINITY, high_y = -INFINITY;
+    for (int i = 0; i < count; i++)
+    {
+        const Vector3d p = BODIES(w)[i].position;
+        low_x = fminf(low_x, p.x);
+        high_x = fmaxf(high_x, p.x);
+        low_y = fminf(low_y, p.y);
+        high_y = fmaxf(high_y, p.y);
+    }
+    const float spread[2] = {high_x - low_x, high_y - low_y};
+    const int other = 1 - w->sweep_axis;
+    bool rebuild = (w->sweep_count != count);
+    if (spread[other] > spread[w->sweep_axis] * 1.5f)
+    {
+        w->sweep_axis = other;
+        rebuild = true;
+    }
+    if (rebuild)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            w->sweep[i].body = i; // Every body once; the extents are filled in below
+        }
+        w->sweep_count = count;
+    }
+
+    // This step's extents (a body removed and another added keep the order a permutation of 0 .. count - 1).
+    for (int k = 0; k < count; k++)
+    {
+        const Body3d *body = &BODIES(w)[w->sweep[k].body];
+        const float centre = (w->sweep_axis == 0) ? body->position.x : body->position.y;
+        const float reach = Body3d_BoundingRadius(body);
+        // A hair wider than the sphere, so rounding can never drop a pair CollidePair's own test would keep.
+        w->sweep[k].reach = reach + BROAD_PHASE_MARGIN;
+        w->sweep[k].min = centre - w->sweep[k].reach;
+        w->sweep[k].max = centre + w->sweep[k].reach;
+    }
+    if (rebuild)
+    {
+        qsort(w->sweep, (size_t)count, sizeof(World3dSweepEntry), CompareSweepEntries);
+    }
+    else
+    {
+        // Insertion sort: bodies move a little per step, so each entry moves only a few places, if any.
+        for (int k = 1; k < count; k++)
+        {
+            const World3dSweepEntry entry = w->sweep[k];
+            int m = k - 1;
+            while (m >= 0 && CompareSweepEntries(&w->sweep[m], &entry) > 0)
+            {
+                w->sweep[m + 1] = w->sweep[m];
+                m--;
+            }
+            w->sweep[m + 1] = entry;
+        }
+    }
+
+    // The sweep: each entry against the ones after it that start before it ends; then the cross axis (y or x) and the
+    // height, by the same spheres' extents, and the rule that a pair needs a dynamic body.
+    for (int k = 0; k < count; k++)
+    {
+        const World3dSweepEntry *a = &w->sweep[k];
+        const Body3d *body_a = &BODIES(w)[a->body];
+        for (int m = k + 1; m < count && w->sweep[m].min <= a->max; m++)
+        {
+            const World3dSweepEntry *b = &w->sweep[m];
+            const Body3d *body_b = &BODIES(w)[b->body];
+            if (!(body_a->inv_mass > 0.0f) && !(body_b->inv_mass > 0.0f))
+            {
+                continue;
+            }
+            const float reach = a->reach + b->reach;
+            const float across = (w->sweep_axis == 0) ? body_a->position.y - body_b->position.y
+                                                      : body_a->position.x - body_b->position.x;
+            if (fabsf(across) > reach || fabsf(body_a->position.z - body_b->position.z) > reach)
+            {
+                continue;
+            }
+            const uint64_t low = (uint64_t)(a->body < b->body ? a->body : b->body);
+            const uint64_t high = (uint64_t)(a->body < b->body ? b->body : a->body);
+            const uint64_t pair = (low << 32) | high;
+            if (!LArray_Push(&w->pairs, (void *)&pair))
+            {
+                return false;
+            }
+        }
+    }
+    qsort(w->pairs.items, (size_t)w->pairs.count, sizeof(uint64_t), ComparePairs);
+    return true;
+}
+
 // One fixed step of the whole world (see world3d.h).
 static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float dt)
 {
@@ -2017,13 +2164,27 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
         w->inv_inertia[i] = Body3d_WorldInverseInertia(body);
     }
 
-    // 2. Detect: every dynamic body against the static world, and every pair with a dynamic body (sleepers too).
+    // 2. Detect: every dynamic body against the static world, and every pair with a dynamic body (sleepers too) whose
+    // bounding spheres the broad phase finds near each other. The pairs come sorted, so with each body's static contacts
+    // first and then its pairs in order of the other's index, the contacts are emitted in the order the all-pairs loop
+    // gave them. Should the broad phase run out of memory, every pair is tested as before.
     w->contacts.count = 0;
+    const bool swept = FindCandidatePairs(w, count);
+    const uint64_t *pairs = (const uint64_t *)w->pairs.items;
+    int next_pair = 0;
     for (int i = 0; i < count; i++)
     {
         if (BODIES(w)[i].inv_mass > 0.0f)
         {
             CollideStatic(w, world, i);
+        }
+        if (swept)
+        {
+            for (; next_pair < w->pairs.count && (int)(pairs[next_pair] >> 32) == i; next_pair++)
+            {
+                CollidePair(w, i, (int)(pairs[next_pair] & 0xFFFFFFFFu));
+            }
+            continue;
         }
         for (int j = i + 1; j < count; j++)
         {

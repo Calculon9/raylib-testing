@@ -23,7 +23,9 @@ follows the 2D solver's structure (world/contact_cache.h, whose settings it shar
   1. gravity into the awake bodies' velocities;
   2. detect: contacts of every body with the floor, walls and blocks, and of every overlapping pair (sleepers
      included, so their support is known), each with a key naming the pair and the feature so it can be matched next
-     step;
+     step. A broad phase (sort and sweep along x or y, World3d.sweep) finds the pairs whose bounding spheres are near,
+     so detection costs about the bodies plus their near pairs rather than every pair; the pairs are tested in the
+     same order as testing every pair would, so the results are the same;
   3. wake (the 2D engine's events, island-wide here): a sleeper touched by an awake body, embedded deeper than the
      wake depth, or left touching nothing (its support lost) wakes;
   4. touch events: a touch (a body against another body, the floor, a wall or a block) that starts or ends this step
@@ -113,6 +115,15 @@ typedef struct World3dEvent
                            // removed from a World3d yet, so an end event's indices still name the same bodies.
 } World3dEvent;
 
+// One body's extent along the broad phase's sweep axis (its bounding sphere's), kept in order of `min` between steps.
+typedef struct World3dSweepEntry
+{
+    float min;
+    float max;
+    float reach; // Its bounding radius (a hair over), the half width of the interval
+    int body;
+} World3dSweepEntry;
+
 typedef struct World3d
 {
     LArray bodies;             // Body3d (World3d_Bodies / World3d_BodyCount)
@@ -133,6 +144,13 @@ typedef struct World3d
     float friction;
     ContactSolverConfig config;
     int warm_hits;             // Last step: contacts that found last step's impulses (of contact_count)
+    // Broad phase (sort and sweep, see the step's detection): every body's extent along one axis, kept sorted from step
+    // to step (bodies move little, so re-sorting is nearly linear), and this step's candidate pairs.
+    World3dSweepEntry *sweep;
+    int sweep_count;           // Bodies the order holds (a different body count rebuilds it)
+    int sweep_capacity;
+    int sweep_axis;            // 0: x, 1: y (whichever the bodies spread along more)
+    LArray pairs;              // uint64_t: (lower index << 32) | higher index, sorted
 } World3d;
 
 // A 3D world's bodies as an array (valid until a body is added or removed), and how many there are.
