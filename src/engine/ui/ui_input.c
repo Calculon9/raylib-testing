@@ -10,6 +10,7 @@
 #include "camera/camera.h"
 #include "ui/binding.h" // Binding_ReadSource / Binding_WriteSink (slider values)
 #include "ui/ui_input.h"
+#include "editor/undo.h" // Undo_NoteUiAction (clicks and slider writes may edit the scene)
 #include "system/ui_system.h"
 #include "system/ui/utility_panel_system.h"
 #include "system/ui/visual_panel_system.h"
@@ -123,6 +124,7 @@ static void Slider_WriteValue(const UIElement *e, float value)
     }
     BindingValue out = (binding->source.value_type == BIND_INT) ? (BindingValue){.type = BIND_INT, .as.i = (int)value}
                                                                 : (BindingValue){.type = BIND_FLOAT, .as.f = value};
+    Undo_NoteUiAction(); // A slider may drive scene data: an undo step before the write
     Binding_WriteSink(&binding->sink, out);
 }
 
@@ -514,6 +516,9 @@ void HandleBtnClick(UIElement *target)
         return;
     }
 
+    // Any button may edit the scene (panel actions, chips): an undo step before its handler runs. One that changes
+    // nothing leaves a step identical to the scene, which undo skips.
+    Undo_NoteUiAction();
     target->on_click(target);
 }
 

@@ -4,6 +4,7 @@
 
 #include "editor/geometry_editor.h"
 #include "editor/transform_gizmo.h"
+#include "editor/undo.h" // Undo_BeginFrame
 #include "system/systems.h"
 #include "system/ui/confirm_dialog.h"
 #include "system/ui_system.h"
@@ -62,6 +63,9 @@ InputRouteResult UpdateInputSystem(const InputFrame *input)
     {
         return INPUT_ROUTE_IGNORED;
     }
+
+    // Undo's frame start comes first of all: a left press snapshots the scene before anything this frame can edit it.
+    Undo_BeginFrame(input);
 
     // Modal gate (the single place that blocks input for a confirmation dialog): while one is open the whole route
     // chain is skipped, so nothing behind it (UI panels, tools, camera and hotkeys) sees the frame. Only the

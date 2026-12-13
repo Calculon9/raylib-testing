@@ -59,7 +59,7 @@ static double s_status_time = 0.0; // GetTime() when the status was set.
 //----------------------------------------------------------------------------------
 
 // Replace the status line shown in the info strip and stamp the time it was set.
-static void SceneIO_SetStatus(const char *text)
+void SceneIO_SetStatus(const char *text)
 {
     snprintf(s_status_text, sizeof s_status_text, "%s", text ? text : "");
     s_status_time = GetTime();

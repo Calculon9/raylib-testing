@@ -28,6 +28,7 @@ UNIVERSE SYSTEM MODULE
 #include "entities/entity_factory.h" // EntityFactory_Spawn (the default sun)
 #include "world/tile_catalogue.h" // InitTileCatalogue (data-driven tile palette)
 #include "world/world3d.h" // 3D bodies: picking and dragging
+#include "editor/undo.h"   // Undo_NoteEdit (a world drag is an undo step)
 
 static bool camera_diagnostic_printed = false;
 ColourRgba camera_marker_colour = {86, 139, 127, 230};
@@ -760,6 +761,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
                     Vector2d initial_root = TransformCoordinates(pixel_to_universe, game_drag_ctx->pointer_state.initial_pos);
                     Vector2d current_root = TransformCoordinates(pixel_to_universe, game_drag_ctx->pointer_state.current_pos);
                     Vector2d delta = VectorDiff_2d(current_root, initial_root);
+                    Undo_NoteEdit(); // The world drag's step (its press snapshot) is taken by its first move
                     Universe_SetWorldOrigin(&G_Universe, world->grid_space.object.id,
                                             VectorSum_2d(game_drag_ctx->target_anchor, delta));
                 }

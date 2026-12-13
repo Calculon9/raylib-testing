@@ -66,5 +66,7 @@ SceneIOResult SceneIO_LoadFile(const char *path);
 // Latest status line ("Saved 212 entities ..."), or "" when none. Writes the seconds since it was set to *age_seconds
 // (may be NULL).
 const char *SceneIO_StatusText(float *age_seconds);
+// Replace that status line (also used by undo and redo for their messages).
+void SceneIO_SetStatus(const char *text);
 
 #endif

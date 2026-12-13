@@ -13,6 +13,7 @@ TRANSFORM GIZMO MODULE (implementation)
 #include "physics/newtonoid.h"        // SyncNewtonoidRotation
 #include "system/command_system.h"    // EnqueueMoveBody3d
 #include "system/gfx2d.h"             // Gfx_DrawLine / Gfx_DrawCircle
+#include "editor/undo.h"              // Undo_NoteEdit (a handle drag is an undo step)
 #include "system/systems.h"           // WorldSystem_PlaceEntity
 #include "system/ui/body3d_fields.h"  // Body3dFields_SelectedBody
 #include "system/ui_system.h"         // UIState_GetSelectedObject
@@ -349,6 +350,7 @@ static float Snap(float value, float step)
 // sets them (a height is never below the ground).
 static void ApplyTransform(const GizmoTarget *target, Vector3d centre, Quaternion3d orientation, float rotation)
 {
+    Undo_NoteEdit(); // The handle drag's step (its press snapshot) is taken by its first move
     if (target->is_body)
     {
         MoveBody3dCommand move = {.body_id = target->id, .position = centre, .orientation = orientation};

@@ -34,6 +34,7 @@
 #include "world/tile_catalogue.h" // DisposeTileCatalogue (data-driven tile palette)
 #include "entities/health.h"
 #include "persistence/scene_io.h" // SceneIO_Service, SceneIO_RequestSave (Ctrl+S)
+#include "editor/undo.h"          // Undo and redo (Ctrl+Z / Ctrl+Y), their service point and edit hooks
 #include "world/world3d.h"        // 3D worlds: World3d_Update, 3D bodies
 #include "system/entities/damage_system.h" // DamageSystem_UpdateWorld3d (3D worlds' hits)
 #include "system/entities/launcher_system.h" // LauncherSystem_UpdateWorld3d
@@ -500,13 +501,18 @@ void InitWorldSystem(void)
 // step was requested, then refresh selected-entity state after array changes.
 static void UpdateWorldSimulation(bool step_requested)
 {
+    // Everything in here is the simulation's own work (and the drain of commands whose steps were taken when they were
+    // queued), so nothing in here takes an undo step.
+    Undo_Suspend();
+
     PROFILE_BEGIN(PROF_CMDS); // PROFILER
     ProcessCommandQueue();
     PROFILE_END(PROF_CMDS); // PROFILER
 
     // Scene save/load service point: after the command drain and before any world updates, so no world is
-    // mid-update while the scene is read.
+    // mid-update while the scene is read. Undo and redo restore the scene at the same point.
     SceneIO_Service();
+    Undo_Service();
 
     for (int world_index = 0; world_index < G_Universe.world_count; world_index++)
     {
@@ -537,6 +543,7 @@ static void UpdateWorldSimulation(bool step_requested)
     // Prune stale members from the central selection set once per frame (purges ids dropped by
     // deletes/moves that went through the existing single paths).
     UIState_ValidateSelectionSet();
+    Undo_Resume();
 }
 
 // Advance the simulation one frame with no input: the same work UpdateWorldSystem does each frame, minus the debug
@@ -571,6 +578,7 @@ static void HandleWorldDebugHotkeys(World2d *active_world, Vector2d click_world_
 
     if (IsKeyPressed(KEY_ONE))
     {
+        Undo_NoteEdit(); // A debug spawn is undoable like any other add
         CreateAddNewtonoid(vertice_count, radius, SHAPE_BUILD_IRREGULAR,
                            mass, colour, click_world_coords,
                            velocity, acceleration);
@@ -767,6 +775,7 @@ static void MoveEntityByDragDelta(Newtonoid2d *entity,
                                   Vector2d base_anchor,
                                   Vector2d drag_delta_world)
 {
+    Undo_NoteEdit(); // The drag's step (its press snapshot) is taken by its first move
     Vector2d previous_snapped_aabb_verts[4] = {0};
     CalcSnappedAABB_Vertices(entity->surface.surface_vectors.items,
                              entity->surface.surface_vectors.count,
@@ -1198,6 +1207,19 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
     {
         SceneIO_RequestSelfCheck();
     }
+    // Ctrl+Z undoes the last edit; Ctrl+Y or Ctrl+Shift+Z redoes it (serviced at the same point; same focus guard, so a
+    // textbox keeps its own keys).
+    if (input->ctrl_down && G_UIState.focused_element == NULL)
+    {
+        if (IsKeyPressed(KEY_Z) && !input->shift_down)
+        {
+            Undo_RequestUndo();
+        }
+        else if (IsKeyPressed(KEY_Y) || (IsKeyPressed(KEY_Z) && input->shift_down))
+        {
+            Undo_RequestRedo();
+        }
+    }
 
     // Right Arrow advances every paused world through the normal simulation
     // path exactly once for this input frame.
@@ -1239,7 +1261,9 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
     if (active_world)
     {
         HandleWorldDebugHotkeys(active_world, click_world_coords);
+        Undo_Suspend(); // Firing is play, not editing: its shots take no undo step
         prior_result = TryHandleFireProjectile(input, prior_result);
+        Undo_Resume();
 
         if (input->left_down)
         {
@@ -1328,6 +1352,7 @@ void UnloadGameplayScreen(void)
     // handles (it does not own the textures), so disposing the consumer before the owner is the
     // conventional, safe ordering.
     DisposeTileCatalogue();
+    Undo_Shutdown();         // The undo and redo snapshots
     MeshRegistry_Shutdown(); // The meshes' memory (their textures are the texture registry's, released next)
     TextureRegistry_Shutdown();
     // Release the prefab catalogue populated in InitGameplayScreen (symmetry with the other

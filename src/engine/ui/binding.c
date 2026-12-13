@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "memory/cmemory.h"
+#include "editor/undo.h" // Undo_NoteUiAction (a commit may edit the scene)
 
 static Binder *AllocBinder()
 {
@@ -364,6 +365,7 @@ bool Binding_Commit(const Binding *b, const char *text)
     {
         return false; // caller reverts; target untouched
     }
+    Undo_NoteUiAction(); // A committed field may be scene data: an undo step before the write
     return Binding_WriteSink(&b->sink, v);
 }
 
@@ -428,6 +430,7 @@ bool Binder_ValidateAndWrite(Binder *b, const char *text)
     {
         return false;
     }
+    Undo_NoteUiAction(); // As Binding_Commit: a committed field may be scene data
     return Binding_WriteSink(&sink, v);
 }
 

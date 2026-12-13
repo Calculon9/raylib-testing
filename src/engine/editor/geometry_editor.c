@@ -12,6 +12,7 @@
 #include "physics/body3d.h"           // Body3d_Footprint, Body3d_Make
 #include "system/ui/body3d_fields.h"  // Body3dFields_SelectedBody
 #include "camera/camera.h"            // Camera_ProjectPoint3d, Camera_ScreenRay
+#include "editor/undo.h"              // Undo_NoteEdit (a vertex drag is an undo step)
 
 typedef struct
 {
@@ -127,6 +128,7 @@ static bool GeometryEditor_UpdateDrag(World2d *world, Vector2d pixel_coords, New
         return false;
     }
 
+    Undo_NoteEdit(); // The vertex drag's step (its press snapshot) is taken by its first move
     Vector2d previous_vertices[4] = {0};
     CalcSnappedAABB_Vertices(object->surface.surface_vectors.items,
                              object->surface.surface_vectors.count,

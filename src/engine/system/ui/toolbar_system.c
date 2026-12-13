@@ -35,6 +35,7 @@ input.
 #include "entities/entity_catalogue.h"   // Catalogue_GetId (spawn hint prefab name)
 #include "world/world.h"                 // TilePalette_NameForType (paint hint tile name)
 #include "editor/transform_gizmo.h"      // The transform tool's mode (its button's state and hint)
+#include "editor/undo.h"                 // Undo_NoteEdit (a nudge is an undo step)
 
 // ============================================================================
 // Panel + tool tuning (module-owned)
@@ -75,6 +76,8 @@ void Toolbar_ApplyNudgeToEntity(EntityId id)
     {
         return;
     }
+
+    Undo_NoteEdit(); // A nudge is undoable (the click's press snapshot)
 
     // Wake first so the impulse is not swallowed by the sleep threshold.
     WakeUp(obj);

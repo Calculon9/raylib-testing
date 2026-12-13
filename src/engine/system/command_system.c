@@ -1,5 +1,6 @@
 #include "system/command_system.h"
 #include "editor/transform_gizmo.h" // TransformGizmo_CycleMode (CMD_TOGGLE_TRANSFORM)
+#include "editor/undo.h"            // Undo_NoteEdit (edit commands take an undo step)
 #include <string.h>
 #include "world/world3d.h" // 3D bodies: create, move, delete
 #include "entities/entity_factory.h"
@@ -35,6 +36,28 @@ static bool EnqueueCommand(CommandType type, const void *payload, size_t payload
     if (q_count >= COMMAND_QUEUE_CAPACITY || payload_size > sizeof(queue[q_tail].data))
     {
         return false;
+    }
+
+    // A scene edit takes an undo step now, while the scene is still as it was (the command runs at the next drain).
+    // The simulation's own commands (portals, deaths) arrive while undo is suspended and take none.
+    switch (type)
+    {
+    case CMD_CREATE_ENTITY:
+    case CMD_DELETE_ENTITY:
+    case CMD_CREATE_WORLD:
+    case CMD_MOVE_ENTITY:
+    case CMD_DELETE_WORLD:
+    case CMD_ATTACH_COMPONENT:
+    case CMD_REMOVE_COMPONENT:
+    case CMD_ADD_CELL:
+    case CMD_DELETE_CELL:
+    case CMD_REPARENT_WORLD:
+    case CMD_CREATE_BODY3D:
+    case CMD_MOVE_BODY3D:
+        Undo_NoteEdit();
+        break;
+    default:
+        break;
     }
 
     Command *command = &queue[q_tail];

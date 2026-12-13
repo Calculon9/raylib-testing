@@ -16,6 +16,7 @@ BODY 3D FIELDS MODULE (implementation)
 #include "common/common.h"        // PI (the turns are shown in degrees)
 #include "math/geometry.h"            // ConvexHull_2d (a convex piece made a prism)
 #include "entities/entity_registry.h" // EntityRegistry_GetMesh (a reshaped body's mesh is kept in place)
+#include "editor/undo.h"              // Undo_NoteEdit (a reshape is an undo step)
 
 // Degrees per radian, for the TURN field.
 #define BODY3D_DEGREES_PER_RADIAN (180.0f / PI)
@@ -269,6 +270,9 @@ bool Body3dFields_RebuildInPlace(Body3d *body, const Body3dParams *params)
     {
         return false;
     }
+    // Every reshape of a body (its fields, pieces, corners, the outline drags, FIT) comes through here: an undo step
+    // while the body is still as it was.
+    Undo_NoteEdit();
     rebuilt.id = body->id;
     World3d_ApplyAttachedComponents(&rebuilt);
     // The body's centre moved to its new centre of mass; its render mesh, placed from that centre, is moved back by the
