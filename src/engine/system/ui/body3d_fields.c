@@ -41,8 +41,12 @@ typedef enum Body3dField
     BODY3D_FIELD_PIECE,         // SHAPE tab: which piece is chosen, and its shape ("Piece 2 of 3: box")
     BODY3D_FIELD_PIECE_SIZE,    // The chosen piece's size (as the body's Size for a single shape)
     BODY3D_FIELD_PIECE_OFFSET,  // Its centre in the body's axes, from the centre of mass
-    BODY3D_FIELD_PIECE_TURN     // Its turn in the body, in degrees (as Turn)
+    BODY3D_FIELD_PIECE_TURN,    // Its turn in the body, in degrees (as Turn)
+    BODY3D_FIELD_CORNER         // SHAPE tab: corner i of a convex chosen piece is key BODY3D_FIELD_CORNER + i
 } Body3dField;
+
+// The chosen corner of the chosen convex piece (the last one dragged or typed; REMOVE CORNER removes it).
+static int s_selected_corner = 0;
 
 // The chosen piece of the selected body (the SHAPE tab's piece chips; the footprint editor edits it). Clamped to the
 // body's pieces wherever it is read.
@@ -109,6 +113,17 @@ static BindingValue Body3dFields_Query(int key)
     if (!body)
     {
         return (BindingValue){.type = BIND_NONE};
+    }
+    if (key >= BODY3D_FIELD_CORNER)
+    {
+        // A convex chosen piece's corner (piece axes, from its centre); none past its corners.
+        const Body3dPiece *piece = &body->pieces[Body3dFields_SelectedPiece(body)];
+        const int corner = key - BODY3D_FIELD_CORNER;
+        if (piece->shape != BODY3D_SHAPE_CONVEX || corner >= piece->convex.point_count)
+        {
+            return (BindingValue){.type = BIND_NONE};
+        }
+        return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = piece->convex.points[corner]};
     }
     switch ((Body3dField)key)
     {
@@ -394,6 +409,122 @@ bool Body3dFields_SetPieceShape(Body3dShape shape)
     return Body3dFields_RebuildInPlace(body, &params);
 }
 
+int Body3dFields_SelectedCorner(void)
+{
+    return s_selected_corner;
+}
+
+void Body3dFields_SelectCorner(int index)
+{
+    s_selected_corner = (index < 0) ? 0 : (index >= BODY3D_MAX_CONVEX_POINTS ? BODY3D_MAX_CONVEX_POINTS - 1 : index);
+}
+
+// Make `body` again from `params` in place when piece `piece`'s convex solid there keeps `corners` corners (none
+// dropped as no longer a true corner, merged with another, or flattened away), with its motion stopped; false (the
+// body unchanged) otherwise.
+static bool RebuildKeepingCorners(Body3d *body, Body3dParams *params, int piece, int corners)
+{
+    params->linear_velocity = ZERO_VECTOR_3D;
+    params->angular_velocity = ZERO_VECTOR_3D;
+    Body3d test;
+    if (!Body3d_MakeInPlace(params, &test) || test.pieces[piece].convex.point_count != corners)
+    {
+        return false;
+    }
+    return Body3dFields_RebuildInPlace(body, params);
+}
+
+bool Body3dFields_SetCorner(Body3d *body, int piece, int corner, Vector3d point)
+{
+    if (!body || piece < 0 || piece >= body->piece_count || body->pieces[piece].shape != BODY3D_SHAPE_CONVEX ||
+        corner < 0 || corner >= body->pieces[piece].convex.point_count || !isfinite(point.x) || !isfinite(point.y) ||
+        !isfinite(point.z))
+    {
+        return false;
+    }
+    Body3dParams params = Body3d_ParamsOf(body);
+    params.pieces[piece].convex.points[corner] = point;
+    return RebuildKeepingCorners(body, &params, piece, body->pieces[piece].convex.point_count);
+}
+
+bool Body3dFields_AddCorner(void)
+{
+    Body3d *body = Body3dFields_SelectedBody();
+    const int piece = Body3dFields_SelectedPiece(body);
+    if (!body || body->pieces[piece].shape != BODY3D_SHAPE_CONVEX ||
+        body->pieces[piece].convex.point_count >= BODY3D_MAX_CONVEX_POINTS)
+    {
+        return false;
+    }
+    // The new corner pulls the middle of the largest face outward, by a fifth of the piece's smallest reach.
+    const Body3dConvex *convex = &body->pieces[piece].convex;
+    int largest = 0;
+    float largest_area = -1.0f;
+    for (int f = 0; f < convex->face_count; f++)
+    {
+        const int first = convex->face_first[f];
+        const int count = convex->face_first[f + 1] - first;
+        Vector3d area = ZERO_VECTOR_3D;
+        for (int k = 1; k + 1 < count; k++)
+        {
+            const Vector3d a = convex->points[convex->face_index[first]];
+            area = VectorSum_3d(area, VectorCross_3d(VectorDiff_3d(convex->points[convex->face_index[first + k]], a),
+                                                     VectorDiff_3d(convex->points[convex->face_index[first + k + 1]], a)));
+        }
+        if (VectorMagnitude_3d(area) > largest_area)
+        {
+            largest_area = VectorMagnitude_3d(area);
+            largest = f;
+        }
+    }
+    const int first = convex->face_first[largest];
+    const int count = convex->face_first[largest + 1] - first;
+    Vector3d middle = ZERO_VECTOR_3D;
+    for (int k = 0; k < count; k++)
+    {
+        middle = VectorSum_3d(middle, convex->points[convex->face_index[first + k]]);
+    }
+    middle = VectorScale_3d(middle, 1.0f / (float)count);
+    const Vector3d h = body->pieces[piece].half_extents;
+    const float lift = 0.2f * fmaxf(fminf(h.x, fminf(h.y, h.z)), 0.01f);
+    Body3dParams params = Body3d_ParamsOf(body);
+    Body3dConvex *edited = &params.pieces[piece].convex;
+    edited->points[edited->point_count++] =
+        VectorSum_3d(middle, VectorScale_3d(Body3d_ConvexFaceNormal(convex, largest), lift));
+    if (!RebuildKeepingCorners(body, &params, piece, edited->point_count))
+    {
+        return false;
+    }
+    Body3dFields_SelectCorner(body->pieces[piece].convex.point_count - 1);
+    return true;
+}
+
+bool Body3dFields_RemoveCorner(void)
+{
+    Body3d *body = Body3dFields_SelectedBody();
+    const int piece = Body3dFields_SelectedPiece(body);
+    if (!body || body->pieces[piece].shape != BODY3D_SHAPE_CONVEX || body->pieces[piece].convex.point_count <= 4)
+    {
+        return false; // A solid needs at least four corners
+    }
+    const int corner = (s_selected_corner < body->pieces[piece].convex.point_count) ? s_selected_corner
+                                                                                    : body->pieces[piece].convex.point_count - 1;
+    Body3dParams params = Body3d_ParamsOf(body);
+    Body3dConvex *edited = &params.pieces[piece].convex;
+    for (int i = corner; i + 1 < edited->point_count; i++)
+    {
+        edited->points[i] = edited->points[i + 1];
+    }
+    edited->point_count--;
+    // The rest must still span a solid of all their corners (removing one can leave another inside the rest).
+    if (!RebuildKeepingCorners(body, &params, piece, edited->point_count))
+    {
+        return false;
+    }
+    Body3dFields_SelectCorner(corner > 0 ? corner - 1 : 0);
+    return true;
+}
+
 bool Body3dFields_AddPiece(void)
 {
     Body3d *body = Body3dFields_SelectedBody();
@@ -447,6 +578,17 @@ static bool Body3dFields_Write(int key, BindingValue value)
     if (!body)
     {
         return false;
+    }
+    if (key >= BODY3D_FIELD_CORNER)
+    {
+        // A typed corner: the same rules as a dragged one (it must stay a corner of a convex solid).
+        const int corner = key - BODY3D_FIELD_CORNER;
+        if (value.type != BIND_VECTOR3D || !Body3dFields_SetCorner(body, Body3dFields_SelectedPiece(body), corner, value.as.v3))
+        {
+            return false;
+        }
+        Body3dFields_SelectCorner(corner);
+        return true;
     }
     Body3dParams params = Body3d_ParamsOf(body);
     switch ((Body3dField)key)
@@ -595,6 +737,20 @@ UIBinding Body3dFields_ResolveBinding(const char *binding_string)
         {"sm.body.piece_offset", BODY3D_FIELD_PIECE_OFFSET, BIND_VECTOR3D, true},
         {"sm.body.piece_turn", BODY3D_FIELD_PIECE_TURN, BIND_VECTOR3D, true},
     };
+    // The convex corner rows: "sm.body.corner<i>", i = 0 .. BODY3D_MAX_CONVEX_POINTS - 1.
+    int corner = -1;
+    if (binding_string && sscanf(binding_string, "sm.body.corner%d", &corner) == 1 && corner >= 0 &&
+        corner < BODY3D_MAX_CONVEX_POINTS)
+    {
+        return (UIBinding){
+            .kind = UI_BIND_SRC_QUERY,
+            .query = Body3dFields_Query,
+            .query_key = BODY3D_FIELD_CORNER + corner,
+            .value_type = BIND_VECTOR3D,
+            .write = Body3dFields_Write,
+            .write_key = BODY3D_FIELD_CORNER + corner,
+        };
+    }
     for (size_t i = 0; binding_string && i < sizeof bindings / sizeof bindings[0]; i++)
     {
         if (!strcmp(binding_string, bindings[i].name))

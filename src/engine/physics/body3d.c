@@ -291,22 +291,24 @@ static bool BuildConvexSolid(Body3dConvex *convex)
             loop_count[used_faces++] = on;
         }
     }
-    int remap[BODY3D_MAX_CONVEX_POINTS];
-    for (int m = 0; m < count; m++)
-    {
-        remap[m] = -1;
-    }
-    Body3dConvex made = {0};
+    // The corners some face uses, renumbered in their given order, so a solid whose corners are all true corners keeps
+    // every corner's index (the corner editor relies on this while a corner is dragged).
+    bool used[BODY3D_MAX_CONVEX_POINTS] = {false};
     for (int f = 0; f < used_faces; f++)
     {
         for (int k = 0; k < loop_count[f]; k++)
         {
-            int m = loop[f][k];
-            if (remap[m] < 0)
-            {
-                remap[m] = made.point_count;
-                made.points[made.point_count++] = points[m];
-            }
+            used[loop[f][k]] = true;
+        }
+    }
+    int remap[BODY3D_MAX_CONVEX_POINTS];
+    Body3dConvex made = {0};
+    for (int m = 0; m < count; m++)
+    {
+        remap[m] = used[m] ? made.point_count : -1;
+        if (used[m])
+        {
+            made.points[made.point_count++] = points[m];
         }
     }
     // Faces and edges (each edge from the loop that runs it from its lower-numbered corner, so once).

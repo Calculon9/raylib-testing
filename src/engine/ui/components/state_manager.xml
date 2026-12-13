@@ -85,7 +85,7 @@
         </Container>
 
         <!-- A 3D body (world3d.h): shown instead of the two cards above while the selection's primary is a 3D body. -->
-        <!-- Size is the full size (a sphere's diameter in x; a hull's footprint is scaled to the x and y given).   -->
+        <!-- Size is the full size (a sphere's diameter in x; a hull's prism outline is scaled to the x and y given).   -->
         <Container id="body3d" style="card" enabled="false">
             <Label text="3D Body" style="title" />
             <TextField id="sm_body_shape" label="Shape" io="readonly" binding="sm.body.shape" />
@@ -554,7 +554,7 @@
     <View id="geometry_view" type="STATE_MANAGER_GEOMETRY_VIEW" scroll="y" style="sheet">
         <!-- 3D bodies only: the pieces of its collision shape (body3d.h). A chip chooses a piece (only the body's   -->
         <!-- pieces are shown); its shape chips, Size, Offset (body axes, from the centre of mass) and Turn edit it,  -->
-        <!-- and the footprint editor drags its corners. The Vertices card below lists the chosen piece's corners.    -->
+        <!-- and the geometry editor drags its outline (box, hull) or corners (convex); the cards below list them.   -->
         <Container id="sm_pieces" style="card" enabled="false">
             <Label text="Pieces" style="title" />
             <Container id="sm_piece_chips" width="fill" height="hug" style="chip-grid">
@@ -579,6 +579,38 @@
             <TextField id="sm_body_piece_turn" label="Turn" type="vector3" io="safe" binding="sm.body.piece_turn" />
             <Button type="simple" id="sm_piece_add" text="+ ADD PIECE" surface="button" width="fill" />
             <Button type="simple" id="sm_piece_remove" text="REMOVE PIECE" surface="danger" width="fill" />
+        </Container>
+        <!-- 3D bodies with a CONVEX chosen piece: its corners (the piece's own axes, from its centre), typed here or  -->
+        <!-- dragged in the world with the geometry editor on. A move that would stop a corner being a true corner is  -->
+        <!-- refused (the row reverts). ADD CORNER pulls out the middle of the largest face; REMOVE the chosen corner. -->
+        <Container id="sm_corners" style="card" enabled="false">
+            <Label text="Corners (local)" style="title" />
+            <TextField id="sm_corner0" label="C0" type="vector3" io="safe" binding="sm.body.corner0" />
+            <TextField id="sm_corner1" label="C1" type="vector3" io="safe" binding="sm.body.corner1" />
+            <TextField id="sm_corner2" label="C2" type="vector3" io="safe" binding="sm.body.corner2" />
+            <TextField id="sm_corner3" label="C3" type="vector3" io="safe" binding="sm.body.corner3" />
+            <TextField id="sm_corner4" label="C4" type="vector3" io="safe" binding="sm.body.corner4" />
+            <TextField id="sm_corner5" label="C5" type="vector3" io="safe" binding="sm.body.corner5" />
+            <TextField id="sm_corner6" label="C6" type="vector3" io="safe" binding="sm.body.corner6" />
+            <TextField id="sm_corner7" label="C7" type="vector3" io="safe" binding="sm.body.corner7" />
+            <TextField id="sm_corner8" label="C8" type="vector3" io="safe" binding="sm.body.corner8" />
+            <TextField id="sm_corner9" label="C9" type="vector3" io="safe" binding="sm.body.corner9" />
+            <TextField id="sm_corner10" label="C10" type="vector3" io="safe" binding="sm.body.corner10" />
+            <TextField id="sm_corner11" label="C11" type="vector3" io="safe" binding="sm.body.corner11" />
+            <TextField id="sm_corner12" label="C12" type="vector3" io="safe" binding="sm.body.corner12" />
+            <TextField id="sm_corner13" label="C13" type="vector3" io="safe" binding="sm.body.corner13" />
+            <TextField id="sm_corner14" label="C14" type="vector3" io="safe" binding="sm.body.corner14" />
+            <TextField id="sm_corner15" label="C15" type="vector3" io="safe" binding="sm.body.corner15" />
+            <TextField id="sm_corner16" label="C16" type="vector3" io="safe" binding="sm.body.corner16" />
+            <TextField id="sm_corner17" label="C17" type="vector3" io="safe" binding="sm.body.corner17" />
+            <TextField id="sm_corner18" label="C18" type="vector3" io="safe" binding="sm.body.corner18" />
+            <TextField id="sm_corner19" label="C19" type="vector3" io="safe" binding="sm.body.corner19" />
+            <TextField id="sm_corner20" label="C20" type="vector3" io="safe" binding="sm.body.corner20" />
+            <TextField id="sm_corner21" label="C21" type="vector3" io="safe" binding="sm.body.corner21" />
+            <TextField id="sm_corner22" label="C22" type="vector3" io="safe" binding="sm.body.corner22" />
+            <TextField id="sm_corner23" label="C23" type="vector3" io="safe" binding="sm.body.corner23" />
+            <Button type="simple" id="sm_corner_add" text="+ ADD CORNER" surface="button" width="fill" />
+            <Button type="simple" id="sm_corner_remove" text="REMOVE CORNER" surface="danger" width="fill" />
         </Container>
         <Container id="geo_summary" style="card">
             <Label text="Surface" style="title" />

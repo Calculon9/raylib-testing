@@ -21,7 +21,8 @@ Body3d *Body3dFields_SelectedBody(void);
 
 // Resolve a "sm.body.*" binding name: shape, size, pos, turn, vel, spin, mass, restitution, friction, state, fill,
 // line, emissive, gravity_scale, line_width, and the SHAPE tab's chosen piece: piece (read-only), piece_size,
-// piece_offset, piece_turn. Any other name is UI_BIND_SRC_NONE.
+// piece_offset, piece_turn, and corner0 .. corner23 (a convex chosen piece's corners). Any other name is
+// UI_BIND_SRC_NONE.
 UIBinding Body3dFields_ResolveBinding(const char *binding_string);
 
 // Give `body` the full size `size` (as its Size field: a box's extents, a sphere's diameter from x, a hull's footprint
@@ -49,5 +50,22 @@ bool Body3dFields_SetPieceShape(Body3dShape shape);
 // no selected body.
 bool Body3dFields_AddPiece(void);
 bool Body3dFields_RemovePiece(void);
+
+// CORNER EDITING of a convex piece (the SHAPE tab's Corners card and the in-world corner handles).
+// The chosen corner (the last one dragged or typed; REMOVE CORNER removes it), and choosing one.
+int Body3dFields_SelectedCorner(void);
+void Body3dFields_SelectCorner(int index);
+
+// Move corner `corner` of convex piece `piece` of `body` to `point` (the piece's own axes, from its centre), rebuilding
+// the body in place with its motion stopped. Refused (false, the body unchanged) when the corner would stop being a
+// true corner of the solid (dragged inside it or onto another corner) or the solid would lose its volume, so a corner
+// never drops out or renumbers while it is edited.
+bool Body3dFields_SetCorner(Body3d *body, int piece, int corner, Vector3d point);
+
+// Add a corner to the selected body's convex chosen piece just outside the middle of its largest face (and choose
+// it), or remove its chosen corner (a solid keeps at least four). Refused when that would leave a corner inside the
+// rest, there is no room, or the chosen piece is not convex.
+bool Body3dFields_AddCorner(void);
+bool Body3dFields_RemoveCorner(void);
 
 #endif // BODY3D_FIELDS_H

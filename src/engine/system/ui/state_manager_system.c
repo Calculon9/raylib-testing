@@ -49,6 +49,11 @@ static UIElement *s_sm_look_card = NULL; // COMP view's LOOK card (a 3D body's l
 // The SHAPE view's Pieces card (3D bodies only) and its piece chips (shown up to the body's piece count).
 static UIElement *s_sm_pieces_card = NULL;
 static UIElement *s_sm_piece_chips[BODY3D_MAX_PIECES] = {NULL};
+// The SHAPE view's Corners card (a convex chosen piece) and its corner rows (shown up to the piece's corner count), and
+// the Vertices card (a 2D entity's outline, or a box or hull piece's), hidden for a convex piece.
+static UIElement *s_sm_corners_card = NULL;
+static UIElement *s_sm_corner_rows[BODY3D_MAX_CONVEX_POINTS] = {NULL};
+static UIElement *s_sm_vertices_card = NULL;
 
 // ============================================================================
 // Module State
@@ -1496,6 +1501,18 @@ static void HandlePieceShapeClick(UIElement *button)
     Body3dFields_SetPieceShape((Body3dShape)(intptr_t)button->interaction_user_data);
 }
 
+// Click on + ADD CORNER / REMOVE CORNER (a convex chosen piece's).
+static void HandleCornerAddClick(UIElement *button)
+{
+    (void)button;
+    Body3dFields_AddCorner();
+}
+static void HandleCornerRemoveClick(UIElement *button)
+{
+    (void)button;
+    Body3dFields_RemoveCorner();
+}
+
 // Click on + ADD PIECE / REMOVE PIECE.
 static void HandlePieceAddClick(UIElement *button)
 {
@@ -2205,6 +2222,25 @@ static void StateManager_RegisterElements(UIElement *root)
             chip->data.button.binding = Binding_Create(binding);
         }
     }
+    // The Corners card: its rows (bound by name, sm.body.cornerN, with a vector's usual two decimals) and buttons.
+    s_sm_corners_card = StateManager_Find(root, "sm_corners");
+    s_sm_vertices_card = StateManager_Find(root, "geo_vertices");
+    for (int i = 0; i < BODY3D_MAX_CONVEX_POINTS; i++)
+    {
+        char id[24];
+        snprintf(id, sizeof id, "sm_corner%d", i);
+        s_sm_corner_rows[i] = StateManager_Find(root, id);
+    }
+    UIElement *add_corner = StateManager_Find(root, "sm_corner_add");
+    if (add_corner)
+    {
+        add_corner->on_click = HandleCornerAddClick;
+    }
+    UIElement *remove_corner = StateManager_Find(root, "sm_corner_remove");
+    if (remove_corner)
+    {
+        remove_corner->on_click = HandleCornerRemoveClick;
+    }
     UIElement *add_piece = StateManager_Find(root, "sm_piece_add");
     if (add_piece)
     {
@@ -2637,6 +2673,15 @@ static void RefreshGeometryView(const Newtonoid2d *object)
     for (int i = 0; body && i < BODY3D_MAX_PIECES; i++)
     {
         SetEnabledState(s_sm_piece_chips[i], i < body->piece_count);
+    }
+    // A convex chosen piece lists its 3D corners (Corners card) instead of an outline (Vertices card).
+    const Body3dPiece *chosen = body ? &body->pieces[Body3dFields_SelectedPiece(body)] : NULL;
+    const bool convex = chosen && chosen->shape == BODY3D_SHAPE_CONVEX;
+    SetEnabledState(s_sm_corners_card, convex);
+    SetEnabledState(s_sm_vertices_card, !convex);
+    for (int i = 0; convex && i < BODY3D_MAX_CONVEX_POINTS; i++)
+    {
+        SetParentEnabledState(s_sm_corner_rows[i], i < chosen->convex.point_count);
     }
     // Static: the rows bind to their vector's address (BindTextboxData), so it must outlive this call.
     static Vector2d footprint[BODY3D_MAX_HULL_POINTS];

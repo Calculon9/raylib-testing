@@ -24,12 +24,19 @@ static VertexHandleTarget vertex_handle_target = {0};
 // The footprint corner of a selected 3D body being dragged: the body is kept by id (a body pointer moves when its
 // world's body array changes), the corner by its index in the footprint, and `top` says which face's handle was
 // grabbed (the drag slides the corner on that face's plane, so it stays under the pointer).
+// The handle of a selected 3D body being dragged: a prism outline corner of a box or hull piece, or a corner of a
+// convex piece (`corner_mode`). The body is kept by id (a body pointer moves when its world's body array changes), the
+// corner by its index; `top` says which end of a prism was grabbed (the drag slides the outline corner on that end's
+// plane), and `grab_normal` is the direction from the corner back toward the camera at the grab (world-local), the
+// plane a convex corner slides on by default.
 typedef struct
 {
     EntityId body_id;
     int piece;  // Which of its pieces (the SHAPE tab's chosen one when grabbed)
     int corner;
     bool top;
+    bool corner_mode;
+    Vector3d grab_normal;
 } FootprintHandleTarget;
 
 static FootprintHandleTarget footprint_handle_target = {.body_id = INVALID_ENTITY_ID, .corner = -1};
@@ -152,7 +159,7 @@ static bool GeometryEditor_UpdateDrag(World2d *world, Vector2d pixel_coords, New
     return true;
 }
 
-// ---- Footprint editing of a selected 3D body ------------------------------------------------------------------------
+// ---- Prism outline editing of a selected 3D body (its box or hull piece's footprint) ----------------------------
 // A box or hull body is a convex footprint stood up along its own z (Body3d_Footprint), so its editable geometry is
 // that footprint's corners, as a 2D entity's is its outline. Each corner has a handle on the bottom and top faces; a
 // drag slides the corner across the grabbed face's plane, the body is made again from its params with the new
@@ -307,7 +314,7 @@ static bool GeometryEditor_TryBeginBodyDrag(Vector2d pixel)
         return false;
     }
     footprint_handle_target = (FootprintHandleTarget){.body_id = body->id, .piece = piece, .corner = best_corner,
-                                                      .top = best_top};
+                                                      .top = best_top, .corner_mode = false};
     DragInteraction_BeginCapture(DragInteraction_GetContext(DRAG_CONTEXT_GAME), DRAG_TARGET_VERTEX_HANDLE,
                                  &footprint_handle_target, ZERO_VECTOR_2D);
     return true;
@@ -355,8 +362,140 @@ static bool GeometryEditor_UpdateBodyDrag(Vector2d pixel)
     return true;
 }
 
-// The footprint editor's input for a selected box or hull body: a press on a handle grabs it, holding drags it, and
-// the release lets it go. A press elsewhere is left to the later stages (selecting, dragging the body).
+// ---- Corner editing of a convex piece -------------------------------------------------------------------------------
+// A convex piece's corners are free 3D points, each with a handle. The mouse gives only a 2D point, so a grabbed corner
+// slides on a plane through it: by default the plane facing the camera (as it faced it at the grab); with Shift held
+// it moves only up and down (the upright plane through it facing the camera, keeping its x, y); with Ctrl held only
+// across at its height (the level plane through it). Each move rebuilds the piece in place (Body3dFields_SetCorner),
+// and a move that would stop the corner being a true corner of the solid is refused, so the corner waits at its last
+// good place and never drops out or renumbers.
+
+// The pointer's ray at `pixel` in `world`'s local space; false when the world's placement cannot be inverted.
+static bool PointerRayInWorld(const World2d *world, Vector2d pixel, Ray3d *out)
+{
+    return World3d_RayToLocal(world, Camera_ScreenRay(&G_Universe.camera, pixel, game_viewport.tunnel.dest_to_source_mtx),
+                              out);
+}
+
+// Grab the corner handle of the selected body's convex chosen piece nearest the pointer at `pixel` (within the handle
+// radius); false when none is that close.
+static bool GeometryEditor_TryBeginCornerDrag(Vector2d pixel)
+{
+    World2d *world = NULL;
+    int piece = 0;
+    Body3d *body = GeometryEditor_SelectedFootprintBody(&world, &piece);
+    if (!body || body->pieces[piece].shape != BODY3D_SHAPE_CONVEX)
+    {
+        return false;
+    }
+    const Body3dPiecePose pose = Body3d_PiecePose(body, piece);
+    Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
+    const int count = Body3d_PoseCorners(&pose, corners);
+    float best_distance = GEOMETRY_EDITOR_HANDLE_RADIUS;
+    int best = -1;
+    for (int i = 0; i < count; i++)
+    {
+        Vector2d handle;
+        if (ProjectWorldPoint(world, corners[i], &handle) &&
+            VectorMagnitude_2d(VectorDiff_2d(handle, pixel)) <= best_distance)
+        {
+            best_distance = VectorMagnitude_2d(VectorDiff_2d(handle, pixel));
+            best = i;
+        }
+    }
+    Ray3d ray;
+    if (best < 0 || !PointerRayInWorld(world, pixel, &ray))
+    {
+        return false;
+    }
+    footprint_handle_target = (FootprintHandleTarget){.body_id = body->id, .piece = piece, .corner = best,
+                                                      .corner_mode = true,
+                                                      .grab_normal = VectorNormalize_3d(VectorScale_3d(ray.direction, -1.0f))};
+    Body3dFields_SelectCorner(best);
+    DragInteraction_BeginCapture(DragInteraction_GetContext(DRAG_CONTEXT_GAME), DRAG_TARGET_VERTEX_HANDLE,
+                                 &footprint_handle_target, ZERO_VECTOR_2D);
+    return true;
+}
+
+// Move the grabbed convex corner to where the pointer's ray meets its plane (see above; Shift: up and down only, Ctrl:
+// across only). False (the capture dropped) when the grabbed body or piece is no longer the selected one.
+static bool GeometryEditor_UpdateCornerDrag(const InputFrame *input)
+{
+    DragInteractionState *drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
+    World2d *world = NULL;
+    int piece = 0;
+    Body3d *body = GeometryEditor_SelectedFootprintBody(&world, &piece);
+    if (!body || body->id != footprint_handle_target.body_id || piece != footprint_handle_target.piece ||
+        body->pieces[piece].shape != BODY3D_SHAPE_CONVEX ||
+        footprint_handle_target.corner >= body->pieces[piece].convex.point_count)
+    {
+        DragInteraction_ClearCapture(drag_ctx);
+        return false;
+    }
+    const Body3dPiecePose pose = Body3d_PiecePose(body, piece);
+    Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
+    Body3d_PoseCorners(&pose, corners);
+    const Vector3d corner = corners[footprint_handle_target.corner];
+    Ray3d ray;
+    if (!PointerRayInWorld(world, input->pointer_position, &ray))
+    {
+        return true;
+    }
+    // The plane it slides on this frame, through the corner.
+    Vector3d normal = footprint_handle_target.grab_normal;
+    if (input->ctrl_down)
+    {
+        normal = (Vector3d){0.0f, 0.0f, 1.0f}; // Level: across at its height
+    }
+    else if (input->shift_down)
+    {
+        // Upright, facing the camera: the level part of the view direction (the camera's own plane when looking
+        // straight down, where up and down cannot be seen anyway).
+        Vector3d level = {ray.direction.x, ray.direction.y, 0.0f};
+        if (VectorMagnitude_3d(level) > 1e-4f)
+        {
+            normal = VectorNormalize_3d(level);
+        }
+    }
+    float t = 0.0f;
+    if (!Ray3d_IntersectPlane(ray, (Plane3d){normal, VectorDot_3d(normal, corner)}, &t))
+    {
+        return true; // The ray runs along the plane or away from it: the corner stays put this frame
+    }
+    Vector3d target = Ray3d_PointAt(ray, t);
+    if (input->shift_down && !input->ctrl_down)
+    {
+        target = (Vector3d){corner.x, corner.y, target.z}; // Up and down only
+    }
+    // Into the piece's own axes, from its centre, and applied (refused when it would not stay a corner).
+    const Vector3d local = Quaternion_RotateVector(Quaternion_Conjugate(pose.orientation), VectorDiff_3d(target, pose.position));
+    Body3dFields_SetCorner(body, piece, footprint_handle_target.corner, local);
+    return true;
+}
+
+// The corner handles of the selected body's convex chosen piece: the grabbed (or chosen) corner yellow, the others
+// white, each with a black rim, as the other handles.
+static void GeometryEditor_DrawCornerHandles(const World2d *world, const Body3d *body, int piece)
+{
+    const Body3dPiecePose pose = Body3d_PiecePose(body, piece);
+    Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
+    const int count = Body3d_PoseCorners(&pose, corners);
+    for (int i = 0; i < count; i++)
+    {
+        Vector2d handle;
+        if (!ProjectWorldPoint(world, corners[i], &handle))
+        {
+            continue;
+        }
+        const bool chosen = (i == Body3dFields_SelectedCorner());
+        Gfx_DrawCircle(handle, 5.0f, chosen ? (ColourRgba){253, 249, 0, 255} : (ColourRgba){255, 255, 255, 255});
+        Gfx_DrawCircleOutline(handle, 5.0f, (ColourRgba){0, 0, 0, 255});
+    }
+}
+
+// The body editor's input for a selected body's chosen piece: its prism outline handles (a box or hull) or its corner
+// handles (a convex piece). A press on a handle grabs it, holding drags it, and the release lets it go. A press
+// elsewhere is left to the later stages (selecting, dragging the body).
 static InputRouteResult UpdateBodyFootprintEditor(const InputFrame *input)
 {
     DragInteractionState *drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
@@ -364,7 +503,9 @@ static InputRouteResult UpdateBodyFootprintEditor(const InputFrame *input)
                     drag_ctx->target == &footprint_handle_target;
     if (dragging)
     {
-        if (!input->left_released && !GeometryEditor_UpdateBodyDrag(input->pointer_position))
+        const bool still_held = footprint_handle_target.corner_mode ? GeometryEditor_UpdateCornerDrag(input)
+                                                                    : GeometryEditor_UpdateBodyDrag(input->pointer_position);
+        if (!input->left_released && !still_held)
         {
             return INPUT_ROUTE_HANDLED;
         }
@@ -373,7 +514,9 @@ static InputRouteResult UpdateBodyFootprintEditor(const InputFrame *input)
     if (input->left_pressed || (input->left_down && !drag_ctx->has_capture &&
                                 drag_ctx->pointer_state.left_button_hold_ticks == 1))
     {
-        return GeometryEditor_TryBeginBodyDrag(input->pointer_position) ? INPUT_ROUTE_CAPTURED : INPUT_ROUTE_IGNORED;
+        const bool grabbed = GeometryEditor_TryBeginCornerDrag(input->pointer_position) ||
+                             GeometryEditor_TryBeginBodyDrag(input->pointer_position);
+        return grabbed ? INPUT_ROUTE_CAPTURED : INPUT_ROUTE_IGNORED;
     }
     return INPUT_ROUTE_IGNORED;
 }
@@ -383,6 +526,11 @@ void GeometryEditor_DrawBodyHandles(void)
     World2d *world = NULL;
     int piece = 0;
     Body3d *body = GeometryEditor_SelectedFootprintBody(&world, &piece);
+    if (body && body->pieces[piece].shape == BODY3D_SHAPE_CONVEX)
+    {
+        GeometryEditor_DrawCornerHandles(world, body, piece);
+        return;
+    }
     Vector2d footprint[BODY3D_MAX_HULL_POINTS];
     int count = body ? Body3d_PieceFootprint(&body->pieces[piece], footprint) : 0;
     const Body3dPiecePose pose = body ? Body3d_PiecePose(body, piece) : (Body3dPiecePose){0};
