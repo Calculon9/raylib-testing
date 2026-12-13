@@ -340,7 +340,7 @@ Newtonoid2d *EntityFactory_EntityOfBody3d(const Body3d *body, Vector2d anchor, E
         }
         height = 2.0f * radius;
     }
-    else if (single && up.z > 0.999f)
+    else if (single && up.z > 0.999f && lone->shape != BODY3D_SHAPE_CONVEX) // A convex piece has no footprint
     {
         count = Body3d_PieceFootprint(lone, points);
         // The turn about z: where the body's own x axis now points in the floor plane.

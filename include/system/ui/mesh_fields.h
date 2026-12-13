@@ -33,13 +33,13 @@ int MeshFields_QueryPlaying(int key);
 // over). False without a selected body whose mesh has a clip.
 bool MeshFields_TogglePlaying(void);
 
-// Fit the selected body's collision pieces to its mesh (FIT PIECES TO MESH), replacing the pieces it had: one hull
+// Fit the selected body's collision pieces to its mesh (FIT PIECES TO MESH), replacing the pieces it had: one convex
 // piece per mesh segment with triangles (one round the whole mesh when it has more segments than a body has pieces),
-// each the tightest prism along one of the body's three axes round the segment's vertices as drawn at rest (seen along
-// the axis, wrapped in their convex hull, thinned to BODY3D_MAX_HULL_POINTS corners, pushed through their extent; the
-// least volume wins, the body's z on a tie). The body is rebuilt in place (Body3dFields_RebuildInPlace), so the pieces
-// sit on the mesh where it is drawn and the mesh stays put. A pyramid comes out as its closest prism. False without a
-// selected body carrying a loaded mesh, or when the pieces are refused.
+// whose corners are the segment's vertices (as drawn at rest) furthest out in 26 spread directions, so a box, wedge or
+// pyramid is held exactly and a rounder shape by its extremes. A segment too flat for a solid gets the tightest prism
+// along one of the body's axes instead. The body is rebuilt in place (Body3dFields_RebuildInPlace), so the pieces sit
+// on the mesh where it is drawn and the mesh stays put. False without a selected body carrying a loaded mesh, or when
+// the pieces are refused.
 bool MeshFields_FitBody(void);
 
 #endif // MESH_FIELDS_H

@@ -572,6 +572,7 @@
                 <Button type="simple" id="sm_piece_shape_sphere" text="SPHERE" />
                 <Button type="simple" id="sm_piece_shape_box" text="BOX" />
                 <Button type="simple" id="sm_piece_shape_hull" text="HULL" />
+                <Button type="simple" id="sm_piece_shape_convex" text="CONVEX" />
             </Container>
             <TextField id="sm_body_piece_size" label="Size" type="vector3" io="safe" binding="sm.body.piece_size" />
             <TextField id="sm_body_piece_offset" label="Offset" type="vector3" io="safe" binding="sm.body.piece_offset" />

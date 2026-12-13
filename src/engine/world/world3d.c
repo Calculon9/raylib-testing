@@ -558,58 +558,51 @@ static bool SphereSolidContact(const Body3dPiecePose *s, const Body3dPiecePose *
 // incident face) is clipped to the reference face's sides, and each clipped point below the reference face is a
 // contact (reduced to four). On an edge axis the closest points of the two edges give one contact. Faces are
 // preferred over edges (and A's over B's) unless clearly worse, so a resting contact does not flicker between them.
-// Every solid here is a prism (a box is a four-sided one), so the faces are the two caps and one side per footprint
-// edge, and the edges are the cap outlines and the upright sides.
+// A solid is any convex polyhedron: its corners, its faces as corner loops, and its edges grouped by direction (parallel
+// edges share a group, so each direction is crossed with the other solid's once; the edge that meets is then picked
+// from the group, SupportEdge). Prisms (boxes, hulls, blocks) and convex pieces are built into the same form.
 
 #define POLY_MAX_POINTS BODY3D_MAX_HULL_POINTS
-#define POLY_MAX_VERTS (2 * POLY_MAX_POINTS)
-#define POLY_MAX_FACES (POLY_MAX_POINTS + 2)
-#define POLY_MAX_EDGES (3 * POLY_MAX_POINTS)
+#define POLY_MAX_VERTS (2 * POLY_MAX_POINTS) // A prism's 2n; a convex piece has at most BODY3D_MAX_CONVEX_POINTS (24)
+#define POLY_MAX_FACES BODY3D_MAX_CONVEX_FACES // A convex piece's at most 44 (a prism's n + 2 is fewer)
+#define POLY_MAX_EDGES BODY3D_MAX_CONVEX_EDGES // A convex piece's at most 66 (a prism's 3n is fewer)
+#define POLY_MAX_FACE_VERTS BODY3D_MAX_CONVEX_POINTS // Corners of one face (a prism's cap has n <= 16)
+#define POLY_MAX_FACE_INDICES (2 * BODY3D_MAX_CONVEX_EDGES) // All faces' corner loops (a prism's 6n is fewer)
 #define CLIP_MAX_POINTS (2 * POLY_MAX_VERTS)
+_Static_assert(BODY3D_MAX_CONVEX_POINTS <= POLY_MAX_VERTS, "a convex piece's corners must fit a polyhedron");
+_Static_assert(POLY_MAX_EDGES < 128, "an edge contact's key holds each edge index in 7 bits");
+_Static_assert(POLY_MAX_VERTS <= 32, "a clipped point's id holds an incident corner in 5 bits");
 
 typedef struct Polyhedron
 {
     Vector3d centre;
-    int point_count; // Corners of the footprint (n): vertices 0 .. n-1 are the bottom, n .. 2n-1 the top
+    int vertex_count;
     Vector3d vertex[POLY_MAX_VERTS];
-    int face_count;  // n + 2: 0 the bottom, 1 the top, 2 + i the side on footprint edge i
+    int face_count;
     Vector3d face_normal[POLY_MAX_FACES]; // Outward unit normals
     float face_offset[POLY_MAX_FACES];    // dot(normal, p) on the face
     bool face_open[POLY_MAX_FACES];       // May be the contact face (false: a block face against another block)
-    int edge_count;  // 3n: 0 .. n-1 the bottom outline, n .. 2n-1 the top, 2n .. 3n-1 the uprights
+    int face_first[POLY_MAX_FACES + 1];   // Face f's corners are face_index[face_first[f] .. face_first[f + 1])
+    int face_index[POLY_MAX_FACE_INDICES]; // Counter-clockwise seen from outside
+    int edge_count;
     int edge_v0[POLY_MAX_EDGES];
     int edge_v1[POLY_MAX_EDGES];
     Vector3d edge_dir[POLY_MAX_EDGES];    // Unit
+    int edge_group[POLY_MAX_EDGES];       // Its direction group
+    int group_count;
+    int group_rep[POLY_MAX_EDGES];        // A group's first edge (its direction is the group's)
 } Polyhedron;
 
-// The vertex indices of face `f` of a prism with n footprint corners, in counter-clockwise order seen from outside;
-// returns how many.
+// The vertex indices of face `f`, in counter-clockwise order seen from outside; returns how many.
 static int FaceVertices(const Polyhedron *p, int f, int *out)
 {
-    const int n = p->point_count;
-    if (f == 0)
+    const int first = p->face_first[f];
+    const int count = p->face_first[f + 1] - first;
+    for (int k = 0; k < count; k++)
     {
-        for (int i = 0; i < n; i++)
-        {
-            out[i] = n - 1 - i; // The bottom, seen from below, runs the other way
-        }
-        return n;
+        out[k] = p->face_index[first + k];
     }
-    if (f == 1)
-    {
-        for (int i = 0; i < n; i++)
-        {
-            out[i] = n + i;
-        }
-        return n;
-    }
-    int i = f - 2;
-    int j = (i + 1) % n;
-    out[0] = i;
-    out[1] = j;
-    out[2] = n + j;
-    out[3] = n + i;
-    return 4;
+    return count;
 }
 
 // A prism: the counter-clockwise footprint `points` (n of them, in the solid's own x, y) from -half_height to
@@ -617,7 +610,6 @@ static int FaceVertices(const Polyhedron *p, int f, int *out)
 static void BuildPrism(Polyhedron *p, Vector3d centre, Basis3d r, const Vector2d *points, int n, float half_height)
 {
     p->centre = centre;
-    p->point_count = n;
     Vector3d up = VectorScale_3d(r.basis_w, half_height);
     for (int i = 0; i < n; i++)
     {
@@ -646,8 +638,41 @@ static void BuildPrism(Polyhedron *p, Vector3d centre, Basis3d r, const Vector2d
     {
         p->face_open[f] = true;
     }
-    // Edges: the bottom and top outlines, then the uprights.
+    // Face loops: the bottom (seen from below it runs the other way), the top, then each side.
+    p->vertex_count = 2 * n;
+    int index = 0;
+    p->face_first[0] = index;
+    for (int i = 0; i < n; i++)
+    {
+        p->face_index[index++] = n - 1 - i;
+    }
+    p->face_first[1] = index;
+    for (int i = 0; i < n; i++)
+    {
+        p->face_index[index++] = n + i;
+    }
+    for (int i = 0; i < n; i++)
+    {
+        const int j = (i + 1) % n;
+        p->face_first[2 + i] = index;
+        p->face_index[index++] = i;
+        p->face_index[index++] = j;
+        p->face_index[index++] = n + j;
+        p->face_index[index++] = n + i;
+    }
+    p->face_first[n + 2] = index;
+    // Edges: the bottom and top outlines, then the uprights. Groups: bottom edge i with top edge n + i (group i), and
+    // every upright (group n), so each direction is crossed once.
     p->edge_count = 3 * n;
+    p->group_count = n + 1;
+    for (int i = 0; i < n; i++)
+    {
+        p->edge_group[i] = i;
+        p->edge_group[n + i] = i;
+        p->edge_group[(2 * n) + i] = n;
+        p->group_rep[i] = i;
+    }
+    p->group_rep[n] = 2 * n;
     for (int i = 0; i < n; i++)
     {
         int j = (i + 1) % n;
@@ -664,10 +689,57 @@ static void BuildPrism(Polyhedron *p, Vector3d centre, Basis3d r, const Vector2d
     }
 }
 
-// The polyhedron of a placed box or hull piece.
+// A placed convex piece: its corners turned and moved into the world, its faces' normals turned with them, its edges
+// and direction groups as the piece has them. Every face is open.
+static void BuildConvex(Polyhedron *p, Vector3d centre, Basis3d r, const Body3dConvex *convex)
+{
+    p->centre = centre;
+    p->vertex_count = convex->point_count;
+    for (int i = 0; i < convex->point_count; i++)
+    {
+        p->vertex[i] = VectorSum_3d(centre, Basis3d_MultiplyVector(r, convex->points[i]));
+    }
+    p->face_count = convex->face_count;
+    for (int f = 0; f < convex->face_count; f++)
+    {
+        p->face_normal[f] = Basis3d_MultiplyVector(r, Body3d_ConvexFaceNormal(convex, f));
+        p->face_offset[f] = VectorDot_3d(p->face_normal[f], p->vertex[convex->face_index[convex->face_first[f]]]);
+        p->face_open[f] = true;
+        p->face_first[f] = convex->face_first[f];
+    }
+    p->face_first[convex->face_count] = convex->face_first[convex->face_count];
+    for (int k = 0; k < convex->face_first[convex->face_count]; k++)
+    {
+        p->face_index[k] = convex->face_index[k];
+    }
+    p->edge_count = convex->edge_count;
+    p->group_count = convex->group_count;
+    for (int g = 0; g < convex->group_count; g++)
+    {
+        p->group_rep[g] = -1;
+    }
+    for (int e = 0; e < convex->edge_count; e++)
+    {
+        p->edge_v0[e] = convex->edge_v0[e];
+        p->edge_v1[e] = convex->edge_v1[e];
+        p->edge_dir[e] = VectorNormalize_3d(VectorDiff_3d(p->vertex[p->edge_v1[e]], p->vertex[p->edge_v0[e]]));
+        p->edge_group[e] = convex->edge_group[e];
+        if (p->group_rep[p->edge_group[e]] < 0)
+        {
+            p->group_rep[p->edge_group[e]] = e;
+        }
+    }
+}
+
+// The polyhedron of a placed box, hull or convex piece.
 static void PolyhedronOfPose(const Body3dPiecePose *pose, Polyhedron *out)
 {
     Basis3d r = Quaternion_ToBasis(pose->orientation);
+    if (pose->shape == BODY3D_SHAPE_CONVEX)
+    {
+        BuildConvex(out, pose->position, r, pose->convex);
+        return;
+    }
     if (pose->shape == BODY3D_SHAPE_BOX)
     {
         const Vector3d h = pose->half_extents;
@@ -682,7 +754,7 @@ static void PolyhedronOfPose(const Body3dPiecePose *pose, Polyhedron *out)
 static void ProjectPolyhedron(const Polyhedron *p, Vector3d axis, float *out_min, float *out_max)
 {
     float lo = INFINITY, hi = -INFINITY;
-    for (int i = 0; i < 2 * p->point_count; i++)
+    for (int i = 0; i < p->vertex_count; i++)
     {
         float d = VectorDot_3d(axis, p->vertex[i]);
         lo = fminf(lo, d);
@@ -814,20 +886,20 @@ static void ClosestPointsOfSegments(Vector3d p0, Vector3d p1, Vector3d q0, Vecto
     *out_q = VectorSum_3d(q0, VectorScale_3d(d2, t));
 }
 
-// Of the edges of a prism parallel to edge `rep` (a bottom outline edge i: itself and top edge n + i; the upright
-// 2n: every upright), the one furthest along `l` (`toward_max`) or against it.
-static int SupportEdge(const Polyhedron *p, int rep, Vector3d l, bool toward_max)
+// Of the edges in direction group `group`, the one furthest along `l` (`toward_max`) or against it (the first such in
+// edge order on a tie).
+static int SupportEdge(const Polyhedron *p, int group, Vector3d l, bool toward_max)
 {
-    const int n = p->point_count;
-    int first = (rep < n) ? rep : 2 * n;
-    int step = (rep < n) ? n : 1;
-    int last = (rep < n) ? n + rep : (3 * n) - 1;
-    int best = first;
-    float best_d = VectorDot_3d(l, p->vertex[p->edge_v0[first]]);
-    for (int e = first + step; e <= last; e += step)
+    int best = -1;
+    float best_d = 0.0f;
+    for (int e = 0; e < p->edge_count; e++)
     {
+        if (p->edge_group[e] != group)
+        {
+            continue;
+        }
         float d = VectorDot_3d(l, p->vertex[p->edge_v0[e]]);
-        if (toward_max ? (d > best_d) : (d < best_d))
+        if (best < 0 || (toward_max ? (d > best_d) : (d < best_d)))
         {
             best_d = d;
             best = e;
@@ -892,15 +964,15 @@ static void CollidePolyhedra(World3d *w, int body_a, int body_b, const Polyhedro
             face_b = f;
         }
     }
-    // Edge pairs: each edge direction of A with each of B. A prism's edge directions are its bottom outline's (the top
-    // repeats them) and one upright (all are parallel), so only those n + 1 are visited; the edge used for a contact
-    // is then the one of that direction furthest toward the other solid (SupportEdge).
-    for (int ia = 0; ia <= a->point_count; ia++)
+    // Edge pairs: each edge direction group of A with each of B (a prism's: its bottom outline's directions, the top
+    // repeating them, and one upright); the edge used for a contact is then the one of that direction furthest toward
+    // the other solid (SupportEdge).
+    for (int ia = 0; ia < a->group_count; ia++)
     {
-        for (int jb = 0; jb <= b->point_count; jb++)
+        for (int jb = 0; jb < b->group_count; jb++)
         {
-            const int i_rep = (ia < a->point_count) ? ia : 2 * a->point_count;
-            const int j_rep = (jb < b->point_count) ? jb : 2 * b->point_count;
+            const int i_rep = a->group_rep[ia];
+            const int j_rep = b->group_rep[jb];
             Vector3d l = VectorCross_3d(a->edge_dir[i_rep], b->edge_dir[j_rep]);
             float length = VectorMagnitude_3d(l);
             if (length < 0.05f)
@@ -925,8 +997,8 @@ static void CollidePolyhedra(World3d *w, int body_a, int body_b, const Polyhedro
             // The pair only matters if these are the edges that meet: A's edge at its far side along l, B's at its
             // near side (each edge's ends at its solid's extreme, within a hair; l is at right angles to both edges,
             // so each edge's two ends project alike).
-            const int i = SupportEdge(a, i_rep, l, true);
-            const int j = SupportEdge(b, j_rep, l, false);
+            const int i = SupportEdge(a, ia, l, true);
+            const int j = SupportEdge(b, jb, l, false);
             float a_reach = VectorDot_3d(l, a->vertex[a->edge_v0[i]]);
             float b_reach = VectorDot_3d(l, b->vertex[b->edge_v0[j]]);
             if (a_reach >= a_hi - 1e-3f && b_reach <= b_lo + 1e-3f)
@@ -951,7 +1023,7 @@ static void CollidePolyhedra(World3d *w, int body_a, int body_b, const Polyhedro
         ClosestPointsOfSegments(a->vertex[a->edge_v0[edge_a]], a->vertex[a->edge_v1[edge_a]], b->vertex[b->edge_v0[edge_b]],
                                 b->vertex[b->edge_v1[edge_b]], &on_a, &on_b);
         EmitContact(w, body_a, body_b, VectorScale_3d(edge_axis, -1.0f), VectorScale_3d(VectorSum_3d(on_a, on_b), 0.5f),
-                    best_edge, key_base | (uint64_t)((1 << 19) | (edge_a << 6) | edge_b));
+                    best_edge, key_base | (uint64_t)((1 << 19) | (edge_a << 7) | edge_b));
         return;
     }
     if ((use_b ? face_b : face_a) < 0)
@@ -972,7 +1044,7 @@ static void CollidePolyhedra(World3d *w, int body_a, int body_b, const Polyhedro
             inc_face = f;
         }
     }
-    int inc_vertices[POLY_MAX_POINTS];
+    int inc_vertices[POLY_MAX_FACE_VERTS];
     int inc_count = FaceVertices(inc, inc_face, inc_vertices);
     ClipPoint polygon[CLIP_MAX_POINTS], clipped[CLIP_MAX_POINTS];
     for (int i = 0; i < inc_count; i++)
@@ -981,7 +1053,7 @@ static void CollidePolyhedra(World3d *w, int body_a, int body_b, const Polyhedro
     }
     // Clip it to each side of the reference face: the plane through each edge, facing outward (edge x normal for a
     // counter-clockwise face).
-    int ref_vertices[POLY_MAX_POINTS];
+    int ref_vertices[POLY_MAX_FACE_VERTS];
     int ref_count = FaceVertices(ref, ref_face, ref_vertices);
     int count = inc_count;
     for (int e = 0; e < ref_count && count > 0; e++)
@@ -1147,6 +1219,99 @@ static void CollideStatic(World3d *w, const StaticWorld *world, int index)
     }
 }
 
+// The point of segment a-b nearest to `p`.
+static Vector3d NearestOnSegment(Vector3d p, Vector3d a, Vector3d b)
+{
+    Vector3d ab = VectorDiff_3d(b, a);
+    float length_sq = VectorDot_3d(ab, ab);
+    float t = (length_sq > 1e-12f) ? fminf(fmaxf(VectorDot_3d(VectorDiff_3d(p, a), ab) / length_sq, 0.0f), 1.0f) : 0.0f;
+    return VectorSum_3d(a, VectorScale_3d(ab, t));
+}
+
+// A sphere piece `s` against a placed convex piece `x`: the normal from x toward the sphere, the contact point (on x's
+// surface) and the depth. With the centre inside x (behind every face), it leaves by the face it is nearest to;
+// otherwise the nearest point of x is the centre's drop onto a face it lies in front of and within, or else the nearest
+// point of an edge (which covers the corners). False when they do not touch.
+static bool SphereConvexContact(const Body3dPiecePose *s, const Body3dPiecePose *x, Vector3d *out_normal,
+                                Vector3d *out_point, float *out_depth)
+{
+    Polyhedron solid;
+    PolyhedronOfPose(x, &solid);
+    const Vector3d c = s->position;
+    const float radius = s->half_extents.x;
+    int nearest_face = 0;
+    float nearest_height = -INFINITY;
+    for (int f = 0; f < solid.face_count; f++)
+    {
+        float height = VectorDot_3d(solid.face_normal[f], c) - solid.face_offset[f];
+        if (height > radius)
+        {
+            return false; // Beyond a face by more than the radius: apart
+        }
+        if (height > nearest_height)
+        {
+            nearest_height = height;
+            nearest_face = f;
+        }
+    }
+    if (nearest_height <= 0.0f)
+    {
+        // Inside: out through the nearest face.
+        *out_normal = solid.face_normal[nearest_face];
+        *out_point = VectorDiff_3d(c, VectorScale_3d(*out_normal, nearest_height));
+        *out_depth = radius - nearest_height;
+        return true;
+    }
+    // Outside: the nearest point of the surface.
+    Vector3d best = ZERO_VECTOR_3D;
+    float best_sq = INFINITY;
+    for (int f = 0; f < solid.face_count; f++)
+    {
+        const Vector3d n = solid.face_normal[f];
+        const float height = VectorDot_3d(n, c) - solid.face_offset[f];
+        if (height <= 0.0f)
+        {
+            continue;
+        }
+        // The drop onto the face's plane counts when it is inside the face (left of every edge of the loop).
+        const Vector3d drop = VectorDiff_3d(c, VectorScale_3d(n, height));
+        int ids[POLY_MAX_FACE_VERTS];
+        const int count = FaceVertices(&solid, f, ids);
+        bool inside = true;
+        for (int k = 0; k < count && inside; k++)
+        {
+            const Vector3d a = solid.vertex[ids[k]];
+            const Vector3d b = solid.vertex[ids[(k + 1) % count]];
+            inside = VectorDot_3d(VectorCross_3d(VectorDiff_3d(b, a), VectorDiff_3d(drop, a)), n) >= 0.0f;
+        }
+        if (inside && height * height < best_sq)
+        {
+            best_sq = height * height;
+            best = drop;
+        }
+    }
+    for (int e = 0; e < solid.edge_count; e++)
+    {
+        const Vector3d q = NearestOnSegment(c, solid.vertex[solid.edge_v0[e]], solid.vertex[solid.edge_v1[e]]);
+        const Vector3d gap = VectorDiff_3d(c, q);
+        const float gap_sq = VectorDot_3d(gap, gap);
+        if (gap_sq < best_sq)
+        {
+            best_sq = gap_sq;
+            best = q;
+        }
+    }
+    const float distance = sqrtf(best_sq);
+    if (!(distance < radius) || !(distance > 1e-6f))
+    {
+        return false;
+    }
+    *out_normal = VectorScale_3d(VectorDiff_3d(c, best), 1.0f / distance);
+    *out_point = best;
+    *out_depth = radius - distance;
+    return true;
+}
+
 // Piece `pa` (placed) of body a against piece `pb` of body b, with `pair` the key of the two bodies and pieces.
 static void CollidePieces(World3d *w, int a, int b, const Body3dPiecePose *pa, const Body3dPiecePose *pb, uint64_t pair)
 {
@@ -1168,9 +1333,14 @@ static void CollidePieces(World3d *w, int a, int b, const Body3dPiecePose *pa, c
         // Sphere against a box or hull; the normal is found from the solid toward the sphere, so it is flipped when A
         // is the solid.
         bool a_is_sphere = pa->shape == BODY3D_SHAPE_SPHERE;
+        const Body3dPiecePose *sphere = a_is_sphere ? pa : pb;
+        const Body3dPiecePose *solid = a_is_sphere ? pb : pa;
         Vector3d normal, point;
         float depth;
-        if (SphereSolidContact(a_is_sphere ? pa : pb, a_is_sphere ? pb : pa, &normal, &point, &depth))
+        bool touching = (solid->shape == BODY3D_SHAPE_CONVEX)
+                            ? SphereConvexContact(sphere, solid, &normal, &point, &depth)
+                            : SphereSolidContact(sphere, solid, &normal, &point, &depth);
+        if (touching)
         {
             EmitContact(w, a, b, a_is_sphere ? normal : VectorScale_3d(normal, -1.0f), point, depth, pair | FEATURE_SPHERE);
         }

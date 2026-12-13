@@ -34,8 +34,8 @@ follows the 2D solver's structure (world/contact_cache.h, whose settings it shar
   6. integrate the awake bodies, store the impulses for the next step's warm start, and put islands to sleep: bodies
      joined by contacts sleep together once every one of them has been slow for the shared time to sleep
      (NEWTONOID_TIME_TO_SLEEP).
-COLLISION: sphere against sphere, planes, boxes and hulls (closest point); a box's or hull's corners against planes;
-and any two of box, hull and block as convex polyhedra by separating axes (every face normal of each and the cross
+COLLISION: sphere against sphere, planes, boxes, hulls and convex pieces (closest point); a solid's corners against
+planes; and any two of box, hull, convex piece and block as convex polyhedra by separating axes (every face normal of each and the cross
 products of their edge directions). On a face axis the incident face is clipped to the reference face and reduced to
 at most four contacts (the deepest, the furthest from it, and the two that span the widest area); on an edge axis
 the closest points of the two edges give one contact. A body collides piece by piece (body3d.h: up to

@@ -10,7 +10,8 @@ object per line, in body order:
   - "shape" is "sphere" (half [r, r, r]), "box" (half extents) or "hull" (half [x, y] the footprint's reach, which is
     worked out again on load, and z half the height; "hull" lists the footprint, centred on its centroid);
   - a compound body (body3d.h: more than one piece, or one off its centre or turned) also writes
-    "pieces":[{"shape","half","hull","offset":[x,y,z],"rot":[x,y,z,w]},...], its pieces with their offsets from the
+    "pieces":[{"shape","half","hull","points","offset":[x,y,z],"rot":[x,y,z,w]},...] ("points": a "convex" piece's
+    corners, [[x,y,z],...]; a body whose first piece is convex always has the list), its pieces with their offsets from the
     centre of mass and their turns in the body; a reader takes it over the single shape keys, which then describe the
     first piece (so an older reader still loads a body, as its first piece);
   - "mass" 0 is a static body; "sensor" and "asleep" are written only when true;
@@ -32,7 +33,7 @@ a body's state (contacts, warm starts, touches) is rebuilt by the first step aft
 #include "entities/prefab_json.h" // Flag names (EntityRoleFlags_ToNames and the rest), as the entity codec writes them
 
 // The scene name of each body shape (Body3dShape order).
-static const char *const s_shape_names[BODY3D_SHAPE_COUNT] = {"sphere", "box", "hull"};
+static const char *const s_shape_names[BODY3D_SHAPE_COUNT] = {"sphere", "box", "hull", "convex"};
 
 // One parsed body: plain data only, so parsing can be repeated for validation without side effects.
 typedef struct SceneBody3dRecord
@@ -76,6 +77,17 @@ static void WriteShape(SceneWriteCtx *ctx, const Body3dPiece *piece, bool first)
         }
         SceneWrite_Printf(ctx, "]");
     }
+    if (piece->shape == BODY3D_SHAPE_CONVEX)
+    {
+        // Its corners (its faces and edges are worked out again from them on load).
+        SceneWrite_Printf(ctx, ",\"points\":[");
+        for (int i = 0; i < piece->convex.point_count; i++)
+        {
+            SceneWrite_Printf(ctx, i == 0 ? "" : ",");
+            WriteVec3(ctx, piece->convex.points[i]);
+        }
+        SceneWrite_Printf(ctx, "]");
+    }
 }
 
 // [x,y,z,w].
@@ -92,11 +104,12 @@ static void WriteQuaternion(SceneWriteCtx *ctx, Quaternion3d q)
     SceneWrite_Printf(ctx, "]");
 }
 
-// Whether the body is the single shape of before: one piece at its centre, in its own axes (then no "pieces").
+// Whether the body is the single shape of before: one sphere, box or hull at its centre, in its own axes (then no
+// "pieces"; a convex piece always goes in "pieces", which is the only place it can be read from).
 static bool IsSingleShape(const Body3d *body)
 {
     const Body3dPiece *piece = &body->pieces[0];
-    return body->piece_count == 1 && piece->offset.x == 0.0f && piece->offset.y == 0.0f && piece->offset.z == 0.0f &&
+    return body->piece_count == 1 && piece->shape != BODY3D_SHAPE_CONVEX && piece->offset.x == 0.0f && piece->offset.y == 0.0f && piece->offset.z == 0.0f &&
            piece->orientation.x == 0.0f && piece->orientation.y == 0.0f && piece->orientation.z == 0.0f;
 }
 
@@ -307,6 +320,27 @@ static bool ParsePiece(SceneLoadCtx *ctx, const cJSON *json, int sid, Body3dPiec
     }
     out->shape = (Body3dShape)shape;
     out->orientation = (Quaternion3d){rot[0], rot[1], rot[2], rot[3]};
+    if (out->shape == BODY3D_SHAPE_CONVEX)
+    {
+        // Its corners, 4 .. BODY3D_MAX_CONVEX_POINTS of them.
+        const cJSON *points = SceneJson_Item(json, "points");
+        const int count = cJSON_IsArray(points) ? cJSON_GetArraySize(points) : 0;
+        if (count < 4 || count > BODY3D_MAX_CONVEX_POINTS)
+        {
+            return SceneLoad_Fail(ctx, "3d body %d has a convex piece with an invalid corner list", sid);
+        }
+        for (int i = 0; i < count; i++)
+        {
+            float v[3];
+            if (!ReadFloats(cJSON_GetArrayItem(points, i), v, 3))
+            {
+                return SceneLoad_Fail(ctx, "3d body %d has an invalid convex corner", sid);
+            }
+            out->convex.points[i] = (Vector3d){v[0], v[1], v[2]};
+        }
+        out->convex.point_count = count;
+        return true;
+    }
     return out->shape != BODY3D_SHAPE_HULL || ReadHull(ctx, json, sid, &out->hull_count, out->hull_points);
 }
 
@@ -385,8 +419,12 @@ static bool ParseBody(SceneLoadCtx *ctx, const cJSON *json, SceneBody3dRecord *o
     {
         return false;
     }
-    // A compound body: its pieces (taken over the single shape keys above).
+    // A compound body: its pieces (taken over the single shape keys above; a convex shape is only read from them).
     const cJSON *pieces = SceneJson_Item(json, "pieces");
+    if (!pieces && p->shape == BODY3D_SHAPE_CONVEX)
+    {
+        return SceneLoad_Fail(ctx, "3d body %d is convex but has no pieces list", out->sid);
+    }
     if (pieces)
     {
         const int piece_count = cJSON_IsArray(pieces) ? cJSON_GetArraySize(pieces) : 0;

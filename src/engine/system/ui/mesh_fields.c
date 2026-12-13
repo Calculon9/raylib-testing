@@ -374,6 +374,66 @@ static bool FitPrismPiece(const Vector3d *points, int count, Vector2d *scratch, 
     return best_volume < INFINITY;
 }
 
+// Fit one convex piece round `count` points (the body's frame): its corners are the points furthest out in 26 spread
+// directions (the 6 axes, then the 8 corner diagonals, then the 12 directions between pairs of axes), each kept once,
+// at most BODY3D_MAX_CONVEX_POINTS of them. That holds every corner of a box, a wedge or a pyramid exactly (and the
+// extremes of a rounder shape, inside it). The piece is centred on the points' box (Body3d_Make re-centres it on its
+// centre of mass, moving the offset to match). False when the corners span no volume (a flat segment).
+static bool FitConvexPiece(const Vector3d *points, int count, Body3dPiece *out)
+{
+    static const float s = 0.57735027f; // 1 / sqrt(3)
+    static const float q = 0.70710678f; // 1 / sqrt(2)
+    static const Vector3d directions[26] = {
+        {1, 0, 0},  {-1, 0, 0}, {0, 1, 0},  {0, -1, 0}, {0, 0, 1},  {0, 0, -1},
+        {s, s, s},  {s, s, -s}, {s, -s, s}, {s, -s, -s}, {-s, s, s}, {-s, s, -s}, {-s, -s, s}, {-s, -s, -s},
+        {q, q, 0},  {q, -q, 0}, {-q, q, 0}, {-q, -q, 0}, {q, 0, q}, {q, 0, -q}, {-q, 0, q}, {-q, 0, -q},
+        {0, q, q},  {0, q, -q}, {0, -q, q}, {0, -q, -q}};
+    Vector3d low = points[0], high = points[0];
+    for (int i = 1; i < count; i++)
+    {
+        low = (Vector3d){fminf(low.x, points[i].x), fminf(low.y, points[i].y), fminf(low.z, points[i].z)};
+        high = (Vector3d){fmaxf(high.x, points[i].x), fmaxf(high.y, points[i].y), fmaxf(high.z, points[i].z)};
+    }
+    const Vector3d centre = VectorScale_3d(VectorSum_3d(low, high), 0.5f);
+    const float eps = fmaxf(VectorMagnitude_3d(VectorDiff_3d(high, low)), 1e-3f) * 1e-4f;
+    Body3dPiece piece = {.shape = BODY3D_SHAPE_CONVEX, .offset = centre, .orientation = IDENTITY_QUATERNION};
+    for (int d = 0; d < 26 && piece.convex.point_count < BODY3D_MAX_CONVEX_POINTS; d++)
+    {
+        int best = 0;
+        float best_reach = -INFINITY;
+        for (int i = 0; i < count; i++)
+        {
+            float reach = VectorDot_3d(points[i], directions[d]);
+            if (reach > best_reach + eps)
+            {
+                best_reach = reach;
+                best = i;
+            }
+        }
+        const Vector3d corner = VectorDiff_3d(points[best], centre);
+        bool known = false;
+        for (int k = 0; k < piece.convex.point_count && !known; k++)
+        {
+            known = VectorMagnitude_3d(VectorDiff_3d(piece.convex.points[k], corner)) < eps;
+        }
+        if (!known)
+        {
+            piece.convex.points[piece.convex.point_count++] = corner;
+        }
+    }
+    // Made once here only to check it has a volume (the body is made with it afterwards).
+    Body3dParams check = {.piece_count = 1, .orientation = IDENTITY_QUATERNION, .mass = 1.0f, .restitution = 0.0f,
+                          .friction = 0.0f};
+    check.pieces[0] = piece;
+    Body3d made;
+    if (piece.convex.point_count < 4 || !Body3d_Make(&check, &made))
+    {
+        return false;
+    }
+    *out = piece;
+    return true;
+}
+
 bool MeshFields_FitBody(void)
 {
     Body3d *body = Body3dFields_SelectedBody();
@@ -414,7 +474,9 @@ bool MeshFields_FitBody(void)
                 points[count++] = MeshPointInBody(mesh, loaded.vertices[v].position);
             }
         }
-        if (count >= 3 && FitPrismPiece(points, count, scratch, &params.pieces[params.piece_count]))
+        // A convex piece round the segment, or (when it is too flat for one) the tightest prism.
+        if (count >= 3 && (FitConvexPiece(points, count, &params.pieces[params.piece_count]) ||
+                           FitPrismPiece(points, count, scratch, &params.pieces[params.piece_count])))
         {
             params.piece_count++;
         }

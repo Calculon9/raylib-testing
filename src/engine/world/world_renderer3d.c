@@ -893,6 +893,53 @@ static void DrawSphereOutline3d(const Body3dPiecePose *body, float line_width, C
     }
 }
 
+// A placed convex piece's edges (every edge of its solid), as a prism's outline.
+static void DrawConvexOutline3d(const Body3dPiecePose *pose, float line_width, ColourRgba line_colour)
+{
+    Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
+    Body3d_PoseCorners(pose, corners);
+    for (int e = 0; e < pose->convex->edge_count; e++)
+    {
+        Gfx3d_DrawLine(corners[pose->convex->edge_v0[e]], corners[pose->convex->edge_v1[e]], line_width, line_colour);
+    }
+}
+
+// A convex piece `pose` of `body` as its solid: each face a fan of triangles with its own flat normal, painted by the
+// body's MATERIAL TOP slot as a ball is (a convex solid has no caps and walls to tell apart): the slot's colour, or
+// its texture laid flat across each face (one texture square per world unit along the face's own two directions),
+// else the fill colour. Its edges are outlined in `line_colour`.
+static void DrawConvexBody3d(const Body3d *body, const Body3dPiecePose *pose, float line_width, ColourRgba line_colour)
+{
+    const Body3dConvex *convex = pose->convex;
+    const MaterialComponent *material = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMaterial(body->id) : NULL;
+    const SurfacePaint paint =
+        PaintForSlot(WorldRenderer_LookSlotForSurface(material, MATERIAL_SURFACE_TOP, 0), body->fill_colour);
+    const Basis3d axes = Quaternion_ToBasis(pose->orientation);
+    Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
+    Body3d_PoseCorners(pose, corners);
+    for (int f = 0; f < convex->face_count; f++)
+    {
+        const Vector3d normal = Basis3d_MultiplyVector(axes, Body3d_ConvexFaceNormal(convex, f));
+        // The face's own two directions, for its texture: u across it (square to the normal), v = normal x u.
+        const Vector3d helper = (fabsf(normal.z) < 0.9f) ? (Vector3d){0.0f, 0.0f, 1.0f} : (Vector3d){1.0f, 0.0f, 0.0f};
+        const Vector3d u = VectorNormalize_3d(VectorCross_3d(helper, normal));
+        const Vector3d v = VectorCross_3d(normal, u);
+        const int first = convex->face_first[f];
+        const int count = convex->face_first[f + 1] - first;
+        Gfx3dVertex fan[BODY3D_MAX_CONVEX_POINTS];
+        for (int k = 0; k < count; k++)
+        {
+            const Vector3d p = corners[convex->face_index[first + k]];
+            fan[k] = (Gfx3dVertex){p, normal, paint.colour, {VectorDot_3d(p, u), VectorDot_3d(p, v)}};
+        }
+        for (int k = 1; k + 1 < count; k++)
+        {
+            Gfx3d_DrawTriangle(paint.texture, &fan[0], &fan[k], &fan[k + 1]);
+        }
+    }
+    DrawConvexOutline3d(pose, line_width, line_colour);
+}
+
 // The selection outline colour and width, as the 2D view's selection highlight (world_renderer.c).
 static const ColourRgba body_selection_colour = {64, 224, 255, 255};
 #define BODY3D_SELECTED_LINE_WIDTH_PX 2.5f
@@ -1008,6 +1055,18 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
         {
             const Body3dPiecePose pose = Body3d_PiecePose(body, p);
             const bool sphere = pose.shape == BODY3D_SHAPE_SPHERE;
+            if (pose.shape == BODY3D_SHAPE_CONVEX)
+            {
+                if (!meshed)
+                {
+                    DrawConvexBody3d(body, &pose, width, colour); // Its edges come with it
+                }
+                else if (selected)
+                {
+                    DrawConvexOutline3d(&pose, width, colour);
+                }
+                continue;
+            }
             if (!meshed && !sphere)
             {
                 DrawPrismBody3d(body, &pose, width, colour); // Its edges come with it

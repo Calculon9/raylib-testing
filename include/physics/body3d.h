@@ -6,9 +6,9 @@ A rigid body of the 3D engine (the 3D counterpart of Newtonoid2d) with a positio
 linear and angular velocity, and its mass properties. Z is up, as everywhere in 3D (cvectors3d.h). Bodies live in
 their world's World3d (world/world3d.h), which integrates, collides and sleeps them.
 *
-Its collision shape is a group of 1 .. BODY3D_MAX_PIECES PIECES (a compound collider), each a sphere, a box or a
-convex prism (a hull: a convex footprint extruded along the piece's own z, the 3D form of a 2D entity's footprint and
-extrusion height), placed in the body's axes by its own offset and orientation. The pieces are the body's collision
+Its collision shape is a group of 1 .. BODY3D_MAX_PIECES PIECES (a compound collider), each a sphere, a box, a convex
+prism (a hull: a convex footprint extruded along the piece's own z, the 3D form of a 2D entity's footprint and
+extrusion height) or any convex solid (CONVEX: the 3D convex hull of up to BODY3D_MAX_CONVEX_POINTS corners), placed in the body's axes by its own offset and orientation. The pieces are the body's collision
 shape only: a body drawn as a render mesh (entities/mesh.h) still collides as its pieces. A body of one piece at its
 centre is the single sphere, box or hull of before. Concave shapes are made of several convex pieces (an L of two
 boxes, a house of a box and a roof prism laid on its side).
@@ -56,14 +56,40 @@ Body3dFlags Body3d_DefaultFlags(void);
 // Most pieces a body's collision shape may have.
 #define BODY3D_MAX_PIECES 8
 
+// Most corners of a convex piece (BODY3D_SHAPE_CONVEX), and so the most faces and edges a convex solid of that many
+// corners can have (Euler's formula: at most 2V - 4 faces and 3V - 6 edges).
+#define BODY3D_MAX_CONVEX_POINTS 24
+#define BODY3D_MAX_CONVEX_FACES (2 * BODY3D_MAX_CONVEX_POINTS - 4)
+#define BODY3D_MAX_CONVEX_EDGES (3 * BODY3D_MAX_CONVEX_POINTS - 6)
+
 // The shape of a piece.
 typedef enum Body3dShape
 {
     BODY3D_SHAPE_SPHERE = 0,
     BODY3D_SHAPE_BOX,
-    BODY3D_SHAPE_HULL, // A convex prism: hull_points (its footprint) from -half_extents.z to +half_extents.z
+    BODY3D_SHAPE_HULL,   // A convex prism: hull_points (its footprint) from -half_extents.z to +half_extents.z
+    BODY3D_SHAPE_CONVEX, // Any convex solid: the convex hull of `convex.points` (corners in 3D, e.g. a pyramid or a rock)
     BODY3D_SHAPE_COUNT
 } Body3dShape;
+
+// A convex piece's solid: its corners in the piece's own axes (centred on its centre of mass once made) and, worked out
+// by Body3d_Make from the corners (their 3D convex hull, flat-lying triangles merged into one face, corners that are
+// not true corners dropped), its faces as counter-clockwise corner loops seen from outside and its edges. Edges are
+// grouped by direction (parallel edges share a group), so the solver tests each direction once. Only `point_count` and
+// `points` are read from params; the rest is filled in.
+typedef struct Body3dConvex
+{
+    int point_count;
+    Vector3d points[BODY3D_MAX_CONVEX_POINTS];
+    int face_count;
+    unsigned char face_first[BODY3D_MAX_CONVEX_FACES + 1]; // Face f's corners are face_index[face_first[f] .. f + 1)
+    unsigned char face_index[2 * BODY3D_MAX_CONVEX_EDGES];
+    int edge_count;
+    unsigned char edge_v0[BODY3D_MAX_CONVEX_EDGES];
+    unsigned char edge_v1[BODY3D_MAX_CONVEX_EDGES];
+    unsigned char edge_group[BODY3D_MAX_CONVEX_EDGES]; // Direction group of each edge (0 .. group_count - 1)
+    int group_count;
+} Body3dConvex;
 
 // One piece of a body's collision shape, in the body's axes.
 typedef struct Body3dPiece
@@ -74,6 +100,7 @@ typedef struct Body3dPiece
     Vector3d half_extents;
     int hull_count;                                // HULL: corners of the footprint
     Vector2d hull_points[BODY3D_MAX_HULL_POINTS];  // HULL: the footprint, convex, counter-clockwise, centroid at 0, 0
+    Body3dConvex convex;                           // CONVEX: its solid (half_extents: its reach along each own axis)
     Vector3d offset;                               // Its centre in the body's axes, from the body's centre of mass
     Quaternion3d orientation;                      // Its own axes in the body's (identity: the body's axes)
 } Body3dPiece;
@@ -88,6 +115,7 @@ typedef struct Body3dPiecePose
     Vector3d half_extents;
     int hull_count;
     const Vector2d *hull_points;
+    const Body3dConvex *convex; // CONVEX: the piece's solid (its corners in the piece's own axes)
 } Body3dPiecePose;
 
 typedef struct Body3d
@@ -168,15 +196,21 @@ Body3dPiecePose Body3d_PiecePose(const Body3d *body, int index);
 // corner).
 float Body3d_PieceRadius(const Body3dPiece *piece);
 
-// The corners of a placed box or hull piece (world-local), returning how many (0 for a sphere). A box gives 8 in the
-// order of the bits of the index: bit 0 picks +x, bit 1 +y and bit 2 +z of its own axes (0 is the -x -y -z corner). A
-// hull gives 2n: out_corners[i] is footprint corner i at the bottom, out_corners[n + i] at the top.
+// The corners of a placed box, hull or convex piece (world-local), returning how many (0 for a sphere). A box gives 8 in
+// the order of the bits of the index: bit 0 picks +x, bit 1 +y and bit 2 +z of its own axes (0 is the -x -y -z corner).
+// A hull gives 2n: out_corners[i] is footprint corner i at the bottom, out_corners[n + i] at the top. A convex piece
+// gives its corners in order (at most BODY3D_MAX_CONVEX_POINTS, within the buffer).
 int Body3d_PoseCorners(const Body3dPiecePose *pose, Vector3d out_corners[2 * BODY3D_MAX_HULL_POINTS]);
 
 // A box or hull piece's footprint in its own x, y (counter-clockwise, centroid at 0, 0): a hull's hull_points, or a box's
-// four corners (-x -y, +x -y, +x +y, -x +y). Returns the corner count (0 for a sphere, which has none). Its corners
+// four corners (-x -y, +x -y, +x +y, -x +y). Returns the corner count (0 for a sphere or a convex piece, which have
+// none: a convex piece is not a prism). Its corners
 // stand from -half_extents.z to +half_extents.z along the piece's own z, so a box reads as a four-cornered hull.
 int Body3d_PieceFootprint(const Body3dPiece *piece, Vector2d out_points[BODY3D_MAX_HULL_POINTS]);
+
+// The outward unit normal of face `face` of a made convex solid, in the piece's own axes (Newell's method over the
+// face's corner loop, so a face whose corners are a hair off one plane still gets a fair normal).
+Vector3d Body3d_ConvexFaceNormal(const Body3dConvex *convex, int face);
 
 // The box round every piece of the body, in its own axes (from its centre of mass).
 void Body3d_LocalBounds(const Body3d *body, Vector3d *out_min, Vector3d *out_max);

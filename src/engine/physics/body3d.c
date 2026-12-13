@@ -125,6 +125,331 @@ static Basis3d ParallelAxisTerm(Vector3d d)
                      {-(d.x * d.z), -(d.y * d.z), dd - (d.z * d.z)}};
 }
 
+// ---- Convex pieces: the 3D convex hull and its mass properties ------------------------------------------------------
+
+// The plane through three points (unit normal `n` and offset dot(n, p) = d); false when they are (nearly) in a line.
+static bool PlaneOfPoints(Vector3d a, Vector3d b, Vector3d c, Vector3d *out_n, float *out_d)
+{
+    Vector3d n = VectorCross_3d(VectorDiff_3d(b, a), VectorDiff_3d(c, a));
+    float length = VectorMagnitude_3d(n);
+    if (!(length > 1e-12f))
+    {
+        return false;
+    }
+    *out_n = VectorScale_3d(n, 1.0f / length);
+    *out_d = VectorDot_3d(*out_n, a);
+    return true;
+}
+
+// Order the face corners `ids` (count of them, all on the plane with outward normal `n`) counter-clockwise seen from
+// outside, keeping only true corners: their 2D convex hull in the plane (u, v = n x u), so a point inside the face or
+// part way along one of its edges is dropped. Returns the corner count (written back into `ids`).
+static int OrderFaceCorners(const Vector3d *points, int *ids, int count, Vector3d n)
+{
+    // A basis of the plane: u along any direction not parallel to n, v = n x u (counter-clockwise about n).
+    Vector3d helper = (fabsf(n.x) < 0.9f) ? (Vector3d){1.0f, 0.0f, 0.0f} : (Vector3d){0.0f, 1.0f, 0.0f};
+    Vector3d u = VectorNormalize_3d(VectorCross_3d(helper, n));
+    Vector3d v = VectorCross_3d(n, u);
+    Vector2d flat[BODY3D_MAX_CONVEX_POINTS];
+    Vector2d hull[BODY3D_MAX_CONVEX_POINTS];
+    for (int i = 0; i < count; i++)
+    {
+        flat[i] = (Vector2d){VectorDot_3d(points[ids[i]], u), VectorDot_3d(points[ids[i]], v)};
+    }
+    int corners = ConvexHull2d(flat, count, hull);
+    // Map each hull corner back to its point (the hull copies the 2D points exactly).
+    int ordered[BODY3D_MAX_CONVEX_POINTS];
+    for (int k = 0; k < corners; k++)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            if (flat[i].x == hull[k].x && flat[i].y == hull[k].y)
+            {
+                ordered[k] = ids[i];
+                break;
+            }
+        }
+    }
+    for (int k = 0; k < corners; k++)
+    {
+        ids[k] = ordered[k];
+    }
+    return corners;
+}
+
+// Build the solid of a convex piece from its corners (`convex->points`, point_count of them): the 3D convex hull,
+// found by testing every plane through three points for one with all the points on one side (at most 24 points, so
+// the 2,024 triples are cheap, and this runs only when a piece is made). Planes found more than once are one face;
+// each face's corners are put in order (OrderFaceCorners); corners on no face are dropped and the rest renumbered;
+// edges are read off the face loops and grouped by direction. Duplicate points (within a hair) are merged first. False
+// when the points span no volume (fewer than four, or all in one plane) or the limits are passed.
+static bool BuildConvexSolid(Body3dConvex *convex)
+{
+    // Merge duplicate points; the tolerance follows the points' spread.
+    Vector3d points[BODY3D_MAX_CONVEX_POINTS];
+    int count = 0;
+    float spread = 0.0f;
+    for (int i = 0; i < convex->point_count; i++)
+    {
+        spread = fmaxf(spread, VectorMagnitude_3d(VectorDiff_3d(convex->points[i], convex->points[0])));
+    }
+    const float eps = fmaxf(spread, 1e-3f) * 1e-4f;
+    for (int i = 0; i < convex->point_count && i < BODY3D_MAX_CONVEX_POINTS; i++)
+    {
+        bool duplicate = false;
+        for (int k = 0; k < count && !duplicate; k++)
+        {
+            duplicate = VectorMagnitude_3d(VectorDiff_3d(points[k], convex->points[i])) < eps;
+        }
+        if (!duplicate && Vector3dIsFinite(convex->points[i]))
+        {
+            points[count++] = convex->points[i];
+        }
+    }
+    if (count < 4)
+    {
+        return false;
+    }
+
+    // Every supporting plane (all points on its inner side), once each.
+    Vector3d face_n[BODY3D_MAX_CONVEX_FACES];
+    float face_d[BODY3D_MAX_CONVEX_FACES];
+    int faces = 0;
+    for (int i = 0; i < count; i++)
+    {
+        for (int j = i + 1; j < count; j++)
+        {
+            for (int k = j + 1; k < count; k++)
+            {
+                Vector3d n;
+                float d;
+                if (!PlaneOfPoints(points[i], points[j], points[k], &n, &d))
+                {
+                    continue;
+                }
+                bool above = false, below = false;
+                for (int m = 0; m < count && !(above && below); m++)
+                {
+                    float s = VectorDot_3d(n, points[m]) - d;
+                    above = above || s > eps;
+                    below = below || s < -eps;
+                }
+                if (above && below)
+                {
+                    continue; // Points on both sides: not a face
+                }
+                if (above)
+                {
+                    n = VectorScale_3d(n, -1.0f); // Outward is away from the points
+                    d = -d;
+                }
+                bool known = false;
+                for (int f = 0; f < faces && !known; f++)
+                {
+                    known = VectorDot_3d(face_n[f], n) > 1.0f - 1e-5f && fabsf(face_d[f] - d) < eps * 4.0f;
+                }
+                if (!known)
+                {
+                    if (faces >= BODY3D_MAX_CONVEX_FACES)
+                    {
+                        return false;
+                    }
+                    face_n[faces] = n;
+                    face_d[faces] = d;
+                    faces++;
+                }
+            }
+        }
+    }
+    if (faces < 4)
+    {
+        return false; // Flat: no volume
+    }
+
+    // Each face's corners in order, then the corners used, renumbered.
+    int loop[BODY3D_MAX_CONVEX_FACES][BODY3D_MAX_CONVEX_POINTS];
+    int loop_count[BODY3D_MAX_CONVEX_FACES];
+    int used_faces = 0;
+    for (int f = 0; f < faces; f++)
+    {
+        int ids[BODY3D_MAX_CONVEX_POINTS];
+        int on = 0;
+        for (int m = 0; m < count; m++)
+        {
+            if (fabsf(VectorDot_3d(face_n[f], points[m]) - face_d[f]) <= eps * 4.0f)
+            {
+                ids[on++] = m;
+            }
+        }
+        on = (on >= 3) ? OrderFaceCorners(points, ids, on, face_n[f]) : 0;
+        if (on >= 3)
+        {
+            for (int k = 0; k < on; k++)
+            {
+                loop[used_faces][k] = ids[k];
+            }
+            loop_count[used_faces++] = on;
+        }
+    }
+    int remap[BODY3D_MAX_CONVEX_POINTS];
+    for (int m = 0; m < count; m++)
+    {
+        remap[m] = -1;
+    }
+    Body3dConvex made = {0};
+    for (int f = 0; f < used_faces; f++)
+    {
+        for (int k = 0; k < loop_count[f]; k++)
+        {
+            int m = loop[f][k];
+            if (remap[m] < 0)
+            {
+                remap[m] = made.point_count;
+                made.points[made.point_count++] = points[m];
+            }
+        }
+    }
+    // Faces and edges (each edge from the loop that runs it from its lower-numbered corner, so once).
+    int index = 0;
+    for (int f = 0; f < used_faces; f++)
+    {
+        if (index + loop_count[f] > 2 * BODY3D_MAX_CONVEX_EDGES)
+        {
+            return false;
+        }
+        made.face_first[made.face_count++] = (unsigned char)index;
+        for (int k = 0; k < loop_count[f]; k++)
+        {
+            const int a = remap[loop[f][k]];
+            const int b = remap[loop[f][(k + 1) % loop_count[f]]];
+            made.face_index[index++] = (unsigned char)a;
+            bool known = false;
+            for (int e = 0; e < made.edge_count && !known; e++)
+            {
+                known = (made.edge_v0[e] == a && made.edge_v1[e] == b) || (made.edge_v0[e] == b && made.edge_v1[e] == a);
+            }
+            if (!known)
+            {
+                if (made.edge_count >= BODY3D_MAX_CONVEX_EDGES)
+                {
+                    return false;
+                }
+                made.edge_v0[made.edge_count] = (unsigned char)a;
+                made.edge_v1[made.edge_count] = (unsigned char)b;
+                made.edge_count++;
+            }
+        }
+    }
+    made.face_first[made.face_count] = (unsigned char)index;
+    // Direction groups: an edge joins the first group whose first edge it runs parallel to (within about 0.06 deg).
+    int group_rep[BODY3D_MAX_CONVEX_EDGES];
+    for (int e = 0; e < made.edge_count; e++)
+    {
+        const Vector3d dir = VectorNormalize_3d(VectorDiff_3d(made.points[made.edge_v1[e]], made.points[made.edge_v0[e]]));
+        int group = -1;
+        for (int g = 0; g < made.group_count && group < 0; g++)
+        {
+            const int r = group_rep[g];
+            const Vector3d rep = VectorNormalize_3d(VectorDiff_3d(made.points[made.edge_v1[r]], made.points[made.edge_v0[r]]));
+            group = (VectorMagnitude_3d(VectorCross_3d(dir, rep)) < 1e-3f) ? g : -1;
+        }
+        if (group < 0)
+        {
+            group = made.group_count++;
+            group_rep[group] = e;
+        }
+        made.edge_group[e] = (unsigned char)group;
+    }
+    *convex = made;
+    return true;
+}
+
+Vector3d Body3d_ConvexFaceNormal(const Body3dConvex *convex, int face)
+{
+    // Newell's method: the sum over the loop's edges of the cross products' parts, which is the loop's area vector.
+    Vector3d n = ZERO_VECTOR_3D;
+    const int first = convex->face_first[face];
+    const int count = convex->face_first[face + 1] - first;
+    for (int k = 0; k < count; k++)
+    {
+        const Vector3d a = convex->points[convex->face_index[first + k]];
+        const Vector3d b = convex->points[convex->face_index[first + ((k + 1) % count)]];
+        n.x += (a.y - b.y) * (a.z + b.z);
+        n.y += (a.z - b.z) * (a.x + b.x);
+        n.z += (a.x - b.x) * (a.y + b.y);
+    }
+    return VectorNormalize_3d(n);
+}
+
+// The volume, centre and inertia per unit of mass (about that centre, in the piece's axes) of a made convex solid, by
+// splitting it into tetrahedra from a point inside it (the corners' mean) to each face's triangle fan. For a
+// tetrahedron with one corner at the origin and the others at w1, w2, w3, the second moment (covariance) matrix is
+// det(w1 w2 w3) / 120 (sum w_i w_i^T + (sum w_i)(sum w_i)^T); summed, moved to the centre of mass (C - V m m^T), the
+// inertia per unit volume is trace(C) E - C, and per unit mass that over V. False for a solid with no volume.
+static bool ConvexMassProperties(const Body3dConvex *convex, float *out_volume, Vector3d *out_centre,
+                                 Basis3d *out_unit_inertia)
+{
+    Vector3d inside = ZERO_VECTOR_3D;
+    for (int i = 0; i < convex->point_count; i++)
+    {
+        inside = VectorSum_3d(inside, convex->points[i]);
+    }
+    inside = VectorScale_3d(inside, 1.0f / (float)convex->point_count);
+    float volume = 0.0f;
+    Vector3d first_moment = ZERO_VECTOR_3D;
+    float c[3][3] = {{0}};
+    for (int f = 0; f < convex->face_count; f++)
+    {
+        const int first = convex->face_first[f];
+        const int count = convex->face_first[f + 1] - first;
+        const Vector3d p0 = VectorDiff_3d(convex->points[convex->face_index[first]], inside);
+        for (int k = 1; k + 1 < count; k++)
+        {
+            const Vector3d p1 = VectorDiff_3d(convex->points[convex->face_index[first + k]], inside);
+            const Vector3d p2 = VectorDiff_3d(convex->points[convex->face_index[first + k + 1]], inside);
+            const float det = VectorDot_3d(p0, VectorCross_3d(p1, p2)); // Six times the (outward-wound) volume
+            volume += det / 6.0f;
+            const Vector3d sum = VectorSum_3d(VectorSum_3d(p0, p1), p2);
+            first_moment = VectorSum_3d(first_moment, VectorScale_3d(sum, det / 24.0f));
+            const float w[3][3] = {{p0.x, p0.y, p0.z}, {p1.x, p1.y, p1.z}, {p2.x, p2.y, p2.z}};
+            const float s[3] = {sum.x, sum.y, sum.z};
+            for (int r = 0; r < 3; r++)
+            {
+                for (int q = 0; q < 3; q++)
+                {
+                    float term = s[r] * s[q];
+                    for (int v = 0; v < 3; v++)
+                    {
+                        term += w[v][r] * w[v][q];
+                    }
+                    c[r][q] += det * term / 120.0f;
+                }
+            }
+        }
+    }
+    if (!(volume > 1e-9f) || !isfinite(volume))
+    {
+        return false;
+    }
+    const Vector3d m = VectorScale_3d(first_moment, 1.0f / volume); // Centre of mass, from `inside`
+    const float mv[3] = {m.x, m.y, m.z};
+    for (int r = 0; r < 3; r++)
+    {
+        for (int q = 0; q < 3; q++)
+        {
+            c[r][q] -= volume * mv[r] * mv[q];
+        }
+    }
+    const float trace = c[0][0] + c[1][1] + c[2][2];
+    // Inertia per unit mass: (trace E - C) / V; Basis3d columns are basis_u, v, w (the matrix is symmetric).
+    *out_unit_inertia = (Basis3d){{(trace - c[0][0]) / volume, -c[1][0] / volume, -c[2][0] / volume},
+                                  {-c[0][1] / volume, (trace - c[1][1]) / volume, -c[2][1] / volume},
+                                  {-c[0][2] / volume, -c[1][2] / volume, (trace - c[2][2]) / volume}};
+    *out_volume = volume;
+    *out_centre = VectorSum_3d(inside, m);
+    return true;
+}
+
 // One piece as Body3d_Make prepares it: checked, its orientation made unit length, a hull's footprint made convex and
 // centred (the centring moved into the offset), its reach filled in, and its volume and inertia per unit of mass about
 // its own centre in its own axes. False when the piece is unusable.
@@ -150,6 +475,37 @@ static bool PreparePiece(const Body3dPiece *in, Body3dPiece *out, float *out_vol
         const float i = 0.4f * h.x * h.x;
         *out_volume = (4.0f / 3.0f) * PI * h.x * h.x * h.x;
         *out_unit_inertia = DiagonalBasis((Vector3d){i, i, i});
+        return true;
+    }
+    case BODY3D_SHAPE_CONVEX:
+    {
+        // The hull of its corners, centred on its centre of mass (the centring moved into the offset, so its corners
+        // stay where they were in the body), its reach along each own axis as its half extents.
+        out->convex.point_count = (in->convex.point_count < BODY3D_MAX_CONVEX_POINTS) ? in->convex.point_count
+                                                                                      : BODY3D_MAX_CONVEX_POINTS;
+        for (int i = 0; i < out->convex.point_count; i++)
+        {
+            out->convex.points[i] = in->convex.points[i];
+        }
+        Vector3d centre;
+        if (!BuildConvexSolid(&out->convex) || !ConvexMassProperties(&out->convex, out_volume, &centre, out_unit_inertia))
+        {
+            return false;
+        }
+        // A solid already centred (a saved piece's) is left as it is, as a hull's footprint is.
+        if (VectorMagnitude_3d(centre) < 1e-5f)
+        {
+            centre = ZERO_VECTOR_3D;
+        }
+        Vector3d reach = ZERO_VECTOR_3D;
+        for (int i = 0; i < out->convex.point_count; i++)
+        {
+            Vector3d *p = &out->convex.points[i];
+            *p = VectorDiff_3d(*p, centre);
+            reach = (Vector3d){fmaxf(reach.x, fabsf(p->x)), fmaxf(reach.y, fabsf(p->y)), fmaxf(reach.z, fabsf(p->z))};
+        }
+        out->half_extents = reach;
+        out->offset = VectorSum_3d(out->offset, Quaternion_RotateVector(out->orientation, centre));
         return true;
     }
     case BODY3D_SHAPE_BOX:
@@ -418,6 +774,15 @@ float Body3d_PieceRadius(const Body3dPiece *piece)
         }
         return sqrtf(reach_sq + (piece->half_extents.z * piece->half_extents.z));
     }
+    if (piece->shape == BODY3D_SHAPE_CONVEX)
+    {
+        float reach = 0.0f;
+        for (int i = 0; i < piece->convex.point_count; i++)
+        {
+            reach = fmaxf(reach, VectorMagnitude_3d(piece->convex.points[i]));
+        }
+        return reach;
+    }
     return VectorMagnitude_3d(piece->half_extents);
 }
 
@@ -441,7 +806,8 @@ Body3dPiecePose Body3d_PiecePose(const Body3d *body, int index)
         .orientation = Quaternion_Multiply(body->orientation, piece->orientation),
         .half_extents = piece->half_extents,
         .hull_count = piece->hull_count,
-        .hull_points = piece->hull_points};
+        .hull_points = piece->hull_points,
+        .convex = &piece->convex};
 }
 
 int Body3d_PieceFootprint(const Body3dPiece *piece, Vector2d out_points[BODY3D_MAX_HULL_POINTS])
@@ -487,6 +853,14 @@ int Body3d_PoseCorners(const Body3dPiecePose *pose, Vector3d out_corners[2 * BOD
         }
         return 8;
     }
+    if (pose->shape == BODY3D_SHAPE_CONVEX)
+    {
+        for (int i = 0; i < pose->convex->point_count; i++)
+        {
+            out_corners[i] = VectorSum_3d(pose->position, Basis3d_MultiplyVector(r, pose->convex->points[i]));
+        }
+        return pose->convex->point_count;
+    }
     if (pose->shape != BODY3D_SHAPE_HULL)
     {
         return 0;
@@ -514,7 +888,7 @@ void Body3d_LocalBounds(const Body3d *body, Vector3d *out_min, Vector3d *out_max
         const Body3dPiece *piece = &body->pieces[i];
         const Body3dPiecePose pose = {.shape = piece->shape, .position = piece->offset, .orientation = piece->orientation,
                                       .half_extents = piece->half_extents, .hull_count = piece->hull_count,
-                                      .hull_points = piece->hull_points};
+                                      .hull_points = piece->hull_points, .convex = &piece->convex};
         Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
         int count = Body3d_PoseCorners(&pose, corners);
         if (count == 0)
@@ -582,6 +956,13 @@ bool Body3d_ScaleParams(Body3dParams *params, Vector3d scale)
         case BODY3D_SHAPE_BOX:
             piece->half_extents = (Vector3d){piece->half_extents.x * k[0], piece->half_extents.y * k[1],
                                              piece->half_extents.z * k[2]};
+            break;
+        case BODY3D_SHAPE_CONVEX:
+            for (int c = 0; c < piece->convex.point_count; c++)
+            {
+                const Vector3d q = piece->convex.points[c];
+                piece->convex.points[c] = (Vector3d){q.x * k[0], q.y * k[1], q.z * k[2]};
+            }
             break;
         default:
             for (int c = 0; c < piece->hull_count; c++)

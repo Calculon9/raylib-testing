@@ -14,6 +14,7 @@ BODY 3D FIELDS MODULE (implementation)
 #include "colour/colour.h"          // Colour_ParseText / Colour_FormatText (the LOOK colours)
 #include "physics/newtonoid.h"     // NEWTONOID_MAX_EMISSIVE
 #include "common/common.h"        // PI (the turns are shown in degrees)
+#include "math/geometry.h"            // ConvexHull_2d (a convex piece made a prism)
 #include "entities/entity_registry.h" // EntityRegistry_GetMesh (a reshaped body's mesh is kept in place)
 
 // Degrees per radian, for the TURN field.
@@ -120,6 +121,10 @@ static BindingValue Body3dFields_Query(int key)
         {
             snprintf(s_shape_text, sizeof s_shape_text, "Hull (%d corners)", body->pieces[0].hull_count);
         }
+        else if (body->pieces[0].shape == BODY3D_SHAPE_CONVEX)
+        {
+            snprintf(s_shape_text, sizeof s_shape_text, "Convex (%d corners)", body->pieces[0].convex.point_count);
+        }
         else
         {
             snprintf(s_shape_text, sizeof s_shape_text, "%s", body->pieces[0].shape == BODY3D_SHAPE_BOX ? "Box" : "Sphere");
@@ -127,7 +132,7 @@ static BindingValue Body3dFields_Query(int key)
         return (BindingValue){.type = BIND_STRING, .as.s = s_shape_text};
     case BODY3D_FIELD_PIECE:
     {
-        static const char *const names[BODY3D_SHAPE_COUNT] = {"sphere", "box", "hull"};
+        static const char *const names[BODY3D_SHAPE_COUNT] = {"sphere", "box", "hull", "convex"};
         const int piece = Body3dFields_SelectedPiece(body);
         snprintf(s_piece_text, sizeof s_piece_text, "Piece %d of %d: %s", piece + 1, body->piece_count,
                  names[body->pieces[piece].shape]);
@@ -213,6 +218,20 @@ static bool ResizePiece(Body3dPiece *piece, Vector3d size)
     case BODY3D_SHAPE_BOX:
         piece->half_extents = half;
         return true;
+    case BODY3D_SHAPE_CONVEX:
+    {
+        // Scale the corners about the piece's centre by the ratio of new to old reach on each axis.
+        const Vector3d old = piece->half_extents;
+        const Vector3d k = {(old.x > 0.0f) ? half.x / old.x : 1.0f, (old.y > 0.0f) ? half.y / old.y : 1.0f,
+                            (old.z > 0.0f) ? half.z / old.z : 1.0f};
+        for (int i = 0; i < piece->convex.point_count; i++)
+        {
+            const Vector3d q = piece->convex.points[i];
+            piece->convex.points[i] = (Vector3d){q.x * k.x, q.y * k.y, q.z * k.z};
+        }
+        piece->half_extents = half;
+        return true;
+    }
     default:
     {
         // Scale the footprint about its centroid (at 0, 0) by the ratio of new to old reach on each axis.
@@ -284,8 +303,66 @@ bool Body3dFields_SetPieceShape(Body3dShape shape)
     {
         return true;
     }
-    const Vector3d h = piece->half_extents; // A hull's x, y are its reach: the box round its footprint
-    if (shape == BODY3D_SHAPE_SPHERE)
+    const Vector3d h = piece->half_extents; // A hull's and a convex piece's are their reach: the box round them
+    if (shape == BODY3D_SHAPE_CONVEX)
+    {
+        // A convex solid of the piece's own corners: a box's 8, a hull's footprint at both ends (its corners taken
+        // evenly down to 12 when it has more, so there are at most 24), or for a ball 18 points round it (the six axis
+        // directions and the twelve between pairs of them).
+        Body3dConvex *convex = &piece->convex;
+        convex->point_count = 0;
+        if (piece->shape == BODY3D_SHAPE_HULL)
+        {
+            const int n = piece->hull_count;
+            const int kept = (n > BODY3D_MAX_CONVEX_POINTS / 2) ? BODY3D_MAX_CONVEX_POINTS / 2 : n;
+            for (int i = 0; i < kept; i++)
+            {
+                const Vector2d q = piece->hull_points[(i * n) / kept];
+                convex->points[convex->point_count++] = (Vector3d){q.x, q.y, -h.z};
+                convex->points[convex->point_count++] = (Vector3d){q.x, q.y, h.z};
+            }
+        }
+        else if (piece->shape == BODY3D_SHAPE_BOX)
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                convex->points[convex->point_count++] =
+                    (Vector3d){(i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z};
+            }
+        }
+        else
+        {
+            const float r = h.x;
+            const float d = r * 0.70710678f;
+            const Vector3d round[18] = {{r, 0, 0}, {-r, 0, 0}, {0, r, 0}, {0, -r, 0}, {0, 0, r}, {0, 0, -r},
+                                        {d, d, 0}, {d, -d, 0}, {-d, d, 0}, {-d, -d, 0}, {d, 0, d}, {d, 0, -d},
+                                        {-d, 0, d}, {-d, 0, -d}, {0, d, d}, {0, d, -d}, {0, -d, d}, {0, -d, -d}};
+            for (int i = 0; i < 18; i++)
+            {
+                convex->points[convex->point_count++] = round[i];
+            }
+        }
+    }
+    else if (piece->shape == BODY3D_SHAPE_CONVEX && shape == BODY3D_SHAPE_HULL)
+    {
+        // From a convex solid to a prism: its corners seen along its own z, wrapped, as the footprint (through its
+        // reach along z).
+        Vector2d flat[BODY3D_MAX_CONVEX_POINTS];
+        for (int i = 0; i < piece->convex.point_count; i++)
+        {
+            flat[i] = (Vector2d){piece->convex.points[i].x, piece->convex.points[i].y};
+        }
+        int count = ConvexHull_2d(flat, piece->convex.point_count, piece->hull_points);
+        if (count > BODY3D_MAX_HULL_POINTS)
+        {
+            count = BODY3D_MAX_HULL_POINTS; // (A hull of at most 24 corners keeps its first 16; still convex)
+        }
+        piece->hull_count = count;
+        piece->half_extents = (Vector3d){0.0f, 0.0f, h.z};
+        piece->shape = shape;
+        return Body3dFields_RebuildInPlace(body, &params);
+    }
+    else if (shape == BODY3D_SHAPE_SPHERE)
     {
         // The ball round the shape's largest half size.
         const float radius = fmaxf(h.x, fmaxf(h.y, h.z));

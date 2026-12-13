@@ -2190,6 +2190,7 @@ static void StateManager_RegisterElements(UIElement *root)
         {"sm_piece_shape_sphere", BODY3D_SHAPE_SPHERE},
         {"sm_piece_shape_box", BODY3D_SHAPE_BOX},
         {"sm_piece_shape_hull", BODY3D_SHAPE_HULL},
+        {"sm_piece_shape_convex", BODY3D_SHAPE_CONVEX},
     };
     for (size_t i = 0; i < ARRAY_COUNT(s_piece_shape_chips); i++)
     {
