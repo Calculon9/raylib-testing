@@ -46,22 +46,31 @@ const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 // ---- Patterns -------------------------------------------------------------------------------------------------
 
 // 2x2 Bayer matrix [[0,2],[3,1]] / 4, evaluated arithmetically because GLSL ES 100 has no array initialisers.
-float bayer2(vec2 p)
+// The raw index in [0, 1) (0, 1/4, 2/4, 3/4); the dither functions below centre it.
+float bayer2Raw(vec2 p)
 {
     p = mod(p, 2.0);
     return (p.x * 2.0 + p.y * 3.0 - p.x * p.y * 4.0) / 4.0;
 }
 
-// Larger Bayer thresholds, each built from the 2x2 one: the fine pattern weighted by the coarse position. In [0, 1).
-float bayer4(vec2 p)
+// Larger Bayer indices, each built from the 2x2 one: the fine pattern weighted by the coarse position (the classic
+// recursive construction, so bayer4Raw is the familiar [[0,8,2,10],[12,4,14,6],[3,11,1,9],[15,7,13,5]] / 16).
+float bayer4Raw(vec2 p)
 {
-    return (4.0 * bayer2(p) + bayer2(floor(p / 2.0))) / 4.0;
+    return (4.0 * bayer2Raw(p) + bayer2Raw(floor(p / 2.0))) / 4.0;
 }
 
-float bayer8(vec2 p)
+float bayer8Raw(vec2 p)
 {
-    return (4.0 * bayer2(p) + bayer4(floor(p / 2.0))) / 4.0;
+    return (4.0 * bayer2Raw(p) + bayer4Raw(floor(p / 2.0))) / 4.0;
 }
+
+// Bayer thresholds for an n x n grid: the index plus half of one of its n^2 steps, so the values sit in the middle of
+// their steps and average exactly 0.5 (without it a 2x2 grid averages 0.375 and darkens every dithered colour by an
+// eighth of a level).
+float bayer2(vec2 p) { return bayer2Raw(p) + 0.5 / 4.0; }
+float bayer4(vec2 p) { return bayer4Raw(p) + 0.5 / 16.0; }
+float bayer8(vec2 p) { return bayer8Raw(p) + 0.5 / 64.0; }
 
 // Interleaved gradient noise: an even, irregular threshold per cell, cheap and texture-free. In [0, 1). It is a
 // structured pattern (faint diagonal order), so it must never be slid a fixed step per frame: that shows as a wave.
@@ -93,21 +102,25 @@ vec2 rotate(vec2 p, float angle)
     return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
 }
 
-// The dither threshold (0 .. 1) of retro pixel `cell`. Low thresholds round down first, so the halftone, lines and
-// crosshatch patterns (low at their centres) grow dark marks as the colour darkens. With a rate the pattern moves on
-// that many times a second.
+// The dither threshold (0 .. 1) of cell `cell` (a retro pixel, or a window pixel on the screen grid). Low thresholds
+// round down first, so the halftone, lines and crosshatch patterns (low at their centres) grow dark marks as the colour
+// darkens. With a rate the pattern changes that many times a second: it JUMPS to a random place each change (every
+// pattern is regular, so moving it a fixed step per change would read as the whole pattern sliding, a "rain" of
+// checks or dots, rather than as a dither that flickers in place).
 float ditherThreshold(vec2 cell)
 {
     float type = uDitherSet.x;
     float scale = max(uDitherSet.y, 1.0);
     float frame = (uDitherSet.z > 0.0) ? floor(uTime * uDitherSet.z) : 0.0;
-    vec2 p = floor(cell / scale) + vec2(frame * 3.0, frame * 5.0);
+    vec2 jump = (uDitherSet.z > 0.0) ? frameJump(mod(frame, 1024.0)) : vec2(0.0);
+    vec2 p = floor(cell / scale) + jump;
     if (type < 0.5) { return bayer2(p); }
     if (type < 1.5) { return bayer4(p); }
     if (type < 2.5) { return bayer8(p); }
-    if (type < 3.5) { return noise(floor(cell / scale) + frameJump(mod(frame, 1024.0))); } // Jumps, never slides
+    if (type < 3.5) { return noise(p); }
 
-    vec2 q = rotate(cell / scale + vec2(frame * 0.37, frame * 0.61), uDitherSet.w) / PATTERN_PERIOD;
+    // The drawn patterns jump too: to a random place within their period (0 .. PATTERN_PERIOD cells), not a slide.
+    vec2 q = rotate(cell / scale + jump * (PATTERN_PERIOD / 256.0), uDitherSet.w) / PATTERN_PERIOD;
     if (type < 4.5) { return length(fract(q) - 0.5) * 1.41421; }   // Halftone: distance from the dot centre
     if (type < 5.5) { return abs(fract(q.y) - 0.5) * 2.0; }         // Lines: distance from the line
     return min(abs(fract(q.x + q.y) - 0.5), abs(fract(q.x - q.y) - 0.5)) * 2.0; // Crosshatch: the nearer line
