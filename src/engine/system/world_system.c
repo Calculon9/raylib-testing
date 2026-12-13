@@ -36,6 +36,7 @@
 #include "persistence/scene_io.h" // SceneIO_Service, SceneIO_RequestSave (Ctrl+S)
 #include "editor/undo.h"          // Undo and redo (Ctrl+Z / Ctrl+Y), their service point and edit hooks
 #include "system/player_system.h" // Play mode (Ctrl+P)
+#include "editor/transform_gizmo.h"   // L: the transform tool's world / local axes
 #include "world/world3d.h"        // 3D worlds: World3d_Update, 3D bodies
 #include "system/entities/damage_system.h" // DamageSystem_UpdateWorld3d (3D worlds' hits)
 #include "system/entities/launcher_system.h" // LauncherSystem_UpdateWorld3d
@@ -1219,6 +1220,13 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
     if (input->ctrl_down && IsKeyDown(KEY_LEFT_ALT) && IsKeyPressed(KEY_R) && G_UIState.focused_element == NULL)
     {
         SceneIO_RequestSelfCheck();
+    }
+    // L switches the transform tool between world and local axes while it is on (same focus guard).
+    if (!input->ctrl_down && IsKeyPressed(KEY_L) && G_UIState.focused_element == NULL &&
+        TransformGizmo_GetMode() != TRANSFORM_GIZMO_OFF)
+    {
+        TransformGizmo_ToggleSpace();
+        SceneIO_SetStatus(TransformGizmo_IsLocal() ? "Transform: local axes" : "Transform: world axes");
     }
     // Ctrl+P enters play mode on the selected 3D body (system/player_system.h; it leaves with Esc or Ctrl+P, handled
     // there, since play mode skips this stage). Same focus guard.

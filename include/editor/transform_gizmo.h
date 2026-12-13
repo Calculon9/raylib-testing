@@ -11,6 +11,12 @@ arrow seen end-on (shorter than a few pixels on screen, such as z under a flat c
 ROTATE: a ring about each axis (a 3D body: x, y and z; a 2D entity turns only about z, the up axis). Dragging a ring
 turns the object about that axis through its centre by the angle the pointer sweeps round it.
 Ctrl while dragging snaps: moves to whole quarters of a world unit, turns to 15 degrees.
+L switches the handles between WORLD axes and the primary object's LOCAL axes (an arrow then moves along the object's
+own x, y or z, a ring turns it about its own axis, and the square moves it across its own x-y plane).
+SEVERAL OBJECTS: the handles sit on the selection's primary object, and a drag carries every other selected entity or
+body in the same world along (up to GIZMO_MAX_MEMBERS): a move shifts them all by the same offset, a turn swings them
+all round the primary's centre and turns each by the same amount (a 2D entity only turns about the up axis; about x or
+y it is only swung round). Selected objects in other worlds are left where they are.
 *
 Everything is worked in the object's world's local 3D space (x, y across, z up), the space both kinds share: a body's
 position and a 2D entity's anchor and height. The pointer's ray is taken into that space (World3d_RayToLocal, which
@@ -39,6 +45,11 @@ typedef enum TransformGizmoMode
 // The current mode, and stepping it OFF -> MOVE -> ROTATE -> OFF (the toolbar button; a drag in progress is dropped).
 TransformGizmoMode TransformGizmo_GetMode(void);
 void TransformGizmo_CycleMode(void);
+
+// The handles' space: WORLD (the world's x, y and z; the default) or LOCAL (the primary object's own axes: a body's
+// turned axes, a 2D entity's turn about z). L switches it while the tool is on (not mid-drag).
+bool TransformGizmo_IsLocal(void);
+void TransformGizmo_ToggleSpace(void);
 
 // The tool's input for one frame: a press on a handle grabs it (CAPTURED), holding drags it, the release lets it go
 // (HANDLED). IGNORED when it is off, nothing is selected or the press is not on a handle, so selection and the other

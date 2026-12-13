@@ -46,7 +46,21 @@ typedef struct GizmoTarget
     Newtonoid2d *entity;   // A 2D entity (!is_body)
     Vector3d centre;       // World-local: a body's position, an entity's (anchor x, anchor y, height)
     float length;          // The handles' length in world-local units (GIZMO_SCREEN_LENGTH on screen)
+    Vector3d axes[3];      // The handles' x, y and z: the world's, or in LOCAL space the object's own (unit, world-local)
 } GizmoTarget;
+
+// Most selected objects one drag carries along with the primary (each body move is a queued command).
+#define GIZMO_MAX_MEMBERS 64
+
+// One selected object a drag moves or turns, as it stood at the grab.
+typedef struct GizmoMember
+{
+    EntityId id;
+    bool is_body;
+    Vector3d start_centre;
+    Quaternion3d start_orientation; // A body
+    float start_rotation;           // An entity (radians about z)
+} GizmoMember;
 
 // A drag in progress: the handle, the object (by id) and how it stood at the grab, and the grab's own measure
 // (the distance along the arrow, the point on the plane, or the angle round the ring).
@@ -62,9 +76,14 @@ typedef struct GizmoDrag
     Vector3d grab_point;            // MOVE plane: the grab's point on the level plane
     float last_angle;               // ROTATE: the pointer's angle round the ring last frame
     float swept;                    // ROTATE: the angle swept since the grab (unwrapped, so it can pass a half turn)
+    Vector3d axes[3];               // The handles' axes at the grab (the drag measures along these)
+    World2d *world;                 // The primary's world (only members in it are carried along)
+    GizmoMember members[GIZMO_MAX_MEMBERS]; // The primary first, then the rest of the selection in that world
+    int member_count;
 } GizmoDrag;
 
 static TransformGizmoMode s_mode = TRANSFORM_GIZMO_OFF;
+static bool s_local = false; // LOCAL space: the handles follow the primary object's own axes
 static GizmoDrag s_drag = {.handle = GIZMO_HANDLE_NONE};
 static Vector2d s_pointer = {0.0f, 0.0f}; // The pointer last frame (for the hover colour)
 
@@ -84,6 +103,20 @@ void TransformGizmo_CycleMode(void)
         DragInteraction_ClearCapture(drag);
     }
     s_drag.handle = GIZMO_HANDLE_NONE;
+}
+
+bool TransformGizmo_IsLocal(void)
+{
+    return s_local;
+}
+
+void TransformGizmo_ToggleSpace(void)
+{
+    // Not mid-drag: the drag measures along the axes it grabbed with.
+    if (s_drag.handle == GIZMO_HANDLE_NONE)
+    {
+        s_local = !s_local;
+    }
 }
 
 // ---- Placement ------------------------------------------------------------------------------------------------------
@@ -143,6 +176,23 @@ static bool ResolveTarget(GizmoTarget *out)
     }
     const float per_unit = fmaxf(VectorMagnitude_2d(VectorDiff_2d(px, c)), VectorMagnitude_2d(VectorDiff_2d(py, c)));
     out->length = GIZMO_SCREEN_LENGTH / fmaxf(per_unit, 1e-3f);
+    // The handles' axes: the world's, or in LOCAL space the object's own (a body's turned axes; an entity's turn about z).
+    for (int a = 0; a < 3; a++)
+    {
+        out->axes[a] = s_axes[a];
+    }
+    if (s_local && out->is_body)
+    {
+        const Basis3d own = Quaternion_ToBasis(out->body->orientation);
+        out->axes[0] = own.basis_u;
+        out->axes[1] = own.basis_v;
+        out->axes[2] = own.basis_w;
+    }
+    else if (s_local)
+    {
+        out->axes[0] = VectorNormalize_3d((Vector3d){out->entity->local_axis_x.x, out->entity->local_axis_x.y, 0.0f});
+        out->axes[1] = VectorNormalize_3d((Vector3d){out->entity->local_axis_y.x, out->entity->local_axis_y.y, 0.0f});
+    }
     return true;
 }
 
@@ -157,11 +207,11 @@ static bool HasHandle(const GizmoTarget *target, int handle)
     return handle >= 0 && handle < 3 && (target->is_body || handle == 2);
 }
 
-// The other two axes of axis `axis` (u, v: a ring round it runs from u toward v).
-static void AxesAround(int axis, Vector3d *out_u, Vector3d *out_v)
+// The other two of `axes` beside axis `axis` (u, v: a ring round it runs from u toward v).
+static void AxesAround(const Vector3d axes[3], int axis, Vector3d *out_u, Vector3d *out_v)
 {
-    *out_u = s_axes[(axis + 1) % 3];
-    *out_v = s_axes[(axis + 2) % 3];
+    *out_u = axes[(axis + 1) % 3];
+    *out_v = axes[(axis + 2) % 3];
 }
 
 // The screen outline of a handle as a polyline (`out`, up to GIZMO_RING_SEGMENTS + 1 points; `closed` when the last
@@ -175,7 +225,7 @@ static bool HandleOutline(const GizmoTarget *target, int handle, Vector2d *out, 
     if (s_mode == TRANSFORM_GIZMO_MOVE && handle < 3)
     {
         if (!ProjectPoint(target->world, target->centre, &out[0]) ||
-            !ProjectPoint(target->world, VectorSum_3d(target->centre, VectorScale_3d(s_axes[handle], l)), &out[1]) ||
+            !ProjectPoint(target->world, VectorSum_3d(target->centre, VectorScale_3d(target->axes[handle], l)), &out[1]) ||
             VectorMagnitude_2d(VectorDiff_2d(out[1], out[0])) < GIZMO_MIN_ARROW_PIXELS)
         {
             return false;
@@ -187,10 +237,12 @@ static bool HandleOutline(const GizmoTarget *target, int handle, Vector2d *out, 
     {
         // The square across x and y, from a quarter to two fifths of the arrows' length.
         const float a = 0.25f * l, b = 0.4f * l;
-        const Vector3d corners[4] = {{a, a, 0}, {b, a, 0}, {b, b, 0}, {a, b, 0}};
+        const float along_x[4] = {a, b, b, a};
+        const float along_y[4] = {a, a, b, b};
         for (int i = 0; i < 4; i++)
         {
-            if (!ProjectPoint(target->world, VectorSum_3d(target->centre, corners[i]), &out[i]))
+            const Vector3d corner = VectorSum_3d(VectorScale_3d(target->axes[0], along_x[i]), VectorScale_3d(target->axes[1], along_y[i]));
+            if (!ProjectPoint(target->world, VectorSum_3d(target->centre, corner), &out[i]))
             {
                 return false;
             }
@@ -200,7 +252,7 @@ static bool HandleOutline(const GizmoTarget *target, int handle, Vector2d *out, 
         return true;
     }
     Vector3d u, v;
-    AxesAround(handle, &u, &v);
+    AxesAround(target->axes, handle, &u, &v);
     for (int i = 0; i < GIZMO_RING_SEGMENTS; i++)
     {
         const float t = (2.0f * PI * (float)i) / (float)GIZMO_RING_SEGMENTS;
@@ -326,14 +378,15 @@ static bool AlongArrow(const World2d *world, Vector2d pixel, Vector3d origin, Ve
 
 // The pointer's angle round ring `axis` about `centre` (radians, from u toward v); false when its ray misses the ring's
 // plane (the ring seen edge-on).
-static bool AngleRoundRing(const World2d *world, Vector2d pixel, Vector3d centre, int axis, float *out)
+static bool AngleRoundRing(const World2d *world, Vector2d pixel, Vector3d centre, const Vector3d axes[3], int axis,
+                           float *out)
 {
     Vector3d hit, u, v;
-    if (!RayOnPlane(world, pixel, centre, s_axes[axis], &hit))
+    if (!RayOnPlane(world, pixel, centre, axes[axis], &hit))
     {
         return false;
     }
-    AxesAround(axis, &u, &v);
+    AxesAround(axes, axis, &u, &v);
     const Vector3d offset = VectorDiff_3d(hit, centre);
     *out = atan2f(VectorDot_3d(offset, v), VectorDot_3d(offset, u));
     return true;
@@ -345,25 +398,99 @@ static float Snap(float value, float step)
     return roundf(value / step) * step;
 }
 
-// Put the target at `centre` turned to `orientation` (a body) or `rotation` (an entity, about z), held still: a body
+// Put a member at `centre` turned to `orientation` (a body) or `rotation` (an entity, about z), held still: a body
 // through CMD_MOVE_BODY3D, an entity through its drag's placement with its height and turn set as the Transform card
-// sets them (a height is never below the ground).
-static void ApplyTransform(const GizmoTarget *target, Vector3d centre, Quaternion3d orientation, float rotation)
+// sets them (a height is never below the ground). Nothing when it is gone or has left the drag's world.
+static void PlaceMember(const GizmoMember *member, Vector3d centre, Quaternion3d orientation, float rotation)
 {
-    Undo_NoteEdit(); // The handle drag's step (its press snapshot) is taken by its first move
-    if (target->is_body)
+    if (member->is_body)
     {
-        MoveBody3dCommand move = {.body_id = target->id, .position = centre, .orientation = orientation};
-        EnqueueMoveBody3d(&move);
+        World2d *world = NULL;
+        if (World3d_BodyOfId(member->id, &world) && world == s_drag.world)
+        {
+            MoveBody3dCommand move = {.body_id = member->id, .position = centre, .orientation = orientation};
+            EnqueueMoveBody3d(&move);
+        }
         return;
     }
-    Newtonoid2d *entity = target->entity;
+    EntityId world_id = INVALID_ENTITY_ID;
+    Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, member->id, &world_id);
+    World2d *world = entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
+    if (!entity || world != s_drag.world)
+    {
+        return;
+    }
     entity->rotation = rotation;
     SyncNewtonoidRotation(entity);
     entity->angular_velocity = 0.0f;
     entity->z = fmaxf(centre.z, 0.0f);
     entity->vz = 0.0f;
-    WorldSystem_PlaceEntity(entity, target->world, (Vector2d){centre.x, centre.y});
+    WorldSystem_PlaceEntity(entity, world, (Vector2d){centre.x, centre.y});
+}
+
+// The drag's members: the primary `target` first, then every other selected entity or body in the same world (up to
+// GIZMO_MAX_MEMBERS), each as it stands now.
+static void GatherMembers(const GizmoTarget *target)
+{
+    s_drag.world = target->world;
+    s_drag.member_count = 0;
+    s_drag.members[s_drag.member_count++] = (GizmoMember){
+        .id = target->id, .is_body = target->is_body, .start_centre = target->centre,
+        .start_orientation = target->is_body ? target->body->orientation : IDENTITY_QUATERNION,
+        .start_rotation = target->is_body ? 0.0f : target->entity->rotation};
+    for (int i = 0; i < SelectionSet_Count() && s_drag.member_count < GIZMO_MAX_MEMBERS; i++)
+    {
+        TargetRef ref;
+        if (!SelectionSet_Get(i, &ref) || ref.kind != TARGET_KIND_ENTITY || ref.as.entity == target->id)
+        {
+            continue;
+        }
+        World2d *world = NULL;
+        const Body3d *body = World3d_BodyOfId(ref.as.entity, &world);
+        if (body && world == target->world)
+        {
+            s_drag.members[s_drag.member_count++] = (GizmoMember){.id = body->id, .is_body = true,
+                                                                  .start_centre = body->position,
+                                                                  .start_orientation = body->orientation};
+            continue;
+        }
+        EntityId world_id = INVALID_ENTITY_ID;
+        const Newtonoid2d *entity = body ? NULL : Universe_GetEntityByID(&G_Universe, ref.as.entity, &world_id);
+        if (entity && Universe_GetWorldById(&G_Universe, world_id) == target->world)
+        {
+            s_drag.members[s_drag.member_count++] = (GizmoMember){
+                .id = entity->id, .start_centre = (Vector3d){entity->anchor_position.x, entity->anchor_position.y, entity->z},
+                .start_orientation = IDENTITY_QUATERNION, .start_rotation = entity->rotation};
+        }
+    }
+}
+
+// Move every member by `offset` (world-local), each keeping its turn.
+static void MoveMembers(Vector3d offset)
+{
+    Undo_NoteEdit(); // The handle drag's step (its press snapshot) is taken by its first move
+    for (int i = 0; i < s_drag.member_count; i++)
+    {
+        const GizmoMember *member = &s_drag.members[i];
+        PlaceMember(member, VectorSum_3d(member->start_centre, offset), member->start_orientation, member->start_rotation);
+    }
+}
+
+// Turn every member by `turn` radians about the world-local unit axis `axis` through the primary's centre: each centre
+// swings round it and each body's orientation is turned by it (pre-multiplied, so the turn is about that axis however
+// the body stood). An entity turns only about the up axis, so its own rotation follows the turn's part about z.
+static void TurnMembers(Vector3d axis, float turn)
+{
+    Undo_NoteEdit();
+    const Quaternion3d q = Quaternion_FromAxisAngle(axis, turn);
+    const Vector3d pivot = s_drag.members[0].start_centre;
+    const float about_z = (fabsf(axis.z) > 0.999f) ? (axis.z > 0.0f ? turn : -turn) : 0.0f;
+    for (int i = 0; i < s_drag.member_count; i++)
+    {
+        const GizmoMember *member = &s_drag.members[i];
+        const Vector3d centre = VectorSum_3d(pivot, Quaternion_RotateVector(q, VectorDiff_3d(member->start_centre, pivot)));
+        PlaceMember(member, centre, Quaternion_Multiply(q, member->start_orientation), member->start_rotation + about_z);
+    }
 }
 
 // Begin dragging handle `handle` of `target`, grabbed at `pixel`. False when the grab's measure cannot be taken (the
@@ -373,22 +500,27 @@ static bool BeginDrag(const GizmoTarget *target, int handle, Vector2d pixel)
     GizmoDrag drag = {.handle = handle, .id = target->id, .is_body = target->is_body, .start_centre = target->centre,
                       .start_orientation = target->is_body ? target->body->orientation : IDENTITY_QUATERNION,
                       .start_rotation = target->is_body ? 0.0f : target->entity->rotation};
+    for (int a = 0; a < 3; a++)
+    {
+        drag.axes[a] = target->axes[a];
+    }
     bool ok = false;
     if (s_mode == TRANSFORM_GIZMO_MOVE && handle == GIZMO_HANDLE_PLANE)
     {
-        ok = RayOnPlane(target->world, pixel, target->centre, s_axes[2], &drag.grab_point);
+        ok = RayOnPlane(target->world, pixel, target->centre, drag.axes[2], &drag.grab_point);
     }
     else if (s_mode == TRANSFORM_GIZMO_MOVE)
     {
-        ok = AlongArrow(target->world, pixel, target->centre, s_axes[handle], &drag.grab_along);
+        ok = AlongArrow(target->world, pixel, target->centre, drag.axes[handle], &drag.grab_along);
     }
     else
     {
-        ok = AngleRoundRing(target->world, pixel, target->centre, handle, &drag.last_angle);
+        ok = AngleRoundRing(target->world, pixel, target->centre, drag.axes, handle, &drag.last_angle);
     }
     if (ok)
     {
         s_drag = drag;
+        GatherMembers(target);
     }
     return ok;
 }
@@ -407,34 +539,38 @@ static bool UpdateDrag(const GizmoTarget *target, Vector2d pixel, bool snap)
         if (s_drag.handle == GIZMO_HANDLE_PLANE)
         {
             Vector3d hit;
-            if (!RayOnPlane(target->world, pixel, start, s_axes[2], &hit))
+            if (!RayOnPlane(target->world, pixel, start, s_drag.axes[2], &hit))
             {
                 return true; // Edge-on from here: it stays put this frame
             }
-            offset = VectorDiff_3d(hit, s_drag.grab_point);
-            offset.z = 0.0f;
+            // Across the plane only (its x and y), snapped along each of them.
+            const Vector3d moved = VectorDiff_3d(hit, s_drag.grab_point);
+            float along_x = VectorDot_3d(moved, s_drag.axes[0]);
+            float along_y = VectorDot_3d(moved, s_drag.axes[1]);
             if (snap)
             {
-                offset = (Vector3d){Snap(offset.x, GIZMO_MOVE_SNAP), Snap(offset.y, GIZMO_MOVE_SNAP), 0.0f};
+                along_x = Snap(along_x, GIZMO_MOVE_SNAP);
+                along_y = Snap(along_y, GIZMO_MOVE_SNAP);
             }
+            offset = VectorSum_3d(VectorScale_3d(s_drag.axes[0], along_x), VectorScale_3d(s_drag.axes[1], along_y));
         }
         else
         {
             float along = 0.0f;
-            if (!AlongArrow(target->world, pixel, start, s_axes[s_drag.handle], &along))
+            if (!AlongArrow(target->world, pixel, start, s_drag.axes[s_drag.handle], &along))
             {
                 return true;
             }
             float distance = along - s_drag.grab_along;
             distance = snap ? Snap(distance, GIZMO_MOVE_SNAP) : distance;
-            offset = VectorScale_3d(s_axes[s_drag.handle], distance);
+            offset = VectorScale_3d(s_drag.axes[s_drag.handle], distance);
         }
-        ApplyTransform(target, VectorSum_3d(start, offset), s_drag.start_orientation, s_drag.start_rotation);
+        MoveMembers(offset);
         return true;
     }
     // ROTATE: the swept angle, unwrapped frame by frame (each step taken the short way round), about the ring's axis.
     float angle = 0.0f;
-    if (!AngleRoundRing(target->world, pixel, start, s_drag.handle, &angle))
+    if (!AngleRoundRing(target->world, pixel, start, s_drag.axes, s_drag.handle, &angle))
     {
         return true;
     }
@@ -443,10 +579,7 @@ static bool UpdateDrag(const GizmoTarget *target, Vector2d pixel, bool snap)
     s_drag.swept += step;
     s_drag.last_angle = angle;
     const float turn = snap ? Snap(s_drag.swept, GIZMO_TURN_SNAP) : s_drag.swept;
-    // A body: the turn about the world axis after its grab-time orientation (pre-multiplied, so a tipped body turns
-    // about the world's axis, as a Shift+drag turn does). An entity: added to its rotation about z.
-    ApplyTransform(target, start, Quaternion_Multiply(Quaternion_FromAxisAngle(s_axes[s_drag.handle], turn), s_drag.start_orientation),
-                   s_drag.start_rotation + turn);
+    TurnMembers(s_drag.axes[s_drag.handle], turn);
     return true;
 }
 
