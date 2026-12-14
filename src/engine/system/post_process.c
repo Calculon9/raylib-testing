@@ -630,6 +630,9 @@ static void PresentPendingLayers(const PostFxLightMap *light)
     PostFXBackend_ReleaseReserved();
 }
 
+// How much wider than one retro pixel a low-res layer's thinnest line is (see OpenLayer's line floor).
+#define LINE_FLOOR_MARGIN 1.15f
+
 // Start drawing the layer described by layer_style. A layer with a retro style is drawn into a low-res target; one without
 // is supersampled when the render scale is above 1, and otherwise drawn straight to the screen.
 //
@@ -680,10 +683,20 @@ static void OpenLayer(void)
     layer_scale = scale;
     layer_active = true;
     // Inside a low-res layer a line thinner than one retro pixel would fall between pixel centres and vanish, so every
-    // line and outline is widened to at least one retro pixel (scale window pixels) until the layer closes. A
-    // supersampled layer needs no floor: the transform widens a line by the render scale, so it shrinks back exactly.
-    // The same floor applies to a reduced-resolution layer (scale above 1) for the same reason.
-    Gfx_SetMinLineWidth((layer_retro || scale > 1.0f) ? scale : 0.0f);
+    // line and outline is widened to at least one retro pixel until the layer closes. A supersampled layer needs no
+    // floor: the transform widens a line by the render scale, so it shrinks back exactly. The same floor applies to a
+    // reduced-resolution layer (scale above 1) for the same reason.
+    //
+    // The floor is the retro pixel as the shader reads it: `retro_texels` target texels on its longer side (SOFT
+    // sampling draws two texels per retro pixel and averages them; a pixel aspect other than 1 makes it that many
+    // texels wide or tall, and the shader reads only one of them), so a line always reaches the texel the shader reads,
+    // whichever way it runs. And it is LINE_FLOOR_MARGIN times that: a line exactly one retro pixel wide only just
+    // touches a texel centre on every row, and the GPU's rounding of its edges can then light no texel where it steps
+    // from one column or row to the next (the line breaks into dashes or vanishes). With the margin it always covers
+    // one, at any angle, position, pixel size or camera.
+    const float aspect = fmaxf(layer_style.params.pixel_aspect, 0.01f);
+    const float retro_texels = layer_retro ? layer_block * fmaxf(aspect, 1.0f / aspect) : 1.0f;
+    Gfx_SetMinLineWidth((layer_retro || scale > 1.0f) ? scale * retro_texels * LINE_FLOOR_MARGIN : 0.0f);
 }
 // Finish the open layer: resize its target into the region (a retro layer through the shader, a supersampled one as a plain smooth copy). A no-op for a layer drawn straight to the
 // screen.

@@ -16,7 +16,11 @@ uniform mat4 uFrame; // Window pixels to clip space (the frame's 2D transform: s
 
 out vec4 fragColor;
 
-const float DEPTH_PULL = 0.0004; // Clip depth (of 2) a line is drawn nearer than the surface it lies on
+// Clip depth (of 2) a one-pixel line is drawn nearer than the surface it lies on. The corners take their end's depth,
+// but the surface under a corner can be deeper by its depth slope times the corner's distance from the line (half the
+// width), steep on a floor seen at a low angle; so the pull grows with the width (a line widened to a large retro pixel
+// is pulled that much more), and a line of one pixel or less keeps exactly the base pull.
+const float DEPTH_PULL = 0.0004;
 
 void main()
 {
@@ -30,5 +34,5 @@ void main()
     vec2 across = length_px > 0.0001 ? vec2(-along.y, along.x) / length_px : vec2(0.0);
     vec2 corner = a + (across * vertexTexCoord.x * 0.5 * vertexTexCoord.y);
     vec4 clip = uFrame * vec4(corner, 0.0, 1.0);
-    gl_Position = vec4(clip.xy, (here.z / here.w) - DEPTH_PULL, 1.0);
+    gl_Position = vec4(clip.xy, (here.z / here.w) - (DEPTH_PULL * max(1.0, vertexTexCoord.y)), 1.0);
 }
