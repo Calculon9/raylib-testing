@@ -166,6 +166,30 @@ static void Slider_Toggle(UIElement *e)
     }
 }
 
+// Ctrl+wheel over a slider (not one open for typing) nudges its value one step per notch: 1 on a whole-number slider,
+// a hundredth of the range otherwise, a tenth of the range with Shift held too. Only the wheel's direction is used,
+// so a trackpad's small fractional deltas still step cleanly. True when the wheel was used here.
+static bool Slider_Nudge(UIElement *e, float wheel_delta)
+{
+    bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+    float value = 0.0f;
+    if (!ctrl || !UIElement_IsSlider(e) || e == G_UIState.focused_element || !Slider_ReadValue(e, &value))
+    {
+        return false;
+    }
+    const UISlider *slider = &e->data.textbox.slider;
+    float range = slider->maximum - slider->minimum;
+    bool coarse = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    float step = coarse ? (range * 0.1f) : (slider->whole ? 1.0f : (range * 0.01f));
+    Slider_WriteValue(e, value + ((wheel_delta > 0.0f) ? step : -step));
+    return true;
+}
+
+// The last toggle slider clicked and when (seconds), so a second click on it soon after reads as a double-click.
+#define SLIDER_DOUBLE_CLICK_SECONDS 0.3
+static UIElement *s_slider_last_click = NULL;
+static double s_slider_last_click_time = 0.0;
+
 // Find the nearest element at or above `target` that carries an on_scroll handler.
 static UIElement *FindScrollHandler(UIElement *target)
 {
@@ -324,8 +348,13 @@ void ProcessUIInput(const InputFrame *input, bool cursor_in_region)
         // selection) takes precedence over panel scrolling. Only when no ancestor of the
         // hovered element carries one do we fall through to the scrollable-ancestor path,
         // so existing scroll panels keep working unchanged.
+        // Ctrl+wheel over a slider nudges its value first, so the panel under it does not scroll.
         UIElement *scroll_target = FindScrollHandler(target);
-        if (scroll_target)
+        if (Slider_Nudge(target, input->wheel_delta))
+        {
+            // Nudged: the wheel is used up
+        }
+        else if (scroll_target)
         {
             scroll_target->on_scroll(scroll_target, input->wheel_delta);
         }
@@ -480,13 +509,26 @@ void HandleLeftMouseUp(UIElement *target, Vector2d mouse_coords)
             // Handle Interaction
             if (target && target == s_slider_pressed)
             {
-                if (target->data.textbox.slider.toggle)
+                // A toggle slider toggles at once on a click; a second click on it soon after (a double-click) toggles
+                // it back, undoing the first, and opens it for typing like every other slider.
+                double now = GetTime();
+                bool double_click = (target == s_slider_last_click) &&
+                                    ((now - s_slider_last_click_time) < SLIDER_DOUBLE_CLICK_SECONDS);
+                if (target->data.textbox.slider.toggle && !double_click)
                 {
                     Slider_Toggle(target);
+                    s_slider_last_click = target;
+                    s_slider_last_click_time = now;
                 }
                 else
                 {
-                    // A slider that does not toggle opens for typing on a click (the focus was held back at the press).
+                    // A slider that does not toggle opens for typing on a click (the focus was held back at the press);
+                    // a toggle slider does so on its double-click, after its first click's toggle is undone.
+                    if (double_click)
+                    {
+                        Slider_Toggle(target);
+                        s_slider_last_click = NULL;
+                    }
                     HandleTextBoxClick(target);
                     UpdateUIFocus(target);
                     InitTextBuffers(target, &tbox_io_buffers);
