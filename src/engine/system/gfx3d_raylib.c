@@ -18,7 +18,10 @@
 #include "common/log.h"
 #include "system/shaders.h"      // SHADER_PATH (the source tree's files in a debug build)
 #include "render_image_raylib.h" // RenderImage_ShaderLoaded / DiscardShader
+#include "world/sun_shadow.h"    // SUN_SHADOW_MAP_SIZE, SUN_SHADOW_SLOPE_CLAMP (the map's size and bias, one source for C and the shader)
 
+#define SUN_DEPTH_VS_PATH SHADER_PATH("sun_depth.vs")
+#define SUN_DEPTH_FS_PATH SHADER_PATH("sun_depth.fs")
 #define LIT3D_VS_PATH SHADER_PATH("lit_solid3d.vs")
 #define LIT3D_FS_PATH SHADER_PATH("lit_solid.fs") // The 2D view's lighting, shared
 #define LIT3D_MAX_VERTICES 6144                   // Buffered before a draw (a full buffer is drawn and refilled)
@@ -56,6 +59,20 @@ static bool lit3d_depth_write = true;  // Whether the pending draws write depth 
 static Gfx3dBlend lit3d_blend = GFX3D_BLEND_NORMAL; // How the pending triangles blend (Gfx3d_SetBlend)
 static unsigned int lit3d_texture = 0; // GPU texture of the buffered triangles (the default white one when plain)
 
+// The sun shadow map (Gfx3d_BeginSunShadow): a fixed-size depth texture on its own framebuffer, made on first use.
+static Shader sun_shader = {0};            // Depth-only shader (sun_depth.vs / .fs)
+static int sun_u_transform = -1;           // Its uTransform location
+static bool sun_shader_tried = false;      // Loading was attempted (not retried every frame; F5 retries)
+static bool sun_shader_ready = false;
+static bool sun_map_tried = false;         // Making the framebuffer was attempted (once per run)
+static unsigned int sun_fbo = 0;
+static unsigned int sun_depth_texture = 0; // The sampled depth map
+static unsigned int sun_colour_texture = 0; // Only when the driver wants a colour attachment to call the framebuffer complete
+static bool sun_map_ready = false;         // A map has been rendered (persistent: cleared only by Gfx3d_BeginSunShadow)
+static bool lit3d_sun_pass = false;        // Between Gfx3d_BeginSunShadow and Gfx3d_EndSunShadow
+static bool lit3d_sun_shadow_on = false;   // The colour pass's current receiver (Gfx3d_SetSunShadow)
+static Gfx3dSunShadow lit3d_sun_shadow;
+
 // Uniform locations, looked up once per load.
 enum
 {
@@ -70,6 +87,12 @@ enum
     LIT3D_U_LIGHTS,
     LIT3D_U_LIGHT_COLOURS,
     LIT3D_U_DEPTH_PULL,
+    LIT3D_U_SUN_MODEL,
+    LIT3D_U_SUN_ELEVATION,
+    LIT3D_U_SUN_SHADOW,
+    LIT3D_U_SHADOW_MAP,
+    LIT3D_U_SHADOW_MATRIX,
+    LIT3D_U_SHADOW_PARAMS,
     LIT3D_U_COUNT
 };
 static int lit3d_uniforms[LIT3D_U_COUNT];
@@ -114,7 +137,9 @@ static bool Lit3d_Load(void)
     lit3d_shader = fresh;
     static const char *const names[LIT3D_U_COUNT] = {"uTransform", "uMode",       "uTowardSun", "uSunStrength",
                                                      "uSunAmbient", "uBands",     "uAmbient",   "uLightCount",
-                                                     "uLights",    "uLightColours", "uDepthPull"};
+                                                     "uLights",    "uLightColours", "uDepthPull",
+                                                     "uSunModel",  "uSunElevation", "uSunShadow",
+                                                     "uShadowMap", "uShadowMatrix", "uShadowParams"};
     for (int i = 0; i < LIT3D_U_COUNT; i++)
     {
         lit3d_uniforms[i] = GetShaderLocation(lit3d_shader, names[i]);
@@ -220,6 +245,113 @@ static Matrix4x4 Lit3d_ClipTransform(void)
     return Matrix4x4_Multiply(frame, lit3d_transform);
 }
 
+// Compile the sun's depth shader. A version that compiles replaces the running one; one that does not is discarded. The
+// vertex array belongs to the lit shader, so the depth shader's attributes must sit at the same locations (raylib binds
+// the default attribute names to fixed locations before linking, so they do); a mismatch makes the map unavailable. True
+// on success.
+static bool Sun_LoadShader(void)
+{
+    sun_shader_tried = true;
+    if (!lit3d_ready)
+    {
+        return false;
+    }
+    Shader fresh = LoadShader(SUN_DEPTH_VS_PATH, SUN_DEPTH_FS_PATH);
+    if (!RenderImage_ShaderLoaded(fresh) || GetShaderLocation(fresh, "uTransform") < 0 ||
+        fresh.locs[SHADER_LOC_VERTEX_POSITION] != lit3d_shader.locs[SHADER_LOC_VERTEX_POSITION] ||
+        fresh.locs[SHADER_LOC_VERTEX_TEXCOORD01] != lit3d_shader.locs[SHADER_LOC_VERTEX_TEXCOORD01] ||
+        fresh.locs[SHADER_LOC_VERTEX_COLOR] != lit3d_shader.locs[SHADER_LOC_VERTEX_COLOR])
+    {
+        RenderImage_DiscardShader(fresh);
+        LOG_WARN("sun shadows unavailable (depth shader %s did not compile or its attributes differ)\n",
+                 SUN_DEPTH_VS_PATH);
+        return false;
+    }
+    if (sun_shader_ready)
+    {
+        UnloadShader(sun_shader);
+    }
+    sun_shader = fresh;
+    sun_u_transform = GetShaderLocation(sun_shader, "uTransform");
+    sun_shader_ready = true;
+    return true;
+}
+
+// Free the map's framebuffer and textures (safe when none exist).
+static void Sun_FreeMap(void)
+{
+    if (sun_fbo)
+    {
+        rlUnloadFramebuffer(sun_fbo);
+    }
+    if (sun_depth_texture)
+    {
+        rlUnloadTexture(sun_depth_texture);
+    }
+    if (sun_colour_texture)
+    {
+        rlUnloadTexture(sun_colour_texture);
+    }
+    sun_fbo = sun_depth_texture = sun_colour_texture = 0;
+    sun_map_ready = false;
+}
+
+// Make the map's framebuffer once, as raylib's own shadow-map example does: a depth texture attached alone (rlLoadTextureDepth
+// gives a sampleable, nearest-filtered, edge-clamped texture on GL 3.3). A driver that will not call a framebuffer with no
+// colour attachment complete gets a small unused colour texture as well (logged once). False (and a warning, once)
+// leaves the run without sun shadows.
+static bool Sun_MakeMap(void)
+{
+    sun_map_tried = true;
+    sun_fbo = rlLoadFramebuffer();
+    sun_depth_texture = rlLoadTextureDepth(SUN_SHADOW_MAP_SIZE, SUN_SHADOW_MAP_SIZE, false);
+    if (sun_fbo && sun_depth_texture)
+    {
+        rlFramebufferAttach(sun_fbo, sun_depth_texture, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
+        if (rlFramebufferComplete(sun_fbo))
+        {
+            return true;
+        }
+        // Retry with a colour attachment the shader never writes meaningfully.
+        sun_colour_texture = rlLoadTexture(NULL, SUN_SHADOW_MAP_SIZE, SUN_SHADOW_MAP_SIZE,
+                                           RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
+        if (sun_colour_texture)
+        {
+            rlFramebufferAttach(sun_fbo, sun_colour_texture, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+            if (rlFramebufferComplete(sun_fbo))
+            {
+                LOG_WARN("sun shadow map: a depth-only framebuffer is incomplete on this driver, using a colour attachment too\n");
+                return true;
+            }
+        }
+    }
+    LOG_WARN("sun shadows unavailable (the %d x %d depth map could not be made, even with a colour attachment)\n",
+             SUN_SHADOW_MAP_SIZE, SUN_SHADOW_MAP_SIZE);
+    Sun_FreeMap();
+    return false;
+}
+
+// Draw the buffered casters' triangles into the sun's map: the depth shader with the (sun clip) transform as it is, both
+// sides of every triangle, the triangle's texture bound for the alpha cut-off. Empties the buffer.
+static void SunDepth_Flush(void)
+{
+    rlUpdateVertexBuffer(lit3d_vbo, lit3d_vertices, lit3d_count * (int)sizeof(Lit3dVertex), 0);
+    rlEnableShader(sun_shader.id);
+    rlSetUniformMatrix(sun_u_transform, ToRaylibMatrix(lit3d_transform));
+    int texture_unit = 0;
+    rlSetUniform(sun_shader.locs[SHADER_LOC_MAP_DIFFUSE], &texture_unit, RL_SHADER_UNIFORM_INT, 1);
+    rlActiveTextureSlot(0);
+    rlEnableTexture(lit3d_texture);
+    rlDisableBackfaceCulling();
+    rlEnableVertexArray(lit3d_vao);
+    rlDrawVertexArray(0, lit3d_count);
+    rlDisableVertexArray();
+    rlEnableBackfaceCulling();
+    rlDisableTexture();
+    rlDisableShader();
+    lit3d_count = 0;
+}
+
 // Set the GPU blending and depth writing for `blend`. The shadow modes use separate colour and alpha factors (result =
 // source x first + target x second, per channel group): MARK keeps the colour (0, 1) and zeroes the alpha (0, 0);
 // CLEAR keeps the colour and writes the source's alpha, which is 1 (1, 0); ADD_UNSHADOWED adds the source colour scaled
@@ -257,6 +389,11 @@ static void Lit3d_Flush(void)
 {
     if (lit3d_count == 0)
     {
+        return;
+    }
+    if (lit3d_sun_pass)
+    {
+        SunDepth_Flush(); // The sun's map takes depth only: no lighting, blending or lines
         return;
     }
     rlUpdateVertexBuffer(lit3d_vbo, lit3d_vertices, lit3d_count * (int)sizeof(Lit3dVertex), 0);
@@ -298,6 +435,26 @@ static void Lit3d_Flush(void)
     float depth_pull = marking ? SHADOW_MARK_DEPTH_PULL : 0.0f;
     rlSetUniform(lit3d_uniforms[LIT3D_U_DEPTH_PULL], &depth_pull, RL_SHADER_UNIFORM_FLOAT, 1);
 
+    // The sun: this backend alone sets the elevation model, so the 2D view (which never does) keeps the flat sun.
+    int sun_model = 1;
+    float sun_elevation[2] = {cosf(lit3d_light.sun_elevation), sinf(lit3d_light.sun_elevation)};
+    const bool sun_shadow_lookup = lit3d_sun_shadow_on && sun_map_ready;
+    int sun_shadow = sun_shadow_lookup ? 1 : 0;
+    int shadow_unit = 1; // The map sits on texture unit 1, beside the surface's texture on unit 0
+    rlSetUniform(lit3d_uniforms[LIT3D_U_SUN_MODEL], &sun_model, RL_SHADER_UNIFORM_INT, 1);
+    rlSetUniform(lit3d_uniforms[LIT3D_U_SUN_ELEVATION], sun_elevation, RL_SHADER_UNIFORM_VEC2, 1);
+    rlSetUniform(lit3d_uniforms[LIT3D_U_SUN_SHADOW], &sun_shadow, RL_SHADER_UNIFORM_INT, 1);
+    rlSetUniform(lit3d_uniforms[LIT3D_U_SHADOW_MAP], &shadow_unit, RL_SHADER_UNIFORM_INT, 1);
+    if (sun_shadow_lookup)
+    {
+        const float params[4] = {(float)SUN_SHADOW_MAP_SIZE, lit3d_sun_shadow.depth_per_texel,
+                                 lit3d_sun_shadow.normal_offset, SUN_SHADOW_SLOPE_CLAMP};
+        rlSetUniformMatrix(lit3d_uniforms[LIT3D_U_SHADOW_MATRIX], ToRaylibMatrix(lit3d_sun_shadow.local_to_sun));
+        rlSetUniform(lit3d_uniforms[LIT3D_U_SHADOW_PARAMS], params, RL_SHADER_UNIFORM_VEC4, 1);
+        rlActiveTextureSlot(1);
+        rlEnableTexture(sun_depth_texture);
+    }
+
     // Both sides of every triangle are drawn (either winding is accepted).
     rlActiveTextureSlot(0);
     rlEnableTexture(lit3d_texture);
@@ -307,6 +464,12 @@ static void Lit3d_Flush(void)
     rlDisableVertexArray();
     rlEnableBackfaceCulling();
     rlDisableTexture();
+    if (sun_shadow_lookup)
+    {
+        rlActiveTextureSlot(1); // Unbind the map again and put the active slot back for the 2D drawing
+        rlDisableTexture();
+        rlActiveTextureSlot(0);
+    }
     rlDisableShader();
     Lit3d_ApplyBlend(GFX3D_BLEND_NORMAL); // Lines and 2D drawing keep the usual blending
     lit3d_count = 0;
@@ -315,9 +478,9 @@ static void Lit3d_Flush(void)
 // Draw the buffered lines with the current transform, then empty the buffer. Lines without their shader are dropped.
 static void Line3d_Flush(void)
 {
-    if (line3d_count == 0 || !line3d_ready)
+    if (line3d_count == 0 || !line3d_ready || lit3d_sun_pass)
     {
-        line3d_count = 0;
+        line3d_count = 0; // (Lines never cast: the sun's pass drops them)
         return;
     }
     rlUpdateVertexBuffer(line3d_vbo, line3d_vertices, line3d_count * (int)sizeof(Line3dVertex), 0);
@@ -342,7 +505,7 @@ static void Gfx3d_FlushAll(void)
 
 void Gfx3d_DrawLine(Vector3d start, Vector3d end, float width, ColourRgba colour)
 {
-    if (!lit3d_in_pass || width <= 0.0f || colour.a == 0)
+    if (!lit3d_in_pass || lit3d_sun_pass || width <= 0.0f || colour.a == 0)
     {
         return;
     }
@@ -413,6 +576,8 @@ bool Gfx3d_Begin(void)
     lit3d_texture = rlGetTextureIdDefault();
     lit3d_depth_write = true;
     lit3d_blend = GFX3D_BLEND_NORMAL;
+    lit3d_sun_pass = false;
+    lit3d_sun_shadow_on = false; // Each pass names its receivers afresh (the 2D view's bodies never have one)
     lit3d_count = 0;
     rlEnableDepthTest();
     rlEnableDepthMask();
@@ -420,9 +585,82 @@ bool Gfx3d_Begin(void)
     return true;
 }
 
+bool Gfx3d_BeginSunShadow(void)
+{
+    // The vertex array belongs to the lit shader; the map and its shader are made on first use, and a failure is final
+    // for the run (F5 retries the shader).
+    if (lit3d_in_pass || !Lit3d_Ready())
+    {
+        return false;
+    }
+    if (!sun_shader_tried && !Sun_LoadShader())
+    {
+        return false;
+    }
+    if (!sun_shader_ready || (!sun_map_tried && !Sun_MakeMap()) || !sun_fbo)
+    {
+        return false;
+    }
+    // BeginTextureMode (not raw rlgl) saves and restores the viewport, projection and scissor state; it also draws what
+    // 2D drawing has queued. Its target only needs the framebuffer id and size.
+    RenderTexture2D target = {0};
+    target.id = sun_fbo;
+    target.texture.width = SUN_SHADOW_MAP_SIZE;
+    target.texture.height = SUN_SHADOW_MAP_SIZE;
+    BeginTextureMode(target);
+    rlEnableDepthMask(); // glClear honours the depth mask, so it must be on before the clear
+    rlClearColor(0, 0, 0, 0);
+    rlClearScreenBuffers(); // Depth to 1.0 (nothing between the sun and a point)
+    rlEnableDepthTest();
+    line3d_count = 0;
+    lit3d_transform = IDENTITY_MATRIX_4x4;
+    lit3d_texture = rlGetTextureIdDefault();
+    lit3d_depth_write = true;
+    lit3d_blend = GFX3D_BLEND_NORMAL;
+    lit3d_count = 0;
+    sun_map_ready = false; // Becomes true only when the pass ends
+    lit3d_sun_shadow_on = false;
+    lit3d_sun_pass = true;
+    lit3d_in_pass = true;
+    return true;
+}
+
+void Gfx3d_EndSunShadow(void)
+{
+    if (!lit3d_sun_pass)
+    {
+        return;
+    }
+    Lit3d_Flush();
+    EndTextureMode();
+    rlDisableDepthTest();
+    lit3d_sun_pass = false;
+    lit3d_in_pass = false;
+    sun_map_ready = true;
+}
+
+bool Gfx3d_InSunShadow(void)
+{
+    return lit3d_sun_pass;
+}
+
+void Gfx3d_SetSunShadow(const Gfx3dSunShadow *shadow)
+{
+    if (!lit3d_in_pass || lit3d_sun_pass)
+    {
+        return;
+    }
+    Lit3d_Flush(); // The pending triangles belong to the previous receiver
+    lit3d_sun_shadow_on = shadow != NULL;
+    if (shadow)
+    {
+        lit3d_sun_shadow = *shadow;
+    }
+}
+
 void Gfx3d_SetDepthWrite(bool enabled)
 {
-    if (lit3d_in_pass && enabled != lit3d_depth_write)
+    if (lit3d_in_pass && !lit3d_sun_pass && enabled != lit3d_depth_write)
     {
         Gfx3d_FlushAll(); // The pending draws keep the setting they were made with
         lit3d_depth_write = enabled;
@@ -439,7 +677,7 @@ void Gfx3d_SetDepthWrite(bool enabled)
 
 void Gfx3d_SetBlend(Gfx3dBlend blend)
 {
-    if (lit3d_in_pass && blend != lit3d_blend)
+    if (lit3d_in_pass && !lit3d_sun_pass && blend != lit3d_blend)
     {
         Lit3d_Flush(); // The pending triangles keep the blending they were made with
         lit3d_blend = blend;
@@ -457,7 +695,7 @@ void Gfx3d_SetTransform(Matrix4x4 local_to_pixel)
 
 void Gfx3d_SetLight(const SceneLight *light)
 {
-    if (lit3d_in_pass && light)
+    if (lit3d_in_pass && !lit3d_sun_pass && light)
     {
         Lit3d_Flush(); // The pending triangles belong to the previous lighting
         lit3d_light = *light;
@@ -508,11 +746,20 @@ bool Gfx3d_Reload(void)
 {
     bool surfaces = Lit3d_Load();
     bool lines = Line3d_Load();
-    return surfaces && lines;
+    bool depth = Sun_LoadShader(); // After the lit shader: its attributes are checked against that one's
+    return surfaces && lines && depth;
 }
 
 void Gfx3d_Shutdown(void)
 {
+    if (sun_shader_ready)
+    {
+        UnloadShader(sun_shader);
+    }
+    sun_shader_ready = false;
+    sun_shader_tried = false;
+    Sun_FreeMap();
+    sun_map_tried = false;
     if (lit3d_ready)
     {
         rlUnloadVertexArray(lit3d_vao);

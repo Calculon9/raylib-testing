@@ -248,6 +248,7 @@ enum
     LIGHT_FIELD_RADIUS,       // POINT: world units, (0, LIGHT_RADIUS_MAX]
     LIGHT_FIELD_INTENSITY,    // POINT: 0 .. LIGHT_INTENSITY_MAX
     LIGHT_FIELD_HEIGHT,       // POINT: world units from the anchor, |height| <= LIGHT_HEIGHT_OFFSET_MAX
+    LIGHT_FIELD_ELEVATION,    // SUN: height above the horizon, shown in degrees 0 .. 90 (stored in radians)
 };
 
 #define LIGHT_RAD_TO_DEG (180.0f / PI)
@@ -272,6 +273,7 @@ static BindingValue QueryLightField(int key)
     case LIGHT_FIELD_HEADING: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->heading * LIGHT_RAD_TO_DEG };
     case LIGHT_FIELD_STRENGTH: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->strength };
     case LIGHT_FIELD_AMBIENT: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->ambient };
+    case LIGHT_FIELD_ELEVATION: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->elevation * LIGHT_RAD_TO_DEG };
     case LIGHT_FIELD_RADIUS: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->radius };
     case LIGHT_FIELD_INTENSITY: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->intensity };
     case LIGHT_FIELD_HEIGHT: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->height_offset };
@@ -287,7 +289,8 @@ static BindingValue QueryLightField(int key)
 
 // DYNAMIC write for one light field. Rejects (false, the field reverts) anything out of range: a non-finite number, a
 // strength / ambient outside 0 .. 1, a radius outside (0, LIGHT_RADIUS_MAX], an intensity outside 0 .. LIGHT_INTENSITY_MAX
-// or colour text that does not parse. The heading is entered in degrees and stored in radians.
+// or colour text that does not parse, or an elevation outside 0 .. 90 degrees. The heading and elevation are entered in
+// degrees and stored in radians.
 static bool WriteLightField(int key, BindingValue value)
 {
     LightComponent *light = KeyLight(key);
@@ -314,6 +317,14 @@ static bool WriteLightField(int key, BindingValue value)
     switch (field)
     {
     case LIGHT_FIELD_HEADING: light->heading = v / LIGHT_RAD_TO_DEG; return true;
+    case LIGHT_FIELD_ELEVATION:
+    {
+        if (v < 0.0f || v > 90.0f) return false;
+        // Clamp the radians so rounding at 90 degrees cannot leave a hair over pi / 2 (which the light's range check rejects).
+        float radians = v / LIGHT_RAD_TO_DEG;
+        light->elevation = radians > LIGHT_ELEVATION_MAX ? LIGHT_ELEVATION_MAX : radians;
+        return true;
+    }
     case LIGHT_FIELD_STRENGTH: if (v < 0.0f || v > 1.0f) return false; light->strength = v; return true;
     case LIGHT_FIELD_AMBIENT: if (v < 0.0f || v > 1.0f) return false; light->ambient = v; return true;
     case LIGHT_FIELD_RADIUS: if (v <= 0.0f || v > LIGHT_RADIUS_MAX) return false; light->radius = v; return true;
@@ -382,7 +393,7 @@ void ComponentCards_BindLight(UIElement *root, const char *panel_name, const cha
         {"heading", LIGHT_FIELD_HEADING, BIND_FLOAT, 1},  {"strength", LIGHT_FIELD_STRENGTH, BIND_FLOAT, 2},
         {"ambient", LIGHT_FIELD_AMBIENT, BIND_FLOAT, 2},  {"colour", LIGHT_FIELD_COLOUR, BIND_STRING, 0},
         {"radius", LIGHT_FIELD_RADIUS, BIND_FLOAT, 1},    {"intensity", LIGHT_FIELD_INTENSITY, BIND_FLOAT, 2},
-        {"height", LIGHT_FIELD_HEIGHT, BIND_FLOAT, 2},
+        {"height", LIGHT_FIELD_HEIGHT, BIND_FLOAT, 2},    {"elevation", LIGHT_FIELD_ELEVATION, BIND_FLOAT, 1},
     };
     for (int i = 0; i < COMPONENT_CARD_LIGHT_FIELDS; i++)
     {

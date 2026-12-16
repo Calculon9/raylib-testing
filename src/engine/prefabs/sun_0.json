@@ -12,6 +12,7 @@
   "components": {
     "light": {
       "heading_degrees": -123.7,
+      "elevation_degrees": 50.0,
       "strength": 0.45,
       "ambient": 0.55
     },

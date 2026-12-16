@@ -35,6 +35,9 @@ InputRouteResult UpdateUniverseSystem(const InputFrame *input, InputRouteResult 
 void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport);
 // Draw the universe and its worlds (inside the post-process scene, so render styles apply).
 void DrawUniverse(void);
+// Render the 3D view's sun shadow map (UniverseRenderer3d_RenderSunShadow). Called once per frame BEFORE the world layer
+// begins (Gfx_BeginClip and PostFX_BeginScene), as it draws into its own framebuffer. Nothing in the 2D view.
+void DrawUniverseShadows(void);
 // Light the drawn universe with the worlds' AMBIENCE and the point lights while a drawn world is dark (UniverseRenderer_DrawLighting).
 // Called between PostFX_EndDrawing and PostFX_EndScene, before the editor overlays, which stay unlit.
 void DrawUniverseLighting(void);

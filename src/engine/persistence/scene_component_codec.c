@@ -42,7 +42,7 @@ _Static_assert(sizeof(DamageComponent) == 8, "DamageComponent changed: update th
 _Static_assert(sizeof(ProjectileComponent) == 32, "ProjectileComponent changed: update the scene codec");
 _Static_assert(sizeof(LauncherComponent) == 40, "LauncherComponent changed: update the scene codec");
 _Static_assert(sizeof(ExtrusionComponent) == 12, "ExtrusionComponent changed: update the scene codec");
-_Static_assert(sizeof(LightComponent) == 36, "LightComponent changed: update the scene codec");
+_Static_assert(sizeof(LightComponent) == 40, "LightComponent changed: update the scene codec");
 _Static_assert(sizeof(MaterialSlot) == 32, "MaterialSlot changed: update the scene codec");
 _Static_assert(sizeof(MaterialComponent) == 136, "MaterialComponent changed: update the scene codec");
 _Static_assert(sizeof(AmbienceComponent) == 8, "AmbienceComponent changed: update the scene codec");
@@ -761,6 +761,8 @@ static void Scene_WriteLight(SceneWriteCtx *ctx, const void *data)
     SceneWrite_String(ctx, type_name ? type_name : "sun");
     SceneWrite_Printf(ctx, ",\"heading\":");
     SceneWrite_Float(ctx, light->heading);
+    SceneWrite_Printf(ctx, ",\"elevation\":");
+    SceneWrite_Float(ctx, light->elevation);
     SceneWrite_Printf(ctx, ",\"strength\":");
     SceneWrite_Float(ctx, light->strength);
     SceneWrite_Printf(ctx, ",\"ambient\":");
@@ -787,6 +789,9 @@ static SceneParseResult Scene_ParseLight(SceneLoadCtx *ctx, const cJSON *json, S
     (void)set;
     LightComponentParams params = LightComponent_DefaultParams();
     SCENE_REQUIRE(SceneJson_Float(json, "heading", &params.heading, params.heading));
+    // Files saved before elevation existed have no key: they mean the flat overhead sun, which keeps their 3D look.
+    params.elevation = SCENE_SUN_OVERHEAD;
+    SCENE_REQUIRE(SceneJson_Float(json, "elevation", &params.elevation, params.elevation));
     SCENE_REQUIRE(SceneJson_Float(json, "strength", &params.strength, params.strength));
     SCENE_REQUIRE(SceneJson_Float(json, "ambient", &params.ambient, params.ambient));
     // Point-light fields and the type: absent in older files, whose lights are all suns.

@@ -1281,6 +1281,19 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 			valid = ReadPrefabFloatMember(light, "heading_degrees", -3600.0, 3600.0, &heading_degrees);
 			params.light_params.heading = heading_degrees * (3.14159265358979f / 180.0f);
 		}
+		// "elevation_degrees" (0 to 90, the sun's height above the horizon): a prefab without it keeps the default
+		// elevation of a new sun. The guard matters: ReadPrefabFloatMember fails on an absent key.
+		if (valid && cJSON_GetObjectItemCaseSensitive(light, "elevation_degrees"))
+		{
+			float elevation_degrees = 0.0f;
+			valid = ReadPrefabFloatMember(light, "elevation_degrees", 0.0, 90.0, &elevation_degrees);
+			params.light_params.elevation = elevation_degrees * (3.14159265358979f / 180.0f);
+			// 90 degrees can round a hair above pi / 2 in float, which the light's range check would reject.
+			if (params.light_params.elevation > LIGHT_ELEVATION_MAX)
+			{
+				params.light_params.elevation = LIGHT_ELEVATION_MAX;
+			}
+		}
 		if (valid && cJSON_GetObjectItemCaseSensitive(light, "strength"))
 		{
 			valid = ReadPrefabFloatMember(light, "strength", 0.0, 1.0, &params.light_params.strength);

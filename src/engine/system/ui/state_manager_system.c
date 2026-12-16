@@ -2849,6 +2849,7 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.extrusion_height_tbox, s_sm_ui.extrusion_top_scale_tbox, s_sm_ui.extrusion_segments_tbox,
         s_sm_ui.light_fields[0], s_sm_ui.light_fields[1], s_sm_ui.light_fields[2],
         s_sm_ui.light_fields[3], s_sm_ui.light_fields[4], s_sm_ui.light_fields[5], s_sm_ui.light_fields[6],
+        s_sm_ui.light_fields[7],
         // The 3D Body card follows the same rule: it shows the primary body, named in the header.
         s_sm_ui.body_fields[0], s_sm_ui.body_fields[1], s_sm_ui.body_fields[2], s_sm_ui.body_fields[3],
         s_sm_ui.body_fields[4], s_sm_ui.body_fields[5], s_sm_ui.body_fields[6], s_sm_ui.body_fields[7],
@@ -2857,7 +2858,7 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.body_fields[16], s_sm_ui.body_fields[17], s_sm_ui.body_fields[18], s_sm_ui.body_fields[19],
         s_sm_ui.body_fields[20], s_sm_ui.body_fields[21],
     };
-    _Static_assert(COMPONENT_CARD_LIGHT_FIELDS == 7, "List every LIGHT card field above");
+    _Static_assert(COMPONENT_CARD_LIGHT_FIELDS == 8, "List every LIGHT card field above");
     _Static_assert(STATE_MANAGER_BODY3D_FIELD_COUNT == 22, "List every 3D Body card and MESH field above");
     // (The template name fields are always read-only, so they are deliberately not in this list.)
     PanelShared_SetFieldsLocked(fields, ARRAY_COUNT(fields), &s_sm_fields_locked, multi || !has_target);

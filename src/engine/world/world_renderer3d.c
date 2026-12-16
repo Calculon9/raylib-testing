@@ -26,6 +26,9 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "world/world.h"
 #include "world/world_renderer.h" // WorldRenderer_LookSlotForSurface / TopTextureCoords / FaceFromSlot (materials)
 #include "world/world3d.h"        // 3D worlds: their bodies and blocks
+#include "world/sun_shadow.h"     // The sun's shadow map: fitting its view and who shares it
+#include "system/mesh_registry.h" // RenderMesh bounds (a mesh body's reach, for the shadow map's height)
+#include "entities/mesh.h"        // MeshComponent_FileToBody
 #include "system/ui_system.h"     // SelectionSet_Contains (selected bodies are outlined)
 #include "system/player_system.h" // Play mode: no outlines, and the played body hidden up close
 
@@ -561,6 +564,7 @@ static void DrawWorldEntities3d(World2d *world, const SceneLight *world_light, V
     const SceneLight *current = NULL; // The lighting last handed to gfx3d (it flushes on a change)
     SceneLight own = {0};
     SceneLight unlit = SceneLight_Unlit();
+    const bool sun_pass = Gfx3d_InSunShadow(); // Rendering the sun's shadow map: only what casts a shadow is drawn
     Newtonoid2d *entity;
     LArray_ForEach(&world->objects, Newtonoid2d *, entity)
     {
@@ -596,13 +600,30 @@ static void DrawWorldEntities3d(World2d *world, const SceneLight *world_light, V
         const SpriteComponent *sprite = EntityRegistry_GetSprite(entity->id);
         if (SpriteComponent_HasTexture(sprite))
         {
+            if (sun_pass)
+            {
+                // In the sun's map a billboard casts nothing; an airborne sprite entity casts its footprint at its
+                // height (what the old drop shadow showed). One on the ground has no height to cast.
+                if (entity->z > 0.0f)
+                {
+                    Vector2d shadow_footprint[MAX_SHAPE_VERTICES];
+                    Newtonoid_TransformVertices(entity, shadow_footprint, count);
+                    DrawFlatPolygon(shadow_footprint, count, entity->z + FLAT_BODY_LIFT, drop_shadow_colour,
+                                    INVALID_TEXTURE_ID, NULL);
+                }
+                continue;
+            }
             DrawSprite3d(entity, sprite, camera_right);
             continue;
         }
 
+        const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
+        if (sun_pass && !extrusion && entity->z <= 0.0f)
+        {
+            continue; // A flat body on the ground casts nothing (and would only shade the ground it lies on)
+        }
         Vector2d footprint[MAX_SHAPE_VERTICES];
         Newtonoid_TransformVertices(entity, footprint, count);
-        const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
         const MaterialComponent *material = EntityRegistry_GetMaterial(entity->id);
         if (extrusion)
         {
@@ -1035,7 +1056,10 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
         const SpriteComponent *sprite = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(body->id) : NULL;
         if (SpriteComponent_HasTexture(sprite))
         {
-            DrawBodySprite3d(body, sprite, camera_right);
+            if (!Gfx3d_InSunShadow()) // A sprite body casts no sun shadow
+            {
+                DrawBodySprite3d(body, sprite, camera_right);
+            }
             continue;
         }
         // (Play mode shows the scene as the game does: no selection outlines.)
@@ -1102,11 +1126,58 @@ static SceneLight ResolveWorldLight3d(const Universe *universe, const World2d *w
     return light;
 }
 
+// ---- The sun's shadow map -------------------------------------------------------------------------------------------
+
+// This frame's sun shadow map, as UniverseRenderer3d_RenderSunShadow left it for the colour pass.
+typedef struct SunShadowFrame
+{
+    bool valid;         // A map was rendered this frame (cleared at the start of every frame, so none goes stale)
+    SunShadowFit fit;   // Its view: root space to the sun's clip space
+    EntityId sun_entity; // The sun that cast it (the root world's)
+} SunShadowFrame;
+
+static SunShadowFrame s_sun;
+
+// Whether `world` takes part in the sun's map: it is lit by the sun `sun_id` and is placed by translation plus a uniform
+// scale (a rotated, mirrored or stretched world sees the sun in a different local direction, so it cannot share the
+// map). Writes the scale. One test for casting and receiving, so a world never does one without the other.
+static bool WorldSharesSunShadow(const Universe *universe, const World2d *world, EntityId sun_id, float *out_scale)
+{
+    if (Lighting_FindLightEntity(universe, world) != sun_id)
+    {
+        return false;
+    }
+    const Matrix4x4 to_root = World3d_LocalToRootMatrix(world);
+    return SunShadow_PlacementShares(&to_root, out_scale);
+}
+
+// Fills the colour pass's receiver for a world drawn with `local_to_root` (World3d_LocalToRootMatrix). False (no lookup)
+// when no map was rendered or the world does not share it.
+static bool ReceiverFor(const Universe *universe, const World2d *world, const Matrix4x4 *local_to_root,
+                        Gfx3dSunShadow *out)
+{
+    float scale = 1.0f;
+    if (!s_sun.valid || !WorldSharesSunShadow(universe, world, s_sun.sun_entity, &scale))
+    {
+        return false;
+    }
+    out->local_to_sun = Matrix4x4_Multiply(s_sun.fit.root_to_clip, *local_to_root);
+    out->depth_per_texel = s_sun.fit.texel_world / s_sun.fit.depth_range;
+    // The wall offset is in the world's own units, so a scaled world pushes out by the same distance in root units.
+    out->normal_offset = SUN_SHADOW_NORMAL_TEXELS * s_sun.fit.texel_world / scale;
+    return true;
+}
+
 // One world: its placement, its lighting, then its ground with its shadows and grid lines (nested worlds; the root
 // world's floor is drawn first, under everything), the shadows its airborne bodies drop, and its entities.
 static void DrawWorld3d(Universe *universe, World2d *world, Matrix4x4 pixel_projection, bool draw_ground)
 {
-    Gfx3d_SetTransform(Matrix4x4_Multiply(pixel_projection, World3d_LocalToRootMatrix(world)));
+    const Matrix4x4 local_to_root = World3d_LocalToRootMatrix(world);
+    Gfx3d_SetTransform(Matrix4x4_Multiply(pixel_projection, local_to_root));
+    // The sun's shadow map falls on this world when it shares the map (it replaces the drop shadows below).
+    Gfx3dSunShadow receiver;
+    const bool receiving = ReceiverFor(universe, world, &local_to_root, &receiver);
+    Gfx3d_SetSunShadow(receiving ? &receiver : NULL);
     SceneLight light = ResolveWorldLight3d(universe, world);
     if (draw_ground)
     {
@@ -1114,7 +1185,10 @@ static void DrawWorld3d(Universe *universe, World2d *world, Matrix4x4 pixel_proj
         DrawLitGround3d(world, &light, DrawWorldGroundFn, world);
         DrawWorldGridLines3d(world);
     }
-    DrawDropShadows3d(world);
+    if (!receiving)
+    {
+        DrawDropShadows3d(world); // The sun's own shadow is on the ground instead where the map reaches
+    }
     DrawWorldEntities3d(world, &light, CameraRightInWorld(&universe->camera, world));
     if (world->kind == WORLD_KIND_3D && world->world3d)
     {
@@ -1287,6 +1361,7 @@ void UniverseRenderer3d_DrawBodies(Universe *universe)
         SelectWorldStyle3d(&style, Universe_ResolveWorldStyle(universe, world));
         Gfx3d_SetTransform(Matrix4x4_Multiply(pixel_projection, World3d_LocalToRootMatrix(world)));
         SceneLight light = ResolveWorldLight3d(universe, world);
+        light.sun_elevation = SCENE_SUN_OVERHEAD; // The 2D view has the flat sun and no sun shadows (never set here)
         Gfx3d_SetLight(&light);
         DrawWorldBlocks3d(world);
         DrawWorldBodies3d(world->world3d, &light, CameraRightInWorld(&universe->camera, world));
@@ -1319,6 +1394,199 @@ static bool VisibleUniverseRect(const Universe *universe, CameraViewBox view, Ve
     *out_min = (Vector2d){fmaxf(view.origin.x, -half_w), fmaxf(view.origin.y, -half_h)};
     *out_max = (Vector2d){fminf(view.origin.x + view.dimensions.x, half_w), fminf(view.origin.y + view.dimensions.y, half_h)};
     return out_min->x <= out_max->x && out_min->y <= out_max->y;
+}
+
+// The worlds that share the sun's map (WorldSharesSunShadow) among the root world and the visible nested ones, root first,
+// with each one's uniform scale. Returns how many were written (capacity UNIVERSE_MAX_WORLDS + 1).
+static int CollectSunShadowWorlds(Universe *universe, EntityId sun_id, World2d *out_worlds[UNIVERSE_MAX_WORLDS + 1],
+                                  float out_scales[UNIVERSE_MAX_WORLDS + 1])
+{
+    int count = 0;
+    float scale = 1.0f;
+    if (WorldSharesSunShadow(universe, &universe->root_world, sun_id, &scale))
+    {
+        out_worlds[count] = &universe->root_world;
+        out_scales[count++] = scale;
+    }
+    EntityId order[UNIVERSE_MAX_WORLDS];
+    const int order_count = Universe_GetDrawOrder(universe, order, UNIVERSE_MAX_WORLDS);
+    for (int i = 0; i < order_count; i++)
+    {
+        World2d *world = Universe_GetWorldById(universe, order[i]);
+        if (world && Universe_IsWorldVisible(universe, world) && WorldSharesSunShadow(universe, world, sun_id, &scale))
+        {
+            out_worlds[count] = world;
+            out_scales[count++] = scale;
+        }
+    }
+    return count;
+}
+
+// The distance from a body's centre of mass to the farthest point of its shape in any orientation: the farthest corner of
+// its local box, or (with a render mesh, which may reach further than the collision pieces it was fitted to) the mesh's
+// farthest bounds corner scaled as DrawMeshBody3d scales it, widened by SUN_SHADOW_MESH_MARGIN (the clip may pose it a
+// little outside its rest bounds). A body's top is at most its height plus this, however it is tipped.
+static float BodyReach3d(const Body3d *body)
+{
+    Vector3d low;
+    Vector3d high;
+    Body3d_LocalBounds(body, &low, &high);
+    const float x = fmaxf(fabsf(low.x), fabsf(high.x));
+    const float y = fmaxf(fabsf(low.y), fabsf(high.y));
+    const float z = fmaxf(fabsf(low.z), fabsf(high.z));
+    float reach = sqrtf((x * x) + (y * y) + (z * z));
+    const MeshComponent *mesh = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMesh(body->id) : NULL;
+    RenderMesh loaded;
+    if (MeshComponent_HasMesh(mesh) && MeshRegistry_Get(mesh->mesh_id, &loaded))
+    {
+        for (int corner = 0; corner < 8; corner++)
+        {
+            const Vector3d file_corner = {(corner & 1) ? loaded.bounds_max.x : loaded.bounds_min.x,
+                                          (corner & 2) ? loaded.bounds_max.y : loaded.bounds_min.y,
+                                          (corner & 4) ? loaded.bounds_max.z : loaded.bounds_min.z};
+            const Vector3d turned = MeshComponent_FileToBody(mesh, file_corner);
+            const Vector3d local = {(turned.x * mesh->scale.x) + mesh->offset.x, (turned.y * mesh->scale.y) + mesh->offset.y,
+                                    (turned.z * mesh->scale.z) + mesh->offset.z};
+            reach = fmaxf(reach, SUN_SHADOW_MESH_MARGIN * VectorMagnitude_3d(local));
+        }
+    }
+    return reach;
+}
+
+// The tallest thing that casts a sun shadow in `world` (its own units): extruded entities at their tallest ring, airborne
+// flat or sprite entities at their height, blocks and bodies as the caster pass draws them. 0 when nothing stands up.
+static float WorldShadowHeight(World2d *world)
+{
+    float tallest = 0.0f;
+    Newtonoid2d *entity;
+    LArray_ForEach(&world->objects, Newtonoid2d *, entity)
+    {
+        if (!(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE) || entity->surface.surface_vectors.count < 3)
+        {
+            continue;
+        }
+        const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
+        if (extrusion && !SpriteComponent_HasTexture(EntityRegistry_GetSprite(entity->id)))
+        {
+            ExtrusionRing rings[EXTRUSION_MAX_RINGS];
+            const int ring_count = Extrusion_BuildRings(extrusion, rings, EXTRUSION_MAX_RINGS);
+            for (int r = 0; r < ring_count; r++)
+            {
+                tallest = fmaxf(tallest, entity->z + rings[r].height);
+            }
+        }
+        else if (entity->z > 0.0f)
+        {
+            tallest = fmaxf(tallest, entity->z + FLAT_BODY_LIFT);
+        }
+    }
+    if (world->kind == WORLD_KIND_3D && world->world3d)
+    {
+        const Space2d *space = &world->grid_space.space;
+        bool any_block = false;
+        for (int row = 0; row < space->rows && !any_block; row++)
+        {
+            for (int col = 0; col < space->columns && !any_block; col++)
+            {
+                any_block = IsDrawnBlock(space, col, row);
+            }
+        }
+        if (any_block)
+        {
+            tallest = fmaxf(tallest, WORLD3D_BLOCK_HEIGHT);
+        }
+        for (int i = 0; i < World3d_BodyCount(world->world3d); i++)
+        {
+            const Body3d *body = &World3d_Bodies(world->world3d)[i];
+            const SpriteComponent *sprite = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(body->id) : NULL;
+            if (!(body->flags.status_flags & ENTITY_STATUS_FLAG_VISIBLE) || PlayerSystem_HidesBody(body->id) ||
+                SpriteComponent_HasTexture(sprite))
+            {
+                continue; // Casts nothing (the same tests as the caster pass)
+            }
+            const float top = body->position.z + BodyReach3d(body);
+            if (isfinite(top))
+            {
+                tallest = fmaxf(tallest, top);
+            }
+        }
+    }
+    return tallest;
+}
+
+void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view)
+{
+    s_sun.valid = false; // Never leave a stale map in use (the 2D view and a skipped frame come here too)
+    if (!universe || !universe->camera.view_3d)
+    {
+        return;
+    }
+    // The sun of the root world: it needs a height above the limit and a heading to cast a shadow. (The resolve without
+    // the cel bands: this runs before the post-process scene begins.)
+    const EntityId sun_id = Lighting_FindLightEntity(universe, &universe->root_world);
+    if (sun_id == INVALID_ENTITY_ID)
+    {
+        return;
+    }
+    const SceneLight sun = Lighting_ResolveForWorld(universe, &universe->root_world);
+    if (sun.sun_elevation <= SUN_SHADOW_MIN_ELEVATION ||
+        ((sun.toward_sun.x * sun.toward_sun.x) + (sun.toward_sun.y * sun.toward_sun.y)) < 1e-6f)
+    {
+        return;
+    }
+    // The root floor is drawn in root space as it stands, so the root world must sit at the origin unscaled.
+    const Matrix4x4 root_placement = World3d_LocalToRootMatrix(&universe->root_world);
+    float root_scale = 0.0f;
+    if (!SunShadow_PlacementShares(&root_placement, &root_scale) || fabsf(root_scale - 1.0f) > 1e-4f ||
+        fabsf(root_placement.col4.x) > 1e-4f || fabsf(root_placement.col4.y) > 1e-4f)
+    {
+        return;
+    }
+    // The ground that receives shadows: the visible universe, clipped to a square round the camera's focus.
+    Vector2d min;
+    Vector2d max;
+    if (!VisibleUniverseRect(universe, view, &min, &max))
+    {
+        return;
+    }
+    const Vector2d focus = universe->camera.source_focus_coords;
+    min = (Vector2d){fmaxf(min.x, focus.x - SUN_SHADOW_MAX_HALF_RANGE), fmaxf(min.y, focus.y - SUN_SHADOW_MAX_HALF_RANGE)};
+    max = (Vector2d){fminf(max.x, focus.x + SUN_SHADOW_MAX_HALF_RANGE), fminf(max.y, focus.y + SUN_SHADOW_MAX_HALF_RANGE)};
+    // The worlds that take part, and the tallest solid among them in root units.
+    World2d *worlds[UNIVERSE_MAX_WORLDS + 1];
+    float scales[UNIVERSE_MAX_WORLDS + 1];
+    const int world_count = CollectSunShadowWorlds(universe, sun_id, worlds, scales);
+    float tallest = 0.0f;
+    for (int i = 0; i < world_count; i++)
+    {
+        tallest = fmaxf(tallest, WorldShadowHeight(worlds[i]) * scales[i]);
+    }
+    // Nothing stands up: no map. (Tested on the raw height; the quantising would turn a sliver into a whole step.)
+    const float max_height = SunShadow_QuantiseHeight(tallest);
+    SunShadowFit fit;
+    if (max_height <= 0.0f || !SunShadow_Fit(sun.toward_sun, sun.sun_elevation, min, max, max_height, &fit) ||
+        !Gfx3d_BeginSunShadow())
+    {
+        return;
+    }
+    // The casters are the colour pass's own routines, so what casts is exactly what is drawn (hidden stays hidden, cut-out
+    // textures are alpha-tested). The camera's right only matters to billboards, which cast nothing.
+    const Vector2d no_camera_right = {1.0f, 0.0f};
+    for (int i = 0; i < world_count; i++)
+    {
+        World2d *world = worlds[i];
+        Gfx3d_SetTransform(Matrix4x4_Multiply(fit.root_to_clip, World3d_LocalToRootMatrix(world)));
+        DrawWorldEntities3d(world, &sun, no_camera_right);
+        if (world->kind == WORLD_KIND_3D && world->world3d)
+        {
+            DrawWorldBlocks3d(world);
+            DrawWorldBodies3d(world->world3d, &sun, no_camera_right);
+        }
+    }
+    Gfx3d_EndSunShadow();
+    s_sun.fit = fit;
+    s_sun.sun_entity = sun_id;
+    s_sun.valid = true;
 }
 
 // The universe grid on the visible part of the universe (`min` .. `max`), in source space as the 2D view draws it: a
@@ -1362,6 +1630,11 @@ void UniverseRenderer3d_DrawWorlds(Universe *universe, CameraViewBox view, const
     {
         Gfx3d_SetTransform(pixel_projection);
         Gfx3d_SetDepthWrite(false);
+        // The floor is in root space already (no local-to-root), so its receiver is the map's own view at scale 1; it
+        // is a receiver whenever a map exists (the root world is what the sun was found for).
+        Gfx3dSunShadow floor_receiver = {s_sun.fit.root_to_clip, s_sun.fit.texel_world / s_sun.fit.depth_range,
+                                         SUN_SHADOW_NORMAL_TEXELS * s_sun.fit.texel_world};
+        Gfx3d_SetSunShadow(s_sun.valid ? &floor_receiver : NULL);
         SceneLight root_light = ResolveWorldLight3d(universe, &universe->root_world);
         RootFloor floor = {min, max, colours->background};
         DrawLitGround3d(&universe->root_world, &root_light, DrawRootFloorFn, &floor);

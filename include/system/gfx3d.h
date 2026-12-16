@@ -6,6 +6,10 @@ The 3D drawing interface, the counterpart of gfx2d.h: lit triangles in 3D with a
 geometry and matrices with its own types (cvectors3d.h); only the backend (gfx3d_raylib.c) talks to the graphics
 library, as for 2D.
 *
+The sun's shadow map is a separate depth-only pass before the frame's passes (Gfx3d_BeginSunShadow, below); a pass then
+reads it through Gfx3d_SetSunShadow. The shader's new sun uniforms (elevation shading, shadow lookup) are set only by
+this backend, so the 2D view's use of lit_solid.fs is unchanged.
+*
 A pass: Gfx3d_Begin, then for each world Gfx3d_SetTransform (its local space to pixels, from
 Camera_PixelProjection) and Gfx3d_SetLight, its triangles, and Gfx3d_End. Triangles are lit per pixel by the same
 lighting as the 2D view's walls (lit_solid.fs: sun, ambient, point lights, cel bands) from their world-local position
@@ -75,6 +79,28 @@ void Gfx3d_DrawLine(Vector3d start, Vector3d end, float width, ColourRgba colour
 
 // Draw what is pending and end the pass (depth testing off again, so 2D drawing is unaffected).
 void Gfx3d_End(void);
+
+// The sun shadow map: one orthographic depth map rendered from the sun each frame, read by the lit shader as a shadow on
+// everything it lights (see world/sun_shadow.h for the fit). A frame first renders it, BEFORE the world layer's pass and
+// outside any post-process layer: Gfx3d_BeginSunShadow, then the casters' triangles (Gfx3d_SetTransform takes world-local
+// to the SUN's clip space in this pass; lines, lights, blends and depth-write changes are ignored), then
+// Gfx3d_EndSunShadow. The colour passes then name the receiver of each world with Gfx3d_SetSunShadow.
+typedef struct Gfx3dSunShadow
+{
+    Matrix4x4 local_to_sun; // This draw's world-local space to the sun's clip space
+    float depth_per_texel;  // Map depth (0 .. 1) one texel of ground spans along the light (the depth bias unit)
+    float normal_offset;    // World-local units a wall's lookup point is pushed out along its normal
+} Gfx3dSunShadow;
+
+// Start rendering the sun's map. False when the map or its shader is unavailable (nothing may be drawn then).
+bool Gfx3d_BeginSunShadow(void);
+// Draw what is pending, return to the screen framebuffer and mark the map ready for the colour passes.
+void Gfx3d_EndSunShadow(void);
+// True between Gfx3d_BeginSunShadow and Gfx3d_EndSunShadow (casters skip billboards and outlines then).
+bool Gfx3d_InSunShadow(void);
+// The receiver of the triangles that follow in the colour pass (NULL turns the lookup off). Ignored until a map has been
+// rendered; each Gfx3d_Begin clears it.
+void Gfx3d_SetSunShadow(const Gfx3dSunShadow *shadow);
 
 // Recompile the 3D shaders (surfaces and lines) from their files (F5). True when both compiled; one that does not keeps
 // its running version.

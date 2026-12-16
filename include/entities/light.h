@@ -14,6 +14,11 @@ typedef enum LightType
     LIGHT_TYPE_COUNT
 } LightType;
 
+// The sun's height above the horizon runs from 0 (on the horizon) to LIGHT_ELEVATION_MAX (overhead). SCENE_SUN_OVERHEAD is
+// the flat sun of the 2D view and of every scene saved before elevation existed (it reproduces their 3D shading).
+#define LIGHT_ELEVATION_MAX 1.57079633f // pi / 2, radians
+#define SCENE_SUN_OVERHEAD LIGHT_ELEVATION_MAX
+
 // Limits of a point light.
 #define LIGHT_RADIUS_MAX 200.0f  // World units
 #define LIGHT_INTENSITY_MAX 4.0f // 1 = the light's colour at the centre; above 1 brighter (each channel saturates)
@@ -40,6 +45,7 @@ typedef struct LightComponent
     float heading;     // SUN: direction TOWARD the sun in world space, radians counter-clockwise from +x.
     float strength;    // SUN: extra brightness (0 .. 1) of a wall that faces the sun squarely.
     float ambient;     // SUN: brightness (0 .. 1) of a wall that faces directly away from the sun.
+    float elevation;   // SUN: height of the sun above the horizon, radians, 0 .. LIGHT_ELEVATION_MAX (3D view only).
     ColourRgba colour; // POINT: colour of the light
     float radius;      // POINT: reach in world units of its world (> 0, at most LIGHT_RADIUS_MAX)
     float intensity;   // POINT: brightness at the centre (0 .. LIGHT_INTENSITY_MAX)
@@ -53,6 +59,7 @@ typedef struct LightComponentParams
     float heading;
     float strength;
     float ambient;
+    float elevation;
     ColourRgba colour;
     float radius;
     float intensity;
@@ -73,7 +80,7 @@ bool LightAnchor_FromName(const char *name, int *out_anchor);
 LightComponentParams LightComponent_DefaultParams(void);
 
 // Initialise a light from params. Returns false when the type or anchor is unknown, a value is not finite, strength /
-// ambient is outside 0 .. 1, the radius is not in (0, LIGHT_RADIUS_MAX], the intensity not in [0, LIGHT_INTENSITY_MAX],
+// ambient is outside 0 .. 1, the elevation is outside 0 .. LIGHT_ELEVATION_MAX, the radius is not in (0, LIGHT_RADIUS_MAX], the intensity not in [0, LIGHT_INTENSITY_MAX],
 // or the height offset beyond LIGHT_HEIGHT_OFFSET_MAX either way.
 bool LightComponent_Initialise(LightComponent *component, const LightComponentParams *params);
 
@@ -106,6 +113,7 @@ typedef struct SceneLight
     Vector2d toward_sun; // Unit vector, world space
     float strength;
     float ambient;
+    float sun_elevation; // Radians above the horizon; SCENE_SUN_OVERHEAD gives the flat sun (3D view only)
     int shade_bands; // Cel shading: 0 = smooth, else the face shade snaps to this many tones (the cel shading effect)
     // The world's ambient light per channel (its AMBIENCE, or the nearest ancestor's: colour x (1 - darkness), 0 .. 1;
     // 1 with none). Walls are kept out of the light map, so their shading applies the darkness itself.

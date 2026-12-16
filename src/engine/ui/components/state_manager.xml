@@ -334,7 +334,7 @@
                 </Container>
                 <Container id="comp_body_light" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
                     <!-- SUN: a directional light that shades extruded walls in this world and the worlds nested in it    -->
-                    <!-- (Heading, Strength, Ambient). POINT: a pool of coloured light around the entity (Colour, Radius -->
+                    <!-- (Heading, Elevation, Strength, Ambient). POINT: a pool of coloured light around the entity (Colour, Radius -->
                     <!-- in world units, Intensity 0 .. 4), at a height: the BASE / MIDDLE / TOP of the entity's         -->
                     <!-- extrusion plus Height (world units, negative down), on top of the entity's own height off the   -->
                     <!-- ground.                                                                                           -->
@@ -343,6 +343,7 @@
                         <Button type="simple" id="sm_light_point" text="POINT" />
                     </Container>
                     <TextField id="sm_light_heading" label="Heading" type="float" io="safe" unit="deg" />
+                    <TextField id="sm_light_elevation" label="Elevation" type="float" io="safe" unit="deg" />
                     <TextField id="sm_light_strength" label="Strength" type="float" io="safe" />
                     <TextField id="sm_light_ambient" label="Ambient" type="float" io="safe" />
                     <TextField id="sm_light_colour" label="Colour" type="text" io="safe" />

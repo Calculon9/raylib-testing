@@ -6,6 +6,9 @@
 #define LIGHT_DEFAULT_HEADING (-2.1588f)
 #define LIGHT_DEFAULT_STRENGTH 0.45f
 #define LIGHT_DEFAULT_AMBIENT 0.55f
+// 50 degrees: a new sun starts high enough to light the roofs well yet low enough for visible shadows. (Data saved before
+// elevation existed means SCENE_SUN_OVERHEAD instead; the loaders apply that themselves.)
+#define LIGHT_DEFAULT_ELEVATION 0.8727f
 // A point light's starting values: a warm lamp glow a few units across.
 #define LIGHT_DEFAULT_COLOUR ((ColourRgba){255, 200, 112, 255})
 #define LIGHT_DEFAULT_RADIUS 6.0f
@@ -59,6 +62,7 @@ LightComponentParams LightComponent_DefaultParams(void)
         .heading = LIGHT_DEFAULT_HEADING,
         .strength = LIGHT_DEFAULT_STRENGTH,
         .ambient = LIGHT_DEFAULT_AMBIENT,
+        .elevation = LIGHT_DEFAULT_ELEVATION,
         .colour = LIGHT_DEFAULT_COLOUR,
         .radius = LIGHT_DEFAULT_RADIUS,
         .intensity = LIGHT_DEFAULT_INTENSITY,
@@ -73,11 +77,11 @@ static bool IsUnitLevel(float value)
 }
 
 // True when every value is in range (shared by Initialise and IsValid, so the two can never disagree).
-static bool LightValuesValid(int type, float heading, float strength, float ambient, float radius, float intensity,
-                             int anchor, float height_offset)
+static bool LightValuesValid(int type, float heading, float strength, float ambient, float elevation, float radius,
+                             float intensity, int anchor, float height_offset)
 {
     return type >= 0 && type < LIGHT_TYPE_COUNT && isfinite(heading) && IsUnitLevel(strength) && IsUnitLevel(ambient) &&
-           isfinite(radius) && radius > 0.0f && radius <= LIGHT_RADIUS_MAX && isfinite(intensity) &&
+           isfinite(elevation) && elevation >= 0.0f && elevation <= LIGHT_ELEVATION_MAX && isfinite(radius) && radius > 0.0f && radius <= LIGHT_RADIUS_MAX && isfinite(intensity) &&
            intensity >= 0.0f && intensity <= LIGHT_INTENSITY_MAX && anchor >= 0 && anchor < LIGHT_ANCHOR_COUNT &&
            isfinite(height_offset) && fabsf(height_offset) <= LIGHT_HEIGHT_OFFSET_MAX;
 }
@@ -86,8 +90,8 @@ static bool LightValuesValid(int type, float heading, float strength, float ambi
 bool LightComponent_Initialise(LightComponent *component, const LightComponentParams *params)
 {
     if (!component || !params ||
-        !LightValuesValid(params->type, params->heading, params->strength, params->ambient, params->radius,
-                          params->intensity, params->anchor, params->height_offset))
+        !LightValuesValid(params->type, params->heading, params->strength, params->ambient, params->elevation,
+                          params->radius, params->intensity, params->anchor, params->height_offset))
     {
         return false;
     }
@@ -95,6 +99,7 @@ bool LightComponent_Initialise(LightComponent *component, const LightComponentPa
                                   .heading = params->heading,
                                   .strength = params->strength,
                                   .ambient = params->ambient,
+                                  .elevation = params->elevation,
                                   .colour = params->colour,
                                   .radius = params->radius,
                                   .intensity = params->intensity,
@@ -107,7 +112,7 @@ bool LightComponent_Initialise(LightComponent *component, const LightComponentPa
 bool LightComponent_IsValid(const LightComponent *component)
 {
     return component && LightValuesValid(component->type, component->heading, component->strength, component->ambient,
-                                         component->radius, component->intensity, component->anchor,
+                                         component->elevation, component->radius, component->intensity, component->anchor,
                                          component->height_offset);
 }
 
@@ -119,6 +124,7 @@ SceneLight SceneLight_Unlit(void)
     return (SceneLight){.toward_sun = {0.0f, 0.0f},
                         .strength = 0.0f,
                         .ambient = 1.0f,
+                        .sun_elevation = SCENE_SUN_OVERHEAD, // Roofs at full brightness
                         .ambient_red = 1.0f, // Fully lit until Lighting_ResolveForWorld applies an AMBIENCE
                         .ambient_green = 1.0f,
                         .ambient_blue = 1.0f};
@@ -131,6 +137,7 @@ SceneLight SceneLight_FromComponent(const LightComponent *component)
         .toward_sun = {cosf(component->heading), sinf(component->heading)},
         .strength = component->strength,
         .ambient = component->ambient,
+        .sun_elevation = component->elevation,
         .ambient_red = 1.0f, // Fully lit until Lighting_ResolveForWorld applies an AMBIENCE
         .ambient_green = 1.0f,
         .ambient_blue = 1.0f};

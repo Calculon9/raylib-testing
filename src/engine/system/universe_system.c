@@ -28,6 +28,8 @@ UNIVERSE SYSTEM MODULE
 #include "entities/entity_factory.h" // EntityFactory_Spawn (the default sun)
 #include "world/tile_catalogue.h" // InitTileCatalogue (data-driven tile palette)
 #include "world/world3d.h" // 3D bodies: picking and dragging
+#include "world/world_renderer3d.h" // UniverseRenderer3d_RenderSunShadow
+#include "world/sun_shadow.h"       // SunShadow_Verify (start-up self-check)
 #include "editor/undo.h"   // Undo_NoteEdit (a world drag is an undo step)
 
 static bool camera_diagnostic_printed = false;
@@ -490,6 +492,8 @@ void InitUniverseSystem(void)
     // The 3D camera functions (the 3D engine's view) must agree with the 2D ground mapping: checked once at start-up
     // over a sweep of camera settings and logged (CAMERA 3D: ...).
     Camera_VerifyProjection(&G_Universe.camera, game_viewport.tunnel.source_to_dest_mtx);
+    // The sun's shadow map fit: a ray test of its maths, logged once (SUN SHADOW: ...).
+    SunShadow_Verify();
 
     int initial_world_columns = (int)fmaxf(1.0f, ceilf(G_Universe.next_resolution.x));
     int initial_world_rows = (int)fmaxf(1.0f, ceilf(G_Universe.next_resolution.y));
@@ -923,6 +927,14 @@ void DrawUniverse(void)
     Matrix3x3 camera_to_pixel = ResolveWorldToPixelMatrix(&G_Universe.root_world, &G_Universe.camera);
     CameraViewBox camera_view = GetCameraView(&G_Universe.camera, game_viewport, camera_to_pixel);
     UniverseRenderer_Draw(&G_Universe, camera_view, camera_to_pixel);
+}
+
+void DrawUniverseShadows(void)
+{
+    // The view box is worked out as DrawUniverse does, so the shadow map covers what the world layer will show.
+    Matrix3x3 camera_to_pixel = ResolveWorldToPixelMatrix(&G_Universe.root_world, &G_Universe.camera);
+    CameraViewBox camera_view = GetCameraView(&G_Universe.camera, game_viewport, camera_to_pixel);
+    UniverseRenderer3d_RenderSunShadow(&G_Universe, camera_view);
 }
 
 void DrawUniverseLighting(void)

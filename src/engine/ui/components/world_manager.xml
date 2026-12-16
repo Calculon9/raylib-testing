@@ -89,6 +89,7 @@
                         <Button type="simple" id="wm_light_point" text="POINT" />
                     </Container>
                     <TextField id="wm_light_heading" label="Heading" type="float" io="safe" unit="deg" />
+                    <TextField id="wm_light_elevation" label="Elevation" type="float" io="safe" unit="deg" />
                     <TextField id="wm_light_strength" label="Strength" type="float" io="safe" />
                     <TextField id="wm_light_ambient" label="Ambient" type="float" io="safe" />
                     <TextField id="wm_light_colour" label="Colour" type="text" io="safe" />

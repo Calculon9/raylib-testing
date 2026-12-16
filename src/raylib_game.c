@@ -457,6 +457,9 @@ void DrawGameplayScreen(void)
     // example the near ground under a tilted camera) cannot spill into the band below it.
     Vector2d viewport_size = {game_viewport.pixel_end.x - game_viewport.pixel_origin.x,
                               game_viewport.pixel_end.y - game_viewport.pixel_origin.y};
+    // The 3D view's sun shadow map goes first: it renders into its own framebuffer, which cannot happen while the
+    // clip or the post-process layer's target is open (3D view only; the 2D view draws nothing here).
+    DrawUniverseShadows();
     Gfx_BeginClip(game_viewport.pixel_origin, viewport_size);
     // A lit frame (the 2D view's ambience or point lights) holds its layers until the light map is built, then the
     // post-process multiplies the light in before its levels and dither, so lit colours are reduced like the rest.

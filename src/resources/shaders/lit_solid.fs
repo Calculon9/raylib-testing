@@ -20,6 +20,15 @@ uniform int uLightCount;        // Point lights used below (SCENE_MAX_POINT_LIGH
 uniform vec4 uLights[8];        // Point light: x, y (world-local), radius, height above the ground
 uniform vec3 uLightColours[8];  // Point light: colour x intensity
 
+// The 3D view's sun (gfx3d_raylib.c is the only file that sets these; the 2D view leaves them all 0, so it runs the
+// original shading below unchanged).
+uniform int uSunModel;          // 0: the flat sun (the 2D view). 1: the sun has an elevation (the 3D view)
+uniform vec2 uSunElevation;     // (cos, sin) of the sun's elevation above the horizon
+uniform int uSunShadow;         // 1: look the sun's shadow map up for this draw
+uniform sampler2D uShadowMap;   // The sun's depth map (unit 1), read as plain depth and compared by hand
+uniform mat4 uShadowMatrix;     // World-local to the sun's clip space
+uniform vec4 uShadowParams;     // x: map size in texels, y: map depth per texel of ground, z: wall normal offset (local units), w: slope bias clamp
+
 out vec4 finalColor;
 
 const float WALL_GAIN = 0.6;   // A wall facing a light brightens by this x amount x the light's colour
@@ -46,6 +55,40 @@ float LightReach(int i, out vec3 direction)
     return gap < uLights[i].z ? 1.0 - (gap / uLights[i].z) : 0.0;
 }
 
+// How much of the sun reaches this pixel: 1 = all, 0 = blocked by something nearer the sun in the shadow map. The four
+// map texels round the point are each compared on their own and weighted bilinearly, so an edge is one texel wide.
+float SunVisibility(vec3 normal)
+{
+    vec3 to_sun = vec3(uTowardSun * uSunElevation.x, uSunElevation.y);
+    float facing = dot(normal, to_sun);
+    // Slope of the surface to the light: the depth difference between neighbouring map texels grows with it.
+    float tan_angle = sqrt(max(1.0 - (facing * facing), 0.0)) / max(facing, 0.05);
+    // Walls (and the sides of bodies) are pushed out horizontally so a wall edge-on to the sun does not shadow itself;
+    // flat tops are left alone (the depth bias below handles them without lifting a shadow off the ground).
+    vec3 offset = vec3(normal.xy, 0.0) * uShadowParams.z;
+    vec3 coord = ((uShadowMatrix * vec4(fragWorld + offset, 1.0)).xyz * 0.5) + 0.5;
+    if (any(lessThan(coord, vec3(0.0))) || any(greaterThan(coord, vec3(1.0))))
+    {
+        return 1.0; // Outside the map: lit
+    }
+    // The bias: one texel of ground along the light, widened by the slope (the 1.5 covers the filter's diagonal taps).
+    float reference = coord.z - (uShadowParams.y * (1.0 + (1.5 * min(tan_angle, uShadowParams.w))));
+    vec2 texel = (coord.xy * uShadowParams.x) - 0.5;
+    vec2 base = floor(texel);
+    vec2 weight = texel - base;
+    float lit = 0.0;
+    for (int y = 0; y < 2; y++)
+    {
+        for (int x = 0; x < 2; x++)
+        {
+            float depth = textureLod(uShadowMap, (base + vec2(float(x), float(y)) + 0.5) / uShadowParams.x, 0.0).r;
+            lit += (reference <= depth ? 1.0 : 0.0) * (x == 0 ? 1.0 - weight.x : weight.x) *
+                   (y == 0 ? 1.0 - weight.y : weight.y);
+        }
+    }
+    return lit;
+}
+
 void main()
 {
     // The surface's outward normal (re-normalised: interpolation shortens it between differing vertex normals).
@@ -70,7 +113,25 @@ void main()
     float horizontal = length(normal.xy);
     float sun_facing = horizontal > 0.000001 ? dot(normal.xy, uTowardSun) / horizontal : 0.0;
     float side = uSunAmbient + (uSunStrength * max(sun_facing, 0.0));
-    float shade = side + ((1.0 - side) * max(normal.z, 0.0));
+    float shade;
+    if (uSunModel == 1)
+    {
+        // 3D view: the roof's sun brightness falls with the sun's height, from ambient at the horizon to full overhead
+        // (exactly 1.0 at 90 degrees, so the old shading is reproduced bit for bit).
+        float roof = mix(uSunAmbient, 1.0, uSunElevation.y);
+        shade = side + ((roof - side) * max(normal.z, 0.0));
+        // The shadow takes away the sun's direct share only: back to ambient where the map says the sun is blocked. It
+        // runs before the band snap below, so with cel shading a shadow is a whole step. Without a map (uSunShadow 0) the
+        // maths above stands alone.
+        if (uSunShadow == 1)
+        {
+            shade = uSunAmbient + ((shade - uSunAmbient) * SunVisibility(normal));
+        }
+    }
+    else
+    {
+        shade = side + ((1.0 - side) * max(normal.z, 0.0)); // As before (the 2D view)
+    }
     float range = 1.0 - uSunAmbient;
     if (uBands >= 2 && range > 0.0001)
     {
