@@ -37,16 +37,21 @@ typedef struct SunShadowFit
     float depth_range;      // Root units the depth range 0 .. 1 spans along the light
 } SunShadowFit;
 
-// Fit an orthographic sun view to the ground rectangle min..max (root space) and solids up to max_height tall. False (nothing
-// to render) when the sun is at or below the horizon limit, has no direction, or the region or height is empty or not finite.
-bool SunShadow_Fit(Vector2d toward_sun, float elevation, Vector2d min, Vector2d max, float max_height, SunShadowFit *out);
+// Fit an orthographic sun view to the ground rectangle min..max (root space), for receivers no lower than `min_height` (a root
+// z at or below 0: a sunken world's floor; a positive value is taken as 0) and solids up to `max_height` tall (root z). The
+// depth and the up extents cover z from min_height to max_height. False (nothing to render) when the sun is at or below the
+// horizon limit, has no direction, or the region or either height is empty or not finite.
+bool SunShadow_Fit(Vector2d toward_sun, float elevation, Vector2d min, Vector2d max, float min_height, float max_height,
+                   SunShadowFit *out);
 
 // The scene's tallest solid rounded up to a multiple of SUN_SHADOW_QUANTUM and capped at SUN_SHADOW_MAX_HEIGHT, or 0 when
 // nothing stands up (below SUN_SHADOW_MIN_HEIGHT, tested before the rounding so flat scenes render no map).
 float SunShadow_QuantiseHeight(float height);
 
 // Whether a world placed by `local_to_root` (World3d_LocalToRootMatrix) may share the map, and by what uniform scale. A
-// translation plus a positive uniform scale does; rotation, mirroring or stretching does not (tolerance 1e-4 relative).
+// translation (a z translation too: a raised or sunken world sees the same local sun) plus a positive uniform scale does;
+// rotation, mirroring or stretching does not, and neither does a z scale that differs from the x and y scale (tolerance 1e-4
+// relative).
 bool SunShadow_PlacementShares(const Matrix4x4 *local_to_root, float *out_scale);
 
 // Start-up self-check, as Camera_VerifyProjection: logs "SUN SHADOW: ..." with the largest error of a ray test and returns

@@ -1560,19 +1560,31 @@ void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view)
     const Vector2d focus = universe->camera.source_focus_coords;
     min = (Vector2d){fmaxf(min.x, focus.x - SUN_SHADOW_MAX_HALF_RANGE), fmaxf(min.y, focus.y - SUN_SHADOW_MAX_HALF_RANGE)};
     max = (Vector2d){fminf(max.x, focus.x + SUN_SHADOW_MAX_HALF_RANGE), fminf(max.y, focus.y + SUN_SHADOW_MAX_HALF_RANGE)};
-    // The worlds that take part, and the tallest solid among them in root units.
+    // The worlds that take part, the tallest solid among them in root units (a world's origin z plus its height times its
+    // scale; a sunken world's tops may lie below the ground) and the lowest floor that receives shadows (a world's origin z).
     World2d *worlds[UNIVERSE_MAX_WORLDS + 1];
     float scales[UNIVERSE_MAX_WORLDS + 1];
     const int world_count = CollectSunShadowWorlds(universe, sun_id, worlds, scales);
-    float tallest = 0.0f;
+    float tallest = -INFINITY;
+    float lowest_floor = 0.0f;
     for (int i = 0; i < world_count; i++)
     {
-        tallest = fmaxf(tallest, WorldShadowHeight(worlds[i]) * scales[i]);
+        const float standing = WorldShadowHeight(worlds[i]) * scales[i];
+        const float origin_z = World3d_LocalToRootMatrix(worlds[i]).col4.z;
+        if (standing >= SUN_SHADOW_MIN_HEIGHT)
+        {
+            tallest = fmaxf(tallest, origin_z + standing);
+        }
+        lowest_floor = fminf(lowest_floor, origin_z);
     }
-    // Nothing stands up: no map. (Tested on the raw height; the quantising would turn a sliver into a whole step.)
-    const float max_height = SunShadow_QuantiseHeight(tallest);
+    // Nothing stands up: no map. (Tested on the raw height; the quantising would turn a sliver into a whole step.) The
+    // fit needs a top above the ground, so a scene whose tops all lie below it (a sunken world) takes the smallest one.
+    // The lowest floor rounds down to the same step, so it only moves the depth range.
+    const float max_height = SunShadow_QuantiseHeight(fmaxf(tallest, 2.0f * SUN_SHADOW_MIN_HEIGHT));
+    const float min_height = -SunShadow_QuantiseHeight(-lowest_floor);
     SunShadowFit fit;
-    if (max_height <= 0.0f || !SunShadow_Fit(sun.toward_sun, sun.sun_elevation, min, max, max_height, &fit) ||
+    if (!isfinite(tallest) || max_height <= 0.0f ||
+        !SunShadow_Fit(sun.toward_sun, sun.sun_elevation, min, max, min_height, max_height, &fit) ||
         !Gfx3d_BeginSunShadow())
     {
         return;

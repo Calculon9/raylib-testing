@@ -36,10 +36,11 @@ static Matrix4x4 MatrixFromRows(SunShadowRow r0, SunShadowRow r1, SunShadowRow r
                        (Vector4d){r0.z, r1.z, r2.z, r3.z}, (Vector4d){r0.constant, r1.constant, r2.constant, r3.constant}};
 }
 
-bool SunShadow_Fit(Vector2d toward_sun, float elevation, Vector2d min, Vector2d max, float max_height, SunShadowFit *out)
+bool SunShadow_Fit(Vector2d toward_sun, float elevation, Vector2d min, Vector2d max, float min_height, float max_height,
+                   SunShadowFit *out)
 {
     if (!out || !isfinite(toward_sun.x) || !isfinite(toward_sun.y) || !isfinite(elevation) || !isfinite(min.x) ||
-        !isfinite(min.y) || !isfinite(max.x) || !isfinite(max.y) || !isfinite(max_height) ||
+        !isfinite(min.y) || !isfinite(max.x) || !isfinite(max.y) || !isfinite(min_height) || !isfinite(max_height) ||
         elevation <= SUN_SHADOW_MIN_ELEVATION || max.x < min.x || max.y < min.y || max_height < SUN_SHADOW_MIN_HEIGHT)
     {
         return false;
@@ -53,6 +54,8 @@ bool SunShadow_Fit(Vector2d toward_sun, float elevation, Vector2d min, Vector2d 
     {
         max_height = SUN_SHADOW_MAX_HEIGHT;
     }
+    // The lowest receiver: never above the ground (the ground itself always receives), and no lower than the cap.
+    min_height = fminf(fmaxf(min_height, -SUN_SHADOW_MAX_HEIGHT), 0.0f);
     const float tx = toward_sun.x / heading_length;
     const float ty = toward_sun.y / heading_length;
     const float cos_e = cosf(elevation);
@@ -62,12 +65,13 @@ bool SunShadow_Fit(Vector2d toward_sun, float elevation, Vector2d min, Vector2d 
     const Vector3d axis_r = {-ty, tx, 0.0f};
     const Vector3d axis_u = {-sin_e * tx, -sin_e * ty, cos_e};
 
-    // The region's corners at the ground and at the scene's height: sideways and up extents from all eight, depth from
-    // the ground four only (a ray from a receiver to a caster travels at most max_height / sin(e) toward the sun).
+    // The region's corners at the lowest floor and at the scene's height: sideways and up extents from all eight. Depth
+    // comes from the four corners on the ground plane (z = 0), then is widened below for the lowest floor and the height.
+    // (A ray from a receiver to a caster travels at most (max_height - min_height) / sin(e) toward the sun.)
     float r_min = INFINITY, r_max = -INFINITY, u_min = INFINITY, u_max = -INFINITY, d_min = INFINITY, d_max = -INFINITY;
     for (int corner = 0; corner < 8; corner++)
     {
-        const Vector3d p = {(corner & 1) ? max.x : min.x, (corner & 2) ? max.y : min.y, (corner & 4) ? max_height : 0.0f};
+        const Vector3d p = {(corner & 1) ? max.x : min.x, (corner & 2) ? max.y : min.y, (corner & 4) ? max_height : min_height};
         const float r = VectorDot_3d(p, axis_r);
         const float u = VectorDot_3d(p, axis_u);
         r_min = fminf(r_min, r);
@@ -76,13 +80,16 @@ bool SunShadow_Fit(Vector2d toward_sun, float elevation, Vector2d min, Vector2d 
         u_max = fmaxf(u_max, u);
         if (!(corner & 4))
         {
-            const float d = VectorDot_3d(p, axis_d);
+            // The ground plane's depth (the corner's own z is removed, so a sunken floor is accounted for below).
+            const float d = VectorDot_3d((Vector3d){p.x, p.y, 0.0f}, axis_d);
             d_min = fminf(d_min, d);
             d_max = fmaxf(d_max, d);
         }
     }
-    d_max += (max_height / sin_e) + 1.0f;
-    d_min -= 1.0f;
+    // A receiver at min_height lies nearer the viewer by min_height * sin(e) (a smaller depth than the ground), and a
+    // caster reaches (max_height - min_height) / sin(e) farther along the light than a receiver at the lowest floor.
+    d_max += ((max_height - min_height) / sin_e) + 1.0f;
+    d_min += (min_height * sin_e) - 1.0f;
 
     // A texel from the fixed ladder per axis; the map is centred on the region with its origin snapped to whole texels
     // from light-space zero, so panning moves the map by whole texels and an edge never swims.
@@ -147,9 +154,11 @@ bool SunShadow_PlacementShares(const Matrix4x4 *local_to_root, float *out_scale)
         fabsf(m->col1.y) > tolerance || fabsf(m->col1.z) > tolerance || fabsf(m->col2.x) > tolerance ||
         fabsf(m->col2.z) > tolerance || fabsf(m->col3.x) > tolerance || fabsf(m->col3.y) > tolerance ||
         fabsf(m->col1.w) > tolerance || fabsf(m->col2.w) > tolerance || fabsf(m->col3.w) > tolerance ||
-        fabsf(m->col4.z) > tolerance || fabsf(m->col4.w - 1.0f) > SUN_SHADOW_PLACEMENT_TOLERANCE)
+        fabsf(m->col4.w - 1.0f) > SUN_SHADOW_PLACEMENT_TOLERANCE)
     {
-        return false; // Rotated, mirrored, stretched or projective: its local sun direction is not the root's
+        // Rotated, mirrored, stretched (a z scale unlike the xy scale included) or projective: its local sun direction
+        // is not the root's. A z translation (col4.z) is allowed: it moves the world without changing that direction.
+        return false;
     }
     if (out_scale)
     {
@@ -171,6 +180,8 @@ float SunShadow_Verify(void)
     const Vector2d region_min = {-40.0f, -30.0f};
     const Vector2d region_max = {60.0f, 70.0f};
     const float height = 24.0f;
+    // Receiver floors: on the ground, a raised world (+10) and a sunken one (-12). The lowest floor widens the fit.
+    const float floors[] = {0.0f, 10.0f, -12.0f};
     float worst = 0.0f;   // Largest ray-test or containment error, root units
     int failures = 0;     // Checks of the other kinds that failed
     int samples = 0;
@@ -180,7 +191,7 @@ float SunShadow_Verify(void)
         {
             const Vector2d toward = {cosf(headings[h]), sinf(headings[h])};
             SunShadowFit fit;
-            if (!SunShadow_Fit(toward, elevations[e], region_min, region_max, height, &fit))
+            if (!SunShadow_Fit(toward, elevations[e], region_min, region_max, -12.0f, height, &fit))
             {
                 failures++;
                 continue;
@@ -188,22 +199,27 @@ float SunShadow_Verify(void)
             const float root_per_clip = 0.5f * fit.texel_world * (float)SUN_SHADOW_MAP_SIZE;
             const Vector3d to_sun = {cosf(elevations[e]) * toward.x, cosf(elevations[e]) * toward.y, sinf(elevations[e])};
             // Ground points and points raised along the light must share clip x and y, and stay inside the clip cube.
-            for (int i = 0; i <= 4; i++)
+            for (size_t f = 0; f < sizeof(floors) / sizeof(floors[0]); f++)
             {
-                for (int j = 0; j <= 4; j++)
+                for (int i = 0; i <= 4; i++)
                 {
-                    const Vector3d ground = {region_min.x + ((region_max.x - region_min.x) * (float)i * 0.25f),
-                                             region_min.y + ((region_max.y - region_min.y) * (float)j * 0.25f), 0.0f};
-                    const float travel = (height * 0.9f) / to_sun.z; // Reaches 90 percent of the scene's height
-                    const Vector3d raised = VectorSum_3d(ground, VectorScale_3d(to_sun, travel));
-                    const Vector3d a = FitClip(&fit, ground);
-                    const Vector3d b = FitClip(&fit, raised);
-                    worst = fmaxf(worst, fmaxf(fabsf(a.x - b.x), fabsf(a.y - b.y)) * root_per_clip);
-                    if (fabsf(a.x) > 1.0f || fabsf(a.y) > 1.0f || fabsf(a.z) > 1.0f || fabsf(b.z) > 1.0f || b.z >= a.z)
+                    for (int j = 0; j <= 4; j++)
                     {
-                        failures++; // Outside the map, or the caster is not nearer the sun than what it shades
+                        const Vector3d ground = {region_min.x + ((region_max.x - region_min.x) * (float)i * 0.25f),
+                                                 region_min.y + ((region_max.y - region_min.y) * (float)j * 0.25f),
+                                                 floors[f]};
+                        // Reaches 90 percent of the scene's height from this floor.
+                        const float travel = ((height * 0.9f) - floors[f]) / to_sun.z;
+                        const Vector3d raised = VectorSum_3d(ground, VectorScale_3d(to_sun, travel));
+                        const Vector3d a = FitClip(&fit, ground);
+                        const Vector3d b = FitClip(&fit, raised);
+                        worst = fmaxf(worst, fmaxf(fabsf(a.x - b.x), fabsf(a.y - b.y)) * root_per_clip);
+                        if (fabsf(a.x) > 1.0f || fabsf(a.y) > 1.0f || fabsf(a.z) > 1.0f || fabsf(b.z) > 1.0f || b.z >= a.z)
+                        {
+                            failures++; // Outside the map, or the caster is not nearer the sun than what it shades
+                        }
+                        samples++;
                     }
-                    samples++;
                 }
             }
             // The texel must be a whole power of the ladder step.
@@ -216,7 +232,7 @@ float SunShadow_Verify(void)
             SunShadowFit moved;
             const Vector2d shift = {0.37f, -0.21f};
             if (SunShadow_Fit(toward, elevations[e], (Vector2d){region_min.x + shift.x, region_min.y + shift.y},
-                              (Vector2d){region_max.x + shift.x, region_max.y + shift.y}, height, &moved) &&
+                              (Vector2d){region_max.x + shift.x, region_max.y + shift.y}, -12.0f, height, &moved) &&
                 moved.texel_world == fit.texel_world)
             {
                 const Vector3d probe = {3.0f, 4.0f, 0.0f};
@@ -240,11 +256,17 @@ float SunShadow_Verify(void)
     const Matrix4x4 rotated = {(Vector4d){0, 1, 0, 0}, (Vector4d){-1, 0, 0, 0}, (Vector4d){0, 0, 1, 0}, (Vector4d){0, 0, 0, 1}};
     const Matrix4x4 mirrored = {(Vector4d){-1, 0, 0, 0}, (Vector4d){0, 1, 0, 0}, (Vector4d){0, 0, 1, 0}, (Vector4d){0, 0, 0, 1}};
     const Matrix4x4 stretched = {(Vector4d){1, 0, 0, 0}, (Vector4d){0, 2, 0, 0}, (Vector4d){0, 0, 1, 0}, (Vector4d){0, 0, 0, 1}};
+    // A raised and a sunken world (a pure z translation) share; a z scale that differs from the xy scale does not.
+    const Matrix4x4 raised_world = {(Vector4d){1, 0, 0, 0}, (Vector4d){0, 1, 0, 0}, (Vector4d){0, 0, 1, 0}, (Vector4d){0, 0, 10, 1}};
+    const Matrix4x4 sunken_world = {(Vector4d){1, 0, 0, 0}, (Vector4d){0, 1, 0, 0}, (Vector4d){0, 0, 1, 0}, (Vector4d){0, 0, -12, 1}};
+    const Matrix4x4 tall_world = {(Vector4d){1, 0, 0, 0}, (Vector4d){0, 1, 0, 0}, (Vector4d){0, 0, 2, 0}, (Vector4d){0, 0, 10, 1}};
     float scale = 0.0f;
     const Matrix4x4 identity = IDENTITY_MATRIX_4x4;
     if (!SunShadow_PlacementShares(&identity, &scale) || scale != 1.0f ||
         !SunShadow_PlacementShares(&scaled, &scale) || scale != 2.0f || SunShadow_PlacementShares(&rotated, NULL) ||
-        SunShadow_PlacementShares(&mirrored, NULL) || SunShadow_PlacementShares(&stretched, NULL))
+        SunShadow_PlacementShares(&mirrored, NULL) || SunShadow_PlacementShares(&stretched, NULL) ||
+        !SunShadow_PlacementShares(&raised_world, &scale) || scale != 1.0f ||
+        !SunShadow_PlacementShares(&sunken_world, &scale) || scale != 1.0f || SunShadow_PlacementShares(&tall_world, NULL))
     {
         failures++;
     }
