@@ -387,19 +387,21 @@ static void UILoader_AssembleBindingSource(mxml_node_t *node, UILoaderContext *c
 }
 
 /**
- * Attach an assembled Binding to a textbox control when a source or sink resolved, and align the
- * textbox's parse/format DataType with it. The precision uses the documented default sentinel
- * (0). The binding is freed by DisposeUIElement's textbox cleanup, as for
- * BindTextboxStable/Dynamic bindings. Shared by BuildTextField and BuildTextbox.
+ * Set a textbox control's parse/format DataType from its `type=` attribute (or from its binding source, which the
+ * assemble step has already folded into `data_type`), and attach the assembled Binding when a source or sink resolved.
+ * The type is set whether or not the XML carries a `binding=`: a field bound later from C (a dynamic or stable
+ * binding) still needs its declared type, which also fixes its stacked height, so the two never disagree. The
+ * precision uses the documented default sentinel (0). The binding is freed by DisposeUIElement's textbox cleanup, as
+ * for BindTextboxStable/Dynamic bindings. Shared by BuildTextField and BuildTextbox.
  */
 static void UILoader_AttachTextboxBinding(UIElement *textbox, Binding *b, DataType data_type,
                                           bool have_source, bool have_sink)
 {
+    textbox->data.textbox.data_type = data_type; // parse/format agrees with the declared type or the source
     if (!have_source && !have_sink)
         return;
 
     b->precision = 0;
-    textbox->data.textbox.data_type = data_type; // parse/format agrees with the source
     textbox->data.textbox.binding = Binding_Create(*b);
 }
 
