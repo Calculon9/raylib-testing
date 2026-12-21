@@ -23,7 +23,7 @@ void UniverseRenderer3d_DrawWorlds(Universe *universe, CameraViewBox view, const
 
 // Renders this frame's sun shadow map when the 3D view is on and the sun lighting the world under the camera focus (the root's when none) can cast one (it needs a height above
 // SUN_SHADOW_MIN_ELEVATION and something standing up), and records what the colour pass (UniverseRenderer3d_DrawWorlds)
-// needs to read it. Casters are the visible solids of every world that shares the sun (same sun entity, placed by
+// needs to read it. Casters are the visible solids (and the floor of a raised 3D world) of every world that shares the sun (same sun entity, placed by
 // translation and uniform scale), drawn by the same routines as the colour pass. Call it once per frame BEFORE the world
 // layer begins (PostFX_BeginScene and Gfx_BeginClip), as it draws into its own framebuffer. Any other frame (the 2D view,
 // no sun, a failed map) leaves no map in use. `view` is the camera's view box (GetCameraView).

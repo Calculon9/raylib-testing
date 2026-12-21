@@ -1453,6 +1453,15 @@ static float BodyReach3d(const Body3d *body)
     return reach;
 }
 
+// Whether a world's floor casts a sun shadow: a 3D world lifted above the ground (its origin z, in root units, over
+// SUN_SHADOW_MIN_HEIGHT) shades what lies under it, so the ground beneath a raised floor is dark and a body standing on
+// it no longer throws a second shadow through it. A floor at or below the ground shades nothing (it would only fight the
+// root floor that receives), as before.
+static bool WorldFloorCastsSun(const World2d *world, float origin_z)
+{
+    return world->kind == WORLD_KIND_3D && world->world3d && origin_z > SUN_SHADOW_MIN_HEIGHT;
+}
+
 // The tallest thing that casts a sun shadow in `world` (its own units): extruded entities at their tallest ring, airborne
 // flat or sprite entities at their height, blocks and bodies as the caster pass draws them. 0 when nothing stands up.
 static float WorldShadowHeight(World2d *world)
@@ -1575,6 +1584,10 @@ void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view)
         {
             tallest = fmaxf(tallest, origin_z + standing);
         }
+        if (WorldFloorCastsSun(worlds[i], origin_z))
+        {
+            tallest = fmaxf(tallest, origin_z); // The raised floor itself is a caster, so the map must reach it
+        }
         lowest_floor = fminf(lowest_floor, origin_z);
     }
     // Nothing stands up: no map. (Tested on the raw height; the quantising would turn a sliver into a whole step.) The
@@ -1595,7 +1608,12 @@ void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view)
     for (int i = 0; i < world_count; i++)
     {
         World2d *world = worlds[i];
-        Gfx3d_SetTransform(Matrix4x4_Multiply(fit.root_to_clip, World3d_LocalToRootMatrix(world)));
+        const Matrix4x4 local_to_root = World3d_LocalToRootMatrix(world);
+        Gfx3d_SetTransform(Matrix4x4_Multiply(fit.root_to_clip, local_to_root));
+        if (WorldFloorCastsSun(world, local_to_root.col4.z))
+        {
+            DrawWorldGround3d(world); // A raised floor shades the ground and worlds beneath it
+        }
         DrawWorldEntities3d(world, &sun, no_camera_right);
         if (world->kind == WORLD_KIND_3D && world->world3d)
         {
