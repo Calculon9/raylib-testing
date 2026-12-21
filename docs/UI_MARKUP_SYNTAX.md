@@ -314,11 +314,10 @@ border) in place of the editable cream fill and dark border; the geometry is ide
 Mixed read-only vectors: a stacked vector field can fix some components while others stay editable. C sets
 `TextBoxData.readonly_components` (bit 0 x, bit 1 y, bit 2 z) and each marked component box is drawn in the
 read-only look while the field is not focused. This is display only: the field's write callback must also keep
-those components unchanged (the World Manager's 3D world Origin keeps x, y and edits only z). While focused the
+those components unchanged (the World Manager's 3D world Origin keeps x, y and edits only z; its Gravity locks x in a 2D world and in the NEW view's 2D chip, and C sets the mask as the selection or chip changes). While focused the
 field is still one edit box for the whole `(x,y,z)` text.
 
-Run-time swaps between a vector2 and a vector3 of the same value (the World Manager's Origin and Spawn, and its Gravity
-(two float rows in a 2D world, one vector3 row in a 3D world), a 2D
+Run-time swaps between a vector2 and a vector3 of the same value (the World Manager's Origin and Spawn, a 2D
 or a 3D world) are two rows, one hidden from C with `SetEnabledState`; a row's `type` is fixed at load.
 
 TextField notes:

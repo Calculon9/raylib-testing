@@ -52,7 +52,8 @@ typedef struct Universe
     Vector2d next_resolution;
     Vector2d next_basis_u;
     Vector2d next_basis_v;
-    float next_gravity;
+    float next_gravity;        // A 2D world's in-plane (y) gravity
+    float next_height_gravity; // A 2D world's height gravity as stored (positive = down); the NEW row shows z = -this
     int next_object_count;
     WorldKind next_kind; // The engine of the next world (WORLD_KIND_2D by default); see Universe_CreateWorld
     float next_origin_z; // A 3D world's root height of local z = 0 (World3d_SetOriginZ); unused by a 2D world
