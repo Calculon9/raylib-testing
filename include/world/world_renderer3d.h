@@ -21,7 +21,7 @@
 void UniverseRenderer3d_DrawWorlds(Universe *universe, CameraViewBox view, const UIWorldColours *colours,
                                    float grid_cell_size);
 
-// Renders this frame's sun shadow map when the 3D view is on and the root world's sun can cast one (it needs a height above
+// Renders this frame's sun shadow map when the 3D view is on and the sun lighting the world under the camera focus (the root's when none) can cast one (it needs a height above
 // SUN_SHADOW_MIN_ELEVATION and something standing up), and records what the colour pass (UniverseRenderer3d_DrawWorlds)
 // needs to read it. Casters are the visible solids of every world that shares the sun (same sun entity, placed by
 // translation and uniform scale), drawn by the same routines as the colour pass. Call it once per frame BEFORE the world

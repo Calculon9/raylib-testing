@@ -1133,7 +1133,7 @@ typedef struct SunShadowFrame
 {
     bool valid;         // A map was rendered this frame (cleared at the start of every frame, so none goes stale)
     SunShadowFit fit;   // Its view: root space to the sun's clip space
-    EntityId sun_entity; // The sun that cast it (the root world's)
+    EntityId sun_entity; // The sun that cast it (the one lighting the world under the camera focus)
 } SunShadowFrame;
 
 static SunShadowFrame s_sun;
@@ -1521,14 +1521,22 @@ void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view)
     {
         return;
     }
-    // The sun of the root world: it needs a height above the limit and a heading to cast a shadow. (The resolve without
-    // the cel bands: this runs before the post-process scene begins.)
-    const EntityId sun_id = Lighting_FindLightEntity(universe, &universe->root_world);
+    // The sun that casts the map is the one lighting the world under the camera's focus (the root world when the focus
+    // is over none): its own sun, else the nearest ancestor's, as the lighting finds it. So a sun moved into a nested
+    // world keeps its shadows while that world is in view. It needs a height above the limit and a heading to cast a
+    // shadow. (The resolve without the cel bands: this runs before the post-process scene begins.)
+    const EntityId focus_world_id = Universe_FindWorldAt(universe, universe->camera.source_focus_coords);
+    World2d *focus_world = (focus_world_id != INVALID_ENTITY_ID) ? Universe_GetWorldById(universe, focus_world_id) : NULL;
+    if (!focus_world)
+    {
+        focus_world = &universe->root_world;
+    }
+    const EntityId sun_id = Lighting_FindLightEntity(universe, focus_world);
     if (sun_id == INVALID_ENTITY_ID)
     {
         return;
     }
-    const SceneLight sun = Lighting_ResolveForWorld(universe, &universe->root_world);
+    const SceneLight sun = Lighting_ResolveForWorld(universe, focus_world);
     if (sun.sun_elevation <= SUN_SHADOW_MIN_ELEVATION ||
         ((sun.toward_sun.x * sun.toward_sun.x) + (sun.toward_sun.y * sun.toward_sun.y)) < 1e-6f)
     {
