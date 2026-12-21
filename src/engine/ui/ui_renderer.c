@@ -687,7 +687,15 @@ static void DrawStackedVectorClipped(UIElement *e, UIClipRect clip, DrawnBoxColo
         UIBox row = {
             {full.coords.x, full.coords.y + (float)i * (full.dimensions.y - row_height) / (float)(count - 1)},
             {full.dimensions.x, row_height}};
-        DrawElementBoxClipped(e, row, clip, colours);
+        // A component marked read-only (bit i of the mask) takes the palette read-only fill and border, so a vector
+        // with some fixed components and some editable ones shows which is which.
+        DrawnBoxColours row_colours = colours;
+        if (e->data.textbox.readonly_components & (1u << i))
+        {
+            UIRoleColours readonly = UIPalette_GetRoleColours(s_ui_palette, UI_ROLE_READONLY_INPUT);
+            row_colours = (DrawnBoxColours){readonly.fill, readonly.border};
+        }
+        DrawElementBoxClipped(e, row, clip, row_colours);
 
         // Muted prefix at the normal text origin, vertically centred in the row.
         Vector2d prefix_origin = {

@@ -182,6 +182,10 @@ typedef struct
     // Drawn in the read-only look though still editable: its value has no effect at the moment (the dither scale
     // while there is no dither). Set by the panel that owns the field; off by default.
     bool dimmed;
+    // Bit i set = component i (0 x, 1 y, 2 z) of a stacked vector field is drawn in the read-only look while the field
+    // is not being typed in. Display only: the owning panel's write callback must also leave those components alone
+    // (a vector with some components fixed and others editable, such as a world's origin). 0 = none (the default).
+    uint8_t readonly_components;
 } TextBoxData;
 
 // Placeholder shown in a field that has no value to display (for example nothing is selected). A

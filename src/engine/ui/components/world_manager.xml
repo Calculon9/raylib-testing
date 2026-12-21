@@ -48,8 +48,9 @@
             <!-- Shown from C in multi-select: values here are the primary's and read-only. -->
             <Textbox id="wm_note_props" io="readonly" surface="transparent" width="fill" height="fixed" enabled="false" />
             <TextField id="wm_origin" label="Origin" type="vector2" io="readonly" binding="wm.world.origin" />
-            <!-- 3D worlds only (C hides the row otherwise): the root height of local z = 0, above or below the ground. -->
-            <TextField id="wm_origin_z" label="Origin z" type="float" io="safe" binding="wm.world.origin_z" />
+            <!-- A 3D world shows this vector3 Origin instead of the row above (C swaps them): x, y are the placement in the -->
+            <!-- parent (read-only look, as in 2D) and z is the root height of local z = 0, above or below the ground. -->
+            <TextField id="wm_origin3" label="Origin" type="vector3" io="safe" binding="wm.world.origin3" enabled="false" />
             <TextField id="wm_hosted" label="Hosted" io="readonly" binding="wm.world.parent" />
             <TextField id="wm_res" label="Res" io="readonly" binding="wm.world.res" />
             <TextField id="wm_objects" label="Objects" type="integer" io="readonly" binding="wm.world.objects" />
@@ -201,8 +202,8 @@
         <Container id="wm_new" style="card">
             <Label text="New World" style="title" />
             <TextField id="wm_new_spawn" label="Spawn" type="vector2" io="safe" />
-            <!-- 3D only (C shows the row while the 3D chip is lit): the new world's height above the ground. -->
-            <TextField id="wm_new_origin_z" label="Spawn z" type="float" io="safe" />
+            <!-- 3D chip lit: C shows this vector3 Spawn (x, y, then the new world's height above the ground) instead of the row above. -->
+            <TextField id="wm_new_spawn3" label="Spawn" type="vector3" io="safe" binding="wm.new.spawn3" enabled="false" />
             <TextField id="wm_new_res" label="Res" type="vector2" io="safe" />
             <TextField id="wm_new_objects" label="Objects" type="integer" io="safe" />
             <TextField id="wm_new_gravity" label="Gravity" type="float" io="safe" />

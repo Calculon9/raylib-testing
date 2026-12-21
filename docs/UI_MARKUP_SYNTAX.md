@@ -311,6 +311,15 @@ Read-only fields: every `io="readonly"` text field with a visible box (and any f
 time) is drawn with the palette `readonly_fill` / `readonly_border` (dimmed cream with a muted
 border) in place of the editable cream fill and dark border; the geometry is identical.
 
+Mixed read-only vectors: a stacked vector field can fix some components while others stay editable. C sets
+`TextBoxData.readonly_components` (bit 0 x, bit 1 y, bit 2 z) and each marked component box is drawn in the
+read-only look while the field is not focused. This is display only: the field's write callback must also keep
+those components unchanged (the World Manager's 3D world Origin keeps x, y and edits only z). While focused the
+field is still one edit box for the whole `(x,y,z)` text.
+
+Run-time swaps between a vector2 and a vector3 of the same value (the World Manager's Origin and Spawn, a 2D
+or a 3D world) are two rows, one hidden from C with `SetEnabledState`; a row's `type` is fixed at load.
+
 TextField notes:
 - `id` and `offset` apply to the **row** as a whole, but `id` is resolvable to the
   **inner textbox** via `UILoader_FindById` (so C code that looks the field up by
