@@ -110,6 +110,9 @@ bool World3d_AttachToWorld(World2d *world)
     world3d->touches_previous = MakeLArray(64, sizeof(uint64_t));
     world3d->events = MakeLArray(16, sizeof(World3dEvent));
     world3d->pairs = MakeLArray(64, sizeof(uint64_t));
+    // Vertical placement: on the root floor, heights scaled as the x axis is (today's placement).
+    world3d->origin_z = WORLD3D_ORIGIN_Z_DEFAULT;
+    world3d->scale_z = WORLD3D_SCALE_Z_DEFAULT;
     world->world3d = world3d;
     world->kind = WORLD_KIND_3D;
     return true;
@@ -2263,12 +2266,47 @@ void World3d_Update(World2d *world, float frame_dt)
 // Placement and picking
 //----------------------------------------------------------------------------------
 
+float World3d_ClampScaleZ(float scale_z)
+{
+    if (!isfinite(scale_z))
+    {
+        return WORLD3D_SCALE_Z_DEFAULT;
+    }
+    return fminf(fmaxf(scale_z, WORLD3D_SCALE_Z_MIN), WORLD3D_SCALE_Z_MAX);
+}
+bool World3d_SetOriginZ(World2d *world, float origin_z)
+{
+    if (!world || world->kind != WORLD_KIND_3D || !world->world3d || !isfinite(origin_z))
+    {
+        return false;
+    }
+    world->world3d->origin_z = origin_z;
+    return true;
+}
+bool World3d_SetScaleZ(World2d *world, float scale_z)
+{
+    if (!world || world->kind != WORLD_KIND_3D || !world->world3d || !isfinite(scale_z))
+    {
+        return false;
+    }
+    world->world3d->scale_z = World3d_ClampScaleZ(scale_z);
+    return true;
+}
 Matrix4x4 World3d_LocalToRootMatrix(const World2d *world)
 {
     const Matrix3x3 *m = &world->tunnel.source_to_dest_mtx;
+    // Heights scale as the x axis does, times the world's own z multiplier. This is the 3D view's rule only: the 2D
+    // view's ResolveWorldHeightColumn (world.c) keeps the plain |u| on purpose, because it draws no 3D bodies and
+    // the 2D view has no use for a z origin or a z multiplier.
     float height_scale = sqrtf((m->col1.x * m->col1.x) + (m->col1.y * m->col1.y));
+    float origin_z = 0.0f;
+    if (world->world3d)
+    {
+        height_scale *= world->world3d->scale_z;
+        origin_z = world->world3d->origin_z;
+    }
     return (Matrix4x4){(Vector4d){m->col1.x, m->col1.y, 0.0f, 0.0f}, (Vector4d){m->col2.x, m->col2.y, 0.0f, 0.0f},
-                       (Vector4d){0.0f, 0.0f, height_scale, 0.0f}, (Vector4d){m->col3.x, m->col3.y, 0.0f, 1.0f}};
+                       (Vector4d){0.0f, 0.0f, height_scale, 0.0f}, (Vector4d){m->col3.x, m->col3.y, origin_z, 1.0f}};
 }
 
 // Where the ray enters a sphere body (t >= 0, or from inside, 0); false when it misses. The direction need not be

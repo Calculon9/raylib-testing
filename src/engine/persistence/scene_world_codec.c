@@ -221,6 +221,20 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World2d *world, bool is_root)
     SceneWrite_Float(ctx, world->gravity);
     SceneWrite_Printf(ctx, ",\"height_gravity\":");
     SceneWrite_Float(ctx, world->height_gravity);
+    // A 3D world's vertical placement, only when it is not the default (an older file has neither key).
+    if (world->kind == WORLD_KIND_3D && world->world3d)
+    {
+        if (world->world3d->origin_z != WORLD3D_ORIGIN_Z_DEFAULT)
+        {
+            SceneWrite_Printf(ctx, ",\"z_origin\":");
+            SceneWrite_Float(ctx, world->world3d->origin_z);
+        }
+        if (world->world3d->scale_z != WORLD3D_SCALE_Z_DEFAULT)
+        {
+            SceneWrite_Printf(ctx, ",\"z_scale\":");
+            SceneWrite_Float(ctx, world->world3d->scale_z);
+        }
+    }
     // The world's own components (AMBIENCE, LIGHT ...), keyed by its id like an entity's. Nothing when it has none.
     SceneComponentCodec_Write(ctx, world->grid_space.object.id);
 
@@ -516,6 +530,15 @@ bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool i
     {
         return SceneLoad_Fail(ctx, "World %d has an invalid field", sid);
     }
+    // A 3D world's vertical placement: finite, with the z scale inside the range the setter would clamp to.
+    float z_origin = WORLD3D_ORIGIN_Z_DEFAULT;
+    float z_scale = WORLD3D_SCALE_Z_DEFAULT;
+    if (!SceneJson_Float(world_json, "z_origin", &z_origin, WORLD3D_ORIGIN_Z_DEFAULT) || !isfinite(z_origin) ||
+        !SceneJson_Float(world_json, "z_scale", &z_scale, WORLD3D_SCALE_Z_DEFAULT) || !isfinite(z_scale) ||
+        z_scale < WORLD3D_SCALE_Z_MIN || z_scale > WORLD3D_SCALE_Z_MAX)
+    {
+        return SceneLoad_Fail(ctx, "World %d has an invalid field", sid);
+    }
     if (engine == WORLD_KIND_3D && parent > 1)
     {
         return SceneLoad_Fail(ctx, "World %d is a 3d world inside another world, which is not supported yet", sid);
@@ -787,6 +810,16 @@ bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World2d 
     if (engine == WORLD_KIND_3D && !World3d_AttachToWorld(world))
     {
         return SceneLoad_Fail(ctx, "A 3d world could not be created");
+    }
+    // Its vertical placement (validated with the other fields); only a 3D world has one, so this follows the attach.
+    if (engine == WORLD_KIND_3D)
+    {
+        float z_origin = WORLD3D_ORIGIN_Z_DEFAULT;
+        float z_scale = WORLD3D_SCALE_Z_DEFAULT;
+        SceneJson_Float(world_json, "z_origin", &z_origin, WORLD3D_ORIGIN_Z_DEFAULT);
+        SceneJson_Float(world_json, "z_scale", &z_scale, WORLD3D_SCALE_Z_DEFAULT);
+        World3d_SetOriginZ(world, z_origin);
+        World3d_SetScaleZ(world, z_scale);
     }
     *out_world = world;
     return true;

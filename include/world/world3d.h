@@ -151,7 +151,17 @@ typedef struct World3d
     int sweep_capacity;
     int sweep_axis;            // 0: x, 1: y (whichever the bodies spread along more)
     LArray pairs;              // uint64_t: (lower index << 32) | higher index, sorted
+    // Vertical placement in root units (the xy placement is the world's 2D basis and origin). See
+    // World3d_LocalToRootMatrix. Set only through World3d_SetOriginZ / World3d_SetScaleZ.
+    float origin_z;            // Root height of local z = 0 (negative: sunken below the root floor); default 0
+    float scale_z;             // Multiplier on |basis u| for heights (effective z scale = |u| * scale_z); default 1
 } World3d;
+// The limits World3d_SetScaleZ clamps to (a z scale outside them is not a sensible placement).
+#define WORLD3D_SCALE_Z_MIN 0.01f
+#define WORLD3D_SCALE_Z_MAX 100.0f
+// The default vertical placement (origin at the root floor, heights scaled as the x axis is).
+#define WORLD3D_ORIGIN_Z_DEFAULT 0.0f
+#define WORLD3D_SCALE_Z_DEFAULT 1.0f
 
 // A 3D world's bodies as an array (valid until a body is added or removed), and how many there are.
 static inline Body3d *World3d_Bodies(const World3d *world3d)
@@ -217,9 +227,19 @@ void World3d_ApplyAttachedComponents(Body3d *body);
 void World3d_Update(struct World2d *world, float frame_dt);
 
 // A world's local-to-root placement as a 4x4 (z up): its 2D affine matrix for x and y, and heights scaled by the length
-// of its x axis (one local unit of height spans as many root units as one local unit across, as the 2D view scales
-// heights). The one placement rule shared by the 3D drawing and 3D picking.
+// of its x axis times the world's scale_z (with the default 1, one local unit of height spans as many root units as one
+// local unit across, as the 2D view scales heights), then raised by its origin_z. A world with no World3d (the root, a
+// 2D world) uses the defaults. The one placement rule shared by the 3D drawing and 3D picking.
 Matrix4x4 World3d_LocalToRootMatrix(const struct World2d *world);
+// Set a 3D world's root height of local z = 0 (origin_z: any finite value; a non-finite one is ignored). False when
+// the world is not 3D or the value was refused.
+bool World3d_SetOriginZ(struct World2d *world, float origin_z);
+// Set a 3D world's z scale multiplier, clamped to [WORLD3D_SCALE_Z_MIN, WORLD3D_SCALE_Z_MAX] (a non-finite value is
+// refused). False when the world is not 3D or the value was refused.
+bool World3d_SetScaleZ(struct World2d *world, float scale_z);
+// Clamp a requested z scale into the allowed range (non-finite -> the default). For callers that hold the value
+// before a world exists (creation params, the scene loader's validation).
+float World3d_ClampScaleZ(float scale_z);
 
 // The first body the ray `ray` (world-local; its direction need not be unit) passes into, at origin + t * direction
 // with t >= 0: returns its index and writes t, or -1 when it misses every body. Bodies lacking any status bit of

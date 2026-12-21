@@ -343,6 +343,8 @@ Vector3d ResolveWorldHeightColumn(const World2d *world, const Camera2d *universe
     // View units per world-local unit: the camera zoom (view units per universe unit) times how many universe
     // units one local unit spans (the length of the world's local-to-root x basis).
     const Matrix3x3 *to_root = &world->tunnel.source_to_dest_mtx;
+    // Deliberately the plain |u|: World3d_LocalToRootMatrix multiplies this by a 3D world's scale_z, but the 2D view
+    // draws no 3D bodies, so a 3D world's z multiplier and origin never apply here.
     float local_scale = sqrtf((to_root->col1.x * to_root->col1.x) + (to_root->col1.y * to_root->col1.y));
     float scale = universe_camera->zoom * local_scale;
     return (Vector3d){per_view_unit.x * scale, per_view_unit.y * scale, per_view_unit.z * scale};

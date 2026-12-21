@@ -216,6 +216,8 @@ void Universe_Init(Universe *u, Vector2d default_spawn, Vector2d default_new_wor
     u->next_gravity = default_gravity;
     u->next_object_count = 0;
     u->next_kind = WORLD_KIND_2D;
+    u->next_origin_z = WORLD3D_ORIGIN_Z_DEFAULT;
+    u->next_scale_z = WORLD3D_SCALE_Z_DEFAULT;
 
     // Default step: 15 % of the coord-space extent so successive spaces are offset but visible.
     u->spawn_step.x = (default_new_world_resolution.x > 0.0f) ? default_new_world_resolution.x * 0.15f : 5.0f;
@@ -260,6 +262,8 @@ void Universe_Reset(Universe *u)
     float saved_gravity = u->next_gravity;
     int saved_object_count = u->next_object_count;
     WorldKind saved_kind = u->next_kind;
+    float saved_origin_z = u->next_origin_z;
+    float saved_scale_z = u->next_scale_z;
 
     for (int world_index = 0; world_index < u->world_count; world_index++)
     {
@@ -275,6 +279,8 @@ void Universe_Reset(Universe *u)
     u->next_basis_v = saved_basis_v;
     u->next_object_count = saved_object_count;
     u->next_kind = saved_kind;
+    u->next_origin_z = saved_origin_z;
+    u->next_scale_z = saved_scale_z;
 }
 
 // Override a world's grid origin and frame extents. The scene loader uses this for the root world, whose
@@ -771,6 +777,13 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
     if (u->next_kind == WORLD_KIND_3D && !World3d_AttachToWorld(new_world))
     {
         LOG_WARN("Universe_CreateWorld: the world could not be made 3D; it is a 2D world.\n");
+    }
+    // A 3D world's vertical placement from the creation params (the setters clamp; the resolved scale is written back).
+    if (new_world->kind == WORLD_KIND_3D)
+    {
+        World3d_SetOriginZ(new_world, u->next_origin_z);
+        World3d_SetScaleZ(new_world, u->next_scale_z);
+        u->next_scale_z = new_world->world3d->scale_z;
     }
 
     // The frame origin was set by NewGridSpace2d; mirror it and compute the root-space bounds.

@@ -1005,5 +1005,7 @@ Vector2d *GetNextWorldResolutionPtr(void) { return &G_Universe.next_resolution; 
 Vector2d *GetNextWorldBasisUPtr(void) { return &G_Universe.next_basis_u; }
 Vector2d *GetNextWorldBasisVPtr(void) { return &G_Universe.next_basis_v; }
 float *GetNextWorldGravityPtr(void) { return &G_Universe.next_gravity; }
+float *GetNextWorldOriginZPtr(void) { return &G_Universe.next_origin_z; }
+float *GetNextWorldScaleZPtr(void) { return &G_Universe.next_scale_z; }
 int *GetNextWorldObjectCountPtr(void) { return &G_Universe.next_object_count; }
 
