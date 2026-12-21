@@ -387,6 +387,14 @@ EntityId UIState_GetContextWorldId(void)
     return Universe_GetWorldById(&G_Universe, world_id) ? world_id : Universe_GetRootWorldId(&G_Universe);
 }
 
+// True while a text box that takes typing has the keyboard focus (including a slider opened for typing). Keyboard
+// shortcuts stand aside only then, so typing is never hijacked. A focused button or other non-text element does not
+// count: focus stays on whatever was last clicked, so counting it would leave every shortcut dead after a panel click.
+bool UIState_TextFieldHasFocus(void)
+{
+    return G_UIState.focused_element != NULL && IsEditableTextbox(G_UIState.focused_element);
+}
+
 // Resolve the context world; never NULL because the id always falls back to the root world.
 World2d *UIState_GetContextWorld(void)
 {

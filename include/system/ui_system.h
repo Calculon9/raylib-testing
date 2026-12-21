@@ -125,6 +125,9 @@ void UIState_SyncPrimaryFieldsFromSet(void);
 // stale primary -> root. Always a live world's id (the root world's id as the fallback), never
 // INVALID_ENTITY_ID; use Universe_IsRootWorldId to tell the root from a nested world.
 EntityId UIState_GetContextWorldId(void);
+// True while an editable text box (or a slider opened for typing) has the keyboard focus; shortcuts check this, not
+// whether anything at all is focused, so a clicked button does not block them.
+bool UIState_TextFieldHasFocus(void);
 // The context world itself; never NULL (the root world when the context id is the root's).
 World2d *UIState_GetContextWorld(void);
 

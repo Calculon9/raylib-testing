@@ -1234,25 +1234,25 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
         return prior_result;
     }
 
-    // Ctrl+S queues a quick save (serviced in UpdateWorldSimulation below). Skipped while a UI element (such as
-    // a textbox) has focus so typing is never hijacked.
-    if (input->ctrl_down && IsKeyPressed(KEY_S) && G_UIState.focused_element == NULL)
+    // Ctrl+S queues a quick save (serviced in UpdateWorldSimulation below). Skipped while a text box has focus so
+    // typing is never hijacked.
+    if (input->ctrl_down && IsKeyPressed(KEY_S) && !UIState_TextFieldHasFocus())
     {
         SceneIO_RequestSave(SCENE_QUICK_SLOT);
     }
     // Ctrl+O asks to load the quick save: the confirmation dialog opens first, and only its LOAD button queues the
     // load (serviced at the same point). Same focus guard.
-    if (input->ctrl_down && IsKeyPressed(KEY_O) && G_UIState.focused_element == NULL)
+    if (input->ctrl_down && IsKeyPressed(KEY_O) && !UIState_TextFieldHasFocus())
     {
         SceneIO_PromptLoad(SCENE_QUICK_SLOT);
     }
     // Ctrl+Alt+R queues the save -> load -> save round-trip self-check (a debug aid; same focus guard).
-    if (input->ctrl_down && IsKeyDown(KEY_LEFT_ALT) && IsKeyPressed(KEY_R) && G_UIState.focused_element == NULL)
+    if (input->ctrl_down && IsKeyDown(KEY_LEFT_ALT) && IsKeyPressed(KEY_R) && !UIState_TextFieldHasFocus())
     {
         SceneIO_RequestSelfCheck();
     }
     // L switches the transform tool between world and local axes while it is on (same focus guard).
-    if (!input->ctrl_down && IsKeyPressed(KEY_L) && G_UIState.focused_element == NULL &&
+    if (!input->ctrl_down && IsKeyPressed(KEY_L) && !UIState_TextFieldHasFocus() &&
         TransformGizmo_GetMode() != TRANSFORM_GIZMO_OFF)
     {
         TransformGizmo_ToggleSpace();
@@ -1260,13 +1260,13 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
     }
     // Ctrl+P enters play mode on the selected 3D body (system/player_system.h; it leaves with Esc or Ctrl+P, handled
     // there, since play mode skips this stage). Same focus guard.
-    if (input->ctrl_down && IsKeyPressed(KEY_P) && G_UIState.focused_element == NULL)
+    if (input->ctrl_down && IsKeyPressed(KEY_P) && !UIState_TextFieldHasFocus())
     {
         PlayerSystem_Toggle();
     }
     // Ctrl+Z undoes the last edit; Ctrl+Y or Ctrl+Shift+Z redoes it (serviced at the same point; same focus guard, so a
-    // textbox keeps its own keys).
-    if (input->ctrl_down && G_UIState.focused_element == NULL)
+    // text box keeps its own keys, but a clicked button does not block them).
+    if (input->ctrl_down && !UIState_TextFieldHasFocus())
     {
         if (IsKeyPressed(KEY_Z) && !input->shift_down)
         {

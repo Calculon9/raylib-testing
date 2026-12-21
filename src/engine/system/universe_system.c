@@ -521,7 +521,7 @@ InputRouteResult UpdateUniverseSystem(const InputFrame *input, InputRouteResult 
 
     // DELETE acts on the central SelectionSet (the single source of truth for actions). Every
     // selected world is deleted, whichever one is the primary (context) world.
-    if (input->delete_pressed && !G_UIState.focused_element && SelectionSet_Count() > 0)
+    if (input->delete_pressed && !UIState_TextFieldHasFocus() && SelectionSet_Count() > 0)
     {
         // Every member carries a stable id (entity id, or world id for WORLD/CELL refs), so all
         // deletes are order-independent and enqueue in one scan. A cell whose world is deleted
