@@ -285,13 +285,13 @@ static bool RefIsMovable(TargetRef ref)
 // Target_ResolveAtPoint again. Precedence (first match wins):
 //   1. A selected ENTITY the resolver hit directly (entities are unconditionally movable, so
 //      membership is tested directly rather than via RefIsMovable).
-//   2. Else the deepest world under the point (Universe_FindWorldAt) and then its ancestors, nearest
+//   2. Else the deepest world under the pointer (Target_PickWorldAtPixel) and then its ancestors, nearest
 //      first: the first one that is already selected decides. If it is movable (valid + draggable) it
 //      is the drag target, so a press on a CELL inside a selected world (or on a hosted world whose
 //      parent is selected) drags that selected WORLD. A selected but non-draggable world yields NONE
 //      rather than silently handing the drag to its ancestor.
 //   3. Else NONE (a subsequent drag becomes a marquee; a release commits the select_ref).
-static TargetRef EscalateDragTarget(TargetRef select_ref, Vector2d pointer_universe)
+static TargetRef EscalateDragTarget(TargetRef select_ref, Vector2d pointer_universe, Vector2d pointer_pixel)
 {
     // Step 1: a selected entity the resolver hit on its polygon.
     if (select_ref.kind == TARGET_KIND_ENTITY && SelectionSet_Contains(select_ref))
@@ -302,7 +302,10 @@ static TargetRef EscalateDragTarget(TargetRef select_ref, Vector2d pointer_unive
     // Step 2: the owning nested world, if movable and selected.
     // INVALID_ENTITY_ID means no nested world is under the point (the root is never returned).
     // Walk from the deepest world up through its ancestors (the loop ends at the root, which is never selectable here).
-    EntityId candidate = Universe_FindWorldAt(&G_Universe, pointer_universe);
+    // The shared pick names the deepest world (a raised 3D world where it is drawn); the root world ends the walk.
+    PointerPick pick;
+    Target_PickWorldAtPixel(&G_Universe, pointer_universe, pointer_pixel, &pick);
+    EntityId candidate = pick.world_id;
     while (candidate != INVALID_ENTITY_ID && !Universe_IsRootWorldId(&G_Universe, candidate))
     {
         TargetRef world_ref = { .kind = TARGET_KIND_WORLD, .as.world_id = candidate };
@@ -685,7 +688,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
         }
         else if (!g_game_press.modified)
         {
-            TargetRef drag_target = EscalateDragTarget(g_game_press.select_ref, mouse_universe_coords);
+            TargetRef drag_target = EscalateDragTarget(g_game_press.select_ref, mouse_universe_coords, mouse_pixel_coords);
             if (drag_target.kind == TARGET_KIND_ENTITY && World3d_BodyOfId(drag_target.as.entity, NULL))
             {
                 // A selected 3D body: dragged here, on its grab plane (no DragInteraction capture; see BodyDrag).
@@ -761,8 +764,9 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
                 {
                     // A root-level world follows the pointer live: its origin is in universe space, so the root-space
                     // pointer delta applies directly. A hosted world is not touched until release (a ghost follows).
-                    Vector2d initial_root = TransformCoordinates(pixel_to_universe, game_drag_ctx->pointer_state.initial_pos);
-                    Vector2d current_root = TransformCoordinates(pixel_to_universe, game_drag_ctx->pointer_state.current_pos);
+                    // Both points are read on the dragged world's own floor plane, so a raised world stays under the cursor.
+                    Vector2d initial_root = ResolvePixelToRootOnWorldPlane(world, game_drag_ctx->pointer_state.initial_pos);
+                    Vector2d current_root = ResolvePixelToRootOnWorldPlane(world, game_drag_ctx->pointer_state.current_pos);
                     Vector2d delta = VectorDiff_2d(current_root, initial_root);
                     Undo_NoteEdit(); // The world drag's step (its press snapshot) is taken by its first move
                     Universe_SetWorldOrigin(&G_Universe, world->grid_space.object.id,
@@ -821,8 +825,10 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             EntityId world_id = g_world_drag_id;
             EntityId old_parent_id = Universe_GetWorldParentId(&G_Universe, world_id);
             bool root_level = Universe_IsRootWorldId(&G_Universe, old_parent_id);
-            Vector2d initial_root = TransformCoordinates(pixel_to_universe, game_drag_ctx->pointer_state.initial_pos);
-            Vector2d current_root = TransformCoordinates(pixel_to_universe, game_drag_ctx->pointer_state.current_pos);
+            // The same plane points the live move and the ghost use (the dragged world's own floor plane).
+            const World2d *dragged_world = Universe_GetWorldById(&G_Universe, world_id);
+            Vector2d initial_root = ResolvePixelToRootOnWorldPlane(dragged_world, game_drag_ctx->pointer_state.initial_pos);
+            Vector2d current_root = ResolvePixelToRootOnWorldPlane(dragged_world, game_drag_ctx->pointer_state.current_pos);
             EntityId new_parent_id;
             Matrix3x3 world_to_root;
             bool valid = Universe_ResolveWorldDrop(&G_Universe, world_id, current_root,
@@ -902,7 +908,10 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
                 // Shallow copy is safe: a prefab-loaded EntityCreateParams has
                 // physics.surface.surface_vectors.items == NULL, so the copy aliases no heap buffer.
                 EntityCreateParams params = *src;
-                params.physics.anchor_position = mouse_universe_coords; // Resolve cursor -> anchor.
+                // The anchor is the pointer on the picked world's floor plane (the ground point when none is raised).
+                PointerPick spawn_pick;
+                Target_PickWorldAtPixel(&G_Universe, mouse_universe_coords, mouse_pixel_coords, &spawn_pick);
+                params.physics.anchor_position = spawn_pick.root_point; // Resolve cursor -> anchor.
                 EnqueueCreateEntity(&params); // Deferred spawn into the root world (selects on spawn).
             }
         }

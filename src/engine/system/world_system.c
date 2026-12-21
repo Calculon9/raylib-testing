@@ -15,6 +15,7 @@
 #include "world/world.h"
 #include "world/world_internal.h"
 #include "world/universe.h"
+#include "world/target_resolver.h" // Target_PickWorldAtPixel (the world under the pointer)
 #include "physics/physics.h"
 #include "system/command_system.h"
 #include "system/debug_overlay_system.h"
@@ -271,7 +272,28 @@ Vector2d ResolvePixelToWorldFrame(const World2d *active_world, Vector2d pixel_co
         return ZERO_VECTOR_2D;
     }
 
+    // A raised 3D world is read on its own floor plane (the screen ray meets it where it is drawn); a world on the
+    // ground, a flat or 2D view, or a failed ray keeps the ground-plane inverse.
+    const float floor_z = ResolveWorldFloorHeight(active_world, &G_Universe.camera);
+    Vector2d root_point;
+    if (floor_z != 0.0f && Camera_PixelToPlanePoint(&G_Universe.camera, pixel_coords,
+                                                    game_viewport.tunnel.dest_to_source_mtx, floor_z, &root_point))
+    {
+        return TransformCoordinates(active_world->tunnel.dest_to_source_mtx, root_point);
+    }
     return TransformCoordinates(ResolvePixelToWorldMatrix(active_world, &G_Universe.camera), pixel_coords);
+}
+// The root point under a pixel on the world's own floor plane (see world_internal.h).
+Vector2d ResolvePixelToRootOnWorldPlane(const World2d *world, Vector2d pixel_coords)
+{
+    const float floor_z = ResolveWorldFloorHeight(world, &G_Universe.camera);
+    Vector2d root_point;
+    if (floor_z != 0.0f && Camera_PixelToPlanePoint(&G_Universe.camera, pixel_coords,
+                                                    game_viewport.tunnel.dest_to_source_mtx, floor_z, &root_point))
+    {
+        return root_point;
+    }
+    return ResolvePixelToWorldFrame(&G_Universe.root_world, pixel_coords);
 }
 
 // Resolve a local point to its containing grid cell before inspecting entities.
@@ -936,9 +958,12 @@ EntityId WorldSystem_ResolveDropWorld(Vector2d pixel)
 {
     Vector2d uni_coords = ResolvePixelToWorldFrame(&G_Universe.root_world, pixel);
 
-    // No nested world under the pointer (INVALID_ENTITY_ID) means the destination is the root world.
-    EntityId destination_world_id = Universe_FindWorldAt(&G_Universe, uni_coords);
-    if (destination_world_id == INVALID_ENTITY_ID)
+    // The shared pick names the world under the pointer (a raised 3D world where it is drawn); the root world means
+    // the destination is the root world.
+    PointerPick pick;
+    Target_PickWorldAtPixel(&G_Universe, uni_coords, pixel, &pick);
+    EntityId destination_world_id = pick.world_id;
+    if (destination_world_id == INVALID_ENTITY_ID || Universe_IsRootWorldId(&G_Universe, destination_world_id))
     {
         return Universe_GetRootWorldId(&G_Universe);
     }
@@ -956,8 +981,13 @@ EntityId WorldSystem_ResolveDropWorld(Vector2d pixel)
         {
             return Universe_GetRootWorldId(&G_Universe);
         }
-        Vector2d candidate_local = ResolvePixelToWorldFrame(candidate_world, pixel);
-        if (Space_IsPointInPresentCell(&candidate_world->grid_space.space, candidate_local))
+        // The picked world's cell comes from the pick (a block's top names that block); ancestors are read at the pointer.
+        const bool present_under_pointer =
+            (destination_world_id == pick.world_id)
+                ? pick.cell_present
+                : Space_IsPointInPresentCell(&candidate_world->grid_space.space,
+                                             ResolvePixelToWorldFrame(candidate_world, pixel));
+        if (present_under_pointer)
         {
             break;
         }
@@ -1268,10 +1298,15 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
         bool root_entity_hit = ResolveClosestEntityAt(&G_Universe.root_world,
                                                        click_universe_coords,
                                                        NULL, NULL, NULL, 0, NULL) != NULL;
-        // INVALID_ENTITY_ID means no nested world under the click, so the root world is active.
-        EntityId clicked_world_id = Universe_FindWorldAt(&G_Universe, click_universe_coords);
-        World2d *clicked_world = Universe_GetWorldById(&G_Universe, clicked_world_id);
-        if (root_entity_hit || !clicked_world)
+        // The shared pick names the world under the click (a raised 3D world where it is drawn); the root world or no
+        // nested world means the root world is active.
+        PointerPick pick;
+        Target_PickWorldAtPixel(&G_Universe, click_universe_coords, click_pixel_coords, &pick);
+        World2d *clicked_world = Universe_IsRootWorldId(&G_Universe, pick.world_id)
+                                     ? NULL
+                                     : Universe_GetWorldById(&G_Universe, pick.world_id);
+        // A root entity wins over the ground path only: a raised world the ray hit is in front of the ground.
+        if ((root_entity_hit && !pick.from_ray) || !clicked_world)
         {
             active_world = &G_Universe.root_world;
             click_world_coords = click_universe_coords;
@@ -1279,7 +1314,7 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
         else
         {
             active_world = clicked_world;
-            click_world_coords = ResolvePixelToWorldFrame(active_world, click_pixel_coords);
+            click_world_coords = pick.local_point;
         }
     }
 

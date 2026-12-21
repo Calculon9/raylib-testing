@@ -41,6 +41,8 @@ Like the utility panel it owns no C-built elements.
 #include "ui/ui_constructors.h"
 #include "world/world.h"
 #include "world/world_internal.h"
+#include "world/target_resolver.h" // Target_PickWorldAtPixel (the pointer probe)
+#include "world/universe.h"
 
 static ViewHostSystem *visual_panel = NULL;
 
@@ -242,8 +244,21 @@ static void Visual_RefreshCamera(void)
         else
         {
             Vector2d ground = TransformCoordinates(pixel_to_world, pixel);
-            snprintf(t[VISUAL_CAM_POINTER], 48, "%.2f, %.2f", (double)ground.x, (double)ground.y);
-            snprintf(t[VISUAL_CAM_DEPTH], 48, "%.2f", MatrixIsProjective(pixel_to_world) ? (double)(1.0f / w) : 1.0);
+            // A raised 3D world under the pointer shows the point on its own floor plane and the depth of the actual
+            // hit (a block's top included); otherwise the ground point and depth, exactly as before.
+            PointerPick pick;
+            Target_PickWorldAtPixel(&G_Universe, ground, pixel, &pick);
+            if (pick.from_ray)
+            {
+                snprintf(t[VISUAL_CAM_POINTER], 48, "%.2f, %.2f", (double)pick.root_point.x, (double)pick.root_point.y);
+                snprintf(t[VISUAL_CAM_DEPTH], 48, "%.2f",
+                         (double)Camera_PointDepth(&G_Universe.camera, game_viewport.tunnel.source_to_dest_mtx, pick.hit_point));
+            }
+            else
+            {
+                snprintf(t[VISUAL_CAM_POINTER], 48, "%.2f, %.2f", (double)ground.x, (double)ground.y);
+                snprintf(t[VISUAL_CAM_DEPTH], 48, "%.2f", MatrixIsProjective(pixel_to_world) ? (double)(1.0f / w) : 1.0);
+            }
         }
     }
 }

@@ -889,10 +889,12 @@ InputRouteResult UpdateUISystem(const InputFrame *input)
         }
         else
         {
-            Vector2d popup_position = ResolvePixelToWorldFrame(
-                &G_Universe.root_world,
-                (Vector2d){(float)mouse_x, (float)mouse_y});
-            ShowPopupMenu(popup_position);
+            // The popup spawns at the pointer on the picked world's floor plane (the ground point when none is raised).
+            Vector2d popup_pixel = {(float)mouse_x, (float)mouse_y};
+            PointerPick popup_pick;
+            Target_PickWorldAtPixel(&G_Universe, ResolvePixelToWorldFrame(&G_Universe.root_world, popup_pixel),
+                                    popup_pixel, &popup_pick);
+            ShowPopupMenu(popup_pick.root_point);
         }
         cursor_in_ui = true;
     }

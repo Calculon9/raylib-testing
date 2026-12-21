@@ -276,32 +276,222 @@ static Newtonoid2d *PickUprightSpriteAt(Universe *u, Vector2d pixel_coords)
     return best;
 }
 
-// Resolve a universe-space point to whatever is under it (entity > cell > world > none).
-TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vector2d pixel_coords)
+// Whether `world_id` is `ancestor_id` or hosted somewhere below it (a bounded walk up the parent chain).
+static bool IsWorldWithin(const Universe *u, EntityId world_id, EntityId ancestor_id)
+{
+    for (int hops = 0; hops <= UNIVERSE_MAX_WORLD_DEPTH && world_id != INVALID_ENTITY_ID; hops++)
+    {
+        if (world_id == ancestor_id)
+        {
+            return true;
+        }
+        world_id = Universe_GetWorldParentId(u, world_id);
+    }
+    return false;
+}
+// The ground-path world for a footprint hit: a 3D world found only by its footprint was not hit by the ray (a raised
+// world's footprint is not where it is drawn), so climb to its nearest non-3D ancestor. INVALID_ENTITY_ID is the root.
+static EntityId GroundWorldAt(const Universe *u, EntityId world_id)
+{
+    for (int hops = 0; hops <= UNIVERSE_MAX_WORLD_DEPTH && world_id != INVALID_ENTITY_ID; hops++)
+    {
+        const World2d *world = Universe_GetWorldById((Universe *)u, world_id);
+        if (!world)
+        {
+            return INVALID_ENTITY_ID;
+        }
+        if (world->kind != WORLD_KIND_3D)
+        {
+            return world_id;
+        }
+        world_id = Universe_GetWorldParentId(u, world_id);
+        if (Universe_IsRootWorldId(u, world_id))
+        {
+            return INVALID_ENTITY_ID;
+        }
+    }
+    return INVALID_ENTITY_ID;
+}
+// Fills the world fields of `out` from the z = 0 ground path: the world under the ground point (Universe_FindWorldAt),
+// its local point from the pixel, and that point's cell. `climb_3d` replaces a 3D world found only by footprint with its
+// non-3D ancestor (see GroundWorldAt); the flat and 2D views leave it false, which is the old behaviour exactly.
+static void FillGroundPick(const Universe *u, Vector2d universe_point, Vector2d pixel, bool climb_3d, PointerPick *out)
+{
+    Universe *mutable_u = (Universe *)u; // The picker APIs take non-const worlds but do not mutate during a pick
+    EntityId found = Universe_FindWorldAt(u, universe_point);
+    if (climb_3d)
+    {
+        found = GroundWorldAt(u, found);
+    }
+    World2d *world = (found != INVALID_ENTITY_ID) ? Universe_GetWorldById(mutable_u, found) : NULL;
+    out->from_ray = false;
+    out->t = INFINITY;
+    out->root_point = universe_point;
+    out->hit_point = (Vector3d){universe_point.x, universe_point.y, 0.0f};
+    if (world)
+    {
+        // The full affine inverse (ResolvePixelToWorldFrame), correct for any basis, not an orthonormal projection.
+        out->world_id = found;
+        out->local_point = ResolvePixelToWorldFrame(world, pixel);
+    }
+    else
+    {
+        // No nested world: the root world holds objects in universe-space coordinates, so the universe point is
+        // already the root-world-local point.
+        world = &mutable_u->root_world;
+        out->world_id = Universe_GetRootWorldId(u);
+        out->local_point = universe_point;
+    }
+    out->cell_point = out->local_point;
+    out->cell_index = GetIndexFromCoords(&world->grid_space.space, out->local_point);
+    out->cell_present = out->cell_index >= 0 && Cell_IsPresent(&world->grid_space.space, out->cell_index);
+}
+// Fills the world fields of `out` from a 3D world's ray hit (`hit` in its local space, `root_t` the source ray's t).
+// The points are the pointer on the world's FLOOR plane, whatever the hit surface was, so they equal what
+// ResolvePixelToWorldFrame gives and a readout does not jump as the pointer crosses a block edge; the hit itself is
+// kept in hit_point and the cell.
+static void FillRayPick(const Universe *u, const World2d *world, Ray3d ray, Vector2d pixel, const World3dGridHit *hit,
+                        PointerPick *out)
+{
+    const Space2d *space = &world->grid_space.space;
+    out->world_id = world->grid_space.object.id;
+    out->from_ray = true;
+    out->t = hit->t;
+    out->hit_point = Ray3d_PointAt(ray, hit->t);
+    // The pointer on the floor plane in root space; when that plane misses (a ray parallel to it that still hit a wall)
+    // the hit's own xy stands in.
+    Vector2d root_point = {out->hit_point.x, out->hit_point.y};
+    Camera_PixelToPlanePoint(&u->camera, pixel, game_viewport.tunnel.dest_to_source_mtx,
+                             ResolveWorldFloorHeight(world, &u->camera), &root_point);
+    out->root_point = root_point;
+    out->local_point = TransformCoordinates(world->tunnel.dest_to_source_mtx, root_point);
+    // The cell is the one the walk was in (so a block's top and side walls both name that block), found through the
+    // cell's centre so the index and lattice maths are the existing ones.
+    out->cell_point = (Vector2d){space->grid_origin.x + (float)hit->col + 0.5f, space->grid_origin.y + (float)hit->row + 0.5f};
+    out->cell_index = GetIndexFromCoords((Space2d *)space, out->cell_point);
+    out->cell_present = out->cell_index >= 0 && Cell_IsPresent(space, out->cell_index);
+}
+// See target_resolver.h. Gate: the tilted 3D view with a usable screen ray; otherwise the old ground path verbatim.
+void Target_PickWorldAtPixel(const Universe *u, Vector2d universe_point, Vector2d pixel, PointerPick *out)
+{
+    if (!out)
+    {
+        return;
+    }
+    *out = (PointerPick){.world_id = INVALID_ENTITY_ID, .cell_index = -1, .t = INFINITY,
+                         .body_id = INVALID_ENTITY_ID, .body_t = INFINITY};
+    if (!u)
+    {
+        return;
+    }
+    Ray3d ray;
+    const bool tilted = Camera_IsTilted3dView(&u->camera);
+    if (!tilted || !Camera_TryScreenRay(&u->camera, pixel, game_viewport.tunnel.dest_to_source_mtx, &ray))
+    {
+        // Flat or 2D view (or no usable ray): bodies by the straight-down ray, worlds by the ground point, as before.
+        float body_t = INFINITY;
+        if (!tilted)
+        {
+            out->body_id = World3d_PickBody(
+                u, Camera_ScreenRay(&u->camera, pixel, game_viewport.tunnel.dest_to_source_mtx), &body_t);
+            out->body_t = (out->body_id != INVALID_ENTITY_ID) ? body_t : INFINITY;
+        }
+        FillGroundPick(u, universe_point, pixel, false, out);
+        return;
+    }
+    // Where the ray meets the ground, for the sunken-world occlusion test below.
+    float t_ground = 0.0f;
+    const bool ground_valid = Ray3d_IntersectPlane(ray, GROUND_PLANE_3D, &t_ground);
+    Vector2d ground_xy = ZERO_VECTOR_2D;
+    if (ground_valid)
+    {
+        const Vector3d ground_hit = Ray3d_PointAt(ray, t_ground);
+        ground_xy = (Vector2d){ground_hit.x, ground_hit.y};
+    }
+    // One pass over the visible 3D worlds: the nearest body, and the nearest grid hit (the deeper world on a tie).
+    const World2d *best_world = NULL;
+    World3dGridHit best_hit = {0};
+    int best_depth = -1;
+    for (int i = 0; i < u->world_count; i++)
+    {
+        const World2d *world = &u->worlds[i];
+        Ray3d local;
+        if (world->kind != WORLD_KIND_3D || !world->world3d || !Universe_IsWorldVisible(u, world) ||
+            !World3d_RayToLocal(world, ray, &local))
+        {
+            continue;
+        }
+        // The same t names the same point in the source and local spaces, so every hit compares directly.
+        float body_t = 0.0f;
+        EntityId body = World3d_PickBodyInWorld(world, local, &body_t);
+        if (body != INVALID_ENTITY_ID && body_t < out->body_t)
+        {
+            out->body_id = body;
+            out->body_t = body_t;
+        }
+        World3dGridHit hit;
+        if (!World3d_RayCastGrid(&world->grid_space.space, local, INFINITY, &hit))
+        {
+            continue;
+        }
+        // Solid ground in front hides a sunken world, except through the world's own opening. (Bodies are exempt.)
+        if (World3d_GroundBlocksHit(ground_valid, t_ground, hit.t, Universe_WorldContainsRootPoint(world, ground_xy, NULL)))
+        {
+            continue;
+        }
+        const int depth = Universe_GetDepth(u, world->grid_space.object.id);
+        if (!best_world || World3d_HitBeats(hit.t, depth, best_hit.t, best_depth))
+        {
+            best_world = world;
+            best_hit = hit;
+            best_depth = depth;
+        }
+    }
+    if (best_world)
+    {
+        // A floor hit on the ground plane itself must not hide a 2D world hosted in that world (as the footprint pick
+        // never did): there the ground path decides when it names such a world.
+        const Vector3d root_hit = Ray3d_PointAt(ray, best_hit.t);
+        if (fabsf(root_hit.z) <= WORLD3D_PICK_EPSILON * fmaxf(1.0f, best_hit.t))
+        {
+            const EntityId ground = Universe_FindWorldAt(u, universe_point);
+            const World2d *ground_world = (ground != INVALID_ENTITY_ID) ? Universe_GetWorldById((Universe *)u, ground) : NULL;
+            if (ground_world && ground_world->kind != WORLD_KIND_3D &&
+                IsWorldWithin(u, ground, best_world->grid_space.object.id))
+            {
+                best_world = NULL;
+            }
+        }
+    }
+    if (best_world)
+    {
+        FillRayPick(u, best_world, ray, pixel, &best_hit, out);
+    }
+    else
+    {
+        FillGroundPick(u, universe_point, pixel, true, out);
+    }
+}
+// See target_resolver.h. A 3D body wins only when it is in front of the world hit (a body behind a block top is hidden).
+TargetRef Target_ResolveAtPick(const Universe *u, Vector2d pixel_coords, const PointerPick *pick)
 {
     TargetRef ref = {0};
     ref.kind = TARGET_KIND_NONE;
-
-    if (!u)
+    if (!u || !pick)
     {
         return ref;
     }
-
     // Cast away const for the picker APIs, which take non-const World2d* but do not mutate
     // during a pick. The universe is treated as read-only by this resolver.
     Universe *mutable_u = (Universe *)u;
-
     // A 3D body under the pointer (picked by the camera's screen ray, so it is the one actually drawn there, in either
     // view) wins over anything on the ground behind it.
-    EntityId body_id = World3d_PickBody(u, Camera_ScreenRay(&u->camera, pixel_coords, game_viewport.tunnel.dest_to_source_mtx),
-                                        NULL);
-    if (body_id != INVALID_ENTITY_ID)
+    if (pick->body_id != INVALID_ENTITY_ID && (!pick->from_ray || pick->body_t <= pick->t))
     {
         ref.kind = TARGET_KIND_ENTITY;
-        ref.as.entity = body_id;
+        ref.as.entity = pick->body_id;
         return ref;
     }
-
     // A standing sprite under the pointer wins over anything on the ground behind it.
     Newtonoid2d *standing = PickUprightSpriteAt(mutable_u, pixel_coords);
     if (standing)
@@ -310,69 +500,47 @@ TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vect
         ref.as.entity = standing->id;
         return ref;
     }
-
-    // Decide the world under the point first. A nested world (a valid id) is picked in its own
-    // local frame; otherwise the point falls in the universe root world (empty space).
-    EntityId world_id = Universe_FindWorldAt(mutable_u, universe_point);
-    World2d *nested_world = (world_id != INVALID_ENTITY_ID) ? Universe_GetWorldById(mutable_u, world_id) : NULL;
-
-    World2d *pick_world = NULL;
-    Vector2d local_point = universe_point;
-    EntityId resolved_world_id = Universe_GetRootWorldId(mutable_u);
-
-    if (nested_world)
+    // The world under the point was decided by the pick: a nested world is read in its own local frame, otherwise the
+    // point falls in the universe root world (empty space).
+    World2d *pick_world = Universe_GetWorldById(mutable_u, pick->world_id);
+    if (!pick_world)
     {
-        // Nested world: compute the world's local point from the raw pixel using the full affine
-        // inverse (ResolvePixelToWorldFrame -> MatrixInvert_3x3 of the world-to-pixel chain), the
-        // SAME true inverse the geometry editor and renderer use. The previous
-        // Frame_TransformPoint_FromParent inverted the frame by dot-product projection, which is
-        // only the true inverse for an orthonormal basis, so selection missed under any
-        // sheared/scaled/rotated basis. This is the fix: it is correct for ANY basis.
-        pick_world = nested_world;
-        local_point = ResolvePixelToWorldFrame(pick_world, pixel_coords);
-        resolved_world_id = world_id;
-
-#if TARGET_RESOLVER_DEBUG_LOCALPOINT
-        // TEMPORARY: compute the local point the OLD way too and log both, so a developer can see
-        // they AGREE under an identity/REGULAR basis and DIVERGE under a non-orthonormal one.
-        {
-            Vector2d old_local = Frame_TransformPoint_FromParent(universe_point,
-                                     &pick_world->grid_space.space.frame);
-            LOG_INFO(
-                     "[select-sanity] world #%u: old(proj)=(%.3f, %.3f) new(inverse)=(%.3f, %.3f)",
-                     (unsigned)EntityId_GetSlotIndex(world_id), (double)old_local.x, (double)old_local.y,
-                     (double)local_point.x, (double)local_point.y);
-        }
-#endif
-    }
-    else
-    {
-        // No nested world: the root world holds objects in universe-space coordinates, so the
-        // universe point is already the root-world-local point (mirrors Universe_HasRootEntityAt).
         pick_world = &mutable_u->root_world;
-        local_point = universe_point;
-        resolved_world_id = Universe_GetRootWorldId(mutable_u);
     }
-
+    const EntityId resolved_world_id = pick->world_id;
+#if TARGET_RESOLVER_DEBUG_LOCALPOINT
+    // TEMPORARY: compute the local point the OLD way too and log both, so a developer can see
+    // they AGREE under an identity/REGULAR basis and DIVERGE under a non-orthonormal one.
+    if (pick_world != &mutable_u->root_world)
+    {
+        Vector2d old_local = Frame_TransformPoint_FromParent(pick->root_point, &pick_world->grid_space.space.frame);
+        LOG_INFO(
+                 "[select-sanity] world #%u: old(proj)=(%.3f, %.3f) new(inverse)=(%.3f, %.3f)",
+                 (unsigned)EntityId_GetSlotIndex(pick->world_id), (double)old_local.x, (double)old_local.y,
+                 (double)pick->local_point.x, (double)pick->local_point.y);
+    }
+#endif
     // Entity-at-point wins. Capture the cell as a fallback for when no entity is hit.
     int cell_index = -1;
-    Newtonoid2d *entity = ResolveClosestEntityAt(pick_world, local_point, NULL, &cell_index, NULL, 0, NULL);
+    Newtonoid2d *entity = ResolveClosestEntityAt(pick_world, pick->local_point, NULL, &cell_index, NULL, 0, NULL);
     if (entity)
     {
         ref.kind = TARGET_KIND_ENTITY;
         ref.as.entity = entity->id;
         return ref;
     }
-
+    // A ray hit names its own cell (a block's top or wall), which the floor point may not lie in.
+    bool cell_present = pick->from_ray ? pick->cell_present
+                                       : (cell_index >= 0 && Cell_IsPresent(&pick_world->grid_space.space, cell_index));
     // No entity: surface the cell if the pick landed in a PRESENT one. An absent (carved-out) cell
     // falls through to the WORLD ref below, so clicking empty carved space selects the world behind
     // it. Entity picking ran above and short-circuits on a hit, so an entity standing over an absent
     // cell is still returned as TARGET_KIND_ENTITY and stays fully selectable.
-    if (cell_index >= 0 && Cell_IsPresent(&pick_world->grid_space.space, cell_index))
+    if (cell_present)
     {
         // Store the absolute lattice coordinate (not the dense index) so the ref survives world growth.
         int lattice_x = 0, lattice_y = 0;
-        if (Space_LatticeFromLocal(&pick_world->grid_space.space, local_point, &lattice_x, &lattice_y))
+        if (Space_LatticeFromLocal(&pick_world->grid_space.space, pick->cell_point, &lattice_x, &lattice_y))
         {
             ref.kind = TARGET_KIND_CELL;
             ref.as.cell.world_id = resolved_world_id;
@@ -381,16 +549,20 @@ TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vect
             return ref;
         }
     }
-
     // Otherwise the point resolves to a world (nested or root/empty).
     ref.kind = TARGET_KIND_WORLD;
     ref.as.world_id = resolved_world_id;
     return ref;
 }
-
+// Resolve a universe-space point to whatever is under it (entity > cell > world > none): the pick, then its resolution.
+TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vector2d pixel_coords)
+{
+    PointerPick pick;
+    Target_PickWorldAtPixel(u, universe_point, pixel_coords, &pick);
+    return Target_ResolveAtPick(u, pixel_coords, &pick);
+}
 // Resolve a universe-space point to the owning world and the dense cell index under it, IGNORING
-// presence. Mirrors the first half of Target_ResolveAtPoint (world pick + frame transform), then
-// GetIndexFromCoords — no presence/entity test — so a carved (absent) cell is still addressable.
+// presence: the pick's world and cell, so a carved (absent) cell is still addressable.
 bool Target_ResolveCellIndexAtPoint(const Universe *u, Vector2d universe_point, Vector2d pixel_coords,
                                     EntityId *out_world_id, int *out_cell_index)
 {
@@ -398,50 +570,22 @@ bool Target_ResolveCellIndexAtPoint(const Universe *u, Vector2d universe_point, 
     {
         return false;
     }
-
-    Universe *mutable_u = (Universe *)u;
-
-    // INVALID_ENTITY_ID from the pick means no nested world: the point falls back to the root world.
-    EntityId world_id = Universe_FindWorldAt(mutable_u, universe_point);
-    World2d *nested_world = (world_id != INVALID_ENTITY_ID) ? Universe_GetWorldById(mutable_u, world_id) : NULL;
-
-    World2d *pick_world = NULL;
-    Vector2d local_point = universe_point;
-    EntityId resolved_world_id = Universe_GetRootWorldId(mutable_u);
-
-    if (nested_world)
-    {
-        // Nested world: compute the local point from the raw pixel via the full affine inverse
-        // (ResolvePixelToWorldFrame), matching Target_ResolveAtPoint. Basis-correct for any basis,
-        // unlike the orthonormal-only Frame_TransformPoint_FromParent projection used before.
-        pick_world = nested_world;
-        local_point = ResolvePixelToWorldFrame(pick_world, pixel_coords);
-        resolved_world_id = world_id;
-    }
-    else
-    {
-        // Root world holds objects in universe-space coordinates; the point is already local.
-        pick_world = &mutable_u->root_world;
-        local_point = universe_point;
-    }
-
-    int cell_index = GetIndexFromCoords(&pick_world->grid_space.space, local_point);
-    if (cell_index < 0)
+    PointerPick pick;
+    Target_PickWorldAtPixel(u, universe_point, pixel_coords, &pick);
+    if (pick.cell_index < 0)
     {
         return false; // Point missed the rectangle: no cell slot under it.
     }
-
     if (out_world_id)
     {
-        *out_world_id = resolved_world_id;
+        *out_world_id = pick.world_id;
     }
     if (out_cell_index)
     {
-        *out_cell_index = cell_index;
+        *out_cell_index = pick.cell_index;
     }
     return true;
 }
-
 // Resolve a cell-paint click (see header). Step 1 keeps the old inside-bounds behaviour exactly; step 2
 // finds which nested world would grow: scan from the top-most drawn world down, take the first whose grid
 // does not already contain the clicked lattice cell but has a PRESENT 4-neighbour of it. The highest
@@ -456,15 +600,17 @@ bool Target_ResolveCellPaintTarget(const Universe *u, Vector2d universe_point, V
     Universe *mutable_u = (Universe *)u;
 
     // 1. Inside the grid of the world under the point: paint in place (presence ignored).
-    EntityId under = Universe_FindWorldAt(mutable_u, universe_point);
+    // The world and cell come from the shared pick, so a raised 3D world is painted where it is drawn (a block's top
+    // paints that block's own cell). The root world is never a paint target.
+    PointerPick pick;
+    Target_PickWorldAtPixel(u, universe_point, pixel_coords, &pick);
+    EntityId under = Universe_IsRootWorldId(u, pick.world_id) ? INVALID_ENTITY_ID : pick.world_id;
     World2d *under_world = (under != INVALID_ENTITY_ID) ? Universe_GetWorldById(mutable_u, under) : NULL;
     if (under_world)
     {
         World2d *world = under_world;
-        Vector2d local = ResolvePixelToWorldFrame(world, pixel_coords);
         int lx = 0, ly = 0;
-        if (GetIndexFromCoords(&world->grid_space.space, local) >= 0 &&
-            Space_LatticeFromLocal(&world->grid_space.space, local, &lx, &ly))
+        if (pick.cell_index >= 0 && Space_LatticeFromLocal(&world->grid_space.space, pick.cell_point, &lx, &ly))
         {
             *out_target = (CellPaintTarget){.world_id = under, .lattice_x = lx, .lattice_y = ly, .needs_growth = false};
             return true;

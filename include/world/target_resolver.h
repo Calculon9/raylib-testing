@@ -60,9 +60,33 @@ typedef struct TargetRef
     } as;
 } TargetRef;
 
+// What is under the pointer, decided once for every consumer (hover, click, drag arming, cell paint, readouts).
+// In the tilted 3D view a 3D world is hit by the camera's screen ray (so a raised world is picked where it is drawn);
+// everywhere else, and wherever the ray hits no 3D world, the pointer's z = 0 ground point decides, as it always did.
+typedef struct PointerPick
+{
+    EntityId world_id;    // The world the pointer selects (the root world's id when none is nested there)
+    Vector2d root_point;  // The pointer on world_id's FLOOR plane (root z = its origin z), root xy; the ground point otherwise
+    Vector2d local_point; // The same floor-plane point in world_id's own space (never a block hit's xy)
+    Vector3d hit_point;   // The actual root-space hit (a block top or wall included); (root_point, 0) on the ground path
+    Vector2d cell_point;  // A world-local point inside the picked cell: its centre for a ray hit, else local_point
+    int cell_index;       // Dense cell index under the pick, presence ignored; -1 outside the grid
+    bool cell_present;    // The cell at cell_index is present (not carved out)
+    bool from_ray;        // A 3D world's ray hit decided (false: the ground path did)
+    float t;              // The ray's t at that hit; INFINITY on the ground path
+    EntityId body_id;     // The nearest pickable 3D body under the pointer, or INVALID_ENTITY_ID
+    float body_t;         // The ray's t at that body; INFINITY with none
+} PointerPick;
 //----------------------------------------------------------------------------------
 // Module Functions Declaration
 //----------------------------------------------------------------------------------
+// Fill *out with what is under `pixel`. `universe_point` must be the root ground point of the pixel
+// (ResolvePixelToWorldFrame of the root). Never fails: a missing ray or a miss falls back to the ground path, and a NULL
+// `u` yields an empty pick. A flat or 2D view runs the old ground path only. See PointerPick.
+void Target_PickWorldAtPixel(const Universe *u, Vector2d universe_point, Vector2d pixel, PointerPick *out);
+// Resolve a ready pick to whatever is under it (body > standing sprite > entity > cell > world), the decision
+// Target_ResolveAtPoint makes after its own pick. Hover calls the two halves itself so it can keep the pick.
+TargetRef Target_ResolveAtPick(const Universe *u, Vector2d pixel_coords, const PointerPick *pick);
 
 // Resolve a universe-space point to whatever is under it. Entity-at-point outranks
 // world-at-point; a cell is surfaced only when the pick yields one and no entity won.

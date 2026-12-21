@@ -24,7 +24,16 @@ Matrix3x3 ResolveWorldToPixelMatrix(const World2d *world, const Camera2d *univer
 // Zero under a flat top-down camera. Pair it with the world-to-pixel matrix in DrawExtrudedWalls / RaiseMatrix.
 Vector3d ResolveWorldHeightColumn(const World2d *world, const Camera2d *universe_camera);
 Matrix3x3 ResolvePixelToWorldMatrix(const World2d *world, const Camera2d *universe_camera);
+// The root height of the horizontal plane a pointer on this world lies on: the world's z origin for a 3D world in the
+// tilted 3D view (it is drawn raised there), else 0 (the ground). The one owner of "which plane is this world's pointer on".
+float ResolveWorldFloorHeight(const World2d *world, const Camera2d *universe_camera);
+// A screen pixel in the world's local coordinates. A raised 3D world (ResolveWorldFloorHeight != 0) is read where the
+// screen ray meets its own floor plane, so the point is the one under the pointer as drawn; otherwise (and when the ray
+// cannot meet the plane) it is the ground-plane inverse, exactly as before.
 Vector2d ResolvePixelToWorldFrame(const World2d *active_world, Vector2d pixel_coords);
+// The root-space (x, y) under a pixel on `world`'s own floor plane (ResolveWorldFloorHeight), falling back to the ground
+// point. Dragging a world uses it so the world stays under the cursor at its own height.
+Vector2d ResolvePixelToRootOnWorldPlane(const World2d *world, Vector2d pixel_coords);
 
 // Entity storage and lookup helpers
 // Release entity-owned nested surface data and entity arrays for a world.

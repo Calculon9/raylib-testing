@@ -50,6 +50,9 @@ static char info_strip_selection_text[160];
 // backing buffers hold the formatted labels (BIND_STRING lifetime — never stack locals).
 static Vector2d info_strip_pointer_pixel = {0};  // Last pointer pixel captured this frame.
 static bool     info_strip_pointer_in_view = false; // Pointer inside game_viewport this frame.
+// What is under the pointer, picked once per frame by InfoStrip_UpdateHover; the hover ref and both coord labels read it.
+// Overwritten every update, so it never goes stale (world_id is INVALID_ENTITY_ID until the first update).
+static PointerPick info_strip_hover_pick = {.world_id = INVALID_ENTITY_ID, .cell_index = -1};
 static char     info_strip_rootcoords_text[64];  // Backing buffer for the Root coord label.
 static char     info_strip_childcoords_text[64]; // Backing buffer for the Child coord label.
 static char     info_strip_tile_text[32];        // Backing buffer for the active paint-tile label.
@@ -158,8 +161,11 @@ static BindingValue InfoStrip_QueryRootCoords(int key)
         return (BindingValue){ .type = BIND_STRING, .as.s = info_strip_rootcoords_text };
     }
 
-    // Pixel -> root-world frame (universe space), reusing the existing conversion helper.
-    Vector2d uni = ResolvePixelToWorldFrame(&G_Universe.root_world, info_strip_pointer_pixel);
+    // The pointer in root space: on the picked world's floor plane (the shared hover pick), so a raised 3D world reads
+    // where it is drawn. Before the first hover update, the plain ground conversion.
+    Vector2d uni = (info_strip_hover_pick.world_id != INVALID_ENTITY_ID)
+                       ? info_strip_hover_pick.root_point
+                       : ResolvePixelToWorldFrame(&G_Universe.root_world, info_strip_pointer_pixel);
     snprintf(info_strip_rootcoords_text, sizeof(info_strip_rootcoords_text),
              "Root: (%.1f, %.1f)", (double)uni.x, (double)uni.y);
     return (BindingValue){ .type = BIND_STRING, .as.s = info_strip_rootcoords_text };
@@ -184,17 +190,18 @@ static BindingValue InfoStrip_QueryChildCoords(int key)
         return (BindingValue){ .type = BIND_STRING, .as.s = info_strip_childcoords_text };
     }
 
-    // Resolve which world sits under the pointer, using the SAME detection the hover field uses:
-    // pixel -> root frame, then Universe_FindWorldAt to find any nested world at that point.
-    Vector2d uni = ResolvePixelToWorldFrame(&G_Universe.root_world, info_strip_pointer_pixel);
-    EntityId child_world_id = Universe_FindWorldAt(&G_Universe, uni);
-    World2d *child_world = Universe_GetWorldById(&G_Universe, child_world_id);
+    // The world under the pointer is the one the hover field uses: the shared hover pick (a raised 3D world where it is
+    // drawn, else the nested world under the ground point).
+    EntityId child_world_id = info_strip_hover_pick.world_id;
+    World2d *child_world = Universe_IsRootWorldId(&G_Universe, child_world_id)
+                               ? NULL
+                               : Universe_GetWorldById(&G_Universe, child_world_id);
 
     // Only a resolved nested world yields a child-frame coordinate; the none/root case falls through to the dash.
     if (child_world)
     {
-        // Convert the SAME pointer pixel into the nested world's local frame.
-        Vector2d child = ResolvePixelToWorldFrame(child_world, info_strip_pointer_pixel);
+        // The pointer in the nested world's local frame (on its floor plane).
+        Vector2d child = info_strip_hover_pick.local_point;
         // The coordinates are in the deepest world's OWN local frame. A root-level world keeps the plain label; a hosted
         // world names its depth and slot so the frame is unambiguous.
         int depth = Universe_GetDepth(&G_Universe, child_world_id);
@@ -367,7 +374,9 @@ void InfoStrip_UpdateHover(const InputFrame *input)
     Vector2d universe_point = ResolvePixelToWorldFrame(&G_Universe.root_world, input->pointer_position);
     // Pass the raw pixel too: the resolver uses it for the basis-correct per-world local point,
     // so hover highlighting is now correct under a non-orthonormal basis (same fix as selection).
-    info_strip_hover_ref = Target_ResolveAtPoint(&G_Universe, universe_point, input->pointer_position);
+    // One pick per frame, shared by the hover ref and the two coord labels.
+    Target_PickWorldAtPixel(&G_Universe, universe_point, input->pointer_position, &info_strip_hover_pick);
+    info_strip_hover_ref = Target_ResolveAtPick(&G_Universe, input->pointer_position, &info_strip_hover_pick);
 }
 
 // ============================================================================

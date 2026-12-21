@@ -13,6 +13,7 @@
 #include "world/world.h"
 #include "world/world_internal.h"
 #include "world/universe.h"
+#include "world/target_resolver.h" // Target_PickWorldAtPixel
 #include "entities/entity_registry.h"
 #include "system/viewport_system.h"
 #include "system/ui/state_manager_system.h"
@@ -581,7 +582,11 @@ void Diagnostics_UpdateSnapshot(void)
 
     bool cursor_in_game_viewport = ViewportRegion_ContainsPixel(&game_viewport, pixel);
 
-    Vector2d parent_local = ResolvePixelToWorldFrame(&G_Universe.root_world, pixel);
+    // What is under the pointer: the shared pick (a raised 3D world where it is drawn), so the dashboard agrees with hover.
+    Vector2d ground_point = ResolvePixelToWorldFrame(&G_Universe.root_world, pixel);
+    PointerPick pick;
+    Target_PickWorldAtPixel(&G_Universe, ground_point, pixel, &pick);
+    Vector2d parent_local = pick.root_point;
 
     // Context world as the fallback target; the root counts as "no nested world" (INVALID_ENTITY_ID).
     EntityId selected_world_id = UIState_GetContextWorldId();
@@ -589,7 +594,7 @@ void Diagnostics_UpdateSnapshot(void)
     {
         selected_world_id = INVALID_ENTITY_ID;
     }
-    EntityId hovered_world_id = Universe_FindWorldAt(&G_Universe, parent_local);
+    EntityId hovered_world_id = Universe_IsRootWorldId(&G_Universe, pick.world_id) ? INVALID_ENTITY_ID : pick.world_id;
     EntityId target_world_id = (hovered_world_id != INVALID_ENTITY_ID) ? hovered_world_id : selected_world_id;
 
     bool has_child_local = false;
@@ -601,13 +606,15 @@ void Diagnostics_UpdateSnapshot(void)
     if (world)
     {
         has_child_local = true;
-        child_local = ResolvePixelToWorldFrame(world, pixel);
+        // The hovered world reads from the pick; the selected-world fallback is read at the pointer.
+        const bool hovered = (target_world_id == hovered_world_id);
+        child_local = hovered ? pick.local_point : ResolvePixelToWorldFrame(world, pixel);
 
         child_origin_in_parent.x = world->grid_space.space.frame.origin_in_parent.x;// + (world_resolution.x * 0.5f);
         child_origin_in_parent.y = world->grid_space.space.frame.origin_in_parent.y;// + (world_resolution.y * 0.5f);
 
         // GetIndexFromCoords honours grid_origin (negative growth shifts it) and returns -1 outside the grid.
-        world_cell_index = GetIndexFromCoords(&world->grid_space.space, child_local);
+        world_cell_index = hovered ? pick.cell_index : GetIndexFromCoords(&world->grid_space.space, child_local);
     }
 
     memset(&debug_snapshot, 0, sizeof(debug_snapshot));

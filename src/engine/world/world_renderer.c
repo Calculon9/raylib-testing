@@ -325,6 +325,39 @@ static void DrawSelectionHighlightAABB(Vector2d min_corner, Vector2d size, Matri
     DrawTransformedLineV(bottom_left, min_corner, space_to_pixel, colour);
 }
 
+// Outlines the local rectangle (origin, size) mapped through `local_to_root` at root height `z`, for a world's footprint
+// (selection and drop-ghost outlines). z == 0 (the ground, a flat or 2D view, an unraised world) is the existing flat
+// outline, unchanged. A raised 3D world is drawn lifted, so its four corners are projected at its floor height z
+// (the world's origin z; its z scale only moves the block tops, never the floor) and joined in pixel space. The outline
+// is skipped when a corner is behind the camera. `root_to_pixel` is the root-to-pixel matrix of the flat outline.
+static void DrawWorldOutline(const Universe *universe, Vector2d origin, Vector2d size, Matrix3x3 local_to_root, float z,
+                             Matrix3x3 root_to_pixel, ColourRgba colour)
+{
+    if (z == 0.0f)
+    {
+        DrawSelectionHighlightAABB(origin, size, MatrixMultiply_3x3_3x3(root_to_pixel, local_to_root), colour);
+        return;
+    }
+    // The four local corners through the placement, then each projected at height z.
+    const Vector2d local_corners[4] = {origin, {origin.x + size.x, origin.y}, {origin.x + size.x, origin.y + size.y},
+                                       {origin.x, origin.y + size.y}};
+    Vector2d pixels[4];
+    for (int i = 0; i < 4; i++)
+    {
+        const Vector2d root = TransformCoordinates(local_to_root, local_corners[i]);
+        bool in_front = false;
+        pixels[i] = Camera_ProjectPoint3d(&universe->camera, (Vector3d){root.x, root.y, z},
+                                          game_viewport.tunnel.source_to_dest_mtx, &in_front);
+        if (!in_front)
+        {
+            return;
+        }
+    }
+    for (int i = 0; i < 4; i++)
+    {
+        DrawTransformedLineV(pixels[i], pixels[(i + 1) % 4], IDENTITY_MATRIX_3x3, colour);
+    }
+}
 // Length, in world units, of the arrow the editor draws along a world's sun heading.
 #define SUN_GIZMO_LENGTH 1.5f
 // Draw the heading arrow of the context world's own Sun (the selected world, the owning world of a selected entity, or
@@ -400,8 +433,10 @@ void WorldRenderer_DrawSelectionHighlights(Universe *universe)
                 Vector2d size = VectorDiff_2d(world->bounds.col2, world->bounds.col1);
                 Matrix3x3 universe_to_pixel = ResolveWorldToPixelMatrix(&universe->root_world,
                                                                         &universe->camera);
-                DrawSelectionHighlightAABB(min_corner, size, universe_to_pixel,
-                                           selection_highlight_colour);
+                // A raised 3D world is outlined at its elevated floor, where it is drawn.
+                DrawWorldOutline(universe, min_corner, size, IDENTITY_MATRIX_3x3,
+                                 ResolveWorldFloorHeight(world, &universe->camera), universe_to_pixel,
+                                 selection_highlight_colour);
                 break;
             }
             case TARGET_KIND_CELL:
@@ -436,8 +471,9 @@ void WorldRenderer_DrawWorldDropGhost(Universe *universe)
     }
 
     // Same pointer and delta expressions as the release handler.
-    Vector2d initial_root = ResolvePixelToWorldFrame(&universe->root_world, ctx->pointer_state.initial_pos);
-    Vector2d current_root = ResolvePixelToWorldFrame(&universe->root_world, ctx->pointer_state.current_pos);
+    // Both read on the dragged world's own floor plane, as the live move and the release do.
+    Vector2d initial_root = ResolvePixelToRootOnWorldPlane(world, ctx->pointer_state.initial_pos);
+    Vector2d current_root = ResolvePixelToRootOnWorldPlane(world, ctx->pointer_state.current_pos);
     Vector2d delta = VectorDiff_2d(current_root, initial_root);
     EntityId parent_id;
     Matrix3x3 world_to_root;
@@ -453,8 +489,8 @@ void WorldRenderer_DrawWorldDropGhost(Universe *universe)
         Matrix3x3 follow = world->tunnel.source_to_dest_mtx;
         follow.col3.x += delta.x;
         follow.col3.y += delta.y;
-        DrawSelectionHighlightAABB(space->grid_origin, grid_size, MatrixMultiply_3x3_3x3(root_to_pixel, follow),
-                                   selection_highlight_colour);
+        DrawWorldOutline(universe, space->grid_origin, grid_size, follow, ResolveWorldFloorHeight(world, &universe->camera),
+                         root_to_pixel, selection_highlight_colour);
     }
 
     // 2. Root target: nothing more (the live world, or the follow outline, already shows where it lands).
@@ -467,15 +503,18 @@ void WorldRenderer_DrawWorldDropGhost(Universe *universe)
     // 3. Nested host: landing footprint when valid, otherwise the whole host grid in the danger colour.
     if (valid)
     {
-        DrawSelectionHighlightAABB(space->grid_origin, grid_size, MatrixMultiply_3x3_3x3(root_to_pixel, world_to_root),
-                                   UIPalette_GetRoleColours(NULL, UI_ROLE_ACTIVE).fill);
+        DrawWorldOutline(universe, space->grid_origin, grid_size, world_to_root,
+                         ResolveWorldFloorHeight(world, &universe->camera), root_to_pixel,
+                         UIPalette_GetRoleColours(NULL, UI_ROLE_ACTIVE).fill);
     }
     else
     {
         const Space2d *host_space = &host->grid_space.space;
-        DrawSelectionHighlightAABB(host_space->grid_origin, (Vector2d){(float)host_space->columns, (float)host_space->rows},
-                                   MatrixMultiply_3x3_3x3(root_to_pixel, host->tunnel.source_to_dest_mtx),
-                                   UIPalette_GetRoleColours(NULL, UI_ROLE_DANGER).fill);
+        // The host is outlined at its own floor height (it may be raised where the dragged world is not).
+        DrawWorldOutline(universe, host_space->grid_origin,
+                         (Vector2d){(float)host_space->columns, (float)host_space->rows}, host->tunnel.source_to_dest_mtx,
+                         ResolveWorldFloorHeight(host, &universe->camera), root_to_pixel,
+                         UIPalette_GetRoleColours(NULL, UI_ROLE_DANGER).fill);
     }
 }
 

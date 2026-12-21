@@ -350,6 +350,16 @@ Vector3d ResolveWorldHeightColumn(const World2d *world, const Camera2d *universe
     return (Vector3d){per_view_unit.x * scale, per_view_unit.y * scale, per_view_unit.z * scale};
 }
 
+// The root height of the plane a pointer on this world lies on (see world_internal.h).
+float ResolveWorldFloorHeight(const World2d *world, const Camera2d *universe_camera)
+{
+    // Only a 3D world has a z origin, and only the tilted 3D view shows it; everywhere else the ground (z = 0) is right.
+    if (!world || world->kind != WORLD_KIND_3D || !Camera_IsTilted3dView(universe_camera))
+    {
+        return 0.0f;
+    }
+    return World3d_LocalToRootMatrix(world).col4.z;
+}
 // Invert the world-to-pixel transform for screen-to-world input conversion.
 Matrix3x3 ResolvePixelToWorldMatrix(const World2d *world, const Camera2d *universe_camera)
 {
