@@ -64,21 +64,21 @@
             <TextField id="sm_mass" label="Mass" type="float" io="safe" />
             <TextField id="sm_restitution" label="Restitution" type="float" io="safe" />
             <TextField id="sm_friction" label="Friction" type="float" io="safe" />
-            <TextField id="sm_vel" label="Velocity" type="vector2" io="safe" />
+            <!-- Velocity is (x, y, z): z is the vertical speed (2.5D), bound over the body's two members from C. -->
+            <TextField id="sm_vel" label="Velocity" type="vector3" io="safe" />
             <TextField id="sm_accel" label="Accel." type="vector2" io="safe" />
             <TextField id="sm_moment" label="Momentum" type="vector2" io="safe" />
             <TextField id="sm_angvel" label="Ang. vel." type="float" io="safe" />
             <TextField id="sm_angaccel" label="Ang. accel." type="float" io="readonly" />
-            <!-- Height above the ground and vertical speed (2.5D): bodies only collide at a common height. -->
-            <TextField id="sm_height" label="Height" type="float" io="safe" />
-            <TextField id="sm_vvel" label="Vert. vel." type="float" io="safe" />
             <!-- Scales both gravities for this body: 1 normal, 0 none, 0.5 floaty, negative reversed. -->
             <TextField id="sm_gravity_scale" label="Grav. scale" type="float" io="safe" />
         </Container>
 
         <Container id="transform" style="card">
             <Label text="Transform" style="title" />
-            <TextField id="sm_anchor" label="Anchor" type="vector2" io="safe" />
+            <!-- Position is (x, y, z): the anchor point and z, the height above the ground (2.5D: bodies only collide at a -->
+            <!-- common height), bound over the body's two members from C. -->
+            <TextField id="sm_anchor" label="Position" type="vector3" io="safe" />
             <TextField id="sm_rotation" label="Rotation" type="float" io="safe" unit="rad" />
             <TextField id="sm_basis_u" label="Basis u" type="vector2" io="safe" />
             <TextField id="sm_basis_v" label="Basis v" type="vector2" io="safe" />

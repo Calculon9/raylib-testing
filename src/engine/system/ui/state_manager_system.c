@@ -153,8 +153,6 @@ typedef struct StateManagerUI
     UIElement *accel_tbox;
     UIElement *moment_tbox;
     UIElement *angular_velocity_tbox;
-    UIElement *height_tbox;             // z: height above the ground (2.5D)
-    UIElement *vertical_velocity_tbox;  // vz: vertical speed (2.5D)
     UIElement *gravity_scale_tbox;      // How strongly gravity pulls the body (1 = normal)
     UIElement *angular_acceleration_tbox;
 
@@ -881,6 +879,51 @@ static void HandleLauncherModeClick(UIElement *button)
             launcher->aim_mode = mode;
         }
     }
+}
+// Key of each 2.5D vector field of the PHYS / TRANSFORM cards: a 2D plane vector plus the height axis, which the
+// body stores as a separate float (so no contiguous Vector3d exists to bind by pointer).
+enum
+{
+    SPACE_FIELD_VELOCITY = 0, // velocity (x, y) with the vertical speed vz as z
+    SPACE_FIELD_POSITION = 1, // anchor_position (x, y) with the height z above the ground as z
+};
+// DYNAMIC read for one 2.5D vector field of the selected 2D entity: the plane vector and its height-axis float
+// composed into one (x, y, z). Reads "-" (the no-value text) when no 2D entity is selected.
+static BindingValue StateManager_QuerySpaceField(int key)
+{
+    const Newtonoid2d *object = StateManager_SelectedObject();
+    if (!object)
+    {
+        return (BindingValue){ .type = BIND_STRING, .as.s = UI_NO_VALUE_TEXT };
+    }
+    if (key == SPACE_FIELD_VELOCITY)
+    {
+        return (BindingValue){ .type = BIND_VECTOR3D, .as.v3 = { object->velocity.x, object->velocity.y, object->vz } };
+    }
+    return (BindingValue){ .type = BIND_VECTOR3D,
+                           .as.v3 = { object->anchor_position.x, object->anchor_position.y, object->z } };
+}
+// DYNAMIC write: split a committed (x, y, z) back into the plane vector and the height-axis float, exactly the two
+// members the separate rows wrote before. Rejects (false, the caller reverts) with no 2D entity or a non-finite value.
+static bool StateManager_WriteSpaceField(int key, BindingValue value)
+{
+    Newtonoid2d *object = StateManager_SelectedObject();
+    if (!object || value.type != BIND_VECTOR3D || !isfinite(value.as.v3.x) || !isfinite(value.as.v3.y) ||
+        !isfinite(value.as.v3.z))
+    {
+        return false;
+    }
+    if (key == SPACE_FIELD_VELOCITY)
+    {
+        object->velocity = (Vector2d){ value.as.v3.x, value.as.v3.y };
+        object->vz = value.as.v3.z;
+    }
+    else
+    {
+        object->anchor_position = (Vector2d){ value.as.v3.x, value.as.v3.y };
+        object->z = value.as.v3.z;
+    }
+    return true;
 }
 // The selected object's attached sprite, or NULL when there is no selection or no sprite.
 // Re-resolved every call: Sprite attach/remove invalidates the pointer.
@@ -1937,13 +1980,22 @@ static void StateManager_RegisterElements(UIElement *root)
     s_sm_ui.mass_tbox                 = StateManager_Find(root, "sm_mass");
     s_sm_ui.restitution_tbox          = StateManager_Find(root, "sm_restitution");
     s_sm_ui.friction_tbox             = StateManager_Find(root, "sm_friction");
+    // Position and Velocity are (x, y, z) vectors over two body members each, so they bind dynamically.
     s_sm_ui.pos_c_tbox                = StateManager_Find(root, "sm_anchor");
     s_sm_ui.vel_tbox                  = StateManager_Find(root, "sm_vel");
+    if (s_sm_ui.pos_c_tbox)
+    {
+        BindTextboxDynamic(s_sm_ui.pos_c_tbox, BIND_VECTOR3D, 2, StateManager_QuerySpaceField,
+                           StateManager_WriteSpaceField, SPACE_FIELD_POSITION);
+    }
+    if (s_sm_ui.vel_tbox)
+    {
+        BindTextboxDynamic(s_sm_ui.vel_tbox, BIND_VECTOR3D, 2, StateManager_QuerySpaceField,
+                           StateManager_WriteSpaceField, SPACE_FIELD_VELOCITY);
+    }
     s_sm_ui.accel_tbox                = StateManager_Find(root, "sm_accel");
     s_sm_ui.moment_tbox               = StateManager_Find(root, "sm_moment");
     s_sm_ui.angular_velocity_tbox     = StateManager_Find(root, "sm_angvel");
-    s_sm_ui.height_tbox               = StateManager_Find(root, "sm_height");
-    s_sm_ui.vertical_velocity_tbox    = StateManager_Find(root, "sm_vvel");
     s_sm_ui.gravity_scale_tbox        = StateManager_Find(root, "sm_gravity_scale");
     s_sm_ui.angular_acceleration_tbox = StateManager_Find(root, "sm_angaccel");
 
@@ -2440,13 +2492,9 @@ static void RefreshPhysView(Newtonoid2d *object)
         {s_sm_ui.restitution_tbox, FLOAT, object ? (void *)&object->restitution : NULL, 2, UI_NO_VALUE_TEXT},
         {s_sm_ui.friction_tbox, FLOAT, object ? (void *)&object->friction : NULL, 2, UI_NO_VALUE_TEXT},
         {s_sm_ui.pos_tl_tbox, VECTOR2D, object ? (void *)&object->bounds_origin : NULL, 0, UI_NO_VALUE_TEXT},
-        {s_sm_ui.pos_c_tbox, VECTOR2D, object ? (void *)&object->anchor_position : NULL, 0, UI_NO_VALUE_TEXT},
-        {s_sm_ui.vel_tbox, VECTOR2D, object ? (void *)&object->velocity : NULL, 0, UI_NO_VALUE_TEXT},
         {s_sm_ui.accel_tbox, VECTOR2D, object ? (void *)&object->acceleration : NULL, 0, UI_NO_VALUE_TEXT},
         {s_sm_ui.moment_tbox, VECTOR2D, object ? (void *)&object->momentum : NULL, 0, UI_NO_VALUE_TEXT},
         {s_sm_ui.angular_velocity_tbox, FLOAT, object ? (void *)&object->angular_velocity : NULL, 2, UI_NO_VALUE_TEXT},
-        {s_sm_ui.height_tbox, FLOAT, object ? (void *)&object->z : NULL, 2, UI_NO_VALUE_TEXT},
-        {s_sm_ui.vertical_velocity_tbox, FLOAT, object ? (void *)&object->vz : NULL, 2, UI_NO_VALUE_TEXT},
         {s_sm_ui.gravity_scale_tbox, FLOAT, object ? (void *)&object->gravity_scale : NULL, 2, UI_NO_VALUE_TEXT},
         {s_sm_ui.angular_acceleration_tbox, FLOAT, object ? (void *)&object->angular_acceleration : NULL, 2, UI_NO_VALUE_TEXT},
 
@@ -2829,7 +2877,7 @@ static void StateManager_ApplyLayout(void)
     UIElement *fields[] = {
         s_sm_ui.mass_tbox, s_sm_ui.restitution_tbox, s_sm_ui.friction_tbox, s_sm_ui.pos_c_tbox,
         s_sm_ui.vel_tbox, s_sm_ui.accel_tbox, s_sm_ui.moment_tbox, s_sm_ui.angular_velocity_tbox,
-        s_sm_ui.height_tbox, s_sm_ui.vertical_velocity_tbox, s_sm_ui.gravity_scale_tbox,
+        s_sm_ui.gravity_scale_tbox,
         s_sm_ui.rotation_tbox, s_sm_ui.basis_u_tbox, s_sm_ui.basis_v_tbox,
         s_sm_ui.health_tbox, s_sm_ui.max_health_tbox, s_sm_ui.damage_tbox,
         s_sm_ui.projectile_owner_tbox, s_sm_ui.projectile_pierce_tbox, s_sm_ui.projectile_lifetime_tbox,
