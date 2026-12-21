@@ -363,7 +363,8 @@ static void DrawWorldOutline(const Universe *universe, Vector2d origin, Vector2d
 // Draw the heading arrow of the context world's own Sun (the selected world, the owning world of a selected entity, or
 // the root with nothing selected), so the heading can be read and aimed in the editor. It starts at the middle of the
 // world's grid (grid_origin plus half the columns and rows along the basis vectors, so a skewed basis is handled) and
-// points along the heading in the world's own space, the space the shading uses. Nothing when that world has no Sun
+// points along the heading in the world's own space, the space the shading uses. A raised 3D world's arrow lies on its
+// drawn floor (projected at the world's floor height), not on the ground under its footprint. Nothing when that world has no Sun
 // of its own (a world lit by an ancestor's Sun shows the arrow only when the ancestor is the context).
 static void DrawSunHeadingArrow(const Universe *universe)
 {
@@ -380,7 +381,30 @@ static void DrawSunHeadingArrow(const Universe *universe)
     Vector2d start = {space->grid_origin.x + (half_columns * basis.u.x) + (half_rows * basis.v.x),
                       space->grid_origin.y + (half_columns * basis.u.y) + (half_rows * basis.v.y)};
     Vector2d tip = {start.x + (cosf(sun->heading) * SUN_GIZMO_LENGTH), start.y + (sinf(sun->heading) * SUN_GIZMO_LENGTH)};
-    DrawTransformedArrowV(start, tip, ResolveWorldToPixelMatrix(world, &universe->camera), selection_highlight_colour);
+    const float floor_z = ResolveWorldFloorHeight(world, &universe->camera);
+    if (floor_z == 0.0f)
+    {
+        // The ground (a flat or 2D view, or a world at z = 0): the flat arrow, unchanged.
+        DrawTransformedArrowV(start, tip, ResolveWorldToPixelMatrix(world, &universe->camera), selection_highlight_colour);
+        return;
+    }
+    // A raised or sunken 3D world seen tilted: both ends go through the world's placement to root space, then are
+    // projected at the world's floor height so the arrow lies on the drawn floor, as the world outline does. Skipped
+    // when either end is behind the camera.
+    Vector2d pixel_ends[2];
+    const Vector2d local_ends[2] = {start, tip};
+    for (int i = 0; i < 2; i++)
+    {
+        const Vector2d root = TransformCoordinates(world->tunnel.source_to_dest_mtx, local_ends[i]);
+        bool in_front = false;
+        pixel_ends[i] = Camera_ProjectPoint3d(&universe->camera, (Vector3d){root.x, root.y, floor_z},
+                                              game_viewport.tunnel.source_to_dest_mtx, &in_front);
+        if (!in_front)
+        {
+            return;
+        }
+    }
+    DrawTransformedArrowV(pixel_ends[0], pixel_ends[1], IDENTITY_MATRIX_3x3, selection_highlight_colour);
 }
 // Outline every member of the central selection set. ENTITY members are outlined from their
 // AABB in their owning world's space; WORLD members from their cached universe-space bounds.
