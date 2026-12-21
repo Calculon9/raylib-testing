@@ -5,16 +5,17 @@
 #include "physics/newtonoid.h" // Newtonoid2d
 #include "world/universe.h"
 
-// The lighting that applies to `world`: the light entity (an entity with a LightComponent) in the world itself, else in the
-// nearest ancestor world, else in the root world, else NONE (SceneLight_Unlit: no lighting effects). Entities that are dead
-// or awaiting deletion are ignored, so deleting the sun leaves the scene unlit. Cheap: it walks a short list of lights and the
-// world's ancestors. A NULL world resolves against the root world. The result also lists the live point lights in the
-// world itself (up to SCENE_MAX_POINT_LIGHTS), which shade and rim-light its walls; lights in other worlds do not.
+// The lighting that applies to `world`: the Sun (SunComponent) of the world itself, else of the nearest ancestor world,
+// else NONE (SceneLight_Unlit: no lighting effects). Removing the world's Sun leaves it to its ancestor's. Cheap: it walks
+// the world's ancestors with one registry lookup per hop. A NULL world resolves against the root world. The result also
+// lists the live point lights in the world itself (up to SCENE_MAX_POINT_LIGHTS), which shade and rim-light its walls;
+// lights in other worlds do not.
 SceneLight Lighting_ResolveForWorld(const Universe *universe, const World2d *world);
 
-// The id of the light entity Lighting_ResolveForWorld would use for `world`, or INVALID_ENTITY_ID when the scene is
-// unlit. Lets the UI say which sun a world is lit by.
-EntityId Lighting_FindLightEntity(const Universe *universe, const World2d *world);
+// The id of the world whose Sun Lighting_ResolveForWorld would use for `world` (itself or the nearest ancestor), or
+// INVALID_ENTITY_ID when the scene is unlit. A NULL world means the root. This id is the sun's identity: worlds that
+// return the same id share one sun (and one sun-shadow map).
+EntityId Lighting_FindSunWorldId(const Universe *universe, const World2d *world);
 
 // The height above the ground of a point light carried by `entity`: the entity's height off the ground (z), plus its
 // anchor's height up the entity's extrusion (BASE 0, MIDDLE half, TOP all of it; 0 without an extrusion), plus the

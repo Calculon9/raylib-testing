@@ -1133,7 +1133,7 @@ typedef struct SunShadowFrame
 {
     bool valid;         // A map was rendered this frame (cleared at the start of every frame, so none goes stale)
     SunShadowFit fit;   // Its view: root space to the sun's clip space
-    EntityId sun_entity; // The sun that cast it (the one lighting the world under the camera focus)
+    EntityId sun_world_id; // The world carrying the Sun that cast it (the Sun lighting the world under the camera focus)
 } SunShadowFrame;
 
 static SunShadowFrame s_sun;
@@ -1143,7 +1143,7 @@ static SunShadowFrame s_sun;
 // map). Writes the scale. One test for casting and receiving, so a world never does one without the other.
 static bool WorldSharesSunShadow(const Universe *universe, const World2d *world, EntityId sun_id, float *out_scale)
 {
-    if (Lighting_FindLightEntity(universe, world) != sun_id)
+    if (Lighting_FindSunWorldId(universe, world) != sun_id)
     {
         return false;
     }
@@ -1157,7 +1157,7 @@ static bool ReceiverFor(const Universe *universe, const World2d *world, const Ma
                         Gfx3dSunShadow *out)
 {
     float scale = 1.0f;
-    if (!s_sun.valid || !WorldSharesSunShadow(universe, world, s_sun.sun_entity, &scale))
+    if (!s_sun.valid || !WorldSharesSunShadow(universe, world, s_sun.sun_world_id, &scale))
     {
         return false;
     }
@@ -1531,7 +1531,7 @@ void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view)
         return;
     }
     // The sun that casts the map is the one lighting the world under the camera's focus (the root world when the focus
-    // is over none): its own sun, else the nearest ancestor's, as the lighting finds it. So a sun moved into a nested
+    // is over none): its own sun, else the nearest ancestor's, as the lighting finds it. So a Sun added to a nested
     // world keeps its shadows while that world is in view. It needs a height above the limit and a heading to cast a
     // shadow. (The resolve without the cel bands: this runs before the post-process scene begins.)
     const EntityId focus_world_id = Universe_FindWorldAt(universe, universe->camera.source_focus_coords);
@@ -1540,7 +1540,7 @@ void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view)
     {
         focus_world = &universe->root_world;
     }
-    const EntityId sun_id = Lighting_FindLightEntity(universe, focus_world);
+    const EntityId sun_id = Lighting_FindSunWorldId(universe, focus_world);
     if (sun_id == INVALID_ENTITY_ID)
     {
         return;
@@ -1623,7 +1623,7 @@ void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view)
     }
     Gfx3d_EndSunShadow();
     s_sun.fit = fit;
-    s_sun.sun_entity = sun_id;
+    s_sun.sun_world_id = sun_id;
     s_sun.valid = true;
 }
 

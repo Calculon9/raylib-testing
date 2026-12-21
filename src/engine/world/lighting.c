@@ -2,6 +2,7 @@
 #include "entities/entity_flags.h"
 #include "entities/entity_registry.h"
 #include "entities/ambience.h" // AmbienceComponent_AmbientLight
+#include "entities/sun.h"      // SunComponent, SceneLight_FromSun
 #include <math.h>              // fmaxf, atan2f, remainderf
 #include "physics/newtonoid.h"
 #include "common/common.h"      // PI
@@ -14,51 +15,43 @@
 // this still works: the first MAX_LIGHT_CANDIDATES are considered.
 #define MAX_LIGHT_CANDIDATES 32
 
-EntityId Lighting_FindLightEntity(const Universe *universe, const World2d *world)
+// The Sun that lights `world`: its own, else the nearest ancestor's (the hop cap turns a corrupt chain into "none").
+// Returns NULL when no world above it carries one. The id of the carrying world goes to `out_world_id` (INVALID_ENTITY_ID
+// when none; may be NULL). The one walk behind Lighting_FindSunWorldId and Lighting_ResolveForWorld: a registry lookup per
+// hop, no copying.
+static const SunComponent *FindSun(const Universe *universe, const World2d *world, EntityId *out_world_id)
 {
+    if (out_world_id)
+    {
+        *out_world_id = INVALID_ENTITY_ID;
+    }
     if (!universe)
     {
-        return INVALID_ENTITY_ID;
+        return NULL;
     }
-
-    EntityId light_entities[MAX_LIGHT_CANDIDATES];
-    int light_count = EntityRegistry_GetLightEntities(light_entities, MAX_LIGHT_CANDIDATES);
-    if (light_count > MAX_LIGHT_CANDIDATES)
-    {
-        light_count = MAX_LIGHT_CANDIDATES;
-    }
-    if (light_count <= 0)
-    {
-        return INVALID_ENTITY_ID;
-    }
-
-    // Walk from the world up through its ancestors to the root (the hop cap turns a corrupt chain into "not found").
     EntityId world_id = world ? world->grid_space.object.id : Universe_GetRootWorldId(universe);
     for (int hops = 0; hops <= UNIVERSE_MAX_WORLD_DEPTH + 1 && world_id != INVALID_ENTITY_ID; hops++)
     {
-        for (int i = 0; i < light_count; i++)
+        const SunComponent *sun = EntityRegistry_GetSun(world_id);
+        if (sun)
         {
-            if (EntityRegistry_GetEntityWorldId(light_entities[i]) != world_id)
+            if (out_world_id)
             {
-                continue;
+                *out_world_id = world_id;
             }
-            const Newtonoid2d *entity = EntityRegistry_GetEntity(light_entities[i]);
-            const LightComponent *light = EntityRegistry_GetLight(light_entities[i]);
-            // A LIGHT carried by the world itself is the world's global light: a sun whatever its type. Otherwise only a
-            // live SUN entity shades the walls; point lights work through the light map (UniverseRenderer_DrawLighting).
-            bool world_light = light_entities[i] == world_id;
-            bool sun_entity = entity && (entity->status_flags & ENTITY_STATUS_FLAG_ALIVE) && light &&
-                              light->type == LIGHT_TYPE_SUN;
-            if (light && (world_light || sun_entity))
-            {
-                return light_entities[i];
-            }
+            return sun;
         }
         world_id = Universe_GetWorldParentId(universe, world_id); // INVALID above the root, which ends the walk
     }
-    return INVALID_ENTITY_ID;
+    return NULL;
 }
 
+EntityId Lighting_FindSunWorldId(const Universe *universe, const World2d *world)
+{
+    EntityId sun_world_id = INVALID_ENTITY_ID;
+    FindSun(universe, world, &sun_world_id);
+    return sun_world_id;
+}
 bool Lighting_IsLivePointLight(EntityId light_id, const LightComponent **out_light, const Newtonoid2d **out_entity)
 {
     const LightComponent *light = EntityRegistry_GetLight(light_id);
@@ -148,9 +141,8 @@ static void CollectWorldPointLights(EntityId world_id, SceneLight *scene)
 
 SceneLight Lighting_ResolveForWorld(const Universe *universe, const World2d *world)
 {
-    EntityId light_entity = Lighting_FindLightEntity(universe, world);
-    const LightComponent *light = (light_entity != INVALID_ENTITY_ID) ? EntityRegistry_GetLight(light_entity) : NULL;
-    SceneLight scene = light ? SceneLight_FromComponent(light) : SceneLight_Unlit();
+    const SunComponent *sun = FindSun(universe, world, NULL);
+    SceneLight scene = sun ? SceneLight_FromSun(sun) : SceneLight_Unlit();
     if (!universe)
     {
         return scene;
