@@ -25,7 +25,7 @@ UNIVERSE SYSTEM MODULE
 #include "entities/entity_registry.h"
 #include "system/texture_registry.h"
 #include "entities/entity_catalogue.h"
-#include "entities/entity_factory.h" // EntityFactory_Spawn (the default sun)
+#include "entities/sun.h"            // SunComponent (the default sun)
 #include "world/tile_catalogue.h" // InitTileCatalogue (data-driven tile palette)
 #include "world/world3d.h" // 3D bodies: picking and dragging
 #include "world/world_renderer3d.h" // UniverseRenderer3d_RenderSunShadow
@@ -434,32 +434,24 @@ void UniverseSystem_SetCameraState(const Camera2d *in)
     UpdateCameraFull(camera);
 }
 
-// Where the default sun is placed in the root world (universe units). It has no physics, so this only decides where its
-// marker and heading arrow sit in the editor.
-#define DEFAULT_SUN_POSITION_X (-3.0f)
-#define DEFAULT_SUN_POSITION_Y (-3.0f)
+// The default sun's heading and elevation in degrees (the values sun_0 had), converted to radians below.
+#define DEFAULT_SUN_HEADING_DEGREES (-123.7f)
+#define DEFAULT_SUN_ELEVATION_DEGREES 50.0f
 
-// Spawn the default sun (the sun_0 prefab) into the root world, so a new scene starts with an editable light. A scene LOADED
-// from a file brings its own lights (or none) and never runs this. If the prefab is missing the scene is simply unlit
-// (no lighting effects), which is a valid scene.
-static void SpawnDefaultSun(void)
+// Attach the default sun to the root world, so a new scene starts with an editable light. A scene LOADED from a file
+// brings its own sun (or none) and never runs this. If the attach fails the scene is simply unlit (no lighting effects),
+// which is a valid scene.
+static void AttachDefaultSun(void)
 {
-    for (int i = 0; i < Catalogue_Count(); i++)
+    SunComponentParams params = SunComponent_DefaultParams(); // Strength 0.45, ambient 0.55
+    params.heading = DEFAULT_SUN_HEADING_DEGREES * (3.14159265358979f / 180.0f);
+    params.elevation = DEFAULT_SUN_ELEVATION_DEGREES * (3.14159265358979f / 180.0f);
+    SunComponent sun;
+    if (!SunComponent_Initialise(&sun, &params) ||
+        !EntityRegistry_AttachComponent(G_Universe.root_world.grid_space.object.id, ENTITY_COMPONENT_SUN, &sun))
     {
-        const char *prefab_id = Catalogue_GetId(i);
-        if (!prefab_id || strcmp(prefab_id, "sun_0") != 0)
-        {
-            continue;
-        }
-        EntityCreateParams params = *Catalogue_GetParams(i);
-        params.physics.anchor_position = (Vector2d){DEFAULT_SUN_POSITION_X, DEFAULT_SUN_POSITION_Y};
-        if (EntityFactory_Spawn(&G_Universe.root_world, &params, G_Universe.root_world.grid_space.object.id) == INVALID_ENTITY_ID)
-        {
-            LOG_WARN("Could not spawn the default sun; the scene is unlit.\n");
-        }
-        return;
+        LOG_WARN("Could not attach the default sun; the scene is unlit.\n");
     }
-    LOG_WARN("The sun_0 prefab is missing; the scene is unlit.\n");
 }
 
 void InitUniverseSystem(void)
@@ -499,7 +491,7 @@ void InitUniverseSystem(void)
     int initial_world_rows = (int)fmaxf(1.0f, ceilf(G_Universe.next_resolution.y));
     *GetNextWorldObjectCountPtr() = 1; // (initial_world_columns * initial_world_rows) / 3 + 1;
     CreateNewWorld(false); // starter world stays unselected so launch shows the ROOT context
-    SpawnDefaultSun();     // a new scene starts with an editable sun in the root world
+    AttachDefaultSun();    // a new scene starts with an editable sun on the root world
 }
 
 InputRouteResult UpdateUniverseSystem(const InputFrame *input, InputRouteResult prior_result)
