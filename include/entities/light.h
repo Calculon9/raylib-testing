@@ -5,17 +5,9 @@
 #include "colour/colour.h" // ColourRgba
 #include "entities/entity_id.h" // EntityId (the entity carrying a point light)
 
-// What kind of light an entity carries.
-typedef enum LightType
-{
-    LIGHT_TYPE_SUN = 0, // Directional: shades the extruded walls of its world (heading, strength, ambient)
-    LIGHT_TYPE_POINT,   // A pool of coloured light around the entity (colour, radius, intensity) in the light map
-                        // (UniverseRenderer_DrawLighting), which also shades and rim-lights the walls of its world
-    LIGHT_TYPE_COUNT
-} LightType;
-
-// The sun's height above the horizon runs from 0 (on the horizon) to LIGHT_ELEVATION_MAX (overhead). SCENE_SUN_OVERHEAD is
-// the flat sun of the 2D view and of every scene saved before elevation existed (it reproduces their 3D shading).
+// A sun's height above the horizon (SunComponent) runs from 0 (on the horizon) to LIGHT_ELEVATION_MAX (overhead).
+// SCENE_SUN_OVERHEAD is the flat sun of the 2D view and of every scene saved before elevation existed (it reproduces
+// their 3D shading).
 #define LIGHT_ELEVATION_MAX 1.57079633f // pi / 2, radians
 #define SCENE_SUN_OVERHEAD LIGHT_ELEVATION_MAX
 
@@ -34,59 +26,41 @@ typedef enum LightAnchor
     LIGHT_ANCHOR_COUNT
 } LightAnchor;
 
-// A light. A SUN lights the extruded buildings of its world, and of every world nested inside it that has no sun of its
-// own (see Lighting_ResolveForWorld). A POINT light adds a pool of light around its entity in the light map. Attached to
-// a world itself (see EntityComponent_AppliesTo), a light is that world's global light: a SUN whatever its type. It is
-// purely visual: an entity that carries one should take no part in physics (sun_0 and lamp_0 have no roles, no
-// collision mask and are static).
+// A point light: a pool of coloured light around its entity in the light map (UniverseRenderer_DrawLighting), which also
+// shades and rim-lights the walls of its world. It is carried by an entity or a 3D body, never by a world (a world's
+// directional light is its SunComponent, see sun.h). It is purely visual: an entity that carries one should take no part
+// in physics (lamp_0 has no roles, no collision mask and is static).
 typedef struct LightComponent
 {
-    int type;          // LightType
-    float heading;     // SUN: direction TOWARD the sun in world space, radians counter-clockwise from +x.
-    float strength;    // SUN: extra brightness (0 .. 1) of a wall that faces the sun squarely.
-    float ambient;     // SUN: brightness (0 .. 1) of a wall that faces directly away from the sun.
-    float elevation;   // SUN: height of the sun above the horizon, radians, 0 .. LIGHT_ELEVATION_MAX (3D view only).
-    ColourRgba colour; // POINT: colour of the light
-    float radius;      // POINT: reach in world units of its world (> 0, at most LIGHT_RADIUS_MAX)
-    float intensity;   // POINT: brightness at the centre (0 .. LIGHT_INTENSITY_MAX)
-    int anchor;        // POINT: LightAnchor, where on the entity the light sits
-    float height_offset; // POINT: world units up (or down) from the anchor (|offset| <= LIGHT_HEIGHT_OFFSET_MAX)
+    ColourRgba colour;   // Colour of the light
+    float radius;        // Reach in world units of its world (> 0, at most LIGHT_RADIUS_MAX)
+    float intensity;     // Brightness at the centre (0 .. LIGHT_INTENSITY_MAX)
+    int anchor;          // LightAnchor, where on the entity the light sits
+    float height_offset; // World units up (or down) from the anchor (|offset| <= LIGHT_HEIGHT_OFFSET_MAX)
 } LightComponent;
 
 typedef struct LightComponentParams
 {
-    int type;
-    float heading;
-    float strength;
-    float ambient;
-    float elevation;
     ColourRgba colour;
     float radius;
     float intensity;
     int anchor;
     float height_offset;
 } LightComponentParams;
-
-// The settings-file / scene name of a light type ("sun", "point"), or NULL when out of range; and the reverse (false for
-// an unknown name).
-const char *LightType_ToName(int type);
-bool LightType_FromName(const char *name, int *out_type);
-
 // The scene / prefab name of a light anchor ("base", "middle", "top"), or NULL when out of range; and the reverse.
 const char *LightAnchor_ToName(int anchor);
 bool LightAnchor_FromName(const char *name, int *out_anchor);
 
-// The values a new light starts with: the shading the fixed sun used before lights were entities.
+// The values a new point light starts with: a warm lamp glow a few units across, on the ground under its entity.
 LightComponentParams LightComponent_DefaultParams(void);
 
-// Initialise a light from params. Returns false when the type or anchor is unknown, a value is not finite, strength /
-// ambient is outside 0 .. 1, the elevation is outside 0 .. LIGHT_ELEVATION_MAX, the radius is not in (0, LIGHT_RADIUS_MAX], the intensity not in [0, LIGHT_INTENSITY_MAX],
-// or the height offset beyond LIGHT_HEIGHT_OFFSET_MAX either way.
+// Initialise a light from params. Returns false when the anchor is unknown, a value is not finite, the radius is not in
+// (0, LIGHT_RADIUS_MAX], the intensity not in [0, LIGHT_INTENSITY_MAX], or the height offset beyond
+// LIGHT_HEIGHT_OFFSET_MAX either way.
 bool LightComponent_Initialise(LightComponent *component, const LightComponentParams *params);
 
 // Return whether the component holds values LightComponent_Initialise would accept.
 bool LightComponent_IsValid(const LightComponent *component);
-
 // Point lights that shade one world's walls in a frame (more in the same world are ignored by the wall shading; the
 // light map still draws them).
 #define SCENE_MAX_POINT_LIGHTS 8
@@ -124,12 +98,11 @@ typedef struct SceneLight
     ScenePointLight points[SCENE_MAX_POINT_LIGHTS];
 } SceneLight;
 
-// The lighting of a world with no light entity anywhere above it: NONE. Ambient is 1 and strength 0, so every wall keeps the
+// The lighting of a world with no Sun anywhere above it: NONE. Ambient is 1 and strength 0, so every wall keeps the
 // plain fill colour (the same as the roof) and the scene shows no lighting effects at all.
 SceneLight SceneLight_Unlit(void);
 
-// Build the render lighting from a component.
-SceneLight SceneLight_FromComponent(const LightComponent *component);
+
 
 // `light` without the point light carried by `entity_id`, for drawing that entity's own body (a light inside a lamp
 // post would otherwise light the post from within, as if from behind its walls). The light is copied unchanged when it

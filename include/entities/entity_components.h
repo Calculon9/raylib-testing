@@ -93,7 +93,7 @@ typedef enum EntityComponentType
     ENTITY_COMPONENT_PROJECTILE = 9, // Projectile data: owner and pierce (see ProjectileComponent).
     ENTITY_COMPONENT_LAUNCHER = 10, // Fires projectiles: aim mode, muzzle, template, cooldown (see LauncherComponent).
     ENTITY_COMPONENT_EXTRUSION = 11, // Visual height: a tilted camera draws the footprint as a solid (see ExtrusionComponent).
-    ENTITY_COMPONENT_LIGHT = 12, // A directional light (the sun) that shades extruded walls (see LightComponent).
+    ENTITY_COMPONENT_LIGHT = 12, // A point light: a pool of coloured light around the entity (see LightComponent).
     ENTITY_COMPONENT_MATERIAL = 13, // Texture slots covering the entity's surfaces (see MaterialComponent).
     ENTITY_COMPONENT_AMBIENCE = 14, // A world's ambient light: darkness and colour (see AmbienceComponent).
     ENTITY_COMPONENT_MESH = 15,     // A 3D body's render mesh, drawn in place of its shape (see MeshComponent).
@@ -115,9 +115,10 @@ typedef enum EntityComponentTarget
 } EntityComponentTarget;
 
 // Which targets a component type applies to. Worlds are entities too (their id carries the WORLD tag), so a world can
-// hold components; this table keeps each kind to what makes sense for it. LIGHT on a world is the world's own global
-// light (a SUN); AMBIENCE is a world's ambient light. ROTOR and GEAR are 2D mechanisms, and EXTRUSION is a 2D entity's
-// solid (a body's solid is its own shape, edited on the 3D Body card), so a body takes none of them; an EXTRUSION an
+// hold components; this table keeps each kind to what makes sense for it. SUN is a world's directional light and
+// AMBIENCE its ambient light (worlds only); LIGHT is a point light (entities and bodies only). ROTOR and GEAR are 2D
+// mechanisms, and EXTRUSION is a 2D entity's solid (a body's solid is its own shape, edited on the 3D Body card), so a
+// body takes none of them; an EXTRUSION an
 // entity already had stays with its id as data, for when it becomes an entity again. MESH is a 3D body's render mesh
 // (in place of its shape), so only a body takes it; like EXTRUSION, one a body had stays with the id while it is an
 // entity. The COMP views list only what applies to their target (EntityRegistry_TargetOf), and
@@ -132,8 +133,6 @@ static inline EntityComponentTarget EntityComponent_AppliesTo(EntityComponentTyp
         return COMPONENT_TARGET_WORLD;
     case ENTITY_COMPONENT_MESH:
         return COMPONENT_TARGET_BODY;
-    case ENTITY_COMPONENT_LIGHT:
-        return COMPONENT_TARGET_ALL;
     case ENTITY_COMPONENT_ROTOR:
     case ENTITY_COMPONENT_GEAR:
     case ENTITY_COMPONENT_EXTRUSION:

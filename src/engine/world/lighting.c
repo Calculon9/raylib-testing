@@ -56,7 +56,7 @@ bool Lighting_IsLivePointLight(EntityId light_id, const LightComponent **out_lig
 {
     const LightComponent *light = EntityRegistry_GetLight(light_id);
     const Newtonoid2d *entity = EntityRegistry_GetEntity(light_id);
-    bool live = light && light->type == LIGHT_TYPE_POINT && light->intensity > 0.0f && entity &&
+    bool live = light && light->intensity > 0.0f && entity &&
                 (entity->status_flags & ENTITY_STATUS_FLAG_ALIVE) &&
                 !EntityRegistry_HasComponent(light_id, ENTITY_COMPONENT_WORLD);
     if (out_light)
@@ -102,8 +102,7 @@ static void CollectWorldPointLights(EntityId world_id, SceneLight *scene)
         if (body)
         {
             light = EntityRegistry_GetLight(light_entities[i]);
-            if (body_world->grid_space.object.id != world_id || !light || light->type != LIGHT_TYPE_POINT ||
-                !(light->intensity > 0.0f))
+            if (body_world->grid_space.object.id != world_id || !light || !(light->intensity > 0.0f))
             {
                 continue;
             }

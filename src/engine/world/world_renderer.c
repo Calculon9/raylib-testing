@@ -1473,7 +1473,7 @@ static void DrawEntityGizmos(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pi
     // A point light shows how far it reaches on the ground: a circle in its own colour, sqrt(r^2 - h^2)
     // across for a light h up (none when it is too high to reach the ground), and, raised, a line up to the light.
     const LightComponent *entity_light = EntityRegistry_GetLight(newtonoid->id);
-    if (entity_light && entity_light->type == LIGHT_TYPE_POINT)
+    if (entity_light)
     {
         const int segments = 48;
         ColourRgba reach_colour = {entity_light->colour.r, entity_light->colour.g, entity_light->colour.b, 160};

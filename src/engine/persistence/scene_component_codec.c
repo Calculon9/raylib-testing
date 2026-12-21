@@ -42,7 +42,7 @@ _Static_assert(sizeof(DamageComponent) == 8, "DamageComponent changed: update th
 _Static_assert(sizeof(ProjectileComponent) == 32, "ProjectileComponent changed: update the scene codec");
 _Static_assert(sizeof(LauncherComponent) == 40, "LauncherComponent changed: update the scene codec");
 _Static_assert(sizeof(ExtrusionComponent) == 12, "ExtrusionComponent changed: update the scene codec");
-_Static_assert(sizeof(LightComponent) == 40, "LightComponent changed: update the scene codec");
+_Static_assert(sizeof(LightComponent) == 20, "LightComponent changed: update the scene codec");
 _Static_assert(sizeof(MaterialSlot) == 32, "MaterialSlot changed: update the scene codec");
 _Static_assert(sizeof(MaterialComponent) == 136, "MaterialComponent changed: update the scene codec");
 _Static_assert(sizeof(AmbienceComponent) == 8, "AmbienceComponent changed: update the scene codec");
@@ -752,23 +752,11 @@ static SceneParseResult Scene_ParseExtrusion(SceneLoadCtx *ctx, const cJSON *jso
 // Light
 //----------------------------------------------------------------------------------
 
-// Write a light body (heading in radians, as stored). Every field is written whatever the type, so switching a light's
-// type in the editor and back keeps its values.
+// Write a light body (a point light).
 static void Scene_WriteLight(SceneWriteCtx *ctx, const void *data)
 {
     const LightComponent *light = (const LightComponent *)data;
-    const char *type_name = LightType_ToName(light->type);
-    SceneWrite_Printf(ctx, "{\"type\":");
-    SceneWrite_String(ctx, type_name ? type_name : "sun");
-    SceneWrite_Printf(ctx, ",\"heading\":");
-    SceneWrite_Float(ctx, light->heading);
-    SceneWrite_Printf(ctx, ",\"elevation\":");
-    SceneWrite_Float(ctx, light->elevation);
-    SceneWrite_Printf(ctx, ",\"strength\":");
-    SceneWrite_Float(ctx, light->strength);
-    SceneWrite_Printf(ctx, ",\"ambient\":");
-    SceneWrite_Float(ctx, light->ambient);
-    SceneWrite_Printf(ctx, ",\"colour\":");
+    SceneWrite_Printf(ctx, "{\"colour\":");
     SceneWrite_Colour(ctx, light->colour);
     SceneWrite_Printf(ctx, ",\"radius\":");
     SceneWrite_Float(ctx, light->radius);
@@ -782,25 +770,14 @@ static void Scene_WriteLight(SceneWriteCtx *ctx, const void *data)
     SceneWrite_Printf(ctx, "}");
 }
 
-// Parse a light. A missing key takes the built-in sun's value; values outside their range drop the component.
+// Parse a light. A missing key takes the lamp default; values outside their range drop the component. Keys a point
+// light does not have (an older file's type, heading and other sun values) are ignored.
 static SceneParseResult Scene_ParseLight(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
                                          EntityComponent *out)
 {
     (void)ctx;
     (void)set;
     LightComponentParams params = LightComponent_DefaultParams();
-    SCENE_REQUIRE(SceneJson_Float(json, "heading", &params.heading, params.heading));
-    // Files saved before elevation existed have no key: they mean the flat overhead sun, which keeps their 3D look.
-    params.elevation = SCENE_SUN_OVERHEAD;
-    SCENE_REQUIRE(SceneJson_Float(json, "elevation", &params.elevation, params.elevation));
-    SCENE_REQUIRE(SceneJson_Float(json, "strength", &params.strength, params.strength));
-    SCENE_REQUIRE(SceneJson_Float(json, "ambient", &params.ambient, params.ambient));
-    // Point-light fields and the type: absent in older files, whose lights are all suns.
-    const char *type_name = SceneJson_String(json, "type");
-    if (type_name && !LightType_FromName(type_name, &params.type))
-    {
-        return SCENE_PARSE_DROP;
-    }
     SCENE_REQUIRE(SceneJson_Colour(json, "colour", &params.colour, params.colour));
     SCENE_REQUIRE(SceneJson_Float(json, "radius", &params.radius, params.radius));
     SCENE_REQUIRE(SceneJson_Float(json, "intensity", &params.intensity, params.intensity));
@@ -814,7 +791,6 @@ static SceneParseResult Scene_ParseLight(SceneLoadCtx *ctx, const cJSON *json, S
     // An older file's "glow" (the light's own emissive core, since replaced by the body's "emissive") is ignored.
     return LightComponent_Initialise(&out->data.light, &params) ? SCENE_PARSE_OK : SCENE_PARSE_DROP;
 }
-
 // Write an ambience body (a world's ambient light).
 static void Scene_WriteAmbience(SceneWriteCtx *ctx, const void *data)
 {

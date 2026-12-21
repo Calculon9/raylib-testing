@@ -1274,7 +1274,6 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 	if (light)
 	{
 		params.light_params = LightComponent_DefaultParams();
-		params.light_params.type = LIGHT_TYPE_POINT;
 		bool valid = cJSON_IsObject(light);
 		if (valid)
 		{
