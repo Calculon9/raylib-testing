@@ -14,7 +14,7 @@ target id, then the component on it, so the same functions serve every panel.
 #include <stdio.h>  // snprintf (element ids)
 #include <string.h> // memset
 #include "colour/colour.h"            // Colour_ParseText / Colour_FormatText
-#include "entities/entity_registry.h" // EntityRegistry_GetLight / GetAmbience
+#include "entities/entity_registry.h" // EntityRegistry_GetLight / GetSun / GetAmbience
 #include "system/systems.h"           // BindTextboxDynamic
 #include "system/ui/panel_shared.h"   // PanelShared_Find
 
@@ -150,9 +150,19 @@ bool ComponentCards_BuildDefault(EntityComponentType type, EntityComponent *out)
     }
     case ENTITY_COMPONENT_LIGHT:
     {
-        // The sun's default values (a world with no light entity is unlit instead).
+        // A warm lamp glow.
         LightComponentParams light_params = LightComponent_DefaultParams();
         if (!LightComponent_Initialise(&comp.data.light, &light_params))
+        {
+            return false;
+        }
+        break;
+    }
+    case ENTITY_COMPONENT_SUN:
+    {
+        // A sun 50 degrees up at the original fixed direction.
+        SunComponentParams sun_params = SunComponent_DefaultParams();
+        if (!SunComponent_Initialise(&comp.data.sun, &sun_params))
         {
             return false;
         }
@@ -217,6 +227,7 @@ const char *ComponentCards_TypeName(EntityComponentType type)
     case ENTITY_COMPONENT_LIGHT: return "LIGHT";
     case ENTITY_COMPONENT_MATERIAL: return "MATERIAL";
     case ENTITY_COMPONENT_AMBIENCE: return "AMBIENCE";
+    case ENTITY_COMPONENT_SUN: return "SUN";
     case ENTITY_COMPONENT_MESH: return "MESH";
     default: return "?"; // NONE / WORLD are never listed
     }
@@ -238,20 +249,14 @@ static UIElement *FindCardElement(UIElement *root, const char *panel_name, const
 // LIGHT card
 // ============================================================================
 
-// Light field numbers (the field half of a packed key).
+// Light field numbers (the field half of a packed key). A point light only: the sun has its own card below.
 enum
 {
-    LIGHT_FIELD_HEADING = 0,  // direction toward the sun, shown in degrees (stored in radians)
-    LIGHT_FIELD_STRENGTH,     // 0 .. 1
-    LIGHT_FIELD_AMBIENT,      // 0 .. 1
-    LIGHT_FIELD_COLOUR,       // POINT: colour text
-    LIGHT_FIELD_RADIUS,       // POINT: world units, (0, LIGHT_RADIUS_MAX]
-    LIGHT_FIELD_INTENSITY,    // POINT: 0 .. LIGHT_INTENSITY_MAX
-    LIGHT_FIELD_HEIGHT,       // POINT: world units from the anchor, |height| <= LIGHT_HEIGHT_OFFSET_MAX
-    LIGHT_FIELD_ELEVATION,    // SUN: height above the horizon, shown in degrees 0 .. 90 (stored in radians)
+    LIGHT_FIELD_COLOUR = 0,   // colour text
+    LIGHT_FIELD_RADIUS,       // world units, (0, LIGHT_RADIUS_MAX]
+    LIGHT_FIELD_INTENSITY,    // 0 .. LIGHT_INTENSITY_MAX
+    LIGHT_FIELD_HEIGHT,       // world units from the anchor, |height| <= LIGHT_HEIGHT_OFFSET_MAX
 };
-
-#define LIGHT_RAD_TO_DEG (180.0f / PI)
 
 // The light on the target of a key's owner, or NULL.
 static LightComponent *KeyLight(int key)
@@ -270,10 +275,6 @@ static BindingValue QueryLightField(int key)
     }
     switch (KeyField(key))
     {
-    case LIGHT_FIELD_HEADING: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->heading * LIGHT_RAD_TO_DEG };
-    case LIGHT_FIELD_STRENGTH: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->strength };
-    case LIGHT_FIELD_AMBIENT: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->ambient };
-    case LIGHT_FIELD_ELEVATION: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->elevation * LIGHT_RAD_TO_DEG };
     case LIGHT_FIELD_RADIUS: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->radius };
     case LIGHT_FIELD_INTENSITY: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->intensity };
     case LIGHT_FIELD_HEIGHT: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->height_offset };
@@ -288,9 +289,8 @@ static BindingValue QueryLightField(int key)
 }
 
 // DYNAMIC write for one light field. Rejects (false, the field reverts) anything out of range: a non-finite number, a
-// strength / ambient outside 0 .. 1, a radius outside (0, LIGHT_RADIUS_MAX], an intensity outside 0 .. LIGHT_INTENSITY_MAX
-// or colour text that does not parse, or an elevation outside 0 .. 90 degrees. The heading and elevation are entered in
-// degrees and stored in radians.
+// radius outside (0, LIGHT_RADIUS_MAX], an intensity outside 0 .. LIGHT_INTENSITY_MAX, a height beyond
+// LIGHT_HEIGHT_OFFSET_MAX or colour text that does not parse.
 static bool WriteLightField(int key, BindingValue value)
 {
     LightComponent *light = KeyLight(key);
@@ -316,17 +316,6 @@ static bool WriteLightField(int key, BindingValue value)
     float v = value.as.f;
     switch (field)
     {
-    case LIGHT_FIELD_HEADING: light->heading = v / LIGHT_RAD_TO_DEG; return true;
-    case LIGHT_FIELD_ELEVATION:
-    {
-        if (v < 0.0f || v > 90.0f) return false;
-        // Clamp the radians so rounding at 90 degrees cannot leave a hair over pi / 2 (which the light's range check rejects).
-        float radians = v / LIGHT_RAD_TO_DEG;
-        light->elevation = radians > LIGHT_ELEVATION_MAX ? LIGHT_ELEVATION_MAX : radians;
-        return true;
-    }
-    case LIGHT_FIELD_STRENGTH: if (v < 0.0f || v > 1.0f) return false; light->strength = v; return true;
-    case LIGHT_FIELD_AMBIENT: if (v < 0.0f || v > 1.0f) return false; light->ambient = v; return true;
     case LIGHT_FIELD_RADIUS: if (v <= 0.0f || v > LIGHT_RADIUS_MAX) return false; light->radius = v; return true;
     case LIGHT_FIELD_INTENSITY: if (v < 0.0f || v > LIGHT_INTENSITY_MAX) return false; light->intensity = v; return true;
     case LIGHT_FIELD_HEIGHT: if (fabsf(v) > LIGHT_HEIGHT_OFFSET_MAX) return false; light->height_offset = v; return true;
@@ -342,7 +331,7 @@ static BindingValue QueryLightAnchor(int key)
 }
 
 // Click on a light anchor chip: put the target's light at the BASE, MIDDLE or TOP of its entity (the packed key arrives
-// through interaction_user_data, as for the type chips).
+// through interaction_user_data).
 static void HandleLightAnchorClick(UIElement *button)
 {
     if (!button)
@@ -357,29 +346,6 @@ static void HandleLightAnchorClick(UIElement *button)
     }
 }
 
-// DYNAMIC read for a light type chip (field = LightType): 1 (amber) when the target's light is of that type.
-static BindingValue QueryLightType(int key)
-{
-    const LightComponent *light = KeyLight(key);
-    return (BindingValue){ .type = BIND_INT, .as.i = (light && light->type == KeyField(key)) ? 1 : 0 };
-}
-
-// Click on a light type chip: make the target's light a SUN or a POINT (its other values are kept, so switching back
-// restores them). The packed key (owner and type) arrives through interaction_user_data.
-static void HandleLightTypeClick(UIElement *button)
-{
-    if (!button)
-    {
-        return;
-    }
-    int key = (int)(intptr_t)button->interaction_user_data;
-    LightComponent *light = KeyLight(key);
-    if (light && KeyField(key) < LIGHT_TYPE_COUNT)
-    {
-        light->type = KeyField(key);
-    }
-}
-
 void ComponentCards_BindLight(UIElement *root, const char *panel_name, const char *prefix, int owner,
                               UIElement *out_fields[COMPONENT_CARD_LIGHT_FIELDS])
 {
@@ -390,10 +356,8 @@ void ComponentCards_BindLight(UIElement *root, const char *panel_name, const cha
         BindingValueType type;
         int precision;
     } s_fields[COMPONENT_CARD_LIGHT_FIELDS] = {
-        {"heading", LIGHT_FIELD_HEADING, BIND_FLOAT, 1},  {"strength", LIGHT_FIELD_STRENGTH, BIND_FLOAT, 2},
-        {"ambient", LIGHT_FIELD_AMBIENT, BIND_FLOAT, 2},  {"colour", LIGHT_FIELD_COLOUR, BIND_STRING, 0},
-        {"radius", LIGHT_FIELD_RADIUS, BIND_FLOAT, 1},    {"intensity", LIGHT_FIELD_INTENSITY, BIND_FLOAT, 2},
-        {"height", LIGHT_FIELD_HEIGHT, BIND_FLOAT, 2},    {"elevation", LIGHT_FIELD_ELEVATION, BIND_FLOAT, 1},
+        {"colour", LIGHT_FIELD_COLOUR, BIND_STRING, 0}, {"radius", LIGHT_FIELD_RADIUS, BIND_FLOAT, 1},
+        {"intensity", LIGHT_FIELD_INTENSITY, BIND_FLOAT, 2}, {"height", LIGHT_FIELD_HEIGHT, BIND_FLOAT, 2},
     };
     for (int i = 0; i < COMPONENT_CARD_LIGHT_FIELDS; i++)
     {
@@ -402,18 +366,14 @@ void ComponentCards_BindLight(UIElement *root, const char *panel_name, const cha
                            (owner * CARD_KEY_STRIDE) + s_fields[i].field);
         out_fields[i] = field;
     }
-
-    // SUN / POINT and BASE / MIDDLE / TOP chips: a click sets the target light's type or anchor; the binding highlights
-    // the current one.
+    // BASE / MIDDLE / TOP chips: a click sets the target light's anchor; the binding highlights the current one.
     static const struct
     {
         const char *suffix;
-        int value;                // The type or anchor the chip selects (the field half of its key)
+        int value;                // The anchor the chip selects (the field half of its key)
         UIEventHandler on_click;  // Sets it on the target's light
         BindingQueryFn query;     // Highlights the chip while the light has it
     } s_chips[] = {
-        {"sun", LIGHT_TYPE_SUN, HandleLightTypeClick, QueryLightType},
-        {"point", LIGHT_TYPE_POINT, HandleLightTypeClick, QueryLightType},
         {"base", LIGHT_ANCHOR_BASE, HandleLightAnchorClick, QueryLightAnchor},
         {"middle", LIGHT_ANCHOR_MIDDLE, HandleLightAnchorClick, QueryLightAnchor},
         {"top", LIGHT_ANCHOR_TOP, HandleLightAnchorClick, QueryLightAnchor},
@@ -436,6 +396,94 @@ void ComponentCards_BindLight(UIElement *root, const char *panel_name, const cha
             .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT, .query = s_chips[i].query, .query_key = key},
         };
         chip->data.button.binding = Binding_Create(binding);
+    }
+}
+
+// ============================================================================
+// SUN card
+// ============================================================================
+
+// Sun field numbers (the field half of a packed key).
+enum
+{
+    SUN_FIELD_HEADING = 0, // direction toward the sun, shown in degrees (stored in radians)
+    SUN_FIELD_ELEVATION,   // height above the horizon, shown in degrees 0 .. 90 (stored in radians)
+    SUN_FIELD_STRENGTH,    // 0 .. 1
+    SUN_FIELD_AMBIENT,     // 0 .. 1
+};
+
+#define SUN_RAD_TO_DEG (180.0f / PI)
+
+// The sun on the target of a key's owner (a world), or NULL.
+static SunComponent *KeySun(int key)
+{
+    EntityId target = OwnerTarget(KeyOwner(key));
+    return target != INVALID_ENTITY_ID ? EntityRegistry_GetSun(target) : NULL;
+}
+
+// DYNAMIC read for one sun field. BIND_NONE when the target has no sun.
+static BindingValue QuerySunField(int key)
+{
+    const SunComponent *sun = KeySun(key);
+    if (!sun)
+    {
+        return (BindingValue){ .type = BIND_NONE };
+    }
+    switch (KeyField(key))
+    {
+    case SUN_FIELD_HEADING: return (BindingValue){ .type = BIND_FLOAT, .as.f = sun->heading * SUN_RAD_TO_DEG };
+    case SUN_FIELD_ELEVATION: return (BindingValue){ .type = BIND_FLOAT, .as.f = sun->elevation * SUN_RAD_TO_DEG };
+    case SUN_FIELD_STRENGTH: return (BindingValue){ .type = BIND_FLOAT, .as.f = sun->strength };
+    case SUN_FIELD_AMBIENT: return (BindingValue){ .type = BIND_FLOAT, .as.f = sun->ambient };
+    default: return (BindingValue){ .type = BIND_NONE };
+    }
+}
+
+// DYNAMIC write for one sun field. Rejects (false, the field reverts) a non-finite number, a strength / ambient outside
+// 0 .. 1 or an elevation outside 0 .. 90 degrees. The heading and elevation are entered in degrees and stored in radians.
+static bool WriteSunField(int key, BindingValue value)
+{
+    SunComponent *sun = KeySun(key);
+    if (!sun || value.type != BIND_FLOAT || !isfinite(value.as.f))
+    {
+        return false;
+    }
+    float v = value.as.f;
+    switch (KeyField(key))
+    {
+    case SUN_FIELD_HEADING: sun->heading = v / SUN_RAD_TO_DEG; return true;
+    case SUN_FIELD_ELEVATION:
+    {
+        if (v < 0.0f || v > 90.0f) return false;
+        // Clamp the radians so rounding at 90 degrees cannot leave a hair over pi / 2 (which the sun's range check rejects).
+        float radians = v / SUN_RAD_TO_DEG;
+        sun->elevation = radians > LIGHT_ELEVATION_MAX ? LIGHT_ELEVATION_MAX : radians;
+        return true;
+    }
+    case SUN_FIELD_STRENGTH: if (v < 0.0f || v > 1.0f) return false; sun->strength = v; return true;
+    case SUN_FIELD_AMBIENT: if (v < 0.0f || v > 1.0f) return false; sun->ambient = v; return true;
+    default: return false;
+    }
+}
+
+void ComponentCards_BindSun(UIElement *root, const char *panel_name, const char *prefix, int owner,
+                            UIElement *out_fields[COMPONENT_CARD_SUN_FIELDS])
+{
+    static const struct
+    {
+        const char *suffix;
+        int field;
+        int precision;
+    } s_fields[COMPONENT_CARD_SUN_FIELDS] = {
+        {"heading", SUN_FIELD_HEADING, 1}, {"elevation", SUN_FIELD_ELEVATION, 1},
+        {"strength", SUN_FIELD_STRENGTH, 2}, {"ambient", SUN_FIELD_AMBIENT, 2},
+    };
+    for (int i = 0; i < COMPONENT_CARD_SUN_FIELDS; i++)
+    {
+        UIElement *field = FindCardElement(root, panel_name, prefix, s_fields[i].suffix);
+        BindTextboxDynamic(field, BIND_FLOAT, s_fields[i].precision, QuerySunField, WriteSunField,
+                           (owner * CARD_KEY_STRIDE) + s_fields[i].field);
+        out_fields[i] = field;
     }
 }
 

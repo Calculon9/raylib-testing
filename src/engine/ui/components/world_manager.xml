@@ -68,7 +68,7 @@
     <!-- ================= COMP view ================= -->
     <!-- The shown world's look and components, as in the Entity Manager's COMP view. LOOK is the world's own   -->
     <!-- colours (Fill: default cells; Line: grid lines). Attached / Available list only components that apply -->
-    <!-- to worlds (EntityComponent_AppliesTo); C shows exactly one of each type's two cards. The LIGHT and     -->
+    <!-- to worlds (EntityComponent_AppliesTo); C shows exactly one of each type's two cards. The SUN and       -->
     <!-- AMBIENCE cards are the shared component cards (component_cards.c) bound to the shown world. Values    -->
     <!-- here are the primary world's; ADD / REMOVE act on the primary world.                                  -->
     <View id="comp_view" type="WORLD_MANAGER_COMP_VIEW" enabled="false" scroll="y" style="sheet">
@@ -80,35 +80,21 @@
         <Container id="wm_comp_attached" style="section">
             <Label text="Attached" style="title" />
             <Label id="wm_comp_attached_empty" text="none attached" enabled="false" />
-            <Container id="wm_sec_light" style="card" enabled="false">
-                <Container id="wm_hdr_light" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
-                    <Label text="  LIGHT" padding="0" width="fill" />
-                    <Button type="simple" id="wm_btn_light" text="REMOVE" surface="danger" size="action-remove" />
+            <Container id="wm_sec_sun" style="card" enabled="false">
+                <Container id="wm_hdr_sun" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                    <Label text="  SUN" padding="0" width="fill" />
+                    <Button type="simple" id="wm_btn_sun" text="REMOVE" surface="danger" size="action-remove" />
                 </Container>
-                <!-- On a world a LIGHT is the world's own global light: a SUN (the type chips are kept so the shared -->
-                <!-- card stays the same, but a POINT type on a world still shades as a sun).                        -->
-                <Container id="wm_body_light" width="fill" height="hug" layout="stack" padding="0" offset="14,0">
-                    <Container id="wm_light_type_grid" width="fill" height="hug" style="chip-grid">
-                        <Button type="simple" id="wm_light_sun" text="SUN" />
-                        <Button type="simple" id="wm_light_point" text="POINT" />
-                    </Container>
-                    <TextField id="wm_light_heading" label="Heading" type="float" io="safe" unit="deg" />
-                    <TextField id="wm_light_elevation" label="Elevation" type="float" io="safe" unit="deg" />
-                    <TextField id="wm_light_strength" label="Strength" type="float" io="safe" />
-                    <TextField id="wm_light_ambient" label="Ambient" type="float" io="safe" />
-                    <TextField id="wm_light_colour" label="Colour" type="text" io="safe" />
-                    <TextField id="wm_light_radius" label="Radius" type="float" io="safe" unit="u" />
-                    <TextField id="wm_light_intensity" label="Intensity" type="float" io="safe" />
-                    <!-- Unused on a world (its light is its sun); here so the shared LIGHT card binds the same fields. -->
-                    <Container id="wm_light_anchor_grid" width="fill" height="hug" style="chip-grid">
-                        <Button type="simple" id="wm_light_base" text="BASE" />
-                        <Button type="simple" id="wm_light_middle" text="MIDDLE" />
-                        <Button type="simple" id="wm_light_top" text="TOP" />
-                    </Container>
-                    <TextField id="wm_light_height" label="Height" type="float" io="safe" unit="u" />
+                <!-- The directional light that shades extruded walls in this world and the worlds nested in it that   -->
+                <!-- have no sun of their own: Heading (the direction toward the sun), Elevation (height above the     -->
+                <!-- horizon), Strength and Ambient (0 .. 1). A world without a SUN uses its parent's.                  -->
+                <Container id="wm_body_sun" width="fill" height="hug" layout="stack" padding="0" offset="14,0">
+                    <TextField id="wm_sun_heading" label="Heading" type="float" io="safe" unit="deg" />
+                    <TextField id="wm_sun_elevation" label="Elevation" type="float" io="safe" unit="deg" />
+                    <TextField id="wm_sun_strength" label="Strength" type="float" io="safe" />
+                    <TextField id="wm_sun_ambient" label="Ambient" type="float" io="safe" />
                 </Container>
-            </Container>
-            <Container id="wm_sec_ambience" style="card" enabled="false">
+            </Container>            <Container id="wm_sec_ambience" style="card" enabled="false">
                 <Container id="wm_hdr_ambience" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
                     <Label text="  AMBIENCE" padding="0" width="fill" />
                     <Button type="simple" id="wm_btn_ambience" text="REMOVE" surface="danger" size="action-remove" />
@@ -124,11 +110,10 @@
         <Container id="wm_comp_avail" style="section">
             <Label text="Available" style="title" />
             <Label id="wm_comp_avail_empty" text="all attached" enabled="false" />
-            <Container id="wm_avail_light" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
-                <Label text="  LIGHT" padding="0" width="fill" />
-                <Button type="simple" id="wm_avail_btn_light" text="ADD" surface="button" size="action-add" />
-            </Container>
-            <Container id="wm_avail_ambience" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
+            <Container id="wm_avail_sun" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
+                <Label text="  SUN" padding="0" width="fill" />
+                <Button type="simple" id="wm_avail_btn_sun" text="ADD" surface="button" size="action-add" />
+            </Container>            <Container id="wm_avail_ambience" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
                 <Label text="  AMBIENCE" padding="0" width="fill" />
                 <Button type="simple" id="wm_avail_btn_ambience" text="ADD" surface="button" size="action-add" />
             </Container>

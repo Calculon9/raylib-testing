@@ -2155,7 +2155,7 @@ static void StateManager_RegisterElements(UIElement *root)
     {
         s_sm_ui.material_add_button->on_click = HandleMaterialAddSlotClick;
     }
-    // The LIGHT card (shared with the World Manager): its chips and fields act on the selected entity.
+    // The LIGHT card (a point light): its chips and fields act on the selected entity.
     ComponentCards_BindLight(root, "StateManager", "sm_light_", ComponentCards_AddTarget(StateManager_CardTarget),
                              s_sm_ui.light_fields);
     // Extrusion fields: query/write pairs over the selected object's extrusion (height, top scale, segments).
@@ -2895,9 +2895,7 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.material_tint_tbox[2], s_sm_ui.material_tint_tbox[3], s_sm_ui.look_fill_tbox, s_sm_ui.look_line_tbox,
         s_sm_ui.look_line_width_tbox, s_sm_ui.look_emissive_tbox,
         s_sm_ui.extrusion_height_tbox, s_sm_ui.extrusion_top_scale_tbox, s_sm_ui.extrusion_segments_tbox,
-        s_sm_ui.light_fields[0], s_sm_ui.light_fields[1], s_sm_ui.light_fields[2],
-        s_sm_ui.light_fields[3], s_sm_ui.light_fields[4], s_sm_ui.light_fields[5], s_sm_ui.light_fields[6],
-        s_sm_ui.light_fields[7],
+        s_sm_ui.light_fields[0], s_sm_ui.light_fields[1], s_sm_ui.light_fields[2], s_sm_ui.light_fields[3],
         // The 3D Body card follows the same rule: it shows the primary body, named in the header.
         s_sm_ui.body_fields[0], s_sm_ui.body_fields[1], s_sm_ui.body_fields[2], s_sm_ui.body_fields[3],
         s_sm_ui.body_fields[4], s_sm_ui.body_fields[5], s_sm_ui.body_fields[6], s_sm_ui.body_fields[7],
@@ -2906,7 +2904,7 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.body_fields[16], s_sm_ui.body_fields[17], s_sm_ui.body_fields[18], s_sm_ui.body_fields[19],
         s_sm_ui.body_fields[20], s_sm_ui.body_fields[21],
     };
-    _Static_assert(COMPONENT_CARD_LIGHT_FIELDS == 8, "List every LIGHT card field above");
+    _Static_assert(COMPONENT_CARD_LIGHT_FIELDS == 4, "List every LIGHT card field above");
     _Static_assert(STATE_MANAGER_BODY3D_FIELD_COUNT == 22, "List every 3D Body card and MESH field above");
     // (The template name fields are always read-only, so they are deliberately not in this list.)
     PanelShared_SetFieldsLocked(fields, ARRAY_COUNT(fields), &s_sm_fields_locked, multi || !has_target);

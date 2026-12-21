@@ -17,7 +17,7 @@
 #include "ui/binding.h"                          // BindingValue / BIND_*
 #include "system/post_process.h"                 // WORLD_STYLE_* (per-world render style)
 #include "system/style_catalogue.h"              // Style labels and count (the render-style chips)
-#include "system/ui/component_cards.h"          // Shared component cards (LIGHT, AMBIENCE) and defaults
+#include "system/ui/component_cards.h"          // Shared component cards (SUN, AMBIENCE) and defaults
 #include "colour/colour.h"                      // Colour_ParseText / Colour_FormatText (LOOK)
 #include "entities/entity_registry.h"           // EntityRegistry_HasComponent (COMP view)
 
@@ -853,18 +853,18 @@ static UIBinding WorldManager_ResolveBinding(const char *binding_string, UILoade
 typedef struct WMComponentSection
 {
     EntityComponentType type;
-    const char *key;      // Markup id suffix ("light" -> wm_sec_light, wm_avail_light, wm_btn_light ...)
+    const char *key;      // Markup id suffix ("sun" -> wm_sec_sun, wm_avail_sun, wm_btn_sun ...)
     UIElement *attached;  // wm_sec_<key>: the card with its fields (shown while the world has the component)
     UIElement *available; // wm_avail_<key>: the ADD row (shown while it does not)
 } WMComponentSection;
 
 static WMComponentSection s_wm_comp_sections[] = {
-    {ENTITY_COMPONENT_LIGHT, "light", NULL, NULL},
+    {ENTITY_COMPONENT_SUN, "sun", NULL, NULL},
     {ENTITY_COMPONENT_AMBIENCE, "ambience", NULL, NULL},
 };
 static UIElement *s_wm_comp_attached_empty = NULL; // "none attached"
 static UIElement *s_wm_comp_avail_empty = NULL;    // "all attached"
-static UIElement *s_wm_light_fields[COMPONENT_CARD_LIGHT_FIELDS];
+static UIElement *s_wm_sun_fields[COMPONENT_CARD_SUN_FIELDS];
 static UIElement *s_wm_ambience_fields[COMPONENT_CARD_AMBIENCE_FIELDS];
 
 // The id the shared component cards act on in this panel: the primary shown world (INVALID_ENTITY_ID with none).
@@ -1174,7 +1174,7 @@ static void WorldManager_RegisterElements(UIElement *root)
     s_wm_comp_attached_empty = WorldManager_Find(root, "wm_comp_attached_empty");
     s_wm_comp_avail_empty = WorldManager_Find(root, "wm_comp_avail_empty");
     int card_owner = ComponentCards_AddTarget(WorldManager_CardTarget);
-    ComponentCards_BindLight(root, "WorldManager", "wm_light_", card_owner, s_wm_light_fields);
+    ComponentCards_BindSun(root, "WorldManager", "wm_sun_", card_owner, s_wm_sun_fields);
     ComponentCards_BindAmbience(root, "WorldManager", "wm_ambience_", card_owner, s_wm_ambience_fields);
 
     s_wm_ui.cell_fields[0] = WorldManager_Find(root, "wm_cell_warp_u");
@@ -1503,7 +1503,7 @@ void DestroyWorldManagerSystem(void)
     s_wm_comp_avail_empty = NULL;
     s_wm_look_labels[0] = NULL;
     s_wm_look_labels[1] = NULL;
-    memset(s_wm_light_fields, 0, sizeof(s_wm_light_fields));
+    memset(s_wm_sun_fields, 0, sizeof(s_wm_sun_fields));
     memset(s_wm_ambience_fields, 0, sizeof(s_wm_ambience_fields));
     s_wm_selector = NULL; // Freed by ViewHostSystem_Destroy with the panel.
     s_wm_tab = WM_VIEW_PROPS;
