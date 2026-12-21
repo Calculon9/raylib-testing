@@ -653,7 +653,8 @@ static void OpenLayer(void)
         return; // Plain layer, no supersampling, no screen effect and no light map: straight to the screen.
     }
     // SOFT sampling: the retro layer is drawn at twice the density (two texels per retro pixel each way) and the shader
-    // averages each 2 x 2 block into its retro pixel (one smoothly filtered sample at the block's centre).
+    // averages every texel of a retro pixel's block into it (at a pixel aspect of 1, a 2 x 2 block read by one smoothly
+    // filtered sample at its centre; a wider or taller block takes several such samples, see sampleCell).
     bool soft = layer_retro && layer_style.params.sampling == POSTFX_SAMPLING_SOFT;
     layer_block = soft ? 2.0f : 1.0f;
     scale /= layer_block;
@@ -689,8 +690,8 @@ static void OpenLayer(void)
     //
     // The floor is the retro pixel as the shader reads it: `retro_texels` target texels on its longer side (SOFT
     // sampling draws two texels per retro pixel and averages them; a pixel aspect other than 1 makes it that many
-    // texels wide or tall, and the shader reads only one of them), so a line always reaches the texel the shader reads,
-    // whichever way it runs. And it is LINE_FLOOR_MARGIN times that: a line exactly one retro pixel wide only just
+    // texels wide or tall, which SOFT sampling also averages in full), so a line always reaches a texel the shader
+    // reads, whichever way it runs. And it is LINE_FLOOR_MARGIN times that: a line exactly one retro pixel wide only just
     // touches a texel centre on every row, and the GPU's rounding of its edges can then light no texel where it steps
     // from one column or row to the next (the line breaks into dashes or vanishes). With the margin it always covers
     // one, at any angle, position, pixel size or camera.

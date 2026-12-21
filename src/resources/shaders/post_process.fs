@@ -199,13 +199,42 @@ vec2 blockSize()
     return uPixel.y * vec2(max(aspect, 1.0), max(1.0 / aspect, 1.0));
 }
 
-// The colour of retro pixel `cell`. Sharp: its first texel (the texture is point filtered). Soft: its block's centre,
-// where the smooth filter averages the 2 x 2 texels drawn for it.
+// The colour of retro pixel `cell`. Sharp: its first texel (the texture is point filtered). Soft: the average of every
+// texel drawn for it. One smoothly filtered (bilinear) sample at a point on the texel lattice already averages the 2 x 2
+// texels round it, which is the whole block at a pixel aspect of 1 (a 2 x 2 block, one tap, at its centre). A pixel
+// aspect other than 1 makes the block wider or taller (up to 8 texels on that side), so the block is split into as many
+// equal parts as it holds 2-texel spans and each part is sampled at its own centre; reading only the block's centre
+// would average just the middle two texels and ignore the rest.
 vec4 sampleCell(vec2 cell)
 {
     vec2 block = blockSize();
-    vec2 texel = cell * block + ((uPixel.w > 0.5) ? block * 0.5 : vec2(0.5));
-    return texture2D(texture0, texel / uTexSize);
+    vec2 origin = cell * block;
+    if (uPixel.w <= 0.5)
+    {
+        return texture2D(texture0, (origin + vec2(0.5)) / uTexSize);
+    }
+    // Taps each way: one per two texels of the block, at least one (the small subtraction keeps an exact multiple of
+    // two from rounding up).
+    vec2 taps = max(ceil(block * 0.5 - vec2(0.0001)), vec2(1.0));
+    vec4 sum = vec4(0.0);
+    // Constant loop bounds (4 taps is the most an aspect of 4 or 1/4 needs), so the GLSL ES 100 build accepts it.
+    for (int j = 0; j < 4; j++)
+    {
+        if (float(j) >= taps.y)
+        {
+            break;
+        }
+        for (int i = 0; i < 4; i++)
+        {
+            if (float(i) >= taps.x)
+            {
+                break;
+            }
+            vec2 centre = origin + block * (vec2(float(i), float(j)) + 0.5) / taps;
+            sum += texture2D(texture0, centre / uTexSize);
+        }
+    }
+    return sum / (taps.x * taps.y);
 }
 
 // The retro pixel under texture coordinate `uv`.
