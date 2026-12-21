@@ -134,11 +134,31 @@ static void SceneMigrate_DropLight(cJSON *array, int index, cJSON *record, bool 
     cJSON_DeleteItemFromObjectCaseSensitive(components, "light");
 }
 
+// Until this step, a 3D world made from the NEW WORLD panel took that panel's single Gravity value (the global default,
+// exactly 10) as its "gravity", which a 3D world reads as its y (sideways) pull. A 3D world carrying exactly that default
+// was therefore pulled along +y by accident, so its gravity is reset to 0 (down gravity is "height_gravity", untouched).
+// A 3D world with any other value, a deliberate one, is left alone. 2D worlds are untouched: there "gravity" is the
+// side-view pull and 10 is deliberate. Does nothing when the world has no numeric "gravity" or is not a 3D world.
+static void SceneMigrate_ClearAccidentalSidewaysGravity(SceneLoadCtx *ctx, cJSON *world, int world_sid)
+{
+    const cJSON *engine = cJSON_GetObjectItemCaseSensitive(world, "engine");
+    cJSON *gravity = cJSON_GetObjectItemCaseSensitive(world, "gravity");
+    if (!cJSON_IsString(engine) || strcmp(engine->valuestring, "3d") != 0 || !cJSON_IsNumber(gravity) ||
+        gravity->valuedouble != 10.0)
+    {
+        return;
+    }
+    cJSON_SetNumberValue(gravity, 0.0);
+    LOG_WARN("Scene migration: world %d: 3D world had the old accidental sideways gravity 10; set to 0.\n", world_sid);
+    ctx->warnings++;
+}
+
 // Schema 2 -> 3: the sun is a world component. Per world, in file order, the old lookup rule's sun (the world's own light
 // of any type, else the first valid SUN-type entity light in its "entities") becomes components.sun on the world with the
 // same heading, elevation, strength and ambient; the other candidates are dropped with a warning. The world's own light
 // and every sun entity (or just its light, when the entity has other components) are removed, and so are inert sun
-// lights on bodies. Point lights are untouched. False when a sun light holds a non-number (the old loader rejected that
+// lights on bodies. Point lights are untouched. It also clears a 3D world's accidental sideways gravity of exactly 10
+// (SceneMigrate_ClearAccidentalSidewaysGravity). False when a sun light holds a non-number (the old loader rejected that
 // file too) or memory runs out.
 static bool SceneMigrate_2To3(SceneLoadCtx *ctx, cJSON *root)
 {
@@ -150,6 +170,7 @@ static bool SceneMigrate_2To3(SceneLoadCtx *ctx, cJSON *root)
             continue;
         }
         const int world_sid = SceneMigrate_Sid(world);
+        SceneMigrate_ClearAccidentalSidewaysGravity(ctx, world, world_sid);
         cJSON *components = cJSON_GetObjectItemCaseSensitive(world, "components");
         cJSON *entities = cJSON_GetObjectItemCaseSensitive(world, "entities");
         const int entity_total = cJSON_IsArray(entities) ? cJSON_GetArraySize(entities) : 0;
