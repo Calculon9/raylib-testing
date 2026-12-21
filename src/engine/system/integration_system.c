@@ -132,6 +132,19 @@ void BindTextboxDynamic(UIElement *textbox, BindingValueType type, int precision
         return;
     }
 
+    // A vector row built from XML without a binding attribute never had its parse / format type set (only a
+    // `binding=` attribute does that), so it would draw and parse as the default type: a vector3 drew as two
+    // components with the rest run together. Set it here, as BindTextboxData does for a stable binding. Other types
+    // are left as authored.
+    if (type == BIND_VECTOR3D)
+    {
+        textbox->data.textbox.data_type = VECTOR3D;
+    }
+    else if (type == BIND_VECTOR2D)
+    {
+        textbox->data.textbox.data_type = VECTOR2D;
+    }
+
     Binding built = {
         .source = {
             .kind = BIND_SRC_QUERY,
