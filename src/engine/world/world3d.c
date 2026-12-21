@@ -2757,7 +2757,9 @@ bool World3d_GroundBlocksHit(bool ground_valid, float t_ground, float t_hit, boo
     // The ground is met first (by more than rounding) and not through the world's own opening in it.
     const float eps = WORLD3D_PICK_EPSILON * fmaxf(1.0f, t_hit);
     return ground_valid && t_ground >= 0.0f && t_ground < t_hit - eps && !ground_xy_in_footprint;
-}bool World3d_RayToLocal(const World2d *world, Ray3d source_ray, Ray3d *out_local)
+}
+
+bool World3d_RayToLocal(const World2d *world, Ray3d source_ray, Ray3d *out_local)
 {
     // The origin is a point (w = 1); the direction a vector (w = 0), not renormalised, so t is kept.
     Matrix4x4 to_local;

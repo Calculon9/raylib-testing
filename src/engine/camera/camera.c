@@ -588,7 +588,9 @@ bool Camera_PixelToPlanePoint(const Camera2d *cam, Vector2d pixel, Matrix3x3 pix
     }
     *out = (Vector2d){hit.x, hit.y};
     return true;
-}// The pixel the 2D path puts source point (x, y) at height h on: the ground mapping plus h * zoom height columns, then
+}
+
+// The pixel the 2D path puts source point (x, y) at height h on: the ground mapping plus h * zoom height columns, then
 // the homogeneous divide. *out_w receives the divide's w (<= 0: behind the camera).
 static Vector2d Camera_ProjectPoint2d(const Camera2d *cam, Matrix3x3 viewport_to_pixel, Vector3d point, float *out_w)
 {
