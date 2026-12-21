@@ -36,6 +36,216 @@ static bool SceneMigrate_1To2(cJSON *root)
     return true;
 }
 
+// What an old schema 1 or 2 "light" record was: the three outcomes of its "type" key.
+typedef enum OldLightKind
+{
+    OLD_LIGHT_SUN,    // "sun", or no usable type (older files' lights are all suns)
+    OLD_LIGHT_POINT,  // "point"
+    OLD_LIGHT_UNKNOWN // Some other name: the old loader dropped such a light
+} OldLightKind;
+
+// Classify an old light record by its "type" (absent or not a string means SUN, as the old parser defaulted).
+static OldLightKind SceneMigrate_OldLightKind(const cJSON *light)
+{
+    const cJSON *type = cJSON_GetObjectItemCaseSensitive(light, "type");
+    if (!cJSON_IsString(type) || !strcmp(type->valuestring, "sun"))
+    {
+        return OLD_LIGHT_SUN;
+    }
+    return !strcmp(type->valuestring, "point") ? OLD_LIGHT_POINT : OLD_LIGHT_UNKNOWN;
+}
+
+// The saved id of a world or entity record, for log text only (-1 when it has none).
+static int SceneMigrate_Sid(const cJSON *record)
+{
+    const cJSON *sid = cJSON_GetObjectItemCaseSensitive(record, "sid");
+    return cJSON_IsNumber(sid) ? sid->valueint : -1;
+}
+
+// Read the sun values of an old light record with the old parser's defaults (a missing elevation meant the flat overhead
+// sun). Returns false when a key holds a non-number: the old loader rejected the whole file for that. `*out_valid` says
+// whether the values are in range (the old loader dropped an out-of-range light).
+static bool SceneMigrate_ReadOldSun(const cJSON *light, SunComponentParams *out, bool *out_valid)
+{
+    *out = SunComponent_DefaultParams();
+    out->elevation = SCENE_SUN_OVERHEAD;
+    if (!SceneJson_Float(light, "heading", &out->heading, out->heading) ||
+        !SceneJson_Float(light, "elevation", &out->elevation, out->elevation) ||
+        !SceneJson_Float(light, "strength", &out->strength, out->strength) ||
+        !SceneJson_Float(light, "ambient", &out->ambient, out->ambient))
+    {
+        return false;
+    }
+    SunComponent probe;
+    *out_valid = SunComponent_Initialise(&probe, out);
+    return true;
+}
+
+// Add member `key` to `object` as a copy of `source`'s member of the same name, when it has one. False when memory ran out.
+static bool SceneMigrate_CopyNumber(cJSON *object, const cJSON *source, const char *key)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(source, key);
+    if (!item)
+    {
+        return true;
+    }
+    cJSON *copy = cJSON_Duplicate(item, true); // A copy keeps the number byte-exact
+    if (!copy)
+    {
+        return false;
+    }
+    cJSON_AddItemToObject(object, key, copy);
+    return true;
+}
+
+// Give `world` a "sun" component holding the values of the old light record `light`. False when memory ran out.
+static bool SceneMigrate_WriteSun(cJSON *world, const cJSON *light)
+{
+    cJSON *components = cJSON_GetObjectItemCaseSensitive(world, "components");
+    if (!cJSON_IsObject(components))
+    {
+        components = cJSON_AddObjectToObject(world, "components");
+    }
+    cJSON *sun = components ? cJSON_AddObjectToObject(components, "sun") : NULL;
+    if (!sun || !SceneMigrate_CopyNumber(sun, light, "heading"))
+    {
+        return false;
+    }
+    // A light saved before elevation existed is the flat overhead sun: write that so it renders in 3D as before.
+    if (cJSON_GetObjectItemCaseSensitive(light, "elevation")
+            ? !SceneMigrate_CopyNumber(sun, light, "elevation")
+            : !cJSON_AddNumberToObject(sun, "elevation", (double)SCENE_SUN_OVERHEAD))
+    {
+        return false;
+    }
+    return SceneMigrate_CopyNumber(sun, light, "strength") && SceneMigrate_CopyNumber(sun, light, "ambient");
+}
+
+// Remove the "light" of an entity or body record. An entity whose only component it was (a sun marker) goes entirely,
+// from `array` at `index`; anything else keeps its other components and loses just the light.
+static void SceneMigrate_DropLight(cJSON *array, int index, cJSON *record, bool remove_empty_record)
+{
+    cJSON *components = cJSON_GetObjectItemCaseSensitive(record, "components");
+    if (remove_empty_record && cJSON_GetArraySize(components) == 1)
+    {
+        cJSON_DeleteItemFromArray(array, index);
+        return;
+    }
+    cJSON_DeleteItemFromObjectCaseSensitive(components, "light");
+}
+
+// Schema 2 -> 3: the sun is a world component. Per world, in file order, the old lookup rule's sun (the world's own light
+// of any type, else the first valid SUN-type entity light in its "entities") becomes components.sun on the world with the
+// same heading, elevation, strength and ambient; the other candidates are dropped with a warning. The world's own light
+// and every sun entity (or just its light, when the entity has other components) are removed, and so are inert sun
+// lights on bodies. Point lights are untouched. False when a sun light holds a non-number (the old loader rejected that
+// file too) or memory runs out.
+static bool SceneMigrate_2To3(SceneLoadCtx *ctx, cJSON *root)
+{
+    cJSON *world = NULL;
+    cJSON_ArrayForEach(world, cJSON_GetObjectItemCaseSensitive(root, "worlds"))
+    {
+        if (!cJSON_IsObject(world))
+        {
+            continue;
+        }
+        const int world_sid = SceneMigrate_Sid(world);
+        cJSON *components = cJSON_GetObjectItemCaseSensitive(world, "components");
+        cJSON *entities = cJSON_GetObjectItemCaseSensitive(world, "entities");
+        const int entity_total = cJSON_IsArray(entities) ? cJSON_GetArraySize(entities) : 0;
+
+        // The world's own light: any type, treated as the world's sun, unless its type is one the old loader dropped.
+        cJSON *own = cJSON_IsObject(components) ? cJSON_GetObjectItemCaseSensitive(components, "light") : NULL;
+        bool own_is_candidate = cJSON_IsObject(own) && SceneMigrate_OldLightKind(own) != OLD_LIGHT_UNKNOWN;
+        const cJSON *winner = NULL;     // The light the old rule would have chosen
+        int winner_index = -1;          // Its entity index, or -1 when it is the world's own
+        SunComponentParams values;
+        bool valid = false;
+        if (own_is_candidate)
+        {
+            if (!SceneMigrate_ReadOldSun(own, &values, &valid))
+            {
+                LOG_ERROR("Scene migration: world %d: the sun light holds a value that is not a number.\n", world_sid);
+                return false;
+            }
+            winner = valid ? own : NULL;
+            if (!valid)
+            {
+                LOG_WARN("Scene migration: world %d: dropped a sun light with values out of range.\n", world_sid);
+                ctx->warnings++;
+            }
+        }
+        // Otherwise the first valid SUN-type entity light, in array order.
+        for (int k = 0; k < entity_total; k++)
+        {
+            cJSON *light = cJSON_GetObjectItemCaseSensitive(
+                cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(entities, k), "components"), "light");
+            if (!cJSON_IsObject(light) || SceneMigrate_OldLightKind(light) != OLD_LIGHT_SUN)
+            {
+                continue;
+            }
+            if (!SceneMigrate_ReadOldSun(light, &values, &valid))
+            {
+                LOG_ERROR("Scene migration: world %d: entity %d: the sun light holds a value that is not a number.\n",
+                          world_sid, SceneMigrate_Sid(cJSON_GetArrayItem(entities, k)));
+                return false;
+            }
+            if (valid && !winner)
+            {
+                winner = light;
+                winner_index = k;
+            }
+        }
+        if (winner && !SceneMigrate_WriteSun(world, winner))
+        {
+            return false;
+        }
+
+        // Remove the old carriers, entities from the back so the indices stay valid.
+        if (own)
+        {
+            if (!own_is_candidate)
+            {
+                LOG_WARN("Scene migration: world %d: dropped a light of an unknown type.\n", world_sid);
+                ctx->warnings++;
+            }
+            cJSON_DeleteItemFromObjectCaseSensitive(components, "light");
+        }
+        for (int k = entity_total - 1; k >= 0; k--)
+        {
+            cJSON *entity = cJSON_GetArrayItem(entities, k);
+            cJSON *light = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(entity, "components"), "light");
+            if (!cJSON_IsObject(light) || SceneMigrate_OldLightKind(light) == OLD_LIGHT_POINT)
+            {
+                continue;
+            }
+            if (k != winner_index)
+            {
+                LOG_WARN("Scene migration: world %d: dropped a sun light (entity %d): the world keeps one sun, or its values were out of range.\n",
+                         world_sid, SceneMigrate_Sid(entity));
+                ctx->warnings++;
+            }
+            SceneMigrate_DropLight(entities, k, entity, SceneMigrate_OldLightKind(light) == OLD_LIGHT_SUN);
+        }
+
+        // A sun light on a 3D body never lit anything (a body is not an entity to the old lookup): drop it.
+        cJSON *bodies = cJSON_GetObjectItemCaseSensitive(world, "bodies");
+        const int body_total = cJSON_IsArray(bodies) ? cJSON_GetArraySize(bodies) : 0;
+        for (int k = 0; k < body_total; k++)
+        {
+            cJSON *body = cJSON_GetArrayItem(bodies, k);
+            cJSON *light = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(body, "components"), "light");
+            if (cJSON_IsObject(light) && SceneMigrate_OldLightKind(light) != OLD_LIGHT_POINT)
+            {
+                LOG_WARN("Scene migration: world %d: dropped a sun light on a body.\n", world_sid);
+                ctx->warnings++;
+                SceneMigrate_DropLight(bodies, k, body, false);
+            }
+        }
+    }
+    return true;
+}
+
 // Upgrade a parsed document of schema `from_version` to SCENE_SCHEMA_CURRENT in place: each step rewrites layout N to
 // N + 1 and falls through to the next. Returns false (with ctx->error set) when a step cannot be applied.
 bool SceneMigrate(SceneLoadCtx *ctx, cJSON *root, int from_version)
@@ -46,6 +256,12 @@ bool SceneMigrate(SceneLoadCtx *ctx, cJSON *root, int from_version)
         if (!SceneMigrate_1To2(root))
         {
             return SceneLoad_Fail(ctx, "Cannot upgrade the scene from schema 1");
+        }
+        // fall through
+    case 2:
+        if (!SceneMigrate_2To3(ctx, root))
+        {
+            return SceneLoad_Fail(ctx, "Cannot upgrade the scene from schema 2");
         }
         // fall through
     default:

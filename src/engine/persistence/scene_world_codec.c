@@ -242,7 +242,7 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World2d *world, bool is_root)
         SceneWrite_Printf(ctx, ",\"gravity_x\":");
         SceneWrite_Float(ctx, world->world3d->gravity_x);
     }
-    // The world's own components (AMBIENCE, LIGHT ...), keyed by its id like an entity's. Nothing when it has none.
+    // The world's own components (AMBIENCE, SUN ...), keyed by its id like an entity's. Nothing when it has none.
     SceneComponentCodec_Write(ctx, world->grid_space.object.id);
 
     size_t flag_count = WorldFlags_ToNames(world->flags, names, sizeof names / sizeof names[0]);
@@ -817,7 +817,7 @@ bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World2d 
     world->height_gravity = NEWTONOID_HEIGHT_GRAVITY;
     SceneJson_Float(world_json, "height_gravity", &world->height_gravity, NEWTONOID_HEIGHT_GRAVITY);
     SceneWorld_ApplyCommon(ctx, world_json, world);
-    SceneWorld_AttachComponents(ctx, world_json, world); // The world's own components (AMBIENCE, LIGHT ...)
+    SceneWorld_AttachComponents(ctx, world_json, world); // The world's own components (AMBIENCE, SUN ...)
     // A 3D world: made 3D now; its bodies are built with the entities (SceneBody3dCodec_Build).
     WorldKind engine = WORLD_KIND_2D;
     WorldKind_FromName(SceneJson_String(world_json, "engine"), &engine);
