@@ -20,9 +20,15 @@ static inline int Collection_CalcGrowthCapacity(int capacity)
     return (capacity == 0) ? 4 : (int)(capacity * 1.4f) + 1;
 }
 
-// Allocates the raw items buffer for a new array; on failure prints a message and returns NULL.
+// Allocates the raw items buffer for a new array; on failure prints a message and returns NULL. A request for no
+// elements is valid (for example a world made with no starter objects): it returns NULL quietly with nothing allocated,
+// and the array grows from capacity 0 on its first push (Collection_GrowBuffer), so it is not an error.
 static inline void *Collection_AllocItemsBuffer(int elem_count, size_t elem_bytes, const char *owner_label)
 {
+    if (elem_count <= 0)
+    {
+        return NULL;
+    }
     void *items = AllocateBytes(elem_bytes * (size_t)elem_count);
     if (items == NULL)
     {
