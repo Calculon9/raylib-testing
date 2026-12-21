@@ -1022,9 +1022,10 @@ static void WorldManager_RegisterElements(UIElement *root)
     s_wm_ui.rows_3d[2] = WorldManager_Find(root, "wm_note_zscale");
     if (s_wm_ui.rows_3d[2])
     {
-        // A z scale other than 1 stops the world sharing the sun shadow map (SunShadow_PlacementShares).
+        // A z scale other than 1 stops the world sharing the sun shadow map (SunShadow_PlacementShares). Kept short
+        // enough for one line of the panel's width (a longer note is clipped).
         snprintf(s_wm_ui.rows_3d[2]->data.textbox.text.string, sizeof(s_wm_ui.rows_3d[2]->data.textbox.text.string),
-                 "Not 1.0: sun shadows are lost");
+                 "Not 1.0: no sun shadows");
     }
     // The gravity rows' label cells (first child of each row), renamed for a 3D world in ApplyLayout.
     static const char *const gravity_ids[2] = {"wm_gravity", "wm_height_gravity"};
