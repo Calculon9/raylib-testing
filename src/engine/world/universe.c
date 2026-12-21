@@ -218,6 +218,8 @@ void Universe_Init(Universe *u, Vector2d default_spawn, Vector2d default_new_wor
     u->next_kind = WORLD_KIND_2D;
     u->next_origin_z = WORLD3D_ORIGIN_Z_DEFAULT;
     u->next_scale_z = WORLD3D_SCALE_Z_DEFAULT;
+    // A new 3D world falls straight down (z = -height gravity); the 2D chip's plane gravity is not its y.
+    u->next_gravity3 = (Vector3d){WORLD3D_GRAVITY_X_DEFAULT, 0.0f, -NEWTONOID_HEIGHT_GRAVITY};
 
     // Default step: 15 % of the coord-space extent so successive spaces are offset but visible.
     u->spawn_step.x = (default_new_world_resolution.x > 0.0f) ? default_new_world_resolution.x * 0.15f : 5.0f;
@@ -264,6 +266,7 @@ void Universe_Reset(Universe *u)
     WorldKind saved_kind = u->next_kind;
     float saved_origin_z = u->next_origin_z;
     float saved_scale_z = u->next_scale_z;
+    Vector3d saved_gravity3 = u->next_gravity3;
 
     for (int world_index = 0; world_index < u->world_count; world_index++)
     {
@@ -281,6 +284,7 @@ void Universe_Reset(Universe *u)
     u->next_kind = saved_kind;
     u->next_origin_z = saved_origin_z;
     u->next_scale_z = saved_scale_z;
+    u->next_gravity3 = saved_gravity3;
 }
 
 // Override a world's grid origin and frame extents. The scene loader uses this for the root world, whose
@@ -784,6 +788,12 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
         World3d_SetOriginZ(new_world, u->next_origin_z);
         World3d_SetScaleZ(new_world, u->next_scale_z);
         u->next_scale_z = new_world->world3d->scale_z;
+        // Its gravity from the vector: x on the 3D world, y the in-plane pull, z the height pull (stored positive for
+        // down). This replaces the 2D chip's single next_gravity, which CreateAndBindWorld stored as the y pull above.
+        World3d_SetGravityX(new_world, u->next_gravity3.x);
+        new_world->gravity = u->next_gravity3.y;
+        new_world->height_gravity = -u->next_gravity3.z;
+        u->next_gravity3.x = new_world->world3d->gravity_x; // The resolved (clamped) x is written back
     }
 
     // The frame origin was set by NewGridSpace2d; mirror it and compute the root-space bounds.

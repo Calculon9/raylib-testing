@@ -1007,5 +1007,6 @@ Vector2d *GetNextWorldBasisVPtr(void) { return &G_Universe.next_basis_v; }
 float *GetNextWorldGravityPtr(void) { return &G_Universe.next_gravity; }
 float *GetNextWorldOriginZPtr(void) { return &G_Universe.next_origin_z; }
 float *GetNextWorldScaleZPtr(void) { return &G_Universe.next_scale_z; }
+Vector3d *GetNextWorldGravity3Ptr(void) { return &G_Universe.next_gravity3; }
 int *GetNextWorldObjectCountPtr(void) { return &G_Universe.next_object_count; }
 

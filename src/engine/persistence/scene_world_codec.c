@@ -235,6 +235,13 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World2d *world, bool is_root)
             SceneWrite_Float(ctx, world->world3d->scale_z);
         }
     }
+    // A 3D world's x gravity, only when it is not zero (the "gravity" / "height_gravity" keys above are unchanged, so
+    // an older build loads the file and simply has no x pull).
+    if (world->kind == WORLD_KIND_3D && world->world3d && world->world3d->gravity_x != WORLD3D_GRAVITY_X_DEFAULT)
+    {
+        SceneWrite_Printf(ctx, ",\"gravity_x\":");
+        SceneWrite_Float(ctx, world->world3d->gravity_x);
+    }
     // The world's own components (AMBIENCE, LIGHT ...), keyed by its id like an entity's. Nothing when it has none.
     SceneComponentCodec_Write(ctx, world->grid_space.object.id);
 
@@ -539,6 +546,13 @@ bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool i
     {
         return SceneLoad_Fail(ctx, "World %d has an invalid field", sid);
     }
+    // A 3D world's x gravity: finite and inside the range the setter clamps to (absent: none).
+    float gravity_x = WORLD3D_GRAVITY_X_DEFAULT;
+    if (!SceneJson_Float(world_json, "gravity_x", &gravity_x, WORLD3D_GRAVITY_X_DEFAULT) || !isfinite(gravity_x) ||
+        fabsf(gravity_x) > WORLD3D_GRAVITY_X_MAX)
+    {
+        return SceneLoad_Fail(ctx, "World %d has an invalid field", sid);
+    }
     if (engine == WORLD_KIND_3D && parent > 1)
     {
         return SceneLoad_Fail(ctx, "World %d is a 3d world inside another world, which is not supported yet", sid);
@@ -820,6 +834,10 @@ bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World2d 
         SceneJson_Float(world_json, "z_scale", &z_scale, WORLD3D_SCALE_Z_DEFAULT);
         World3d_SetOriginZ(world, z_origin);
         World3d_SetScaleZ(world, z_scale);
+        // Its x gravity (validated above; an older file has none, so 0), applied after the attach like the placement.
+        float gravity_x = WORLD3D_GRAVITY_X_DEFAULT;
+        SceneJson_Float(world_json, "gravity_x", &gravity_x, WORLD3D_GRAVITY_X_DEFAULT);
+        World3d_SetGravityX(world, gravity_x);
     }
     *out_world = world;
     return true;

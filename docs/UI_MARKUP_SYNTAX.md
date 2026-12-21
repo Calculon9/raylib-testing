@@ -317,7 +317,8 @@ read-only look while the field is not focused. This is display only: the field's
 those components unchanged (the World Manager's 3D world Origin keeps x, y and edits only z). While focused the
 field is still one edit box for the whole `(x,y,z)` text.
 
-Run-time swaps between a vector2 and a vector3 of the same value (the World Manager's Origin and Spawn, a 2D
+Run-time swaps between a vector2 and a vector3 of the same value (the World Manager's Origin and Spawn, and its Gravity
+(two float rows in a 2D world, one vector3 row in a 3D world), a 2D
 or a 3D world) are two rows, one hidden from C with `SetEnabledState`; a row's `type` is fixed at load.
 
 TextField notes:

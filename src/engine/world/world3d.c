@@ -113,6 +113,7 @@ bool World3d_AttachToWorld(World2d *world)
     // Vertical placement: on the root floor, heights scaled as the x axis is (today's placement).
     world3d->origin_z = WORLD3D_ORIGIN_Z_DEFAULT;
     world3d->scale_z = WORLD3D_SCALE_Z_DEFAULT;
+    world3d->gravity_x = WORLD3D_GRAVITY_X_DEFAULT; // No sideways pull until the world is given one
     world->world3d = world3d;
     world->kind = WORLD_KIND_3D;
     return true;
@@ -2243,8 +2244,9 @@ void World3d_Update(World2d *world, float frame_dt)
     w->friction = world->grid_space.object.friction;
     StaticWorld surroundings = {&world->grid_space.space, world->grid_space.space.grid_origin.x,
                                 world->grid_space.space.grid_origin.y, w->restitution, w->friction};
-    // The 2D world's two pulls: in-plane along +y, and the height pull, which in 3D is along -z.
-    Vector3d gravity = {0.0f, world->gravity, -world->height_gravity};
+    // The world's pull as a vector: the 3D world's own x component, the 2D world's in-plane pull along +y, and the
+    // height pull, which in 3D is along -z.
+    Vector3d gravity = {w->gravity_x, world->gravity, -world->height_gravity};
 
     // Fixed steps: the frame's time is owed, and paid off one step at a time. A frame slower than WORLD3D_MAX_STEPS
     // steps drops the rest, so the world runs slow rather than spiralling.
@@ -2281,6 +2283,23 @@ bool World3d_SetOriginZ(World2d *world, float origin_z)
         return false;
     }
     world->world3d->origin_z = origin_z;
+    return true;
+}
+float World3d_ClampGravityX(float gravity_x)
+{
+    if (!isfinite(gravity_x))
+    {
+        return WORLD3D_GRAVITY_X_DEFAULT;
+    }
+    return fminf(fmaxf(gravity_x, -WORLD3D_GRAVITY_X_MAX), WORLD3D_GRAVITY_X_MAX);
+}
+bool World3d_SetGravityX(World2d *world, float gravity_x)
+{
+    if (!world || world->kind != WORLD_KIND_3D || !world->world3d || !isfinite(gravity_x))
+    {
+        return false;
+    }
+    world->world3d->gravity_x = World3d_ClampGravityX(gravity_x);
     return true;
 }
 bool World3d_SetScaleZ(World2d *world, float scale_z)

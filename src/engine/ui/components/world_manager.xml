@@ -55,10 +55,12 @@
             <TextField id="wm_res" label="Res" io="readonly" binding="wm.world.res" />
             <TextField id="wm_objects" label="Objects" type="integer" io="readonly" binding="wm.world.objects" />
             <!-- Two gravities: "plane" pulls along +y on the ground (a side-view world; 0 for top-down), "height" pulls -->
-            <!-- airborne bodies (z > 0) back to the ground. Each body scales both by its own Gravity scale. C relabels -->
-            <!-- them "Grav. y" / "Grav. z" for a 3D world, where they are the y and z components of gravity. -->
+            <!-- airborne bodies (z > 0) back to the ground. Each body scales both by its own Gravity scale. C hides both -->
+            <!-- rows for a 3D world and shows the vector3 Gravity below instead. -->
             <TextField id="wm_gravity" label="Grav. plane" type="float" io="safe" binding="wm.world.gravity" />
             <TextField id="wm_height_gravity" label="Grav. height" type="float" io="safe" binding="wm.world.height_gravity" />
+            <!-- A 3D world's gravity as the real signed vector (x, y, z): ordinary downward gravity is z = -9.8. -->
+            <TextField id="wm_gravity3" label="Gravity" type="vector3" io="safe" binding="wm.world.gravity3" enabled="false" />
             <TextField id="wm_restitution" label="Restitution" type="float" io="safe" binding="wm.world.restitution" />
             <TextField id="wm_friction" label="Friction" type="float" io="safe" binding="wm.world.friction" />
         </Container>
@@ -207,6 +209,8 @@
             <TextField id="wm_new_res" label="Res" type="vector2" io="safe" />
             <TextField id="wm_new_objects" label="Objects" type="integer" io="safe" />
             <TextField id="wm_new_gravity" label="Gravity" type="float" io="safe" />
+            <!-- 3D chip lit: C shows this vector3 Gravity (x, y, z; default 0, 0, -9.8) instead of the row above. -->
+            <TextField id="wm_new_gravity3" label="Gravity" type="vector3" io="safe" binding="wm.new.gravity3" enabled="false" />
             <TextField id="wm_new_basis_u" label="Basis u" type="vector2" io="safe" />
             <TextField id="wm_new_basis_v" label="Basis v" type="vector2" io="safe" />
             <!-- 3D only (C shows the row while the 3D chip is lit): the multiplier on |basis u| for heights. -->

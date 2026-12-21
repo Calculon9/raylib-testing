@@ -15,8 +15,8 @@ THE WORLD AROUND THE BODIES (all static, from the world's own grid, world-local 
     WORLD3D_BLOCK_HEIGHT tall standing on the floor (absent cells are solid in the 2D engine too). A block face that
     meets another block (or the border) is inside the solid and never pushes, so a body slides across a row of
     blocks without catching on the seams.
-  Gravity is (0, world->gravity, -world->height_gravity): the 2D world's in-plane pull and its height pull, which in
-  3D is simply the pull along -z.
+  Gravity is (gravity_x, world->gravity, -world->height_gravity): the 2D world's in-plane pull and its height pull, which
+  in 3D is simply the pull along -z, with the 3D world's own sideways x pull in front (default 0).
 *
 THE STEP (fixed, WORLD3D_FIXED_STEP; a frame runs as many steps as its time allows, at most WORLD3D_MAX_STEPS)
 follows the 2D solver's structure (world/contact_cache.h, whose settings it shares, ContactSolverConfig_Default):
@@ -155,6 +155,7 @@ typedef struct World3d
     // World3d_LocalToRootMatrix. Set only through World3d_SetOriginZ / World3d_SetScaleZ.
     float origin_z;            // Root height of local z = 0 (negative: sunken below the root floor); default 0
     float scale_z;             // Multiplier on |basis u| for heights (effective z scale = |u| * scale_z); default 1
+    float gravity_x;           // The x component of this world's gravity (the 2D world has none); default 0. Set only through World3d_SetGravityX
 } World3d;
 // The limits World3d_SetScaleZ clamps to (a z scale outside them is not a sensible placement).
 #define WORLD3D_SCALE_Z_MIN 0.01f
@@ -162,6 +163,9 @@ typedef struct World3d
 // The default vertical placement (origin at the root floor, heights scaled as the x axis is).
 #define WORLD3D_ORIGIN_Z_DEFAULT 0.0f
 #define WORLD3D_SCALE_Z_DEFAULT 1.0f
+// The x gravity's default (none) and the magnitude World3d_SetGravityX clamps to (a pull beyond it is not a sensible world).
+#define WORLD3D_GRAVITY_X_DEFAULT 0.0f
+#define WORLD3D_GRAVITY_X_MAX 1000.0f
 
 // A 3D world's bodies as an array (valid until a body is added or removed), and how many there are.
 static inline Body3d *World3d_Bodies(const World3d *world3d)
@@ -240,6 +244,12 @@ bool World3d_SetScaleZ(struct World2d *world, float scale_z);
 // Clamp a requested z scale into the allowed range (non-finite -> the default). For callers that hold the value
 // before a world exists (creation params, the scene loader's validation).
 float World3d_ClampScaleZ(float scale_z);
+// Set a 3D world's x gravity, clamped to +-WORLD3D_GRAVITY_X_MAX (a non-finite value is refused). False when the world is
+// not 3D or the value was refused.
+bool World3d_SetGravityX(struct World2d *world, float gravity_x);
+// Clamp a requested x gravity into the allowed range (non-finite -> the default). For callers that hold the value before a
+// world exists (creation params, the scene loader's validation).
+float World3d_ClampGravityX(float gravity_x);
 
 // The first body the ray `ray` (world-local; its direction need not be unit) passes into, at origin + t * direction
 // with t >= 0: returns its index and writes t, or -1 when it misses every body. Bodies lacking any status bit of

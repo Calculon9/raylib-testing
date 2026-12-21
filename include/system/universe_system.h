@@ -65,6 +65,7 @@ Vector2d *GetNextWorldBasisVPtr(void);
 float *GetNextWorldGravityPtr(void);
 float *GetNextWorldOriginZPtr(void); // A new 3D world's origin z (root height of its local z = 0)
 float *GetNextWorldScaleZPtr(void);  // A new 3D world's z scale multiplier (clamped when the world is made)
+Vector3d *GetNextWorldGravity3Ptr(void); // A new 3D world's gravity vector (x, y, z); z is signed (down is negative)
 int *GetNextWorldObjectCountPtr(void);
 
 #endif

@@ -57,6 +57,7 @@ typedef struct Universe
     WorldKind next_kind; // The engine of the next world (WORLD_KIND_2D by default); see Universe_CreateWorld
     float next_origin_z; // A 3D world's root height of local z = 0 (World3d_SetOriginZ); unused by a 2D world
     float next_scale_z;  // A 3D world's z multiplier on |basis u| (World3d_SetScaleZ); unused by a 2D world
+    Vector3d next_gravity3; // A 3D world's gravity as the real signed vector (x, y, z; z is -height_gravity); a 2D world uses next_gravity
 } Universe;
 
 //----------------------------------------------------------------------------------

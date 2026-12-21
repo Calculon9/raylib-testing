@@ -69,6 +69,7 @@ static const char *const s_world_keys[] = {"sid",       "kind",   "engine",     
                                            "container", "cells",  "entities",   "sleep_pairs", "noted_gone",
                                            "height_gravity", "style", "components", "bodies" /* a 3D world's */,
                                            "z_origin", "z_scale" /* a 3D world's vertical placement */,
+                                           "gravity_x" /* a 3D world's sideways gravity */,
                                            "darkness" /* older files: now the root world's AMBIENCE */};
 static const char *const s_entity_keys[] = {
     "sid",       "parent",   "shape",       "pos",          "vel",         "acc",        "rot",       "ang_vel",
