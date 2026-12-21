@@ -175,6 +175,17 @@ Vector2d Camera_ProjectPoint3d(const Camera2d *cam, Vector3d point, Matrix3x3 vi
 // The ray from the camera through `pixel` into the scene, in source space (origin on the near plane, unit direction).
 // `pixel_to_viewport` is the game viewport's dest-to-source matrix. A flat camera gives a straight-down ray.
 Ray3d Camera_ScreenRay(const Camera2d *cam, Vector2d pixel, Matrix3x3 pixel_to_viewport);
+// As Camera_ScreenRay, but returns false (leaving *out untouched) for a null camera, a missing source frame or a
+// non-invertible view-projection, so a caller can fall back instead of using the fake straight-down ray.
+bool Camera_TryScreenRay(const Camera2d *cam, Vector2d pixel, Matrix3x3 pixel_to_viewport, Ray3d *out);
+// True for the tilted 3D view (view_3d and a tilt above CAMERA_TILT_EPSILON). Raised-world picking only runs here; a
+// flat or 2D view keeps the exact ground-plane path.
+bool Camera_IsTilted3dView(const Camera2d *cam);
+// The source-space (x, y) where the screen ray through `pixel` meets the horizontal plane at height `z`. Returns false
+// (leaving *out untouched) when there is no ray, the ray is parallel to the plane, or the plane is behind the camera.
+bool Camera_PixelToPlanePoint(const Camera2d *cam, Vector2d pixel, Matrix3x3 pixel_to_viewport, float z, Vector2d *out);
+// The depth (the 2D path's homogeneous w) of source-space point `point`; at height 0 it equals the ground depth.
+float Camera_PointDepth(const Camera2d *cam, Matrix3x3 viewport_to_pixel, Vector3d point);
 
 // Check that the 3D functions agree with the 2D ground mapping: projects sample ground and raised points both ways and
 // casts screen rays back to the ground, over a sweep of tilts, yaws and distances on a copy of `cam`. Logs the largest

@@ -541,13 +541,12 @@ Vector2d Camera_ProjectPoint3d(const Camera2d *cam, Vector3d point, Matrix3x3 vi
     return TransformCoordinates(viewport_to_pixel, view_point);
 }
 
-Ray3d Camera_ScreenRay(const Camera2d *cam, Vector2d pixel, Matrix3x3 pixel_to_viewport)
+bool Camera_TryScreenRay(const Camera2d *cam, Vector2d pixel, Matrix3x3 pixel_to_viewport, Ray3d *out)
 {
-    Ray3d ray = {ZERO_VECTOR_3D, (Vector3d){0.0f, 0.0f, -1.0f}};
     Matrix4x4 inverse;
-    if (!cam || !cam->tunnel.source_frame || !Matrix4x4_Invert(Camera_ViewProjection(cam), &inverse))
+    if (!out || !cam || !cam->tunnel.source_frame || !Matrix4x4_Invert(Camera_ViewProjection(cam), &inverse))
     {
-        return ray;
+        return false;
     }
     // The pixel in clip coordinates, then unprojected at the near and far depths; the ray joins the two points.
     Vector2d half = Camera_ViewHalfSize(cam);
@@ -556,12 +555,40 @@ Ray3d Camera_ScreenRay(const Camera2d *cam, Vector2d pixel, Matrix3x3 pixel_to_v
     float y = (half.y - view_point.y) / half.y;
     Vector3d near_point = Matrix4x4_TransformPoint(inverse, (Vector3d){x, y, -1.0f}, NULL);
     Vector3d far_point = Matrix4x4_TransformPoint(inverse, (Vector3d){x, y, 1.0f}, NULL);
-    ray.origin = near_point;
-    ray.direction = VectorNormalize_3d(VectorDiff_3d(far_point, near_point));
+    out->origin = near_point;
+    out->direction = VectorNormalize_3d(VectorDiff_3d(far_point, near_point));
+    return true;
+}
+Ray3d Camera_ScreenRay(const Camera2d *cam, Vector2d pixel, Matrix3x3 pixel_to_viewport)
+{
+    // Callers that cannot handle failure get the straight-down fake ray, as before Camera_TryScreenRay existed.
+    Ray3d ray = {ZERO_VECTOR_3D, (Vector3d){0.0f, 0.0f, -1.0f}};
+    Camera_TryScreenRay(cam, pixel, pixel_to_viewport, &ray);
     return ray;
 }
-
-// The pixel the 2D path puts source point (x, y) at height h on: the ground mapping plus h * zoom height columns, then
+bool Camera_IsTilted3dView(const Camera2d *cam)
+{
+    return cam && cam->view_3d && cam->tilt > CAMERA_TILT_EPSILON;
+}
+bool Camera_PixelToPlanePoint(const Camera2d *cam, Vector2d pixel, Matrix3x3 pixel_to_viewport, float z, Vector2d *out)
+{
+    // The screen ray against the horizontal plane at height z. Every failure (no ray, parallel, behind, non-finite)
+    // leaves `out` untouched so the caller keeps its own fallback.
+    Ray3d ray;
+    float t = 0.0f;
+    if (!out || !Camera_TryScreenRay(cam, pixel, pixel_to_viewport, &ray) ||
+        !Ray3d_IntersectPlane(ray, (Plane3d){(Vector3d){0.0f, 0.0f, 1.0f}, z}, &t) || !isfinite(t))
+    {
+        return false;
+    }
+    Vector3d hit = Ray3d_PointAt(ray, t);
+    if (!isfinite(hit.x) || !isfinite(hit.y))
+    {
+        return false;
+    }
+    *out = (Vector2d){hit.x, hit.y};
+    return true;
+}// The pixel the 2D path puts source point (x, y) at height h on: the ground mapping plus h * zoom height columns, then
 // the homogeneous divide. *out_w receives the divide's w (<= 0: behind the camera).
 static Vector2d Camera_ProjectPoint2d(const Camera2d *cam, Matrix3x3 viewport_to_pixel, Vector3d point, float *out_w)
 {
@@ -575,6 +602,17 @@ static Vector2d Camera_ProjectPoint2d(const Camera2d *cam, Matrix3x3 viewport_to
     return (fabsf(hw) > 1e-8f) ? (Vector2d){hx / hw, hy / hw} : (Vector2d){hx, hy};
 }
 
+float Camera_PointDepth(const Camera2d *cam, Matrix3x3 viewport_to_pixel, Vector3d point)
+{
+    // The 2D path's homogeneous divide w for the point; at height 0 this is the ground depth the Depth probe showed.
+    float w = 0.0f;
+    if (!cam || !cam->tunnel.source_frame)
+    {
+        return 0.0f;
+    }
+    Camera_ProjectPoint2d(cam, viewport_to_pixel, point, &w);
+    return w;
+}
 float Camera_VerifyProjection(const Camera2d *cam, Matrix3x3 viewport_to_pixel)
 {
     if (!cam || !cam->tunnel.source_frame)

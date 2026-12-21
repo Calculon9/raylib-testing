@@ -276,6 +276,35 @@ bool World3d_RayToLocal(const struct World2d *world, Ray3d source_ray, Ray3d *ou
 // id, with the ray's t at the hit; INVALID_ENTITY_ID when the ray meets none. Works in both views (a flat camera
 // gives a straight-down ray).
 EntityId World3d_PickBody(const struct Universe *u, Ray3d source_ray, float *out_t);
+// The nearest ALIVE and SELECTABLE body of one 3D world under `local_ray` (already in the world's local space, see
+// World3d_RayToLocal): its id with the ray's t, or INVALID_ENTITY_ID (and *out_t untouched) when the ray meets none.
+// The per-world part of World3d_PickBody, so a caller that also casts at the grid inverts the placement once.
+EntityId World3d_PickBodyInWorld(const struct World2d *world, Ray3d local_ray, float *out_t);
+// Whether cell (col, row) is DRAWN as a block: present and solid (World3d_IsBlockCell without the absent cells, which
+// are solid to bodies but draw nothing). The one definition shared by the 3D drawing and the picking.
+bool World3d_IsDrawnBlock(const Space2d *space, int col, int row);
+// Where a ray meets a 3D world's picking surface: the floor and the drawn blocks. `col` and `row` are the grid-relative
+// cell the ray entered (a block's top, side or a floor hit all name that block's own cell).
+typedef struct World3dGridHit
+{
+    float t;
+    Vector3d point; // The hit in the ray's (local) space
+    int col;
+    int row;
+} World3dGridHit;
+// The first thing a world-local ray (direction need not be unit) meets over the grid within 0 <= t <= max_t: the floor
+// plane z = 0 over the whole grid rectangle (present cells or not, from either side), or a drawn block standing on it
+// (0 <= z <= WORLD3D_BLOCK_HEIGHT), whichever is nearer. The ray may start outside the grid. False (*out untouched) on a
+// miss, a null space, an empty grid, a non-finite ray or a negative max_t. The cost is the cells the ray crosses.
+bool World3d_RayCastGrid(const Space2d *space, Ray3d ray, float max_t, World3dGridHit *out);
+// Relative tolerance on a ray's t when comparing two hits on the same ray (tie-breaks, ground occlusion).
+#define WORLD3D_PICK_EPSILON 1e-4f
+// True when hit B (t_b, depth_b) beats the current best (t_best, depth_best): a smaller t wins, and when the t values
+// agree within WORLD3D_PICK_EPSILON the deeper world wins (equal depth: B, the later world, which draws on top).
+bool World3d_HitBeats(float t_b, int depth_b, float t_best, int depth_best);
+// True when the ground plane hides a world's hit: the ground is met first (by more than rounding) and the ray there is
+// not inside the world's own footprint (a sunken world is seen through its opening). A missing ground hit never hides.
+bool World3d_GroundBlocksHit(bool ground_valid, float t_ground, float t_hit, bool ground_xy_in_footprint);
 
 // The touch events of the last World3d_Update (valid until the next one); *out_count receives how many.
 const World3dEvent *World3d_Events(const World3d *world3d, int *out_count);

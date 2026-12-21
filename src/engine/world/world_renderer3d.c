@@ -675,13 +675,6 @@ static void DrawQuad3d(const Vector3d corners[4], Vector3d normal, ColourRgba co
     Gfx3d_DrawTriangle(texture, &v[0], &v[2], &v[3]);
 }
 
-// Whether cell (col, row) is drawn as a block: a present solid cell. (Absent cells are blocks to the bodies, as they
-// are walls in 2D, but like the 2D view the 3D view draws nothing for them.)
-static bool IsDrawnBlock(const Space2d *space, int col, int row)
-{
-    return CellPresentAt(space, col, row) && World3d_IsBlockCell(space, col, row);
-}
-
 // A 3D world's blocks (world3d.h): each present solid cell as a block WORLD3D_BLOCK_HEIGHT tall in its tile's colour
 // or texture, its top and the sides that do not meet another drawn block, with its top edges in the grid line colour.
 static void DrawWorldBlocks3d(World2d *world)
@@ -693,7 +686,7 @@ static void DrawWorldBlocks3d(World2d *world)
     {
         for (int col = 0; col < space->columns; col++)
         {
-            if (!IsDrawnBlock(space, col, row))
+            if (!World3d_IsDrawnBlock(space, col, row))
             {
                 continue;
             }
@@ -709,22 +702,22 @@ static void DrawWorldBlocks3d(World2d *world)
             const Vector3d top[4] = {{x0, y0, h}, {x1, y0, h}, {x1, y1, h}, {x0, y1, h}};
             DrawQuad3d(top, (Vector3d){0.0f, 0.0f, 1.0f}, colour, texture);
             // The sides, each (bottom edge then up) where the neighbour is not a drawn block.
-            if (!IsDrawnBlock(space, col - 1, row))
+            if (!World3d_IsDrawnBlock(space, col - 1, row))
             {
                 const Vector3d side[4] = {{x0, y1, 0.0f}, {x0, y0, 0.0f}, {x0, y0, h}, {x0, y1, h}};
                 DrawQuad3d(side, (Vector3d){-1.0f, 0.0f, 0.0f}, colour, texture);
             }
-            if (!IsDrawnBlock(space, col + 1, row))
+            if (!World3d_IsDrawnBlock(space, col + 1, row))
             {
                 const Vector3d side[4] = {{x1, y0, 0.0f}, {x1, y1, 0.0f}, {x1, y1, h}, {x1, y0, h}};
                 DrawQuad3d(side, (Vector3d){1.0f, 0.0f, 0.0f}, colour, texture);
             }
-            if (!IsDrawnBlock(space, col, row - 1))
+            if (!World3d_IsDrawnBlock(space, col, row - 1))
             {
                 const Vector3d side[4] = {{x0, y0, 0.0f}, {x1, y0, 0.0f}, {x1, y0, h}, {x0, y0, h}};
                 DrawQuad3d(side, (Vector3d){0.0f, -1.0f, 0.0f}, colour, texture);
             }
-            if (!IsDrawnBlock(space, col, row + 1))
+            if (!World3d_IsDrawnBlock(space, col, row + 1))
             {
                 const Vector3d side[4] = {{x1, y1, 0.0f}, {x0, y1, 0.0f}, {x0, y1, h}, {x1, y1, h}};
                 DrawQuad3d(side, (Vector3d){0.0f, 1.0f, 0.0f}, colour, texture);
@@ -1497,7 +1490,7 @@ static float WorldShadowHeight(World2d *world)
         {
             for (int col = 0; col < space->columns && !any_block; col++)
             {
-                any_block = IsDrawnBlock(space, col, row);
+                any_block = World3d_IsDrawnBlock(space, col, row);
             }
         }
         if (any_block)

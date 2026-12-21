@@ -2551,6 +2551,25 @@ int World3d_RayCast(const World3d *world3d, Ray3d ray, EntityStatusFlags require
     return best;
 }
 
+EntityId World3d_PickBodyInWorld(const World2d *world, Ray3d local_ray, float *out_t)
+{
+    if (!world || !world->world3d)
+    {
+        return INVALID_ENTITY_ID;
+    }
+    float t = 0.0f;
+    // Only bodies that can be picked, as 2D picking takes only ALIVE and SELECTABLE entities.
+    int index = World3d_RayCast(world->world3d, local_ray, ENTITY_STATUS_FLAG_ALIVE | ENTITY_STATUS_FLAG_SELECTABLE, &t);
+    if (index < 0 || BODIES(world->world3d)[index].id == INVALID_ENTITY_ID)
+    {
+        return INVALID_ENTITY_ID;
+    }
+    if (out_t)
+    {
+        *out_t = t;
+    }
+    return BODIES(world->world3d)[index].id;
+}
 EntityId World3d_PickBody(const Universe *u, Ray3d source_ray, float *out_t)
 {
     EntityId best = INVALID_ENTITY_ID;
@@ -2569,12 +2588,11 @@ EntityId World3d_PickBody(const Universe *u, Ray3d source_ray, float *out_t)
             continue;
         }
         float t = 0.0f;
-        // Only bodies that can be picked, as 2D picking takes only ALIVE and SELECTABLE entities.
-        int index = World3d_RayCast(world->world3d, local, ENTITY_STATUS_FLAG_ALIVE | ENTITY_STATUS_FLAG_SELECTABLE, &t);
-        if (index >= 0 && t < best_t && BODIES(world->world3d)[index].id != INVALID_ENTITY_ID)
+        EntityId id = World3d_PickBodyInWorld(world, local, &t);
+        if (id != INVALID_ENTITY_ID && t < best_t)
         {
             best_t = t;
-            best = BODIES(world->world3d)[index].id;
+            best = id;
         }
     }
     if (best != INVALID_ENTITY_ID && out_t)
@@ -2583,8 +2601,163 @@ EntityId World3d_PickBody(const Universe *u, Ray3d source_ray, float *out_t)
     }
     return best;
 }
-
-bool World3d_RayToLocal(const World2d *world, Ray3d source_ray, Ray3d *out_local)
+bool World3d_IsDrawnBlock(const Space2d *space, int col, int row)
+{
+    // Present and solid. Absent cells are blocks to the bodies (World3d_IsBlockCell) but nothing is drawn for them.
+    return col >= 0 && row >= 0 && col < space->columns && row < space->rows &&
+           Cell_IsPresent(space, (row * space->columns) + col) && World3d_IsBlockCell(space, col, row);
+}
+// Clips the parameter range [*t_in, *t_out] to where origin + t * direction lies within lo .. hi on one axis (the slab
+// test). False when nothing is left.
+static bool ClipRaySlab(float origin, float direction, float lo, float hi, float *t_in, float *t_out)
+{
+    if (fabsf(direction) <= 1e-12f)
+    {
+        return origin >= lo && origin <= hi; // Parallel to the slab: inside it for every t, or never
+    }
+    float a = (lo - origin) / direction;
+    float b = (hi - origin) / direction;
+    *t_in = fmaxf(*t_in, fminf(a, b));
+    *t_out = fminf(*t_out, fmaxf(a, b));
+    return *t_in <= *t_out;
+}
+bool World3d_RayCastGrid(const Space2d *space, Ray3d ray, float max_t, World3dGridHit *out)
+{
+    if (!space || !out || space->columns <= 0 || space->rows <= 0 || !(max_t >= 0.0f))
+    {
+        return false;
+    }
+    const Vector3d o = ray.origin;
+    const Vector3d d = ray.direction;
+    if (!isfinite(o.x) || !isfinite(o.y) || !isfinite(o.z) || !isfinite(d.x) || !isfinite(d.y) || !isfinite(d.z) ||
+        (d.x == 0.0f && d.y == 0.0f && d.z == 0.0f))
+    {
+        return false;
+    }
+    const float x0 = space->grid_origin.x;
+    const float y0 = space->grid_origin.y;
+    // Both the floor and the blocks lie over the grid rectangle, so only the part of the ray inside it matters.
+    float t_in = 0.0f;
+    float t_out = max_t;
+    if (!ClipRaySlab(o.x, d.x, x0, x0 + (float)space->columns, &t_in, &t_out) ||
+        !ClipRaySlab(o.y, d.y, y0, y0 + (float)space->rows, &t_in, &t_out))
+    {
+        return false;
+    }
+    // The floor plane z = 0 within that span (met from either side).
+    float t_floor = INFINITY;
+    if (fabsf(d.z) > 1e-12f)
+    {
+        const float t = -o.z / d.z;
+        if (t >= t_in && t <= t_out)
+        {
+            t_floor = t;
+        }
+    }
+    // The span of t during which the ray is within the blocks' height 0 .. WORLD3D_BLOCK_HEIGHT.
+    float tz_lo = -INFINITY;
+    float tz_hi = INFINITY;
+    bool within_height = true;
+    if (fabsf(d.z) > 1e-12f)
+    {
+        const float a = -o.z / d.z;
+        const float b = (WORLD3D_BLOCK_HEIGHT - o.z) / d.z;
+        tz_lo = fminf(a, b);
+        tz_hi = fmaxf(a, b);
+    }
+    else
+    {
+        within_height = o.z >= 0.0f && o.z <= WORLD3D_BLOCK_HEIGHT;
+    }
+    // The blocks, cell by cell along the ray (Amanatides and Woo's grid traversal, as World3d_RayCastStatic does, but
+    // starting wherever the ray enters the grid). In each cell the ray spends t_enter .. t_leave; a drawn block there
+    // is met where that span overlaps the height span.
+    float t_block = INFINITY;
+    int block_col = 0;
+    int block_row = 0;
+    if (within_height)
+    {
+        const float px = o.x + (d.x * t_in);
+        const float py = o.y + (d.y * t_in);
+        int col = (int)floorf(px - x0);
+        int row = (int)floorf(py - y0);
+        col = col < 0 ? 0 : (col >= space->columns ? space->columns - 1 : col);
+        row = row < 0 ? 0 : (row >= space->rows ? space->rows - 1 : row);
+        const int step_x = (d.x > 0.0f) ? 1 : -1;
+        const int step_y = (d.y > 0.0f) ? 1 : -1;
+        const float delta_x = (fabsf(d.x) > 1e-12f) ? 1.0f / fabsf(d.x) : INFINITY;
+        const float delta_y = (fabsf(d.y) > 1e-12f) ? 1.0f / fabsf(d.y) : INFINITY;
+        float next_x = (fabsf(d.x) > 1e-12f) ? ((x0 + (float)(col + (step_x > 0 ? 1 : 0))) - o.x) / d.x : INFINITY;
+        float next_y = (fabsf(d.y) > 1e-12f) ? ((y0 + (float)(row + (step_y > 0 ? 1 : 0))) - o.y) / d.y : INFINITY;
+        float t_enter = t_in;
+        const int max_cells = space->columns + space->rows + 2;
+        for (int n = 0; n < max_cells && t_enter <= t_out && t_enter <= t_floor; n++)
+        {
+            const float t_leave = fminf(fminf(next_x, next_y), t_out);
+            if (World3d_IsDrawnBlock(space, col, row))
+            {
+                const float lo = fmaxf(t_enter, tz_lo);
+                const float hi = fminf(t_leave, tz_hi);
+                if (lo <= hi)
+                {
+                    t_block = lo;
+                    block_col = col;
+                    block_row = row;
+                    break;
+                }
+            }
+            // On to the neighbouring cell across whichever edge comes first.
+            if (next_x < next_y)
+            {
+                t_enter = next_x;
+                next_x += delta_x;
+                col += step_x;
+            }
+            else
+            {
+                t_enter = next_y;
+                next_y += delta_y;
+                row += step_y;
+            }
+            if (col < 0 || row < 0 || col >= space->columns || row >= space->rows)
+            {
+                break; // Left the grid
+            }
+        }
+    }
+    // The nearer of the block and the floor (a block's hit wins a tie: it stands on that floor).
+    if (t_block <= t_floor && isfinite(t_block))
+    {
+        *out = (World3dGridHit){t_block, Ray3d_PointAt(ray, t_block), block_col, block_row};
+        return true;
+    }
+    if (isfinite(t_floor))
+    {
+        const Vector3d point = Ray3d_PointAt(ray, t_floor);
+        int col = (int)floorf(point.x - x0);
+        int row = (int)floorf(point.y - y0);
+        col = col < 0 ? 0 : (col >= space->columns ? space->columns - 1 : col);
+        row = row < 0 ? 0 : (row >= space->rows ? space->rows - 1 : row);
+        *out = (World3dGridHit){t_floor, point, col, row};
+        return true;
+    }
+    return false;
+}
+bool World3d_HitBeats(float t_b, int depth_b, float t_best, int depth_best)
+{
+    const float eps = WORLD3D_PICK_EPSILON * fmaxf(1.0f, t_best);
+    if (fabsf(t_b - t_best) <= eps)
+    {
+        return depth_b >= depth_best; // A tie: the deeper world (equal depth: the later one, drawn on top)
+    }
+    return t_b < t_best;
+}
+bool World3d_GroundBlocksHit(bool ground_valid, float t_ground, float t_hit, bool ground_xy_in_footprint)
+{
+    // The ground is met first (by more than rounding) and not through the world's own opening in it.
+    const float eps = WORLD3D_PICK_EPSILON * fmaxf(1.0f, t_hit);
+    return ground_valid && t_ground >= 0.0f && t_ground < t_hit - eps && !ground_xy_in_footprint;
+}bool World3d_RayToLocal(const World2d *world, Ray3d source_ray, Ray3d *out_local)
 {
     // The origin is a point (w = 1); the direction a vector (w = 0), not renormalised, so t is kept.
     Matrix4x4 to_local;
