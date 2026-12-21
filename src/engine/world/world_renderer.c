@@ -29,6 +29,7 @@
 #include "entities/entity_registry.h" // EntityRegistry_GetSprite (pulls sprite.h / texture_registry.h)
 #include "combat/launcher.h"          // Launcher_ResolveFireDirection (the aim indicator)
 #include "system/ui/ui_state.h"
+#include "system/ui_system.h" // UIState_GetContextWorld (the sun arrow)
 #include "input/drag_interaction.h"
 #include "system/frame_profiler.h" // PROFILER
 #include "system/gfx2d.h"          // Gfx_* world drawing API
@@ -324,12 +325,37 @@ static void DrawSelectionHighlightAABB(Vector2d min_corner, Vector2d size, Matri
     DrawTransformedLineV(bottom_left, min_corner, space_to_pixel, colour);
 }
 
+// Length, in world units, of the arrow the editor draws along a world's sun heading.
+#define SUN_GIZMO_LENGTH 1.5f
+// Draw the heading arrow of the context world's own Sun (the selected world, the owning world of a selected entity, or
+// the root with nothing selected), so the heading can be read and aimed in the editor. It starts at the middle of the
+// world's grid (grid_origin plus half the columns and rows along the basis vectors, so a skewed basis is handled) and
+// points along the heading in the world's own space, the space the shading uses. Nothing when that world has no Sun
+// of its own (a world lit by an ancestor's Sun shows the arrow only when the ancestor is the context).
+static void DrawSunHeadingArrow(const Universe *universe)
+{
+    World2d *world = UIState_GetContextWorld();
+    const SunComponent *sun = world ? EntityRegistry_GetSun(world->grid_space.object.id) : NULL;
+    if (!sun)
+    {
+        return;
+    }
+    const Space2d *space = &world->grid_space.space;
+    const Basis2d basis = space->frame.basis;
+    const float half_columns = 0.5f * (float)space->columns;
+    const float half_rows = 0.5f * (float)space->rows;
+    Vector2d start = {space->grid_origin.x + (half_columns * basis.u.x) + (half_rows * basis.v.x),
+                      space->grid_origin.y + (half_columns * basis.u.y) + (half_rows * basis.v.y)};
+    Vector2d tip = {start.x + (cosf(sun->heading) * SUN_GIZMO_LENGTH), start.y + (sinf(sun->heading) * SUN_GIZMO_LENGTH)};
+    DrawTransformedArrowV(start, tip, ResolveWorldToPixelMatrix(world, &universe->camera), selection_highlight_colour);
+}
 // Outline every member of the central selection set. ENTITY members are outlined from their
 // AABB in their owning world's space; WORLD members from their cached universe-space bounds.
 // CELL members are skipped in Stage 1 (documented limitation) as the draw path does not already
 // expose cell geometry; cells still participate in the set and the info-strip count. Unresolved
 // members (deleted entity, invalid world, or invalid bounds) are skipped silently. A selected entity
 // with a Launcher also gets its aim line (see DrawLauncherAimIndicator), and one with a Material its wall numbers.
+// The context world's own Sun gets its heading arrow once, whatever the selection (see DrawSunHeadingArrow).
 void WorldRenderer_DrawSelectionHighlights(Universe *universe)
 {
     if (!universe)
@@ -385,6 +411,7 @@ void WorldRenderer_DrawSelectionHighlights(Universe *universe)
                 break;
         }
     }
+    DrawSunHeadingArrow(universe);
 }
 
 // Draw the drop preview of a world drag. It calls Universe_ResolveWorldDrop with exactly the release's arguments, so
@@ -1029,8 +1056,7 @@ static void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
 // Colour of the shadow an airborne body (z > 0) casts: its footprint on the ground, dark and translucent.
 static const ColourRgba entity_shadow_colour = {0, 0, 0, 70};
 
-// Length, in world units, of the arrow a light entity draws toward its sun.
-#define SUN_GIZMO_LENGTH 1.5f
+
 
 // How an entity's body is drawn.
 typedef enum EntityDrawKind
@@ -1440,12 +1466,11 @@ static void DrawEntityShadow(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pi
                               space_to_pixel_mtx, entity_shadow_colour, entity_shadow_colour, 1.0f, NULL, 0.0f);
 }
 
-// Draw an entity's editor marks: the sun arrow or point-light reach of a light entity, and the debug gizmos (hull, AABB,
-// axes). They stay on the ground, where physics tests the body, except a raised point light's height line.
+// Draw an entity's editor marks: the point-light reach of a light entity, and the debug gizmos (hull, AABB, axes). They
+// stay on the ground, where physics tests the body, except a raised point light's height line.
 static void DrawEntityGizmos(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx, Vector3d height_column)
 {
-    // A sun shows which way it points: an arrow from the entity toward the light, so the heading can be read and aimed
-    // in the editor. A point light shows how far it reaches on the ground: a circle in its own colour, sqrt(r^2 - h^2)
+    // A point light shows how far it reaches on the ground: a circle in its own colour, sqrt(r^2 - h^2)
     // across for a light h up (none when it is too high to reach the ground), and, raised, a line up to the light.
     const LightComponent *entity_light = EntityRegistry_GetLight(newtonoid->id);
     if (entity_light && entity_light->type == LIGHT_TYPE_POINT)
@@ -1477,12 +1502,7 @@ static void DrawEntityGizmos(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pi
             Gfx_DrawCircle(top, 3.0f, reach_colour);
         }
     }
-    else if (entity_light)
-    {
-        Vector2d sun_tip = {newtonoid->anchor_position.x + (cosf(entity_light->heading) * SUN_GIZMO_LENGTH),
-                            newtonoid->anchor_position.y + (sinf(entity_light->heading) * SUN_GIZMO_LENGTH)};
-        DrawTransformedArrowV(newtonoid->anchor_position, sun_tip, space_to_pixel_mtx, newtonoid->line_colour);
-    }
+
 
     Vector2d world_vertices[MAX_SHAPE_VERTICES];
     int vertices_count = (int)newtonoid->surface.surface_vectors.count;
