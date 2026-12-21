@@ -236,6 +236,15 @@ AmbienceComponent *EntityRegistry_GetAmbience(EntityId entity_id);
 // Remove the AmbienceComponent from an EntityId. Returns false if none was attached.
 bool EntityRegistry_RemoveAmbience(EntityId entity_id);
 
+// Attach a SunComponent to an EntityId (a world's id: see EntityComponent_AppliesTo). Returns false if invalid or
+// already attached.
+bool EntityRegistry_AttachSun(EntityId entity_id, const SunComponent *sun);
+
+// Retrieve the SunComponent attached to an EntityId, or NULL if not attached.
+SunComponent *EntityRegistry_GetSun(EntityId entity_id);
+
+// Remove the SunComponent from an EntityId. Returns false if none was attached.
+bool EntityRegistry_RemoveSun(EntityId entity_id);
 // Attach a MeshComponent to an EntityId (a 3D body's id: see EntityComponent_AppliesTo). Returns false if invalid or
 // already attached.
 bool EntityRegistry_AttachMesh(EntityId entity_id, const MeshComponent *mesh);

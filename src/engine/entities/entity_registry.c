@@ -63,6 +63,7 @@ typedef struct EntityRegistry
     ComponentStore light_components;
     ComponentStore material_components;
     ComponentStore ambience_components;
+    ComponentStore sun_components;
     ComponentStore mesh_components;
     bool is_initialised;        // Initialisation state flag.
 } EntityRegistry;
@@ -300,6 +301,7 @@ void EntityRegistry_Init(void)
         ComponentStore_Init(&registry.light_components, sizeof(LightComponent), 8) &&
         ComponentStore_Init(&registry.material_components, sizeof(MaterialComponent), 8) &&
         ComponentStore_Init(&registry.ambience_components, sizeof(AmbienceComponent), 4) &&
+        ComponentStore_Init(&registry.sun_components, sizeof(SunComponent), 4) &&
         ComponentStore_Init(&registry.mesh_components, sizeof(MeshComponent), 4);
 
     if (!component_stores_ready)
@@ -319,6 +321,7 @@ void EntityRegistry_Init(void)
         ComponentStore_Clear(&registry.light_components);
         ComponentStore_Clear(&registry.material_components);
         ComponentStore_Clear(&registry.ambience_components);
+        ComponentStore_Clear(&registry.sun_components);
         ComponentStore_Clear(&registry.mesh_components);
         ClearSlotMap(&registry.id_slots);
         return;
@@ -350,6 +353,7 @@ void EntityRegistry_Shutdown(void)
     ComponentStore_Clear(&registry.light_components);
     ComponentStore_Clear(&registry.material_components);
     ComponentStore_Clear(&registry.ambience_components);
+    ComponentStore_Clear(&registry.sun_components);
     ComponentStore_Clear(&registry.mesh_components);
     registry.is_initialised = false;
 }
@@ -625,6 +629,8 @@ bool EntityRegistry_AttachComponent(EntityId entity_id, EntityComponentType type
         return EntityRegistry_AttachMaterial(entity_id, (const MaterialComponent *)component_data);
     case ENTITY_COMPONENT_AMBIENCE:
         return EntityRegistry_AttachAmbience(entity_id, (const AmbienceComponent *)component_data);
+    case ENTITY_COMPONENT_SUN:
+        return EntityRegistry_AttachSun(entity_id, (const SunComponent *)component_data);
     case ENTITY_COMPONENT_MESH:
         return EntityRegistry_AttachMesh(entity_id, (const MeshComponent *)component_data);
     case ENTITY_COMPONENT_NONE:
@@ -666,6 +672,8 @@ void *EntityRegistry_GetComponent(EntityId entity_id, EntityComponentType type)
         return (void *)EntityRegistry_GetMaterial(entity_id);
     case ENTITY_COMPONENT_AMBIENCE:
         return (void *)EntityRegistry_GetAmbience(entity_id);
+    case ENTITY_COMPONENT_SUN:
+        return (void *)EntityRegistry_GetSun(entity_id);
     case ENTITY_COMPONENT_MESH:
         return (void *)EntityRegistry_GetMesh(entity_id);
     case ENTITY_COMPONENT_NONE:
@@ -707,6 +715,8 @@ bool EntityRegistry_RemoveComponent(EntityId entity_id, EntityComponentType type
         return EntityRegistry_RemoveMaterial(entity_id);
     case ENTITY_COMPONENT_AMBIENCE:
         return EntityRegistry_RemoveAmbience(entity_id);
+    case ENTITY_COMPONENT_SUN:
+        return EntityRegistry_RemoveSun(entity_id);
     case ENTITY_COMPONENT_MESH:
         return EntityRegistry_RemoveMesh(entity_id);
     case ENTITY_COMPONENT_NONE:
@@ -1470,6 +1480,37 @@ bool EntityRegistry_RemoveAmbience(EntityId entity_id)
     return ComponentStore_Remove(&registry.ambience_components, entity_id);
 }
 
+// ============================================================================
+// Component Accessors - Sun Component
+// ============================================================================
+
+// Attach a SunComponent to an EntityId (a world's). Returns false if invalid or already attached.
+// No lifecycle hook: a sun is plain visual data.
+bool EntityRegistry_AttachSun(EntityId entity_id, const SunComponent *sun)
+{
+    return registry.is_initialised && SunComponent_IsValid(sun) && EntityRegistry_IsIdActive(entity_id) &&
+           ComponentStore_Attach(&registry.sun_components, entity_id, sun);
+}
+
+// Retrieve the SunComponent attached to an EntityId, or NULL if not attached.
+SunComponent *EntityRegistry_GetSun(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return NULL;
+    }
+    return (SunComponent *)ComponentStore_Get(&registry.sun_components, entity_id);
+}
+
+// Remove the SunComponent from an EntityId. Returns false if none was attached.
+bool EntityRegistry_RemoveSun(EntityId entity_id)
+{
+    if (!registry.is_initialised || !EntityRegistry_IsIdActive(entity_id))
+    {
+        return false;
+    }
+    return ComponentStore_Remove(&registry.sun_components, entity_id);
+}
 // ============================================================================
 // Component Accessors - Mesh Component
 // ============================================================================

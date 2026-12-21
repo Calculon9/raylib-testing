@@ -46,6 +46,7 @@ _Static_assert(sizeof(LightComponent) == 40, "LightComponent changed: update the
 _Static_assert(sizeof(MaterialSlot) == 32, "MaterialSlot changed: update the scene codec");
 _Static_assert(sizeof(MaterialComponent) == 136, "MaterialComponent changed: update the scene codec");
 _Static_assert(sizeof(AmbienceComponent) == 8, "AmbienceComponent changed: update the scene codec");
+_Static_assert(sizeof(SunComponent) == 16, "SunComponent changed: update the scene codec");
 _Static_assert(sizeof(MeshComponent) == 48, "MeshComponent changed: update the scene codec");
 
 // Outcome of parsing one component object.
@@ -837,6 +838,36 @@ static SceneParseResult Scene_ParseAmbience(SceneLoadCtx *ctx, const cJSON *json
     return AmbienceComponent_Initialise(&out->data.ambience, &params) ? SCENE_PARSE_OK : SCENE_PARSE_DROP;
 }
 
+// Write a sun body (a world's directional light; heading in radians, as stored).
+static void Scene_WriteSun(SceneWriteCtx *ctx, const void *data)
+{
+    const SunComponent *sun = (const SunComponent *)data;
+    SceneWrite_Printf(ctx, "{\"heading\":");
+    SceneWrite_Float(ctx, sun->heading);
+    SceneWrite_Printf(ctx, ",\"elevation\":");
+    SceneWrite_Float(ctx, sun->elevation);
+    SceneWrite_Printf(ctx, ",\"strength\":");
+    SceneWrite_Float(ctx, sun->strength);
+    SceneWrite_Printf(ctx, ",\"ambient\":");
+    SceneWrite_Float(ctx, sun->ambient);
+    SceneWrite_Printf(ctx, "}");
+}
+
+// Parse a sun. A missing key takes the default; a value outside its range drops the component. (Files saved before
+// elevation existed are given an elevation by the schema 2 to 3 migration, so the parser needs no special case.)
+static SceneParseResult Scene_ParseSun(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
+                                       EntityComponent *out)
+{
+    (void)ctx;
+    (void)set;
+    SunComponentParams params = SunComponent_DefaultParams();
+    SCENE_REQUIRE(SceneJson_Float(json, "heading", &params.heading, params.heading));
+    SCENE_REQUIRE(SceneJson_Float(json, "elevation", &params.elevation, params.elevation));
+    SCENE_REQUIRE(SceneJson_Float(json, "strength", &params.strength, params.strength));
+    SCENE_REQUIRE(SceneJson_Float(json, "ambient", &params.ambient, params.ambient));
+    return SunComponent_Initialise(&out->data.sun, &params) ? SCENE_PARSE_OK : SCENE_PARSE_DROP;
+}
+
 //----------------------------------------------------------------------------------
 // Mesh
 //----------------------------------------------------------------------------------
@@ -976,6 +1007,7 @@ static const SceneComponentCodec s_codecs[] = {
     [ENTITY_COMPONENT_MATERIAL] = {"material", Scene_WriteMaterial, Scene_ParseMaterial, Scene_BindMaterial},
     [ENTITY_COMPONENT_AMBIENCE] = {"ambience", Scene_WriteAmbience, Scene_ParseAmbience, NULL},
     [ENTITY_COMPONENT_MESH] = {"mesh", Scene_WriteMesh, Scene_ParseMesh, Scene_BindMesh},
+    [ENTITY_COMPONENT_SUN] = {"sun", Scene_WriteSun, Scene_ParseSun, NULL},
 };
 // Every component type needs a row (a new type added to the enum fails the build here until it has one).
 _Static_assert(sizeof(s_codecs) / sizeof(s_codecs[0]) == ENTITY_COMPONENT_MAX + 1,

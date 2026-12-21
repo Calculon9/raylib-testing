@@ -861,6 +861,7 @@ static const void *AttachPayload(const EntityComponent *component)
     case ENTITY_COMPONENT_LIGHT:
     case ENTITY_COMPONENT_MATERIAL:
     case ENTITY_COMPONENT_AMBIENCE:
+    case ENTITY_COMPONENT_SUN:
     case ENTITY_COMPONENT_MESH:
         return &component->data;
     default:
