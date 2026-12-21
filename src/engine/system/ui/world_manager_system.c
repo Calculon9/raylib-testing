@@ -58,6 +58,7 @@ typedef struct WMTargets
     bool from_context;      // True when no world / cell is selected and the context world is shown
     bool is_root;           // True when the single shown world is the root world
     bool is_3d;             // True when the shown (primary) world is a 3D world
+    bool cells_3d;          // True when the shown kind is cells and EVERY selected cell belongs to a 3D world
     int world_count;        // Worlds in the SelectionSet
     int cell_count;         // Cells in the SelectionSet
 } WMTargets;
@@ -74,6 +75,7 @@ typedef struct WMLayoutSignature
     int deletable;
     bool is_root;
     bool is_3d; // The primary world's engine: the 3D-only fields (vector3 Origin, Gravity, Z scale) show only for a 3D world
+    bool cells_3d; // Every selected cell is in a 3D world: the 2D-only cell fields and flags are hidden
 } WMLayoutSignature;
 
 static WMLayoutSignature s_wm_signature = {0};
@@ -104,6 +106,8 @@ typedef struct WorldManagerUI
     UIElement *new_rows_3d[2];      // NEW view rows shown only while the 3D engine chip is lit: vector3 Spawn, Z scale
     UIElement *new_gravity_field;   // The NEW view's one vector3 Gravity (both chips use it; x is locked while the 2D chip is lit)
     UIElement *cell_fields[2];      // warp u, warp v (lockable)
+    UIElement *cell_rows_2d[4];     // CELL rows a 3D world's cells do not use: value, fill, warp u, warp v (hidden for 3D cells)
+    UIElement *cell_flags_2d[3];    // CELL flag buttons a 3D world does not honour: walkable, hazard, spawn (only SOLID counts in 3D)
 } WorldManagerUI;
 
 static WorldManagerUI s_wm_ui = {0};
@@ -180,6 +184,25 @@ static void WorldManager_ResolveTargets(WMTargets *out)
     const World2d *primary_world =
         (out->kind == TARGET_KIND_WORLD) ? Universe_GetWorldById(&G_Universe, out->primary.as.world_id) : NULL;
     out->is_3d = primary_world && primary_world->kind == WORLD_KIND_3D;
+
+    // Cells of 3D worlds: the 3D engine reads only a cell's presence, SOLID flag and tile (colour / texture), so the
+    // 2D-only cell fields hide when every selected cell is in a 3D world (a mixed selection keeps them, for its 2D cells).
+    if (out->kind == TARGET_KIND_CELL && out->cell_count > 0)
+    {
+        bool all_3d = true;
+        const int selected = SelectionSet_Count();
+        for (int i = 0; i < selected && all_3d; i++)
+        {
+            TargetRef ref;
+            if (!SelectionSet_Get(i, &ref) || ref.kind != TARGET_KIND_CELL)
+            {
+                continue;
+            }
+            const World2d *cell_world = Universe_GetWorldById(&G_Universe, ref.as.cell.world_id);
+            all_3d = cell_world && cell_world->kind == WORLD_KIND_3D;
+        }
+        out->cells_3d = all_3d;
+    }
 }
 
 // The primary shown world, or NULL when the panel shows cells or the ref is stale.
@@ -1156,6 +1179,16 @@ static void WorldManager_RegisterElements(UIElement *root)
 
     s_wm_ui.cell_fields[0] = WorldManager_Find(root, "wm_cell_warp_u");
     s_wm_ui.cell_fields[1] = WorldManager_Find(root, "wm_cell_warp_v");
+    // The rows (a field's parent) and flag buttons that only the 2D engine uses, hidden for cells of a 3D world.
+    static const char *const cell_row_ids[4] = {"wm_cell_value", "wm_cell_fill", "wm_cell_warp_u", "wm_cell_warp_v"};
+    for (int i = 0; i < 4; i++)
+    {
+        UIElement *field = WorldManager_Find(root, cell_row_ids[i]);
+        s_wm_ui.cell_rows_2d[i] = field ? field->parent : NULL;
+    }
+    s_wm_ui.cell_flags_2d[0] = WorldManager_Find(root, "wm_cell_walkable");
+    s_wm_ui.cell_flags_2d[1] = WorldManager_Find(root, "wm_cell_hazard");
+    s_wm_ui.cell_flags_2d[2] = WorldManager_Find(root, "wm_cell_spawn");
     WorldManager_SetPrecision(WorldManager_Find(root, "wm_cell_value"), 1);
     WorldManager_SetPrecision(WorldManager_Find(root, "wm_cell_fill"), 1);
 
@@ -1314,6 +1347,15 @@ static void WorldManager_ApplyLayout(const WMTargets *targets, int deletable)
     {
         SetEnabledState(s_wm_ui.rows_3d[i], targets->is_3d);
     }
+    // Cells of a 3D world: hide the fields and flags only the 2D engine uses (value, fill, warp, walkable, hazard, spawn).
+    for (size_t i = 0; i < ARRAY_COUNT(s_wm_ui.cell_rows_2d); i++)
+    {
+        SetEnabledState(s_wm_ui.cell_rows_2d[i], !targets->cells_3d);
+    }
+    for (size_t i = 0; i < ARRAY_COUNT(s_wm_ui.cell_flags_2d); i++)
+    {
+        SetEnabledState(s_wm_ui.cell_flags_2d[i], !targets->cells_3d);
+    }
     UpdateUISpace(s_wm_panel->root, s_wm_panel->seed_box); // A shown or hidden row changes the layout
 
     // Value fields are read-only in multi-select (and for the root world); the notes say so.
@@ -1400,6 +1442,7 @@ void DrawWorldManagerSystem(void)
     signature.deletable = WorldManager_CollectDeletableWorlds(&s_wm_targets, deletable_indices, UNIVERSE_MAX_WORLDS);
     signature.is_root = s_wm_targets.is_root;
     signature.is_3d = s_wm_targets.is_3d;
+    signature.cells_3d = s_wm_targets.cells_3d;
     if (!s_wm_signature_valid || memcmp(&signature, &s_wm_signature, sizeof(signature)) != 0)
     {
         s_wm_signature = signature;
