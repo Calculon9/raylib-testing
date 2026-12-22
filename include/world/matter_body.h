@@ -24,6 +24,7 @@ hull's volume, not the cells'.
 #include <stdbool.h>
 #include "entities/entity_id.h"
 #include "physics/body3d.h"
+struct World2d;
 // Tuning of how impacts remove matter (the destruction step reads these; kept here so they are tuned in one place).
 #define MATTER_HIT_MIN_SPEED 3.0f       // Closing speed (units per second) below which a touch is harmless
 #define MATTER_SHATTER_GAIN 1.5f        // How much brittleness widens the damaged radius
@@ -53,4 +54,18 @@ bool MatterBody_BakeToPieces(EntityId id);
 // shape exactly, coarser loses detail by the half-volume rule) and the body rebuilt. False (nothing changed) for a body
 // that is not matter, a size outside the range, or a result that is too large or has no matter.
 bool MatterBody_SetCellSize(EntityId id, float cell_size);
+// Knock matter off the body `id` of the 3D world `world`: every cell whose centre lies within `radius` of `centre`
+// (world-local) goes, the edge roughened deterministically from the cell's index by the substance's brittleness
+// (a brittle edge is ragged, so a scene replays the same), then cells the break leaves hanging loose by the substance's
+// cohesion (one pass, no cascade). What is left is split into its 6-connected islands: the largest stays the body (same
+// id; its collider, mass and centre are derived again), each other island of at least 4 cells becomes a new matter body
+// with its own derived collider and mass, and one of 3 or fewer cells becomes particles. The removed matter is grouped
+// the same way: 1 to 3 cells make one particle each, more become a debris body (registered in the world's debris ring,
+// which removes the oldest when full). A new body keeps the parent's pose, look, flags (except STATIC and PINNED, so a
+// piece cut from an anchored wall falls) and velocity at its own centre; debris is also kicked along `outward` (a unit
+// direction) at `kick` units per second. A body left with no cells is removed. Bodies of the world are added and
+// removed here, so a Body3d pointer held by the caller is stale afterwards (fetch it again by id). Returns the number of
+// cells removed (0 for a body that is not matter or a break that reached nothing).
+int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centre, float radius, Vector3d outward,
+                              float kick);
 #endif // MATTER_BODY_H

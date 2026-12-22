@@ -1161,6 +1161,50 @@ static void DrawMatterBody3d(const Body3d *body, MatterGrid *grid)
     }
 }
 static float BodyReach3d(const Body3d *body); // Defined with the sun's map code below
+// The debris particles of a 3D world (matter knocked off destructible bodies): each a small axis-aligned cube in the body's
+// fill colour, lit by `light`, fading out over the last part of its life (MatterDebris_Alpha). Particles cast no shadow, so
+// a shadow pass draws none.
+static void DrawMatterParticles3d(const World3d *world3d, const SceneLight *light)
+{
+    const MatterWorld3d *matter = &world3d->matter;
+    if (matter->particle_count == 0 || Gfx3d_InShadowPass())
+    {
+        return;
+    }
+    Gfx3d_SetLight(light);
+    // The cube's faces: the outward axis (0 x, 1 y, 2 z) with its sign; the other two axes span the face.
+    for (int i = 0; i < matter->particle_count; i++)
+    {
+        const MatterParticle *particle = MatterDebris_ParticleAt(matter, i);
+        ColourRgba colour = particle->colour;
+        colour.a = (unsigned char)((float)colour.a * MatterDebris_Alpha(particle));
+        const float centre[3] = {particle->position.x, particle->position.y, particle->position.z};
+        for (int face = 0; face < 6; face++)
+        {
+            const int axis = face / 2;
+            const float sign = (face % 2 == 0) ? 1.0f : -1.0f;
+            const int axis_u = (axis + 1) % 3;
+            const int axis_v = (axis + 2) % 3;
+            float normal_axis[3] = {0.0f, 0.0f, 0.0f};
+            normal_axis[axis] = sign;
+            const Vector3d normal = {normal_axis[0], normal_axis[1], normal_axis[2]};
+            // The quad's corners in turn (a square on the face's plane), then two triangles.
+            static const float corner_u[4] = {-1.0f, 1.0f, 1.0f, -1.0f};
+            static const float corner_v[4] = {-1.0f, -1.0f, 1.0f, 1.0f};
+            Gfx3dVertex corners[4];
+            for (int k = 0; k < 4; k++)
+            {
+                float point[3];
+                point[axis] = centre[axis] + (sign * particle->half_size);
+                point[axis_u] = centre[axis_u] + (corner_u[k] * particle->half_size);
+                point[axis_v] = centre[axis_v] + (corner_v[k] * particle->half_size);
+                corners[k] = (Gfx3dVertex){{point[0], point[1], point[2]}, normal, colour, {0.0f, 0.0f}};
+            }
+            Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &corners[0], &corners[1], &corners[2]);
+            Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &corners[0], &corners[2], &corners[3]);
+        }
+    }
+}
 
 // Every body of a 3D world, in the world's lighting; a selected one (in the selection set) is outlined in the
 // selection colour.
@@ -1277,6 +1321,7 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
             }
         }
     }
+    DrawMatterParticles3d(world3d, light); // After the bodies, in the world's own lighting
 }
 
 // ---- Object gizmos (the toolbar's axes, hull, AABB and collision toggles, object_gizmos.h) ---------------------------

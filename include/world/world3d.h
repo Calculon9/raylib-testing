@@ -55,6 +55,7 @@ contact's key names both pieces, so warm starting follows each piece while a tou
 #include "math/coordinate_space.h" // Space2d (the grid the static world is built from)
 #include "collections/linear_array.h" // LArray (bodies, contacts, touches, events)
 #include "entities/entity_components.h" // EntityComponentType (the body side of component lifecycles)
+#include "world/matter_debris.h" // MatterWorld3d (the destructible matter bodies' particles, debris and hits)
 
 struct World2d;
 struct Universe;
@@ -156,6 +157,7 @@ typedef struct World3d
     float origin_z;            // Root height of local z = 0 (negative: sunken below the root floor); default 0
     float scale_z;             // Multiplier on |basis u| for heights (effective z scale = |u| * scale_z); default 1
     float gravity_x;           // The x component of this world's gravity (the 2D world has none); default 0. Set only through World3d_SetGravityX
+    MatterWorld3d matter;      // Debris particles, debris bodies and the destruction step's hits (world/matter_debris.h)
 } World3d;
 // The limits World3d_SetScaleZ clamps to (a z scale outside them is not a sensible placement).
 #define WORLD3D_SCALE_Z_MIN 0.01f

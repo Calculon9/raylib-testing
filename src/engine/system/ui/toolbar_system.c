@@ -34,6 +34,8 @@ input.
 #include "math/helpers.h"                // GetRandomFloat
 #include "physics/body3d.h"              // Body3d / Body3d_Wake (nudging a 3D body)
 #include "world/world3d.h"               // World3d_BodyOfId
+#include "world/matter_body.h"           // MATTER_NUDGE_GRACE
+#include "system/entities/matter_system.h" // MatterSystem_Exempt (a nudged body is not damaged)
 #include "system/graphics_settings.h"    // GraphicsSettings_Get (the Nudge strength)
 #include "system/ui/tool_options.h"      // ToolOptions_OpenNudge (the button's right-click)
 #include "entities/entity_catalogue.h"   // Catalogue_GetId (spawn hint prefab name)
@@ -58,12 +60,14 @@ static ViewHostSystem *toolbar = NULL;
 // inverse mass) and returns whether it nudged one.
 static bool NudgeBody3d(EntityId id, float strength)
 {
-    Body3d *body = World3d_BodyOfId(id, NULL);
+    World2d *world = NULL;
+    Body3d *body = World3d_BodyOfId(id, &world);
     if (!body || body->inv_mass <= 0.0f)
     {
         return false;
     }
     Undo_NoteEdit(); // A nudge is undoable (the click's press snapshot)
+    MatterSystem_Exempt(world, id, MATTER_NUDGE_GRACE); // The hop it causes must not break a matter body
     Body3d_Wake(body); // A sleeping body would otherwise ignore the change
     const float angle = GetRandomFloat(0.0f, 2.0f * PI);
     const float up = GetRandomFloat(0.0f, 1.0f);           // The direction's z part
