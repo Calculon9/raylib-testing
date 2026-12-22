@@ -1097,6 +1097,76 @@ static InputRouteResult TryHandleEntityDragRelease(const InputFrame *input,
     return prior_result;
 }
 
+// The screen quadrilateral a world's universe-space bounds (its footprint, as the selection outline draws it) project to
+// when the world is drawn at root height `floor_z`: the four bounds corners through the camera, in order round the box.
+// False when a corner is on or behind the camera, so the world has no usable outline this frame.
+static bool WorldFootprintPixels(const World2d *world, float floor_z, Vector2d out[4])
+{
+    const Vector2d low = world->bounds.col1;
+    const Vector2d high = world->bounds.col2;
+    const Vector2d corners[4] = {low, {high.x, low.y}, high, {low.x, high.y}};
+    for (int i = 0; i < 4; i++)
+    {
+        bool in_front = false;
+        out[i] = Camera_ProjectPoint3d(&G_Universe.camera, (Vector3d){corners[i].x, corners[i].y, floor_z},
+                                       game_viewport.tunnel.source_to_dest_mtx, &in_front);
+        if (!in_front)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Whether a convex quadrilateral `quad` (four screen points in order, either winding) overlaps the axis-aligned
+// rectangle [low, high]. Separating-axis test: the quadrilateral and the rectangle overlap unless some axis (one of the
+// rectangle's two, or the normal of one of the quadrilateral's edges) puts their shadows apart.
+static bool QuadOverlapsRect(const Vector2d quad[4], Vector2d low, Vector2d high)
+{
+    const Vector2d rect[4] = {low, {high.x, low.y}, high, {low.x, high.y}};
+    Vector2d axes[6] = {{1.0f, 0.0f}, {0.0f, 1.0f}};
+    for (int i = 0; i < 4; i++)
+    {
+        const Vector2d edge = {quad[(i + 1) % 4].x - quad[i].x, quad[(i + 1) % 4].y - quad[i].y};
+        axes[2 + i] = (Vector2d){-edge.y, edge.x}; // The edge's normal (its length does not matter for an overlap test)
+    }
+    for (int a = 0; a < 6; a++)
+    {
+        float quad_min = INFINITY, quad_max = -INFINITY, rect_min = INFINITY, rect_max = -INFINITY;
+        for (int i = 0; i < 4; i++)
+        {
+            const float q = (quad[i].x * axes[a].x) + (quad[i].y * axes[a].y);
+            const float r = (rect[i].x * axes[a].x) + (rect[i].y * axes[a].y);
+            quad_min = fminf(quad_min, q);
+            quad_max = fmaxf(quad_max, q);
+            rect_min = fminf(rect_min, r);
+            rect_max = fmaxf(rect_max, r);
+        }
+        if (quad_max < rect_min || rect_max < quad_min)
+        {
+            return false; // A gap on this axis: no overlap
+        }
+    }
+    return true;
+}
+
+// Whether `point` lies inside (or on) the convex quadrilateral `quad` (four screen points in order, either winding): on
+// the same side of every edge, whichever way the quadrilateral winds.
+static bool PointInQuad(Vector2d point, const Vector2d quad[4])
+{
+    bool any_positive = false;
+    bool any_negative = false;
+    for (int i = 0; i < 4; i++)
+    {
+        const Vector2d from = quad[i];
+        const Vector2d to = quad[(i + 1) % 4];
+        const float side = ((to.x - from.x) * (point.y - from.y)) - ((to.y - from.y) * (point.x - from.x));
+        any_positive = any_positive || side > 0.0f;
+        any_negative = any_negative || side < 0.0f;
+    }
+    return !(any_positive && any_negative);
+}
+
 // Commit a marquee box selection into the central Stage 1 SelectionSet. The marquee is captured
 // in screen pixels; both corners are converted through the existing camera matrices to the
 // relevant world/universe frame (dual-space, mirroring Target_ResolveAtPoint / HandleCapturedEntityDrag).
@@ -1147,15 +1217,36 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
     // all four corners means holding the whole rectangle.
     Vector2d rect_corners[4] = {uni_rect.col1, uni_rect.col2, {uni_rect.col1.x, uni_rect.col2.y},
                                 {uni_rect.col2.x, uni_rect.col1.y}};
+    // The marquee as drawn, in screen pixels: a raised 3D world (drawn lifted in the tilted 3D view) is tested here, on
+    // the outline it is drawn with, not on the ground under its footprint, which is somewhere else on screen.
+    const Vector2d pixel_a = ctx->pointer_state.initial_pos;
+    const Vector2d pixel_b = ctx->pointer_state.current_pos;
+    const Vector2d pixel_low = {fminf(pixel_a.x, pixel_b.x), fminf(pixel_a.y, pixel_b.y)};
+    const Vector2d pixel_high = {fmaxf(pixel_a.x, pixel_b.x), fmaxf(pixel_a.y, pixel_b.y)};
+    const Vector2d pixel_corners[4] = {pixel_low, {pixel_high.x, pixel_low.y}, pixel_high, {pixel_low.x, pixel_high.y}};
     EntityId inner_id = INVALID_ENTITY_ID;
     int inner_depth = 1; // Nested worlds are depth 1 or more; a broken chain (-1) never wins.
     for (int i = 0; i < world_count; i++)
     {
         World2d *w = Universe_GetWorld(&G_Universe, i);
         bool contains_all = w != NULL;
-        for (int c = 0; contains_all && c < 4; c++)
+        const float floor_z = w ? ResolveWorldFloorHeight(w, &G_Universe.camera) : 0.0f;
+        if (contains_all && floor_z != 0.0f)
         {
-            contains_all = Universe_WorldContainsRootPoint(w, rect_corners[c], NULL);
+            // A raised world: all four marquee corners inside its drawn outline.
+            Vector2d outline[4];
+            contains_all = w->bounds_valid && WorldFootprintPixels(w, floor_z, outline);
+            for (int c = 0; contains_all && c < 4; c++)
+            {
+                contains_all = PointInQuad(pixel_corners[c], outline);
+            }
+        }
+        else
+        {
+            for (int c = 0; contains_all && c < 4; c++)
+            {
+                contains_all = Universe_WorldContainsRootPoint(w, rect_corners[c], NULL);
+            }
         }
         int depth = contains_all ? Universe_GetDepth(&G_Universe, w->grid_space.object.id) : -1;
         if (contains_all && depth >= inner_depth)
@@ -1176,7 +1267,17 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
         {
             continue; // The marquee lies inside a world: only that world (and its entities) is selected.
         }
-        if (!AABB2d_Overlaps(uni_rect, w->bounds))
+        const float floor_z = ResolveWorldFloorHeight(w, &G_Universe.camera);
+        if (floor_z != 0.0f)
+        {
+            // A raised world is hit where it is drawn: its outline on screen against the marquee in pixels.
+            Vector2d outline[4];
+            if (!WorldFootprintPixels(w, floor_z, outline) || !QuadOverlapsRect(outline, pixel_low, pixel_high))
+            {
+                continue;
+            }
+        }
+        else if (!AABB2d_Overlaps(uni_rect, w->bounds))
         {
             continue;
         }
