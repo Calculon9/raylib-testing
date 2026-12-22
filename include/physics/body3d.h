@@ -270,6 +270,16 @@ Vector3d Body3d_ConvexFaceNormal(const Body3dConvex *convex, int face);
 // The box round every piece of the body, in its own axes (from its centre of mass).
 void Body3d_LocalBounds(const Body3d *body, Vector3d *out_min, Vector3d *out_max);
 
+// Whether `point` (in the body's axes, from its centre of mass) is inside the piece at rest: within a sphere's radius,
+// a box's half extents, a hull's footprint and height, or all the face planes of a convex solid. The edge counts as
+// inside. False for a convex piece whose solid is gone.
+bool Body3d_PieceContains(const Body3dPiece *piece, Vector3d point);
+
+// How far the centre of mass moved, in the body's axes, when `made` was produced from `params` by Body3d_MakeInPlace
+// (the pieces were measured again from the new centre of mass, so the params' frame shifts by this much). What a
+// frame fixed to the body's old origin (a render mesh, a matter grid's origin) subtracts to stay where it was.
+Vector3d Body3d_CentreShift(const Body3dParams *params, const Body3d *made);
+
 // Scale the shape of `params` by `scale` along the body's axes (each > 0): every piece's offset, and its size along
 // the body axes it lies on (a piece turned off the body's axes is scaled by the body scale seen along its own axes, so
 // a piece turned by a quarter turn is scaled exactly and one turned in between closely; a sphere takes the mean of

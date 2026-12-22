@@ -254,6 +254,16 @@ MeshComponent *EntityRegistry_GetMesh(EntityId entity_id);
 
 // Remove the MeshComponent from an EntityId. Returns false if none was attached.
 bool EntityRegistry_RemoveMesh(EntityId entity_id);
+// Attach a MatterComponent to an EntityId (a 3D body's id). Returns false if invalid, already attached, or the body has a
+// mesh (and EntityRegistry_AttachMesh refuses a body that has this).
+bool EntityRegistry_AttachMatter(EntityId entity_id, const MatterComponent *matter);
+// Retrieve the MatterComponent attached to an EntityId, or NULL if not attached.
+MatterComponent *EntityRegistry_GetMatter(EntityId entity_id);
+// Remove the MatterComponent from an EntityId. Returns false if none was attached. Its grid is left to the caller or the
+// grid store's collection.
+bool EntityRegistry_RemoveMatter(EntityId entity_id);
+// Mark the grid of every matter component as held (between MatterGrid_BeginCollect and MatterGrid_EndCollect).
+void EntityRegistry_MarkMatterGrids(void);
 
 // Copy the ids of every entity carrying a light into out_ids (up to capacity); returns the total count, which can exceed
 // capacity. Used to find the light that applies to a world.

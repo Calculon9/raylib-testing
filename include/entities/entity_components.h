@@ -16,6 +16,7 @@
 #include "entities/ambience.h"
 #include "entities/sun.h"
 #include "entities/mesh.h"
+#include "entities/matter.h"
 #include "entities/entity_id.h"
 
 // ============================================================================
@@ -97,11 +98,12 @@ typedef enum EntityComponentType
     ENTITY_COMPONENT_MATERIAL = 13, // Texture slots covering the entity's surfaces (see MaterialComponent).
     ENTITY_COMPONENT_AMBIENCE = 14, // A world's ambient light: darkness and colour (see AmbienceComponent).
     ENTITY_COMPONENT_MESH = 15,     // A 3D body's render mesh, drawn in place of its shape (see MeshComponent).
-    ENTITY_COMPONENT_SUN = 16       // A world's directional light: heading, elevation, strength (see SunComponent).
+    ENTITY_COMPONENT_SUN = 16,      // A world's directional light: heading, elevation, strength (see SunComponent).
+    ENTITY_COMPONENT_MATTER = 17    // A 3D body made of destructible matter cells; its collider and mass derive from them (see MatterComponent).
 } EntityComponentType;
 
 // Highest valid component type, for iteration bounds (e.g. EntityRegistry_Describe).
-#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_SUN
+#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_MATTER
 
 // What a component can be attached to: a plain 2D entity, a world (its EntityId), a 3D body (world3d.h), or a mix.
 typedef enum EntityComponentTarget
@@ -121,7 +123,8 @@ typedef enum EntityComponentTarget
 // body takes none of them; an EXTRUSION an
 // entity already had stays with its id as data, for when it becomes an entity again. MESH is a 3D body's render mesh
 // (in place of its shape), so only a body takes it; like EXTRUSION, one a body had stays with the id while it is an
-// entity. The COMP views list only what applies to their target (EntityRegistry_TargetOf), and
+// entity. MATTER is a 3D body's destructible cells (its collider and mass derive from them), so only a body takes it, and not with a MESH.
+// The COMP views list only what applies to their target (EntityRegistry_TargetOf), and
 // EntityRegistry_AttachComponent refuses the rest.
 static inline EntityComponentTarget EntityComponent_AppliesTo(EntityComponentType type)
 {
@@ -132,6 +135,7 @@ static inline EntityComponentTarget EntityComponent_AppliesTo(EntityComponentTyp
     case ENTITY_COMPONENT_SUN:
         return COMPONENT_TARGET_WORLD;
     case ENTITY_COMPONENT_MESH:
+    case ENTITY_COMPONENT_MATTER:
         return COMPONENT_TARGET_BODY;
     case ENTITY_COMPONENT_ROTOR:
     case ENTITY_COMPONENT_GEAR:
@@ -164,6 +168,7 @@ typedef struct EntityComponent
         AmbienceComponent ambience;
         SunComponent sun;
         MeshComponent mesh;
+        MatterComponent matter;
     } data;
 } EntityComponent;
 

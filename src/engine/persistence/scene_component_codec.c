@@ -994,6 +994,7 @@ static const SceneComponentCodec s_codecs[] = {
     [ENTITY_COMPONENT_AMBIENCE] = {"ambience", Scene_WriteAmbience, Scene_ParseAmbience, NULL},
     [ENTITY_COMPONENT_MESH] = {"mesh", Scene_WriteMesh, Scene_ParseMesh, Scene_BindMesh},
     [ENTITY_COMPONENT_SUN] = {"sun", Scene_WriteSun, Scene_ParseSun, NULL},
+    [ENTITY_COMPONENT_MATTER] = {NULL, NULL, NULL, NULL}, // Not saved yet (the codec follows with the persistence step)
 };
 // Every component type needs a row (a new type added to the enum fails the build here until it has one).
 _Static_assert(sizeof(s_codecs) / sizeof(s_codecs[0]) == ENTITY_COMPONENT_MAX + 1,

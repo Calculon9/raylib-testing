@@ -1235,6 +1235,63 @@ void Body3d_LocalBounds(const Body3d *body, Vector3d *out_min, Vector3d *out_max
     *out_max = high;
 }
 
+bool Body3d_PieceContains(const Body3dPiece *piece, Vector3d point)
+{
+    // The point in the piece's own axes.
+    const Vector3d local = Quaternion_RotateVector(Quaternion_Conjugate(piece->orientation),
+                                                   VectorDiff_3d(point, piece->offset));
+    const Vector3d h = piece->half_extents;
+    switch (piece->shape)
+    {
+    case BODY3D_SHAPE_SPHERE:
+        return VectorMagnitude_3d(local) <= h.x;
+    case BODY3D_SHAPE_BOX:
+        return fabsf(local.x) <= h.x && fabsf(local.y) <= h.y && fabsf(local.z) <= h.z;
+    case BODY3D_SHAPE_HULL:
+    {
+        // Within the height, and on the inner side of every edge of the counter-clockwise footprint.
+        if (fabsf(local.z) > h.z)
+        {
+            return false;
+        }
+        for (int i = 0; i < piece->hull_count; i++)
+        {
+            const Vector2d a = piece->hull_points[i];
+            const Vector2d b = piece->hull_points[(i + 1) % piece->hull_count];
+            if ((b.x - a.x) * (local.y - a.y) - (b.y - a.y) * (local.x - a.x) < 0.0f)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+    default:
+    {
+        // A convex solid: behind (or on) the plane of every face.
+        const Body3dConvex *solid = Body3dConvex_Get(piece->convex);
+        if (!solid)
+        {
+            return false;
+        }
+        for (int f = 0; f < solid->face_count; f++)
+        {
+            const Vector3d corner = solid->points[solid->face_index[solid->face_first[f]]];
+            if (VectorDot_3d(Body3d_ConvexFaceNormal(solid, f), VectorDiff_3d(local, corner)) > 0.0f)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+    }
+}
+
+Vector3d Body3d_CentreShift(const Body3dParams *params, const Body3d *made)
+{
+    // The body moved by the shift in the world; turned back through its orientation that is the shift in its axes.
+    return Quaternion_RotateVector(Quaternion_Conjugate(made->orientation), VectorDiff_3d(made->position, params->position));
+}
+
 bool Body3d_ScaleParams(Body3dParams *params, Vector3d scale)
 {
     if (!params || !Vector3dIsFinite(scale) || !(scale.x > 0.0f) || !(scale.y > 0.0f) || !(scale.z > 0.0f))

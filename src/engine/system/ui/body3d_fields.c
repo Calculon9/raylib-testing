@@ -316,8 +316,7 @@ bool Body3dFields_RebuildInPlace(Body3d *body, const Body3dParams *params)
     MeshComponent *mesh = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMesh(body->id) : NULL;
     if (mesh)
     {
-        const Vector3d moved = VectorDiff_3d(rebuilt.position, params->position);
-        mesh->offset = VectorDiff_3d(mesh->offset, Quaternion_RotateVector(Quaternion_Conjugate(rebuilt.orientation), moved));
+        mesh->offset = VectorDiff_3d(mesh->offset, Body3d_CentreShift(params, &rebuilt));
     }
     *body = rebuilt; // Awake (Body3d_Make makes an awake body)
     return true;

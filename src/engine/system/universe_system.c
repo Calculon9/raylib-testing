@@ -30,6 +30,7 @@ UNIVERSE SYSTEM MODULE
 #include "world/world3d.h" // 3D bodies: picking and dragging
 #include "world/world_renderer3d.h" // UniverseRenderer3d_RenderSunShadow
 #include "world/sun_shadow.h"       // SunShadow_Verify (start-up self-check)
+#include "physics/matter_grid.h"    // MatterGrid_Verify (start-up self-check)
 #include "world/point_shadow.h"     // PointShadow_Verify (start-up self-check)
 #include "editor/undo.h"   // Undo_NoteEdit (a world drag is an undo step)
 
@@ -491,6 +492,7 @@ void InitUniverseSystem(void)
     // The sun's shadow map fit: a ray test of its maths, logged once (SUN SHADOW: ...).
     SunShadow_Verify();
     PointShadow_Verify();
+    MatterGrid_Verify(); // The matter grids' islands, resampling, pieces and faces (logs MATTER GRID: ...)
 
     int initial_world_columns = (int)fmaxf(1.0f, ceilf(G_Universe.next_resolution.x));
     int initial_world_rows = (int)fmaxf(1.0f, ceilf(G_Universe.next_resolution.y));
