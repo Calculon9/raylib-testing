@@ -85,6 +85,13 @@ static bool IsSingleShape(const Body3d *body)
            fabsf(fabsf(piece->orientation.w) - 1.0f) < 1e-6f;
 }
 
+// Whether the body is a MATTER body: its pieces, mass and corners are derived from its cells (MatterBody_Rebuild), so
+// every edit of them is refused here and made through the MATTER card instead.
+static bool IsMatterBody(const Body3d *body)
+{
+    return body->id != INVALID_ENTITY_ID && EntityRegistry_GetMatter(body->id) != NULL;
+}
+
 // A piece's full size along its own axes: a box's extents, a sphere's diameter (in all three), a hull's footprint
 // reach across x and y and its height.
 static Vector3d PieceSize(const Body3dPiece *piece)
@@ -140,7 +147,21 @@ static BindingValue Body3dFields_Query(int key)
     switch ((Body3dField)key)
     {
     case BODY3D_FIELD_SHAPE:
-        if (body->piece_count > 1)
+        if (IsMatterBody(body))
+        {
+            // The collider is derived from the cells: boxes when they merge into few enough, else one hull.
+            const MatterGrid *grid = MatterGrid_Get(EntityRegistry_GetMatter(body->id)->grid);
+            if (body->pieces[0].shape == BODY3D_SHAPE_CONVEX)
+            {
+                snprintf(s_shape_text, sizeof s_shape_text, "Matter (%d cells, hull)", grid ? grid->solid_count : 0);
+            }
+            else
+            {
+                snprintf(s_shape_text, sizeof s_shape_text, "Matter (%d cells, %d %s)", grid ? grid->solid_count : 0,
+                         body->piece_count, body->piece_count == 1 ? "box" : "boxes");
+            }
+        }
+        else if (body->piece_count > 1)
         {
             snprintf(s_shape_text, sizeof s_shape_text, "Compound (%d pieces)", body->piece_count);
         }
@@ -324,7 +345,7 @@ bool Body3dFields_RebuildInPlace(Body3d *body, const Body3dParams *params)
 
 bool Body3dFields_Resize(Body3d *body, Vector3d size)
 {
-    if (!body || !(size.x > 0.0f) || !(size.y > 0.0f) || !(size.z > 0.0f))
+    if (!body || IsMatterBody(body) || !(size.x > 0.0f) || !(size.y > 0.0f) || !(size.z > 0.0f))
     {
         return false;
     }
@@ -347,7 +368,7 @@ bool Body3dFields_Resize(Body3d *body, Vector3d size)
 bool Body3dFields_SetPieceShape(Body3dShape shape)
 {
     Body3d *body = Body3dFields_SelectedBody();
-    if (!body || shape < 0 || shape >= BODY3D_SHAPE_COUNT)
+    if (!body || IsMatterBody(body) || shape < 0 || shape >= BODY3D_SHAPE_COUNT)
     {
         return false;
     }
@@ -505,7 +526,7 @@ static int CopyCorners(const Body3d *body, int piece, Vector3d out[BODY3D_MAX_CO
 
 bool Body3dFields_SetCorner(Body3d *body, int piece, int corner, Vector3d point)
 {
-    if (!body || piece < 0 || piece >= body->piece_count || corner < 0 ||
+    if (!body || IsMatterBody(body) || piece < 0 || piece >= body->piece_count || corner < 0 ||
         corner >= CornerCount(&body->pieces[piece]) || !isfinite(point.x) || !isfinite(point.y) || !isfinite(point.z))
     {
         return false;
@@ -520,7 +541,7 @@ bool Body3dFields_AddCorner(void)
 {
     Body3d *body = Body3dFields_SelectedBody();
     const int piece = Body3dFields_SelectedPiece(body);
-    const Body3dConvex *convex = body ? PieceSolid(&body->pieces[piece]) : NULL;
+    const Body3dConvex *convex = (body && !IsMatterBody(body)) ? PieceSolid(&body->pieces[piece]) : NULL;
     if (!convex || convex->point_count >= BODY3D_MAX_CONVEX_POINTS)
     {
         return false;
@@ -571,7 +592,7 @@ bool Body3dFields_RemoveCorner(void)
     Body3d *body = Body3dFields_SelectedBody();
     const int piece = Body3dFields_SelectedPiece(body);
     Vector3d corners[BODY3D_MAX_CONVEX_POINTS];
-    int count = body ? CopyCorners(body, piece, corners) : 0;
+    int count = (body && !IsMatterBody(body)) ? CopyCorners(body, piece, corners) : 0;
     if (count <= 4)
     {
         return false; // A solid needs at least four corners
@@ -594,7 +615,7 @@ bool Body3dFields_RemoveCorner(void)
 bool Body3dFields_AddPiece(void)
 {
     Body3d *body = Body3dFields_SelectedBody();
-    if (!body || body->piece_count >= BODY3D_MAX_PIECES)
+    if (!body || IsMatterBody(body) || body->piece_count >= BODY3D_MAX_PIECES)
     {
         return false;
     }
@@ -618,7 +639,7 @@ bool Body3dFields_AddPiece(void)
 bool Body3dFields_RemovePiece(void)
 {
     Body3d *body = Body3dFields_SelectedBody();
-    if (!body || body->piece_count <= 1)
+    if (!body || IsMatterBody(body) || body->piece_count <= 1)
     {
         return false; // A body keeps at least one piece
     }
@@ -642,6 +663,13 @@ static bool Body3dFields_Write(int key, BindingValue value)
 {
     Body3d *body = Body3dFields_SelectedBody();
     if (!body)
+    {
+        return false;
+    }
+    // A matter body's size, mass and pieces come from its cells: those fields refuse (the field reverts).
+    if (IsMatterBody(body) && (key >= BODY3D_FIELD_CORNER || key == BODY3D_FIELD_SIZE || key == BODY3D_FIELD_MASS ||
+                               key == BODY3D_FIELD_PIECE_SIZE || key == BODY3D_FIELD_PIECE_OFFSET ||
+                               key == BODY3D_FIELD_PIECE_TURN))
     {
         return false;
     }

@@ -474,7 +474,24 @@
                     <Textbox id="comp_note_mesh" io="readonly" surface="transparent" enabled="false" />
                 </Container>
             </Container>
-            </Container>
+            <!-- MATTER (3D bodies only): the body is a grid of matter cells; its collider and mass are derived from them. -->
+            <Container id="comp_sec_matter" style="card">
+                <Container id="comp_hdr_matter" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                    <Button type="simple" id="comp_tgl_matter" text="> MATTER" surface="transparent" width="fill" />
+                    <Button type="simple" id="comp_btn_matter" text="BAKE" surface="danger" size="action-remove" />
+                </Container>
+                <Container id="comp_body_matter" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
+                    <TextField id="sm_matter_cells" label="Cells" io="readonly" binding="sm.matter.cells" />
+                    <!-- Cell size: editing it resamples the grid at once (finer keeps the shape, coarser loses detail). -->
+                    <TextField id="sm_matter_cell_size" label="Cell size" type="float" io="safe" binding="sm.matter.cell_size" />
+                    <TextField id="sm_matter_density" label="Density" type="float" io="safe" binding="sm.matter.density" />
+                    <TextField id="sm_matter_hardness" label="Hardness" type="float" io="safe" binding="sm.matter.hardness" />
+                    <TextField id="sm_matter_brittleness" label="Brittleness" type="float" io="safe" binding="sm.matter.brittleness" />
+                    <TextField id="sm_matter_cohesion" label="Cohesion" type="float" io="safe" binding="sm.matter.cohesion" />
+                    <TextField id="sm_matter_melting_point" label="Melt (unused)" type="float" io="safe" binding="sm.matter.melting_point" />
+                    <Textbox id="comp_note_matter" io="readonly" surface="transparent" enabled="false" />
+                </Container>
+            </Container>            </Container>
         </Container>
         <Container id="comp_avail" style="section">
             <Label text="Available" style="title" />
@@ -528,7 +545,14 @@
                 <Label id="comp_avail_name_mesh" text="  MESH" padding="0" width="fill" />
                 <Button type="simple" id="comp_avail_btn_mesh" text="ADD" surface="button" size="action-add" />
             </Container>
-            </Container>
+            <!-- MATTER: CONVERT turns the body's pieces into cells of the size typed here (default 0.1). -->
+            <Container id="comp_avail_matter" width="fill" height="hug" layout="stack" gap="0,0" padding="6" surface="card">
+                <Container id="comp_avail_row_matter" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                    <Label id="comp_avail_name_matter" text="  MATTER" padding="0" width="fill" />
+                    <Button type="simple" id="comp_avail_btn_matter" text="CONVERT" surface="button" size="action-remove" />
+                </Container>
+                <TextField id="sm_matter_new_cell_size" label="Cell size" type="float" io="safe" binding="sm.matter.new_cell_size" />
+            </Container>            </Container>
         </Container>
     </View>
     <!-- ================= GEOMETRY view (v1: readonly surface vectors) ================= -->

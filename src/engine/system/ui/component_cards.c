@@ -199,6 +199,9 @@ bool ComponentCards_BuildDefault(EntityComponentType type, EntityComponent *out)
         }
         break;
     }
+    case ENTITY_COMPONENT_MATTER:
+        // MATTER is made from the body's pieces (MatterFields_ConvertSelected), not from pure defaults: refuse it here.
+        return false;
     case ENTITY_COMPONENT_RELATION:
     case ENTITY_COMPONENT_NONE:
     default:
@@ -229,6 +232,7 @@ const char *ComponentCards_TypeName(EntityComponentType type)
     case ENTITY_COMPONENT_AMBIENCE: return "AMBIENCE";
     case ENTITY_COMPONENT_SUN: return "SUN";
     case ENTITY_COMPONENT_MESH: return "MESH";
+    case ENTITY_COMPONENT_MATTER: return "MATTER";
     default: return "?"; // NONE / WORLD are never listed
     }
 }

@@ -13,6 +13,7 @@
 #include "system/ui/body3d_fields.h"  // Body3dFields_SelectedBody
 #include "camera/camera.h"            // Camera_ProjectPoint3d, Camera_ScreenRay
 #include "editor/undo.h"              // Undo_NoteEdit (a vertex drag is an undo step)
+#include "entities/entity_registry.h"  // EntityRegistry_GetMatter (a matter body has no handles)
 
 typedef struct
 {
@@ -180,7 +181,9 @@ static Body3d *GeometryEditor_SelectedFootprintBody(World2d **out_world, int *ou
     }
     Body3d *selected = Body3dFields_SelectedBody();
     const int piece = Body3dFields_SelectedPiece(selected);
-    if (!selected || selected->pieces[piece].shape == BODY3D_SHAPE_SPHERE)
+    // A matter body's pieces come from its cells, so it has no piece or corner handles.
+    if (!selected || selected->pieces[piece].shape == BODY3D_SHAPE_SPHERE ||
+        (selected->id != INVALID_ENTITY_ID && EntityRegistry_GetMatter(selected->id)))
     {
         return NULL;
     }

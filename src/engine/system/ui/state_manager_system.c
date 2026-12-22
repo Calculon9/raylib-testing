@@ -33,6 +33,7 @@
 #include <stdio.h>                               // snprintf for the read-only label text
 #include "system/ui/body3d_fields.h"           // The 3D Body card (sm.body.*)
 #include "system/ui/mesh_fields.h"             // The COMP MESH card (sm.mesh.*)
+#include "system/ui/matter_fields.h"           // The COMP MATTER card (sm.matter.*), CONVERT / BAKE
 #include "world/world3d.h"                      // World3d_BodyOfId (the header of a 3D body)
 
 // Writable fields of the 3D Body card (state_manager.xml, sm.body.*): size, position, turn, velocity, spin, mass,
@@ -118,7 +119,7 @@ typedef struct StateManagerComponentSection
 } StateManagerComponentSection;
 
 // Number of attachable component types listed in the COMP view.
-#define SM_COMP_SECTION_COUNT 12
+#define SM_COMP_SECTION_COUNT 13
 
 // Fixed GEOMETRY-view vertex-row slot count. One row per potential surface vector, so a selection
 // with more than this many vertices is capped (rows beyond the pool are not shown); matches the
@@ -549,6 +550,11 @@ static UIBinding StateManager_ResolveBinding(const char *binding_string, UILoade
     if (!strncmp(binding_string, "sm.mesh.", 8))
     {
         return MeshFields_ResolveBinding(binding_string);
+    }
+    // The COMP MATTER card (sm.matter.*): the selected 3D body's matter cells and substance (matter_fields.c).
+    if (!strncmp(binding_string, "sm.matter.", 10))
+    {
+        return MatterFields_ResolveBinding(binding_string);
     }
 
     // STAGE 1: all other field values stay driven by the per-frame C refresh (RefreshPhysView
@@ -1827,6 +1833,20 @@ static void HandleComponentActionClick(UIElement *button)
     }
 
     const StateManagerComponentSection *section = (const StateManagerComponentSection *)button->interaction_user_data;
+    // MATTER is converted and baked from the selected body (it needs the chosen cell size and the body itself, which
+    // the component command queue does not carry): the card's REMOVE bakes, the Available row's button converts.
+    if (section->type == ENTITY_COMPONENT_MATTER)
+    {
+        if (MatterFields_SelectedIsMatter())
+        {
+            MatterFields_BakeSelected();
+        }
+        else
+        {
+            MatterFields_ConvertSelected();
+        }
+        return;
+    }
     FlagTally tally = StateManager_TallyComponent(section->type);
     if (tally.applicable == 0)
     {
@@ -1897,6 +1917,7 @@ static void StateManager_RegisterComponentSections(UIElement *root)
         {ENTITY_COMPONENT_LIGHT, "light", true},
         {ENTITY_COMPONENT_MATERIAL, "material", true},
         {ENTITY_COMPONENT_MESH, "mesh", true},
+        {ENTITY_COMPONENT_MATTER, "matter", true},
     };
 
     s_sm_ui.comp_attached_empty = StateManager_Find(root, "comp_attached_empty");
@@ -1964,6 +1985,22 @@ static void StateManager_RegisterElements(UIElement *root)
         if (field && field->data.textbox.binding)
         {
             field->data.textbox.binding->precision = 2; // The loader's default 0 would show whole numbers
+        }
+    }
+    // The MATTER card's float fields: the cell sizes need three decimals (0.01 is the smallest), the rest two.
+    static const struct
+    {
+        const char *id;
+        int precision;
+    } s_matter_float_ids[] = {{"sm_matter_cell_size", 3},   {"sm_matter_new_cell_size", 3}, {"sm_matter_density", 2},
+                              {"sm_matter_hardness", 2},    {"sm_matter_brittleness", 2},   {"sm_matter_cohesion", 2},
+                              {"sm_matter_melting_point", 2}};
+    for (size_t i = 0; i < ARRAY_COUNT(s_matter_float_ids); i++)
+    {
+        UIElement *field = StateManager_Find(root, s_matter_float_ids[i].id);
+        if (field && field->data.textbox.binding)
+        {
+            field->data.textbox.binding->precision = s_matter_float_ids[i].precision;
         }
     }
     static const char *const s_body_field_ids[STATE_MANAGER_BODY3D_FIELD_COUNT] = {
