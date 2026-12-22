@@ -12,7 +12,8 @@
 #include "rlgl.h"
 #include <math.h>   // fmaxf
 #include <stddef.h> // offsetof
-#include "system/gfx2d.h" // Gfx_GetMinLineWidth (the line floor in a low-res layer)
+#include "math/line_raster.h" // LineRasterWidth: the one rule for how wide a line is drawn in a low-res layer
+#include "system/gfx2d.h" // Gfx_GetLineSampling (the layer's sample spacing)
 #include "system/gfx3d.h"
 #include "raymath.h" // MatrixMultiply (the frame's 2D transform); after the engine headers, whose EPSILON it then keeps
 #include "common/log.h"
@@ -610,9 +611,6 @@ void Gfx3d_DrawLine(Vector3d start, Vector3d end, float width, ColourRgba colour
     {
         return;
     }
-    // Never thinner than the 2D view's floor: inside a low-res layer that is one retro pixel, without which a thin line
-    // falls between pixel centres and breaks into dashes.
-    width = fmaxf(width, Gfx_GetMinLineWidth());
     // Cut the line where it passes the near limit (w = LINE3D_MIN_W) instead of dropping it, so a long line running
     // toward and past the camera still shows its visible part; a line wholly behind is skipped. w is affine along the
     // segment, so the crossing is at t = (min - w0) / (w1 - w0).
@@ -637,6 +635,14 @@ void Gfx3d_DrawLine(Vector3d start, Vector3d end, float width, ColourRgba colour
             end = crossing;
         }
     }
+    // The width it is drawn at: the 2D view's rule (math/line_raster.h), from the line's direction in window pixels, so
+    // inside a low-res layer a line is a whole number of retro pixels across its dominant axis and is neither lost
+    // between sample points nor thicker at some positions than others. The ends are projected here (the same transform
+    // the shader applies, on the near-cut ends), so the 2D and 3D lines share the one implementation.
+    const Vector3d pixel_start = Matrix4x4_TransformPoint(lit3d_transform, start, NULL);
+    const Vector3d pixel_end = Matrix4x4_TransformPoint(lit3d_transform, end, NULL);
+    width = LineRasterWidth(width, (Vector2d){pixel_end.x - pixel_start.x, pixel_end.y - pixel_start.y},
+                            Gfx_GetLineSampling());
     if (line3d_count + 6 > LINE3D_MAX_VERTICES)
     {
         Line3d_Flush();

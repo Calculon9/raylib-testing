@@ -19,7 +19,8 @@
 #include "system/texture_registry.h" // TextureId
 #include "entities/light.h"          // SceneLight (the lighting of a lit solid)
 
-// A line of `width` pixels from `start` to `end` (never thinner than the floor set by Gfx_SetMinLineWidth).
+// A line of `width` pixels from `start` to `end`; inside a low-res layer its width follows the rule in math/line_raster.h
+// (a whole number of retro pixels along its dominant axis, never fewer than one), set up by Gfx_SetLineSampling.
 void Gfx_DrawLine(Vector2d start, Vector2d end, float width, ColourRgba colour);
 
 // As Gfx_DrawLine, plus a round join: a filled dot as wide as the line at each end. A thick line is a flat-ended
@@ -116,12 +117,16 @@ void Gfx_ShutdownLitSolids(void);
 // height in pixels and `spacing` the extra gap between glyphs. Embedded '\n' starts a new line.
 void Gfx_DrawText(const char *text, Vector2d position, float size, float spacing, ColourRgba colour);
 
-// The thinnest line, in pixels, that Gfx_DrawLine and Gfx_DrawRectOutline draw from now on; thinner requests are
-// widened to it. The post-process pass raises it to one retro pixel inside a low-res layer, where a thinner line would
-// fall between pixel centres and vanish, and sets it back to 0 (no floor) afterwards.
-void Gfx_SetMinLineWidth(float width);
-// The current floor (0 = none), so the 3D view's lines (Gfx3d_DrawLine) keep to it too.
-float Gfx_GetMinLineWidth(void);
+// The window pixels between the sample points of the layer being drawn (a retro pixel, along x and y) from now on, or 0
+// (not a low-res layer: lines keep the width they ask for). Every line, in the 2D and the 3D view, takes its width from
+// Gfx_LineWidthFor, which applies the rule in math/line_raster.h with this spacing. The post-process pass sets it when a
+// low-res layer opens and back to 0 when it closes.
+void Gfx_SetLineSampling(Vector2d sample_px);
+// The width to draw a line of requested width `requested` at, between window-pixel points `start` and `end`.
+float Gfx_LineWidthFor(float requested, Vector2d start, Vector2d end);
+// The sample spacing set by Gfx_SetLineSampling (0 = not a low-res layer), for the 3D view's lines, which project their
+// own ends and call LineRasterWidth with it.
+Vector2d Gfx_GetLineSampling(void);
 
 // Clip every later draw to the window-pixel rectangle at `origin`, `size` pixels across, until
 // Gfx_EndClip. Used to keep the world layer inside the game viewport. One clip at a time (no nesting).

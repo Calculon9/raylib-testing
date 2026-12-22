@@ -12,6 +12,7 @@
 #include <math.h> // fmaxf
 #include <stddef.h> // offsetof
 #include "system/gfx2d.h"
+#include "math/line_raster.h" // LineRasterWidth: the one rule for how wide a line is drawn in a low-res layer
 #include "raymath.h" // MatrixMultiply (the lit solids' mvp); after the engine headers, whose EPSILON it then keeps
 #include "system/systems.h" // font (the default debug font)
 #include "common/log.h"     // LOG_WARN
@@ -29,27 +30,32 @@ static Vector2 ToVector2(Vector2d v)
     return (Vector2){(float)v.x, (float)v.y};
 }
 
-// Thinnest line drawn (see Gfx_SetMinLineWidth); 0 means no floor.
-static float min_line_width = 0.0f;
+// Window pixels between the sample points of the layer being drawn (see Gfx_SetLineSampling); 0 = not a low-res layer.
+static Vector2d line_sample_px = {0.0f, 0.0f};
 
-void Gfx_SetMinLineWidth(float width)
+void Gfx_SetLineSampling(Vector2d sample_px)
 {
-    min_line_width = width > 0.0f ? width : 0.0f;
+    // Either spacing missing means "not a low-res layer" for both.
+    line_sample_px = (sample_px.x > 0.0f && sample_px.y > 0.0f) ? sample_px : (Vector2d){0.0f, 0.0f};
 }
 
-float Gfx_GetMinLineWidth(void)
+Vector2d Gfx_GetLineSampling(void)
 {
-    return min_line_width;
+    return line_sample_px;
+}
+float Gfx_LineWidthFor(float requested, Vector2d start, Vector2d end)
+{
+    return LineRasterWidth(requested, (Vector2d){end.x - start.x, end.y - start.y}, line_sample_px);
 }
 
 void Gfx_DrawLine(Vector2d start, Vector2d end, float width, ColourRgba colour)
 {
-    DrawLineEx(ToVector2(start), ToVector2(end), fmaxf(width, min_line_width), ToColor(colour));
+    DrawLineEx(ToVector2(start), ToVector2(end), Gfx_LineWidthFor(width, start, end), ToColor(colour));
 }
 
 void Gfx_DrawJoinedLine(Vector2d start, Vector2d end, float width, ColourRgba colour)
 {
-    float drawn_width = fmaxf(width, min_line_width); // The same width the line itself is drawn at
+    float drawn_width = Gfx_LineWidthFor(width, start, end); // The same width the line itself is drawn at
     Color drawn_colour = ToColor(colour);
     DrawLineEx(ToVector2(start), ToVector2(end), drawn_width, drawn_colour);
     if (drawn_width >= GFX_ROUND_JOIN_MIN_WIDTH)
@@ -100,8 +106,20 @@ void Gfx_DrawRect(Vector2d origin, Vector2d size, ColourRgba colour)
 
 void Gfx_DrawRectOutline(Vector2d origin, Vector2d size, float thickness, ColourRgba colour)
 {
-    DrawRectangleLinesEx((Rectangle){(float)origin.x, (float)origin.y, (float)size.x, (float)size.y},
-                         fmaxf(thickness, min_line_width), ToColor(colour));
+    // Its four edges run along the axes, so each is the axis-aligned case of the line rule: the horizontal edges are a
+    // whole number of retro pixels tall, the vertical ones a whole number wide (the two differ at a pixel aspect other
+    // than 1, which raylib's single-thickness DrawRectangleLinesEx cannot draw). The strips lie inside the rectangle.
+    const float across_y = Gfx_LineWidthFor(thickness, (Vector2d){0.0f, 0.0f}, (Vector2d){1.0f, 0.0f}); // Edge height
+    const float across_x = Gfx_LineWidthFor(thickness, (Vector2d){0.0f, 0.0f}, (Vector2d){0.0f, 1.0f}); // Edge width
+    const Color drawn = ToColor(colour);
+    const float x = (float)origin.x;
+    const float y = (float)origin.y;
+    const float w = (float)size.x;
+    const float h = (float)size.y;
+    DrawRectangleV((Vector2){x, y}, (Vector2){w, across_y}, drawn);                                      // Top
+    DrawRectangleV((Vector2){x, y + h - across_y}, (Vector2){w, across_y}, drawn);                        // Bottom
+    DrawRectangleV((Vector2){x, y + across_y}, (Vector2){across_x, h - (2.0f * across_y)}, drawn);        // Left
+    DrawRectangleV((Vector2){x + w - across_x, y + across_y}, (Vector2){across_x, h - (2.0f * across_y)}, drawn); // Right
 }
 
 void Gfx_DrawCircle(Vector2d centre, float radius, ColourRgba colour)
@@ -466,7 +484,7 @@ void Gfx_BeginLitOutline(void)
 
 void Gfx_DrawLitLine(const GfxLitVertex *start, const GfxLitVertex *end, float width)
 {
-    float half = 0.5f * fmaxf(width, min_line_width);
+    float half = 0.5f * Gfx_LineWidthFor(width, start->pixel, end->pixel);
     float dx = (float)(end->pixel.x - start->pixel.x);
     float dy = (float)(end->pixel.y - start->pixel.y);
     float length = sqrtf((dx * dx) + (dy * dy));

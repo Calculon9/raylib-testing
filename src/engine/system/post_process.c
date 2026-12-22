@@ -14,7 +14,7 @@
 #include "filesystem/filesystem.h" // FS_ReadFileText / FS_FreeFileText
 #include "system/post_process.h"
 #include "system/post_process_backend.h"
-#include "system/gfx2d.h" // Gfx_SetMinLineWidth (keeps thin lines visible in a low-res layer)
+#include "system/gfx2d.h" // Gfx_SetLineSampling (the layer's sample spacing, for the line rule in math/line_raster.h)
 #include "system/style_catalogue.h" // The style presets and names
 #include "system/shaders.h" // SHADER_PATH (the source tree's file in a debug build)
 #include "system/light_map.h" // LightMap_TakeImage (a lit scene's light map, applied in the shader)
@@ -630,9 +630,6 @@ static void PresentPendingLayers(const PostFxLightMap *light)
     PostFXBackend_ReleaseReserved();
 }
 
-// How much wider than one retro pixel a low-res layer's thinnest line is (see OpenLayer's line floor).
-#define LINE_FLOOR_MARGIN 1.15f
-
 // Start drawing the layer described by layer_style. A layer with a retro style is drawn into a low-res target; one without
 // is supersampled when the render scale is above 1, and otherwise drawn straight to the screen.
 //
@@ -683,21 +680,19 @@ static void OpenLayer(void)
     }
     layer_scale = scale;
     layer_active = true;
-    // Inside a low-res layer a line thinner than one retro pixel would fall between pixel centres and vanish, so every
-    // line and outline is widened to at least one retro pixel until the layer closes. A supersampled layer needs no
-    // floor: the transform widens a line by the render scale, so it shrinks back exactly. The same floor applies to a
-    // reduced-resolution layer (scale above 1) for the same reason.
-    //
-    // The floor is the retro pixel as the shader reads it: `retro_texels` target texels on its longer side (SOFT
-    // sampling draws two texels per retro pixel and averages them; a pixel aspect other than 1 makes it that many
-    // texels wide or tall, which SOFT sampling also averages in full), so a line always reaches a texel the shader
-    // reads, whichever way it runs. And it is LINE_FLOOR_MARGIN times that: a line exactly one retro pixel wide only just
-    // touches a texel centre on every row, and the GPU's rounding of its edges can then light no texel where it steps
-    // from one column or row to the next (the line breaks into dashes or vanishes). With the margin it always covers
-    // one, at any angle, position, pixel size or camera.
+    // Inside a low-res layer the screen is built from point samples, one per retro pixel, so every line and outline is
+    // drawn at the width the line rule gives (math/line_raster.h): a whole number of retro pixels along its dominant
+    // axis, which can neither fall between the samples and vanish nor cover more samples at one position than another.
+    // The rule needs the layer's sample spacing, which is the retro pixel as the shader reads it (blockSize in
+    // post_process.fs): `layer_block` texels (2 with SOFT sampling, which draws two texels per retro pixel and averages
+    // them) made wider by a pixel aspect above 1 or taller by one below 1, each texel `scale` window pixels. A supersampled
+    // layer needs no rule: the transform widens a line by the render scale, so it shrinks back exactly. A reduced-resolution
+    // layer (scale above 1) is point sampled like a retro one, one texel per sample.
     const float aspect = fmaxf(layer_style.params.pixel_aspect, 0.01f);
-    const float retro_texels = layer_retro ? layer_block * fmaxf(aspect, 1.0f / aspect) : 1.0f;
-    Gfx_SetMinLineWidth((layer_retro || scale > 1.0f) ? scale * retro_texels * LINE_FLOOR_MARGIN : 0.0f);
+    const float block_x = layer_retro ? layer_block * fmaxf(aspect, 1.0f) : 1.0f;
+    const float block_y = layer_retro ? layer_block * fmaxf(1.0f / aspect, 1.0f) : 1.0f;
+    Gfx_SetLineSampling((layer_retro || scale > 1.0f) ? (Vector2d){scale * block_x, scale * block_y}
+                                                      : (Vector2d){0.0f, 0.0f});
 }
 // Finish the open layer: resize its target into the region (a retro layer through the shader, a supersampled one as a plain smooth copy). A no-op for a layer drawn straight to the
 // screen.
@@ -708,7 +703,7 @@ static void CloseLayer(void)
         return;
     }
     layer_active = false;
-    Gfx_SetMinLineWidth(0.0f); // Draws after this point are no longer low-res: lines keep their own width.
+    Gfx_SetLineSampling((Vector2d){0.0f, 0.0f}); // Draws after this point are no longer low-res: lines keep their own width.
     PostFXBackend_EndTarget();
     const PendingLayer layer = {.slot = layer_slot, .scale = layer_scale, .block = layer_retro ? layer_block : 0.0f,
                                 .retro = layer_retro, .screen = layer_screen, .style = layer_style};
