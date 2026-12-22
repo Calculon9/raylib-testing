@@ -51,8 +51,11 @@ static ViewHostSystem *toolbar = NULL;
 // Nudge tool action (public: called from the world click-confirmed commit site)
 // ============================================================================
 
-// Nudge a 3D body: add the nudge speed in a random horizontal direction (world-local x, y; gravity then does the rest).
-// Skips bodies held still (static or pinned bodies have no inverse mass) and returns whether it nudged one.
+// Nudge a 3D body: add the nudge speed in a random direction on the upper half of a sphere (world-local, z up), so it
+// can hop as well as slide; a downward push would only drive it into what it rests on. Picking the z part evenly in
+// 0 .. 1 and the heading evenly round gives directions spread evenly over the half sphere (Archimedes' hat-box
+// theorem: equal heights of a sphere have equal areas). Skips bodies held still (static or pinned bodies have no
+// inverse mass) and returns whether it nudged one.
 static bool NudgeBody3d(EntityId id, float strength)
 {
     Body3d *body = World3d_BodyOfId(id, NULL);
@@ -63,8 +66,11 @@ static bool NudgeBody3d(EntityId id, float strength)
     Undo_NoteEdit(); // A nudge is undoable (the click's press snapshot)
     Body3d_Wake(body); // A sleeping body would otherwise ignore the change
     const float angle = GetRandomFloat(0.0f, 2.0f * PI);
-    body->linear_velocity.x += cosf(angle) * strength;
-    body->linear_velocity.y += sinf(angle) * strength;
+    const float up = GetRandomFloat(0.0f, 1.0f);           // The direction's z part
+    const float across = sqrtf(fmaxf(0.0f, 1.0f - (up * up))); // Its horizontal part, so the direction is unit length
+    body->linear_velocity.x += cosf(angle) * across * strength;
+    body->linear_velocity.y += sinf(angle) * across * strength;
+    body->linear_velocity.z += up * strength;
     return true;
 }
 
