@@ -358,53 +358,129 @@ static void DrawWorldOutline(const Universe *universe, Vector2d origin, Vector2d
         DrawTransformedLineV(pixels[i], pixels[(i + 1) % 4], IDENTITY_MATRIX_3x3, colour);
     }
 }
-// Length, in world units, of the arrow the editor draws along a world's sun heading.
-#define SUN_GIZMO_LENGTH 1.5f
-// Draw the heading arrow of the context world's own Sun (the selected world, the owning world of a selected entity, or
-// the root with nothing selected), so the heading can be read and aimed in the editor. It starts at the middle of the
-// world's grid (grid_origin plus half the columns and rows along the basis vectors, so a skewed basis is handled) and
-// points along the heading in the world's own space, the space the shading uses. A raised 3D world's arrow lies on its
-// drawn floor (projected at the world's floor height), not on the ground under its footprint. Nothing when that world has no Sun
-// of its own (a world lit by an ancestor's Sun shows the arrow only when the ancestor is the context).
-static void DrawSunHeadingArrow(const Universe *universe)
+// The sun gizmo, in screen pixels so it keeps its size at any zoom: the arrow from the ground to the sun's disc, the disc's
+// radius and its rays, and the colour (a warm sun yellow, not the selection cyan, so it is not mistaken for a handle).
+#define SUN_GIZMO_LENGTH_PX 90.0f
+#define SUN_GIZMO_DISC_PX 8.0f
+#define SUN_GIZMO_RAY_INNER_PX 11.0f
+#define SUN_GIZMO_RAY_OUTER_PX 16.0f
+#define SUN_GIZMO_RAYS 8
+// Under a flat (top-down) camera the elevation cannot be seen as a tilt, so it shortens the arrow instead: overhead is
+// this fraction of the full length, and a sun on the horizon the whole of it.
+#define SUN_GIZMO_FLAT_MIN_FRACTION 0.35f
+static const ColourRgba sun_gizmo_colour = {255, 214, 92, 255};
+
+// Whether the sun gizmo of `world` is shown: it is the world in focus. That is a world that is itself selected, or the
+// root world (the context) while nothing at all is selected; not while an entity or a cell is, so it does not clutter
+// editing them.
+static bool SunGizmoIsShown(const World2d *world)
+{
+    const int selected = SelectionSet_Count();
+    if (selected == 0)
+    {
+        return true;
+    }
+    for (int i = 0; i < selected; i++)
+    {
+        TargetRef ref;
+        if (SelectionSet_Get(i, &ref) && ref.kind == TARGET_KIND_WORLD && ref.as.world_id == world->grid_space.object.id)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Draw the sun of the world in focus (see SunGizmoIsShown) as a sun: a disc with rays at the end of a line that runs from
+// the middle of the world's grid toward the sun, labelled SUN. The line points along the heading in the world's own
+// space (the space the shading uses), and has a constant length on screen. In the tilted 3D view the sun sits up in the
+// air at its elevation, so the line leans up from the floor by it (and a raised 3D world's gizmo stands on its drawn
+// floor); in a flat view the elevation shortens the line instead. Nothing when that world has no Sun of its own.
+static void DrawSunGizmo(const Universe *universe)
 {
     World2d *world = UIState_GetContextWorld();
     const SunComponent *sun = world ? EntityRegistry_GetSun(world->grid_space.object.id) : NULL;
-    if (!sun)
+    if (!sun || !SunGizmoIsShown(world))
     {
         return;
     }
+    // Where the line starts: the middle of the world's grid (grid_origin plus half the columns and rows along the basis
+    // vectors, so a skewed basis is handled), in the world's own space.
     const Space2d *space = &world->grid_space.space;
     const Basis2d basis = space->frame.basis;
     const float half_columns = 0.5f * (float)space->columns;
     const float half_rows = 0.5f * (float)space->rows;
-    Vector2d start = {space->grid_origin.x + (half_columns * basis.u.x) + (half_rows * basis.v.x),
-                      space->grid_origin.y + (half_columns * basis.u.y) + (half_rows * basis.v.y)};
-    Vector2d tip = {start.x + (cosf(sun->heading) * SUN_GIZMO_LENGTH), start.y + (sinf(sun->heading) * SUN_GIZMO_LENGTH)};
+    const Vector2d start = {space->grid_origin.x + (half_columns * basis.u.x) + (half_rows * basis.v.x),
+                            space->grid_origin.y + (half_columns * basis.u.y) + (half_rows * basis.v.y)};
+    const Vector2d toward = {cosf(sun->heading), sinf(sun->heading)};
     const float floor_z = ResolveWorldFloorHeight(world, &universe->camera);
-    if (floor_z == 0.0f)
+    Vector2d base_pixel;
+    Vector2d direction_pixel; // The line's direction on screen (not yet unit length)
+    float length_px = SUN_GIZMO_LENGTH_PX;
+    if (Camera_IsTilted3dView(&universe->camera))
     {
-        // The ground (a flat or 2D view, or a world at z = 0): the flat arrow, unchanged.
-        DrawTransformedArrowV(start, tip, ResolveWorldToPixelMatrix(world, &universe->camera), selection_highlight_colour);
-        return;
-    }
-    // A raised or sunken 3D world seen tilted: both ends go through the world's placement to root space, then are
-    // projected at the world's floor height so the arrow lies on the drawn floor, as the world outline does. Skipped
-    // when either end is behind the camera.
-    Vector2d pixel_ends[2];
-    const Vector2d local_ends[2] = {start, tip};
-    for (int i = 0; i < 2; i++)
-    {
-        const Vector2d root = TransformCoordinates(world->tunnel.source_to_dest_mtx, local_ends[i]);
-        bool in_front = false;
-        pixel_ends[i] = Camera_ProjectPoint3d(&universe->camera, (Vector3d){root.x, root.y, floor_z},
-                                              game_viewport.tunnel.source_to_dest_mtx, &in_front);
-        if (!in_front)
+        // Through the world's placement to root space; the direction there also carries any rotation or scale of the
+        // world. The sun is `reach` units away along its own direction (up by its elevation too); only its screen
+        // direction is kept, the length on screen being fixed.
+        const Matrix3x3 to_root = world->tunnel.source_to_dest_mtx;
+        const Vector2d root_start = TransformCoordinates(to_root, start);
+        const Vector2d root_toward_point = TransformCoordinates(to_root, (Vector2d){start.x + toward.x, start.y + toward.y});
+        Vector2d flat = {root_toward_point.x - root_start.x, root_toward_point.y - root_start.y};
+        const float flat_length = sqrtf((flat.x * flat.x) + (flat.y * flat.y));
+        if (flat_length < 1e-6f)
         {
             return;
         }
+        flat = (Vector2d){flat.x / flat_length, flat.y / flat_length};
+        const float reach = 4.0f;
+        const Vector3d tip_root = {root_start.x + (flat.x * cosf(sun->elevation) * reach),
+                                   root_start.y + (flat.y * cosf(sun->elevation) * reach),
+                                   floor_z + (sinf(sun->elevation) * reach)};
+        bool base_front = false;
+        bool tip_front = false;
+        base_pixel = Camera_ProjectPoint3d(&universe->camera, (Vector3d){root_start.x, root_start.y, floor_z},
+                                           game_viewport.tunnel.source_to_dest_mtx, &base_front);
+        const Vector2d tip_pixel = Camera_ProjectPoint3d(&universe->camera, tip_root,
+                                                         game_viewport.tunnel.source_to_dest_mtx, &tip_front);
+        if (!base_front || !tip_front)
+        {
+            return;
+        }
+        direction_pixel = (Vector2d){tip_pixel.x - base_pixel.x, tip_pixel.y - base_pixel.y};
     }
-    DrawTransformedArrowV(pixel_ends[0], pixel_ends[1], IDENTITY_MATRIX_3x3, selection_highlight_colour);
+    else
+    {
+        // Flat or 2D view: the ground matrix. The line's screen direction is the heading's; the elevation shortens it.
+        const Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(world, &universe->camera);
+        base_pixel = TransformCoordinates(world_to_pixel, start);
+        const Vector2d toward_pixel = TransformCoordinates(world_to_pixel, (Vector2d){start.x + toward.x, start.y + toward.y});
+        direction_pixel = (Vector2d){toward_pixel.x - base_pixel.x, toward_pixel.y - base_pixel.y};
+        length_px *= SUN_GIZMO_FLAT_MIN_FRACTION + ((1.0f - SUN_GIZMO_FLAT_MIN_FRACTION) * cosf(sun->elevation));
+    }
+    const float direction_length = sqrtf((direction_pixel.x * direction_pixel.x) + (direction_pixel.y * direction_pixel.y));
+    if (direction_length < 1e-3f)
+    {
+        return; // Pointing straight at or away from the camera: nothing to draw a line along
+    }
+    const Vector2d tip = {base_pixel.x + (direction_pixel.x / direction_length * length_px),
+                          base_pixel.y + (direction_pixel.y / direction_length * length_px)};
+    // The line with a dot where it stands on the floor, then the sun at its end: a disc ringed by short rays.
+    Gfx_DrawLine(base_pixel, tip, 2.0f, sun_gizmo_colour);
+    Gfx_DrawCircle(base_pixel, 3.0f, sun_gizmo_colour);
+    Gfx_DrawCircle(tip, SUN_GIZMO_DISC_PX, sun_gizmo_colour);
+    for (int i = 0; i < SUN_GIZMO_RAYS; i++)
+    {
+        const float angle = (2.0f * PI) * (float)i / (float)SUN_GIZMO_RAYS;
+        const Vector2d ray = {cosf(angle), sinf(angle)};
+        Gfx_DrawLine((Vector2d){tip.x + (ray.x * SUN_GIZMO_RAY_INNER_PX), tip.y + (ray.y * SUN_GIZMO_RAY_INNER_PX)},
+                     (Vector2d){tip.x + (ray.x * SUN_GIZMO_RAY_OUTER_PX), tip.y + (ray.y * SUN_GIZMO_RAY_OUTER_PX)}, 2.0f,
+                     sun_gizmo_colour);
+    }
+    // The label, in the UI's own bitmap font, to the right of the rays.
+    Bitmap_Font label_font = FONT_BASIC_WITH_COLOUR(sun_gizmo_colour);
+    const float text_height = (float)BitmapFont_GetRowHeight(&label_font);
+    const Vector2d text_origin = {floorf(tip.x + SUN_GIZMO_RAY_OUTER_PX + 4.0f), floorf(tip.y - (text_height * 0.5f))};
+    DrawTextCustom("SUN", text_origin, label_font.scale, label_font, sun_gizmo_colour);
 }
 // Outline every member of the central selection set. ENTITY members are outlined from their
 // AABB in their owning world's space; WORLD members from their cached universe-space bounds.
@@ -412,7 +488,7 @@ static void DrawSunHeadingArrow(const Universe *universe)
 // expose cell geometry; cells still participate in the set and the info-strip count. Unresolved
 // members (deleted entity, invalid world, or invalid bounds) are skipped silently. A selected entity
 // with a Launcher also gets its aim line (see DrawLauncherAimIndicator), and one with a Material its wall numbers.
-// The context world's own Sun gets its heading arrow once, whatever the selection (see DrawSunHeadingArrow).
+// The world in focus gets its Sun drawn once, as a sun on a line (see DrawSunGizmo for when).
 void WorldRenderer_DrawSelectionHighlights(Universe *universe)
 {
     if (!universe)
@@ -470,7 +546,7 @@ void WorldRenderer_DrawSelectionHighlights(Universe *universe)
                 break;
         }
     }
-    DrawSunHeadingArrow(universe);
+    DrawSunGizmo(universe);
 }
 
 // Draw the drop preview of a world drag. It calls Universe_ResolveWorldDrop with exactly the release's arguments, so
