@@ -8,7 +8,8 @@ library, as for 2D.
 *
 The sun's shadow map is a separate depth-only pass before the frame's passes (Gfx3d_BeginSunShadow, below); a pass then
 reads it through Gfx3d_SetSunShadow. The shader's new sun uniforms (elevation shading, shadow lookup) are set only by
-this backend, so the 2D view's use of lit_solid.fs is unchanged.
+this backend, so the 2D view's use of lit_solid.fs is unchanged. The point lights' shadow maps (Gfx3d_BeginPointShadows) are
+a second pass of the same kind, run just after it.
 *
 A pass: Gfx3d_Begin, then for each world Gfx3d_SetTransform (its local space to pixels, from
 Camera_PixelProjection) and Gfx3d_SetLight, its triangles, and Gfx3d_End. Triangles are lit per pixel by the same
@@ -96,11 +97,37 @@ typedef struct Gfx3dSunShadow
 bool Gfx3d_BeginSunShadow(void);
 // Draw what is pending, return to the screen framebuffer and mark the map ready for the colour passes.
 void Gfx3d_EndSunShadow(void);
-// True between Gfx3d_BeginSunShadow and Gfx3d_EndSunShadow (casters skip billboards and outlines then).
-bool Gfx3d_InSunShadow(void);
+// True while a depth-only caster pass is open: between Gfx3d_BeginSunShadow and Gfx3d_EndSunShadow, or between
+// Gfx3d_BeginPointShadows and Gfx3d_EndPointShadows (casters skip billboards and outlines then).
+bool Gfx3d_InShadowPass(void);
 // The receiver of the triangles that follow in the colour pass (NULL turns the lookup off). Ignored until a map has been
 // rendered; each Gfx3d_Begin clears it.
 void Gfx3d_SetSunShadow(const Gfx3dSunShadow *shadow);
+
+// The point-light shadow maps (world/point_shadow.h): one depth atlas holding six 90 degree views (a cube) for each of up to
+// POINT_SHADOW_MAX_LIGHTS lights, rendered each frame BEFORE the colour passes, after the sun's map and outside any
+// post-process layer: Gfx3d_BeginPointShadows, then per slot and face Gfx3d_BeginPointShadowFace (its clip transform
+// from PointShadow_FaceClip, world-local to the face's clip space; lights, blends and lines are ignored as in the sun's
+// pass), the casters' triangles and Gfx3d_EndPointShadowFace, then Gfx3d_EndPointShadows. The colour passes turn the
+// lookup on per world with Gfx3d_UsePointShadows; a light then found in the map's id table is shadowed by it.
+// Start the atlas pass and clear its depth. False when the atlas or its shader is unavailable (nothing may be drawn then).
+bool Gfx3d_BeginPointShadows(void);
+// Start one face of one slot: the viewport and scissor are set to its square and `local_to_clip` is the transform of the
+// triangles that follow. False for a slot or face out of range (nothing may be drawn for that face).
+bool Gfx3d_BeginPointShadowFace(int slot, int face, Matrix4x4 local_to_clip);
+// Draw what is pending for the face. Returns the number of triangles the face drew.
+int Gfx3d_EndPointShadowFace(void);
+// End the atlas pass, return to the screen framebuffer and publish the map. `slot_ids[s]` is the light mapped into slot s
+// (INVALID_ENTITY_ID for an empty slot or one that drew no triangles); NULL or a count under 1 is an empty table, and a
+// count above POINT_SHADOW_MAX_LIGHTS is cut to it.
+void Gfx3d_EndPointShadows(const EntityId *slot_ids, int slot_count);
+// Forget every mapped light (no map this frame). Call each frame before deciding which lights get one.
+void Gfx3d_ClearPointShadows(void);
+// Whether the colour pass that follows looks the point maps up (off at each Gfx3d_Begin and Gfx3d_End; the 3D view's world
+// draw turns it on per world, beside Gfx3d_SetSunShadow).
+void Gfx3d_UsePointShadows(bool enable);
+// The atlas slot of the light with this entity id when the colour pass looks maps up and the light has one, else -1.
+int Gfx3d_PointShadowSlot(EntityId light_id);
 
 // Recompile the 3D shaders (surfaces and lines) from their files (F5). True when both compiled; one that does not keeps
 // its running version.

@@ -30,6 +30,7 @@ UNIVERSE SYSTEM MODULE
 #include "world/world3d.h" // 3D bodies: picking and dragging
 #include "world/world_renderer3d.h" // UniverseRenderer3d_RenderSunShadow
 #include "world/sun_shadow.h"       // SunShadow_Verify (start-up self-check)
+#include "world/point_shadow.h"     // PointShadow_Verify (start-up self-check)
 #include "editor/undo.h"   // Undo_NoteEdit (a world drag is an undo step)
 
 static bool camera_diagnostic_printed = false;
@@ -489,6 +490,7 @@ void InitUniverseSystem(void)
     Camera_VerifyProjection(&G_Universe.camera, game_viewport.tunnel.source_to_dest_mtx);
     // The sun's shadow map fit: a ray test of its maths, logged once (SUN SHADOW: ...).
     SunShadow_Verify();
+    PointShadow_Verify();
 
     int initial_world_columns = (int)fmaxf(1.0f, ceilf(G_Universe.next_resolution.x));
     int initial_world_rows = (int)fmaxf(1.0f, ceilf(G_Universe.next_resolution.y));
@@ -936,6 +938,7 @@ void DrawUniverseShadows(void)
     Matrix3x3 camera_to_pixel = ResolveWorldToPixelMatrix(&G_Universe.root_world, &G_Universe.camera);
     CameraViewBox camera_view = GetCameraView(&G_Universe.camera, game_viewport, camera_to_pixel);
     UniverseRenderer3d_RenderSunShadow(&G_Universe, camera_view);
+    UniverseRenderer3d_RenderPointShadows(&G_Universe, camera_view); // After the sun's pass has closed its own target
 }
 
 void DrawUniverseLighting(void)

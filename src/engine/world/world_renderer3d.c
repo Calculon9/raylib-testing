@@ -27,6 +27,7 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "world/world_renderer.h" // WorldRenderer_LookSlotForSurface / TopTextureCoords / FaceFromSlot (materials)
 #include "world/world3d.h"        // 3D worlds: their bodies and blocks
 #include "world/sun_shadow.h"     // The sun's shadow map: fitting its view and who shares it
+#include "world/point_shadow.h"   // The point lights' shadow atlas: face views and culling
 #include "system/mesh_registry.h" // RenderMesh bounds (a mesh body's reach, for the shadow map's height)
 #include "entities/mesh.h"        // MeshComponent_FileToBody
 #include "system/ui_system.h"     // SelectionSet_Contains (selected bodies are outlined)
@@ -35,6 +36,58 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 // A flat body is drawn this far (world-local units) above its height, so it is not hidden by the ground it lies on (the
 // depth test passes only nearer surfaces). Far too small to see.
 #define FLAT_BODY_LIFT 0.01f
+
+// The face of a point light's shadow atlas being drawn (UniverseRenderer3d_RenderPointShadows), for the caster routines
+// below, which are the colour pass's own. Inactive (the colour pass and the sun's pass) every test below passes at the cost
+// of one bool. File-static as the sun's frame state is.
+typedef struct PointCasterFilter
+{
+    bool active;
+    Vector3d light; // The light's world-local position (x, y, height)
+    float radius;   // Its reach, the face's far plane
+    int face;       // The face being drawn (0 .. 5)
+    EntityId skip;  // The entity carrying the light: it casts nothing into its own light's map
+} PointCasterFilter;
+
+static PointCasterFilter s_filter;
+
+// Whether the entity or body `id` is the carrier of the light whose map is being drawn (it casts nothing into it: the light
+// sits in or on it, so it would shade everything round it, which SceneLight_WithoutPointLight already avoids when lit).
+static bool CasterSkipped(EntityId id)
+{
+    return s_filter.active && id != INVALID_ENTITY_ID && id == s_filter.skip;
+}
+
+// Whether the axis-aligned box low..high (world-local) cannot put a triangle into the face being drawn. The test uses the
+// sphere round the box's centre that reaches its corners, so it is conservative (never drops a caster that could reach the
+// face). Always false when no atlas face is being drawn.
+static bool CasterBoundsMissFace(Vector3d low, Vector3d high)
+{
+    if (!s_filter.active)
+    {
+        return false;
+    }
+    const Vector3d centre = VectorScale_3d(VectorSum_3d(low, high), 0.5f);
+    const float reach = 0.5f * VectorMagnitude_3d(VectorDiff_3d(high, low));
+    return !PointShadow_SphereTouchesFace(s_filter.light, s_filter.radius, s_filter.face, centre, reach);
+}
+
+// CasterBoundsMissFace for a footprint (`count` points) drawn flat at height z.
+static bool CasterFootprintMissesFace(const Vector2d *points, int count, float z)
+{
+    if (!s_filter.active)
+    {
+        return false;
+    }
+    Vector3d low = {points[0].x, points[0].y, z};
+    Vector3d high = low;
+    for (int i = 1; i < count; i++)
+    {
+        low = (Vector3d){fminf(low.x, points[i].x), fminf(low.y, points[i].y), z};
+        high = (Vector3d){fmaxf(high.x, points[i].x), fmaxf(high.y, points[i].y), z};
+    }
+    return CasterBoundsMissFace(low, high);
+}
 
 // One flat quad facing up at height z, corners in order (two triangles), textured once across it (a at u, v = 0, 0;
 // c at 1, 1) or plain with INVALID_TEXTURE_ID.
@@ -173,14 +226,17 @@ static void DrawShadowRegionFn(const Vector2d *region, int count, void *context)
 }
 
 // A world's floor in its lighting, with the ground shadows of its point lights. The floor is drawn once lit by
-// everything except the point lights that some solid of the world blocks; then for each of those lights, its shadow
+// everything except the point lights that some solid of the world blocks (and that have no shadow map: a mapped light is
+// shadowed by the shader, on the floor too); then for each of those lights, its shadow
 // regions are marked, the floor is drawn again lit by that light alone (no sun or ambience) and added outside the
 // marks, and the marks are cleared (see Gfx3dBlend). So a shadow takes away exactly that light's share of the floor,
 // however many solids' shadows overlap there, and leaves the world's ambience and other lights alone.
 static void DrawLitGround3d(const World2d *world, const SceneLight *light, GroundDrawFn draw_ground,
                             const void *ground)
 {
-    // The lighting of the first pass: the point lights that cast no shadow; the others are drawn on their own below.
+    // The lighting of the first pass: the point lights that cast no shadow, and those with a shadow map (the shader shadows
+    // them on the floor like every other surface, so their floor-only regions below would shadow the floor twice); the
+    // others are drawn on their own below.
     SceneLight base = *light;
     base.point_count = 0;
     int shadowed[SCENE_MAX_POINT_LIGHTS];
@@ -188,7 +244,8 @@ static void DrawLitGround3d(const World2d *world, const SceneLight *light, Groun
     for (int i = 0; i < light->point_count && i < SCENE_MAX_POINT_LIGHTS; i++)
     {
         const ScenePointLight *point = &light->points[i];
-        if (Lighting_LightCastsShadows(world, point->position, point->height, point->radius))
+        if (Gfx3d_PointShadowSlot(point->entity_id) < 0 &&
+            Lighting_LightCastsShadows(world, point->position, point->height, point->radius))
         {
             shadowed[shadowed_count++] = i;
         }
@@ -478,13 +535,29 @@ static void DrawSolid(const Newtonoid2d *entity, const Vector2d *footprint, int 
     }
     Vector2d centre = Polygon_AreaCentroid(footprint, count);
     Vector2d ring_points[EXTRUSION_MAX_RINGS][MAX_SHAPE_VERTICES];
+    // The box of every point about to be drawn (for a point light's atlas face, which skips what cannot reach it). It is
+    // gathered from the exact ring points and heights, so a ring scaled past 1 or an offset footprint is inside it.
+    Vector3d box_low = {INFINITY, INFINITY, INFINITY};
+    Vector3d box_high = {-INFINITY, -INFINITY, -INFINITY};
     for (int r = 0; r < ring_count; r++)
     {
         for (int i = 0; i < count; i++)
         {
             ring_points[r][i] = (Vector2d){centre.x + ((footprint[i].x - centre.x) * rings[r].scale),
                                            centre.y + ((footprint[i].y - centre.y) * rings[r].scale)};
+            if (s_filter.active)
+            {
+                const float z = base + rings[r].height;
+                box_low = (Vector3d){fminf(box_low.x, ring_points[r][i].x), fminf(box_low.y, ring_points[r][i].y),
+                                     fminf(box_low.z, z)};
+                box_high = (Vector3d){fmaxf(box_high.x, ring_points[r][i].x), fmaxf(box_high.y, ring_points[r][i].y),
+                                      fmaxf(box_high.z, z)};
+            }
         }
+    }
+    if (CasterBoundsMissFace(box_low, box_high))
+    {
+        return; // Nothing of this solid can fall in the face being drawn
     }
     // How textures lie on the walls (the 2D view's rule, ExtrusionTexCoords_*), and each wall's paint.
     ExtrusionTexCoords tex_coords;
@@ -564,11 +637,12 @@ static void DrawWorldEntities3d(World2d *world, const SceneLight *world_light, V
     const SceneLight *current = NULL; // The lighting last handed to gfx3d (it flushes on a change)
     SceneLight own = {0};
     SceneLight unlit = SceneLight_Unlit();
-    const bool sun_pass = Gfx3d_InSunShadow(); // Rendering the sun's shadow map: only what casts a shadow is drawn
+    // Rendering a shadow map (the sun's, or a face of a point light's): only what casts a shadow is drawn
+    const bool sun_pass = Gfx3d_InShadowPass();
     Newtonoid2d *entity;
     LArray_ForEach(&world->objects, Newtonoid2d *, entity)
     {
-        if (!(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE))
+        if (!(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE) || CasterSkipped(entity->id))
         {
             continue;
         }
@@ -608,8 +682,11 @@ static void DrawWorldEntities3d(World2d *world, const SceneLight *world_light, V
                 {
                     Vector2d shadow_footprint[MAX_SHAPE_VERTICES];
                     Newtonoid_TransformVertices(entity, shadow_footprint, count);
-                    DrawFlatPolygon(shadow_footprint, count, entity->z + FLAT_BODY_LIFT, drop_shadow_colour,
-                                    INVALID_TEXTURE_ID, NULL);
+                    if (!CasterFootprintMissesFace(shadow_footprint, count, entity->z + FLAT_BODY_LIFT))
+                    {
+                        DrawFlatPolygon(shadow_footprint, count, entity->z + FLAT_BODY_LIFT, drop_shadow_colour,
+                                        INVALID_TEXTURE_ID, NULL);
+                    }
                 }
                 continue;
             }
@@ -629,7 +706,7 @@ static void DrawWorldEntities3d(World2d *world, const SceneLight *world_light, V
         {
             DrawSolid(entity, footprint, count, extrusion, material, entity->z);
         }
-        else
+        else if (!CasterFootprintMissesFace(footprint, count, entity->z + FLAT_BODY_LIFT))
         {
             DrawEntityTop3d(entity, material, footprint, count, entity->z + FLAT_BODY_LIFT);
             DrawOutlineLoop(footprint, count, entity->z + FLAT_BODY_LIFT, entity->line_width, entity->line_colour);
@@ -682,11 +759,27 @@ static void DrawWorldBlocks3d(World2d *world)
     const GridSpace2d *grid = &world->grid_space;
     const Space2d *space = &grid->space;
     const float h = WORLD3D_BLOCK_HEIGHT;
-    for (int row = 0; row < space->rows; row++)
+    // Drawing a point light's atlas face: only the cells within the light's radius can matter (a whole-cell margin on each
+    // side), so the loops are cut to them. Otherwise every cell.
+    int first_row = 0;
+    int last_row = space->rows - 1;
+    int first_col = 0;
+    int last_col = space->columns - 1;
+    if (s_filter.active)
     {
-        for (int col = 0; col < space->columns; col++)
+        first_col = (int)fmaxf(0.0f, floorf(s_filter.light.x - s_filter.radius - space->grid_origin.x) - 1.0f);
+        last_col = (int)fminf((float)last_col, ceilf(s_filter.light.x + s_filter.radius - space->grid_origin.x) + 1.0f);
+        first_row = (int)fmaxf(0.0f, floorf(s_filter.light.y - s_filter.radius - space->grid_origin.y) - 1.0f);
+        last_row = (int)fminf((float)last_row, ceilf(s_filter.light.y + s_filter.radius - space->grid_origin.y) + 1.0f);
+    }
+    for (int row = first_row; row <= last_row; row++)
+    {
+        for (int col = first_col; col <= last_col; col++)
         {
-            if (!World3d_IsDrawnBlock(space, col, row))
+            if (!World3d_IsDrawnBlock(space, col, row) ||
+                CasterBoundsMissFace((Vector3d){space->grid_origin.x + (float)col, space->grid_origin.y + (float)row, 0.0f},
+                                     (Vector3d){space->grid_origin.x + (float)col + 1.0f,
+                                                space->grid_origin.y + (float)row + 1.0f, h}))
             {
                 continue;
             }
@@ -1012,6 +1105,8 @@ static void DrawMeshBody3d(const Body3d *body, const MeshComponent *mesh, const 
     }
 }
 
+static float BodyReach3d(const Body3d *body); // Defined with the sun's map code below
+
 // Every body of a 3D world, in the world's lighting; a selected one (in the selection set) is outlined in the
 // selection colour.
 static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, Vector2d camera_right)
@@ -1045,11 +1140,20 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
         {
             continue;
         }
+        // Drawing a point light's atlas face: the light's own carrier and sensors (touch volumes, not solids) cast nothing,
+        // and a body whose reach does not touch the face is skipped (BodyReach3d is its farthest point from its centre).
+        if (s_filter.active &&
+            (CasterSkipped(body->id) || body->sensor ||
+             !PointShadow_SphereTouchesFace(s_filter.light, s_filter.radius, s_filter.face, body->position,
+                                            BodyReach3d(body))))
+        {
+            continue;
+        }
         // A sprite with a texture replaces the whole body, as it does a 2D entity's.
         const SpriteComponent *sprite = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(body->id) : NULL;
         if (SpriteComponent_HasTexture(sprite))
         {
-            if (!Gfx3d_InSunShadow()) // A sprite body casts no sun shadow
+            if (!Gfx3d_InShadowPass()) // A sprite body casts no shadow into a shadow map
             {
                 DrawBodySprite3d(body, sprite, camera_right);
             }
@@ -1171,6 +1275,7 @@ static void DrawWorld3d(Universe *universe, World2d *world, Matrix4x4 pixel_proj
     Gfx3dSunShadow receiver;
     const bool receiving = ReceiverFor(universe, world, &local_to_root, &receiver);
     Gfx3d_SetSunShadow(receiving ? &receiver : NULL);
+    Gfx3d_UsePointShadows(true); // Per world: a style switch above ended the pass, which cleared it
     SceneLight light = ResolveWorldLight3d(universe, world);
     if (draw_ground)
     {
@@ -1620,6 +1725,184 @@ void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view)
     s_sun.valid = true;
 }
 
+// ---- The point lights' shadow maps ----------------------------------------------------------------------------------------
+
+// A light that may get a map this frame: its world and its resolved data (the same Lighting_ResolveForWorld data the colour
+// pass lights with), and its rank (smaller is chosen first).
+typedef struct PointShadowCandidate
+{
+    World2d *world;
+    ScenePointLight light;
+    float rank; // Distance from the camera focus in root units, times POINT_SHADOW_KEEP_FACTOR when it had a map last frame
+} PointShadowCandidate;
+
+// The most candidates that can exist: every light slot of the root world and of every nested world.
+#define POINT_SHADOW_MAX_CANDIDATES (SCENE_MAX_POINT_LIGHTS * (UNIVERSE_MAX_WORLDS + 1))
+
+// The lights chosen last frame (the selection's memory, for its hysteresis), in rank order.
+static EntityId s_point_mapped[POINT_SHADOW_MAX_LIGHTS];
+static int s_point_mapped_count = 0;
+
+// Whether the light `id` was among last frame's chosen ones.
+static bool PointLightWasMapped(EntityId id)
+{
+    for (int i = 0; i < s_point_mapped_count; i++)
+    {
+        if (s_point_mapped[i] == id)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The largest axis scale of a placement: the longest of its three columns' x, y, z parts. An over-estimate of the scale
+// for a non-uniformly scaled world, which is what a reach filter wants.
+static float LargestAxisScale(const Matrix4x4 *m)
+{
+    const float x = sqrtf((m->col1.x * m->col1.x) + (m->col1.y * m->col1.y) + (m->col1.z * m->col1.z));
+    const float y = sqrtf((m->col2.x * m->col2.x) + (m->col2.y * m->col2.y) + (m->col2.z * m->col2.z));
+    const float z = sqrtf((m->col3.x * m->col3.x) + (m->col3.y * m->col3.y) + (m->col3.z * m->col3.z));
+    return fmaxf(x, fmaxf(y, z));
+}
+
+// Add the point lights of `world` that can be mapped to `out` (at `*count`): finite, with a reach above the near plane, and
+// reaching the visible ground rectangle min..max (root space). Each is ranked by its distance in root units from `eye`
+// (the camera focus and its height), scaled by POINT_SHADOW_KEEP_FACTOR when it had a map last frame.
+static void AddPointShadowCandidates(Universe *universe, World2d *world, Vector2d min, Vector2d max, Vector3d eye,
+                                     PointShadowCandidate *out, int *count)
+{
+    const SceneLight lighting = Lighting_ResolveForWorld(universe, world);
+    const Matrix4x4 to_root = World3d_LocalToRootMatrix(world);
+    const float scale = LargestAxisScale(&to_root);
+    for (int i = 0; i < lighting.point_count && i < SCENE_MAX_POINT_LIGHTS && *count < POINT_SHADOW_MAX_CANDIDATES; i++)
+    {
+        const ScenePointLight *point = &lighting.points[i];
+        if (!isfinite(point->position.x) || !isfinite(point->position.y) || !isfinite(point->height) ||
+            !isfinite(point->radius) || point->radius <= 4.0f * POINT_SHADOW_NEAR || point->entity_id == INVALID_ENTITY_ID)
+        {
+            continue;
+        }
+        const Vector4d root = Matrix4x4_MultiplyVector(to_root, (Vector4d){point->position.x, point->position.y,
+                                                                           point->height, 1.0f});
+        // Its reach (in root units, over-estimated for a stretched world) must touch the visible ground.
+        const float reach = point->radius * scale;
+        const float gap_x = fmaxf(fmaxf(min.x - root.x, root.x - max.x), 0.0f);
+        const float gap_y = fmaxf(fmaxf(min.y - root.y, root.y - max.y), 0.0f);
+        if ((gap_x * gap_x) + (gap_y * gap_y) > reach * reach)
+        {
+            continue;
+        }
+        const float dx = root.x - eye.x;
+        const float dy = root.y - eye.y;
+        const float dz = root.z - eye.z;
+        float rank = sqrtf((dx * dx) + (dy * dy) + (dz * dz));
+        if (PointLightWasMapped(point->entity_id))
+        {
+            rank *= POINT_SHADOW_KEEP_FACTOR; // A challenger must be clearly nearer to take a mapped light's place
+        }
+        out[(*count)++] = (PointShadowCandidate){world, *point, rank};
+    }
+}
+
+// Whether candidate `a` is chosen before `b`: the smaller rank, a tie going to the lower entity id (a strict total order, so
+// equal ranks never swap from frame to frame).
+static bool PointCandidateBefore(const PointShadowCandidate *a, const PointShadowCandidate *b)
+{
+    return a->rank < b->rank || (a->rank == b->rank && a->light.entity_id < b->light.entity_id);
+}
+
+void UniverseRenderer3d_RenderPointShadows(Universe *universe, CameraViewBox view)
+{
+    Gfx3d_ClearPointShadows(); // Never leave a stale atlas in use (the 2D view and a skipped frame come here too)
+    s_point_mapped_count = 0;  // Unless this frame chooses again, the selection's memory is empty
+    Vector2d min;
+    Vector2d max;
+    if (!universe || !universe->camera.view_3d || !VisibleUniverseRect(universe, view, &min, &max))
+    {
+        return;
+    }
+    // The candidates: every point light of the root world and of each visible nested world.
+    const Vector2d focus = universe->camera.source_focus_coords;
+    const Vector3d eye = {focus.x, focus.y, universe->camera.focus_height};
+    PointShadowCandidate candidates[POINT_SHADOW_MAX_CANDIDATES];
+    int candidate_count = 0;
+    AddPointShadowCandidates(universe, &universe->root_world, min, max, eye, candidates, &candidate_count);
+    EntityId order[UNIVERSE_MAX_WORLDS];
+    const int order_count = Universe_GetDrawOrder(universe, order, UNIVERSE_MAX_WORLDS);
+    for (int i = 0; i < order_count; i++)
+    {
+        World2d *world = Universe_GetWorldById(universe, order[i]);
+        if (world && Universe_IsWorldVisible(universe, world))
+        {
+            AddPointShadowCandidates(universe, world, min, max, eye, candidates, &candidate_count);
+        }
+    }
+    if (candidate_count == 0)
+    {
+        return;
+    }
+    // Rank them (an insertion sort: at most a few dozen) and keep the first POINT_SHADOW_MAX_LIGHTS.
+    for (int i = 1; i < candidate_count; i++)
+    {
+        const PointShadowCandidate moving = candidates[i];
+        int j = i - 1;
+        while (j >= 0 && PointCandidateBefore(&moving, &candidates[j]))
+        {
+            candidates[j + 1] = candidates[j];
+            j--;
+        }
+        candidates[j + 1] = moving;
+    }
+    const int chosen_count = candidate_count < POINT_SHADOW_MAX_LIGHTS ? candidate_count : POINT_SHADOW_MAX_LIGHTS;
+    for (int s = 0; s < chosen_count; s++)
+    {
+        s_point_mapped[s] = candidates[s].light.entity_id; // Remembered for next frame even if the atlas fails below
+    }
+    s_point_mapped_count = chosen_count;
+    if (!Gfx3d_BeginPointShadows())
+    {
+        return; // Every light keeps today's look
+    }
+    // Each chosen light's six faces, drawn by the colour pass's own caster routines with the filter set to the face. The
+    // camera's right only matters to billboards, which cast nothing; the lighting handed over is unused (a depth pass).
+    const Vector2d no_camera_right = {1.0f, 0.0f};
+    const SceneLight unlit = SceneLight_Unlit();
+    EntityId slot_ids[POINT_SHADOW_MAX_LIGHTS];
+    for (int s = 0; s < POINT_SHADOW_MAX_LIGHTS; s++)
+    {
+        slot_ids[s] = INVALID_ENTITY_ID;
+    }
+    for (int s = 0; s < chosen_count; s++)
+    {
+        const PointShadowCandidate *chosen = &candidates[s];
+        World2d *world = chosen->world;
+        const Vector3d light_position = {chosen->light.position.x, chosen->light.position.y, chosen->light.height};
+        int triangles = 0;
+        for (int face = 0; face < POINT_SHADOW_FACES; face++)
+        {
+            Matrix4x4 clip;
+            if (!PointShadow_FaceClip(light_position, chosen->light.radius, face, &clip) ||
+                !Gfx3d_BeginPointShadowFace(s, face, clip))
+            {
+                continue;
+            }
+            s_filter = (PointCasterFilter){true, light_position, chosen->light.radius, face, chosen->light.entity_id};
+            DrawWorldEntities3d(world, &unlit, no_camera_right);
+            if (world->kind == WORLD_KIND_3D && world->world3d)
+            {
+                DrawWorldBlocks3d(world);
+                DrawWorldBodies3d(world->world3d, &unlit, no_camera_right);
+            }
+            s_filter.active = false;
+            triangles += Gfx3d_EndPointShadowFace();
+        }
+        // A light with nothing in its map is reported unmapped, so it keeps its floor-only shadow (the same picture).
+        slot_ids[s] = triangles > 0 ? chosen->light.entity_id : INVALID_ENTITY_ID;
+    }
+    Gfx3d_EndPointShadows(slot_ids, chosen_count);
+}
+
 // The universe grid on the visible part of the universe (`min` .. `max`), in source space as the 2D view draws it: a
 // line every `cell_size` in the grid line colour, and the x and y axes in their colours. Drawn without writing depth
 // (by the caller), so the worlds' floors and solids drawn after paint over it, as in the 2D view.
@@ -1666,6 +1949,7 @@ void UniverseRenderer3d_DrawWorlds(Universe *universe, CameraViewBox view, const
         Gfx3dSunShadow floor_receiver = {s_sun.fit.root_to_clip, s_sun.fit.texel_world / s_sun.fit.depth_range,
                                          SUN_SHADOW_NORMAL_TEXELS * s_sun.fit.texel_world};
         Gfx3d_SetSunShadow(s_sun.valid ? &floor_receiver : NULL);
+        Gfx3d_UsePointShadows(true); // The root floor looks the lights' maps up like every other surface
         SceneLight root_light = ResolveWorldLight3d(universe, &universe->root_world);
         RootFloor floor = {min, max, colours->background};
         DrawLitGround3d(&universe->root_world, &root_light, DrawRootFloorFn, &floor);

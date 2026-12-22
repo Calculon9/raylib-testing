@@ -2,7 +2,8 @@
 //
 // Lit solids (gfx2d_raylib.c, Gfx_BeginLitSolid): per-pixel lighting of an extruded solid's walls and outline edges,
 // from the world's sun, its ambient light (darkness) and its point lights. The light map leaves walls alone, so this is
-// all the light a wall gets. A point light shines from its height (Lighting_PointLightHeight), as for its shadows.
+// all the light a wall gets. A point light shines from its height (Lighting_PointLightHeight), as for its shadows. In the 3D
+// view a point light may also have a shadow map (PointVisibility), which cuts its share where something blocks it.
 
 in vec2 fragTexCoord;
 in vec4 fragColor; // The surface colour: the wall's fill or texture tint, or the outline colour
@@ -28,6 +29,16 @@ uniform int uSunShadow;         // 1: look the sun's shadow map up for this draw
 uniform sampler2D uShadowMap;   // The sun's depth map (unit 1), read as plain depth and compared by hand
 uniform mat4 uShadowMatrix;     // World-local to the sun's clip space
 uniform vec4 uShadowParams;     // x: map size in texels, y: map depth per texel of ground, z: wall normal offset (local units), w: slope bias clamp
+
+// The 3D view's point-light shadow maps (gfx3d_raylib.c is the only file that sets these; the 2D view leaves them all 0, so
+// no light there has a map and the loop below is the original). One depth atlas holds six 90 degree faces (a cube) for each
+// mapped light; the constants and the face table come from world/point_shadow.h, so map and lookup agree.
+uniform sampler2D uPointShadowMap;  // The atlas (unit 2), read as plain depth and compared by hand
+uniform int uPointShadowSlot[8];    // Per light (as uLights): 0 = no map, else the light's atlas slot + 1
+uniform vec4 uPointShadowParams;    // x: face size in texels, y: guard texels, z: near plane, w: wall normal offset in texels
+uniform vec4 uPointShadowBias;      // x: constant bias in texels, y: slope factor, z: slope clamp in texels
+uniform vec2 uPointShadowAtlas;     // The atlas size in texels
+uniform vec3 uPointShadowAxes[18];  // Per face: right, up, forward (three entries each)
 
 out vec4 finalColor;
 
@@ -98,6 +109,83 @@ float SunVisibility(vec3 normal)
     return lit;
 }
 
+// The cube face a light-to-pixel offset lands on: its major axis, in the order +X, -X, +Y, -Y, +Z, -Z (a tie goes to the
+// earlier axis), the same rule as PointShadow_Lookup on the CPU.
+int PointShadowFace(vec3 offset)
+{
+    vec3 magnitude = abs(offset);
+    if (magnitude.x >= magnitude.y && magnitude.x >= magnitude.z)
+    {
+        return offset.x >= 0.0 ? 0 : 1;
+    }
+    if (magnitude.y >= magnitude.z)
+    {
+        return offset.y >= 0.0 ? 2 : 3;
+    }
+    return offset.z >= 0.0 ? 4 : 5;
+}
+
+// How much of point light `i` (mapped into atlas slot `slot`) reaches this pixel: 1 = all, 0 = something nearer the light
+// blocks it. The face is picked from the direction to the pixel; the pixel's depth along the face's forward axis is compared
+// with the four atlas texels round it (each on its own, weighted bilinearly as SunVisibility does, so an edge is one texel
+// wide). The map stores perspective depth, which is turned back into distance along the axis before the compare.
+float PointVisibility(int i, int slot, vec3 normal)
+{
+    float size = uPointShadowParams.x;
+    float guard = uPointShadowParams.y;
+    float near_plane = uPointShadowParams.z;
+    float usable = size - (2.0 * guard); // Texels across the face's 90 degrees
+    float radius = uLights[i].z;
+    vec3 to_frag = fragWorld - vec3(uLights[i].xy, uLights[i].w);
+    int face = PointShadowFace(to_frag);
+    vec3 right = uPointShadowAxes[face * 3];
+    vec3 up = uPointShadowAxes[(face * 3) + 1];
+    vec3 forward = uPointShadowAxes[(face * 3) + 2];
+    float depth = dot(to_frag, forward);
+    if (depth <= near_plane)
+    {
+        return 1.0;
+    }
+    // One texel of the map, in world units, at this depth.
+    float texel_world = 2.0 * depth / usable;
+    // Walls (and the sides of bodies) are pushed out horizontally so a wall edge-on to the light does not shadow itself;
+    // flat tops are left alone (the depth bias below handles them without lifting a shadow off the ground).
+    vec3 pushed = to_frag + (vec3(normal.xy, 0.0) * (uPointShadowParams.w * texel_world));
+    vec3 view = vec3(dot(pushed, right), dot(pushed, up), dot(pushed, forward));
+    if (view.z <= near_plane || view.z >= radius)
+    {
+        return 1.0; // Beyond the light's reach (it gives nothing there) or inside the near plane: lit
+    }
+    // The face texel (the pushed point may leave the 90 degrees by a texel: clamped so the taps stay in the face).
+    vec2 face_texel = clamp(((view.xy / view.z * (usable / size) * 0.5) + 0.5) * size, vec2(guard), vec2(size - guard));
+    // The bias, in distance along the axis: a constant number of texels, plus the depth change per texel along the
+    // receiving plane (the surface's slope as seen from the light), widened by the slope factor and capped.
+    float facing = max(abs(dot(normal, to_frag)) / depth, 0.05);
+    float per_texel = texel_world * max(abs(dot(normal, right)), abs(dot(normal, up))) / facing;
+    float bias = (texel_world * uPointShadowBias.x) +
+                 min(uPointShadowBias.y * per_texel, uPointShadowBias.z * texel_world);
+    // The face's square in the atlas: three faces across, two per slot down.
+    vec2 origin = vec2(size * float(face % 3), (size * 2.0 * float(slot)) + (size * float(face / 3)));
+    vec2 texel = face_texel - 0.5;
+    vec2 base = floor(texel);
+    vec2 weight = texel - base;
+    float lit = 0.0;
+    for (int y = 0; y < 2; y++)
+    {
+        for (int x = 0; x < 2; x++)
+        {
+            vec2 uv = (origin + base + vec2(float(x), float(y)) + 0.5) / uPointShadowAtlas;
+            float stored = textureLod(uPointShadowMap, uv, 0.0).r;
+            // Back from the window depth to the distance along the axis (the perspective of PointShadow_FaceClip).
+            float ndc = (2.0 * stored) - 1.0;
+            float nearest = 2.0 * radius * near_plane / ((radius + near_plane) - (ndc * (radius - near_plane)));
+            lit += (view.z - bias <= nearest ? 1.0 : 0.0) * (x == 0 ? 1.0 - weight.x : weight.x) *
+                   (y == 0 ? 1.0 - weight.y : weight.y);
+        }
+    }
+    return lit;
+}
+
 void main()
 {
     // The surface's outward normal (re-normalised: interpolation shortens it between differing vertex normals).
@@ -156,7 +244,15 @@ void main()
     for (int i = 0; i < uLightCount; i++)
     {
         vec3 direction;
-        float amount = SnapToBands(LightReach(i, direction) * dot(normal, direction));
+        float amount = LightReach(i, direction) * dot(normal, direction);
+        // A light with a map loses its share where something nearer the light blocks the pixel. It runs before the band
+        // snap, as the sun's does, so with cel shading a shadow edge is a whole step. A pixel facing away keeps the facing-away
+        // darkening below, mapped or not. Unmapped lights (uPointShadowSlot 0, always so in the 2D view) are untouched.
+        if (amount > 0.0 && uPointShadowSlot[i] > 0)
+        {
+            amount *= PointVisibility(i, uPointShadowSlot[i] - 1, normal);
+        }
+        amount = SnapToBands(amount);
         lit += uLightColours[i].rgb * max(amount, 0.0);
         shadow += max(-amount, 0.0) * ((uLightColours[i].r + uLightColours[i].g + uLightColours[i].b) / 3.0);
     }

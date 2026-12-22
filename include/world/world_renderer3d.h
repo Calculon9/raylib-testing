@@ -29,6 +29,15 @@ void UniverseRenderer3d_DrawWorlds(Universe *universe, CameraViewBox view, const
 // no sun, a failed map) leaves no map in use. `view` is the camera's view box (GetCameraView).
 void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view);
 
+// Renders this frame's point-light shadow maps when the 3D view is on: up to POINT_SHADOW_MAX_LIGHTS of the lights of the
+// visible worlds (the nearest to the camera focus, with a hysteresis so two lights swapping rank do not flicker), each a
+// cube of six depth views into one atlas (world/point_shadow.h), drawn by the colour pass's own caster routines culled to
+// the light's reach. The colour pass then shadows a mapped light on every surface of its world (and skips its floor-only
+// stencil shadow); a light without a map keeps today's look. Call it once per frame after UniverseRenderer3d_RenderSunShadow
+// and BEFORE the world layer begins, as it draws into its own framebuffer. Any other frame (the 2D view, no lights in
+// reach, a failed atlas) leaves no map in use.
+void UniverseRenderer3d_RenderPointShadows(Universe *universe, CameraViewBox view);
+
 // The 2D view's share of 3D worlds: their blocks and bodies, drawn through gfx3d.h over the 2D drawing of their ground
 // (in the same projection as the 2D view, Camera_PixelProjection), so 3D worlds show in both views. Nothing when no
 // visible world is 3D.
