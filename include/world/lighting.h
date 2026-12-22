@@ -21,6 +21,12 @@ EntityId Lighting_FindSunWorldId(const Universe *universe, const World2d *world)
 // anchor's height up the entity's extrusion (BASE 0, MIDDLE half, TOP all of it; 0 without an extrusion), plus the
 // light's height offset; never below the ground. The one rule for walls, the ground pool, shadows and the editor mark.
 float Lighting_PointLightHeight(const LightComponent *light, const Newtonoid2d *entity);
+// How much of a point light reaches a point `distance` away (3D distance), for a light of `radius` and `falloff`
+// (0 .. LIGHT_FALLOFF_MAX): 1 at the light, 0 at the radius and beyond. With t = distance / radius, falloff 0 is the
+// straight line 1 - t (how lights always looked) and falloff 1 is (1 - t^2)^2, a rounded core that eases to zero at the
+// radius with no visible edge; between them the two are blended. The lit-solid shader (lit_solid.fs, LightReach) uses the
+// same rule, so a light looks the same on walls, on the ground and in the 2D light map.
+float Lighting_FalloffReach(float distance, float radius, float falloff);
 
 // True when `light_id` is a point light that gives light: a live entity's POINT light with some intensity, not carried
 // by a world (a world's own light is its sun). Its light and entity are returned through the out pointers (either may

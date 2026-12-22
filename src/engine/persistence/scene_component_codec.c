@@ -42,7 +42,7 @@ _Static_assert(sizeof(DamageComponent) == 8, "DamageComponent changed: update th
 _Static_assert(sizeof(ProjectileComponent) == 32, "ProjectileComponent changed: update the scene codec");
 _Static_assert(sizeof(LauncherComponent) == 40, "LauncherComponent changed: update the scene codec");
 _Static_assert(sizeof(ExtrusionComponent) == 12, "ExtrusionComponent changed: update the scene codec");
-_Static_assert(sizeof(LightComponent) == 20, "LightComponent changed: update the scene codec");
+_Static_assert(sizeof(LightComponent) == 24, "LightComponent changed: update the scene codec");
 _Static_assert(sizeof(MaterialSlot) == 32, "MaterialSlot changed: update the scene codec");
 _Static_assert(sizeof(MaterialComponent) == 136, "MaterialComponent changed: update the scene codec");
 _Static_assert(sizeof(AmbienceComponent) == 8, "AmbienceComponent changed: update the scene codec");
@@ -767,10 +767,18 @@ static void Scene_WriteLight(SceneWriteCtx *ctx, const void *data)
     SceneWrite_String(ctx, anchor_name ? anchor_name : "base");
     SceneWrite_Printf(ctx, ",\"height\":");
     SceneWrite_Float(ctx, light->height_offset);
+    // Written only when it is not 0: a light saved before falloff existed has no key and loads as 0, the straight-line
+    // fade it always had (a NEW light starts at LightComponent_DefaultParams, softer).
+    if (light->falloff != 0.0f)
+    {
+        SceneWrite_Printf(ctx, ",\"falloff\":");
+        SceneWrite_Float(ctx, light->falloff);
+    }
     SceneWrite_Printf(ctx, "}");
 }
 
-// Parse a light. A missing key takes the lamp default; values outside their range drop the component. Keys a point
+// Parse a light. A missing key takes the lamp default (except "falloff": absent means 0); values outside their range
+// drop the component. Keys a point
 // light does not have (an older file's type, heading and other sun values) are ignored.
 static SceneParseResult Scene_ParseLight(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
                                          EntityComponent *out)
@@ -788,6 +796,8 @@ static SceneParseResult Scene_ParseLight(SceneLoadCtx *ctx, const cJSON *json, S
         return SCENE_PARSE_DROP;
     }
     SCENE_REQUIRE(SceneJson_Float(json, "height", &params.height_offset, params.height_offset));
+    // Falloff: a file written before it existed has no key, and its lights must keep the straight-line fade they had.
+    SCENE_REQUIRE(SceneJson_Float(json, "falloff", &params.falloff, 0.0f));
     // An older file's "glow" (the light's own emissive core, since replaced by the body's "emissive") is ignored.
     return LightComponent_Initialise(&out->data.light, &params) ? SCENE_PARSE_OK : SCENE_PARSE_DROP;
 }

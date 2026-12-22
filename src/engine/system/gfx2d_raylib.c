@@ -377,7 +377,7 @@ static void LitSolids_Flush(void)
 
     // The lighting (light positions and colours are packed as the shader's arrays).
     float lights[SCENE_MAX_POINT_LIGHTS][4] = {0};
-    float colours[SCENE_MAX_POINT_LIGHTS][3] = {0};
+    float colours[SCENE_MAX_POINT_LIGHTS][4] = {0}; // rgb = colour x intensity, w = the light's falloff
     int light_count = lit_light.point_count < SCENE_MAX_POINT_LIGHTS ? lit_light.point_count : SCENE_MAX_POINT_LIGHTS;
     for (int i = 0; i < light_count; i++)
     {
@@ -389,6 +389,7 @@ static void LitSolids_Flush(void)
         colours[i][0] = point->red;
         colours[i][1] = point->green;
         colours[i][2] = point->blue;
+        colours[i][3] = point->falloff;
     }
     float toward_sun[2] = {lit_light.toward_sun.x, lit_light.toward_sun.y};
     float ambient[3] = {lit_light.ambient_red, lit_light.ambient_green, lit_light.ambient_blue};
@@ -400,7 +401,7 @@ static void LitSolids_Flush(void)
     rlSetUniform(lit_uniforms[LIT_U_AMBIENT], ambient, RL_SHADER_UNIFORM_VEC3, 1);
     rlSetUniform(lit_uniforms[LIT_U_LIGHT_COUNT], &light_count, RL_SHADER_UNIFORM_INT, 1);
     rlSetUniform(lit_uniforms[LIT_U_LIGHTS], lights, RL_SHADER_UNIFORM_VEC4, SCENE_MAX_POINT_LIGHTS);
-    rlSetUniform(lit_uniforms[LIT_U_LIGHT_COLOURS], colours, RL_SHADER_UNIFORM_VEC3, SCENE_MAX_POINT_LIGHTS);
+    rlSetUniform(lit_uniforms[LIT_U_LIGHT_COLOURS], colours, RL_SHADER_UNIFORM_VEC4, SCENE_MAX_POINT_LIGHTS);
 
     // Triangles of either winding are submitted, so face culling is off for the draw.
     rlActiveTextureSlot(0);

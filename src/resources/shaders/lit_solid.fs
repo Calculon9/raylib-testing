@@ -18,7 +18,7 @@ uniform int uBands;             // Cel shading tones; below 2 = smooth
 uniform vec3 uAmbient;          // The world's ambient light per channel (1 = no darkness)
 uniform int uLightCount;        // Point lights used below (SCENE_MAX_POINT_LIGHTS at most)
 uniform vec4 uLights[8];        // Point light: x, y (world-local), radius, height above the ground
-uniform vec3 uLightColours[8];  // Point light: colour x intensity
+uniform vec4 uLightColours[8];  // Point light: rgb = colour x intensity, w = falloff (0 straight line .. 1 soft curve)
 
 // The 3D view's sun (gfx3d_raylib.c is the only file that sets these; the 2D view leaves them all 0, so it runs the
 // original shading below unchanged).
@@ -47,12 +47,21 @@ float SnapToBands(float amount)
 }
 
 // How much a light reaches this pixel (1 at the light, 0 at its radius) and the unit direction to it; 0 when out of reach.
+// The falloff blends the straight line 1 - t (0, how lights always looked) with the soft curve (1 - t^2)^2 (1: a rounded
+// core that eases to zero at the radius), t being the distance as a fraction of the radius. The same rule as
+// Lighting_FalloffReach on the CPU (the 2D light map's pool).
 float LightReach(int i, out vec3 direction)
 {
     vec3 to_light = vec3(uLights[i].xy - fragWorld.xy, uLights[i].w - fragWorld.z);
     float gap = length(to_light);
     direction = gap > 0.00001 ? to_light / gap : vec3(0.0);
-    return gap < uLights[i].z ? 1.0 - (gap / uLights[i].z) : 0.0;
+    if (gap >= uLights[i].z)
+    {
+        return 0.0;
+    }
+    float t = gap / uLights[i].z;
+    float soft = 1.0 - (t * t);
+    return mix(1.0 - t, soft * soft, uLightColours[i].w);
 }
 
 // How much of the sun reaches this pixel: 1 = all, 0 = blocked by something nearer the sun in the shadow map. The four
@@ -102,7 +111,7 @@ void main()
         {
             vec3 direction;
             float amount = SnapToBands(LightReach(i, direction) * dot(normal, direction));
-            rim += uLightColours[i] * max(amount, 0.0);
+            rim += uLightColours[i].rgb * max(amount, 0.0);
         }
         finalColor = vec4(min(fragColor.rgb + (RIM_GAIN * rim), vec3(1.0)), fragColor.a);
         return;
@@ -148,7 +157,7 @@ void main()
     {
         vec3 direction;
         float amount = SnapToBands(LightReach(i, direction) * dot(normal, direction));
-        lit += uLightColours[i] * max(amount, 0.0);
+        lit += uLightColours[i].rgb * max(amount, 0.0);
         shadow += max(-amount, 0.0) * ((uLightColours[i].r + uLightColours[i].g + uLightColours[i].b) / 3.0);
     }
     light = max(light + (WALL_GAIN * lit) - vec3(WALL_SHADOW * shadow), vec3(0.0));

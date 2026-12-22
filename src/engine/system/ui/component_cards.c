@@ -256,6 +256,7 @@ enum
     LIGHT_FIELD_RADIUS,       // world units, (0, LIGHT_RADIUS_MAX]
     LIGHT_FIELD_INTENSITY,    // 0 .. LIGHT_INTENSITY_MAX
     LIGHT_FIELD_HEIGHT,       // world units from the anchor, |height| <= LIGHT_HEIGHT_OFFSET_MAX
+    LIGHT_FIELD_FALLOFF,      // 0 .. LIGHT_FALLOFF_MAX: straight-line fade to soft curve
 };
 
 // The light on the target of a key's owner, or NULL.
@@ -278,6 +279,7 @@ static BindingValue QueryLightField(int key)
     case LIGHT_FIELD_RADIUS: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->radius };
     case LIGHT_FIELD_INTENSITY: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->intensity };
     case LIGHT_FIELD_HEIGHT: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->height_offset };
+    case LIGHT_FIELD_FALLOFF: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->falloff };
     case LIGHT_FIELD_COLOUR:
     {
         char *text = s_light_colour_text[KeyOwner(key)];
@@ -319,6 +321,7 @@ static bool WriteLightField(int key, BindingValue value)
     case LIGHT_FIELD_RADIUS: if (v <= 0.0f || v > LIGHT_RADIUS_MAX) return false; light->radius = v; return true;
     case LIGHT_FIELD_INTENSITY: if (v < 0.0f || v > LIGHT_INTENSITY_MAX) return false; light->intensity = v; return true;
     case LIGHT_FIELD_HEIGHT: if (fabsf(v) > LIGHT_HEIGHT_OFFSET_MAX) return false; light->height_offset = v; return true;
+    case LIGHT_FIELD_FALLOFF: if (v < 0.0f || v > LIGHT_FALLOFF_MAX) return false; light->falloff = v; return true;
     default: return false;
     }
 }
@@ -358,6 +361,7 @@ void ComponentCards_BindLight(UIElement *root, const char *panel_name, const cha
     } s_fields[COMPONENT_CARD_LIGHT_FIELDS] = {
         {"colour", LIGHT_FIELD_COLOUR, BIND_STRING, 0}, {"radius", LIGHT_FIELD_RADIUS, BIND_FLOAT, 1},
         {"intensity", LIGHT_FIELD_INTENSITY, BIND_FLOAT, 2}, {"height", LIGHT_FIELD_HEIGHT, BIND_FLOAT, 2},
+        {"falloff", LIGHT_FIELD_FALLOFF, BIND_FLOAT, 2},
     };
     for (int i = 0; i < COMPONENT_CARD_LIGHT_FIELDS; i++)
     {

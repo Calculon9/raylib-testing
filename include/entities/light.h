@@ -15,6 +15,10 @@
 #define LIGHT_RADIUS_MAX 200.0f  // World units
 #define LIGHT_INTENSITY_MAX 4.0f // 1 = the light's colour at the centre; above 1 brighter (each channel saturates)
 #define LIGHT_HEIGHT_OFFSET_MAX 200.0f // World units, either way from the anchor
+// Falloff runs from 0 (the light fades in a straight line from its centre to zero at its radius, how every light
+// looked before falloff existed) to LIGHT_FALLOFF_MAX (a soft curve: a rounded bright core that eases to zero at the
+// radius with no visible edge). Values between blend the two.
+#define LIGHT_FALLOFF_MAX 1.0f
 
 // Where on its entity a point light sits, before its height offset: the light's height is the entity's height off the
 // ground (z) plus the anchor's height up the entity's extrusion (none without one) plus the offset.
@@ -37,6 +41,7 @@ typedef struct LightComponent
     float intensity;     // Brightness at the centre (0 .. LIGHT_INTENSITY_MAX)
     int anchor;          // LightAnchor, where on the entity the light sits
     float height_offset; // World units up (or down) from the anchor (|offset| <= LIGHT_HEIGHT_OFFSET_MAX)
+    float falloff;       // 0 .. LIGHT_FALLOFF_MAX: 0 linear fade (the original look), 1 soft curve (see Lighting_FalloffReach)
 } LightComponent;
 
 typedef struct LightComponentParams
@@ -46,6 +51,7 @@ typedef struct LightComponentParams
     float intensity;
     int anchor;
     float height_offset;
+    float falloff;
 } LightComponentParams;
 // The scene / prefab name of a light anchor ("base", "middle", "top"), or NULL when out of range; and the reverse.
 const char *LightAnchor_ToName(int anchor);
@@ -55,8 +61,8 @@ bool LightAnchor_FromName(const char *name, int *out_anchor);
 LightComponentParams LightComponent_DefaultParams(void);
 
 // Initialise a light from params. Returns false when the anchor is unknown, a value is not finite, the radius is not in
-// (0, LIGHT_RADIUS_MAX], the intensity not in [0, LIGHT_INTENSITY_MAX], or the height offset beyond
-// LIGHT_HEIGHT_OFFSET_MAX either way.
+// (0, LIGHT_RADIUS_MAX], the intensity not in [0, LIGHT_INTENSITY_MAX], the height offset beyond
+// LIGHT_HEIGHT_OFFSET_MAX either way, or the falloff not in [0, LIGHT_FALLOFF_MAX].
 bool LightComponent_Initialise(LightComponent *component, const LightComponentParams *params);
 
 // Return whether the component holds values LightComponent_Initialise would accept.
@@ -73,6 +79,7 @@ typedef struct ScenePointLight
     Vector2d position; // World-local position of the light's entity
     float height;      // Height of the light above the ground (Lighting_PointLightHeight)
     float radius;      // Reach in world units
+    float falloff;     // 0 .. LIGHT_FALLOFF_MAX, how the light fades with distance (Lighting_FalloffReach)
     float red;
     float green;
     float blue;

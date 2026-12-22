@@ -6,6 +6,7 @@
 #define LIGHT_DEFAULT_COLOUR ((ColourRgba){255, 200, 112, 255})
 #define LIGHT_DEFAULT_RADIUS 6.0f
 #define LIGHT_DEFAULT_INTENSITY 1.0f
+#define LIGHT_DEFAULT_FALLOFF 0.5f // A new light is half way to the soft curve (a saved light without the key loads as 0)
 
 // Light anchor names, indexed by LightAnchor.
 static const char *const s_light_anchor_names[LIGHT_ANCHOR_COUNT] = {"base", "middle", "top"};
@@ -35,21 +36,23 @@ LightComponentParams LightComponent_DefaultParams(void)
         .radius = LIGHT_DEFAULT_RADIUS,
         .intensity = LIGHT_DEFAULT_INTENSITY,
         .anchor = LIGHT_ANCHOR_BASE, // On the ground under the entity, as lights were before they had a height
-        .height_offset = 0.0f};
+        .height_offset = 0.0f,
+        .falloff = LIGHT_DEFAULT_FALLOFF};
 }
 
 // True when every value is in range (shared by Initialise and IsValid, so the two can never disagree).
-static bool LightValuesValid(float radius, float intensity, int anchor, float height_offset)
+static bool LightValuesValid(float radius, float intensity, int anchor, float height_offset, float falloff)
 {
     return isfinite(radius) && radius > 0.0f && radius <= LIGHT_RADIUS_MAX && isfinite(intensity) && intensity >= 0.0f &&
            intensity <= LIGHT_INTENSITY_MAX && anchor >= 0 && anchor < LIGHT_ANCHOR_COUNT && isfinite(height_offset) &&
-           fabsf(height_offset) <= LIGHT_HEIGHT_OFFSET_MAX;
+           fabsf(height_offset) <= LIGHT_HEIGHT_OFFSET_MAX && isfinite(falloff) && falloff >= 0.0f &&
+           falloff <= LIGHT_FALLOFF_MAX;
 }
 // Initialise a light from params. Returns false when a value is out of range (see the header).
 bool LightComponent_Initialise(LightComponent *component, const LightComponentParams *params)
 {
     if (!component || !params ||
-        !LightValuesValid(params->radius, params->intensity, params->anchor, params->height_offset))
+        !LightValuesValid(params->radius, params->intensity, params->anchor, params->height_offset, params->falloff))
     {
         return false;
     }
@@ -57,7 +60,8 @@ bool LightComponent_Initialise(LightComponent *component, const LightComponentPa
                                   .radius = params->radius,
                                   .intensity = params->intensity,
                                   .anchor = params->anchor,
-                                  .height_offset = params->height_offset};
+                                  .height_offset = params->height_offset,
+                                  .falloff = params->falloff};
     return true;
 }
 
@@ -65,7 +69,8 @@ bool LightComponent_Initialise(LightComponent *component, const LightComponentPa
 bool LightComponent_IsValid(const LightComponent *component)
 {
     return component &&
-           LightValuesValid(component->radius, component->intensity, component->anchor, component->height_offset);
+           LightValuesValid(component->radius, component->intensity, component->anchor, component->height_offset,
+                            component->falloff);
 }
 // The lighting of a world with no Sun anywhere above it: none. Ambient 1 and strength 0 give every wall a shade of
 // exactly 1, so walls draw in the plain fill colour like the roof. (The sun's own defaults live in

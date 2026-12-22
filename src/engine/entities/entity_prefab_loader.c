@@ -1289,7 +1289,8 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 				return false;
 			}
 		}
-		// "colour" (RGBA array, palette name or hex), "radius" (world units) and "intensity" (0 to LIGHT_INTENSITY_MAX).
+		// "colour" (RGBA array, palette name or hex), "radius" (world units) and "intensity" (0 to LIGHT_INTENSITY_MAX);
+		// "falloff" follows with the position keys below.
 		if (valid && cJSON_GetObjectItemCaseSensitive(light, "colour"))
 		{
 			valid = ReadPrefabTint(light, "colour", &params.light_params.colour);
@@ -1314,6 +1315,11 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 		{
 			valid = ReadPrefabFloatMember(light, "height", -LIGHT_HEIGHT_OFFSET_MAX, LIGHT_HEIGHT_OFFSET_MAX,
 			                              &params.light_params.height_offset);
+		}
+		// "falloff" (0 straight-line fade to LIGHT_FALLOFF_MAX soft curve). Absent: the default of a new light.
+		if (valid && cJSON_GetObjectItemCaseSensitive(light, "falloff"))
+		{
+			valid = ReadPrefabFloatMember(light, "falloff", 0.0, LIGHT_FALLOFF_MAX, &params.light_params.falloff);
 		}
 		// An older prefab's "glow" (the light's own emissive core, since replaced by the body's "emissive") is ignored.
 		if (!valid)

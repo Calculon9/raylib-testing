@@ -201,7 +201,13 @@ static void DrawUniverseWorlds(Universe *u)
 
 #define LIGHTING_MAX_LIGHTS 64    // Light entities considered per frame (more are ignored)
 #define LIGHT_DISC_SEGMENTS 32    // Edges of a light's disc
-#define LIGHT_DISC_INNER 0.45f    // Radius fraction of the inner ring (its level: LightGroundReach there)
+#define LIGHT_DISC_MAX_RINGS 4    // Most inner rings a disc has (rings between its centre and its rim)
+
+// Radius fractions of a disc's inner rings, each at its own LightGroundReach level. A straight-line falloff (0) needs
+// one ring to be drawn exactly (the lines between centre, ring and rim are straight); a soft curve needs more to follow
+// its rounded core and its gentle edge.
+static const float s_disc_rings_linear[1] = {0.45f};
+static const float s_disc_rings_soft[LIGHT_DISC_MAX_RINGS] = {0.25f, 0.5f, 0.7f, 0.87f};
 
 // One colour channel scaled by a brightness, saturating at 255.
 static unsigned char LightChannel(unsigned char channel, float scale)
@@ -210,19 +216,20 @@ static unsigned char LightChannel(unsigned char channel, float scale)
     return (unsigned char)(value > 255.0f ? 255.0f : (value < 0.0f ? 0.0f : value));
 }
 
-// How much of a light at `height` reaches the ground `distance` from under it: 1 at the light, falling linearly with the
-// 3D distance to 0 at its radius (the lit-solid shader's rule for walls), so a raised light's pool is smaller and dimmer.
-static float LightGroundReach(float distance, float height, float radius)
+// How much of a light at `height` reaches the ground `distance` from under it: 1 at the light, falling with the 3D
+// distance to 0 at its radius by the light's falloff (Lighting_FalloffReach, the lit-solid shader's rule for walls), so
+// a raised light's pool is smaller and dimmer.
+static float LightGroundReach(float distance, float height, float radius, float falloff)
 {
-    float reach = 1.0f - (sqrtf((distance * distance) + (height * height)) / radius);
-    return reach > 0.0f ? reach : 0.0f;
+    return Lighting_FalloffReach(sqrtf((distance * distance) + (height * height)), radius, falloff);
 }
 
 // Add one point light to the light map: a disc on the ground of its world around `centre` (world-local, under the
 // light), drawn through `world_to_pixel`, reaching as far as the light does from `height` (sqrt(r^2 - h^2)). The
-// brightness is the light's colour times its intensity times LightGroundReach at the centre and at an inner ring, and
-// nothing at the rim, so the falloff is soft without a texture. A light whose disc reaches behind the camera, or that is
-// too high to reach the ground, is skipped.
+// brightness is the light's colour times its intensity times LightGroundReach at the centre and at a few inner rings,
+// and nothing at the rim, with the colours blended between them, so the falloff is soft without a texture. A straight-
+// line falloff needs one ring; a soft curve takes four to follow its rounded core and gentle edge. A light whose disc
+// reaches behind the camera, or that is too high to reach the ground, is skipped.
 static void DrawPointLight(Matrix3x3 world_to_pixel, Vector2d centre, float height, const LightComponent *light)
 {
     float ground = (height < light->radius) ? sqrtf((light->radius * light->radius) - (height * height)) : 0.0f;
@@ -230,38 +237,55 @@ static void DrawPointLight(Matrix3x3 world_to_pixel, Vector2d centre, float heig
     {
         return;
     }
-    Vector2d inner[LIGHT_DISC_SEGMENTS];
-    Vector2d outer[LIGHT_DISC_SEGMENTS];
+    const bool soft = light->falloff > 0.0f;
+    const float *fractions = soft ? s_disc_rings_soft : s_disc_rings_linear;
+    const int inner_count = soft ? LIGHT_DISC_MAX_RINGS : 1;
+    // Ring 0 .. inner_count - 1 are the inner rings, ring `inner_count` the rim (at the full ground radius).
+    Vector2d rings[LIGHT_DISC_MAX_RINGS + 1][LIGHT_DISC_SEGMENTS];
     for (int i = 0; i < LIGHT_DISC_SEGMENTS; i++)
     {
         float angle = ((2.0f * PI) * (float)i) / (float)LIGHT_DISC_SEGMENTS;
         Vector2d direction = {cosf(angle), sinf(angle)};
-        Vector2d inner_point = {centre.x + (direction.x * ground * LIGHT_DISC_INNER),
-                                centre.y + (direction.y * ground * LIGHT_DISC_INNER)};
-        Vector2d outer_point = {centre.x + (direction.x * ground), centre.y + (direction.y * ground)};
-        if (MatrixW_3x3_Vector2d(world_to_pixel, outer_point) < CAMERA_NEAR_DEPTH_RATIO)
+        Vector2d rim_point = {centre.x + (direction.x * ground), centre.y + (direction.y * ground)};
+        if (MatrixW_3x3_Vector2d(world_to_pixel, rim_point) < CAMERA_NEAR_DEPTH_RATIO)
         {
             return; // Part of the disc is behind the camera
         }
-        inner[i] = TransformCoordinates(world_to_pixel, inner_point);
-        outer[i] = TransformCoordinates(world_to_pixel, outer_point);
+        for (int r = 0; r < inner_count; r++)
+        {
+            Vector2d ring_point = {centre.x + (direction.x * ground * fractions[r]),
+                                   centre.y + (direction.y * ground * fractions[r])};
+            rings[r][i] = TransformCoordinates(world_to_pixel, ring_point);
+        }
+        rings[inner_count][i] = TransformCoordinates(world_to_pixel, rim_point);
     }
     Vector2d middle = TransformCoordinates(world_to_pixel, centre);
 
     // Stored at the light map's half scale (LIGHT_MAP_SCALE), so intensity 1 of white adds normal brightness once more.
-    float full_scale = light->intensity * LIGHT_MAP_SCALE * LightGroundReach(0.0f, height, light->radius);
+    float full_scale = light->intensity * LIGHT_MAP_SCALE * LightGroundReach(0.0f, height, light->radius, light->falloff);
     ColourRgba full = {LightChannel(light->colour.r, full_scale), LightChannel(light->colour.g, full_scale),
                        LightChannel(light->colour.b, full_scale), 255};
-    float inner_scale = light->intensity * LIGHT_MAP_SCALE * LightGroundReach(ground * LIGHT_DISC_INNER, height, light->radius);
-    ColourRgba ring = {LightChannel(light->colour.r, inner_scale), LightChannel(light->colour.g, inner_scale),
-                       LightChannel(light->colour.b, inner_scale), 255};
-    const ColourRgba none = {0, 0, 0, 255}; // Adds nothing
+    ColourRgba levels[LIGHT_DISC_MAX_RINGS + 1]; // The colour at each ring, the rim last (it adds nothing)
+    for (int r = 0; r < inner_count; r++)
+    {
+        float scale = light->intensity * LIGHT_MAP_SCALE *
+                      LightGroundReach(ground * fractions[r], height, light->radius, light->falloff);
+        levels[r] = (ColourRgba){LightChannel(light->colour.r, scale), LightChannel(light->colour.g, scale),
+                                 LightChannel(light->colour.b, scale), 255};
+    }
+    levels[inner_count] = (ColourRgba){0, 0, 0, 255}; // Adds nothing
     for (int i = 0; i < LIGHT_DISC_SEGMENTS; i++)
     {
         int next = (i + 1) % LIGHT_DISC_SEGMENTS;
-        Gfx_DrawTriangleColours(middle, inner[i], inner[next], full, ring, ring);              // Centre fan
-        Gfx_DrawTriangleColours(inner[i], outer[i], outer[next], ring, none, none);           // Outer band, half 1
-        Gfx_DrawTriangleColours(inner[i], outer[next], inner[next], ring, none, ring);        // Outer band, half 2
+        Gfx_DrawTriangleColours(middle, rings[0][i], rings[0][next], full, levels[0], levels[0]); // Centre fan
+        for (int r = 0; r < inner_count; r++)
+        {
+            // The band between ring r and the next ring (or the rim), in two triangles.
+            Gfx_DrawTriangleColours(rings[r][i], rings[r + 1][i], rings[r + 1][next], levels[r], levels[r + 1],
+                                    levels[r + 1]);
+            Gfx_DrawTriangleColours(rings[r][i], rings[r + 1][next], rings[r][next], levels[r], levels[r + 1],
+                                    levels[r]);
+        }
     }
 }
 

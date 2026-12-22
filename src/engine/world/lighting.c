@@ -83,6 +83,19 @@ float Lighting_PointLightHeight(const LightComponent *light, const Newtonoid2d *
     return fmaxf(0.0f, entity->z + anchor + light->height_offset);
 }
 
+float Lighting_FalloffReach(float distance, float radius, float falloff)
+{
+    if (!(radius > 0.0f) || !(distance < radius))
+    {
+        return 0.0f; // Out of reach (or a degenerate radius)
+    }
+    const float t = distance / radius;
+    const float linear = 1.0f - t;
+    const float soft_base = 1.0f - (t * t);
+    const float soft = soft_base * soft_base;
+    return linear + ((soft - linear) * falloff); // mix(linear, soft, falloff)
+}
+
 // Add the live point lights that sit in `world_id` to `scene` (up to SCENE_MAX_POINT_LIGHTS), for the wall shading. A
 // light in another world is in other coordinates, so it does not shade these walls.
 static void CollectWorldPointLights(EntityId world_id, SceneLight *scene)
@@ -115,6 +128,7 @@ static void CollectWorldPointLights(EntityId world_id, SceneLight *scene)
                 (ScenePointLight){.position = {body->position.x, body->position.y},
                                   .height = fmaxf(0.0f, body->position.z + anchor + light->height_offset),
                                   .radius = light->radius,
+                                  .falloff = light->falloff,
                                   .red = (float)light->colour.r * scale,
                                   .green = (float)light->colour.g * scale,
                                   .blue = (float)light->colour.b * scale,
@@ -131,6 +145,7 @@ static void CollectWorldPointLights(EntityId world_id, SceneLight *scene)
         scene->points[scene->point_count++] = (ScenePointLight){.position = entity->anchor_position,
                                                                 .height = Lighting_PointLightHeight(light, entity),
                                                                 .radius = light->radius,
+                                                                .falloff = light->falloff,
                                                                 .red = (float)light->colour.r * scale,
                                                                 .green = (float)light->colour.g * scale,
                                                                 .blue = (float)light->colour.b * scale,
