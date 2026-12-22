@@ -290,6 +290,11 @@ typedef struct PostFxEffects
     // Warp: the screen bulges like a CRT tube, with rounded black corners
     float curve;             // Barrel bulge (0 = off)
     float corner;            // Corner radius, as a fraction of the screen
+    // Dots: each retro pixel of the style is shown as a lit dot on a dark ground (an LED or dot-matrix display); it needs
+    // a style with retro pixels (an OFF layer has none)
+    float dots;              // How far the gaps between the dots darken (0 = off, 1 = fully dark)
+    float dot_size;          // The dot's size as a fraction of the retro pixel (1 touches its neighbours)
+    float dot_roundness;     // 0 a square dot, 1 a circle
     // Glow: bright parts glow into their surroundings (system/bloom.h)
     float bloom;             // Strength (0 = off)
     float bloom_threshold;   // Brightness (luminance 0 .. 1) above which a pixel starts to glow
@@ -306,7 +311,8 @@ typedef struct PostFxEffects
 #define POSTFX_EFFECTS_NEUTRAL                                                                                      \
     {                                                                                                               \
         .pattern = POSTFX_PATTERN_NONE, .pattern_spacing = 3.0f, .pattern_thickness = 1.0f, .mask_width = 1.0f,     \
-        .vignette_falloff = 2.0f, .corner = 0.05f, .bloom_threshold = 0.9f, .bloom_size = 2.0f,                     \
+        .vignette_falloff = 2.0f, .corner = 0.05f, .dot_size = 0.85f, .dot_roundness = 1.0f,                         \
+        .bloom_threshold = 0.9f, .bloom_size = 2.0f,                                                                \
         .custom = POSTFX_SWITCH_OFF, .custom_params = {1.0f, 1.0f, 1.0f, 1.0f}                                      \
     }
 
@@ -316,7 +322,8 @@ const PostFxField *PostFX_EffectsFields(int *out_count);
 void PostFX_ClampEffects(PostFxEffects *effects);
 // True when two effects sets draw identically.
 bool PostFX_EffectsEqual(const PostFxEffects *a, const PostFxEffects *b);
-// True when any screen step (pattern, mask, vignette, warp) is on, so even an OFF layer goes through the shader.
+// True when any screen step (pattern, mask, vignette, warp, dots) is on, so the effects are sent to the shader (and even
+// an OFF layer goes through it; the dots then draw nothing, as an OFF layer has no retro pixels).
 bool PostFX_EffectsUseScreen(const PostFxEffects *effects);
 // The cel shading band count the renderer uses: the live effects' bands, or 0 (smooth shading) below 2.
 int PostFX_ActiveCelBands(void);

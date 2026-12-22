@@ -38,6 +38,7 @@ static int loc_pattern = -1;      // uPattern: pattern type, spacing, thickness,
 static int loc_screen = -1;       // uScreen: pattern angle (radians), mask type, mask width, mask strength
 static int loc_vignette = -1;     // uVignette: strength, radius, falloff, roundness
 static int loc_warp = -1;         // uWarp: curve, corner radius
+static int loc_dots = -1;         // uDots: gap darkness, dot size, dot roundness
 // The look's other settings, packed four to a vec4 (see post_process.fs for what each component is).
 static int loc_pixel = -1;       // uPixel: aspect, texels per retro pixel, chroma, soft
 static int loc_tone = -1;        // uTone: exposure, brightness, contrast, gamma
@@ -112,6 +113,7 @@ static void UseBackendShader(Shader shader)
     loc_screen = GetShaderLocation(backend_shader, "uScreen");
     loc_vignette = GetShaderLocation(backend_shader, "uVignette");
     loc_warp = GetShaderLocation(backend_shader, "uWarp");
+    loc_dots = GetShaderLocation(backend_shader, "uDots");
     loc_pixel = GetShaderLocation(backend_shader, "uPixel");
     loc_tone = GetShaderLocation(backend_shader, "uTone");
     loc_tone2 = GetShaderLocation(backend_shader, "uTone2");
@@ -299,7 +301,7 @@ static void SetLookUniforms(const PostFxParams *p, float block)
     SetShaderValue(backend_shader, loc_time, &time, SHADER_UNIFORM_FLOAT);
 }
 // Send the screen effects (packed as post_process.fs reads them).
-static void SetEffectsUniforms(const PostFxEffects *e)
+static void SetEffectsUniforms(const PostFxEffects *e, float window_pixels_per_texel)
 {
     const float degrees_to_radians = PI / 180.0f;
     float pattern[4] = {(float)e->pattern, e->pattern_spacing, e->pattern_thickness, e->pattern_dark};
@@ -310,6 +312,9 @@ static void SetEffectsUniforms(const PostFxEffects *e)
     SetShaderValue(backend_shader, loc_screen, screen, SHADER_UNIFORM_VEC4);
     SetShaderValue(backend_shader, loc_vignette, vignette, SHADER_UNIFORM_VEC4);
     SetShaderValue(backend_shader, loc_warp, warp, SHADER_UNIFORM_VEC2);
+    // The dots' edge is one WINDOW pixel wide, so the shader needs how many window pixels one texel covers.
+    const float dots[4] = {e->dots, e->dot_size, e->dot_roundness, window_pixels_per_texel};
+    SetShaderValue(backend_shader, loc_dots, dots, SHADER_UNIFORM_VEC4);
 }
 
 void PostFXBackend_Present(int slot, Vector2d region_origin, Vector2d region_size, float scale, float block,
@@ -351,7 +356,7 @@ void PostFXBackend_Present(int slot, Vector2d region_origin, Vector2d region_siz
             SetShaderValue(backend_shader, loc_light_place, place, SHADER_UNIFORM_VEC4);
         }
         params = params ? params : &neutral;
-        SetEffectsUniforms(effects ? effects : &no_effects);
+        SetEffectsUniforms(effects ? effects : &no_effects, scale);
         float tex_size[2] = {width, height};
         SetShaderValue(backend_shader, loc_tex_size, tex_size, SHADER_UNIFORM_VEC2);
         SetShaderValue(backend_shader, loc_levels, &params->colour_levels, SHADER_UNIFORM_FLOAT);

@@ -113,6 +113,11 @@ static bool VignetteInEffect(const void *values)
     return ((const PostFxEffects *)values)->vignette > 0.0f;
 }
 
+// The dots' size and roundness only while they darken the gaps.
+static bool DotsInEffect(const void *values)
+{
+    return ((const PostFxEffects *)values)->dots > 0.0f;
+}
 // The glow's threshold and size only while it has strength.
 static bool BloomInEffect(const void *values)
 {
@@ -223,6 +228,10 @@ static const PostFxField s_effects_fields[] = {
     // Warp
     NUMBER("curve", curve, 0.0f, 0.5f, false, 0.1f),
     NUMBER("corner", corner, 0.0f, 0.25f, false, POSTFX_DRAG_ONLY),
+    // Dots
+    NUMBER("dots", dots, 0.0f, 1.0f, false, 1.0f),
+    NUMBER_IF("dot_size", dot_size, 0.2f, 1.0f, false, POSTFX_DRAG_ONLY, DotsInEffect),
+    NUMBER_IF("dot_roundness", dot_roundness, 0.0f, 1.0f, false, POSTFX_DRAG_ONLY, DotsInEffect),
     // Glow
     NUMBER("bloom", bloom, 0.0f, 1.0f, false, 0.6f),
     NUMBER_IF("bloom_threshold", bloom_threshold, 0.0f, 1.0f, false, POSTFX_DRAG_ONLY, BloomInEffect),
@@ -345,7 +354,7 @@ bool PostFX_EffectsEqual(const PostFxEffects *a, const PostFxEffects *b)
 bool PostFX_EffectsUseScreen(const PostFxEffects *e)
 {
     return (e->pattern != POSTFX_PATTERN_NONE && e->pattern_dark > 0.0f) || e->mask_strength > 0.0f ||
-           e->vignette > 0.0f || e->curve > 0.0f;
+           e->vignette > 0.0f || e->curve > 0.0f || e->dots > 0.0f;
 }
 
 int PostFX_ActiveCelBands(void)

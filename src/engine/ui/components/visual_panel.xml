@@ -268,6 +268,14 @@
             <TextField id="fx_curve" label="Curve" type="float" io="safe" binding="fx.curve" />
             <TextField id="fx_corner" label="Corner" type="float" io="safe" binding="fx.corner" />
         </Container>
+        <!-- Dots: each retro pixel of the style shows as a lit dot on a dark ground (Amount: how dark the gaps are). -->
+        <!-- Size is the dot's width as a fraction of the retro pixel; Roundness 0 a square, 1 a circle. -->
+        <Container id="fx_card_dots" style="card">
+            <Label text="Dots" style="title" />
+            <TextField id="fx_dots" label="Amount" type="float" io="safe" binding="fx.dots" />
+            <TextField id="fx_dot_size" label="Size" type="float" io="safe" binding="fx.dot_size" />
+            <TextField id="fx_dot_roundness" label="Roundness" type="float" io="safe" binding="fx.dot_roundness" />
+        </Container>
         <!-- Glow (bloom): what is brighter than Threshold glows (Amount 0 .. 1); Size is blur passes, 1 .. 6. -->
         <Container id="fx_card_glow" style="card">
             <Label text="Glow" style="title" />

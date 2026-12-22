@@ -29,6 +29,8 @@ uniform vec4 uPattern;    // type (0 none, 1 lines, 2 grid, 3 dots), spacing (px
 uniform vec4 uScreen;     // pattern angle (radians), mask type (0 columns, 1 slots), mask width (px), mask strength
 uniform vec4 uVignette;   // strength, radius, falloff (power), roundness (0 the screen's shape, 1 a circle)
 uniform vec2 uWarp;       // curve (barrel bulge), corner radius (fraction of the screen)
+uniform vec4 uDots;       // gap darkness (0 = off), dot size (fraction of the retro pixel), dot roundness (0 square, 1 circle),
+                          // window pixels per texel (the layer's enlargement)
 // The rest of the look, packed four to a vec4 (post_process_raylib.c, SetLookUniforms):
 uniform vec4 uPixel;      // pixel aspect, texels per retro pixel, chromatic aberration, soft (1) / sharp (0)
 uniform vec4 uTone;       // exposure (stops), brightness, contrast, gamma
@@ -419,6 +421,20 @@ void main()
     c = quantise(c, ditherThreshold(dither_cell) - 0.5);
     colour.rgb = c;
 
+    // Dots (a dot-matrix or LED display): each retro pixel is a lit dot on a dark ground. The distance from the cell's
+    // centre is measured in texels (the cell is blockSize() texels, wider or taller at a pixel aspect other than 1), as
+    // the blend between the square (Chebyshev) and round (Euclidean) distance, so one roundness setting turns a square
+    // dot into a circle. The dot's edge is one window pixel wide (uDots.w window pixels cover a texel), so it is smooth
+    // whatever the retro pixel size.
+    if (uDots.x > 0.0 && uPixel.y > 0.0)
+    {
+        vec2 block = blockSize();
+        vec2 from_centre = (fract(uv * uTexSize / block) - 0.5) * block;
+        float distance_to_centre = mix(max(abs(from_centre.x), abs(from_centre.y)), length(from_centre), uDots.z);
+        float radius = 0.5 * min(block.x, block.y) * uDots.y;
+        float lit = clamp((radius - distance_to_centre) * max(uDots.w, 1.0) + 0.5, 0.0, 1.0); // Edge: one window pixel
+        colour.rgb *= mix(1.0, lit, uDots.x);
+    }
     // The screen effects, each on its own. The pattern and the mask follow WINDOW pixels (gl_FragCoord), not retro
     // pixels, as on a real tube.
 
