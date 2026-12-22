@@ -183,6 +183,16 @@ bool SceneLoad_Fail(SceneLoadCtx *ctx, const char *fmt, ...);
 // Live id of a saved id (INVALID_ENTITY_ID for 0, out of range or unresolved).
 EntityId SceneLoad_IdOfSid(const SceneLoadCtx *ctx, int sid);
 
+// A parsed matter component: the grid's shape and substance, and the saved run lengths (a pointer into the JSON
+// document, which outlives the binder; the cells are only decoded into a grid when the component is bound).
+typedef struct MatterComponentParams
+{
+    Substance substance;
+    float cell_size;
+    Vector3d origin;
+    int dim_x, dim_y, dim_z;
+    const cJSON *runs; // Alternating empty and matter run lengths, from empty, x fastest
+} MatterComponentParams;
 // Parsed components of one entity. Cross references hold SAVED ids until SceneComponentCodec_Attach remaps them.
 typedef struct SceneComponentSet
 {
@@ -191,6 +201,7 @@ typedef struct SceneComponentSet
     SpriteComponentParams sprite_params;           // Texture path and placement; the sprite component holds only a handle.
     MaterialComponentParams material_params;       // Slot texture paths and settings; the component holds only handles.
     MeshComponentParams mesh_params;               // Mesh path and placement; the mesh component holds only a handle.
+    MatterComponentParams matter_params;           // Matter grid shape and cells; the component holds only a handle.
 } SceneComponentSet;
 
 // Parse the "components" object of an entity (NULL = none). No live state is touched. False when malformed.

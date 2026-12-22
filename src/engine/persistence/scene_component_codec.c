@@ -48,6 +48,7 @@ _Static_assert(sizeof(MaterialComponent) == 136, "MaterialComponent changed: upd
 _Static_assert(sizeof(AmbienceComponent) == 8, "AmbienceComponent changed: update the scene codec");
 _Static_assert(sizeof(SunComponent) == 16, "SunComponent changed: update the scene codec");
 _Static_assert(sizeof(MeshComponent) == 48, "MeshComponent changed: update the scene codec");
+_Static_assert(sizeof(MatterComponent) == 24, "MatterComponent changed: update the scene codec");
 
 // Outcome of parsing one component object.
 typedef enum SceneParseResult
@@ -971,6 +972,155 @@ static bool Scene_BindMesh(SceneLoadCtx *ctx, SceneComponentSet *set, EntityComp
 }
 
 //----------------------------------------------------------------------------------
+// Matter
+//----------------------------------------------------------------------------------
+// Write a matter body: its cell size, grid origin and dimensions, the cells as run lengths and its substance. The cells
+// are run-length encoded over the linear cell index (x fastest, then y, then z) as alternating run lengths of empty and
+// matter cells, starting with empty (so a grid that starts with matter begins with a 0), which keeps a solid block to a
+// few numbers. The body's collider is derived from the cells, so it is not saved.
+static void Scene_WriteMatter(SceneWriteCtx *ctx, const void *data)
+{
+    const MatterComponent *matter = (const MatterComponent *)data;
+    const MatterGrid *grid = MatterGrid_Get(matter->grid);
+    if (!grid)
+    {
+        ctx->warnings++; // A matter component with no grid cannot be restored; an empty record is dropped on load.
+        SceneWrite_Printf(ctx, "{}");
+        return;
+    }
+    SceneWrite_Printf(ctx, "{\"cell_size\":");
+    SceneWrite_Float(ctx, grid->cell_size);
+    SceneWrite_Printf(ctx, ",\"origin\":");
+    Scene_WriteVec3(ctx, grid->origin);
+    SceneWrite_Printf(ctx, ",\"dims\":[%d,%d,%d],\"runs\":[", grid->dim_x, grid->dim_y, grid->dim_z);
+    const int count = MatterGrid_CellCount(grid);
+    unsigned char run_kind = 0; // The kind of cell the current run holds (0 empty first, then alternating)
+    int run_length = 0;
+    bool first = true;
+    for (int i = 0; i < count; i++)
+    {
+        if (grid->cells[i] != run_kind)
+        {
+            SceneWrite_Printf(ctx, first ? "%d" : ",%d", run_length); // The run that just ended
+            first = false;
+            run_kind = grid->cells[i];
+            run_length = 0;
+        }
+        run_length++;
+    }
+    SceneWrite_Printf(ctx, first ? "%d" : ",%d", run_length); // The last run
+    const Substance *substance = &matter->substance;
+    SceneWrite_Printf(ctx, "],\"substance\":{\"density\":");
+    SceneWrite_Float(ctx, substance->density);
+    SceneWrite_Printf(ctx, ",\"hardness\":");
+    SceneWrite_Float(ctx, substance->hardness);
+    SceneWrite_Printf(ctx, ",\"brittleness\":");
+    SceneWrite_Float(ctx, substance->brittleness);
+    SceneWrite_Printf(ctx, ",\"cohesion\":");
+    SceneWrite_Float(ctx, substance->cohesion);
+    SceneWrite_Printf(ctx, ",\"melting_point\":");
+    SceneWrite_Float(ctx, substance->melting_point);
+    SceneWrite_Printf(ctx, "}}");
+}
+// Parse a matter body into its params without allocating: the cell size, origin and dimensions are checked against the
+// grid's limits, the runs must be whole numbers that add up to the dimensions' cell count with at least one matter cell,
+// and the substance must be valid. The runs array itself is kept (not copied) for the binder: the JSON document is alive
+// until the whole load has finished, and the binder runs inside it. A mesh parsed before it is dropped (a matter body is
+// drawn from its cells).
+static SceneParseResult Scene_ParseMatter(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
+                                          EntityComponent *out)
+{
+    (void)out;
+    MatterComponentParams *params = &set->matter_params;
+    *params = (MatterComponentParams){.substance = Substance_Default()};
+    SCENE_REQUIRE(SceneJson_Float(json, "cell_size", &params->cell_size, MATTER_DEFAULT_CELL_SIZE));
+    SCENE_REQUIRE(Scene_ReadVec3(json, "origin", &params->origin, ZERO_VECTOR_3D));
+    // The dimensions: three whole numbers, each at least 1, in as many cells as the grid allows.
+    const cJSON *dims = SceneJson_Item(json, "dims");
+    SCENE_REQUIRE(cJSON_IsArray(dims) && cJSON_GetArraySize(dims) == 3);
+    int *dim[3] = {&params->dim_x, &params->dim_y, &params->dim_z};
+    long long cell_count = 1;
+    for (int i = 0; i < 3; i++)
+    {
+        const cJSON *number = cJSON_GetArrayItem(dims, i);
+        SCENE_REQUIRE(cJSON_IsNumber(number) && number->valuedouble >= 1.0 && number->valuedouble <= MATTER_MAX_CELLS);
+        *dim[i] = (int)number->valuedouble;
+        cell_count *= *dim[i];
+    }
+    const bool in_range = params->cell_size >= MATTER_MIN_CELL_SIZE && params->cell_size <= MATTER_MAX_CELL_SIZE &&
+                          isfinite(params->origin.x) && isfinite(params->origin.y) && isfinite(params->origin.z);
+    // The substance (a missing key takes the default).
+    const cJSON *substance = SceneJson_Item(json, "substance");
+    SCENE_REQUIRE(!substance || cJSON_IsObject(substance));
+    if (substance)
+    {
+        Substance *s = &params->substance;
+        SCENE_REQUIRE(SceneJson_Float(substance, "density", &s->density, s->density));
+        SCENE_REQUIRE(SceneJson_Float(substance, "hardness", &s->hardness, s->hardness));
+        SCENE_REQUIRE(SceneJson_Float(substance, "brittleness", &s->brittleness, s->brittleness));
+        SCENE_REQUIRE(SceneJson_Float(substance, "cohesion", &s->cohesion, s->cohesion));
+        SCENE_REQUIRE(SceneJson_Float(substance, "melting_point", &s->melting_point, s->melting_point));
+    }
+    // The runs: whole, non-negative, summing to the cell count; the odd-numbered ones (the second, fourth, ...) are matter.
+    params->runs = SceneJson_Item(json, "runs");
+    SCENE_REQUIRE(cJSON_IsArray(params->runs));
+    long long total = 0;
+    long long matter_cells = 0;
+    int index = 0;
+    const cJSON *run = NULL;
+    cJSON_ArrayForEach(run, params->runs)
+    {
+        SCENE_REQUIRE(cJSON_IsNumber(run) && run->valuedouble >= 0.0 && run->valuedouble <= (double)cell_count &&
+                      run->valuedouble == floor(run->valuedouble));
+        total += (long long)run->valuedouble;
+        matter_cells += (index % 2 == 1) ? (long long)run->valuedouble : 0;
+        index++;
+        SCENE_REQUIRE(total <= cell_count);
+    }
+    SCENE_REQUIRE(total == cell_count);
+    if (!in_range || cell_count > MATTER_MAX_CELLS || matter_cells == 0 || !Substance_IsValid(&params->substance))
+    {
+        return SCENE_PARSE_DROP;
+    }
+    if (set->present & (1u << ENTITY_COMPONENT_MESH))
+    {
+        SceneLoad_Warn(ctx, "A matter body cannot also have a mesh; the mesh was dropped");
+        set->present &= ~(1u << ENTITY_COMPONENT_MESH);
+    }
+    return SCENE_PARSE_OK;
+}
+// Allocate the grid and decode the runs into it (they were validated at parse). A grid that cannot be made drops the
+// component.
+static bool Scene_BindMatter(SceneLoadCtx *ctx, SceneComponentSet *set, EntityComponent *component)
+{
+    const MatterComponentParams *params = &set->matter_params;
+    const MatterGridId id = MatterGrid_Create(params->dim_x, params->dim_y, params->dim_z, params->cell_size, params->origin);
+    MatterGrid *grid = MatterGrid_Get(id);
+    if (!grid)
+    {
+        SceneLoad_Warn(ctx, "A matter grid could not be made; matter dropped");
+        return false;
+    }
+    int cell = 0;
+    int index = 0;
+    const cJSON *run = NULL;
+    cJSON_ArrayForEach(run, params->runs)
+    {
+        const int length = (int)run->valuedouble;
+        for (int i = 0; i < length; i++, cell++)
+        {
+            if (index % 2 == 1) // A matter run
+            {
+                MatterGrid_Set(grid, cell % grid->dim_x, (cell / grid->dim_x) % grid->dim_y,
+                               cell / (grid->dim_x * grid->dim_y), true);
+            }
+        }
+        index++;
+    }
+    component->data.matter = (MatterComponent){.grid = id, .substance = params->substance};
+    return true;
+}
+//----------------------------------------------------------------------------------
 // Table
 //----------------------------------------------------------------------------------
 
@@ -994,7 +1144,7 @@ static const SceneComponentCodec s_codecs[] = {
     [ENTITY_COMPONENT_AMBIENCE] = {"ambience", Scene_WriteAmbience, Scene_ParseAmbience, NULL},
     [ENTITY_COMPONENT_MESH] = {"mesh", Scene_WriteMesh, Scene_ParseMesh, Scene_BindMesh},
     [ENTITY_COMPONENT_SUN] = {"sun", Scene_WriteSun, Scene_ParseSun, NULL},
-    [ENTITY_COMPONENT_MATTER] = {NULL, NULL, NULL, NULL}, // Not saved yet (the codec follows with the persistence step)
+    [ENTITY_COMPONENT_MATTER] = {"matter", Scene_WriteMatter, Scene_ParseMatter, Scene_BindMatter},
 };
 // Every component type needs a row (a new type added to the enum fails the build here until it has one).
 _Static_assert(sizeof(s_codecs) / sizeof(s_codecs[0]) == ENTITY_COMPONENT_MAX + 1,

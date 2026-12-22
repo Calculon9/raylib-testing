@@ -1112,6 +1112,54 @@ static void DrawMeshBody3d(const Body3d *body, const MeshComponent *mesh, const 
     }
 }
 
+// A matter body drawn from its cells (MatterGrid): every exposed face (MatterGrid_Faces; interior faces are never
+// emitted) is two triangles in the body's fill colour, lit by the current lighting. Each face corner is a point in the
+// body's axes (grid origin plus the corner's cell position times the cell size) placed with the body's orientation and
+// position, and the face normal is turned by the orientation. The faces' order is the grid's: +x, -x, +y, -y, +z, -z.
+static void DrawMatterBody3d(const Body3d *body, MatterGrid *grid)
+{
+    int face_count = 0;
+    const MatterFace *faces = MatterGrid_Faces(grid, &face_count);
+    const Basis3d axes = Quaternion_ToBasis(body->orientation);
+    // The face's corners in turn, as (u, v) offsets on the face's two in-plane axes (a quad, split into two triangles).
+    static const int corner_u[4] = {0, 1, 1, 0};
+    static const int corner_v[4] = {0, 0, 1, 1};
+    for (int f = 0; f < face_count; f++)
+    {
+        const MatterFace *face = &faces[f];
+        // Direction d faces along axis d / 2 (0 x, 1 y, 2 z), positive when d is even; u and v are the other two axes.
+        const int axis = face->direction / 2;
+        const float sign = (face->direction % 2 == 0) ? 1.0f : -1.0f;
+        const int axis_u = (axis + 1) % 3;
+        const int axis_v = (axis + 2) % 3;
+        const int cell[3] = {face->x, face->y, face->z};
+        const float origin[3] = {grid->origin.x, grid->origin.y, grid->origin.z};
+        // The normal in the body's axes, then in the world's.
+        float local_normal[3] = {0.0f, 0.0f, 0.0f};
+        local_normal[axis] = sign;
+        const Vector3d normal = VectorSum_3d(
+            VectorSum_3d(VectorScale_3d(axes.basis_u, local_normal[0]), VectorScale_3d(axes.basis_v, local_normal[1])),
+            VectorScale_3d(axes.basis_w, local_normal[2]));
+        Gfx3dVertex corners[4];
+        for (int k = 0; k < 4; k++)
+        {
+            // The corner in cell units: on the face's plane along its axis, at the quad's corner along the others.
+            float point[3];
+            point[axis] = (float)cell[axis] + (sign > 0.0f ? 1.0f : 0.0f);
+            point[axis_u] = (float)(cell[axis_u] + corner_u[k]);
+            point[axis_v] = (float)(cell[axis_v] + corner_v[k]);
+            const Vector3d local = {origin[0] + (point[0] * grid->cell_size), origin[1] + (point[1] * grid->cell_size),
+                                    origin[2] + (point[2] * grid->cell_size)};
+            const Vector3d world_point = VectorSum_3d(
+                body->position,
+                VectorSum_3d(VectorSum_3d(VectorScale_3d(axes.basis_u, local.x), VectorScale_3d(axes.basis_v, local.y)),
+                             VectorScale_3d(axes.basis_w, local.z)));
+            corners[k] = (Gfx3dVertex){world_point, normal, body->fill_colour, {0.0f, 0.0f}};
+        }
+        Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &corners[0], &corners[1], &corners[2]);
+        Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &corners[0], &corners[2], &corners[3]);
+    }
+}
 static float BodyReach3d(const Body3d *body); // Defined with the sun's map code below
 
 // Every body of a 3D world, in the world's lighting; a selected one (in the selection set) is outlined in the
@@ -1181,14 +1229,23 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
         {
             DrawMeshBody3d(body, mesh, &loaded);
         }
-        // Each piece: drawn as its solid (without a mesh), or only its outline when the body is selected.
+        // A matter body is drawn from its cells in the same way: they replace the pieces' look (the collider derived
+        // from them), which are outlined over them when selected.
+        const MatterComponent *matter = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMatter(body->id) : NULL;
+        MatterGrid *matter_grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+        if (matter_grid)
+        {
+            DrawMatterBody3d(body, matter_grid);
+        }
+        const bool replaced = meshed || matter_grid != NULL; // Its pieces are not drawn as solids
+        // Each piece: drawn as its solid (without a mesh or cells), or only its outline when the body is selected.
         for (int p = 0; p < body->piece_count; p++)
         {
             const Body3dPiecePose pose = Body3d_PiecePose(body, p);
             const bool sphere = pose.shape == BODY3D_SHAPE_SPHERE;
             if (pose.shape == BODY3D_SHAPE_CONVEX)
             {
-                if (!meshed)
+                if (!replaced)
                 {
                     DrawConvexBody3d(body, &pose, width, colour); // Its edges come with it
                 }
@@ -1198,12 +1255,12 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
                 }
                 continue;
             }
-            if (!meshed && !sphere)
+            if (!replaced && !sphere)
             {
                 DrawPrismBody3d(body, &pose, width, colour); // Its edges come with it
                 continue;
             }
-            if (!meshed)
+            if (!replaced)
             {
                 DrawSphereBody3d(body, &pose);
             }
