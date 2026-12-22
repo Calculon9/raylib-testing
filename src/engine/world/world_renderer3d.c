@@ -19,6 +19,10 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "math/affine_space_ops.h"    // Basis_BuildFromRotationScale (the camera's screen-right direction)
 #include "math/geometry.h"            // MAX_SHAPE_VERTICES, Polygon_Triangulate, Polygon_AreaCentroid
 #include "system/gfx3d.h"
+#include "colour/colour.h"             // game_default_palette (the gizmos' colours)
+#include "world/object_gizmos.h"       // IsGizmoEnabled, the 3D collision markers
+#include "system/gfx2d.h"              // Gfx_DrawText (the grid labels)
+#include "system/debug_overlay_system.h" // IsDebugEnabled (the universe grid labels toggle)
 #include "system/post_process.h"      // PostFX_ActiveCelBands (cel shading)
 #include "system/light_map.h"         // LightMap_AddMask (bodies kept out of the 2D view's light map)
 #include "system/viewport_system.h"   // game_viewport
@@ -338,10 +342,13 @@ static GridEdge GridEdgeBetween(bool a, bool b)
     return (a && b) ? GRID_EDGE_CELL : ((a || b) ? GRID_EDGE_BORDER : GRID_EDGE_NONE);
 }
 
-// Draw one run of equal edges from `from` to `to` (world-local, on the ground).
+// Draw one run of equal edges from `from` to `to` (world-local, on the ground). The world grid toggle decides what
+// shows, as in the 2D view: FULL draws cell lines and the border, BORDER only the border, OFF nothing.
 static void DrawGridRun(GridEdge edge, Vector2d from, Vector2d to, ColourRgba colour)
 {
-    if (edge != GRID_EDGE_NONE)
+    const bool shown = (edge == GRID_EDGE_BORDER && world_grid_mode != WORLD_GRID_MODE_OFF) ||
+                       (edge == GRID_EDGE_CELL && world_grid_mode == WORLD_GRID_MODE_FULL);
+    if (shown)
     {
         Gfx3d_DrawLine((Vector3d){from.x, from.y, 0.0f}, (Vector3d){to.x, to.y, 0.0f},
                        (edge == GRID_EDGE_BORDER) ? GRID_BORDER_WIDTH_PX : GRID_LINE_WIDTH_PX, colour);
@@ -1215,6 +1222,229 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
     }
 }
 
+// ---- Object gizmos (the toolbar's axes, hull, AABB and collision toggles, object_gizmos.h) ---------------------------
+
+// Line widths (window pixels) of the gizmos: the outlines and the axis arrows.
+#define GIZMO_LINE_WIDTH_PX 1.0f
+#define GIZMO_AXIS_WIDTH_PX 2.0f
+// The z axis colour, beside the x and y axis colours of the 2D view (COLOUR_GAME_AXIS_X_RGBA / _Y_RGBA).
+#define COLOUR_GAME_AXIS_Z_RGBA (ColourRgba){96, 128, 218, 220}
+// An axis arrow's head: its length as a fraction of the arrow, and its barbs' spread.
+#define GIZMO_ARROW_HEAD_FRACTION 0.2f
+// A collision marker's reach (cross arms and normal line), in world units.
+#define GIZMO_MARKER_ARM 0.25f
+#define GIZMO_MARKER_NORMAL 0.6f
+// A collision marker's colour (its alpha fades with its age).
+#define GIZMO_MARKER_COLOUR (ColourRgba){255, 170, 60, 255}
+
+// An arrow from `from` to `to`: the shaft and two barbs back from the tip, in the plane of the shaft and the world z axis
+// (the world x axis for a shaft that runs along z).
+static void DrawGizmoArrow3d(Vector3d from, Vector3d to, ColourRgba colour)
+{
+    Gfx3d_DrawLine(from, to, GIZMO_AXIS_WIDTH_PX, colour);
+    const Vector3d shaft = VectorDiff_3d(to, from);
+    const float length = VectorMagnitude_3d(shaft);
+    if (length < 1e-5f)
+    {
+        return;
+    }
+    const Vector3d direction = VectorScale_3d(shaft, 1.0f / length);
+    const Vector3d reference = (fabsf(direction.z) > 0.9f) ? (Vector3d){1.0f, 0.0f, 0.0f} : (Vector3d){0.0f, 0.0f, 1.0f};
+    // The barb direction: at right angles to the shaft, in the plane the reference spans with it.
+    const Vector3d side = VectorNormalize_3d(VectorCross_3d(VectorCross_3d(direction, reference), direction));
+    const float head = length * GIZMO_ARROW_HEAD_FRACTION;
+    const Vector3d back = VectorDiff_3d(to, VectorScale_3d(direction, head));
+    Gfx3d_DrawLine(to, VectorSum_3d(back, VectorScale_3d(side, head * 0.5f)), GIZMO_AXIS_WIDTH_PX, colour);
+    Gfx3d_DrawLine(to, VectorDiff_3d(back, VectorScale_3d(side, head * 0.5f)), GIZMO_AXIS_WIDTH_PX, colour);
+}
+
+// The twelve edges of the axis-aligned box `min` .. `max`.
+static void DrawGizmoBox3d(Vector3d min, Vector3d max, ColourRgba colour)
+{
+    Vector3d c[8];
+    for (int i = 0; i < 8; i++)
+    {
+        c[i] = (Vector3d){(i & 1) ? max.x : min.x, (i & 2) ? max.y : min.y, (i & 4) ? max.z : min.z};
+    }
+    // Corner i and corner i with one bit set differ along one axis: that pair is an edge (when the bit was clear).
+    for (int i = 0; i < 8; i++)
+    {
+        for (int bit = 1; bit <= 4; bit <<= 1)
+        {
+            if (!(i & bit))
+            {
+                Gfx3d_DrawLine(c[i], c[i | bit], GIZMO_LINE_WIDTH_PX, colour);
+            }
+        }
+    }
+}
+
+// The world-local axis-aligned bounds of every piece of a body (a sphere's radius round its centre, the rest by their corners).
+static void BodyWorldBounds3d(const Body3d *body, Vector3d *out_min, Vector3d *out_max)
+{
+    Vector3d min = {1e30f, 1e30f, 1e30f};
+    Vector3d max = {-1e30f, -1e30f, -1e30f};
+    for (int p = 0; p < body->piece_count; p++)
+    {
+        const Body3dPiecePose pose = Body3d_PiecePose(body, p);
+        Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
+        int count = Body3d_PoseCorners(&pose, corners);
+        if (pose.shape == BODY3D_SHAPE_SPHERE)
+        {
+            const float radius = pose.half_extents.x;
+            corners[0] = VectorDiff_3d(pose.position, (Vector3d){radius, radius, radius});
+            corners[1] = VectorSum_3d(pose.position, (Vector3d){radius, radius, radius});
+            count = 2;
+        }
+        for (int i = 0; i < count; i++)
+        {
+            min = (Vector3d){fminf(min.x, corners[i].x), fminf(min.y, corners[i].y), fminf(min.z, corners[i].z)};
+            max = (Vector3d){fmaxf(max.x, corners[i].x), fmaxf(max.y, corners[i].y), fmaxf(max.z, corners[i].z)};
+        }
+    }
+    *out_min = min;
+    *out_max = max;
+}
+
+// One 3D body's gizmos: its three axes from its centre (long as three quarters of its size along each, at least half a
+// unit), the outline of every piece it collides as (its hull), and the box round it that is aligned with the world (its AABB).
+static void DrawBodyGizmos3d(const Body3d *body)
+{
+    if (IsGizmoEnabled(GIZMO_AXES))
+    {
+        Vector3d local_min;
+        Vector3d local_max;
+        Body3d_LocalBounds(body, &local_min, &local_max);
+        const Basis3d axes = Quaternion_ToBasis(body->orientation);
+        const Vector3d size = VectorDiff_3d(local_max, local_min);
+        DrawGizmoArrow3d(body->position,
+                         VectorSum_3d(body->position, VectorScale_3d(axes.basis_u, fmaxf(size.x * 0.75f, 0.5f))),
+                         COLOUR_GAME_AXIS_X_RGBA);
+        DrawGizmoArrow3d(body->position,
+                         VectorSum_3d(body->position, VectorScale_3d(axes.basis_v, fmaxf(size.y * 0.75f, 0.5f))),
+                         COLOUR_GAME_AXIS_Y_RGBA);
+        DrawGizmoArrow3d(body->position,
+                         VectorSum_3d(body->position, VectorScale_3d(axes.basis_w, fmaxf(size.z * 0.75f, 0.5f))),
+                         COLOUR_GAME_AXIS_Z_RGBA);
+    }
+    if (IsGizmoEnabled(GIZMO_HULL))
+    {
+        for (int p = 0; p < body->piece_count; p++)
+        {
+            const Body3dPiecePose pose = Body3d_PiecePose(body, p);
+            if (pose.shape == BODY3D_SHAPE_SPHERE)
+            {
+                DrawSphereOutline3d(&pose, GIZMO_LINE_WIDTH_PX, game_default_palette.primary);
+            }
+            else if (pose.shape == BODY3D_SHAPE_CONVEX)
+            {
+                DrawConvexOutline3d(&pose, GIZMO_LINE_WIDTH_PX, game_default_palette.primary);
+            }
+            else
+            {
+                DrawPrismOutline3d(&pose, GIZMO_LINE_WIDTH_PX, game_default_palette.primary);
+            }
+        }
+    }
+    if (IsGizmoEnabled(GIZMO_AABB))
+    {
+        Vector3d min;
+        Vector3d max;
+        BodyWorldBounds3d(body, &min, &max);
+        DrawGizmoBox3d(min, max, game_default_palette.secondary);
+    }
+}
+
+// One 2D object's gizmos in the 3D view: the same as the 2D view's, drawn flat at the object's height (axes from its
+// anchor along its local axes, the convex hull of its footprint, its bounds rectangle).
+static void DrawEntityGizmos3d(const Newtonoid2d *entity)
+{
+    const float z = entity->z + FLAT_BODY_LIFT;
+    if (IsGizmoEnabled(GIZMO_AXES))
+    {
+        const Vector2d centre = entity->anchor_position;
+        const float x_length = fmaxf(entity->bounds_size.x * 0.75f, 0.5f);
+        const float y_length = fmaxf(entity->bounds_size.y * 0.75f, 0.5f);
+        const Vector2d x_end = VectorSum_2d(centre, VectorScale_2d(entity->local_axis_x, x_length));
+        const Vector2d y_end = VectorSum_2d(centre, VectorScale_2d(entity->local_axis_y, y_length));
+        DrawGizmoArrow3d((Vector3d){centre.x, centre.y, z}, (Vector3d){x_end.x, x_end.y, z}, COLOUR_GAME_AXIS_X_RGBA);
+        DrawGizmoArrow3d((Vector3d){centre.x, centre.y, z}, (Vector3d){y_end.x, y_end.y, z}, COLOUR_GAME_AXIS_Y_RGBA);
+    }
+    if (IsGizmoEnabled(GIZMO_HULL))
+    {
+        const int count = (int)fminf((float)entity->surface.surface_vectors.count, (float)MAX_SHAPE_VERTICES);
+        if (count >= 3)
+        {
+            Vector2d footprint[MAX_SHAPE_VERTICES];
+            Vector2d hull[MAX_SHAPE_VERTICES];
+            Newtonoid_TransformVertices(entity, footprint, count);
+            const int hull_count = ConvexHull_2d(footprint, count, hull);
+            if (hull_count >= 2)
+            {
+                DrawOutlineLoop(hull, hull_count, z, GIZMO_LINE_WIDTH_PX, game_default_palette.primary);
+            }
+        }
+    }
+    if (IsGizmoEnabled(GIZMO_AABB))
+    {
+        const Vector2d low = entity->bounds_origin;
+        const Vector2d high = VectorSum_2d(low, entity->bounds_size);
+        DrawOutlineLoop((const Vector2d[4]){{low.x, low.y}, {high.x, low.y}, {high.x, high.y}, {low.x, high.y}}, 4, z,
+                        GIZMO_LINE_WIDTH_PX, game_default_palette.secondary);
+    }
+}
+
+// Every object of a world and the gizmos the toolbar has on, in the 3D view (not in play mode, which shows the scene as
+// the game does). Also the world's collision markers: a small cross and the contact normal at each recent touch, fading
+// as the marker ages (object_gizmos.h).
+static void DrawWorldGizmos3d(World2d *world)
+{
+    if (PlayerSystem_IsActive() || (!IsGizmoEnabled(GIZMO_AXES) && !IsGizmoEnabled(GIZMO_HULL) &&
+                                    !IsGizmoEnabled(GIZMO_AABB) && !IsGizmoEnabled(GIZMO_COLLISIONS)))
+    {
+        return;
+    }
+    Newtonoid2d *entity;
+    LArray_ForEach(&world->objects, Newtonoid2d *, entity)
+    {
+        if (entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE)
+        {
+            DrawEntityGizmos3d(entity);
+        }
+    }
+    if (world->kind != WORLD_KIND_3D || !world->world3d)
+    {
+        return;
+    }
+    for (int i = 0; i < World3d_BodyCount(world->world3d); i++)
+    {
+        DrawBodyGizmos3d(&World3d_Bodies(world->world3d)[i]);
+    }
+    if (IsGizmoEnabled(GIZMO_COLLISIONS))
+    {
+        int marker_count = 0;
+        const CollisionMarker3d *markers = Gizmo_CollisionMarkers3d(&marker_count);
+        for (int i = 0; i < marker_count; i++)
+        {
+            if (markers[i].world3d != world->world3d)
+            {
+                continue;
+            }
+            ColourRgba colour = GIZMO_MARKER_COLOUR;
+            colour.a = (unsigned char)((255 * markers[i].ticks_left) / GIZMO_COLLISION_MARKER_TICKS);
+            const Vector3d p = markers[i].point;
+            Gfx3d_DrawLine(VectorSum_3d(p, (Vector3d){GIZMO_MARKER_ARM, 0.0f, 0.0f}),
+                           VectorDiff_3d(p, (Vector3d){GIZMO_MARKER_ARM, 0.0f, 0.0f}), GIZMO_AXIS_WIDTH_PX, colour);
+            Gfx3d_DrawLine(VectorSum_3d(p, (Vector3d){0.0f, GIZMO_MARKER_ARM, 0.0f}),
+                           VectorDiff_3d(p, (Vector3d){0.0f, GIZMO_MARKER_ARM, 0.0f}), GIZMO_AXIS_WIDTH_PX, colour);
+            Gfx3d_DrawLine(VectorSum_3d(p, (Vector3d){0.0f, 0.0f, GIZMO_MARKER_ARM}),
+                           VectorDiff_3d(p, (Vector3d){0.0f, 0.0f, GIZMO_MARKER_ARM}), GIZMO_AXIS_WIDTH_PX, colour);
+            Gfx3d_DrawLine(p, VectorSum_3d(p, VectorScale_3d(markers[i].normal, GIZMO_MARKER_NORMAL)),
+                           GIZMO_AXIS_WIDTH_PX, colour);
+        }
+    }
+}
+
 // The lighting of a world in the 3D view: Lighting_ResolveForWorld with the cel shading effect's bands.
 static SceneLight ResolveWorldLight3d(const Universe *universe, const World2d *world)
 {
@@ -1295,6 +1525,7 @@ static void DrawWorld3d(Universe *universe, World2d *world, Matrix4x4 pixel_proj
         DrawWorldBlocks3d(world);
         DrawWorldBodies3d(world->world3d, &light, CameraRightInWorld(&universe->camera, world));
     }
+    DrawWorldGizmos3d(world); // The toolbar's axes, hull, AABB and collision markers, over everything of the world
 }
 
 // Per-world render styles in the 3D view. The post-process pass draws each run of worlds that share a style as one
@@ -1975,4 +2206,133 @@ void UniverseRenderer3d_DrawWorlds(Universe *universe, CameraViewBox view, const
     SelectWorldStyle3d(&style, WORLD_STYLE_INHERIT);
     DrawWorld3d(universe, &universe->root_world, pixel_projection, false);
     Gfx3d_End();
+}
+
+// Labels are skipped when a cell is narrower than this on screen (the same limits as the 2D view).
+#define GRID_LABEL_MIN_CELL_PX 40.0f
+
+// Project a point of a world's ground (`local`, in the world's frame, on the ground plane) to window pixels through
+// `local_to_root`. False when it is behind the camera.
+static bool ProjectGroundPoint(const Universe *universe, Matrix4x4 local_to_root, Vector2d local, Vector2d *out_pixel)
+{
+    const Vector4d root = Matrix4x4_MultiplyVector(local_to_root, (Vector4d){local.x, local.y, 0.0f, 1.0f});
+    bool in_front = false;
+    *out_pixel = Camera_ProjectPoint3d(&universe->camera, (Vector3d){root.x, root.y, root.z},
+                                       game_viewport.tunnel.source_to_dest_mtx, &in_front);
+    return in_front;
+}
+
+// Whether a window pixel is inside the game viewport (labels outside it would bleed over the panels).
+static bool PixelInGameViewport(Vector2d pixel)
+{
+    return pixel.x >= game_viewport.pixel_origin.x && pixel.x < game_viewport.pixel_end.x &&
+           pixel.y >= game_viewport.pixel_origin.y && pixel.y < game_viewport.pixel_end.y;
+}
+
+// The on-screen size of one grid cell (the shorter of its two edges) when its corner at `local` is projected through
+// `local_to_root`, with `step_x` and `step_y` the cell's edge vectors in the world's frame. 0 when off the camera's front.
+static float ProjectedCellSizePx(const Universe *universe, Matrix4x4 local_to_root, Vector2d local, Vector2d step_x,
+                                 Vector2d step_y)
+{
+    Vector2d p0;
+    Vector2d px;
+    Vector2d py;
+    if (!ProjectGroundPoint(universe, local_to_root, local, &p0) ||
+        !ProjectGroundPoint(universe, local_to_root, (Vector2d){local.x + step_x.x, local.y + step_x.y}, &px) ||
+        !ProjectGroundPoint(universe, local_to_root, (Vector2d){local.x + step_y.x, local.y + step_y.y}, &py))
+    {
+        return 0.0f;
+    }
+    return fminf((float)VectorMagnitude_2d(VectorDiff_2d(px, p0)), (float)VectorMagnitude_2d(VectorDiff_2d(py, p0)));
+}
+
+// One nested world's cell labels on its ground (the world grid labels toggle, FULL grid mode only, as in the 2D view):
+// the cell's index and lattice coordinates, anchored at the cell's top-left corner.
+static void DrawWorldGridLabels3d(const Universe *universe, World2d *world)
+{
+    const Space2d *space = &world->grid_space.space;
+    const Matrix4x4 local_to_root = World3d_LocalToRootMatrix(world);
+    const float gox = space->grid_origin.x;
+    const float goy = space->grid_origin.y;
+    const ColourRgba text_colour = UIPalette_GetWorldColours(NULL).cell_fill;
+    for (int row = 0; row < space->rows; row++)
+    {
+        for (int col = 0; col < space->columns; col++)
+        {
+            const int index = (row * space->columns) + col;
+            Vector2d pixel;
+            const Vector2d corner = {(float)col + gox, (float)row + goy};
+            // Under perspective cells shrink with distance, so each cell's own on-screen size decides its label.
+            if (!Cell_IsPresent(space, index) || !ProjectGroundPoint(universe, local_to_root, corner, &pixel) ||
+                !PixelInGameViewport(pixel) ||
+                ProjectedCellSizePx(universe, local_to_root, corner, (Vector2d){1.0f, 0.0f}, (Vector2d){0.0f, 1.0f}) <
+                    GRID_LABEL_MIN_CELL_PX)
+            {
+                continue; // Carved out, off the screen, behind the camera or too small to read
+            }
+            Gfx_DrawText(TextFormat("%d(%d,%d)\nL(%d,%d)\n(%.0f,%.0f)\n", index, row, col, col + (int)gox,
+                                    row + (int)goy, pixel.x, pixel.y),
+                         (Vector2d){pixel.x + 2, pixel.y + 2}, 16, 1, text_colour);
+        }
+    }
+}
+
+// The universe grid's cell labels over the visible part of the universe (the universe grid labels toggle), as the 2D
+// view draws them: the cell's index and its source-space corner, at the cell's top-left corner.
+static void DrawUniverseGridLabels3d(const Universe *universe, CameraViewBox view, const UIWorldColours *colours,
+                                     float cell_size)
+{
+    Vector2d min;
+    Vector2d max;
+    if (cell_size <= 0.0f || !VisibleUniverseRect(universe, view, &min, &max))
+    {
+        return;
+    }
+    const float half_w = universe->resolution.x * 0.5f;
+    const float half_h = universe->resolution.y * 0.5f;
+    const int cells_x = (int)((universe->resolution.x / cell_size) + 0.5f);
+    const ColourRgba text_colour = {colours->cell_fill.r, colours->cell_fill.g, colours->cell_fill.b, 220};
+    for (float y = floorf(min.y / cell_size) * cell_size; y < max.y; y += cell_size)
+    {
+        for (float x = floorf(min.x / cell_size) * cell_size; x < max.x; x += cell_size)
+        {
+            Vector2d pixel;
+            if (!ProjectGroundPoint(universe, (Matrix4x4)IDENTITY_MATRIX_4x4, (Vector2d){x, y}, &pixel) ||
+                !PixelInGameViewport(pixel) ||
+                ProjectedCellSizePx(universe, (Matrix4x4)IDENTITY_MATRIX_4x4, (Vector2d){x, y},
+                                    (Vector2d){cell_size, 0.0f}, (Vector2d){0.0f, cell_size}) < GRID_LABEL_MIN_CELL_PX)
+            {
+                continue;
+            }
+            const int index = ((int)floorf((y + half_h) / cell_size) * cells_x) + (int)floorf((x + half_w) / cell_size);
+            Gfx_DrawText(TextFormat("%d\n(%.0f,%.0f)", index, x, y), (Vector2d){pixel.x + 2, pixel.y + 2}, 18, 1,
+                         text_colour);
+        }
+    }
+}
+
+void UniverseRenderer3d_DrawGridLabels(Universe *universe, CameraViewBox view, const UIWorldColours *colours,
+                                       float grid_cell_size)
+{
+    if (!universe || !colours)
+    {
+        return;
+    }
+    if (IsDebugEnabled(DEBUG_UNIVERSE_GRID_LABELS))
+    {
+        DrawUniverseGridLabels3d(universe, view, colours, grid_cell_size);
+    }
+    if (world_grid_debug_labels_enabled && world_grid_mode == WORLD_GRID_MODE_FULL)
+    {
+        EntityId order[UNIVERSE_MAX_WORLDS];
+        const int order_count = Universe_GetDrawOrder(universe, order, UNIVERSE_MAX_WORLDS);
+        for (int i = 0; i < order_count; i++)
+        {
+            World2d *world = Universe_GetWorldById(universe, order[i]);
+            if (world && Universe_IsWorldVisible(universe, world))
+            {
+                DrawWorldGridLabels3d(universe, world);
+            }
+        }
+    }
 }

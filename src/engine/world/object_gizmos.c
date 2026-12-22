@@ -9,6 +9,9 @@
 **********************************************************************************************/
 #include "world/object_gizmos.h"
 
+#include "world/world.h"   // World2d::world3d
+#include "world/world3d.h" // World3d_Events
+
 // Per-gizmo enabled flags. Axes/hull/AABB default false, matching the previous debug-overlay
 // defaults. Collision markers now also default FALSE (switched on from the toolbar when wanted).
 static bool axes_gizmo_enabled = false;
@@ -54,4 +57,63 @@ int IsGizmoEnabled(GizmoId gizmo_id)
     default:
         return 0;
     }
+}
+
+// The 3D worlds' collision markers: a fixed list, oldest first, compacted as markers expire.
+static CollisionMarker3d collision_markers[GIZMO_COLLISION_MARKER_MAX];
+static int collision_marker_count = 0;
+
+void Gizmo_UpdateCollisionMarkers3d(struct World2d *world)
+{
+    if (!world || !world->world3d)
+    {
+        return;
+    }
+    // Age this world's markers and drop the expired ones, keeping the rest in order (an in-place compaction: `kept` is
+    // the write position, the loop the read position).
+    int kept = 0;
+    for (int i = 0; i < collision_marker_count; i++)
+    {
+        CollisionMarker3d marker = collision_markers[i];
+        if (marker.world3d == world->world3d && --marker.ticks_left <= 0)
+        {
+            continue;
+        }
+        collision_markers[kept++] = marker;
+    }
+    collision_marker_count = kept;
+    if (!collisions_gizmo_enabled)
+    {
+        return; // Off: nothing is recorded (the markers left simply expire)
+    }
+    int event_count = 0;
+    const World3dEvent *events = World3d_Events(world->world3d, &event_count);
+    for (int i = 0; i < event_count; i++)
+    {
+        if (!events[i].begin)
+        {
+            continue;
+        }
+        if (collision_marker_count == GIZMO_COLLISION_MARKER_MAX)
+        {
+            // Full: the oldest goes (shift everything down one).
+            for (int k = 1; k < collision_marker_count; k++)
+            {
+                collision_markers[k - 1] = collision_markers[k];
+            }
+            collision_marker_count--;
+        }
+        collision_markers[collision_marker_count++] = (CollisionMarker3d){
+            .world3d = world->world3d,
+            .point = events[i].point,
+            .normal = events[i].normal,
+            .ticks_left = GIZMO_COLLISION_MARKER_TICKS,
+        };
+    }
+}
+
+const CollisionMarker3d *Gizmo_CollisionMarkers3d(int *out_count)
+{
+    *out_count = collision_marker_count;
+    return collision_markers;
 }

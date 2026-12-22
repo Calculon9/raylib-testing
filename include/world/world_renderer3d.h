@@ -20,6 +20,11 @@
 // a line every `grid_cell_size` units.
 void UniverseRenderer3d_DrawWorlds(Universe *universe, CameraViewBox view, const UIWorldColours *colours,
                                    float grid_cell_size);
+// The grid's text labels in the 3D view, drawn as 2D text over the 3D layer (call after UniverseRenderer3d_DrawWorlds):
+// the universe grid's when its labels toggle is on, and each visible nested world's when the world grid labels toggle is
+// on and the world grid is in FULL mode. Cells narrower than 40 px on screen are not labelled, as in the 2D view.
+void UniverseRenderer3d_DrawGridLabels(Universe *universe, CameraViewBox view, const UIWorldColours *colours,
+                                       float grid_cell_size);
 
 // Renders this frame's sun shadow map when the 3D view is on and the sun lighting the world under the camera focus (the root's when none) can cast one (it needs a height above
 // SUN_SHADOW_MIN_ELEVATION and something standing up), and records what the colour pass (UniverseRenderer3d_DrawWorlds)

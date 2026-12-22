@@ -484,6 +484,7 @@ void UniverseRenderer_Draw(Universe *universe, CameraViewBox camera_view, Matrix
         // The 3D view: the same worlds as real 3D geometry with depth (world_renderer3d.c), instead of the grid and
         // the projected shapes below.
         UniverseRenderer3d_DrawWorlds(universe, camera_view, &world_colours, universe_grid_cell_size);
+        UniverseRenderer3d_DrawGridLabels(universe, camera_view, &world_colours, universe_grid_cell_size);
         if (PlayerSystem_IsActive())
         {
             return; // Play mode shows the scene as the game does: none of the editor's handles and markers

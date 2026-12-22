@@ -13,6 +13,7 @@
 #define OBJECT_GIZMOS_H
 
 #include <stdbool.h>
+#include "math/cvectors.h" // Vector3d (the collision markers)
 
 // Identifies a single object-inspection gizmo.
 typedef enum GizmoId
@@ -31,5 +32,27 @@ void ToggleGizmo(GizmoId gizmo_id);
 
 // Return non-zero when the gizmo is enabled, 0 otherwise (including unknown ids).
 int IsGizmoEnabled(GizmoId gizmo_id);
+
+// ---- Collision markers in 3D worlds -------------------------------------------------------------------------------
+// A 3D world's touches are not 2D entities, so its markers are kept here instead: a short list of recent touches
+// (a point, the contact normal and an age) that the 3D view draws while GIZMO_COLLISIONS is on.
+#define GIZMO_COLLISION_MARKER_TICKS 120 // How long a marker lasts, in world updates (as a 2D marker entity does)
+#define GIZMO_COLLISION_MARKER_MAX 64    // Most markers alive at once (the oldest is replaced)
+struct World2d;
+struct World3d;
+typedef struct CollisionMarker3d
+{
+    const struct World3d *world3d; // The world the touch was in (identity only, never dereferenced)
+    Vector3d point;                // World-local
+    Vector3d normal;               // Unit, from the other side toward the body
+    int ticks_left;                // GIZMO_COLLISION_MARKER_TICKS down to 1
+} CollisionMarker3d;
+
+// Call once after each World3d_Update of `world`: ages that world's markers by one tick (dropping the expired ones) and,
+// while GIZMO_COLLISIONS is on, adds one for each touch that began in that update. Nothing is recorded while it is off.
+void Gizmo_UpdateCollisionMarkers3d(struct World2d *world);
+
+// The live markers of every 3D world (valid until the next update), and how many.
+const CollisionMarker3d *Gizmo_CollisionMarkers3d(int *out_count);
 
 #endif // !OBJECT_GIZMOS_H

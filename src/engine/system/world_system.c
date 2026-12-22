@@ -39,6 +39,7 @@
 #include "system/player_system.h" // Play mode (Ctrl+P)
 #include "editor/transform_gizmo.h"   // L: the transform tool's world / local axes
 #include "world/world3d.h"        // 3D worlds: World3d_Update, 3D bodies
+#include "world/object_gizmos.h"  // Gizmo_UpdateCollisionMarkers3d
 #include "system/entities/damage_system.h" // DamageSystem_UpdateWorld3d (3D worlds' hits)
 #include "system/entities/launcher_system.h" // LauncherSystem_UpdateWorld3d
 #include "system/entities/portal_system.h" // PortalSystem_UpdateWorld3d
@@ -557,6 +558,7 @@ static void UpdateWorldSimulation(bool step_requested)
                 // of a paused world advances it by exactly one.
                 float world_dt = paused ? WORLD3D_FIXED_STEP : frame_counter.delta_time;
                 World3d_Update(world, world_dt);
+                Gizmo_UpdateCollisionMarkers3d(world); // The collision markers' touches of this update (a toolbar toggle)
                 PortalSystem_UpdateWorld3d(world); // Before damage: its removals renumber the event indices
                 DamageSystem_UpdateWorld3d(world); // Its touches through the shared damage rules
                 LauncherSystem_UpdateWorld3d(world, world_dt);   // Launcher cooldowns of its bodies
