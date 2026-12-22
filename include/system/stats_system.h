@@ -2,7 +2,8 @@
 *
 STATS SYSTEM MODULE
 *
-Aggregates entity statistics (counts, vertices, kinetic energy, speeds) over a scope. Pure
+Aggregates entity statistics (counts, vertices, kinetic energy, speeds) over a scope. An entity is a 2D object or a
+3D body (a body's speeds are 3D, its vertices the corners of its shape). Pure
 computation: no UI, no allocation. Used by the STATS tab of the utility panel.
 *
 **********************************************************************************************/

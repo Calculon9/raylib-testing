@@ -8,7 +8,9 @@ STATS SYSTEM MODULE (implementation)
 #include <math.h>
 #include <string.h>
 
+#include "physics/body3d.h"   // Body3d: a 3D body's velocity, mass and shape
 #include "physics/newtonoid.h"
+#include "world/world3d.h"    // World3d_Bodies / World3d_BodyOfId
 #include "system/ui_system.h"
 #include "world/universe.h"
 #include "world/world.h"
@@ -40,7 +42,75 @@ static void Stats_Accumulate(const Newtonoid2d *entity, StatsResult *out, float 
     }
 }
 
-// Fill `out` with the statistics of `scope` (zeroed first). One pass over the entities.
+// The corners of a 3D body's collision shape: a box has 8, a hull prism twice its footprint's corners, a convex solid its
+// own points; a sphere has none.
+static int Stats_BodyVertexCount(const Body3d *body)
+{
+    int vertices = 0;
+    for (int i = 0; i < body->piece_count; i++)
+    {
+        const Body3dPiece *piece = &body->pieces[i];
+        switch (piece->shape)
+        {
+        case BODY3D_SHAPE_BOX:
+            vertices += 8;
+            break;
+        case BODY3D_SHAPE_HULL:
+            vertices += 2 * piece->hull_count;
+            break;
+        case BODY3D_SHAPE_CONVEX:
+        {
+            const Body3dConvex *convex = Body3dConvex_Get(piece->convex);
+            vertices += convex ? convex->point_count : 0;
+            break;
+        }
+        default:
+            break; // A sphere has no corners
+        }
+    }
+    return vertices;
+}
+
+// A 3D body's rotational kinetic energy, 0.5 * w . (I w). The body stores the inverse inertia in its own axes, so the
+// spin is turned into them (by the transposed rotation), the inertia is the inverse of that, and the product is taken
+// there. 0 for a body without inertia.
+static float Stats_BodySpinEnergy(const Body3d *body)
+{
+    Basis3d inertia;
+    if (!Basis3d_Invert(body->inv_inertia_local, &inertia))
+    {
+        return 0.0f;
+    }
+    const Vector3d spin = Basis3d_MultiplyVector(Basis3d_Transpose(Quaternion_ToBasis(body->orientation)),
+                                                 body->angular_velocity);
+    const Vector3d momentum = Basis3d_MultiplyVector(inertia, spin);
+    return 0.5f * ((spin.x * momentum.x) + (spin.y * momentum.y) + (spin.z * momentum.z));
+}
+
+// Fold one 3D body into the running totals, counted as Stats_Accumulate counts a 2D entity (a held body, with no
+// inverse mass, is static). Its speed is the 3D one, and its vertices are its shape's corners.
+static void Stats_AccumulateBody(const Body3d *body, StatsResult *out, float *speed_sum, float *angular_sum)
+{
+    const Vector3d v = body->linear_velocity;
+    const float speed = sqrtf((v.x * v.x) + (v.y * v.y) + (v.z * v.z));
+    const Vector3d w = body->angular_velocity;
+
+    out->total++;
+    out->vertices += Stats_BodyVertexCount(body);
+    if (body->asleep) out->sleeping++;
+    *speed_sum += speed;
+    *angular_sum += sqrtf((w.x * w.x) + (w.y * w.y) + (w.z * w.z));
+    if (speed > out->max_speed) out->max_speed = speed;
+
+    if (body->inv_mass == 0.0f)
+    {
+        out->static_count++;
+        return;
+    }
+    out->kinetic_energy += (0.5f * body->mass * speed * speed) + Stats_BodySpinEnergy(body);
+}
+
+// Fill `out` with the statistics of `scope` (zeroed first). One pass over the entities and the 3D bodies.
 void Stats_Compute(StatsScope scope, StatsResult *out)
 {
     float speed_sum = 0.0f;
@@ -56,7 +126,16 @@ void Stats_Compute(StatsScope scope, StatsResult *out)
             TargetRef ref;
             if (!SelectionSet_Get(i, &ref) || ref.kind != TARGET_KIND_ENTITY) continue;
             const Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, ref.as.entity, NULL);
-            if (entity) Stats_Accumulate(entity, out, &speed_sum, &angular_sum);
+            if (entity)
+            {
+                Stats_Accumulate(entity, out, &speed_sum, &angular_sum);
+            }
+            else
+            {
+                // Not a 2D entity: a 3D body, when the id names one.
+                const Body3d *body = World3d_BodyOfId(ref.as.entity, NULL);
+                if (body) Stats_AccumulateBody(body, out, &speed_sum, &angular_sum);
+            }
         }
     }
     else
@@ -67,6 +146,15 @@ void Stats_Compute(StatsScope scope, StatsResult *out)
         LArray_ForEach((LArray *)&world->objects, Newtonoid2d *, entity)
         {
             Stats_Accumulate(entity, out, &speed_sum, &angular_sum);
+        }
+        // A 3D world's bodies too.
+        if (world->world3d)
+        {
+            const Body3d *bodies = World3d_Bodies(world->world3d);
+            for (int i = 0; i < World3d_BodyCount(world->world3d); i++)
+            {
+                Stats_AccumulateBody(&bodies[i], out, &speed_sum, &angular_sum);
+            }
         }
     }
 
