@@ -31,6 +31,10 @@ restart-only options on the next run.
 // Play mode's mouse-look speed, a multiplier of its base rate (the "Look speed" option).
 #define GRAPHICS_LOOK_SPEED_MIN 0.1f
 #define GRAPHICS_LOOK_SPEED_MAX 5.0f
+// The Nudge tool's strength: the speed (units per second) one nudge adds to a body.
+#define GRAPHICS_NUDGE_STRENGTH_MIN 0.5f
+#define GRAPHICS_NUDGE_STRENGTH_MAX 50.0f
+#define GRAPHICS_NUDGE_STRENGTH_DEFAULT 6.0f
 
 // The window size the game opens with (the "Window" chips; restart to apply). FULLSCREEN is a borderless window the
 // size of the monitor, so it fits a monitor of any resolution and alt-tabs instantly (no video mode change).
@@ -53,6 +57,7 @@ typedef struct GraphicsSettings
     float min_line_width;     // Floor of an entity outline's on-screen width, in pixels (live)
     int effects;              // Chosen effects preset (an effects catalogue index; 0 = OFF), set from the STYLES tab (live)
     float look_speed;         // Play mode's mouse-look speed, times its base rate (live; kept here as the one settings file)
+    float nudge_strength;     // The Nudge tool's speed change per click, units / s (live; an editor preference kept in the same file)
 } GraphicsSettings;
 
 // Read settings.json into the live settings. A missing file, or a missing or invalid key, keeps the default for that
@@ -93,6 +98,8 @@ void GraphicsSettings_SetRenderScale(float render_scale);
 void GraphicsSettings_SetMinLineWidth(float min_line_width);
 // Clamped to GRAPHICS_LOOK_SPEED_MIN .. GRAPHICS_LOOK_SPEED_MAX.
 void GraphicsSettings_SetLookSpeed(float look_speed);
+// Clamped to GRAPHICS_NUDGE_STRENGTH_MIN .. GRAPHICS_NUDGE_STRENGTH_MAX.
+void GraphicsSettings_SetNudgeStrength(float nudge_strength);
 // True when a restart-only option differs from the value the window was created with (so the UI can say a restart is
 // needed for it to take effect).
 bool GraphicsSettings_RestartPending(void);

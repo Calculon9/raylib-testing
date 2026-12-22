@@ -12,7 +12,7 @@
 <Container id="toolbar" layout="view_stack" width="hug" height="fill">
     <!-- Tool group: three radio buttons; action= sets the active tool radio-exclusively. -->
     <Container id="toolbar_tools" layout="stack" width="hug" height="hug" padding="0">
-        <Button id="tool_nudge" type="simple" surface="inactive" binding="tool.nudge" action="tool-nudge" hint="Nudge tool: click an entity to push it" size="icon" />
+        <Button id="tool_nudge" type="simple" surface="inactive" binding="tool.nudge" action="tool-nudge" hint="Nudge: click to push | Right-click: options" size="icon" />
         <!-- CLICK toggles the tool; MOUSE WHEEL while hovering cycles the active tile type (on_scroll = -->
         <!-- Toolbar_ScrollCycleTileType, wired by id in InitToolbar). The glyph shows the active tile -->
         <!-- colour as its inner swatch. -->

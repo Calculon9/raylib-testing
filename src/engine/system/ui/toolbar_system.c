@@ -32,6 +32,10 @@ input.
 #include "entities/entity_flags.h"       // ENTITY_CONSTRAINT_PINNED
 #include "physics/newtonoid.h"           // Newtonoid2d / WakeUp
 #include "math/helpers.h"                // GetRandomFloat
+#include "physics/body3d.h"              // Body3d / Body3d_Wake (nudging a 3D body)
+#include "world/world3d.h"               // World3d_BodyOfId
+#include "system/graphics_settings.h"    // GraphicsSettings_Get (the Nudge strength)
+#include "system/ui/tool_options.h"      // ToolOptions_OpenNudge (the button's right-click)
 #include "entities/entity_catalogue.h"   // Catalogue_GetId (spawn hint prefab name)
 #include "world/world.h"                 // TilePalette_NameForType (paint hint tile name)
 #include "editor/transform_gizmo.h"      // The transform tool's mode (its button's state and hint)
@@ -43,14 +47,26 @@ input.
 // ============================================================================
 static ViewHostSystem *toolbar = NULL;
 
-// Single tunable linear-impulse magnitude for the Nudge tool (world units/sec), linear only (no
-// torque). The debug spawn velocities range about +/-8, so this is a clearly visible but modest
-// kick; tune the whole feel from this one place.
-static const float NUDGE_IMPULSE_MAGNITUDE = 6.0f;
-
 // ============================================================================
 // Nudge tool action (public: called from the world click-confirmed commit site)
 // ============================================================================
+
+// Nudge a 3D body: add the nudge speed in a random horizontal direction (world-local x, y; gravity then does the rest).
+// Skips bodies held still (static or pinned bodies have no inverse mass) and returns whether it nudged one.
+static bool NudgeBody3d(EntityId id, float strength)
+{
+    Body3d *body = World3d_BodyOfId(id, NULL);
+    if (!body || body->inv_mass <= 0.0f)
+    {
+        return false;
+    }
+    Undo_NoteEdit(); // A nudge is undoable (the click's press snapshot)
+    Body3d_Wake(body); // A sleeping body would otherwise ignore the change
+    const float angle = GetRandomFloat(0.0f, 2.0f * PI);
+    body->linear_velocity.x += cosf(angle) * strength;
+    body->linear_velocity.y += sinf(angle) * strength;
+    return true;
+}
 
 // Apply one random-direction linear impulse to the entity, additively. Wakes a sleeping body
 // first (a sleeping body ignores small velocity changes), skips position-locked bodies (their
@@ -66,9 +82,12 @@ void Toolbar_ApplyNudgeToEntity(EntityId id)
         return;
     }
 
+    // The strength is the Nudge tool's setting (right-click its button), the same speed change in 2D and 3D.
+    const float strength = GraphicsSettings_Get()->nudge_strength;
     Newtonoid2d *obj = EntityRegistry_GetEntity(id);
     if (!obj)
     {
+        NudgeBody3d(id, strength); // Not a 2D object: a 3D body, or nothing
         return;
     }
 
@@ -83,10 +102,10 @@ void Toolbar_ApplyNudgeToEntity(EntityId id)
     // Wake first so the impulse is not swallowed by the sleep threshold.
     WakeUp(obj);
 
-    // Random unit direction scaled by the tunable magnitude, added on top of current velocity.
+    // Random unit direction scaled by the Nudge strength, added on top of current velocity.
     float angle = GetRandomFloat(0.0f, 2.0f * PI);
-    obj->velocity.x += cosf(angle) * NUDGE_IMPULSE_MAGNITUDE;
-    obj->velocity.y += sinf(angle) * NUDGE_IMPULSE_MAGNITUDE;
+    obj->velocity.x += cosf(angle) * strength;
+    obj->velocity.y += sinf(angle) * strength;
 
     // Keep momentum in step with the new velocity (mirrors CalcVectors' momentum = mass * velocity
     // and the drag path's same-frame consistency).
@@ -217,7 +236,14 @@ static void Toolbar_AppendState(char *out, size_t cap, bool on)
 static void Toolbar_HintNudge(const UIElement *e, char *out, size_t cap)
 {
     (void)e;
+    UIHint_AppendSegment(out, cap, "Strength: %.1f u/s", GraphicsSettings_Get()->nudge_strength);
     Toolbar_AppendState(out, cap, UIState_IsToolActive(TOOL_NUDGE));
+}
+
+// Nudge button right-click: open the tool options card beside it (the Nudge strength).
+static void Toolbar_NudgeRightClick(UIElement *button)
+{
+    ToolOptions_OpenNudge(button);
 }
 
 // Cell paint tool hint: report the active tile and whether the tool is active.
@@ -484,6 +510,7 @@ void InitToolbar(void)
     if (nudge_btn)
     {
         nudge_btn->on_draw = UIIcon_DrawNudge;
+        nudge_btn->on_right_click = Toolbar_NudgeRightClick; // Right-click sets the strength
     }
 
     // Cell paint tool glyph, wired exactly like the Nudge button. Its binding= supplies the shared

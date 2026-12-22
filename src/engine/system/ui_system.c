@@ -20,6 +20,7 @@
 #include "entities/entity_factory.h"
 #include "system/ui/popup_menu.h"
 #include "system/ui/dropdown.h"
+#include "system/ui/tool_options.h"
 #include "system/ui/confirm_dialog.h"
 #include "system/ui/info_strip_system.h"
 #include "system/ui/toolbar_system.h"
@@ -800,6 +801,7 @@ void DestroyUI(void)
 
     // Clear popup visibility and submenu state while its elements are still valid.
     HidePopupMenu();
+    ToolOptions_Destroy();
     Dropdown_Destroy(); // Closed first (its owner reverts any preview), before the panels it points into go
 
     // Each panel owns and disposes its root, views, selectors, and cached pointers.
@@ -860,6 +862,7 @@ InputRouteResult UpdateUISystem(const InputFrame *input)
     // An open dropdown list reports its hovered item and closes on Esc or a press outside it, before the panels see
     // the press (a press outside it still reaches whatever is under the pointer).
     Dropdown_Update(input);
+    ToolOptions_Update(input); // Likewise the tool options card (closes on Esc or a press outside it)
 
     int mouse_x = (int)input->pointer_position.x;
     int mouse_y = (int)input->pointer_position.y;
@@ -868,6 +871,7 @@ InputRouteResult UpdateUISystem(const InputFrame *input)
     // state_manager_viewport must count as UI (that is what lets its ViewSelector tabs and controls take
     // input).
     bool cursor_in_ui = Dropdown_ContainsPixel(input->pointer_position) ||
+                        ToolOptions_ContainsPixel(input->pointer_position) ||
                         ViewportRegion_ContainsPixel(&toolbar_viewport, input->pointer_position) ||
                         ViewportRegion_ContainsPixel(&state_manager_viewport, input->pointer_position) ||
                         ViewportRegion_ContainsPixel(&rpanel_viewport, input->pointer_position) ||
@@ -889,7 +893,7 @@ InputRouteResult UpdateUISystem(const InputFrame *input)
         ClearUIFocus();
     }
 
-    if (cursor_in_game_viewport && input->right_pressed)
+    if (cursor_in_game_viewport && input->right_pressed && !ToolOptions_ContainsPixel(input->pointer_position))
     {
         if (IsPopupMenuVisible())
         {
@@ -930,6 +934,7 @@ void DrawUI()
     DrawVisualPanel();
     DrawPopupMenu();
     Dropdown_Draw(); // Over the panel that opened it
+    ToolOptions_Draw(); // Over the game viewport, beside the toolbar
     DrawInfoStrip();
     DrawDetailStrip();
     DrawToolbar();

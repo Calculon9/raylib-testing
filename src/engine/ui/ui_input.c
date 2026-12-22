@@ -15,6 +15,7 @@
 #include "system/ui/utility_panel_system.h"
 #include "system/ui/visual_panel_system.h"
 #include "system/ui/dropdown.h"
+#include "system/ui/tool_options.h"
 #include "system/ui/state_manager_system.h"
 #include "system/viewport_system.h"
 #include "system/utility_system.h"
@@ -399,6 +400,14 @@ void HandleMouseEvents(UIElement *target, const InputFrame *input)
     else if (input->left_released)
     {
         HandleLeftMouseUp(target, mouse_coords);
+    }
+
+    // -----HANDLE RIGHT MOUSE-----
+    // A right press on an enabled element with a handler fires it at once (no drag or hold to tell apart, and no undo
+    // step: it opens a card, it does not edit the scene).
+    if (input->right_pressed && target && target->is_enabled && target->on_right_click != NULL)
+    {
+        target->on_right_click(target);
     }
 }
 
@@ -895,6 +904,7 @@ UIElement *ResolveUIRootTarget(Vector2d mouse_coords)
     // Topmost first: the popup, then the panels (the Entity Mgmt root covers the left dock region).
     UIElement *roots[] = {
         Dropdown_GetRoot(), // An open dropdown list is over every panel
+        ToolOptions_GetRoot(), // So is an open tool options card
         GetPopupMenuRoot(),
         GetUtilityPanelRoot(),
         GetVisualPanelRoot(),

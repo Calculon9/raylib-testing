@@ -271,6 +271,8 @@ typedef struct UIElement
     // Interaction handlers live on the BASE element so ANY element can be clickable
     // or hoverable; dispatch is by handler-presence, not element type (see ui_input.c).
     UIEventHandler on_click;            // fired on click for any element with a non-NULL handler
+    UIEventHandler on_right_click;      // fired when the right button is pressed over an enabled element with a non-NULL
+                                        // handler (a toolbar tool button opens its options card)
     UIEventHandler on_hover;            // fired while hovered for any enabled element with a non-NULL handler
     UIEventHandler on_draw;             // when non-NULL, the renderer calls it to draw custom per-element
                                         // content on top of the element's box; presence-dispatched, reads
