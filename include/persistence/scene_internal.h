@@ -46,6 +46,7 @@ typedef struct SceneWriteCtx
     size_t length;               // Bytes in `buffer`, excluding the terminator.
     size_t capacity;             // Allocated size of `buffer`.
     bool failed;                 // Set by the first failed write or allocation; later writes are skipped.
+    bool prefab;                 // Writing a prefab, so references to other objects (relation, projectile) are skipped.
     int warnings;                // Recoverable problems counted for the status text.
     SceneSidEntry *sid_table;    // Indexed by EntityId_GetSlotIndex; ENTITY_ID_INDEX_MASK + 1 entries.
     World2d *worlds[UNIVERSE_MAX_WORLDS + 1]; // Root first, then nested worlds in array order.

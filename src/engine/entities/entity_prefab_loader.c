@@ -12,6 +12,7 @@
 #include "entities/entity_prefab.h"
 #include "entities/prefab_json.h" // Shared JSON read helpers (defined below)
 #include "filesystem/filesystem.h" // FS_ReadFileText / FS_FreeFileText
+#include "persistence/scene_body_prefab.h" // SceneBodyPrefab_Validate (a body prefab's record)
 
 // Size of the buffer holding a lower-cased launcher name (aim mode or projectile template).
 #define PREFAB_NAME_BUFFER_SIZE 32
@@ -1360,33 +1361,81 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 	return true;
 }
 
-// Load a JSON prefab without modifying the output parameters on failure.
+// Read a body prefab's top-level fields: schema 1, a non-empty prefab_id, a "body" object that validates and no
+// "components" (a file is a 2D prefab or a body prefab, never both). The body item is detached from `root` into
+// `*out_body`, which the caller owns (cJSON_Delete).
+static bool DetachBodyPrefab(cJSON *root, cJSON **out_body)
+{
+const cJSON *schema_version = cJSON_GetObjectItemCaseSensitive(root, "schema_version");
+const cJSON *prefab_id = cJSON_GetObjectItemCaseSensitive(root, "prefab_id");
+const cJSON *body = cJSON_GetObjectItemCaseSensitive(root, "body");
+if (!cJSON_IsNumber(schema_version) || schema_version->valuedouble != 1.0 || !cJSON_IsString(prefab_id) ||
+!prefab_id->valuestring || prefab_id->valuestring[0] == '\0' || !cJSON_IsObject(body) ||
+cJSON_GetObjectItemCaseSensitive(root, "components") || !SceneBodyPrefab_Validate(body))
+{
+return false;
+}
+*out_body = cJSON_DetachItemFromObjectCaseSensitive(root, "body");
+return *out_body != NULL;
+}
+// Load a JSON prefab of either kind. A file with a top-level "body" object is a body prefab: its record is validated
+// and handed back in `*out_body` (params zeroed). Any other file is a 2D prefab decoded into `out_params`.
+// Nothing is modified on failure.
+bool EntityPrefab_LoadAny(const char *file_path, EntityCreateParams *out_params, cJSON **out_body)
+{
+if (!file_path || !out_params || !out_body)
+{
+return false;
+}
+char *file_text = FS_ReadFileText(file_path);
+if (!file_text)
+{
+LOG_WARN("Cannot read entity prefab: %s\n", file_path);
+return false;
+}
+cJSON *root = cJSON_Parse(file_text);
+cJSON *body = NULL;
+bool is_valid = false;
+if (cJSON_GetObjectItemCaseSensitive(root, "body"))
+{
+is_valid = DetachBodyPrefab(root, &body);
+if (is_valid)
+{
+*out_params = (EntityCreateParams){0};
+*out_body = body;
+}
+}
+else
+{
+is_valid = DecodePrefab(root, out_params);
+if (is_valid)
+{
+*out_body = NULL;
+}
+}
+if (root)
+{
+cJSON_Delete(root);
+}
+FS_FreeFileText(file_text);
+if (!is_valid)
+{
+LOG_WARN("Invalid or unsupported entity prefab: %s\n", file_path);
+}
+return is_valid;
+}
+// Load a 2D JSON prefab without modifying the output parameters on failure (false for a body prefab).
 bool EntityPrefab_LoadFile(const char *file_path, EntityCreateParams *out_params)
 {
-	if (!file_path || !out_params)
-	{
-		return false;
-	}
-
-	char *file_text = FS_ReadFileText(file_path);
-	if (!file_text)
-	{
-		LOG_WARN("Cannot read entity prefab: %s\n", file_path);
-		return false;
-	}
-
-	cJSON *root = cJSON_Parse(file_text);
-	bool is_valid = DecodePrefab(root, out_params);
-	if (root)
-	{
-		cJSON_Delete(root);
-	}
-	FS_FreeFileText(file_text);
-
-	if (!is_valid)
-	{
-		LOG_WARN("Invalid or unsupported entity prefab: %s\n", file_path);
-	}
-
-	return is_valid;
+cJSON *body = NULL;
+if (!EntityPrefab_LoadAny(file_path, out_params, &body))
+{
+return false;
+}
+if (body)
+{
+cJSON_Delete(body); // A body prefab is not a 2D prefab
+return false;
+}
+return true;
 }

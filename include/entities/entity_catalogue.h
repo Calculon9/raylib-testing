@@ -14,27 +14,35 @@ replace the popup's hardcoded gear/portal loads.
 #define ENTITY_CATALOGUE_H
 
 #include "entities/entity_factory.h" // EntityCreateParams
+#include "cJSON.h"                   // A body prefab keeps its body record
 
 // Maximum stored length of a prefab id (fixed buffer; no heap string) so a catalogue entry stays
 // shallow-dispose. 64 comfortably holds the authored ids ("gear_0", "portal_0", ...) with room
 // to spare.
 #define CATALOGUE_PREFAB_ID_MAX 64
 
-// One catalogue entry: the prefab's id (fixed buffer) plus its fully-parsed creation params.
-// Stored by value and shallow-dispose: EntityCreateParams transitively embeds an LArray
-// (physics.surface.surface_vectors), but the prefab loader leaves that buffer NULL, so a
-// catalogue entry owns no heap buffer and an array of these entries is shallow-dispose.
+// The folder prefabs are read from. Debug builds use the source tree (PREFAB_SOURCE_DIR, set by CMake) so a saved
+// prefab survives the build copying src/engine/prefabs beside the executable; other builds use that copy.
+#if defined(PREFAB_SOURCE_DIR)
+#define PREFAB_DIR PREFAB_SOURCE_DIR
+#else
+#define PREFAB_DIR "prefabs/"
+#endif
+// One catalogue entry: the prefab's id (fixed buffer) plus its fully-parsed creation params. A 2D prefab owns no heap
+// buffer (EntityCreateParams embeds an LArray, but the prefab loader leaves it NULL). A body prefab (a 3D body, see
+// persistence/scene_body_prefab.h) has zeroed params and owns its `body` record, which dispose deletes.
 typedef struct CatalogueEntry
 {
     char               prefab_id[CATALOGUE_PREFAB_ID_MAX];
     EntityCreateParams params;
+    cJSON             *body; // The body record of a body prefab; NULL for a 2D prefab
 } CatalogueEntry;
 
 // Enumerate prefabs/*.json ONCE and load each into the catalogue. Idempotent: a second call is a
 // no-op while the catalogue is already populated. Safe to call before any consumer reads the count.
 void InitEntityCatalogue(void);
 
-// Release the catalogue's backing storage (shallow dispose; no per-entry cleanup). Idempotent.
+// Release the catalogue's backing storage and every body prefab's record. Idempotent.
 void DisposeEntityCatalogue(void);
 
 // Number of prefabs in the catalogue (0 if none were found). Single source of truth for the
@@ -48,5 +56,11 @@ const char *Catalogue_GetId(int i);
 // Creation params for entry i, or NULL when i is out of range or the catalogue is empty. Borrowed
 // pointer into catalogue storage; the caller COPIES it (e.g. to set anchor_position) before spawn.
 const EntityCreateParams *Catalogue_GetParams(int i);
+
+// Body record of entry i (a 3D body prefab), or NULL for a 2D prefab or an out-of-range i. Borrowed pointer into
+// catalogue storage; valid until DisposeEntityCatalogue.
+const cJSON *Catalogue_GetBody(int i);
+// Index of the entry whose prefab id is `prefab_id`, or -1 when there is none.
+int Catalogue_FindId(const char *prefab_id);
 
 #endif // ENTITY_CATALOGUE_H

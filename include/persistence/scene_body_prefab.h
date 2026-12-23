@@ -1,0 +1,23 @@
+/**********************************************************************************************
+*
+SCENE BODY PREFAB
+*
+A 3D body prefab is a file {"schema_version":1,"prefab_id":"3d_x","body":{<scene body record>}}: the body record is
+exactly the one the scene codec writes for a body (persistence/scene_body3d_codec.c), so one codec serves scenes and
+prefabs. The record's "sid" is ignored (any value from 1 up).
+*
+**********************************************************************************************/
+#ifndef SCENE_BODY_PREFAB_H
+#define SCENE_BODY_PREFAB_H
+#include <stdbool.h>
+#include "cJSON.h"
+#include "entities/entity_id.h"
+#include "math/cvectors.h"
+#include "world/world.h"
+// Whether `body` is a valid body record (no live state is touched; the reason is logged when it is not).
+bool SceneBodyPrefab_Validate(const cJSON *body);
+// Create the body described by `body` in the 3D world `world`, standing on its floor at `floor_point` (the world's local
+// x and y). Returns its id (components attached, awake unless saved asleep), or INVALID_ENTITY_ID when the world is not
+// 3D or the body could not be made or placed.
+EntityId SceneBodyPrefab_Spawn(World2d *world, const cJSON *body, Vector2d floor_point);
+#endif

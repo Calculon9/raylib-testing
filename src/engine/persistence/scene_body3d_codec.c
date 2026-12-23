@@ -545,6 +545,64 @@ bool SceneBody3dCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, int w
     return ok;
 }
 
+// Make one parsed body, attach its components and add it to `world` under the pre-allocated id. With `stand_at` set
+// (a prefab spawn) the body is first stood on the floor at that point: x and y from it, z so that the lowest corner of
+// the body's bounds sits just above the floor. The id is released when the body could not be placed. False on failure.
+static bool BuildBody(SceneLoadCtx *ctx, World2d *world, SceneBody3dRecord *record, EntityId id,
+                      const Vector2d *stand_at)
+{
+    Body3d body;
+    if (!Body3d_Make(&record->params, &body))
+    {
+        EntityRegistry_ReleaseId(id);
+        return false;
+    }
+    // The saved state Body3d_Make does not take: the exact orientation and the sleep state.
+    body.orientation = record->orientation;
+    body.asleep = record->asleep;
+    body.sleep_timer = record->sleep_timer;
+    // Components first, before the body is placed, as for an entity.
+    SceneComponentCodec_Attach(ctx, id, &record->components);
+    // A matter body's collider and mass are derived from its cells now they are attached; the rebuild keeps the
+    // orientation, but the exact saved state is put back after it as above.
+    bool placed = true;
+    if (EntityRegistry_GetMatter(id))
+    {
+        body.id = id;
+        placed = MatterBody_Rebuild(&body);
+        body.orientation = record->orientation;
+        body.asleep = record->asleep;
+        body.sleep_timer = record->sleep_timer;
+    }
+    else if (record->shapeless)
+    {
+        placed = false; // Its matter could not be bound: there is no shape to place
+    }
+    if (placed && stand_at)
+    {
+        // Lowest point of the oriented bounds: rotate the 8 corners of the local box and take the smallest z. This runs
+        // after the matter rebuild because that moves the centre of mass (and so the local bounds).
+        Vector3d low, high;
+        Body3d_LocalBounds(&body, &low, &high);
+        float lowest = INFINITY;
+        for (int corner = 0; corner < 8; corner++)
+        {
+            const Vector3d local = {(corner & 1) ? high.x : low.x, (corner & 2) ? high.y : low.y,
+                                    (corner & 4) ? high.z : low.z};
+            const float z = Quaternion_RotateVector(body.orientation, local).z;
+            lowest = z < lowest ? z : lowest;
+        }
+        body.position.x = stand_at->x;
+        body.position.y = stand_at->y;
+        body.position.z = 0.01f - lowest;
+    }
+    if (placed && World3d_AddBodyWithId(world, &body, id) != INVALID_ENTITY_ID)
+    {
+        return true;
+    }
+    EntityRegistry_ReleaseId(id);
+    return false;
+}
 void SceneBody3dCodec_Build(SceneLoadCtx *ctx, World2d *world, const cJSON *world_json)
 {
     const cJSON *bodies = SceneJson_Item(world_json, "bodies");
@@ -561,44 +619,63 @@ void SceneBody3dCodec_Build(SceneLoadCtx *ctx, World2d *world, const cJSON *worl
     const cJSON *entry = NULL;
     cJSON_ArrayForEach(entry, bodies)
     {
-        Body3d body;
-        if (!ParseBody(ctx, entry, record) || !Body3d_Make(&record->params, &body))
+        if (!ParseBody(ctx, entry, record))
         {
             continue; // Validated in phase A, so this is not expected
         }
-        // The saved state Body3d_Make does not take: the exact orientation and the sleep state.
-        body.orientation = record->orientation;
-        body.asleep = record->asleep;
-        body.sleep_timer = record->sleep_timer;
-        EntityId id = SceneLoad_IdOfSid(ctx, record->sid);
-        // Components first, before the body is placed, as for an entity.
-        SceneComponentCodec_Attach(ctx, id, &record->components);
-        // A matter body's collider and mass are derived from its cells now they are attached; the rebuild keeps the
-        // orientation, but the exact saved state is put back after it as above.
-        bool placed = true;
-        if (EntityRegistry_GetMatter(id))
-        {
-            body.id = id;
-            placed = MatterBody_Rebuild(&body);
-            body.orientation = record->orientation;
-            body.asleep = record->asleep;
-            body.sleep_timer = record->sleep_timer;
-        }
-        else if (record->shapeless)
-        {
-            placed = false; // Its matter could not be bound: there is no shape to place
-        }
-        if (placed && World3d_AddBodyWithId(world, &body, id) != INVALID_ENTITY_ID)
+        if (BuildBody(ctx, world, record, SceneLoad_IdOfSid(ctx, record->sid), NULL))
         {
             ctx->entity_loaded++;
         }
         else
         {
             ctx->entity_failed++;
-            EntityRegistry_ReleaseId(id);
             ctx->new_id_of_sid[record->sid] = INVALID_ENTITY_ID;
             SceneLoad_Warn(ctx, "3d body %d could not be placed in its world and was dropped", record->sid);
         }
     }
     Deallocate((void **)&record, sizeof(SceneBody3dRecord));
+}
+//----------------------------------------------------------------------------------
+// Prefabs
+//----------------------------------------------------------------------------------
+bool SceneBodyPrefab_Validate(const cJSON *body)
+{
+    SceneLoadCtx ctx = {.quiet = true};
+    SceneBody3dRecord *record = (SceneBody3dRecord *)TryAllocateBytes(sizeof(SceneBody3dRecord));
+    if (!record)
+    {
+        return false;
+    }
+    const bool ok = ParseBody(&ctx, body, record);
+    if (!ok)
+    {
+        LOG_WARN("Body prefab rejected: %s\n", ctx.error);
+    }
+    Deallocate((void **)&record, sizeof(SceneBody3dRecord));
+    return ok;
+}
+EntityId SceneBodyPrefab_Spawn(World2d *world, const cJSON *body, Vector2d floor_point)
+{
+    if (!world || world->kind != WORLD_KIND_3D)
+    {
+        return INVALID_ENTITY_ID;
+    }
+    SceneLoadCtx ctx = {0}; // No id table: a prefab holds no references to other objects
+    SceneBody3dRecord *record = (SceneBody3dRecord *)TryAllocateBytes(sizeof(SceneBody3dRecord));
+    if (!record)
+    {
+        return INVALID_ENTITY_ID;
+    }
+    EntityId id = INVALID_ENTITY_ID;
+    if (ParseBody(&ctx, body, record))
+    {
+        id = EntityRegistry_AllocateId();
+        if (id != INVALID_ENTITY_ID && !BuildBody(&ctx, world, record, id, &floor_point))
+        {
+            id = INVALID_ENTITY_ID; // BuildBody released the id
+        }
+    }
+    Deallocate((void **)&record, sizeof(SceneBody3dRecord));
+    return id;
 }

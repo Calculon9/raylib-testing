@@ -12,6 +12,8 @@
 #include "world/world_growth.h"
 #include "input/drag_interaction.h"
 #include "persistence/scene_io.h"
+#include "persistence/scene_body_prefab.h" // SceneBodyPrefab_Spawn
+#include "entities/entity_catalogue.h"     // Catalogue_GetBody / Catalogue_FindId
 #include "common/common.h"
 #include "system/ui_system.h"
 #include "system/ui/state_manager_system.h"
@@ -55,6 +57,7 @@ static bool EnqueueCommand(CommandType type, const void *payload, size_t payload
     case CMD_REPARENT_WORLD:
     case CMD_CREATE_BODY3D:
     case CMD_MOVE_BODY3D:
+    case CMD_SPAWN_BODY_PREFAB:
         Undo_NoteEdit();
         break;
     default:
@@ -541,6 +544,28 @@ static void Exec_MoveBody3d(const Command *c)
     Body3d_Wake(body);
 }
 
+// Stand a catalogue body prefab on the floor of a 3D world and select the new body. Dropped (logged) when the world is not
+// 3D, the prefab is no longer in the catalogue or it could not be placed.
+static void Exec_SpawnBodyPrefab(const Command *c)
+{
+    const SpawnBodyPrefabCommand *spawn = &c->data.spawn_body_prefab;
+    World2d *world = Universe_GetWorldById(&G_Universe, spawn->world_id);
+    const cJSON *record = Catalogue_GetBody(Catalogue_FindId(spawn->prefab_id));
+    if (!world || world->kind != WORLD_KIND_3D || !record)
+    {
+        LOG_WARN("CMD_SPAWN_BODY_PREFAB dropped: world %d is not a 3D world, or '%s' is not a body prefab.\n",
+                 spawn->world_id, spawn->prefab_id);
+        return;
+    }
+    EntityId id = SceneBodyPrefab_Spawn(world, record, spawn->floor_point);
+    if (id == INVALID_ENTITY_ID)
+    {
+        LOG_WARN("CMD_SPAWN_BODY_PREFAB dropped: '%s' could not be placed in world %d.\n", spawn->prefab_id,
+                 spawn->world_id);
+        return;
+    }
+    UIState_SetSelectedObjectById(id);
+}
 // Delete an entity from whichever world owns it, dropping it from the selection.
 static void Exec_DeleteEntity(const Command *c)
 {
@@ -914,6 +939,7 @@ static void ExecuteCommandInternal(Command *c)
     case CMD_DELETE_ENTITY:    Exec_DeleteEntity(c); break;
     case CMD_CREATE_BODY3D:    Exec_CreateBody3d(c); break;
     case CMD_MOVE_BODY3D:      Exec_MoveBody3d(c); break;
+    case CMD_SPAWN_BODY_PREFAB: Exec_SpawnBodyPrefab(c); break;
     case CMD_ADD_CELL:
     case CMD_DELETE_CELL:      Exec_CellPresence(c); break;
     case CMD_CREATE_WORLD:     Exec_CreateWorld(); break;
@@ -965,4 +991,15 @@ bool EnqueueMoveBody3d(const MoveBody3dCommand *move)
         return false;
     }
     return EnqueueCommandWithQueueLog(CMD_MOVE_BODY3D, move, sizeof(*move), "CMD_MOVE_BODY3D");
+}
+// Enqueue standing a catalogue body prefab on a 3D world's floor (validated at drain time).
+bool EnqueueSpawnBodyPrefab(EntityId world_id, const char *prefab_id, Vector2d floor_point)
+{
+    if (world_id == INVALID_ENTITY_ID || !prefab_id || prefab_id[0] == '\0')
+    {
+        return false;
+    }
+    SpawnBodyPrefabCommand payload = {.world_id = world_id, .floor_point = floor_point};
+    snprintf(payload.prefab_id, sizeof payload.prefab_id, "%s", prefab_id);
+    return EnqueueCommandWithQueueLog(CMD_SPAWN_BODY_PREFAB, &payload, sizeof(payload), "CMD_SPAWN_BODY_PREFAB");
 }

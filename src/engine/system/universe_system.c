@@ -25,6 +25,7 @@ UNIVERSE SYSTEM MODULE
 #include "entities/entity_registry.h"
 #include "system/texture_registry.h"
 #include "entities/entity_catalogue.h"
+#include "persistence/scene_io.h"  // SceneIO_SetStatus (a refused body prefab)
 #include "entities/sun.h"            // SunComponent (the default sun)
 #include "world/tile_catalogue.h" // InitTileCatalogue (data-driven tile palette)
 #include "world/world3d.h" // 3D bodies: picking and dragging
@@ -931,8 +932,27 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             // (it is exactly the value the popup assigns to anchor_position), so it is the spawn
             // anchor directly. Additive: this runs only on a genuine click with no drag/capture.
             // Over a 3D world too: the entity is moved into one afterwards (a drag), which makes it a 3D body.
-            const EntityCreateParams *src = Catalogue_GetParams(UIState_GetActivePrefab());
-            if (src) // NULL when the catalogue is empty; a click then does nothing.
+            const int active_prefab = UIState_GetActivePrefab();
+            const EntityCreateParams *src = Catalogue_GetParams(active_prefab);
+            if (Catalogue_GetBody(active_prefab))
+            {
+                // A body prefab (a 3D body) stands on the floor of the 3D world under the pointer; any other world
+                // refuses it (turning it into a 2D entity would drop its pieces, matter and mesh).
+                PointerPick body_pick;
+                Target_PickWorldAtPixel(&G_Universe, mouse_universe_coords, mouse_pixel_coords, &body_pick);
+                const World2d *pick_world = Universe_GetWorldById(&G_Universe, body_pick.world_id);
+                if (pick_world && pick_world->kind == WORLD_KIND_3D)
+                {
+                    EnqueueSpawnBodyPrefab(body_pick.world_id, Catalogue_GetId(active_prefab), body_pick.local_point);
+                }
+                else
+                {
+                    SceneIO_SetStatus("Body prefabs spawn onto a 3D world");
+                    LOG_INFO("Spawn: body prefab '%s' refused: the world under the pointer is not 3D.\n",
+                             Catalogue_GetId(active_prefab));
+                }
+            }
+            else if (src) // NULL when the catalogue is empty; a click then does nothing.
             {
                 // Shallow copy is safe: a prefab-loaded EntityCreateParams has
                 // physics.surface.surface_vectors.items == NULL, so the copy aliases no heap buffer.

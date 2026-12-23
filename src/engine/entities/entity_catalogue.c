@@ -2,11 +2,11 @@
 *
 ENTITY CATALOGUE MODULE (implementation)
 *
-Enumerates prefabs/*.json once at boot and parses each file into a flat LArray of CatalogueEntry
-value structs. Storage is a single file-local LArray with a heap internal buffer; disposal is
-shallow (ClearLArray once) because a prefab-loaded EntityCreateParams owns no heap buffer: the
-prefab loader zero-initialises physics.surface and never fills surface.surface_vectors, so each
-entry's surface.surface_vectors.items is NULL. The accessors degrade gracefully (empty catalogue
+Enumerates the prefab folder (PREFAB_DIR) once at boot and parses each *.json into a flat LArray of
+CatalogueEntry value structs. Storage is a single file-local LArray with a heap internal buffer.
+A 2D prefab's EntityCreateParams owns no heap buffer (the prefab loader zero-initialises
+physics.surface and never fills surface.surface_vectors), but a body prefab owns its cJSON body
+record, so disposal deletes each entry's body and then clears the array once. The accessors degrade gracefully (empty catalogue
 => count 0, id "", params NULL) so a missing init never crashes a consumer.
 *
 **********************************************************************************************/
@@ -16,7 +16,8 @@ entry's surface.surface_vectors.items is NULL. The accessors degrade gracefully 
 #include <stdio.h> // snprintf
 
 #include "filesystem/filesystem.h" // FS_ListDirectoryFiles / FS_FreeFileList / FS_FileStem
-#include "entities/entity_prefab.h" // EntityPrefab_LoadFile
+#include <string.h> // strcmp
+#include "entities/entity_prefab.h" // EntityPrefab_LoadAny
 #include "collections/linear_array.h" // LArray and its API
 #include "common/common.h" // LOG_ERROR
 
@@ -25,7 +26,7 @@ entry's surface.surface_vectors.items is NULL. The accessors degrade gracefully 
 // ============================================================================
 
 // Flat array of CatalogueEntry value structs. Backed by a single heap buffer (the LArray's
-// items block); shallow-dispose because the entries own no further heap storage.
+// items block); a body prefab's record is owned by its entry and deleted on dispose.
 static LArray g_catalogue = {0};
 // Guards the one-shot enumeration (InitEntityCatalogue) and the one-shot dispose.
 static bool g_initialised = false;
@@ -34,9 +35,7 @@ static bool g_initialised = false;
 // Lifecycle
 // ============================================================================
 
-// Enumerate prefabs/*.json once and parse each into a flat catalogue entry. The directory is the
-// SAME relative "prefabs" path the popup loads already use, and that CMake copies beside the exe,
-// so enumeration resolves at runtime from the working directory. A prefab that fails to parse is
+// Enumerate PREFAB_DIR/*.json once and parse each (2D or body prefab) into a flat catalogue entry. A prefab that fails to parse is
 // logged and skipped so one bad file does not sink the rest of the catalogue.
 void InitEntityCatalogue(void)
 {
@@ -48,13 +47,12 @@ void InitEntityCatalogue(void)
     g_catalogue = MakeLArray(8, sizeof(CatalogueEntry));
 
     // Custom enumeration: non-recursive, filtered to .json. The returned list is heap-owned and
-    // released with FS_FreeFileList inside this function. "prefabs" resolves relative to the
-    // runtime working directory, exactly as the raylib enumeration did.
-    FS_FileList files = FS_ListDirectoryFiles("prefabs", ".json");
+    // released with FS_FreeFileList inside this function.
+    FS_FileList files = FS_ListDirectoryFiles(PREFAB_DIR, ".json");
     for (int i = 0; i < files.count; i++)
     {
         CatalogueEntry entry = {0};
-        if (!EntityPrefab_LoadFile(files.paths[i], &entry.params))
+        if (!EntityPrefab_LoadAny(files.paths[i], &entry.params, &entry.body))
         {
             // Skip a malformed prefab; keep the remainder of the catalogue usable.
             LOG_ERROR("InitEntityCatalogue: failed to parse prefab '%s'; skipping", files.paths[i]);
@@ -72,15 +70,20 @@ void InitEntityCatalogue(void)
     FS_FreeFileList(&files); // Release the path list immediately (nothing retained from it).
 
     g_initialised = true;
+    LOG_INFO("InitEntityCatalogue: %d prefabs loaded from %s\n", LArray_Count(&g_catalogue), PREFAB_DIR);
 }
 
-// Release the catalogue's backing storage. Shallow dispose (no per-entry cleanup) because the
-// entries own no heap buffer. Idempotent: a second call is a no-op.
+// Release the catalogue's backing storage and every body prefab's record. Idempotent: a second call is a no-op.
 void DisposeEntityCatalogue(void)
 {
     if (!g_initialised)
     {
         return;
+    }
+    // A body prefab owns its record; a 2D prefab's body is NULL (cJSON_Delete accepts NULL).
+    for (int i = 0; i < LArray_Count(&g_catalogue); i++)
+    {
+        cJSON_Delete(((CatalogueEntry *)LArray_Get(&g_catalogue, i))->body);
     }
     // g_catalogue is a file-local VALUE struct (made with MakeLArray), not a heap-allocated
     // LArray from AllocLArray. DisposeLArray() frees the internal buffer AND free()s the LArray
@@ -124,4 +127,26 @@ const EntityCreateParams *Catalogue_GetParams(int i)
     }
     const CatalogueEntry *entry = (const CatalogueEntry *)LArray_Get(&g_catalogue, i);
     return entry ? &entry->params : NULL;
+}
+// Body record of entry i, or NULL when the entry is a 2D prefab or i is out of range.
+const cJSON *Catalogue_GetBody(int i)
+{
+    if (i < 0 || i >= Catalogue_Count())
+    {
+        return NULL;
+    }
+    const CatalogueEntry *entry = (const CatalogueEntry *)LArray_Get(&g_catalogue, i);
+    return entry ? entry->body : NULL;
+}
+// Index of the entry with this prefab id, or -1.
+int Catalogue_FindId(const char *prefab_id)
+{
+    for (int i = 0; prefab_id && i < Catalogue_Count(); i++)
+    {
+        if (strcmp(Catalogue_GetId(i), prefab_id) == 0)
+        {
+            return i;
+        }
+    }
+    return -1;
 }

@@ -142,6 +142,26 @@ static void DetailStrip_ComposeToolContext(char *out, size_t cap)
         {
             const char *id = NULL;
             const EntityCreateParams *p = DetailStrip_ActivePrefabParams(&id);
+            const cJSON *body = Catalogue_GetBody(UIState_GetActivePrefab());
+            if (body)
+            {
+                // A body prefab: "Spawn: 3d_crate_matter | 3D body | matter" (a matter body has the "matter" component,
+                // any other has its pieces: "3 pieces").
+                const cJSON *components = cJSON_GetObjectItemCaseSensitive(body, "components");
+                const cJSON *pieces = cJSON_GetObjectItemCaseSensitive(body, "pieces");
+                UIHint_AppendSegment(out, cap, "Spawn: %s", (id && *id) ? id : DETAIL_STRIP_EMPTY);
+                UIHint_AppendSegment(out, cap, "3D body");
+                if (cJSON_GetObjectItemCaseSensitive(components, "matter"))
+                {
+                    UIHint_AppendSegment(out, cap, "matter");
+                }
+                else
+                {
+                    const int count = cJSON_IsArray(pieces) ? cJSON_GetArraySize(pieces) : 1;
+                    UIHint_AppendSegment(out, cap, "%d piece%s", count, count == 1 ? "" : "s");
+                }
+                break;
+            }
             if (!p)
             {
                 UIHint_AppendSegment(out, cap, "Spawn: " DETAIL_STRIP_EMPTY);

@@ -92,9 +92,11 @@ set_property(TARGET ${PROJECT_NAME} PROPERTY VS_DEBUGGER_WORKING_DIRECTORY $<TAR
 # Debug builds use the source tree's resources for files edited while the game runs: the shaders (an edit is picked up
 # by RECOMPILE SHADERS, F5, without a rebuild) and styles.json (SAVE AS STYLE writes it, and the build's copy would
 # otherwise overwrite it). Other builds use the copy beside the executable; see include/system/shaders.h and
-# include/system/style_catalogue.h.
+# include/system/style_catalogue.h. The prefab catalogue reads (and SAVE AS PREFAB writes) src/engine/prefabs in Debug
+# builds for the same reason (include/entities/entity_catalogue.h: PREFAB_DIR).
 target_compile_definitions(${PROJECT_NAME} PRIVATE
-    "$<$<CONFIG:Debug>:RESOURCE_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}/src/resources/\">")
+    "$<$<CONFIG:Debug>:RESOURCE_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}/src/resources/\">"
+    "$<$<CONFIG:Debug>:PREFAB_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}/src/engine/prefabs/\">")
 
 if ("${PLATFORM}" STREQUAL "Web")
     add_custom_command(

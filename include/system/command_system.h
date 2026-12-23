@@ -5,6 +5,7 @@
 #include "entities/entity_factory.h"
 #include "system/systems.h"
 #include "physics/body3d.h" // Body3dParams (CMD_CREATE_BODY3D)
+#include "entities/entity_catalogue.h" // CATALOGUE_PREFAB_ID_MAX (CMD_SPAWN_BODY_PREFAB)
 
 typedef enum
 {
@@ -21,6 +22,7 @@ typedef enum
     CMD_REPARENT_WORLD = 11, // Move a world (and its subtree) under another world or the root (drag to nest / un-nest)
     CMD_CREATE_BODY3D = 12,  // Add a body to a 3D world (CreateBody3dCommand)
     CMD_MOVE_BODY3D = 13,    // Place a 3D body and set its motion (MoveBody3dCommand). Deleting one is CMD_DELETE_ENTITY.
+    CMD_SPAWN_BODY_PREFAB = 14, // Stand a catalogue body prefab on the floor of a 3D world (SpawnBodyPrefabCommand)
     
     // Toggle actions
     CMD_TOGGLE_DEBUG_DASHBOARD = 100,
@@ -130,6 +132,14 @@ typedef struct
     Vector3d linear_velocity;
     Vector3d angular_velocity;
 } MoveBody3dCommand;
+// Payload for CMD_SPAWN_BODY_PREFAB: the catalogue prefab (by id, so a catalogue reload cannot leave it stale) to stand on the
+// floor of the 3D world `world_id` at `floor_point` (the world's local x and y).
+typedef struct
+{
+    EntityId world_id;
+    char prefab_id[CATALOGUE_PREFAB_ID_MAX];
+    Vector2d floor_point;
+} SpawnBodyPrefabCommand;
 
 typedef struct
 {
@@ -138,6 +148,7 @@ typedef struct
     {
         CreateBody3dCommand create_body3d; // CMD_CREATE_BODY3D
         MoveBody3dCommand move_body3d;     // CMD_MOVE_BODY3D
+        SpawnBodyPrefabCommand spawn_body_prefab; // CMD_SPAWN_BODY_PREFAB
         EntityCreateParams create_entity;
         EntityId delete_entity;
         EntityId world_delete_id;
@@ -187,6 +198,9 @@ bool EnqueueRemoveComponent(EntityId entity_id, EntityComponentType component_ty
 // invalid). False when the queue is full. A 2D entity enters a 3D world through EnqueueMoveEntity instead.
 bool EnqueueCreateBody3d(EntityId world_id, const Body3dParams *params);
 
+// Enqueue standing the catalogue body prefab `prefab_id` on the floor of the 3D world `world_id` at `floor_point` (dropped
+// at drain time when the world is not 3D or the prefab is gone). False for an invalid id or a full queue.
+bool EnqueueSpawnBodyPrefab(EntityId world_id, const char *prefab_id, Vector2d floor_point);
 // Commands queued and not yet run (0 right after a drain, unless the drain queued more).
 int CommandSystem_PendingCount(void);
 // Enqueue placing a 3D body and setting its motion. False for an invalid id or a full queue.

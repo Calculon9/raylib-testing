@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "prefab_id": "3d_crate_matter",
+  "body": {
+    "sid": 1,
+    "restitution": 0.2,
+    "friction": 0.6,
+    "fill": [181, 131, 90, 255],
+    "components": {
+      "matter": {
+        "cell_size": 0.1,
+        "origin": [-0.4, -0.4, -0.4],
+        "dims": [8, 8, 8],
+        "runs": [0, 512],
+        "substance": {
+          "density": 1.95,
+          "hardness": 2000,
+          "brittleness": 0.3,
+          "cohesion": 0.5,
+          "melting_point": 1000,
+          "variation": 0.5
+        }
+      }
+    }
+  }
+}

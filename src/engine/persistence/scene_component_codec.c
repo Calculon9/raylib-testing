@@ -1175,6 +1175,11 @@ void SceneComponentCodec_Write(SceneWriteCtx *ctx, EntityId id)
         {
             continue;
         }
+        // A prefab is a template: components that hold the ids of other objects have no meaning outside the scene.
+        if (ctx->prefab && (type == ENTITY_COMPONENT_RELATION || type == ENTITY_COMPONENT_PROJECTILE))
+        {
+            continue;
+        }
         const void *component = EntityRegistry_GetComponent(id, (EntityComponentType)type);
         if (!component)
         {
