@@ -36,7 +36,8 @@ static bool g_initialised = false;
 // Lifecycle
 // ============================================================================
 
-// Enumerate PREFAB_DIR/*.json once and parse each (2D or body prefab) into a flat catalogue entry. A prefab that fails to parse is
+// Enumerate PREFAB_DIR/*.json once and parse each (2D or body prefab) into a flat catalogue entry.
+// A prefab that fails to parse is
 // logged and skipped so one bad file does not sink the rest of the catalogue.
 void InitEntityCatalogue(void)
 {
@@ -139,7 +140,8 @@ const cJSON *Catalogue_GetBody(int i)
     const CatalogueEntry *entry = (const CatalogueEntry *)LArray_Get(&g_catalogue, i);
     return entry ? entry->body : NULL;
 }
-// Longest typed name kept by Catalogue_MakePrefabId (the prefix is added on top; the id still fits CATALOGUE_PREFAB_ID_MAX).
+// Longest typed name kept by Catalogue_MakePrefabId (the prefix is added on top; the id still
+// fits CATALOGUE_PREFAB_ID_MAX).
 #define CATALOGUE_NAME_MAX 48
 // Re-enumerate the prefab folder: release everything, then load it again.
 void Catalogue_Reload(void)
