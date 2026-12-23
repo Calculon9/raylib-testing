@@ -46,7 +46,6 @@ typedef enum
                                  // The active prefab is now cycled by the mouse wheel over this
                                  // button (Toolbar_ScrollCyclePrefab); gap at 204 left by the
                                  // retired CMD_CYCLE_PREFAB is likewise harmless.
-    CMD_TOOL_BLAST = 205,        // Radio tool: a click on a 3D body sets off a blast (matter breaks, bodies are thrown).
 
     // Independent geometry-edit toggle. Lives in the tool band (NOT the CMD_TOGGLE_* 100-range)
     // precisely so it is NOT intercepted by CommandSystem_ResolveToggleOverlay: geometry edit mode
@@ -59,6 +58,10 @@ typedef enum
     CMD_TOGGLE_TRANSFORM = 206,
     // Play mode (system/player_system.h): possess the selected 3D body. A mode switch, so beside the two above.
     CMD_TOGGLE_PLAY = 207,
+    // Radio tool: a click on a 3D body sets off a blast (matter breaks, bodies are thrown). Numbered after the mode
+    // toggles because 204 to 207 are taken (every value in this enum must be unique: ExecuteCommand tests them in turn,
+    // so a shared value runs the first match).
+    CMD_TOOL_BLAST = 208,
 
     // Scene persistence buttons (toolbar file group). Momentary: not CMD_TOGGLE_* (no overlay) and not
     // CMD_TOOL_* (no active-tool change). ExecuteCommand queues a quick-slot save for
