@@ -647,6 +647,29 @@ void UIIcon_DrawObjectAABB(UIElement *e)
     DrawCircleV((Vector2){ f.cx, f.cy }, dot, ink);
 }
 
+// Object cells (gizmo.object-cells): a 3 x 3 grid of small square outlines, reading as an object made of cells. The
+// gaps between them tell it from the Cell paint glyph's 2 x 2 grid with one filled cell.
+void UIIcon_DrawObjectCells(UIElement *e)
+{
+    UIIconFit f;
+    if (!UIIcon_Fit(e, &f))
+    {
+        return;
+    }
+    Color ink = UIIcon_Ink(e);
+    const float pitch = (f.half * 2.0f) / 3.0f; // One cell and its gap
+    const float side = pitch * 0.7f;
+    const float stroke = fmaxf(1.0f, f.stroke * 0.6f);
+    for (int row = 0; row < 3; row++)
+    {
+        for (int col = 0; col < 3; col++)
+        {
+            Rectangle cell = {f.cx - f.half + (col * pitch) + ((pitch - side) * 0.5f),
+                              f.cy - f.half + (row * pitch) + ((pitch - side) * 0.5f), side, side};
+            DrawRectangleLinesEx(cell, stroke, ink);
+        }
+    }
+}
 // Collision markers (gizmo.collisions): a filled contact dot at the centre with eight short radial
 // ticks around it, reading as an impact burst. The ticks (no outline rect) separate it from the
 // Object AABB glyph's rect-plus-dot. Ink comes from UIIcon_Ink.

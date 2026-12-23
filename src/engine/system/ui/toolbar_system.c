@@ -177,6 +177,7 @@ static bool Toolbar_ResolveOverlayName(const char *suffix, DebugOverlayId *out)
     if (!strcmp(suffix, "object-axes"))               { *out = DEBUG_OBJECT_AXES;          return true; }
     if (!strcmp(suffix, "object-hull"))               { *out = DEBUG_OBJECT_HULL;          return true; }
     if (!strcmp(suffix, "object-aabb"))               { *out = DEBUG_OBJECT_AABB;          return true; }
+    if (!strcmp(suffix, "object-cells"))              { *out = DEBUG_OBJECT_CELLS;         return true; }
     if (!strcmp(suffix, "collisions"))                { *out = DEBUG_COLLISIONS;           return true; }
 
     return false; // Unrecognised overlay name
@@ -335,6 +336,7 @@ static const ToolbarToggleHint toolbar_toggle_hints[] = {
     { "toggle_object_axes",          DEBUG_OBJECT_AXES },
     { "toggle_object_hull",          DEBUG_OBJECT_HULL },
     { "toggle_object_aabb",          DEBUG_OBJECT_AABB },
+    { "toggle_object_cells",         DEBUG_OBJECT_CELLS },
     { "toggle_collisions",           DEBUG_COLLISIONS },
 };
 
@@ -581,6 +583,7 @@ void InitToolbar(void)
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_axes")))          b->on_draw = UIIcon_DrawObjectAxes;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_hull")))          b->on_draw = UIIcon_DrawObjectHull;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_aabb")))          b->on_draw = UIIcon_DrawObjectAABB;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_cells")))         b->on_draw = UIIcon_DrawObjectCells;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_collisions")))           b->on_draw = UIIcon_DrawCollisions;
 
     // Independent geometry-edit toggle: bound to the geometry-edit flag like the others.

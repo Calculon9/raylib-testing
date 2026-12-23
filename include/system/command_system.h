@@ -34,6 +34,7 @@ typedef enum
     CMD_TOGGLE_OBJECT_AXES,
     CMD_TOGGLE_OBJECT_HULL,
     CMD_TOGGLE_OBJECT_AABB,
+    CMD_TOGGLE_OBJECT_CELLS, // The matter cells of the selected matter bodies (GIZMO_CELLS)
     CMD_TOGGLE_COLLISIONS,
 
     // Tool-toolbar actions. These are NOT CMD_TOGGLE_* commands, so they are not intercepted by

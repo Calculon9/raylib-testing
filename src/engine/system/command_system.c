@@ -148,6 +148,8 @@ int CommandSystem_ResolveString(const char *cmd_string)
         return CMD_TOGGLE_OBJECT_HULL;
     else if (!strcmp(cmd_string, "toggle-object-aabb"))
         return CMD_TOGGLE_OBJECT_AABB;
+    else if (!strcmp(cmd_string, "toggle-object-cells"))
+        return CMD_TOGGLE_OBJECT_CELLS;
     else if (!strcmp(cmd_string, "toggle-collisions"))
         return CMD_TOGGLE_COLLISIONS;
     // Tool-toolbar actions
@@ -373,6 +375,7 @@ bool CommandSystem_ResolveToggleOverlay(CommandType type, int *out_overlay_id)
     case CMD_TOGGLE_OBJECT_AXES:          overlay_id = DEBUG_OBJECT_AXES; break;
     case CMD_TOGGLE_OBJECT_HULL:          overlay_id = DEBUG_OBJECT_HULL; break;
     case CMD_TOGGLE_OBJECT_AABB:          overlay_id = DEBUG_OBJECT_AABB; break;
+    case CMD_TOGGLE_OBJECT_CELLS:         overlay_id = DEBUG_OBJECT_CELLS; break;
     case CMD_TOGGLE_COLLISIONS:           overlay_id = DEBUG_COLLISIONS; break;
     default:
         return false; // not a toggle command

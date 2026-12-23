@@ -59,6 +59,8 @@ void UIIcon_DrawObjectHull(UIElement *e);
 
 // Object AABB toggle (gizmo.object-aabb): a rect outline with a small centred dot inside.
 void UIIcon_DrawObjectAABB(UIElement *e);
+// Object cells toggle (gizmo.object-cells): a 3 x 3 grid of small square outlines.
+void UIIcon_DrawObjectCells(UIElement *e);
 
 // Collision-marker toggle (gizmo.collisions): a filled contact dot with short radial ticks around
 // it (an "impact burst"). Uses UIIcon_Ink, so ON/OFF follows the button's own binding.

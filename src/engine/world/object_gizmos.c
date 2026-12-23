@@ -18,6 +18,7 @@ static bool axes_gizmo_enabled = false;
 static bool hull_gizmo_enabled = false;
 static bool aabb_gizmo_enabled = false;
 static bool collisions_gizmo_enabled = false;
+static bool cells_gizmo_enabled = false;
 
 // Flip a gizmo's enabled state. Unknown ids are ignored.
 void ToggleGizmo(GizmoId gizmo_id)
@@ -35,6 +36,9 @@ void ToggleGizmo(GizmoId gizmo_id)
         break;
     case GIZMO_COLLISIONS:
         collisions_gizmo_enabled = !collisions_gizmo_enabled;
+        break;
+    case GIZMO_CELLS:
+        cells_gizmo_enabled = !cells_gizmo_enabled;
         break;
     default:
         break;
@@ -54,6 +58,8 @@ int IsGizmoEnabled(GizmoId gizmo_id)
         return aabb_gizmo_enabled;
     case GIZMO_COLLISIONS:
         return collisions_gizmo_enabled;
+    case GIZMO_CELLS:
+        return cells_gizmo_enabled;
     default:
         return 0;
     }

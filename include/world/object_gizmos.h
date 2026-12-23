@@ -24,6 +24,7 @@ typedef enum GizmoId
     GIZMO_COLLISIONS, // Collision markers: when enabled, each physical collision spawns a short-lived
                       // effect entity at the contact point. Unlike the gizmos above this gates
                       // CREATION (read by world_physics.c), not just drawing. Defaults to OFF.
+    GIZMO_CELLS,      // The exposed matter-cell faces of each SELECTED matter body, outlined (the 3D view)
     GIZMO_COUNT
 } GizmoId;
 

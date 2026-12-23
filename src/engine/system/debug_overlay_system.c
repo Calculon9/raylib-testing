@@ -11,7 +11,7 @@
 #include "world/world_internal.h"
 #include "world/universe.h"
 #include "world/object_gizmos.h"
-#include "system/viewport_system.h"
+#include "system/viewport_system.h"
 #include "system/shaders.h" // Shaders_RecompileAll (F5)
 
 // World grid (world_grid_mode) and universe grid labels (universe_grid_labels_enabled)
@@ -121,6 +121,9 @@ void ToggleDebug(DebugOverlayId overlay_id)
     case DEBUG_COLLISIONS:
         ToggleGizmo(GIZMO_COLLISIONS);
         break;
+    case DEBUG_OBJECT_CELLS:
+        ToggleGizmo(GIZMO_CELLS);
+        break;
     default:
         break;
     }
@@ -151,6 +154,8 @@ int IsDebugEnabled(DebugOverlayId overlay_id)
         return IsGizmoEnabled(GIZMO_AABB);
     case DEBUG_COLLISIONS:
         return IsGizmoEnabled(GIZMO_COLLISIONS);
+    case DEBUG_OBJECT_CELLS:
+        return IsGizmoEnabled(GIZMO_CELLS);
     default:
         return 0;
     }
