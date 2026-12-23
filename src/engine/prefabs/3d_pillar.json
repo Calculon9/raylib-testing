@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "name": "",
+  "prefab_id": "3d_pillar",
+  "line_width": 2.0,
+  "preset": "standard",
+  "components": {
+    "extrusion": {
+      "height": 2.0
+    },
+    "material": {
+      "slots": [
+        { "colour": "#A8A090" }
+      ]
+    },
+    "physics": {
+      "width": 0.4,
+      "height": 0.4,
+      "mass": 2.0,
+      "restitution": 0.1,
+      "friction": 0.7,
+      "vertice_count": 16,
+      "velocity": [0.0, 0.0],
+      "acceleration": [0.0, 0.0]
+    }
+  }
+}

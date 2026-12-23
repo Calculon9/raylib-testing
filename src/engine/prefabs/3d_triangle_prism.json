@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "name": "",
+  "prefab_id": "3d_triangle_prism",
+  "line_width": 2.0,
+  "preset": "standard",
+  "components": {
+    "extrusion": {
+      "height": 0.6
+    },
+    "material": {
+      "slots": [
+        { "colour": "#B86A4F" }
+      ]
+    },
+    "physics": {
+      "width": 0.8,
+      "height": 0.8,
+      "mass": 0.8,
+      "restitution": 0.2,
+      "friction": 0.6,
+      "vertice_count": 3,
+      "velocity": [0.0, 0.0],
+      "acceleration": [0.0, 0.0]
+    }
+  }
+}

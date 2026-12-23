@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "name": "",
+  "prefab_id": "2d_right_triangle",
+  "line_width": 2.0,
+  "preset": "standard",
+  "components": {
+    "material": {
+      "slots": [
+        { "colour": "#4F8FB8" }
+      ]
+    },
+    "physics": {
+      "shape": {
+        "type": "polygon",
+        "vertices": [[-0.267, -0.267], [0.533, -0.267], [-0.267, 0.533]]
+      },
+      "mass": 0.8,
+      "restitution": 0.3,
+      "friction": 0.5,
+      "velocity": [0.0, 0.0],
+      "acceleration": [0.0, 0.0]
+    }
+  }
+}

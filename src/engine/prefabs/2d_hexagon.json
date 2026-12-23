@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "name": "",
+  "prefab_id": "2d_hexagon",
+  "line_width": 2.0,
+  "preset": "standard",
+  "components": {
+    "material": {
+      "slots": [
+        { "colour": "#4F8FB8" }
+      ]
+    },
+    "physics": {
+      "width": 0.8,
+      "height": 0.8,
+      "mass": 1.0,
+      "restitution": 0.3,
+      "friction": 0.5,
+      "vertice_count": 6,
+      "velocity": [0.0, 0.0],
+      "acceleration": [0.0, 0.0]
+    }
+  }
+}

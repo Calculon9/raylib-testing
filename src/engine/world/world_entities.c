@@ -306,7 +306,7 @@ static EntityId MoveObjectIntoWorld3d(World2d *source_world, World2d *destinatio
     // The body it becomes (standing at the drop point), made before anything changes, so a refusal leaves the entity
     // where it was.
     if (!entity || !EntityFactory_Body3dParamsOf(entity, destination_coords, &params) ||
-        !Body3d_Make(&params, &body))
+        !Body3d_MakeInPlace(&params, &body)) // In place: the solid stands where its params put it
     {
         LOG_WARN("Cannot move entity %d into a 3D world: it has no usable outline.\n", object_id);
         return INVALID_ENTITY_ID;

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "name": "",
+  "prefab_id": "2d_circle",
+  "line_width": 2.0,
+  "preset": "standard",
+  "components": {
+    "material": {
+      "slots": [
+        { "colour": "#4F8FB8" }
+      ]
+    },
+    "physics": {
+      "width": 0.8,
+      "height": 0.8,
+      "mass": 0.8,
+      "restitution": 0.4,
+      "friction": 0.4,
+      "vertice_count": 24,
+      "velocity": [0.0, 0.0],
+      "acceleration": [0.0, 0.0]
+    }
+  }
+}

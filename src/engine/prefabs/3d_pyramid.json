@@ -1,22 +1,24 @@
 {
   "schema_version": 1,
   "name": "",
-  "prefab_id": "plank_0",
+  "prefab_id": "3d_pyramid",
   "line_width": 2.0,
   "preset": "standard",
   "components": {
     "extrusion": {
-      "height": 0.4
+      "height": 0.7,
+      "profile": "taper",
+      "top_scale": 0.0
     },
     "material": {
       "slots": [
-        { "colour": "#C8A064" }
+        { "colour": "#D08A3A" }
       ]
     },
     "physics": {
-      "width": 1.2,
-      "height": 0.6,
-      "mass": 1.0,
+      "width": 0.8,
+      "height": 0.8,
+      "mass": 0.8,
       "restitution": 0.2,
       "friction": 0.6,
       "velocity": [0.0, 0.0],

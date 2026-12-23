@@ -6,6 +6,8 @@
 #include "entities/standard.h"
 #include "world/world.h"
 #include "physics/body3d.h" // Body3dParams (EntityFactory_Body3dParamsOf)
+#include "entities/extrusion.h" // Extrusion_BuildRings (a taper's or dome's convex piece)
+#include "math/geometry.h"      // Polygon_AreaCentroid
 #include <math.h>          // fminf / fmaxf (the footprint's bounds)
 
 // Helper to clean up an allocated entity's surface vectors and struct allocation.
@@ -232,11 +234,69 @@ EntityId EntityFactory_Spawn(World2d *world, const EntityCreateParams *params, E
     return id;
 }
 
+// A convex piece of the solid a TAPER or DOME extrusion draws over `footprint` (`count` corners, local): the corners of
+// its rings (each the footprint scaled about its area centroid and lifted), from -height/2 to +height/2 so the piece's
+// middle is the solid's. A convex piece holds at most BODY3D_MAX_CONVEX_POINTS corners, so the footprint and the rings
+// are thinned evenly to fit, keeping the bottom ring, the topmost one and a closing point (a ring of scale 0, one corner):
+// a taper keeps its whole footprint, a dome a few rings of fewer corners. False (nothing written) when the rings or the
+// solid cannot be made; the caller then gives the body the plain prism.
+static bool ProfileConvexPiece(const ExtrusionComponent *extrusion, const Vector2d *footprint, int count, float height,
+                               Body3dPiece *out_piece)
+{
+    ExtrusionRing rings[EXTRUSION_MAX_RINGS];
+    const int ring_count = Extrusion_BuildRings(extrusion, rings, EXTRUSION_MAX_RINGS);
+    if (ring_count < 2 || count < 3)
+    {
+        return false;
+    }
+    // A last ring of scale 0 is one point (the apex); the others are full rings.
+    const bool apex = rings[ring_count - 1].scale <= 0.0f;
+    const int full_rings = apex ? ring_count - 1 : ring_count;
+    const int budget = BODY3D_MAX_CONVEX_POINTS - (apex ? 1 : 0);
+    // Corners per ring: enough room for up to three rings (a curve needs a few), never more than the footprint has.
+    const int wanted_rings = (full_rings < 3) ? full_rings : 3;
+    int corners = budget / wanted_rings;
+    corners = (corners > count) ? count : corners;
+    const int used_rings = (budget / corners < full_rings) ? budget / corners : full_rings;
+    if (corners < 3 || used_rings < 1)
+    {
+        return false;
+    }
+    const Vector2d centre = Polygon_AreaCentroid(footprint, count);
+    Vector3d points[BODY3D_MAX_CONVEX_POINTS];
+    int point_count = 0;
+    for (int r = 0; r < used_rings; r++)
+    {
+        // Rings evenly from the bottom (0) to the topmost full one (full_rings - 1).
+        const int ring = (used_rings > 1) ? (r * (full_rings - 1)) / (used_rings - 1) : 0;
+        for (int i = 0; i < corners; i++)
+        {
+            const Vector2d p = footprint[(i * count) / corners];
+            points[point_count++] = (Vector3d){centre.x + ((p.x - centre.x) * rings[ring].scale),
+                                               centre.y + ((p.y - centre.y) * rings[ring].scale),
+                                               rings[ring].height - (height * 0.5f)};
+        }
+    }
+    if (apex)
+    {
+        points[point_count++] = (Vector3d){centre.x, centre.y, rings[ring_count - 1].height - (height * 0.5f)};
+    }
+    const Body3dConvexId solid = Body3dConvex_FromPoints(points, point_count);
+    if (solid == BODY3D_NO_CONVEX)
+    {
+        return false;
+    }
+    // At the origin in the body's axes; making the body centres it on its own centre of mass.
+    *out_piece = (Body3dPiece){.shape = BODY3D_SHAPE_CONVEX, .convex = solid, .orientation = IDENTITY_QUATERNION};
+    return true;
+}
+
 // The 3D body params of an entity standing on the floor at `ground_point`. The shape follows the entity's own 3D look
 // (its extrusion), so the body is the solid the 2.5D view already draws: a SPHERE profile gives a ball as wide as the
-// footprint's smaller extent; any other profile (or none) the footprint (its local outline, at most
-// BODY3D_MAX_HULL_POINTS corners, taken evenly round a longer one) as a hull at its extrusion height (else the
-// footprint's smaller extent). Its rotation is a turn about z, its motion carries over in the floor plane (as a move
+// footprint's smaller extent; a TAPER or DOME one convex piece of its rings (ProfileConvexPiece: a cone, a pyramid, a
+// dome); a BOX profile (or none) the footprint (its local outline, at most BODY3D_MAX_HULL_POINTS corners, taken evenly
+// round a longer one) as a hull at its extrusion height (else the footprint's smaller extent). Make the body with
+// Body3d_MakeInPlace, so a solid whose centre of mass is below its middle (a cone) still stands on the floor. Its rotation is a turn about z, its motion carries over in the floor plane (as a move
 // between 2D worlds keeps it), and its mass, materials and colours are kept. False when the footprint is unusable.
 bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, Vector2d ground_point, Body3dParams *out)
 {
@@ -269,6 +329,15 @@ bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, Vector2d ground_poi
     {
         params.shape = BODY3D_SHAPE_SPHERE;
         params.half_extents = (Vector3d){smaller * 0.5f, 0.0f, 0.0f};
+    }
+    else if (extrusion && extrusion->profile != EXTRUSION_PROFILE_BOX &&
+             ProfileConvexPiece(extrusion, params.hull_points, corners, height, &params.pieces[0]))
+    {
+        // A taper or a dome: one convex piece of its rings, so the body is the cone, pyramid or dome it looks like. The
+        // single-shape fields are unused with pieces, but `shape` must not read as SPHERE (0), which would stand it at
+        // the wrong height below.
+        params.piece_count = 1;
+        params.shape = BODY3D_SHAPE_CONVEX;
     }
     else
     {

@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "name": "",
+  "prefab_id": "3d_disc",
+  "line_width": 2.0,
+  "preset": "standard",
+  "components": {
+    "extrusion": {
+      "height": 0.15
+    },
+    "material": {
+      "slots": [
+        { "colour": "#C8A040" }
+      ]
+    },
+    "physics": {
+      "width": 0.9,
+      "height": 0.9,
+      "mass": 0.6,
+      "restitution": 0.3,
+      "friction": 0.5,
+      "vertice_count": 24,
+      "velocity": [0.0, 0.0],
+      "acceleration": [0.0, 0.0]
+    }
+  }
+}

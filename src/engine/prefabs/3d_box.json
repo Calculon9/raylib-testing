@@ -1,22 +1,22 @@
 {
   "schema_version": 1,
   "name": "",
-  "prefab_id": "crate_0",
+  "prefab_id": "3d_box",
   "line_width": 2.0,
   "preset": "standard",
   "components": {
     "extrusion": {
-      "height": 0.8
+      "height": 0.6
     },
     "material": {
       "slots": [
-        { "colour": "#B5835A" }
+        { "colour": "#B86A4F" }
       ]
     },
     "physics": {
-      "width": 0.8,
-      "height": 0.8,
-      "mass": 1.0,
+      "width": 1.2,
+      "height": 0.6,
+      "mass": 1.2,
       "restitution": 0.2,
       "friction": 0.6,
       "velocity": [0.0, 0.0],
