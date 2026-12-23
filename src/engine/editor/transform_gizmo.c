@@ -14,6 +14,10 @@ TRANSFORM GIZMO MODULE (implementation)
 #include "system/command_system.h"    // EnqueueMoveBody3d
 #include "system/gfx2d.h"             // Gfx_DrawLine / Gfx_DrawCircle
 #include "editor/undo.h"              // Undo_NoteEdit (a handle drag is an undo step)
+#include "editor/geometry_editor.h"   // GeometryEditor_ReshapeEntity (a 2D entity's scaled outline)
+#include "entities/entity_registry.h" // EntityRegistry_GetExtrusion (a 2D entity's height to scale)
+#include "entities/extrusion.h"       // ExtrusionComponent
+#include "math/geometry.h"            // MAX_SHAPE_VERTICES
 #include "system/systems.h"           // WorldSystem_PlaceEntity
 #include "system/ui/body3d_fields.h"  // Body3dFields_SelectedBody
 #include "system/ui_system.h"         // UIState_GetSelectedObject
@@ -60,7 +64,7 @@ typedef struct GizmoTarget
 // Most selected objects one drag carries along with the primary (each body move is a queued command).
 #define GIZMO_MAX_MEMBERS 64
 
-// One selected object a drag moves or turns, as it stood at the grab.
+// One selected object a drag moves, turns or scales, as it stood at the grab.
 typedef struct GizmoMember
 {
     EntityId id;
@@ -68,7 +72,13 @@ typedef struct GizmoMember
     Vector3d start_centre;
     Quaternion3d start_orientation; // A body
     float start_rotation;           // An entity (radians about z)
+    Vector3d start_size;            // A body: its full size along its own axes. An entity: z its extrusion's height (0: none)
+    int vertex_count;               // An entity: its outline's corners, kept in s_member_vertices[member index]
 } GizmoMember;
+
+// SCALE: each entity member's outline at the grab (its own unturned axes, from its anchor), so every frame scales it
+// from these and a drag never drifts. One row per member slot, outside GizmoDrag to keep that small to copy.
+static Vector2d s_member_vertices[GIZMO_MAX_MEMBERS][MAX_SHAPE_VERTICES];
 
 // A drag in progress: the handle, the object (by id) and how it stood at the grab, and the grab's own measure
 // (the distance along the arrow, the point on the plane, or the angle round the ring).
@@ -198,19 +208,20 @@ static bool ResolveTarget(GizmoTarget *out)
     const float per_unit = fmaxf(VectorMagnitude_2d(VectorDiff_2d(px, c)), VectorMagnitude_2d(VectorDiff_2d(py, c)));
     out->length = GIZMO_SCREEN_LENGTH / fmaxf(per_unit, 1e-3f);
     // The handles' axes: the world's, or in LOCAL space the object's own (a body's or piece's turned axes; an entity's
-    // turn about z). SCALE always uses a body's own: its size is only held along them.
+    // turn about z). SCALE always uses the object's own: a size or outline is only stretched along them.
     for (int a = 0; a < 3; a++)
     {
         out->axes[a] = s_axes[a];
     }
-    if ((s_local || s_mode == TRANSFORM_GIZMO_SCALE) && out->is_body)
+    const bool own_axes = s_local || s_mode == TRANSFORM_GIZMO_SCALE;
+    if (own_axes && out->is_body)
     {
         const Basis3d own = Quaternion_ToBasis(out->orientation);
         out->axes[0] = own.basis_u;
         out->axes[1] = own.basis_v;
         out->axes[2] = own.basis_w;
     }
-    else if (s_local)
+    else if (own_axes)
     {
         out->axes[0] = VectorNormalize_3d((Vector3d){out->entity->local_axis_x.x, out->entity->local_axis_x.y, 0.0f});
         out->axes[1] = VectorNormalize_3d((Vector3d){out->entity->local_axis_y.x, out->entity->local_axis_y.y, 0.0f});
@@ -220,7 +231,8 @@ static bool ResolveTarget(GizmoTarget *out)
 
 // Whether axis `axis` has a handle in the current mode for this target: every arrow and the plane square in MOVE; in
 // ROTATE every ring for a body, only z for a 2D entity (it turns only about the up axis); in SCALE every axis and the
-// centre square for a body, none for a 2D entity.
+// centre square for a body, and for a 2D entity x, y and the centre square, with z only when it has an extrusion (a
+// height to scale).
 static bool HasHandle(const GizmoTarget *target, int handle)
 {
     if (s_mode == TRANSFORM_GIZMO_MOVE)
@@ -229,7 +241,8 @@ static bool HasHandle(const GizmoTarget *target, int handle)
     }
     if (s_mode == TRANSFORM_GIZMO_SCALE)
     {
-        return target->is_body && handle >= 0 && handle <= GIZMO_HANDLE_CENTRE;
+        return handle >= 0 && handle <= GIZMO_HANDLE_CENTRE &&
+               (target->is_body || handle != 2 || EntityRegistry_GetExtrusion(target->id) != NULL);
     }
     return handle >= 0 && handle < 3 && (target->is_body || handle == 2);
 }
@@ -507,6 +520,26 @@ static void GatherMembers(const GizmoTarget *target)
                 .start_orientation = IDENTITY_QUATERNION, .start_rotation = entity->rotation};
         }
     }
+    // What a scale works from: each body's size, each entity's outline and extrusion height, as they are at the grab.
+    for (int i = 0; i < s_drag.member_count; i++)
+    {
+        GizmoMember *member = &s_drag.members[i];
+        if (member->is_body)
+        {
+            const Body3d *body = World3d_BodyOfId(member->id, NULL);
+            member->start_size = body ? Body3dFields_BodySize(body) : ZERO_VECTOR_3D;
+            continue;
+        }
+        const Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, member->id, NULL);
+        const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(member->id);
+        const size_t count = entity ? entity->surface.surface_vectors.count : 0;
+        member->start_size = (Vector3d){0.0f, 0.0f, extrusion ? extrusion->height : 0.0f};
+        member->vertex_count = (count <= MAX_SHAPE_VERTICES) ? (int)count : 0;
+        for (int v = 0; v < member->vertex_count; v++)
+        {
+            s_member_vertices[i][v] = ((const Vector2d *)entity->surface.surface_vectors.items)[v];
+        }
+    }
 }
 
 // Move every member by `offset` (world-local), each keeping its turn.
@@ -546,12 +579,11 @@ static void PlaceDragPiece(const GizmoTarget *target, Vector3d centre, Quaternio
     Body3dFields_PlacePiece(target->body, s_drag.piece, centre, orientation, size);
 }
 
-// SCALE: the ratio of the pointer at `pixel` to the grab for the dragged handle of `target` (per axis of its size):
-// along an axis, the pointer's distance along it over the grab's (only that axis changes); for the centre square, one
-// handle length of drag right or up doubles it and left or down shrinks it (all three axes). A ball keeps its shape,
-// so any of its handles scales it evenly. Ctrl snaps to tenths; never below GIZMO_MIN_SCALE. False when the pointer's
-// measure cannot be taken this frame (the axis seen end-on).
-static bool ScaleRatio(const GizmoTarget *target, Vector2d pixel, bool snap, Vector3d *out)
+// SCALE: the ratio of the pointer at `pixel` to the grab for the dragged handle of `target`: along an axis, the
+// pointer's distance along it over the grab's; for the centre square, one handle length of drag right or up doubles it
+// and left or down shrinks it. Ctrl snaps to tenths; never below GIZMO_MIN_SCALE. False when the pointer's measure
+// cannot be taken this frame (the axis seen end-on).
+static bool ScaleRatio(const GizmoTarget *target, Vector2d pixel, bool snap, float *out)
 {
     float ratio = 1.0f;
     if (s_drag.handle == GIZMO_HANDLE_CENTRE)
@@ -568,37 +600,104 @@ static bool ScaleRatio(const GizmoTarget *target, Vector2d pixel, bool snap, Vec
         }
         ratio = along / s_drag.grab_along;
     }
-    ratio = fmaxf(snap ? Snap(ratio, GIZMO_SCALE_SNAP) : ratio, GIZMO_MIN_SCALE);
-    const Body3d *body = target->body;
-    const bool ball = (s_drag.piece >= 0) ? body->pieces[s_drag.piece].shape == BODY3D_SHAPE_SPHERE
-                                          : (body->piece_count == 1 && body->pieces[0].shape == BODY3D_SHAPE_SPHERE);
-    if (s_drag.handle == GIZMO_HANDLE_CENTRE || ball)
-    {
-        *out = (Vector3d){ratio, ratio, ratio};
-        return true;
-    }
-    // Only the dragged axis: the vector's component `handle` (x, y, z in order).
-    float r[3] = {1.0f, 1.0f, 1.0f};
-    r[s_drag.handle] = ratio;
-    *out = (Vector3d){r[0], r[1], r[2]};
+    *out = fmaxf(snap ? Snap(ratio, GIZMO_SCALE_SNAP) : ratio, GIZMO_MIN_SCALE);
     return true;
 }
 
-// SCALE: give `target` (the whole body, or its dragged piece) its size at the grab times `ratio` per axis. A whole
-// body is resized about its centre and held still while dragged (its motion stopped), as a moved body is.
-static void ScaleTarget(const GizmoTarget *target, Vector3d ratio)
+// The per-axis ratios a scale of `ratio` gives an object: all three for the centre square or a ball (`ball`, which
+// keeps its shape whichever handle is dragged), else only the dragged axis (x, y, z in order).
+static Vector3d ScaleRatios(float ratio, bool ball)
 {
-    const Vector3d size = {s_drag.start_size.x * ratio.x, s_drag.start_size.y * ratio.y, s_drag.start_size.z * ratio.z};
+    if (s_drag.handle == GIZMO_HANDLE_CENTRE || ball)
+    {
+        return (Vector3d){ratio, ratio, ratio};
+    }
+    float r[3] = {1.0f, 1.0f, 1.0f};
+    r[s_drag.handle] = ratio;
+    return (Vector3d){r[0], r[1], r[2]};
+}
+
+// Whether `body` is a single ball (it can only be scaled evenly).
+static bool IsBall(const Body3d *body)
+{
+    return body->piece_count == 1 && body->pieces[0].shape == BODY3D_SHAPE_SPHERE;
+}
+
+// SCALE one entity member (slot `slot`) by `r` along its own axes: its outline's x and y from the grab's, and its
+// extrusion's height by z when it has one. False when it is gone or has left the drag's world.
+static bool ScaleEntityMember(int slot, Vector3d r)
+{
+    const GizmoMember *member = &s_drag.members[slot];
+    EntityId world_id = INVALID_ENTITY_ID;
+    Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, member->id, &world_id);
+    World2d *world = entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
+    if (!entity || world != s_drag.world || member->vertex_count == 0)
+    {
+        return false;
+    }
+    // The outline is held unturned (the renderer and collision turn it by the entity's axes), so scaling its own x and
+    // y is a plain per-component multiply.
+    Vector2d scaled[MAX_SHAPE_VERTICES];
+    for (int v = 0; v < member->vertex_count; v++)
+    {
+        scaled[v] = (Vector2d){s_member_vertices[slot][v].x * r.x, s_member_vertices[slot][v].y * r.y};
+    }
+    if (!GeometryEditor_ReshapeEntity(world, entity, scaled, (size_t)member->vertex_count))
+    {
+        return false;
+    }
+    ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(member->id);
+    if (extrusion && member->start_size.z > 0.0f)
+    {
+        extrusion->height = member->start_size.z * r.z;
+    }
+    return true;
+}
+
+// SCALE: scale by `ratio` (ScaleRatio). PIECE EDITING resizes only the dragged piece. Otherwise every member is scaled
+// along its own axes (a body's size through Body3dFields_Resize, held still; an entity's outline and extrusion) and its
+// centre is moved away from or toward the primary's along the handles' axes by the same ratios, so a group grows or
+// shrinks as one about the primary. A member that cannot be scaled (a matter body) is left where it is.
+static void ScaleMembers(const GizmoTarget *target, float ratio)
+{
+    Undo_NoteEdit();
     if (s_drag.piece >= 0)
     {
-        PlaceDragPiece(target, s_drag.start_centre, s_drag.start_orientation, size);
+        const Vector3d r = ScaleRatios(ratio, target->body->pieces[s_drag.piece].shape == BODY3D_SHAPE_SPHERE);
+        const Vector3d size = {s_drag.start_size.x * r.x, s_drag.start_size.y * r.y, s_drag.start_size.z * r.z};
+        Body3dFields_PlacePiece(target->body, s_drag.piece, s_drag.start_centre, s_drag.start_orientation, size);
         return;
     }
-    Undo_NoteEdit();
-    if (Body3dFields_Resize(target->body, size))
+    const Vector3d pivot = s_drag.members[0].start_centre;
+    const Vector3d spread = ScaleRatios(ratio, false); // How the group's spacing scales along the handles' axes
+    for (int i = 0; i < s_drag.member_count; i++)
     {
-        target->body->linear_velocity = ZERO_VECTOR_3D;
-        target->body->angular_velocity = ZERO_VECTOR_3D;
+        const GizmoMember *member = &s_drag.members[i];
+        bool scaled = false;
+        if (member->is_body)
+        {
+            Body3d *body = World3d_BodyOfId(member->id, NULL);
+            const Vector3d r = body ? ScaleRatios(ratio, IsBall(body)) : spread;
+            const Vector3d size = {member->start_size.x * r.x, member->start_size.y * r.y, member->start_size.z * r.z};
+            scaled = body && Body3dFields_Resize(body, size);
+        }
+        else
+        {
+            scaled = ScaleEntityMember(i, spread);
+        }
+        if (!scaled)
+        {
+            continue;
+        }
+        // Its centre's offset from the pivot, measured along each handle axis and scaled by that axis's ratio.
+        const Vector3d offset = VectorDiff_3d(member->start_centre, pivot);
+        const float along[3] = {spread.x, spread.y, spread.z};
+        Vector3d moved = ZERO_VECTOR_3D;
+        for (int a = 0; a < 3; a++)
+        {
+            moved = VectorSum_3d(moved, VectorScale_3d(s_drag.axes[a], VectorDot_3d(offset, s_drag.axes[a]) * along[a]));
+        }
+        PlaceMember(member, VectorSum_3d(pivot, moved), member->start_orientation, member->start_rotation);
     }
 }
 
@@ -644,7 +743,7 @@ static bool BeginDrag(const GizmoTarget *target, int handle, Vector2d pixel)
     if (ok)
     {
         s_drag = drag;
-        GatherMembers(target); // (Unused by a piece or a scale drag, which act on the target alone)
+        GatherMembers(target); // (Unused by a piece drag, which acts on the piece alone)
     }
     return ok;
 }
@@ -659,10 +758,10 @@ static bool UpdateDrag(const GizmoTarget *target, Vector2d pixel, bool snap)
     const Vector3d start = s_drag.start_centre;
     if (s_mode == TRANSFORM_GIZMO_SCALE)
     {
-        Vector3d ratio;
+        float ratio = 1.0f;
         if (ScaleRatio(target, pixel, snap, &ratio))
         {
-            ScaleTarget(target, ratio);
+            ScaleMembers(target, ratio);
         }
         return true;
     }

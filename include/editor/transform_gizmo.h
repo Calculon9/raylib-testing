@@ -10,12 +10,14 @@ Dragging an arrow moves the object along that axis only; dragging the square mov
 arrow seen end-on (shorter than a few pixels on screen, such as z under a flat camera) is not shown.
 ROTATE: a ring about each axis (a 3D body: x, y and z; a 2D entity turns only about z, the up axis). Dragging a ring
 turns the object about that axis through its centre by the angle the pointer sweeps round it.
-SCALE (3D bodies only): a line along each of the body's own axes ending in a square, and a square at the centre.
-Dragging an axis square stretches the body along that axis by the ratio of the pointer's distance along it to the
-grab's; dragging the centre square scales it evenly (one handle length right or up doubles it, left or down shrinks
-it). The handles always follow the body's own axes (a size is only held along them), and a ball is always
-scaled evenly. A 2D entity has no scale handles (its outline is sized in the geometry editor). Only the primary is
-scaled; the rest of the selection is left as it is.
+SCALE: a line along each of the object's own axes ending in a square, and a square at the centre. Dragging an axis
+square stretches the object along that axis by the ratio of the pointer's distance along it to the grab's; dragging
+the centre square scales it evenly (one handle length right or up doubles it, left or down shrinks it). The handles
+always follow the object's own axes (a size or outline is only stretched along them). A 3D body is resized as its Size
+field resizes it (a ball always evenly); a 2D entity's outline is scaled about its anchor (its mass kept, its inertia
+following the new shape), and its z handle, shown only when it has an extrusion, scales the extrusion's height. Every
+selected object in the primary's world is scaled, each along its own matching axes, and their centres spread out or
+draw in about the primary's along the handles' axes, so a group scales as one.
 Ctrl while dragging snaps: moves to whole quarters of a world unit, turns to 15 degrees, scales to tenths.
 PIECE EDITING: while the Entity Manager's SHAPE view is open, the tool works on the selected body's chosen piece
 (Body3dFields_ActivePiece, drawn magenta) instead of the whole body: a move or turn places the piece within the body

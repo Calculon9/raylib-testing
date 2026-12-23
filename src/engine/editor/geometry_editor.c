@@ -66,6 +66,36 @@ static void RefreshObjectGeometry(World2d *world, Newtonoid2d *object,
                         &world->cell_occupancy);
 }
 
+// The grid-snapped box `object` covers now: taken before its outline changes, so the space map can be moved off the
+// cells it used to cover (RemapEntityInASpace).
+static Matrix2x2 SnappedBoxOf(const Newtonoid2d *object)
+{
+    Vector2d corners[4] = {0};
+    CalcSnappedAABB_Vertices(object->surface.surface_vectors.items, object->surface.surface_vectors.count,
+                             object->anchor_position, corners);
+    return CalcAABBCoords_Tight(corners, 4, ZERO_VECTOR_2D);
+}
+
+bool GeometryEditor_ReshapeEntity(World2d *world, Newtonoid2d *object, const Vector2d *vertices, size_t count)
+{
+    if (!world || !object || !vertices || count != object->surface.surface_vectors.count)
+    {
+        return false;
+    }
+    const Matrix2x2 previous_box = SnappedBoxOf(object);
+    Vector2d *local_vertices = (Vector2d *)object->surface.surface_vectors.items;
+    for (size_t index = 0; index < count; index++)
+    {
+        local_vertices[index] = vertices[index];
+    }
+    RefreshObjectGeometry(world, object, previous_box);
+    // Held still while it is reshaped, as a dragged vertex is.
+    object->velocity = ZERO_VECTOR_2D;
+    object->acceleration = ZERO_VECTOR_2D;
+    object->momentum = ZERO_VECTOR_2D;
+    return true;
+}
+
 static bool GeometryEditor_TryBeginDrag(World2d *world, Vector2d pixel_coords, Newtonoid2d *object)
 {
     if (!GeometryEditor_IsEnabled(object) ||
@@ -130,12 +160,7 @@ static bool GeometryEditor_UpdateDrag(World2d *world, Vector2d pixel_coords, New
     }
 
     Undo_NoteEdit(); // The vertex drag's step (its press snapshot) is taken by its first move
-    Vector2d previous_vertices[4] = {0};
-    CalcSnappedAABB_Vertices(object->surface.surface_vectors.items,
-                             object->surface.surface_vectors.count,
-                             object->anchor_position,
-                             previous_vertices);
-    Matrix2x2 previous_box = CalcAABBCoords_Tight(previous_vertices, 4, ZERO_VECTOR_2D);
+    Matrix2x2 previous_box = SnappedBoxOf(object);
 
     Vector2d previous_geometry_center = object->local_geometry_center;
     Vector2d local_coords = ResolvePixelToWorldFrame(world, pixel_coords);
