@@ -258,6 +258,9 @@ float World3d_ClampGravityX(float gravity_x);
 // `required_status` are passed through (0: none are). Sphere: the quadratic; box and hull: the ray clipped by each
 // face plane of the prism.
 int World3d_RayCast(const World3d *world3d, Ray3d ray, EntityStatusFlags required_status, float *out_t);
+// The piece of `body` the ray `ray` (world-local) first passes into: its index with t written to *out_t (may be NULL),
+// or -1 when it misses every piece. The same tests as World3d_RayCast, which uses it.
+int World3d_RayCastPieces(const Body3d *body, Ray3d ray, float *out_t);
 
 // Free the shared convex solids (physics/body3d.h) that no body of any 3D world in `u` uses any more, when enough have
 // been made since the last time for it to be worth it. Call only where nothing else holds a solid's id: at the scene

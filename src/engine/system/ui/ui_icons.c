@@ -312,7 +312,8 @@ void UIIcon_DrawGeometryEdit(UIElement *e)
 // ============================================================================
 
 // Draw the transform tool pictogram for its mode: in ROTATE a ring (an arc of most of a circle) with an arrowhead at its
-// end, otherwise four short arrows out from the centre ("move this way or that"). Monochrome ink as the other glyphs.
+// end, in SCALE a small square inside a larger one with a diagonal out to its corner, otherwise four short arrows out
+// from the centre ("move this way or that"). Monochrome ink as the other glyphs.
 void UIIcon_DrawTransform(UIElement *e)
 {
     UIIconFit f;
@@ -345,6 +346,19 @@ void UIIcon_DrawTransform(UIElement *e)
         DrawTriangle((Vector2){last.x + (tangent.x * head), last.y + (tangent.y * head)},
                      (Vector2){last.x - (side.x * head * 0.6f), last.y - (side.y * head * 0.6f)},
                      (Vector2){last.x + (side.x * head * 0.6f), last.y + (side.y * head * 0.6f)}, ink);
+        return;
+    }
+    if (TransformGizmo_GetMode() == TRANSFORM_GIZMO_SCALE)
+    {
+        // A small square in the lower left and a larger one sharing its corner, with a diagonal from the small one's
+        // far corner out to the large one's ("grow this"), and a filled handle square at that corner.
+        const float small = r * 0.8f;
+        const Rectangle outer = {f.cx - r, f.cy - r, 2.0f * r, 2.0f * r};
+        const Rectangle inner = {f.cx - r, f.cy + r - small, small, small};
+        DrawRectangleLinesEx(outer, f.stroke, ink);
+        DrawRectangleLinesEx(inner, f.stroke, ink);
+        DrawLineEx((Vector2){inner.x + small, inner.y}, (Vector2){f.cx + r, f.cy - r}, f.stroke, ink);
+        DrawRectangleV((Vector2){f.cx + r - head, f.cy - r}, (Vector2){head, head}, ink);
         return;
     }
     // Four arrows: a cross with a small arrowhead (two strokes) at each end.

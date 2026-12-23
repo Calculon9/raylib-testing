@@ -28,15 +28,21 @@ TRANSFORM GIZMO MODULE (implementation)
 #define GIZMO_RING_SEGMENTS 48
 #define GIZMO_MOVE_SNAP 0.25f        // World units (Ctrl)
 #define GIZMO_TURN_SNAP (PI / 12.0f) // 15 degrees (Ctrl)
+#define GIZMO_SCALE_SNAP 0.1f        // A tenth of the size at the grab (Ctrl)
+#define GIZMO_MIN_SCALE 0.05f        // The smallest ratio a scale drag gives (a size never reaches zero or turns over)
+#define GIZMO_SCALE_BOX_HALF 5.0f    // Half the side of a SCALE axis end's square (window pixels)
+#define GIZMO_CENTRE_HALF 8.0f       // Half the side of the SCALE centre square (window pixels)
 
-// Handle ids: an axis (0 x, 1 y, 2 z; an arrow in MOVE, a ring in ROTATE) or the level-plane square (MOVE only).
+// Handle ids: an axis (0 x, 1 y, 2 z; an arrow in MOVE, a ring in ROTATE, a line ending in a square in SCALE), the
+// level-plane square (MOVE) or the centre square (SCALE: scales evenly). The last two share an id: one mode has each.
 enum
 {
     GIZMO_HANDLE_NONE = -1,
-    GIZMO_HANDLE_PLANE = 3
+    GIZMO_HANDLE_PLANE = 3,
+    GIZMO_HANDLE_CENTRE = 3
 };
 
-// What the tool acts on this frame: the selection's primary object in its world.
+// What the tool acts on this frame: the selection's primary object in its world, or one piece of it (PIECE EDITING).
 typedef struct GizmoTarget
 {
     bool is_body;
@@ -44,7 +50,9 @@ typedef struct GizmoTarget
     World2d *world;
     Body3d *body;          // A 3D body (is_body)
     Newtonoid2d *entity;   // A 2D entity (!is_body)
-    Vector3d centre;       // World-local: a body's position, an entity's (anchor x, anchor y, height)
+    int piece;             // The body's piece edited on its own (Body3dFields_ActivePiece), or -1 for the whole object
+    Vector3d centre;       // World-local: a body's position (or its piece's centre), an entity's (anchor x, anchor y, height)
+    Quaternion3d orientation; // A body's turn (or its piece's, in the world); identity for an entity
     float length;          // The handles' length in world-local units (GIZMO_SCREEN_LENGTH on screen)
     Vector3d axes[3];      // The handles' x, y and z: the world's, or in LOCAL space the object's own (unit, world-local)
 } GizmoTarget;
@@ -69,10 +77,13 @@ typedef struct GizmoDrag
     int handle;
     EntityId id;
     bool is_body;
+    int piece;                      // The piece dragged on its own, or -1 for the whole object (GizmoTarget.piece)
     Vector3d start_centre;
-    Quaternion3d start_orientation; // A body
+    Quaternion3d start_orientation; // A body (or its piece, in the world)
     float start_rotation;           // An entity (radians about z)
-    float grab_along;               // MOVE arrow: the grab's distance along it from the start centre
+    Vector3d start_size;            // SCALE: the body's (or piece's) full size along its own axes at the grab
+    float grab_along;               // MOVE / SCALE arrow: the grab's distance along it from the start centre
+    Vector2d grab_pixel;            // SCALE centre: where the pointer grabbed it (window pixels)
     Vector3d grab_point;            // MOVE plane: the grab's point on the level plane
     float last_angle;               // ROTATE: the pointer's angle round the ring last frame
     float swept;                    // ROTATE: the angle swept since the grab (unwrapped, so it can pass a half turn)
@@ -142,7 +153,7 @@ static bool PointerRay(const World2d *world, Vector2d pixel, Ray3d *out)
 // when there is none. The handle length is GIZMO_SCREEN_LENGTH pixels at the centre, measured along x and y.
 static bool ResolveTarget(GizmoTarget *out)
 {
-    *out = (GizmoTarget){0};
+    *out = (GizmoTarget){.piece = -1, .orientation = IDENTITY_QUATERNION};
     Body3d *body = Body3dFields_SelectedBody();
     if (body)
     {
@@ -150,6 +161,16 @@ static bool ResolveTarget(GizmoTarget *out)
         out->is_body = out->body != NULL;
         out->id = body->id;
         out->centre = body->position;
+        out->orientation = body->orientation;
+        // PIECE EDITING (the SHAPE view open): the chosen piece at rest is the target, since an edit changes the rest
+        // shape.
+        out->piece = out->body ? Body3dFields_ActivePiece(out->body) : -1;
+        if (out->piece >= 0)
+        {
+            const Body3dPiecePose pose = Body3d_RestPiecePose(out->body, out->piece);
+            out->centre = pose.position;
+            out->orientation = pose.orientation;
+        }
     }
     else
     {
@@ -176,14 +197,15 @@ static bool ResolveTarget(GizmoTarget *out)
     }
     const float per_unit = fmaxf(VectorMagnitude_2d(VectorDiff_2d(px, c)), VectorMagnitude_2d(VectorDiff_2d(py, c)));
     out->length = GIZMO_SCREEN_LENGTH / fmaxf(per_unit, 1e-3f);
-    // The handles' axes: the world's, or in LOCAL space the object's own (a body's turned axes; an entity's turn about z).
+    // The handles' axes: the world's, or in LOCAL space the object's own (a body's or piece's turned axes; an entity's
+    // turn about z). SCALE always uses a body's own: its size is only held along them.
     for (int a = 0; a < 3; a++)
     {
         out->axes[a] = s_axes[a];
     }
-    if (s_local && out->is_body)
+    if ((s_local || s_mode == TRANSFORM_GIZMO_SCALE) && out->is_body)
     {
-        const Basis3d own = Quaternion_ToBasis(out->body->orientation);
+        const Basis3d own = Quaternion_ToBasis(out->orientation);
         out->axes[0] = own.basis_u;
         out->axes[1] = own.basis_v;
         out->axes[2] = own.basis_w;
@@ -197,12 +219,17 @@ static bool ResolveTarget(GizmoTarget *out)
 }
 
 // Whether axis `axis` has a handle in the current mode for this target: every arrow and the plane square in MOVE; in
-// ROTATE every ring for a body, only z for a 2D entity (it turns only about the up axis).
+// ROTATE every ring for a body, only z for a 2D entity (it turns only about the up axis); in SCALE every axis and the
+// centre square for a body, none for a 2D entity.
 static bool HasHandle(const GizmoTarget *target, int handle)
 {
     if (s_mode == TRANSFORM_GIZMO_MOVE)
     {
         return handle >= 0 && handle <= GIZMO_HANDLE_PLANE;
+    }
+    if (s_mode == TRANSFORM_GIZMO_SCALE)
+    {
+        return target->is_body && handle >= 0 && handle <= GIZMO_HANDLE_CENTRE;
     }
     return handle >= 0 && handle < 3 && (target->is_body || handle == 2);
 }
@@ -222,7 +249,24 @@ static bool HandleOutline(const GizmoTarget *target, int handle, Vector2d *out, 
     *out_count = 0;
     *out_closed = false;
     const float l = target->length;
-    if (s_mode == TRANSFORM_GIZMO_MOVE && handle < 3)
+    if (s_mode == TRANSFORM_GIZMO_SCALE && handle == GIZMO_HANDLE_CENTRE)
+    {
+        // A square on screen round the centre (it scales evenly, so it faces the camera whichever way the body turns).
+        Vector2d c;
+        if (!ProjectPoint(target->world, target->centre, &c))
+        {
+            return false;
+        }
+        const float h = GIZMO_CENTRE_HALF;
+        out[0] = (Vector2d){c.x - h, c.y - h};
+        out[1] = (Vector2d){c.x + h, c.y - h};
+        out[2] = (Vector2d){c.x + h, c.y + h};
+        out[3] = (Vector2d){c.x - h, c.y + h};
+        *out_count = 4;
+        *out_closed = true;
+        return true;
+    }
+    if ((s_mode == TRANSFORM_GIZMO_MOVE || s_mode == TRANSFORM_GIZMO_SCALE) && handle < 3)
     {
         if (!ProjectPoint(target->world, target->centre, &out[0]) ||
             !ProjectPoint(target->world, VectorSum_3d(target->centre, VectorScale_3d(target->axes[handle], l)), &out[1]) ||
@@ -493,19 +537,99 @@ static void TurnMembers(Vector3d axis, float turn)
     }
 }
 
+// PIECE EDITING: put the dragged piece of `target`'s body at `centre` (world-local), turned to `orientation` (in the
+// world) and sized `size` (its own axes). Absolute from the grab, so repeated frames never drift; the other pieces
+// stay where they are (Body3dFields_PlacePiece).
+static void PlaceDragPiece(const GizmoTarget *target, Vector3d centre, Quaternion3d orientation, Vector3d size)
+{
+    Undo_NoteEdit();
+    Body3dFields_PlacePiece(target->body, s_drag.piece, centre, orientation, size);
+}
+
+// SCALE: the ratio of the pointer at `pixel` to the grab for the dragged handle of `target` (per axis of its size):
+// along an axis, the pointer's distance along it over the grab's (only that axis changes); for the centre square, one
+// handle length of drag right or up doubles it and left or down shrinks it (all three axes). A ball keeps its shape,
+// so any of its handles scales it evenly. Ctrl snaps to tenths; never below GIZMO_MIN_SCALE. False when the pointer's
+// measure cannot be taken this frame (the axis seen end-on).
+static bool ScaleRatio(const GizmoTarget *target, Vector2d pixel, bool snap, Vector3d *out)
+{
+    float ratio = 1.0f;
+    if (s_drag.handle == GIZMO_HANDLE_CENTRE)
+    {
+        const float drag = (pixel.x - s_drag.grab_pixel.x) - (pixel.y - s_drag.grab_pixel.y); // Screen y runs down
+        ratio = 1.0f + (drag / GIZMO_SCREEN_LENGTH);
+    }
+    else
+    {
+        float along = 0.0f;
+        if (!AlongArrow(target->world, pixel, s_drag.start_centre, s_drag.axes[s_drag.handle], &along))
+        {
+            return false;
+        }
+        ratio = along / s_drag.grab_along;
+    }
+    ratio = fmaxf(snap ? Snap(ratio, GIZMO_SCALE_SNAP) : ratio, GIZMO_MIN_SCALE);
+    const Body3d *body = target->body;
+    const bool ball = (s_drag.piece >= 0) ? body->pieces[s_drag.piece].shape == BODY3D_SHAPE_SPHERE
+                                          : (body->piece_count == 1 && body->pieces[0].shape == BODY3D_SHAPE_SPHERE);
+    if (s_drag.handle == GIZMO_HANDLE_CENTRE || ball)
+    {
+        *out = (Vector3d){ratio, ratio, ratio};
+        return true;
+    }
+    // Only the dragged axis: the vector's component `handle` (x, y, z in order).
+    float r[3] = {1.0f, 1.0f, 1.0f};
+    r[s_drag.handle] = ratio;
+    *out = (Vector3d){r[0], r[1], r[2]};
+    return true;
+}
+
+// SCALE: give `target` (the whole body, or its dragged piece) its size at the grab times `ratio` per axis. A whole
+// body is resized about its centre and held still while dragged (its motion stopped), as a moved body is.
+static void ScaleTarget(const GizmoTarget *target, Vector3d ratio)
+{
+    const Vector3d size = {s_drag.start_size.x * ratio.x, s_drag.start_size.y * ratio.y, s_drag.start_size.z * ratio.z};
+    if (s_drag.piece >= 0)
+    {
+        PlaceDragPiece(target, s_drag.start_centre, s_drag.start_orientation, size);
+        return;
+    }
+    Undo_NoteEdit();
+    if (Body3dFields_Resize(target->body, size))
+    {
+        target->body->linear_velocity = ZERO_VECTOR_3D;
+        target->body->angular_velocity = ZERO_VECTOR_3D;
+    }
+}
+
 // Begin dragging handle `handle` of `target`, grabbed at `pixel`. False when the grab's measure cannot be taken (the
 // handle seen edge-on from here).
 static bool BeginDrag(const GizmoTarget *target, int handle, Vector2d pixel)
 {
-    GizmoDrag drag = {.handle = handle, .id = target->id, .is_body = target->is_body, .start_centre = target->centre,
-                      .start_orientation = target->is_body ? target->body->orientation : IDENTITY_QUATERNION,
-                      .start_rotation = target->is_body ? 0.0f : target->entity->rotation};
+    GizmoDrag drag = {.handle = handle, .id = target->id, .is_body = target->is_body, .piece = target->piece,
+                      .start_centre = target->centre, .start_orientation = target->orientation,
+                      .start_rotation = target->is_body ? 0.0f : target->entity->rotation, .grab_pixel = pixel};
+    if (target->is_body)
+    {
+        drag.start_size = (target->piece >= 0) ? Body3dFields_PieceSize(target->body, target->piece)
+                                               : Body3dFields_BodySize(target->body);
+    }
     for (int a = 0; a < 3; a++)
     {
         drag.axes[a] = target->axes[a];
     }
     bool ok = false;
-    if (s_mode == TRANSFORM_GIZMO_MOVE && handle == GIZMO_HANDLE_PLANE)
+    if (s_mode == TRANSFORM_GIZMO_SCALE && handle == GIZMO_HANDLE_CENTRE)
+    {
+        ok = true; // Measured on screen from the grab pixel
+    }
+    else if (s_mode == TRANSFORM_GIZMO_SCALE)
+    {
+        // The ratio divides by the grab's distance along the axis, so a grab too near the centre is refused.
+        ok = AlongArrow(target->world, pixel, target->centre, drag.axes[handle], &drag.grab_along) &&
+             fabsf(drag.grab_along) > 0.05f * target->length;
+    }
+    else if (s_mode == TRANSFORM_GIZMO_MOVE && handle == GIZMO_HANDLE_PLANE)
     {
         ok = RayOnPlane(target->world, pixel, target->centre, drag.axes[2], &drag.grab_point);
     }
@@ -520,7 +644,7 @@ static bool BeginDrag(const GizmoTarget *target, int handle, Vector2d pixel)
     if (ok)
     {
         s_drag = drag;
-        GatherMembers(target);
+        GatherMembers(target); // (Unused by a piece or a scale drag, which act on the target alone)
     }
     return ok;
 }
@@ -528,11 +652,20 @@ static bool BeginDrag(const GizmoTarget *target, int handle, Vector2d pixel)
 // Carry the drag on to the pointer at `pixel` (Ctrl snaps). False when the dragged object is no longer the target.
 static bool UpdateDrag(const GizmoTarget *target, Vector2d pixel, bool snap)
 {
-    if (target->id != s_drag.id || target->is_body != s_drag.is_body)
+    if (target->id != s_drag.id || target->is_body != s_drag.is_body || target->piece != s_drag.piece)
     {
         return false;
     }
     const Vector3d start = s_drag.start_centre;
+    if (s_mode == TRANSFORM_GIZMO_SCALE)
+    {
+        Vector3d ratio;
+        if (ScaleRatio(target, pixel, snap, &ratio))
+        {
+            ScaleTarget(target, ratio);
+        }
+        return true;
+    }
     if (s_mode == TRANSFORM_GIZMO_MOVE)
     {
         Vector3d offset = ZERO_VECTOR_3D;
@@ -565,7 +698,14 @@ static bool UpdateDrag(const GizmoTarget *target, Vector2d pixel, bool snap)
             distance = snap ? Snap(distance, GIZMO_MOVE_SNAP) : distance;
             offset = VectorScale_3d(s_drag.axes[s_drag.handle], distance);
         }
-        MoveMembers(offset);
+        if (s_drag.piece >= 0)
+        {
+            PlaceDragPiece(target, VectorSum_3d(start, offset), s_drag.start_orientation, s_drag.start_size);
+        }
+        else
+        {
+            MoveMembers(offset);
+        }
         return true;
     }
     // ROTATE: the swept angle, unwrapped frame by frame (each step taken the short way round), about the ring's axis.
@@ -579,7 +719,16 @@ static bool UpdateDrag(const GizmoTarget *target, Vector2d pixel, bool snap)
     s_drag.swept += step;
     s_drag.last_angle = angle;
     const float turn = snap ? Snap(s_drag.swept, GIZMO_TURN_SNAP) : s_drag.swept;
-    TurnMembers(s_drag.axes[s_drag.handle], turn);
+    if (s_drag.piece >= 0)
+    {
+        // A piece turns about its own centre: only its orientation changes (pre-multiplied, as TurnMembers turns).
+        const Quaternion3d q = Quaternion_FromAxisAngle(s_drag.axes[s_drag.handle], turn);
+        PlaceDragPiece(target, start, Quaternion_Multiply(q, s_drag.start_orientation), s_drag.start_size);
+    }
+    else
+    {
+        TurnMembers(s_drag.axes[s_drag.handle], turn);
+    }
     return true;
 }
 
@@ -615,6 +764,19 @@ InputRouteResult TransformGizmo_Update(const InputFrame *input)
         return INPUT_ROUTE_IGNORED;
     }
     const int handle = PickHandle(&target, input->pointer_position);
+    if (handle == GIZMO_HANDLE_NONE && target.piece >= 0)
+    {
+        // PIECE EDITING: a press on one of the selected body's pieces (off the handles) chooses it. A press elsewhere
+        // falls through to selection as usual.
+        Ray3d ray;
+        float t = 0.0f;
+        const int hit = PointerRay(target.world, input->pointer_position, &ray) ? World3d_RayCastPieces(target.body, ray, &t) : -1;
+        if (hit >= 0)
+        {
+            Body3dFields_SelectPiece(hit);
+            return INPUT_ROUTE_HANDLED;
+        }
+    }
     if (handle == GIZMO_HANDLE_NONE || !BeginDrag(&target, handle, input->pointer_position))
     {
         return INPUT_ROUTE_IGNORED;
@@ -653,6 +815,14 @@ void TransformGizmo_Draw(void)
         {
             Gfx_DrawCircle(outline[1], 6.0f, colour); // The arrow's head
             Gfx_DrawCircleOutline(outline[1], 6.0f, (ColourRgba){0, 0, 0, 255});
+        }
+        else if (s_mode == TRANSFORM_GIZMO_SCALE && handle < 3)
+        {
+            // The axis end's square (a scale handle, told apart from a move arrow's round head).
+            const float h = GIZMO_SCALE_BOX_HALF;
+            const Vector2d origin = {outline[1].x - h, outline[1].y - h};
+            Gfx_DrawRect(origin, (Vector2d){2.0f * h, 2.0f * h}, colour);
+            Gfx_DrawRectOutline(origin, (Vector2d){2.0f * h, 2.0f * h}, 1.0f, (ColourRgba){0, 0, 0, 255});
         }
     }
     // The centre, so the pivot of a turn is plain to see.

@@ -51,7 +51,7 @@
         <!-- action="toggle-geometry-edit" -> CMD_TOGGLE_GEOMETRY_EDIT flips the flag independently. -->
         <Button id="toggle_geometry_edit" type="simple" surface="inactive" binding="tool.geometry-edit" action="toggle-geometry-edit" hint="Geometry edit: drag outline and corner handles" size="icon" />
         <!-- The transform tool: each click steps OFF -> MOVE (axis arrows) -> ROTATE (axis rings) -> OFF. -->
-        <Button id="toggle_transform" type="simple" surface="inactive" binding="tool.transform" action="toggle-transform" hint="Transform: move / rotate the selection (L: world / local axes)" size="icon" />
+        <Button id="toggle_transform" type="simple" surface="inactive" binding="tool.transform" action="toggle-transform" hint="Transform: move / rotate / scale the selection (L: world / local axes; SHAPE view open: the chosen piece)" size="icon" />
         <!-- Play mode: possess the selected 3D body (mouse look, W A S D, wheel for first / third person; Esc stops). -->
         <Button id="toggle_play" type="simple" surface="inactive" binding="tool.play" action="toggle-play" hint="Play as the selected body (Ctrl+P; Esc stops)" size="icon" />
     </Container>

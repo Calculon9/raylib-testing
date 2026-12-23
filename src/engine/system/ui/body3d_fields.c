@@ -17,6 +17,7 @@ BODY 3D FIELDS MODULE (implementation)
 #include "math/geometry.h"            // ConvexHull_2d (a convex piece made a prism)
 #include "entities/entity_registry.h" // EntityRegistry_GetMesh (a reshaped body's mesh is kept in place)
 #include "editor/undo.h"              // Undo_NoteEdit (a reshape is an undo step)
+#include "system/ui/state_manager_system.h" // StateManager_IsShapeViewActive (piece editing with the mouse)
 
 // Degrees per radian, for the TURN field.
 #define BODY3D_DEGREES_PER_RADIAN (180.0f / PI)
@@ -365,6 +366,45 @@ bool Body3dFields_Resize(Body3d *body, Vector3d size)
            RebuildBody(body, &params);
 }
 
+int Body3dFields_ActivePiece(const Body3d *body)
+{
+    const Body3d *selected = Body3dFields_SelectedBody();
+    if (!body || !selected || selected->id != body->id || IsMatterBody(body) || !StateManager_IsShapeViewActive())
+    {
+        return -1;
+    }
+    return Body3dFields_SelectedPiece(body);
+}
+Vector3d Body3dFields_BodySize(const Body3d *body)
+{
+    return BodySize(body);
+}
+Vector3d Body3dFields_PieceSize(const Body3d *body, int piece)
+{
+    return (body && piece >= 0 && piece < body->piece_count) ? PieceSize(&body->pieces[piece]) : ZERO_VECTOR_3D;
+}
+bool Body3dFields_PlacePiece(Body3d *body, int piece, Vector3d centre, Quaternion3d orientation, Vector3d size)
+{
+    if (!body || IsMatterBody(body) || piece < 0 || piece >= body->piece_count)
+    {
+        return false;
+    }
+    // The piece's placement in the body's axes, measured from the body's centre (its frame in the params): the world
+    // offset turned back by the body's turn, and the world turn with the body's taken off.
+    Body3dParams params = Body3d_ParamsOf(body);
+    Body3dPiece *target = &params.pieces[piece];
+    const Quaternion3d inverse = Quaternion_Conjugate(body->orientation);
+    target->offset = Quaternion_RotateVector(inverse, VectorDiff_3d(centre, body->position));
+    target->orientation = Quaternion_Normalize(Quaternion_Multiply(inverse, orientation));
+    if (!ResizePiece(target, size))
+    {
+        return false;
+    }
+    // Held still while it is reshaped, as a dragged corner is.
+    params.linear_velocity = ZERO_VECTOR_3D;
+    params.angular_velocity = ZERO_VECTOR_3D;
+    return Body3dFields_RebuildInPlace(body, &params);
+}
 bool Body3dFields_SetPieceShape(Body3dShape shape)
 {
     Body3d *body = Body3dFields_SelectedBody();

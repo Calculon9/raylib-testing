@@ -433,7 +433,7 @@ void ExecuteCommand(CommandType type, const void *data)
     }
     if (type == CMD_TOGGLE_TRANSFORM)
     {
-        // The transform tool's mode: OFF -> MOVE -> ROTATE -> OFF (independent of the radio tools, as geometry edit).
+        // The transform tool's mode: OFF -> MOVE -> ROTATE -> SCALE -> OFF (independent of the radio tools, as geometry edit).
         TransformGizmo_CycleMode();
         return;
     }

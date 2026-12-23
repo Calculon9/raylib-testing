@@ -3,14 +3,24 @@
 TRANSFORM GIZMO MODULE
 *
 The transform tool: handles drawn on the selection's primary object (a 2D entity or a 3D body) for moving and turning it
-with the mouse, in both views. The toolbar button steps its mode OFF -> MOVE -> ROTATE -> OFF.
+with the mouse, in both views. The toolbar button steps its mode OFF -> MOVE -> ROTATE -> SCALE -> OFF.
 *
 MOVE: an arrow along each of the world's x (red), y (green) and z (blue, up) axes, and a small square between x and y.
 Dragging an arrow moves the object along that axis only; dragging the square moves it across the level plane. An
 arrow seen end-on (shorter than a few pixels on screen, such as z under a flat camera) is not shown.
 ROTATE: a ring about each axis (a 3D body: x, y and z; a 2D entity turns only about z, the up axis). Dragging a ring
 turns the object about that axis through its centre by the angle the pointer sweeps round it.
-Ctrl while dragging snaps: moves to whole quarters of a world unit, turns to 15 degrees.
+SCALE (3D bodies only): a line along each of the body's own axes ending in a square, and a square at the centre.
+Dragging an axis square stretches the body along that axis by the ratio of the pointer's distance along it to the
+grab's; dragging the centre square scales it evenly (one handle length right or up doubles it, left or down shrinks
+it). The handles always follow the body's own axes (a size is only held along them), and a ball is always
+scaled evenly. A 2D entity has no scale handles (its outline is sized in the geometry editor). Only the primary is
+scaled; the rest of the selection is left as it is.
+Ctrl while dragging snaps: moves to whole quarters of a world unit, turns to 15 degrees, scales to tenths.
+PIECE EDITING: while the Entity Manager's SHAPE view is open, the tool works on the selected body's chosen piece
+(Body3dFields_ActivePiece, drawn magenta) instead of the whole body: a move or turn places the piece within the body
+and a scale resizes it (Body3dFields_PlacePiece), the other pieces staying where they are. LOCAL axes are the piece's
+own. Clicking a piece of the selected body (not on a handle) chooses it. The rest of the selection is not carried.
 L switches the handles between WORLD axes and the primary object's LOCAL axes (an arrow then moves along the object's
 own x, y or z, a ring turns it about its own axis, and the square moves it across its own x-y plane).
 SEVERAL OBJECTS: the handles sit on the selection's primary object, and a drag carries every other selected entity or
@@ -39,10 +49,12 @@ typedef enum TransformGizmoMode
     TRANSFORM_GIZMO_OFF = 0,
     TRANSFORM_GIZMO_MOVE,
     TRANSFORM_GIZMO_ROTATE,
+    TRANSFORM_GIZMO_SCALE,
     TRANSFORM_GIZMO_MODE_COUNT
 } TransformGizmoMode;
 
-// The current mode, and stepping it OFF -> MOVE -> ROTATE -> OFF (the toolbar button; a drag in progress is dropped).
+// The current mode, and stepping it OFF -> MOVE -> ROTATE -> SCALE -> OFF (the toolbar button; a drag in progress is
+// dropped).
 TransformGizmoMode TransformGizmo_GetMode(void);
 void TransformGizmo_CycleMode(void);
 
@@ -52,8 +64,9 @@ bool TransformGizmo_IsLocal(void);
 void TransformGizmo_ToggleSpace(void);
 
 // The tool's input for one frame: a press on a handle grabs it (CAPTURED), holding drags it, the release lets it go
-// (HANDLED). IGNORED when it is off, nothing is selected or the press is not on a handle, so selection and the other
-// drags carry on as usual.
+// (HANDLED). In PIECE EDITING a press on one of the selected body's pieces chooses it (HANDLED). IGNORED when it is
+// off, nothing is selected or the press is not on a handle (or a piece), so selection and the other drags carry on as
+// usual.
 InputRouteResult TransformGizmo_Update(const InputFrame *input);
 
 // Draw the handles on the selection's primary object (nothing while off or with nothing to transform). The handle

@@ -295,11 +295,12 @@ static void Toolbar_HintSpawn(const UIElement *e, char *out, size_t cap)
 static void Toolbar_HintTransform(const UIElement *e, char *out, size_t cap)
 {
     (void)e;
-    static const char *const names[] = {"OFF", "MOVE", "ROTATE"};
+    // One name per mode, in TransformGizmoMode order (sized by the count, so a new mode cannot read past the end).
+    static const char *const names[TRANSFORM_GIZMO_MODE_COUNT] = {"OFF", "MOVE", "ROTATE", "SCALE"};
     UIHint_AppendSegment(out, cap, "Mode: %s (click to step)", names[TransformGizmo_GetMode()]);
 }
 
-// Report whether the transform tool is on (MOVE or ROTATE), as a canonical 0/1 BIND_INT.
+// Report whether the transform tool is on (MOVE, ROTATE or SCALE), as a canonical 0/1 BIND_INT.
 static BindingValue Toolbar_QueryTransform(int unused_key)
 {
     (void)unused_key;

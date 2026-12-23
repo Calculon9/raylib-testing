@@ -35,6 +35,7 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "system/mesh_registry.h" // RenderMesh bounds (a mesh body's reach, for the shadow map's height)
 #include "entities/mesh.h"        // MeshComponent_FileToBody
 #include "system/ui_system.h"     // SelectionSet_Contains (selected bodies are outlined)
+#include "system/ui/body3d_fields.h" // Body3dFields_ActivePiece (the edited piece's outline)
 #include "system/player_system.h" // Play mode: no outlines, and the played body hidden up close
 
 // A flat body is drawn this far (world-local units) above its height, so it is not hidden by the ground it lies on (the
@@ -1057,6 +1058,9 @@ static void DrawConvexBody3d(const Body3d *body, const Body3dPiecePose *pose, fl
 
 // The selection outline colour and width, as the 2D view's selection highlight (world_renderer.c).
 static const ColourRgba body_selection_colour = {64, 224, 255, 255};
+// The piece the transform tool edits while the SHAPE view is open (Body3dFields_ActivePiece): magenta, apart from the
+// selection's cyan, the cells gizmo's amber and the handles' hover yellow.
+static const ColourRgba body_active_piece_colour = {255, 80, 220, 255};
 #define BODY3D_SELECTED_LINE_WIDTH_PX 2.5f
 
 // Colour `a` multiplied by colour `b`, channel by channel (white leaves the other as it is).
@@ -1276,7 +1280,7 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
                         SelectionSet_Contains((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = body->id});
         // Its own outline width, as a 2D entity's; a selected one is at least the selection width.
         float width = selected ? fmaxf(body->line_width, BODY3D_SELECTED_LINE_WIDTH_PX) : body->line_width;
-        ColourRgba colour = selected ? body_selection_colour : body->line_colour;
+        const ColourRgba body_colour = selected ? body_selection_colour : body->line_colour;
         // A render mesh replaces the pieces' look (the pieces still collide). Selected, the pieces it collides as are
         // outlined over it, so their fit to the mesh can be seen.
         const MeshComponent *mesh = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMesh(body->id) : NULL;
@@ -1295,10 +1299,13 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
             DrawMatterBody3d(body, matter_grid);
         }
         const bool replaced = meshed || matter_grid != NULL; // Its pieces are not drawn as solids
+        // The piece being edited on its own (SHAPE view open), outlined in its own colour; -1 for none.
+        const int active_piece = selected ? Body3dFields_ActivePiece(body) : -1;
         // Each piece: drawn as its solid (without a mesh or cells), or only its outline when the body is selected.
         for (int p = 0; p < body->piece_count; p++)
         {
             const Body3dPiecePose pose = Body3d_PiecePose(body, p);
+            const ColourRgba colour = (p == active_piece) ? body_active_piece_colour : body_colour;
             const bool sphere = pose.shape == BODY3D_SHAPE_SPHERE;
             if (pose.shape == BODY3D_SHAPE_CONVEX)
             {

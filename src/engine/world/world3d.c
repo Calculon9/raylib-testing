@@ -2516,6 +2516,28 @@ bool World3d_RayCastStatic(const struct World2d *world, Ray3d ray, float max_t, 
     return hit;
 }
 
+int World3d_RayCastPieces(const Body3d *body, Ray3d ray, float *out_t)
+{
+    int best = -1;
+    float best_t = INFINITY;
+    for (int p = 0; body && p < body->piece_count; p++)
+    {
+        const Body3dPiecePose pose = Body3d_PiecePose(body, p);
+        float t = 0.0f;
+        const bool hit = (pose.shape == BODY3D_SHAPE_SPHERE) ? RayHitsSphere(&pose, ray, &t) : RayHitsPrism(&pose, ray, &t);
+        if (hit && t < best_t)
+        {
+            best_t = t;
+            best = p;
+        }
+    }
+    if (best >= 0 && out_t)
+    {
+        *out_t = best_t;
+    }
+    return best;
+}
+
 int World3d_RayCast(const World3d *world3d, Ray3d ray, EntityStatusFlags required_status, float *out_t)
 {
     if (!world3d)
@@ -2532,16 +2554,11 @@ int World3d_RayCast(const World3d *world3d, Ray3d ray, EntityStatusFlags require
             continue; // The ray passes through it (picking: not SELECTABLE)
         }
         // The nearest piece the ray enters is where it enters the body.
-        for (int p = 0; p < body->piece_count; p++)
+        float t = 0.0f;
+        if (World3d_RayCastPieces(body, ray, &t) >= 0 && t < best_t)
         {
-            const Body3dPiecePose pose = Body3d_PiecePose(body, p);
-            float t = 0.0f;
-            bool hit = (pose.shape == BODY3D_SHAPE_SPHERE) ? RayHitsSphere(&pose, ray, &t) : RayHitsPrism(&pose, ray, &t);
-            if (hit && t < best_t)
-            {
-                best_t = t;
-                best = i;
-            }
+            best_t = t;
+            best = i;
         }
     }
     if (best >= 0 && out_t)

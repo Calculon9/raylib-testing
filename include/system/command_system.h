@@ -56,7 +56,7 @@ typedef enum
     // radio tools it is independent, so ExecuteCommand dispatches it to a simple flag toggle rather
     // than UIState_SetActiveTool. 205 leaves the retired-CMD_CYCLE_PREFAB gap at 204 undisturbed.
     CMD_TOGGLE_GEOMETRY_EDIT = 205,
-    // The transform tool (editor/transform_gizmo.h): cycles OFF -> MOVE -> ROTATE -> OFF. Also an input mode, so it sits
+    // The transform tool (editor/transform_gizmo.h): cycles OFF -> MOVE -> ROTATE -> SCALE -> OFF. Also an input mode, so it sits
     // beside the geometry-edit toggle for the same reason.
     CMD_TOGGLE_TRANSFORM = 206,
     // Play mode (system/player_system.h): possess the selected 3D body. A mode switch, so beside the two above.

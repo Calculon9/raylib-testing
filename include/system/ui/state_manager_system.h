@@ -12,6 +12,8 @@ void DrawStateManagerSystem(void);
 UIElement *GetStateManagerRoot(void);
 void MarkStateManagerRefreshDirty(void);
 void UpdateStateManagerSelectedObject(void);
+// True while the Entity Manager shows its SHAPE view (the geometry view: a 3D body's pieces, a 2D entity's vertices).
+bool StateManager_IsShapeViewActive(void);
 
 // Debug-basis hooks for the panel's coordinate space (used by the diagnostics basis editor).
 Frame2d *GetStateManagerSpaceFrame(void);

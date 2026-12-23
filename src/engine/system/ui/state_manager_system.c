@@ -3125,6 +3125,12 @@ UIElement *GetStateManagerRoot(void)
     return state_manager_panel ? state_manager_panel->root : NULL;
 }
 
+bool StateManager_IsShapeViewActive(void)
+{
+    const View *view = state_manager_panel ? ViewHostSystem_GetActiveView(state_manager_panel) : NULL;
+    return view && view->type == STATE_MANAGER_GEOMETRY_VIEW;
+}
+
 // Destroy the state-manager panel and clear its cached UI references.
 void DestroyStateManagerSystem(void)
 {

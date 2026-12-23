@@ -40,6 +40,19 @@ bool Body3dFields_RebuildInPlace(Body3d *body, const Body3dParams *params);
 // (kept for whichever body is selected, clamped to its pieces when read).
 int Body3dFields_SelectedPiece(const Body3d *body);
 void Body3dFields_SelectPiece(int index);
+// PIECE EDITING with the mouse: while the SHAPE view is open, the selected body's chosen piece is the one the transform
+// tool works on (and is drawn highlighted). Its index for `body` when `body` is the selected body, the SHAPE view is
+// open and the body is not matter (whose pieces come from its cells); else -1 (the tool works on the whole object).
+int Body3dFields_ActivePiece(const Body3d *body);
+// The full size of `body` along its own axes (its Size field), and of piece `piece` along the piece's own axes (the
+// piece Size field).
+Vector3d Body3dFields_BodySize(const Body3d *body);
+Vector3d Body3dFields_PieceSize(const Body3d *body, int piece);
+// Place piece `piece` of `body` with its centre at `centre` (world-local), turned to `orientation` (in the world) and
+// with size `size` (its own axes, as Body3dFields_PieceSize), rebuilding the body in place with its motion stopped: the
+// other pieces stay where they are in the world. Everything is absolute, so a drag can set it from the grab each frame
+// without drifting. False (the body unchanged) for a matter body, a piece out of range or a size that is refused.
+bool Body3dFields_PlacePiece(Body3d *body, int piece, Vector3d centre, Quaternion3d orientation, Vector3d size);
 
 // Change the selected body's chosen piece to `shape`, sized from its current size (a ball round its largest half
 // size, a box round it, a hull of a box's four corners or a ball's 12-sided outline). False without a selected body.
