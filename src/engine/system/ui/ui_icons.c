@@ -153,6 +153,40 @@ void UIIcon_DrawNudge(UIElement *e)
 }
 
 // ============================================================================
+// Blast tool glyph
+// ============================================================================
+// Draw the Blast pictogram: eight short rays bursting out of a centre, with a small square chip at
+// the end of every other ray (matter cells flying off). Monochrome in the button's ink, centred in
+// the box like the other glyphs (UIIcon_Fit).
+void UIIcon_DrawBlast(UIElement *e)
+{
+    UIIconFit fit;
+    if (!UIIcon_Fit(e, &fit))
+    {
+        return;
+    }
+    const Color ink = UIIcon_Ink(e);
+    const float inner = fit.half * 0.25f; // Rays start this far from the centre (a hollow core)
+    const float outer = fit.half * 0.75f; // ...and end here
+    const float chip = fmaxf(1.0f, fit.half * 0.2f); // Side of a flying chip
+    for (int i = 0; i < 8; i++)
+    {
+        // Rays every 45 degrees; the odd ones are shorter and end in a chip.
+        const float angle = (float)i * (PI / 4.0f);
+        const float c = cosf(angle);
+        const float s = sinf(angle);
+        const float reach = (i % 2) ? outer * 0.7f : outer;
+        DrawLineEx((Vector2){fit.cx + (c * inner), fit.cy + (s * inner)},
+                   (Vector2){fit.cx + (c * reach), fit.cy + (s * reach)}, fit.stroke * 0.8f, ink);
+        if (i % 2)
+        {
+            const float chip_at = fit.half * 0.92f;
+            DrawRectangleV((Vector2){fit.cx + (c * chip_at) - (chip * 0.5f), fit.cy + (s * chip_at) - (chip * 0.5f)},
+                           (Vector2){chip, chip}, ink);
+        }
+    }
+}
+// ============================================================================
 // Cell paint tool glyph
 // ============================================================================
 

@@ -37,7 +37,7 @@ input.
 #include "world/matter_body.h"           // MATTER_NUDGE_GRACE
 #include "system/entities/matter_system.h" // MatterSystem_Exempt (a nudged body is not damaged)
 #include "system/graphics_settings.h"    // GraphicsSettings_Get (the Nudge strength)
-#include "system/ui/tool_options.h"      // ToolOptions_OpenNudge (the button's right-click)
+#include "system/ui/tool_options.h"      // ToolOptions_Open (the tool buttons' right-click)
 #include "entities/entity_catalogue.h"   // Catalogue_GetId (spawn hint prefab name)
 #include "world/world.h"                 // TilePalette_NameForType (paint hint tile name)
 #include "editor/transform_gizmo.h"      // The transform tool's mode (its button's state and hint)
@@ -93,7 +93,7 @@ void Toolbar_ApplyNudgeToEntity(EntityId id)
     }
 
     // The strength is the Nudge tool's setting (right-click its button), the same speed change in 2D and 3D.
-    const float strength = GraphicsSettings_Get()->nudge_strength;
+    const float strength = GraphicsSettings_Get()->tools[GRAPHICS_TOOL_NUDGE_STRENGTH];
     Newtonoid2d *obj = EntityRegistry_GetEntity(id);
     if (!obj)
     {
@@ -242,18 +242,34 @@ static void Toolbar_AppendState(char *out, size_t cap, bool on)
     UIHint_AppendSegment(out, cap, "%s", on ? "ON" : "OFF");
 }
 
-// Nudge tool hint: report whether the tool is currently active.
+// Nudge tool hint: its strength and whether the tool is currently active.
 static void Toolbar_HintNudge(const UIElement *e, char *out, size_t cap)
 {
     (void)e;
-    UIHint_AppendSegment(out, cap, "Strength: %.1f u/s", GraphicsSettings_Get()->nudge_strength);
+    UIHint_AppendSegment(out, cap, "Strength: %.1f u/s", GraphicsSettings_Get()->tools[GRAPHICS_TOOL_NUDGE_STRENGTH]);
     Toolbar_AppendState(out, cap, UIState_IsToolActive(TOOL_NUDGE));
 }
 
 // Nudge button right-click: open the tool options card beside it (the Nudge strength).
 static void Toolbar_NudgeRightClick(UIElement *button)
 {
-    ToolOptions_OpenNudge(button);
+    ToolOptions_Open(button, TOOL_OPTIONS_NUDGE);
+}
+
+// Blast tool hint: its radius and speed, and whether the tool is currently active.
+static void Toolbar_HintBlast(const UIElement *e, char *out, size_t cap)
+{
+    (void)e;
+    const float *tools = GraphicsSettings_Get()->tools;
+    UIHint_AppendSegment(out, cap, "%.2f u, %.1f u/s", tools[GRAPHICS_TOOL_BLAST_RADIUS],
+                         tools[GRAPHICS_TOOL_BLAST_SPEED]);
+    Toolbar_AppendState(out, cap, UIState_IsToolActive(TOOL_BLAST));
+}
+
+// Blast button right-click: open the tool options card beside it (the Blast radius and speed).
+static void Toolbar_BlastRightClick(UIElement *button)
+{
+    ToolOptions_Open(button, TOOL_OPTIONS_BLAST);
 }
 
 // Cell paint tool hint: report the active tile and whether the tool is active.
@@ -360,6 +376,7 @@ static const struct { const char *name; ActiveTool tool; } toolbar_tool_bindings
     { "tool.nudge",      TOOL_NUDGE },
     { "tool.cell-paint", TOOL_CELL_PAINT },
     { "tool.spawn",      TOOL_SPAWN },
+    { "tool.blast",      TOOL_BLAST },
 };
 
 // Resolve a toolbar button's binding= name to a live query source. The tool.* names map to the
@@ -516,6 +533,7 @@ void InitToolbar(void)
     //     Each button's label text is empty in the markup, so the renderer draws the on_draw glyph
     //     on top of the flat box. Every binding=/action= wiring is untouched; only the on_draw hook
     //     is added, one guarded line per button exactly as the Nudge button is wired.
+    UIElement *b; // A button looked up for its glyph alone (no further wiring)
     UIElement *nudge_btn = PanelShared_Find(root, "Toolbar", "tool_nudge");
     if (nudge_btn)
     {
@@ -545,10 +563,15 @@ void InitToolbar(void)
         spawn_btn->on_draw = UIIcon_DrawToolSpawn;
         spawn_btn->on_scroll = Toolbar_ScrollCyclePrefab;        // wheel cycles prefab
     }
+    if ((b = PanelShared_Find(root, "Toolbar", "tool_blast")))
+    {
+        b->on_draw = UIIcon_DrawBlast;             // Blast tool glyph
+        b->on_right_click = Toolbar_BlastRightClick; // Right-click sets the radius and speed
+        b->on_hint = Toolbar_HintBlast;
+    }
 
     // Toggle glyphs: look each up by id and attach its on_draw. Each button's binding= makes the
     // per-frame refresh set its fill (ACTIVE role fill or the flat input fill) and glyph ink.
-    UIElement *b;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_dashboard")))            b->on_draw = UIIcon_DrawDashboard;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_viewport_grid")))        b->on_draw = UIIcon_DrawViewportGrid;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_world_grid")))           b->on_draw = UIIcon_DrawWorldGrid;

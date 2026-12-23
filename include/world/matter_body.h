@@ -33,6 +33,14 @@ struct World2d;
 #define MATTER_LOOSE_MAX_NEIGHBOURS 3   // Face neighbours below which a cell is "loose" at zero cohesion
 #define MATTER_DEBRIS_KICK 0.35f        // Outward speed given to debris, per unit of impact speed
 #define MATTER_NUDGE_GRACE 2.0f         // Seconds a nudged body cannot be damaged
+// What the matter a break removes becomes (MatterBody_RemoveInRadius).
+typedef enum MatterBreakMode
+{
+    MATTER_BREAK_CHUNKS = 0, // An impact: each connected clump of 1 to 3 cells makes one particle per cell, a larger one a
+                             // debris body (registered in the world's debris ring, which removes the oldest when full);
+                             // all of it kicked along `outward`
+    MATTER_BREAK_PULVERISE   // A blast: every removed cell is a particle, each flying straight away from `centre`
+} MatterBreakMode;
 // Make the matter body `body` (one with a MatterComponent) again from its cells: pieces from the grid, mass = density
 // times matter volume (still 0 for a body whose mass was 0, so a static body stays static; the STATIC and PINNED flags
 // work as before), then Body3d_MakeInPlace places the pieces where the cells are and moves the position to the new
@@ -60,12 +68,11 @@ bool MatterBody_SetCellSize(EntityId id, float cell_size);
 // cohesion (one pass, no cascade). What is left is split into its 6-connected islands: the largest stays the body (same
 // id; its collider, mass and centre are derived again), each other island of at least 4 cells becomes a new matter body
 // with its own derived collider and mass, and one of 3 or fewer cells becomes particles. The removed matter is grouped
-// the same way: 1 to 3 cells make one particle each, more become a debris body (registered in the world's debris ring,
-// which removes the oldest when full). A new body keeps the parent's pose, look, flags (except STATIC and PINNED, so a
+// the way `mode` says (MatterBreakMode). A new body keeps the parent's pose, look, flags (except STATIC and PINNED, so a
 // piece cut from an anchored wall falls) and velocity at its own centre; debris is also kicked along `outward` (a unit
 // direction) at `kick` units per second. A body left with no cells is removed. Bodies of the world are added and
 // removed here, so a Body3d pointer held by the caller is stale afterwards (fetch it again by id). Returns the number of
 // cells removed (0 for a body that is not matter or a break that reached nothing).
 int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centre, float radius, Vector3d outward,
-                              float kick);
+                              float kick, MatterBreakMode mode);
 #endif // MATTER_BODY_H

@@ -46,6 +46,7 @@ typedef enum
                                  // The active prefab is now cycled by the mouse wheel over this
                                  // button (Toolbar_ScrollCyclePrefab); gap at 204 left by the
                                  // retired CMD_CYCLE_PREFAB is likewise harmless.
+    CMD_TOOL_BLAST = 205,        // Radio tool: a click on a 3D body sets off a blast (matter breaks, bodies are thrown).
 
     // Independent geometry-edit toggle. Lives in the tool band (NOT the CMD_TOGGLE_* 100-range)
     // precisely so it is NOT intercepted by CommandSystem_ResolveToggleOverlay: geometry edit mode

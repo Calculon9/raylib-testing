@@ -95,7 +95,8 @@ static void ApplyHit(World2d *world, const MatterHit *hit)
     radius = fminf(radius, (float)MATTER_MAX_RADIUS_CELLS * cell_size);
     // Half a cell into the body from the contact point (the normal points into it), so the surface cells are caught.
     const Vector3d centre = VectorSum_3d(hit->point, VectorScale_3d(hit->normal, cell_size * 0.5f));
-    MatterBody_RemoveInRadius(world, hit->body, centre, radius, hit->normal, MATTER_DEBRIS_KICK * hit->impact_speed);
+    MatterBody_RemoveInRadius(world, hit->body, centre, radius, hit->normal, MATTER_DEBRIS_KICK * hit->impact_speed,
+                              MATTER_BREAK_CHUNKS);
 }
 void MatterSystem_UpdateWorld3d(World2d *world, float dt)
 {
@@ -126,6 +127,53 @@ void MatterSystem_UpdateWorld3d(World2d *world, float dt)
     matter->hit_count = 0;
     // The particles fall under the world's gravity (the 3D world's pull: x, in-plane y, and height down).
     MatterDebris_Step(matter, (Vector3d){w->gravity_x, world->gravity, -world->height_gravity}, dt);
+}
+void MatterSystem_Blast(World2d *world, Vector3d centre, float radius, float speed)
+{
+    World3d *w = world ? world->world3d : NULL;
+    if (!w || !(radius > 0.0f) || !(speed >= 0.0f))
+    {
+        return;
+    }
+    // The bodies in reach, by id: breaking matter adds and removes bodies (renumbering them), so the list is taken
+    // first and each body is fetched again by id afterwards.
+    EntityId ids[MATTER_BLAST_MAX_BODIES];
+    int count = 0;
+    for (int i = 0; i < World3d_BodyCount(w) && count < MATTER_BLAST_MAX_BODIES; i++)
+    {
+        const Body3d *body = &World3d_Bodies(w)[i];
+        const float reach = radius + Body3d_BoundingRadius(body);
+        if (body->id != INVALID_ENTITY_ID && VectorMagnitude_3d(VectorDiff_3d(body->position, centre)) <= reach)
+        {
+            ids[count++] = body->id;
+        }
+    }
+    for (int i = 0; i < count; i++)
+    {
+        // Matter in the sphere is blown off as particles, each flying away from the centre.
+        const Body3d *body = World3d_BodyOfId(ids[i], NULL);
+        if (body && EntityRegistry_GetMatter(ids[i]))
+        {
+            const Vector3d away = VectorNormalize_3d(VectorDiff_3d(body->position, centre));
+            MatterBody_RemoveInRadius(world, ids[i], centre, radius, away, speed, MATTER_BREAK_PULVERISE);
+        }
+        // What is left of the body (gone if the blast took all of it) is thrown away from the centre, less the
+        // further its centre is: full speed at the centre, none at the edge of its reach. Bodies held still (no
+        // inverse mass) stay put.
+        Body3d *left = World3d_BodyOfId(ids[i], NULL);
+        if (!left || left->inv_mass <= 0.0f)
+        {
+            continue;
+        }
+        const Vector3d offset = VectorDiff_3d(left->position, centre);
+        const float distance = VectorMagnitude_3d(offset);
+        const float reach = radius + Body3d_BoundingRadius(left);
+        const float falloff = fmaxf(0.0f, 1.0f - (distance / reach));
+        // Straight at the centre there is no direction away from it: push it upwards.
+        const Vector3d away = (distance > 1e-4f) ? VectorScale_3d(offset, 1.0f / distance) : (Vector3d){0.0f, 0.0f, 1.0f};
+        Body3d_Wake(left);
+        left->linear_velocity = VectorSum_3d(left->linear_velocity, VectorScale_3d(away, speed * falloff));
+    }
 }
 void MatterSystem_Exempt(World2d *world, EntityId id, float seconds)
 {

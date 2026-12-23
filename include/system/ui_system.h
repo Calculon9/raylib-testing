@@ -33,6 +33,7 @@ typedef enum ActiveTool
 	TOOL_NUDGE,      // Nudge tool: a confirmed click adds a random-direction linear impulse.
 	TOOL_CELL_PAINT, // Cell paint tool: a confirmed click marks the cell under the pointer PRESENT.
 	TOOL_SPAWN,      // Spawn tool: a confirmed click places the active prefab into the root world.
+	TOOL_BLAST,      // Blast tool: a confirmed click on a 3D body sets off a blast there (MatterSystem_Blast).
 } ActiveTool;
 
 // Forward declarations keep selection APIs lightweight without pulling full physics/world headers.

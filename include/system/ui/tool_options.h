@@ -6,13 +6,22 @@
 #include "ui/ui.h"
 
 // The tool options card: a small card that opens beside a toolbar tool button on a right-click and holds that tool's
-// settings (tool_options.xml). Today it has the Nudge tool's strength, a slider kept in the settings file
-// (GraphicsSettings.nudge_strength). It is hosted over the game viewport, so it sits to the right of the toolbar and
-// draws over every panel. A press anywhere else, or Esc, closes it. Only one card is open at a time.
+// settings (tool_options.xml). It has one section per tool, and only the right-clicked tool's shows. Each field is a
+// slider over a tool setting kept in the settings file (GraphicsToolSetting, system/graphics_settings.h). It is hosted
+// over the game viewport, so it sits to the right of the toolbar and draws over every panel. A press anywhere else, or
+// Esc, closes it. Only one card is open at a time.
 
-// Open the card beside `anchor` (the button that was right-clicked), or close it when it is already open on that button
-// (a second right-click toggles it). It shows the Nudge options.
-void ToolOptions_OpenNudge(UIElement *anchor);
+// The card's sections, one per tool with settings.
+typedef enum ToolOptionsSection
+{
+    TOOL_OPTIONS_NUDGE = 0, // Strength
+    TOOL_OPTIONS_BLAST,     // Radius and speed
+    TOOL_OPTIONS_COUNT
+} ToolOptionsSection;
+
+// Open the card beside `anchor` (the button that was right-clicked) showing `section`, or close it when it is already
+// open on that button (a second right-click toggles it).
+void ToolOptions_Open(UIElement *anchor, ToolOptionsSection section);
 
 // True while the card is open, and whether `pixel` is over it (input there belongs to the UI).
 bool ToolOptions_IsOpen(void);

@@ -28,6 +28,8 @@ UNIVERSE SYSTEM MODULE
 #include "entities/sun.h"            // SunComponent (the default sun)
 #include "world/tile_catalogue.h" // InitTileCatalogue (data-driven tile palette)
 #include "world/world3d.h" // 3D bodies: picking and dragging
+#include "system/entities/matter_system.h" // MatterSystem_Blast (the Blast tool)
+#include "system/graphics_settings.h"      // The Blast tool's radius and speed
 #include "world/world_renderer3d.h" // UniverseRenderer3d_RenderSunShadow
 #include "world/sun_shadow.h"       // SunShadow_Verify (start-up self-check)
 #include "physics/matter_grid.h"    // MatterGrid_Verify (start-up self-check)
@@ -104,6 +106,25 @@ static BodyDrag g_body_drag = {0};
 static Ray3d PointerRay(Vector2d pixel)
 {
     return Camera_ScreenRay(&G_Universe.camera, pixel, game_viewport.tunnel.dest_to_source_mtx);
+}
+
+// The Blast tool's click: a blast (MatterSystem_Blast) where the pointer's ray first meets a 3D body, in that body's
+// world (the ray's t names the same point in source and world-local space, World3d_PickBody). A click that meets no
+// body does nothing. The blast is one undo step.
+static void BlastAtPixel(Vector2d pixel)
+{
+    const Ray3d ray = PointerRay(pixel);
+    float t = 0.0f;
+    World2d *world = NULL;
+    Ray3d local;
+    const EntityId id = World3d_PickBody(&G_Universe, ray, &t);
+    if (id == INVALID_ENTITY_ID || !World3d_BodyOfId(id, &world) || !World3d_RayToLocal(world, ray, &local))
+    {
+        return;
+    }
+    Undo_NoteEdit();
+    const float *tools = GraphicsSettings_Get()->tools; // The tool's radius and speed (its right-click card)
+    MatterSystem_Blast(world, Ray3d_PointAt(local, t), tools[GRAPHICS_TOOL_BLAST_RADIUS], tools[GRAPHICS_TOOL_BLAST_SPEED]);
 }
 
 // Arm a drag of the selected 3D body ody_id grabbed under pixel. False when it is not a body or the grab point
@@ -872,6 +893,10 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             g_game_press.select_ref.kind == TARGET_KIND_ENTITY)
         {
             Toolbar_ApplyNudgeToEntity(g_game_press.select_ref.as.entity);
+        }
+        else if (tool_click && UIState_GetActiveTool() == TOOL_BLAST)
+        {
+            BlastAtPixel(mouse_pixel_coords);
         }
         else if (tool_click && UIState_GetActiveTool() == TOOL_CELL_PAINT)
         {

@@ -29,7 +29,13 @@ layers draw; this module only remembers the choices.
 #define KEY_RENDER_SCALE "render_scale"
 #define KEY_MIN_LINE_WIDTH "min_line_width"
 #define KEY_LOOK_SPEED "look_speed"
-#define KEY_NUDGE_STRENGTH "nudge_strength"
+// The editor tools' settings, indexed by GraphicsToolSetting: settings-file key, range and default (the defaults must
+// match s_settings.tools below).
+static const GraphicsToolSettingInfo s_tool_settings[GRAPHICS_TOOL_SETTING_COUNT] = {
+    [GRAPHICS_TOOL_NUDGE_STRENGTH] = {"nudge_strength", 0.5f, 50.0f, 6.0f},
+    [GRAPHICS_TOOL_BLAST_RADIUS] = {"blast_radius", 0.05f, 3.0f, 0.35f},
+    [GRAPHICS_TOOL_BLAST_SPEED] = {"blast_speed", 0.0f, 50.0f, 6.0f},
+};
 #define KEY_WINDOW "window"
 
 // Each window mode's settings-file name and InitWindow size (0 x 0 = the monitor's size), indexed by GraphicsWindowMode.
@@ -54,7 +60,7 @@ static GraphicsSettings s_settings = {.window_mode = GRAPHICS_WINDOW_1800X900,
                                       .min_line_width = 1.0f,
                                       .effects = STYLE_INDEX_OFF,
                                       .look_speed = 1.0f,
-                                      .nudge_strength = GRAPHICS_NUDGE_STRENGTH_DEFAULT};
+                                      .tools = {6.0f, 0.35f, 6.0f}}; // s_tool_settings' defaults, in order
 
 // The restart-only values the window was created with (set by GraphicsSettings_ApplyWindowFlags).
 static bool s_window_msaa = true;
@@ -104,14 +110,15 @@ static float ClampLookSpeed(float look_speed)
     }
     return fminf(fmaxf(look_speed, GRAPHICS_LOOK_SPEED_MIN), GRAPHICS_LOOK_SPEED_MAX);
 }
-// Clamp the Nudge strength into [MIN, MAX]; a non-number gives the default.
-static float ClampNudgeStrength(float nudge_strength)
+// Clamp a tool setting into its range; a non-number gives its default.
+static float ClampToolSetting(GraphicsToolSetting setting, float value)
 {
-    if (!isfinite(nudge_strength))
+    const GraphicsToolSettingInfo *info = &s_tool_settings[setting];
+    if (!isfinite(value))
     {
-        return GRAPHICS_NUDGE_STRENGTH_DEFAULT;
+        return info->default_value;
     }
-    return fminf(fmaxf(nudge_strength, GRAPHICS_NUDGE_STRENGTH_MIN), GRAPHICS_NUDGE_STRENGTH_MAX);
+    return fminf(fmaxf(value, info->minimum), info->maximum);
 }
 
 // Apply the live effects for the chosen style: the style's own preset when it names one, else the chosen preset.
@@ -142,7 +149,10 @@ static void SaveSettings(void)
     cJSON_AddNumberToObject(root, KEY_RENDER_SCALE, s_settings.render_scale);
     cJSON_AddNumberToObject(root, KEY_MIN_LINE_WIDTH, s_settings.min_line_width);
     cJSON_AddNumberToObject(root, KEY_LOOK_SPEED, s_settings.look_speed);
-    cJSON_AddNumberToObject(root, KEY_NUDGE_STRENGTH, s_settings.nudge_strength);
+    for (int i = 0; i < GRAPHICS_TOOL_SETTING_COUNT; i++)
+    {
+        cJSON_AddNumberToObject(root, s_tool_settings[i].key, s_settings.tools[i]);
+    }
 
     char *text = cJSON_Print(root); // Formatted, so the file is easy to read and edit by hand
     if (!text || !FS_WriteFileText(GRAPHICS_SETTINGS_PATH, text))
@@ -177,7 +187,6 @@ void GraphicsSettings_Load(void)
         const cJSON *render_scale = cJSON_GetObjectItemCaseSensitive(root, KEY_RENDER_SCALE);
         const cJSON *min_line_width = cJSON_GetObjectItemCaseSensitive(root, KEY_MIN_LINE_WIDTH);
         const cJSON *look_speed = cJSON_GetObjectItemCaseSensitive(root, KEY_LOOK_SPEED);
-        const cJSON *nudge_strength = cJSON_GetObjectItemCaseSensitive(root, KEY_NUDGE_STRENGTH);
         const cJSON *window = cJSON_GetObjectItemCaseSensitive(root, KEY_WINDOW);
         // The window mode is stored by name; an unknown name keeps the default.
         for (int mode = 0; cJSON_IsString(window) && mode < GRAPHICS_WINDOW_MODE_COUNT; mode++)
@@ -222,9 +231,13 @@ void GraphicsSettings_Load(void)
         {
             s_settings.look_speed = ClampLookSpeed((float)look_speed->valuedouble);
         }
-        if (cJSON_IsNumber(nudge_strength))
+        for (int i = 0; i < GRAPHICS_TOOL_SETTING_COUNT; i++)
         {
-            s_settings.nudge_strength = ClampNudgeStrength((float)nudge_strength->valuedouble);
+            const cJSON *tool = cJSON_GetObjectItemCaseSensitive(root, s_tool_settings[i].key);
+            if (cJSON_IsNumber(tool))
+            {
+                s_settings.tools[i] = ClampToolSetting((GraphicsToolSetting)i, (float)tool->valuedouble);
+            }
         }
     }
     cJSON_Delete(root); // Safe on NULL
@@ -392,14 +405,22 @@ void GraphicsSettings_SetLookSpeed(float look_speed)
     SaveSettings();
 }
 
-void GraphicsSettings_SetNudgeStrength(float nudge_strength)
+const GraphicsToolSettingInfo *GraphicsSettings_ToolSettingInfo(GraphicsToolSetting setting)
 {
-    nudge_strength = ClampNudgeStrength(nudge_strength);
-    if (s_settings.nudge_strength == nudge_strength)
+    return ((int)setting >= 0 && setting < GRAPHICS_TOOL_SETTING_COUNT) ? &s_tool_settings[setting] : NULL;
+}
+void GraphicsSettings_SetTool(GraphicsToolSetting setting, float value)
+{
+    if ((int)setting < 0 || setting >= GRAPHICS_TOOL_SETTING_COUNT)
     {
         return;
     }
-    s_settings.nudge_strength = nudge_strength; // Read by the Nudge tool on every click
+    value = ClampToolSetting(setting, value);
+    if (s_settings.tools[setting] == value)
+    {
+        return;
+    }
+    s_settings.tools[setting] = value; // Read by the tool on every use
     SaveSettings();
 }
 

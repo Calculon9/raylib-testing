@@ -10,10 +10,11 @@ the toolbar, outside the toolbar's own narrow viewport.
 **********************************************************************************************/
 #include "system/ui/tool_options.h"
 
+#include <stdio.h>  // snprintf (the title)
 #include <string.h>
 #include "raylib.h" // IsKeyPressed / SetExitKey (Esc closes the card instead of the game)
 #include "common/log.h"
-#include "system/graphics_settings.h" // The Nudge strength it edits
+#include "system/graphics_settings.h" // The tool settings it edits (GraphicsToolSetting)
 #include "system/ui/panel_shared.h"
 #include "system/ui/ui_loader.h"
 #include "system/ui_palette.h"
@@ -28,38 +29,67 @@ static UIElement *s_anchor = NULL;    // The button it is open on (NULL while cl
 static UIElement *s_closed_anchor = NULL;
 // Gap in pixels between the button and the card.
 #define TOOL_OPTIONS_GAP_PX 4.0f
+// Prefix of the card's binding names: "tool." then a tool setting's settings-file key (GraphicsToolSettingInfo.key).
+#define TOOL_OPTIONS_BINDING_PREFIX "tool."
 
-// The Nudge strength field's binding: read and write the setting (the setter clamps it, and the field re-reads the
-// clamped value).
-static BindingValue ToolOptions_QueryNudge(int key)
+// Each section of the card: its markup id and its title.
+static const struct
 {
-    (void)key;
-    return (BindingValue){.type = BIND_FLOAT, .as.f = GraphicsSettings_Get()->nudge_strength};
+    const char *id;
+    const char *title;
+} s_sections[TOOL_OPTIONS_COUNT] = {
+    [TOOL_OPTIONS_NUDGE] = {"tool_options_nudge", "NUDGE"}, // Upper case, as the loader writes title labels
+    [TOOL_OPTIONS_BLAST] = {"tool_options_blast", "BLAST"},
+};
+// Each setting's field (markup id), made a slider over the setting's range when the card is built.
+static const struct
+{
+    const char *id;
+    GraphicsToolSetting setting;
+} s_fields[] = {
+    {"nudge_strength", GRAPHICS_TOOL_NUDGE_STRENGTH},
+    {"blast_radius", GRAPHICS_TOOL_BLAST_RADIUS},
+    {"blast_speed", GRAPHICS_TOOL_BLAST_SPEED},
+};
+static UIElement *s_section_elements[TOOL_OPTIONS_COUNT]; // The sections (one shown at a time)
+static UIElement *s_title = NULL;                         // The card's title
+
+// A setting field's binding: read and write the tool setting its key names (the setter clamps the value, and the field
+// re-reads the clamped value).
+static BindingValue ToolOptions_Query(int key)
+{
+    return (BindingValue){.type = BIND_FLOAT, .as.f = GraphicsSettings_Get()->tools[key]};
 }
 
-static bool ToolOptions_WriteNudge(int key, BindingValue value)
+static bool ToolOptions_Write(int key, BindingValue value)
 {
-    (void)key;
     if (value.type != BIND_FLOAT)
     {
         return false; // Reject: the field reverts.
     }
-    GraphicsSettings_SetNudgeStrength(value.as.f);
+    GraphicsSettings_SetTool((GraphicsToolSetting)key, value.as.f);
     return true;
 }
 
-// Resolve the card's binding names (only "nudge.strength"); anything else is unresolved.
+// Resolve the card's binding names, "tool.<setting key>" for each tool setting; anything else is unresolved.
 static UIBinding ToolOptions_ResolveBinding(const char *binding_string, UILoaderContext *ctx)
 {
     (void)ctx;
-    if (binding_string && !strcmp(binding_string, "nudge.strength"))
+    const size_t prefix_length = strlen(TOOL_OPTIONS_BINDING_PREFIX);
+    if (binding_string && !strncmp(binding_string, TOOL_OPTIONS_BINDING_PREFIX, prefix_length))
     {
-        return (UIBinding){
-            .kind = UI_BIND_SRC_QUERY,
-            .query = ToolOptions_QueryNudge,
-            .value_type = BIND_FLOAT,
-            .write = ToolOptions_WriteNudge,
-        };
+        for (int i = 0; i < GRAPHICS_TOOL_SETTING_COUNT; i++)
+        {
+            if (!strcmp(binding_string + prefix_length, GraphicsSettings_ToolSettingInfo((GraphicsToolSetting)i)->key))
+            {
+                return (UIBinding){.kind = UI_BIND_SRC_QUERY,
+                                   .query = ToolOptions_Query,
+                                   .query_key = i,
+                                   .value_type = BIND_FLOAT,
+                                   .write = ToolOptions_Write,
+                                   .write_key = i};
+            }
+        }
     }
     return (UIBinding){.kind = UI_BIND_SRC_NONE};
 }
@@ -70,11 +100,16 @@ static void ToolOptions_FreeHost(void)
     ViewHostSystem *host = s_host;
     s_host = NULL;
     s_card = NULL;
+    s_title = NULL;
+    for (int i = 0; i < TOOL_OPTIONS_COUNT; i++)
+    {
+        s_section_elements[i] = NULL;
+    }
     ViewHostSystem_Destroy(host); // NULL-safe
 }
 
 // Build the host over the game viewport (once): load the markup, re-parent it under a transparent, hidden root and make
-// the strength field a slider over its range. False when the markup cannot be loaded.
+// each setting field a slider over its setting's range. False when the markup cannot be loaded or lacks an element.
 static bool ToolOptions_EnsureHost(void)
 {
     if (s_host)
@@ -100,21 +135,35 @@ static bool ToolOptions_EnsureHost(void)
     AddElementToTree(markup, s_host->root);
 
     s_card = PanelShared_Find(markup, "ToolOptions", "tool_options_card");
-    UIElement *strength = PanelShared_Find(markup, "ToolOptions", "nudge_strength");
-    if (!s_card || !strength)
+    s_title = PanelShared_Find(markup, "ToolOptions", "tool_options_title");
+    bool complete = s_card && s_title;
+    for (int i = 0; i < TOOL_OPTIONS_COUNT; i++)
+    {
+        s_section_elements[i] = PanelShared_Find(markup, "ToolOptions", s_sections[i].id);
+        complete = complete && s_section_elements[i];
+    }
+    if (!complete)
     {
         ToolOptions_FreeHost();
         return false;
     }
     s_card->is_draggable = false;
-    if (strength->data.textbox.binding)
+    for (size_t i = 0; i < sizeof s_fields / sizeof s_fields[0]; i++)
     {
-        strength->data.textbox.binding->precision = 1; // One decimal: 6.0
+        UIElement *field = PanelShared_Find(markup, "ToolOptions", s_fields[i].id);
+        const GraphicsToolSettingInfo *info = GraphicsSettings_ToolSettingInfo(s_fields[i].setting);
+        if (!field || !info)
+        {
+            continue; // Logged by PanelShared_Find; the rest of the card still works
+        }
+        if (field->data.textbox.binding)
+        {
+            field->data.textbox.binding->precision = 2; // Two decimals: 0.35, 6.00
+        }
+        // A slider across the setting's range; no toggle (a click types a value), neutral at the low end.
+        UIElement_ConfigureSlider(field, (UISlider){.minimum = info->minimum, .maximum = info->maximum,
+                                                    .neutral = info->minimum});
     }
-    // A slider across the setting's range; no toggle (a click types a value), neutral at the low end.
-    UIElement_ConfigureSlider(strength, (UISlider){.minimum = GRAPHICS_NUDGE_STRENGTH_MIN,
-                                                   .maximum = GRAPHICS_NUDGE_STRENGTH_MAX,
-                                                   .neutral = GRAPHICS_NUDGE_STRENGTH_MIN});
     return true;
 }
 
@@ -141,9 +190,9 @@ static void ToolOptions_PlaceAt(Vector2d position)
     UpdateUISpace(s_host->root, s_host->seed_box);
 }
 
-void ToolOptions_OpenNudge(UIElement *anchor)
+void ToolOptions_Open(UIElement *anchor, ToolOptionsSection section)
 {
-    if (!anchor)
+    if (!anchor || (int)section < 0 || section >= TOOL_OPTIONS_COUNT)
     {
         return;
     }
@@ -166,6 +215,12 @@ void ToolOptions_OpenNudge(UIElement *anchor)
     {
         return;
     }
+    // Only this tool's section shows, under its title.
+    for (int i = 0; i < TOOL_OPTIONS_COUNT; i++)
+    {
+        SetEnabledState(s_section_elements[i], i == (int)section);
+    }
+    snprintf(s_title->data.label.text.string, sizeof s_title->data.label.text.string, "%s", s_sections[section].title);
     // Beside the button: its right edge in window pixels, in the host's local coordinates (through the viewport, as the
     // popup menu places itself).
     const UIBox box = anchor->screen_box;

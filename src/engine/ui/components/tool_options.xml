@@ -1,9 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- The tool options card (tool_options.c): a small card that opens beside a toolbar tool button on a right-click and -->
-<!-- holds that tool's settings. It is hosted over the game viewport, so it sits to the right of the toolbar. Today -->
-<!-- it has one row, the Nudge tool's strength: the speed (units per second) one nudge adds to a body. The field is a -->
-<!-- slider (drag to scrub, Ctrl+wheel to nudge the value, click or double-click to type a value). -->
+<!-- holds that tool's settings. It is hosted over the game viewport, so it sits to the right of the toolbar. It has  -->
+<!-- one section per tool; only the right-clicked tool's section is shown (a disabled element takes no space). Every  -->
+<!-- field is a slider over its setting's range (drag to scrub, Ctrl+wheel to nudge the value, click to type a value); -->
+<!-- the bindings name the settings (GraphicsToolSetting, kept in settings.json).                                     -->
 <Container id="tool_options_card" style="card" size="260,0" width="fixed" height="hug">
-    <Label id="tool_options_title" text="Nudge" style="title" />
-    <TextField id="nudge_strength" label="Strength" type="float" io="safe" unit="u/s" binding="nudge.strength" />
+    <Label id="tool_options_title" text="" style="title" />
+    <!-- Nudge: the speed one nudge adds to a body. -->
+    <Container id="tool_options_nudge" layout="stack" width="fill" height="hug" padding="0">
+        <TextField id="nudge_strength" label="Strength" type="float" io="safe" unit="u/s" binding="tool.nudge_strength" />
+    </Container>
+    <!-- Blast: the sphere's radius, and the speed it throws matter and bodies at. -->
+    <Container id="tool_options_blast" layout="stack" width="fill" height="hug" padding="0">
+        <TextField id="blast_radius" label="Radius" type="float" io="safe" unit="u" binding="tool.blast_radius" />
+        <TextField id="blast_speed" label="Speed" type="float" io="safe" unit="u/s" binding="tool.blast_speed" />
+    </Container>
 </Container>

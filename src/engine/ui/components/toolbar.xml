@@ -21,6 +21,9 @@
         <!-- = Toolbar_ScrollCyclePrefab, wired by id in InitToolbar). The prefab identity is read out in -->
         <!-- the always-present detail/info strips (the spawn glyph stays generic). -->
         <Button id="tool_spawn" type="simple" surface="inactive" binding="tool.spawn" action="tool-spawn" hint="Spawn tool | Wheel: cycle prefab" size="icon" />
+        <!-- CLICK toggles the tool; while it is active, a click on a 3D body sets off a blast at that point: matter -->
+        <!-- cells in reach are blown off as flying voxels and bodies in reach are thrown outward. -->
+        <Button id="tool_blast" type="simple" surface="inactive" binding="tool.blast" action="tool-blast" hint="Blast: click a 3D body | Right-click: options" size="icon" />
     </Container>
     <!-- File group: momentary quick-slot Save / Load (saves/quicksave.json, also Ctrl+S / Ctrl+O). -->
     <!-- binding="file.*" is a constant-off query so the buttons take the standard INACTIVE tile and -->

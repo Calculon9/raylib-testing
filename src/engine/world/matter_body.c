@@ -505,7 +505,8 @@ static bool FetchMatter(struct World2d *world, EntityId id, Body3d **out_body, M
     *out_substance = matter->substance;
     return true;
 }
-int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centre, float radius, Vector3d outward, float kick)
+int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centre, float radius, Vector3d outward, float kick,
+                              MatterBreakMode mode)
 {
     Body3d *body;
     MatterGrid *grid;
@@ -595,8 +596,34 @@ int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centr
             }
         }
     }
-    // The removed matter: a group of 1 to 3 cells is particles, a larger one a debris body.
-    if (labels)
+    // The removed matter. A blast pulverises it: every cell is a particle flying straight away from the centre (its own
+    // direction from the blast to the cell). An impact groups it: a group of 1 to 3 cells is particles, a larger one a
+    // debris body.
+    if (mode == MATTER_BREAK_PULVERISE)
+    {
+        MatterWorld3d *matter = &world->world3d->matter;
+        for (int z = 0; z < taken->dim_z; z++)
+        {
+            for (int y = 0; y < taken->dim_y; y++)
+            {
+                for (int x = 0; x < taken->dim_x; x++)
+                {
+                    if (taken->cells[MatterGrid_Index(taken, x, y, z)])
+                    {
+                        const Vector3d away = VectorDiff_3d(BodyToWorld(&parent, CellCentre(taken, x, y, z)), centre);
+                        const float length = VectorMagnitude_3d(away);
+                        EmitParticle(matter, &parent, taken, x, y, z,
+                                     (length > 1e-5f) ? VectorScale_3d(away, 1.0f / length) : outward, kick);
+                    }
+                }
+            }
+        }
+        if (labels)
+        {
+            Deallocate((void **)&labels, (size_t)cell_count * sizeof(int));
+        }
+    }
+    else if (labels)
     {
         const int clump_count = MatterGrid_LabelIslands(taken, labels);
         if (clump_count > 0)
