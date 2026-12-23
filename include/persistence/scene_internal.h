@@ -192,6 +192,7 @@ typedef struct MatterComponentParams
     Vector3d origin;
     int dim_x, dim_y, dim_z;
     const cJSON *runs; // Alternating empty and matter run lengths, from empty, x fastest
+    uint32_t break_count; // MatterComponent.break_count ("breaks"; 0 when absent)
 } MatterComponentParams;
 // Parsed components of one entity. Cross references hold SAVED ids until SceneComponentCodec_Attach remaps them.
 typedef struct SceneComponentSet

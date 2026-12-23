@@ -1,6 +1,7 @@
 #ifndef MATTER_COMPONENT_H
 #define MATTER_COMPONENT_H
 #include <stdbool.h>
+#include <stdint.h>              // uint32_t (break_count)
 #include "physics/matter_grid.h" // MatterGridId
 #include "entities/substance.h"  // Substance
 // Matter component: makes a 3D body a MATTER body. Its cells (a MatterGrid, physics/matter_grid.h) are the single
@@ -15,6 +16,9 @@ typedef struct MatterComponent
 {
     MatterGridId grid;   // The body's cells
     Substance substance; // What the matter is made of
+    // Breaks the body has had. It seeds the next break's randomness (with the cell count), and it is saved with the
+    // body (so in undo steps too): undo a break and repeat it, and it breaks the same way.
+    uint32_t break_count;
 } MatterComponent;
 // Whether the component names a grid that exists and holds a valid substance.
 bool MatterComponent_IsValid(const MatterComponent *component);

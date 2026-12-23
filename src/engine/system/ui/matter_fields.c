@@ -22,6 +22,7 @@ typedef enum MatterField
     MATTER_FIELD_BRITTLENESS,
     MATTER_FIELD_COHESION,
     MATTER_FIELD_MELTING_POINT,
+    MATTER_FIELD_VARIATION,
     MATTER_FIELD_NEW_CELL_SIZE // The cell size the next conversion uses (not a body's value)
 } MatterField;
 // The cell size the next CONVERT uses (panel state, kept across selections).
@@ -74,6 +75,8 @@ static BindingValue MatterFields_Query(int key)
         return (BindingValue){.type = BIND_FLOAT, .as.f = matter->substance.cohesion};
     case MATTER_FIELD_MELTING_POINT:
         return (BindingValue){.type = BIND_FLOAT, .as.f = matter->substance.melting_point};
+    case MATTER_FIELD_VARIATION:
+        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->substance.variation};
     default:
         return (BindingValue){.type = BIND_NONE};
     }
@@ -137,6 +140,9 @@ static bool MatterFields_Write(int key, BindingValue value)
     case MATTER_FIELD_MELTING_POINT:
         substance.melting_point = value.as.f;
         break;
+    case MATTER_FIELD_VARIATION:
+        substance.variation = value.as.f;
+        break;
     default:
         return false;
     }
@@ -163,6 +169,7 @@ UIBinding MatterFields_ResolveBinding(const char *binding_string)
         {"sm.matter.brittleness", MATTER_FIELD_BRITTLENESS, BIND_FLOAT},
         {"sm.matter.cohesion", MATTER_FIELD_COHESION, BIND_FLOAT},
         {"sm.matter.melting_point", MATTER_FIELD_MELTING_POINT, BIND_FLOAT},
+        {"sm.matter.variation", MATTER_FIELD_VARIATION, BIND_FLOAT},
         {"sm.matter.new_cell_size", MATTER_FIELD_NEW_CELL_SIZE, BIND_FLOAT},
     };
     for (size_t i = 0; binding_string && i < sizeof bindings / sizeof bindings[0]; i++)

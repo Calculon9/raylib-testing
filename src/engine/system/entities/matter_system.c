@@ -95,8 +95,10 @@ static void ApplyHit(World2d *world, const MatterHit *hit)
     radius = fminf(radius, (float)MATTER_MAX_RADIUS_CELLS * cell_size);
     // Half a cell into the body from the contact point (the normal points into it), so the surface cells are caught.
     const Vector3d centre = VectorSum_3d(hit->point, VectorScale_3d(hit->normal, cell_size * 0.5f));
+    // Harder hits break finer: the severity grows with each multiple of the harmless speed the impact is over it.
+    const float severity = MATTER_IMPACT_SEVERITY * fmaxf(0.0f, (hit->impact_speed / MATTER_HIT_MIN_SPEED) - 1.0f);
     MatterBody_RemoveInRadius(world, hit->body, centre, radius, hit->normal, MATTER_DEBRIS_KICK * hit->impact_speed,
-                              MATTER_BREAK_CHUNKS);
+                              severity);
 }
 void MatterSystem_UpdateWorld3d(World2d *world, float dt)
 {
@@ -150,12 +152,13 @@ void MatterSystem_Blast(World2d *world, Vector3d centre, float radius, float spe
     }
     for (int i = 0; i < count; i++)
     {
-        // Matter in the sphere is blown off as particles, each flying away from the centre.
+        // Matter in the sphere is blown off, pulverised (a blast is far more severe than an impact: mostly single cells
+        // with the odd chip), each piece flying away from the centre.
         const Body3d *body = World3d_BodyOfId(ids[i], NULL);
         if (body && EntityRegistry_GetMatter(ids[i]))
         {
             const Vector3d away = VectorNormalize_3d(VectorDiff_3d(body->position, centre));
-            MatterBody_RemoveInRadius(world, ids[i], centre, radius, away, speed, MATTER_BREAK_PULVERISE);
+            MatterBody_RemoveInRadius(world, ids[i], centre, radius, away, speed, MATTER_BLAST_SEVERITY);
         }
         // What is left of the body (gone if the blast took all of it) is thrown away from the centre, less the
         // further its centre is: full speed at the centre, none at the edge of its reach. Bodies held still (no

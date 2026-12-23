@@ -48,7 +48,7 @@ _Static_assert(sizeof(MaterialComponent) == 136, "MaterialComponent changed: upd
 _Static_assert(sizeof(AmbienceComponent) == 8, "AmbienceComponent changed: update the scene codec");
 _Static_assert(sizeof(SunComponent) == 16, "SunComponent changed: update the scene codec");
 _Static_assert(sizeof(MeshComponent) == 48, "MeshComponent changed: update the scene codec");
-_Static_assert(sizeof(MatterComponent) == 24, "MatterComponent changed: update the scene codec");
+_Static_assert(sizeof(MatterComponent) == 32, "MatterComponent changed: update the scene codec");
 
 // Outcome of parsing one component object.
 typedef enum SceneParseResult
@@ -974,7 +974,8 @@ static bool Scene_BindMesh(SceneLoadCtx *ctx, SceneComponentSet *set, EntityComp
 //----------------------------------------------------------------------------------
 // Matter
 //----------------------------------------------------------------------------------
-// Write a matter body: its cell size, grid origin and dimensions, the cells as run lengths and its substance. The cells
+// Write a matter body: its cell size, grid origin and dimensions, the cells as run lengths, its substance and its break
+// count ("breaks", which seeds its next break, so a scene and an undo step break the same way again). The cells
 // are run-length encoded over the linear cell index (x fastest, then y, then z) as alternating run lengths of empty and
 // matter cells, starting with empty (so a grid that starts with matter begins with a 0), which keeps a solid block to a
 // few numbers. The body's collider is derived from the cells, so it is not saved.
@@ -1020,7 +1021,9 @@ static void Scene_WriteMatter(SceneWriteCtx *ctx, const void *data)
     SceneWrite_Float(ctx, substance->cohesion);
     SceneWrite_Printf(ctx, ",\"melting_point\":");
     SceneWrite_Float(ctx, substance->melting_point);
-    SceneWrite_Printf(ctx, "}}");
+    SceneWrite_Printf(ctx, ",\"variation\":");
+    SceneWrite_Float(ctx, substance->variation);
+    SceneWrite_Printf(ctx, "},\"breaks\":%u}", (unsigned)matter->break_count);
 }
 // Parse a matter body into its params without allocating: the cell size, origin and dimensions are checked against the
 // grid's limits, the runs must be whole numbers that add up to the dimensions' cell count with at least one matter cell,
@@ -1060,7 +1063,13 @@ static SceneParseResult Scene_ParseMatter(SceneLoadCtx *ctx, const cJSON *json, 
         SCENE_REQUIRE(SceneJson_Float(substance, "brittleness", &s->brittleness, s->brittleness));
         SCENE_REQUIRE(SceneJson_Float(substance, "cohesion", &s->cohesion, s->cohesion));
         SCENE_REQUIRE(SceneJson_Float(substance, "melting_point", &s->melting_point, s->melting_point));
+        SCENE_REQUIRE(SceneJson_Float(substance, "variation", &s->variation, s->variation));
     }
+    // The breaks so far (a missing key, as in scenes saved before it existed, is 0): a whole number.
+    const cJSON *breaks = SceneJson_Item(json, "breaks");
+    SCENE_REQUIRE(!breaks || (cJSON_IsNumber(breaks) && breaks->valuedouble >= 0.0 &&
+                              breaks->valuedouble <= (double)UINT32_MAX && breaks->valuedouble == floor(breaks->valuedouble)));
+    params->break_count = breaks ? (uint32_t)breaks->valuedouble : 0u;
     // The runs: whole, non-negative, summing to the cell count; the odd-numbered ones (the second, fourth, ...) are matter.
     params->runs = SceneJson_Item(json, "runs");
     SCENE_REQUIRE(cJSON_IsArray(params->runs));
@@ -1117,7 +1126,8 @@ static bool Scene_BindMatter(SceneLoadCtx *ctx, SceneComponentSet *set, EntityCo
         }
         index++;
     }
-    component->data.matter = (MatterComponent){.grid = id, .substance = params->substance};
+    component->data.matter =
+        (MatterComponent){.grid = id, .substance = params->substance, .break_count = params->break_count};
     return true;
 }
 //----------------------------------------------------------------------------------

@@ -5,6 +5,7 @@ MATTER BODY MODULE (implementation)
 **********************************************************************************************/
 #include "world/matter_body.h"
 #include <math.h>
+#include <stdlib.h> // qsort (the fragmentation's visiting order)
 #include "common/log.h"
 #include "entities/entity_registry.h" // The matter and mesh components
 #include "memory/cmemory.h"           // TryAllocateBytes / Deallocate (the removal's scratch arrays)
@@ -343,14 +344,29 @@ static void EmitParticle(MatterWorld3d *matter, const Body3d *parent, const Matt
     particle.colour = parent->fill_colour;
     MatterDebris_PushParticle(matter, &particle);
 }
+// The direction debris at `point` flies in: away from the break's `centre`, bent towards `outward` (both world-local;
+// the sum of the two unit directions, made unit). `outward` alone when the point is at the centre.
+static Vector3d AwayFrom(Vector3d point, Vector3d centre, Vector3d outward)
+{
+    const Vector3d offset = VectorDiff_3d(point, centre);
+    const float distance = VectorMagnitude_3d(offset);
+    if (distance < 1e-5f)
+    {
+        return outward;
+    }
+    const Vector3d sum = VectorSum_3d(VectorScale_3d(offset, 1.0f / distance), outward);
+    const float length = VectorMagnitude_3d(sum);
+    return (length > 1e-5f) ? VectorScale_3d(sum, 1.0f / length) : outward;
+}
 // Make a new matter body of the cells of grid `grid_id` (in the parent's body axes, as MatterGrid_Extract leaves them),
 // which it takes over. It copies the parent's pose, colours, flags (STATIC and PINNED cleared, so a piece cut from an
-// anchored body falls), friction and the rest, and the substance and `look` (the parent's MaterialComponent, or NULL). It
+// anchored body falls), friction and the rest, the substance, `break_count`, and `look` (the parent's MaterialComponent, or NULL). It
 // moves as the parent does at its own centre, plus `extra_velocity`. The collider and mass come from MatterBody_Rebuild.
 // Returns the new id, or INVALID_ENTITY_ID (the grid still the caller's, nothing added) on failure. The world's bodies
 // grow, so Body3d pointers into it are stale afterwards.
 static EntityId SpawnFromCells(struct World2d *world, const Body3d *parent, const Substance *substance,
-                               const MaterialComponent *look, MatterGridId grid_id, Vector3d extra_velocity)
+                               uint32_t break_count, const MaterialComponent *look, MatterGridId grid_id,
+                               Vector3d extra_velocity)
 {
     const MatterGrid *grid = MatterGrid_Get(grid_id);
     if (!grid)
@@ -379,7 +395,7 @@ static EntityId SpawnFromCells(struct World2d *world, const Body3d *parent, cons
     {
         return INVALID_ENTITY_ID;
     }
-    const MatterComponent component = {.grid = grid_id, .substance = *substance};
+    const MatterComponent component = {.grid = grid_id, .substance = *substance, .break_count = break_count};
     Body3d *body = World3d_BodyOfId(id, NULL);
     if (!body || !EntityRegistry_AttachMatter(id, &component) || !MatterBody_Rebuild(body))
     {
@@ -397,11 +413,13 @@ static EntityId SpawnFromCells(struct World2d *world, const Body3d *parent, cons
 // is the one that stays (its number is returned; nothing is done to it); otherwise every group is dealt with and 0 is
 // returned. A group of fewer than MATTER_MIN_BODY_CELLS cells (or any group once `debris_ids`, when given, holds
 // MATTER_MAX_DEBRIS_BODIES) becomes particles; a larger one becomes a new matter body (SpawnFromCells), whose id is added
-// to `debris_ids` when that is not NULL. Matter pushed with `kick` flies along `outward`; a spawn that fails falls back to
-// particles. The caller removes the groups from the parent's grid.
-static int SplitRegions(struct World2d *world, const Body3d *parent, const Substance *substance, const MaterialComponent *look,
-                        const MatterGrid *source, const int *labels, int label_count, bool keep_largest, Vector3d outward,
-                        float kick, EntityId *debris_ids, int *debris_count)
+// to `debris_ids` when that is not NULL; new bodies carry `break_count`. Matter pushed with `kick` flies away from the
+// break's `centre` (world-local), bent towards `outward` (AwayFrom); a spawn that fails falls back to particles. The
+// caller removes the groups from the parent's grid.
+static int SplitRegions(struct World2d *world, const Body3d *parent, const Substance *substance, uint32_t break_count,
+                        const MaterialComponent *look, const MatterGrid *source, const int *labels, int label_count,
+                        bool keep_largest, Vector3d centre, Vector3d outward, float kick, EntityId *debris_ids,
+                        int *debris_count)
 {
     const int cell_count = MatterGrid_CellCount(source);
     int *decision = (int *)TryAllocateBytes((size_t)(label_count + 1) * sizeof(int)); // Cell count, then the decision
@@ -458,7 +476,9 @@ static int SplitRegions(struct World2d *world, const Body3d *parent, const Subst
         EntityId id = INVALID_ENTITY_ID;
         if (extracted_grid)
         {
-            id = SpawnFromCells(world, parent, substance, look, extracted, VectorScale_3d(outward, kick));
+            const Vector3d at = BodyToWorld(parent, GridCentroid(extracted_grid));
+            id = SpawnFromCells(world, parent, substance, break_count, look, extracted,
+                                VectorScale_3d(AwayFrom(at, centre, outward), kick));
         }
         if (id == INVALID_ENTITY_ID)
         {
@@ -480,13 +500,166 @@ static int SplitRegions(struct World2d *world, const Body3d *parent, const Subst
                 const int label = labels[MatterGrid_Index(source, x, y, z)];
                 if (label > 0 && decision[label] == REGION_PARTICLES)
                 {
-                    EmitParticle(matter, parent, source, x, y, z, outward, kick);
+                    const Vector3d at = BodyToWorld(parent, CellCentre(source, x, y, z));
+                    EmitParticle(matter, parent, source, x, y, z, AwayFrom(at, centre, outward), kick);
                 }
             }
         }
     }
     Deallocate((void **)&decision, (size_t)(label_count + 1) * sizeof(int));
     return keep;
+}
+// ---- Fragmentation (see matter_body.h) -----------------------------------------------------------------------------
+// Fragmentation tries this many times, each with fragments MATTER_FRAGMENT_ENLARGE times larger, to fit the particles a
+// world keeps.
+#define MATTER_FRAGMENT_ATTEMPTS 4
+#define MATTER_FRAGMENT_ENLARGE 1.6f
+// One matter cell in the fragmentation's visiting order: its index and the hashed key it is sorted by.
+typedef struct FragmentOrder
+{
+    float key;
+    int index;
+} FragmentOrder;
+// qsort order of two FragmentOrder entries: by key, then by index (so equal keys still sort the same everywhere).
+static int CompareFragmentOrder(const void *a, const void *b)
+{
+    const FragmentOrder *first = (const FragmentOrder *)a;
+    const FragmentOrder *second = (const FragmentOrder *)b;
+    if (first->key != second->key)
+    {
+        return (first->key < second->key) ? -1 : 1;
+    }
+    return (first->index > second->index) - (first->index < second->index);
+}
+// The x, y, z of cell `index` of `grid` (x fastest).
+static void CellCoords(const MatterGrid *grid, int index, int *x, int *y, int *z)
+{
+    *x = index % grid->dim_x;
+    *y = (index / grid->dim_x) % grid->dim_y;
+    *z = index / (grid->dim_x * grid->dim_y);
+}
+// Cut the matter of `grid` into fragments, labelled 1 .. n in `labels` (one per cell, 0 for an empty one), and return n.
+// The cells are visited in an order shuffled by `seed` (a fixed order would grow every fragment the same way along the
+// lattice). Each cell not yet in a fragment starts one, which flood-fills (through faces, over `queue`) every unclaimed
+// cell whose centre lies within half the fragment size of the starting cell's, so a fragment is always connected. That
+// size is `size` at `centre` (body axes), growing to (1 + MATTER_FRAGMENT_GROWTH) times it at `radius` and beyond, varied
+// by +-variation/2 from the starting cell's hash; never under one cell. `order` and `queue` hold one entry per cell.
+static int FragmentCells(const MatterGrid *grid, Vector3d centre, float radius, float size, float variation,
+                         unsigned int seed, int *labels, FragmentOrder *order, int *queue)
+{
+    const int cell_count = MatterGrid_CellCount(grid);
+    int solid = 0;
+    for (int i = 0; i < cell_count; i++)
+    {
+        labels[i] = 0;
+        if (grid->cells[i])
+        {
+            order[solid++] = (FragmentOrder){.key = CellHash(i, seed), .index = i};
+        }
+    }
+    qsort(order, (size_t)solid, sizeof *order, CompareFragmentOrder);
+    int fragments = 0;
+    for (int k = 0; k < solid; k++)
+    {
+        const int start = order[k].index;
+        if (labels[start])
+        {
+            continue; // Already taken by an earlier fragment
+        }
+        int x, y, z;
+        CellCoords(grid, start, &x, &y, &z);
+        const Vector3d seed_point = CellCentre(grid, x, y, z);
+        const float edge = fminf(VectorMagnitude_3d(VectorDiff_3d(seed_point, centre)) / radius, 1.0f);
+        const float here = size * (1.0f + (MATTER_FRAGMENT_GROWTH * edge)) *
+                           (1.0f + (variation * (CellHash(start, seed + 7u) - 0.5f)));
+        const float reach = fmaxf(here * 0.5f, grid->cell_size * 0.5f);
+        // Flood-fill the fragment from its starting cell.
+        labels[start] = ++fragments;
+        int head = 0, tail = 0;
+        queue[tail++] = start;
+        while (head < tail)
+        {
+            CellCoords(grid, queue[head++], &x, &y, &z);
+            for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)
+            {
+                const int nx = x + kFaceStep[d][0], ny = y + kFaceStep[d][1], nz = z + kFaceStep[d][2];
+                if (!MatterGrid_IsSolid(grid, nx, ny, nz))
+                {
+                    continue;
+                }
+                const int next = MatterGrid_Index(grid, nx, ny, nz);
+                if (!labels[next] && VectorMagnitude_3d(VectorDiff_3d(CellCentre(grid, nx, ny, nz), seed_point)) <= reach)
+                {
+                    labels[next] = fragments;
+                    queue[tail++] = next;
+                }
+            }
+        }
+    }
+    return fragments;
+}
+// How many cells of the fragments 1 .. `count` in `labels` (`cell_count` entries) would fly as particles: those in
+// fragments of fewer than MATTER_MIN_BODY_CELLS cells. 0 when the scratch memory cannot be had.
+static int ParticleCellCount(const int *labels, int cell_count, int count)
+{
+    int *sizes = (int *)TryAllocateBytes((size_t)(count + 1) * sizeof(int));
+    if (!sizes)
+    {
+        return 0;
+    }
+    for (int i = 0; i <= count; i++)
+    {
+        sizes[i] = 0;
+    }
+    for (int i = 0; i < cell_count; i++)
+    {
+        sizes[labels[i]]++;
+    }
+    int particles = 0;
+    for (int label = 1; label <= count; label++)
+    {
+        particles += (sizes[label] < MATTER_MIN_BODY_CELLS) ? sizes[label] : 0;
+    }
+    Deallocate((void **)&sizes, (size_t)(count + 1) * sizeof(int));
+    return particles;
+}
+// Cut the removed matter `taken` (in the parent's body axes) into fragments for a break centred on `centre` (body axes)
+// with `radius`, by the substance and `severity` (matter_body.h), labelled in `labels` (one per cell); returns how many.
+// Fragments are made larger until their particles fit the world's MATTER_MAX_PARTICLES (at most
+// MATTER_FRAGMENT_ATTEMPTS tries). Without scratch memory the matter's connected clumps are the fragments.
+static int FragmentRemoved(const MatterGrid *taken, const Substance *substance, Vector3d centre, float radius,
+                           float severity, unsigned int seed, int *labels)
+{
+    const int cell_count = MatterGrid_CellCount(taken);
+    FragmentOrder *order = (FragmentOrder *)TryAllocateBytes((size_t)cell_count * sizeof(FragmentOrder));
+    int *queue = order ? (int *)TryAllocateBytes((size_t)cell_count * sizeof(int)) : NULL;
+    int count = 0;
+    if (queue)
+    {
+        float size = MATTER_FRAGMENT_SIZE * (0.25f + (1.5f * substance->cohesion)) * (1.25f - substance->brittleness) /
+                     (1.0f + fmaxf(severity, 0.0f));
+        for (int attempt = 0; attempt < MATTER_FRAGMENT_ATTEMPTS; attempt++, size *= MATTER_FRAGMENT_ENLARGE)
+        {
+            count = FragmentCells(taken, centre, radius, size, substance->variation, seed, labels, order, queue);
+            if (ParticleCellCount(labels, cell_count, count) <= MATTER_MAX_PARTICLES)
+            {
+                break;
+            }
+        }
+    }
+    else
+    {
+        count = MatterGrid_LabelIslands(taken, labels);
+    }
+    if (queue)
+    {
+        Deallocate((void **)&queue, (size_t)cell_count * sizeof(int));
+    }
+    if (order)
+    {
+        Deallocate((void **)&order, (size_t)cell_count * sizeof(FragmentOrder));
+    }
+    return count;
 }
 // Whether the body `id` is the matter body of `world` (so a removal there is valid), with its cells and a copy of its
 // substance. Fetched again each time, since adding or removing bodies moves the body array.
@@ -506,7 +679,7 @@ static bool FetchMatter(struct World2d *world, EntityId id, Body3d **out_body, M
     return true;
 }
 int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centre, float radius, Vector3d outward, float kick,
-                              MatterBreakMode mode)
+                              float severity)
 {
     Body3d *body;
     MatterGrid *grid;
@@ -516,8 +689,12 @@ int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centr
     {
         return 0;
     }
-    // The parent as it is before the break (its pose is the frame of the grid, until the rebuild at the end).
+    // The parent as it is before the break (its pose is the frame of the grid, until the rebuild at the end), and the
+    // break's seed: the body's break count (unless the substance has no variation) and its cell count, so the same
+    // break of the same body lays its fragments out the same way, after an undo too.
     const Body3d parent = *body;
+    const uint32_t break_count = EntityRegistry_GetMatter(id)->break_count;
+    const unsigned int seed = ((substance.variation > 0.0f ? break_count : 0u) * 0x9E3779B9u) ^ (unsigned int)grid->solid_count;
     MaterialComponent look_copy;
     const MaterialComponent *registered_look = EntityRegistry_GetMaterial(id);
     const bool has_look = registered_look != NULL;
@@ -575,8 +752,8 @@ int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centr
         const int island_count = MatterGrid_LabelIslands(grid, labels);
         if (island_count > 1)
         {
-            const int keep = SplitRegions(world, &parent, &substance, look, grid, labels, island_count, true,
-                                          outward, 0.0f, NULL, NULL);
+            const int keep = SplitRegions(world, &parent, &substance, break_count + 1u, look, grid, labels, island_count,
+                                          true, centre, outward, 0.0f, NULL, NULL);
             if (keep > 0)
             {
                 for (int z = 0; z < grid->dim_z; z++)
@@ -596,40 +773,15 @@ int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centr
             }
         }
     }
-    // The removed matter. A blast pulverises it: every cell is a particle flying straight away from the centre (its own
-    // direction from the blast to the cell). An impact groups it: a group of 1 to 3 cells is particles, a larger one a
-    // debris body.
-    if (mode == MATTER_BREAK_PULVERISE)
+    // The removed matter, cut into fragments (fine near the hit, coarse further out, by the substance and the severity):
+    // a fragment of 1 to 3 cells flies as particles, a larger one as a debris body.
+    if (labels)
     {
-        MatterWorld3d *matter = &world->world3d->matter;
-        for (int z = 0; z < taken->dim_z; z++)
+        const int fragment_count = FragmentRemoved(taken, &substance, local_centre, radius, severity, seed, labels);
+        if (fragment_count > 0)
         {
-            for (int y = 0; y < taken->dim_y; y++)
-            {
-                for (int x = 0; x < taken->dim_x; x++)
-                {
-                    if (taken->cells[MatterGrid_Index(taken, x, y, z)])
-                    {
-                        const Vector3d away = VectorDiff_3d(BodyToWorld(&parent, CellCentre(taken, x, y, z)), centre);
-                        const float length = VectorMagnitude_3d(away);
-                        EmitParticle(matter, &parent, taken, x, y, z,
-                                     (length > 1e-5f) ? VectorScale_3d(away, 1.0f / length) : outward, kick);
-                    }
-                }
-            }
-        }
-        if (labels)
-        {
-            Deallocate((void **)&labels, (size_t)cell_count * sizeof(int));
-        }
-    }
-    else if (labels)
-    {
-        const int clump_count = MatterGrid_LabelIslands(taken, labels);
-        if (clump_count > 0)
-        {
-            SplitRegions(world, &parent, &substance, look, taken, labels, clump_count, false, outward, kick, debris_ids,
-                         &debris_count);
+            SplitRegions(world, &parent, &substance, break_count + 1u, look, taken, labels, fragment_count, false, centre,
+                         outward, kick, debris_ids, &debris_count);
         }
         Deallocate((void **)&labels, (size_t)cell_count * sizeof(int));
     }
@@ -651,6 +803,13 @@ int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centr
         if (!rebuilt || !MatterBody_Rebuild(rebuilt))
         {
             LOG_WARN("MATTER: body %d could not be rebuilt after a break\n", id);
+        }
+        // One more break: the next is laid out from a new seed (fetched again: attaching the debris' components may
+        // have moved the component store).
+        MatterComponent *matter = EntityRegistry_GetMatter(id);
+        if (matter)
+        {
+            matter->break_count = break_count + 1u;
         }
     }
     // Last, the debris bodies are entered in the ring (its oldest bodies are removed when it is full, which may renumber).

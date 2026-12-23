@@ -30,8 +30,8 @@ void MatterSystem_UpdateWorld3d(struct World2d *world, float dt);
 // are tool settings (GRAPHICS_TOOL_BLAST_RADIUS / _SPEED in system/graphics_settings.h), set from its right-click card.
 #define MATTER_BLAST_MAX_BODIES 64
 // A blast in `world` at `centre` (world-local): every matter body within `radius` of it loses the matter cells inside
-// the sphere, blown off as particles each flying away from the centre (MatterBody_RemoveInRadius with
-// MATTER_BREAK_PULVERISE; what is cut off whole still splits off as bodies), and every body in reach (its bounding
+// the sphere, pulverised (MatterBody_RemoveInRadius at MATTER_BLAST_SEVERITY: mostly single cells, the odd chip) and
+// flying away from the centre (what is cut off whole still splits off as bodies), and every body in reach (its bounding
 // sphere touches the sphere) is thrown away from the centre at up to `speed`, falling off to nothing at the edge of its
 // reach. Bodies held still (static, pinned) only lose matter. The caller notes the undo step.
 void MatterSystem_Blast(struct World2d *world, Vector3d centre, float radius, float speed);
