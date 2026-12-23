@@ -63,4 +63,11 @@ const cJSON *Catalogue_GetBody(int i);
 // Index of the entry whose prefab id is `prefab_id`, or -1 when there is none.
 int Catalogue_FindId(const char *prefab_id);
 
+// Turn a name typed by the user into a prefab id: lower-case, spaces become '_', only a-z 0-9 '_' '-' kept, at most 48
+// characters, and the automatic prefix "3d_" (`is_body`) or "2d_" in front. A typed prefix
+// equal to the automatic one is not doubled. Returns false (out is ""), when nothing is left of the name.
+bool Catalogue_MakePrefabId(const char *typed, bool is_body, char *out, size_t out_size);
+// Read the prefab folder again (dispose, then init), so a newly saved prefab is listed. Entry indices may change:
+// find an entry again by id (Catalogue_FindId).
+void Catalogue_Reload(void);
 #endif // ENTITY_CATALOGUE_H

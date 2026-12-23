@@ -16,7 +16,8 @@ record, so disposal deletes each entry's body and then clears the array once. Th
 #include <stdio.h> // snprintf
 
 #include "filesystem/filesystem.h" // FS_ListDirectoryFiles / FS_FreeFileList / FS_FileStem
-#include <string.h> // strcmp
+#include <ctype.h> // tolower
+#include <string.h> // strcmp, strncmp
 #include "entities/entity_prefab.h" // EntityPrefab_LoadAny
 #include "collections/linear_array.h" // LArray and its API
 #include "common/common.h" // LOG_ERROR
@@ -137,6 +138,55 @@ const cJSON *Catalogue_GetBody(int i)
     }
     const CatalogueEntry *entry = (const CatalogueEntry *)LArray_Get(&g_catalogue, i);
     return entry ? entry->body : NULL;
+}
+// Longest typed name kept by Catalogue_MakePrefabId (the prefix is added on top; the id still fits CATALOGUE_PREFAB_ID_MAX).
+#define CATALOGUE_NAME_MAX 48
+// Re-enumerate the prefab folder: release everything, then load it again.
+void Catalogue_Reload(void)
+{
+    DisposeEntityCatalogue();
+    InitEntityCatalogue();
+}
+// Build a prefab id from typed text (rules in the header).
+bool Catalogue_MakePrefabId(const char *typed, bool is_body, char *out, size_t out_size)
+{
+    if (!out || out_size == 0)
+    {
+        return false;
+    }
+    out[0] = '\0';
+    const char *prefix = is_body ? "3d_" : "2d_";
+    const size_t prefix_length = 3;
+    // Clean the name into a local buffer first: lower-case, spaces to '_', other characters dropped.
+    char name[CATALOGUE_PREFAB_ID_MAX];
+    size_t length = 0;
+    for (const char *c = typed; c && *c && length < CATALOGUE_NAME_MAX; c++)
+    {
+        char ch = (char)tolower((unsigned char)*c);
+        if (ch == ' ')
+        {
+            ch = '_';
+        }
+        if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')
+        {
+            name[length++] = ch;
+        }
+    }
+    name[length] = '\0';
+    // A typed leading prefix equal to the automatic one is not doubled.
+    const char *base = name;
+    if (strncmp(name, prefix, prefix_length) == 0)
+    {
+        base += prefix_length;
+    }
+    if (base[0] == '\0')
+    {
+        return false;
+    }
+    // The prefix plus the name must fit the id buffer (and the caller's).
+    const size_t capacity = out_size < CATALOGUE_PREFAB_ID_MAX ? out_size : CATALOGUE_PREFAB_ID_MAX;
+    snprintf(out, capacity, "%s%s", prefix, base);
+    return true;
 }
 // Index of the entry with this prefab id, or -1.
 int Catalogue_FindId(const char *prefab_id)

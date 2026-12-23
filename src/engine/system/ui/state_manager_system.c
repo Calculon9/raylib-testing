@@ -34,6 +34,7 @@
 #include "system/ui/body3d_fields.h"           // The 3D Body card (sm.body.*)
 #include "system/ui/mesh_fields.h"             // The COMP MESH card (sm.mesh.*)
 #include "system/ui/matter_fields.h"           // The COMP MATTER card (sm.matter.*), CONVERT / BAKE
+#include "system/ui/prefab_fields.h"           // The Prefab card (sm.prefab.*), SAVE AS PREFAB
 #include "world/world3d.h"                      // World3d_BodyOfId (the header of a 3D body)
 
 // Writable fields of the 3D Body card (state_manager.xml, sm.body.*): size, position, turn, velocity, spin, mass,
@@ -145,6 +146,8 @@ typedef struct StateManagerUI
     // Header (selection-driven title / sub-line and multi-select tint) and view-switching state.
     PanelHeader header;             // entity_header container + title + sub-line
     UIElement *delete_button;       // sm_delete (label reflects the selection)
+    UIElement *prefab_card;         // prefab_card (shown with a target, like DELETE)
+    UIElement *prefab_save_button;  // sm_prefab_save
     // Physics readouts
     UIElement *mass_tbox;
     UIElement *restitution_tbox;
@@ -557,6 +560,11 @@ static UIBinding StateManager_ResolveBinding(const char *binding_string, UILoade
         return MatterFields_ResolveBinding(binding_string);
     }
 
+    // The Prefab card (sm.prefab.*): the name typed for SAVE AS PREFAB (prefab_fields.c).
+    if (!strncmp(binding_string, "sm.prefab.", 10))
+    {
+        return PrefabFields_ResolveBinding(binding_string);
+    }
     // STAGE 1: all other field values stay driven by the per-frame C refresh (RefreshPhysView
     // etc.), so no field value is bound here yet.
     return (UIBinding){ .kind = UI_BIND_SRC_NONE };
@@ -1777,6 +1785,12 @@ static void HandleEntityDeleteClick(UIElement *button)
         EnqueueDeleteEntity(ref.as.entity);
     }
 }
+// SAVE AS PREFAB: write the primary selected 3D body or 2D entity to the prefab folder (prefab_fields.c reports the result).
+static void HandleSavePrefabClick(UIElement *button)
+{
+    (void)button;
+    PrefabFields_SaveSelected();
+}
 // Make `type` present (true) or absent (false) on every selected entity that differs. Only
 // enqueues for entities that need a change (the pre-check is the dedupe; the registry also
 // rejects duplicates). Enqueue only appends to the command queue, so nothing mutates mid-walk.
@@ -2437,6 +2451,13 @@ static void StateManager_RegisterElements(UIElement *root)
         s_sm_ui.delete_button->on_click = HandleEntityDeleteClick;
     }
 
+    // --- SAVE AS PREFAB: C-wired like DELETE; the card is shown while something is selected ---
+    s_sm_ui.prefab_card = StateManager_Find(root, "prefab_card");
+    s_sm_ui.prefab_save_button = StateManager_Find(root, "sm_prefab_save");
+    if (s_sm_ui.prefab_save_button)
+    {
+        s_sm_ui.prefab_save_button->on_click = HandleSavePrefabClick;
+    }
     // --- GEOMETRY view: vertex-count readout + fixed vertex-row pool. The row ids are a dense
     //     "geo_vertexN" sequence, so format them in a loop with a small stack buffer rather than a
     //     64-entry id table. Every pointer is null-guarded by RefreshGeometryView. ---
@@ -2949,6 +2970,7 @@ static void StateManager_ApplyLayout(void)
 
     // DELETE has nothing to act on without a target, so it is hidden (a disabled element takes no space).
     SetEnabledState(s_sm_ui.delete_button, has_target);
+    SetEnabledState(s_sm_ui.prefab_card, has_target); // Same rule as DELETE: it acts on the primary
     // DELETE acts on the primary entity only, so the multi-select label says so.
     if (s_sm_ui.delete_button)
     {

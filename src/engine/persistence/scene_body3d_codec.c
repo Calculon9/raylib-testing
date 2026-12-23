@@ -32,6 +32,7 @@ a body's state (contacts, warm starts, touches) is rebuilt by the first step aft
 #include <string.h>
 #include "common/log.h"
 #include "memory/cmemory.h"
+#include "filesystem/filesystem.h" // FS_WriteFileText (saving a body prefab)
 #include "world/world.h"
 #include "world/world3d.h"
 #include "world/matter_body.h" // MatterBody_Rebuild: a matter body's collider and mass are derived on load
@@ -678,4 +679,37 @@ EntityId SceneBodyPrefab_Spawn(World2d *world, const cJSON *body, Vector2d floor
     }
     Deallocate((void **)&record, sizeof(SceneBody3dRecord));
     return id;
+}
+// Write the body `body_id` as a body prefab file. The document is built in memory with the scene writer (so a prefab
+// holds exactly the record a scene does) and written in one go.
+bool SceneBodyPrefab_Save(EntityId body_id, const char *prefab_id, const char *path)
+{
+    const Body3d *live = World3d_BodyOfId(body_id, NULL);
+    if (!live || !prefab_id || !path)
+    {
+        return false;
+    }
+    // A prefab is a template: copy the body and reset its pose and motion (the spawn tool stands it on the floor).
+    Body3d body = *live;
+    body.position = (Vector3d){0.0f, 0.0f, 0.0f};
+    body.orientation = (Quaternion3d){0.0f, 0.0f, 0.0f, 1.0f};
+    body.linear_velocity = (Vector3d){0.0f, 0.0f, 0.0f};
+    body.angular_velocity = (Vector3d){0.0f, 0.0f, 0.0f};
+    body.asleep = false;
+    body.sleep_timer = 0.0f;
+    // Memory writer with no id table: a prefab holds no references to other objects (ctx.prefab skips them).
+    SceneWriteCtx ctx = {0};
+    ctx.to_memory = true;
+    ctx.prefab = true;
+    SceneWrite_Printf(&ctx, "{\"schema_version\":1,\"prefab_id\":");
+    SceneWrite_String(&ctx, prefab_id);
+    SceneWrite_Printf(&ctx, ",\"body\":");
+    WriteBody(&ctx, &body, 1); // "sid" is required by the record format and ignored on load
+    SceneWrite_Printf(&ctx, "}\n");
+    bool ok = !ctx.failed && ctx.buffer && FS_WriteFileText(path, ctx.buffer);
+    if (ctx.buffer)
+    {
+        Deallocate((void **)&ctx.buffer, ctx.capacity);
+    }
+    return ok;
 }

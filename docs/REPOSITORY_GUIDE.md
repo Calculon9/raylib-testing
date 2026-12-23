@@ -349,6 +349,10 @@ A prefab may carry an optional top-level `flags` object (a sibling of `component
 
 The block is applied in `EntityFactory_Create` BEFORE the components attach, so a component's own flags (a portal's pin and sensor, a health's damageable) are added on top. A malformed `flags` block (an unknown name, a wrong type) rejects the prefab, like any other malformed block. `building_0` is the reference: a static `wall` with no sprite.
 
+### Body prefabs and SAVE AS PREFAB
+
+A prefab file with a top-level `"body"` object (and no `components`) is a 3D body prefab: `{"schema_version":1,"prefab_id":"3d_x","body":{<scene body record>}}`, the record `scene_body3d_codec.c` writes for a body in a scene (`SceneBodyPrefab_Validate` / `Spawn` / `Save` in `persistence/scene_body_prefab.h`). The Entity Manager PHYS view has a Prefab card (`prefab_fields.c`, bindings `sm.prefab.name`): SAVE AS PREFAB writes the selected 3D body as `3d_<name>.json` (pose, motion and sleep reset; relation and projectile components left out) or the selected 2D entity as `2d_<name>.json` (`EntityPrefab_SaveEntity` in `entity_prefab_writer.c`: polygon footprint, mass, restitution, friction, gravity scale, line width, emissive, flags, extrusion and a material; sprite, health, light and launcher are not saved; portal, rotor and gear entities are refused). The name is lower-cased, spaces become `_`, and the `2d_` / `3d_` prefix is added automatically. Files go to `PREFAB_DIR` (the source tree in Debug builds, so they survive the build copy), an existing id asks to OVERWRITE first, then `Catalogue_Reload()` lists the file and the spawn tool selects it. Not available on Web.
+
 ```json
 { "flags": { "roles": ["wall"], "constraints": ["static"], "selectable": false } }
 ```

@@ -20,4 +20,8 @@ bool SceneBodyPrefab_Validate(const cJSON *body);
 // x and y). Returns its id (components attached, awake unless saved asleep), or INVALID_ENTITY_ID when the world is not
 // 3D or the body could not be made or placed.
 EntityId SceneBodyPrefab_Spawn(World2d *world, const cJSON *body, Vector2d floor_point);
+// Write the 3D body `body_id` as a body prefab file at `path` (see the file layout above) with `prefab_id` inside it. The
+// saved body is a template: position, turn, velocity, spin and sleep are reset, and components that refer to other
+// objects (relation, projectile) are left out. False (nothing written) when the body is not found or the write fails.
+bool SceneBodyPrefab_Save(EntityId body_id, const char *prefab_id, const char *path);
 #endif

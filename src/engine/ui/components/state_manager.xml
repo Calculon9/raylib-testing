@@ -107,6 +107,12 @@
             <TextField id="sm_body_line_width" label="Line width" type="float" io="safe" unit="px" binding="sm.body.line_width" />
         </Container>
 
+        <!-- SAVE AS PREFAB: writes the selected 3D body or 2D entity to the prefab folder as 3d_<name> / 2d_<name>. -->
+        <Container id="prefab_card" style="card">
+            <Label text="Prefab" style="title" />
+            <TextField id="sm_prefab_name" label="Name" type="text" io="safe" binding="sm.prefab.name" />
+            <Button id="sm_prefab_save" type="simple" text="SAVE AS PREFAB" surface="button" width="fill" />
+        </Container>
         <Button id="sm_delete" type="submit" text="DELETE" surface="danger" width="fill" height="fixed" />
     </View>
     <!-- ================= ATTRI view ================= -->
