@@ -87,7 +87,9 @@ int MatterGrid_LabelIslands(const MatterGrid *grid, int *labels);
 // A new grid holding only the cells labelled `label` (labels from MatterGrid_LabelIslands), in the tightest box, same
 // cell size, origin placed so every cell keeps its body-axes position. MATTER_NO_GRID when no cell has that label.
 MatterGridId MatterGrid_Extract(const MatterGrid *grid, const int *labels, int label);
-// A new grid of the same matter in cells of `new_size`, from the same origin and trimmed. Each new cell takes the
+// A new grid of the same matter in cells of `new_size`, centred over the old grid's extent (the new grid's whole cells
+// overshoot the old extent by less than a cell; the overshoot is split evenly between both sides of each axis, so
+// coarsening is symmetric and the matter stays where it was) and trimmed. Each new cell takes the
 // fraction of its volume that old matter covers and holds matter when that is at least half. Finer by a whole ratio
 // keeps the shape exactly (each cell splits into k^3); coarser loses detail by the half-volume rule. MATTER_NO_GRID for
 // a size outside the range, a result over MATTER_MAX_CELLS, a result with no matter, or no memory.

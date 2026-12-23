@@ -352,7 +352,18 @@ MatterGridId MatterGrid_Resample(const MatterGrid *grid, float new_size)
     {
         return MATTER_NO_GRID;
     }
-    const MatterGridId id = MatterGrid_Create(new_dim[0], new_dim[1], new_dim[2], new_size, grid->origin);
+    // Centre the new grid over the old one: whole new cells overshoot the old extent by up to a cell along each axis,
+    // and that overshoot is split evenly between both ends (anchoring at the old corner would put all of it on the
+    // +x, +y, +z ends, where the half-volume rule then drops cells that only partly hold matter, so coarsening would
+    // be lopsided and shift the shape). `shift` is how far the new grid starts before the old one, per axis. A finer
+    // size by a whole ratio has no overshoot, so its shift is 0 and the shape is kept exactly.
+    float shift[3];
+    for (int axis = 0; axis < 3; axis++)
+    {
+        shift[axis] = 0.5f * (((float)new_dim[axis] * new_size) - ((float)old_dim[axis] * old_size));
+    }
+    const Vector3d new_origin = {grid->origin.x - shift[0], grid->origin.y - shift[1], grid->origin.z - shift[2]};
+    const MatterGridId id = MatterGrid_Create(new_dim[0], new_dim[1], new_dim[2], new_size, new_origin);
     MatterGrid *out = MatterGrid_Get(id);
     if (!out)
     {
@@ -366,7 +377,9 @@ MatterGridId MatterGrid_Resample(const MatterGrid *grid, float new_size)
             for (int nx = 0; nx < new_dim[0]; nx++)
             {
                 // The old cells this new cell overlaps along each axis (a range, from where its interval starts and ends).
-                const float lo[3] = {(float)nx * new_size, (float)ny * new_size, (float)nz * new_size};
+                // Its interval is measured from the OLD origin, so the shift is taken off (it can start before 0).
+                const float lo[3] = {((float)nx * new_size) - shift[0], ((float)ny * new_size) - shift[1],
+                                     ((float)nz * new_size) - shift[2]};
                 int first[3], last[3];
                 for (int axis = 0; axis < 3; axis++)
                 {
@@ -771,6 +784,16 @@ bool MatterGrid_Verify(void)
     MatterGrid_Release(id_a);
     MatterGrid *less = VerifyGrid(2, 2, 2, 0.1f, FillThreeEighths, &id_a); // Cells (0,0,0), (1,0,0), (0,1,0)
     failures += (!less || MatterGrid_Resample(less, 0.2f) != MATTER_NO_GRID || less->solid_count != 3);
+    MatterGrid_Release(id_a);
+
+    // Coarser by a ratio that is not whole is centred: a full 0.4 cube in 0.25 cells is 2 x 2 x 2 cells overshooting
+    // by 0.1, split 0.05 to each end, so every coarse cell is 0.8^3 = 51 % matter and all 8 are kept (anchored at the
+    // corner, the far cells would hold 0.6 of a cell per axis and only 1 would be kept). The origin moves back 0.05.
+    MatterGrid *solid = VerifyGrid(4, 4, 4, 0.1f, FillAll, &id_a);
+    MatterGridId centred_id = solid ? MatterGrid_Resample(solid, 0.25f) : MATTER_NO_GRID;
+    const MatterGrid *centred = MatterGrid_Get(centred_id);
+    failures += (!centred || centred->solid_count != 8 || fabsf(centred->origin.x - (solid->origin.x - 0.05f)) > 1e-5f);
+    MatterGrid_Release(centred_id);
     MatterGrid_Release(id_a);
 
     // A full box is one box piece of the right size; the exposed faces of a 2 x 1 x 1 block are its 10 outer faces.
