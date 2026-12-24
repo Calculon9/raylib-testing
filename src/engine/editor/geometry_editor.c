@@ -14,6 +14,7 @@
 #include "world/world3d.h"            // World3d_BodyOfId, World3d_RayToLocal, World3d_LocalToRootMatrix
 #include "physics/body3d.h"           // Body3d_Footprint, Body3d_Make
 #include "system/ui/body3d_fields.h"  // Body3dFields_SelectedBody
+#include "system/ui/collider2d_fields.h" // Collider2dFields_* (a POLYGON collider piece's corner edits)
 #include "camera/camera.h"            // Camera_ProjectPoint3d, Camera_ScreenRay
 #include "editor/undo.h"              // Undo_NoteEdit (a vertex drag is an undo step)
 #include "entities/entity_registry.h"  // EntityRegistry_GetMatter (a matter body has no handles)
@@ -329,11 +330,168 @@ static bool GeometryEditor_UpdateDrag(World2d *world, Vector2d pixel_coords, New
             local_vertices[index],
             (Vector2d){-center_delta.x, -center_delta.y});
     }
+    // Edited collider pieces stay where they are in the world: they move by the same delta the outline did (the
+    // outline's own handles take no account of the entity's turn, so neither does this shift).
+    Collider2dFields_KeepPiecesInPlace(object, (Vector2d){-center_delta.x, -center_delta.y});
     RefreshObjectGeometry(world, object, previous_box);
     object->velocity = ZERO_VECTOR_2D;
     object->acceleration = ZERO_VECTOR_2D;
     object->momentum = ZERO_VECTOR_2D;
     return true;
+}
+
+// ---- Corner editing of a POLYGON collider piece of a selected 2D entity ----------------------------------------------
+// While the SHAPE tab is open and the chosen piece is a POLYGON, the editor edits that piece's corners instead of the
+// outline (the look): grab and drag, double-click an edge to add one, Delete over one to remove it. Each accepted edit
+// is one undo step (Collider2dFields_*); a move that would make the piece non-convex is refused, so the corner waits
+// at its last good place. The handles sit where the piece is in the world, turned with the entity.
+
+// The piece corner being dragged (the entity by id, so a moved entity pointer cannot dangle).
+typedef struct
+{
+    EntityId entity_id;
+    int piece;
+    int corner;
+} PieceHandleTarget;
+
+static PieceHandleTarget piece_handle_target = {.entity_id = INVALID_ENTITY_ID, .piece = -1, .corner = -1};
+
+// The chosen piece of `entity` when the editor edits its corners (editing on, SHAPE tab open, piece a POLYGON), or -1.
+static int ActivePolygonPiece(const Newtonoid2d *entity)
+{
+    if (!GeometryEditor_IsEnabled(entity))
+    {
+        return -1;
+    }
+    const int piece = Collider2dFields_ActivePiece(entity);
+    return (piece >= 0 && entity->collider.pieces[piece].shape == PIECE2D_POLYGON) ? piece : -1;
+}
+
+// The pieces' corners in the world (Collider2d_WorldPiece) into out[]; returns the count.
+static int PieceWorldCorners(const Newtonoid2d *entity, int piece, Vector2d out[COLLIDER2D_MAX_PIECE_POINTS])
+{
+    return Collider2d_WorldPiece(entity, piece, out, COLLIDER2D_MAX_PIECE_POINTS);
+}
+
+// The corner of polygon piece `piece` whose handle is under `pixel` (within the handle radius), or -1.
+static int PieceCornerAt(World2d *world, const Newtonoid2d *entity, int piece, Vector2d pixel)
+{
+    const Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(world, &G_Universe.camera);
+    Vector2d corners[COLLIDER2D_MAX_PIECE_POINTS];
+    const int count = PieceWorldCorners(entity, piece, corners);
+    for (int i = 0; i < count; i++)
+    {
+        if (VectorWithinDistance_2d(TransformCoordinates(world_to_pixel, corners[i]), pixel,
+                                    GEOMETRY_EDITOR_HANDLE_RADIUS))
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// The edge (corner i to i + 1, wrapping) of polygon piece `piece` nearest `pixel` within the handle radius, or -1;
+// *out_t is how far along it the pointer is.
+static int PieceEdgeAt(World2d *world, const Newtonoid2d *entity, int piece, Vector2d pixel, float *out_t)
+{
+    const Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(world, &G_Universe.camera);
+    Vector2d corners[COLLIDER2D_MAX_PIECE_POINTS];
+    const int count = PieceWorldCorners(entity, piece, corners);
+    float best = GEOMETRY_EDITOR_HANDLE_RADIUS;
+    int best_edge = -1;
+    for (int i = 0; i < count; i++)
+    {
+        float t = 0.0f;
+        const float distance = SegmentDistance(pixel, TransformCoordinates(world_to_pixel, corners[i]),
+                                               TransformCoordinates(world_to_pixel, corners[(i + 1) % count]), &t);
+        if (distance <= best)
+        {
+            best = distance;
+            best_edge = i;
+            *out_t = t;
+        }
+    }
+    return best_edge;
+}
+
+// Grab corner `corner` of polygon piece `piece` of `entity` (the corner drag takes it from here).
+static void CapturePieceCorner(const Newtonoid2d *entity, int piece, int corner)
+{
+    piece_handle_target = (PieceHandleTarget){.entity_id = entity->id, .piece = piece, .corner = corner};
+    DragInteraction_BeginCapture(DragInteraction_GetContext(DRAG_CONTEXT_GAME), DRAG_TARGET_VERTEX_HANDLE,
+                                 &piece_handle_target, ZERO_VECTOR_2D);
+}
+
+// Move the grabbed corner under the pointer at `pixel`: the world point taken into the piece's own axes (the entity's
+// axes, minus the piece's offset, turned back by the piece's own turn).
+static void UpdatePieceCornerDrag(World2d *world, Vector2d pixel, Newtonoid2d *entity)
+{
+    const Piece2d *piece = &entity->collider.pieces[piece_handle_target.piece];
+    const Vector2d local = VectorDiff_2d(
+        Collider2dFields_EntityLocalPoint(entity, ResolvePixelToWorldFrame(world, pixel)), piece->offset);
+    const float c = cosf(-piece->angle), s = sinf(-piece->angle);
+    Collider2dFields_SetPolygonPoint(entity, piece_handle_target.piece, piece_handle_target.corner,
+                                     (Vector2d){(local.x * c) - (local.y * s), (local.x * s) + (local.y * c)});
+}
+
+// The editor's frame while it edits polygon piece `piece` of `entity` (see the section note above).
+static InputRouteResult UpdatePieceEditor(World2d *world, const InputFrame *input, Newtonoid2d *entity, int piece)
+{
+    DragInteractionState *drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
+    const Vector2d pixel = input->pointer_position;
+    if (drag_ctx->has_capture && drag_ctx->target_kind == DRAG_TARGET_VERTEX_HANDLE)
+    {
+        // Another handle's capture (the outline's) cannot continue while a piece is edited, nor can a stale piece's.
+        if (drag_ctx->target != &piece_handle_target || piece_handle_target.entity_id != entity->id ||
+            piece_handle_target.piece != piece || piece_handle_target.corner >= entity->collider.pieces[piece].count)
+        {
+            DragInteraction_ClearCapture(drag_ctx);
+            return INPUT_ROUTE_HANDLED;
+        }
+        if (!input->left_released)
+        {
+            UpdatePieceCornerDrag(world, pixel, entity);
+        }
+        return input->left_released ? INPUT_ROUTE_HANDLED : INPUT_ROUTE_CAPTURED;
+    }
+    // Delete over a corner's handle removes that corner (and is kept from deleting the entity).
+    if (DeletePressed(input))
+    {
+        const int corner = PieceCornerAt(world, entity, piece, pixel);
+        if (corner >= 0)
+        {
+            piece_handle_target.corner = -1; // The grabbed corner may be gone: no handle stays highlighted
+            Collider2dFields_RemovePolygonPoint(entity, piece, corner);
+            return INPUT_ROUTE_HANDLED;
+        }
+    }
+    if (input->left_pressed || (input->left_down && !drag_ctx->has_capture &&
+                                drag_ctx->pointer_state.left_button_hold_ticks == 1))
+    {
+        const int corner = PieceCornerAt(world, entity, piece, pixel);
+        if (corner >= 0)
+        {
+            CapturePieceCorner(entity, piece, corner);
+            return INPUT_ROUTE_CAPTURED;
+        }
+        // A press on an edge (off the handles) is the editor's; the second of a double-click adds a corner there.
+        float t = 0.0f;
+        const int edge = PieceEdgeAt(world, entity, piece, pixel, &t);
+        if (edge >= 0)
+        {
+            const Piece2d *source = &entity->collider.pieces[piece];
+            const Vector2d a = entity->collider.points[source->first + edge];
+            const Vector2d b = entity->collider.points[source->first + ((edge + 1) % source->count)];
+            const Vector2d added = {a.x + ((b.x - a.x) * t), a.y + ((b.y - a.y) * t)};
+            if (NoteEdgePress(pixel) && Collider2dFields_InsertPolygonPoint(entity, piece, edge, added))
+            {
+                CapturePieceCorner(entity, piece, edge + 1);
+                return INPUT_ROUTE_CAPTURED;
+            }
+            return INPUT_ROUTE_HANDLED;
+        }
+    }
+    return INPUT_ROUTE_IGNORED;
 }
 
 // ---- Prism outline editing of a selected 3D body (its box or hull piece's footprint) ----------------------------
@@ -963,6 +1121,20 @@ InputRouteResult UpdateGeometryEditor(World2d *world, const InputFrame *input)
         return INPUT_ROUTE_IGNORED;
     }
 
+    // SHAPE tab open on a POLYGON piece: its corners are edited, not the outline.
+    const int polygon_piece = ActivePolygonPiece(selected_object);
+    if (polygon_piece >= 0)
+    {
+        return UpdatePieceEditor(world, input, selected_object, polygon_piece);
+    }
+    // A piece corner's capture cannot outlive the piece edit (the tab closed or another piece was chosen).
+    if (drag_ctx->has_capture && drag_ctx->target_kind == DRAG_TARGET_VERTEX_HANDLE &&
+        drag_ctx->target == &piece_handle_target)
+    {
+        DragInteraction_ClearCapture(drag_ctx);
+        return INPUT_ROUTE_HANDLED;
+    }
+
     if (drag_ctx->has_capture && drag_ctx->target_kind == DRAG_TARGET_VERTEX_HANDLE)
     {
         if (!input->left_released && !GeometryEditor_UpdateDrag(world, pixel_coords, selected_object))
@@ -1048,6 +1220,22 @@ void GeometryEditor_DrawHandles(const World2d *world, Camera2d *universe_camera)
     }
 
     Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(world, universe_camera);
+    // A POLYGON piece being edited shows its own corners (where it is in the world) in place of the outline's.
+    const int polygon_piece = ActivePolygonPiece(object);
+    if (polygon_piece >= 0)
+    {
+        Vector2d corners[COLLIDER2D_MAX_PIECE_POINTS];
+        const int count = PieceWorldCorners(object, polygon_piece, corners);
+        for (int i = 0; i < count; i++)
+        {
+            const bool grabbed = piece_handle_target.entity_id == object->id &&
+                                 piece_handle_target.piece == polygon_piece && piece_handle_target.corner == i;
+            const Vector2d pixel_corner = TransformCoordinates(world_to_pixel, corners[i]);
+            Gfx_DrawCircle(pixel_corner, 5.0f, grabbed ? (ColourRgba){253, 249, 0, 255} : (ColourRgba){255, 255, 255, 255});
+            Gfx_DrawCircleOutline(pixel_corner, 5.0f, (ColourRgba){0, 0, 0, 255});
+        }
+        return;
+    }
     Vector2d *vertices = object->surface.surface_vectors.items;
     for (size_t index = 0; index < object->surface.surface_vectors.count; index++)
     {

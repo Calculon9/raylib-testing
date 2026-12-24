@@ -29,6 +29,8 @@
 #include "entities/entity_registry.h" // EntityRegistry_GetSprite (pulls sprite.h / texture_registry.h)
 #include "combat/launcher.h"          // Launcher_ResolveFireDirection (the aim indicator)
 #include "system/ui/ui_state.h"
+#include "system/ui/collider2d_fields.h" // Collider2dFields_ActivePiece (the edited piece's outline)
+#include "physics/collider2d.h"          // Collider2d_WorldPiece
 #include "system/ui_system.h" // UIState_GetContextWorld (the sun arrow)
 #include "input/drag_interaction.h"
 #include "system/frame_profiler.h" // PROFILER
@@ -488,6 +490,27 @@ static void DrawSunGizmo(const Universe *universe)
 // expose cell geometry; cells still participate in the set and the info-strip count. Unresolved
 // members (deleted entity, invalid world, or invalid bounds) are skipped silently. A selected entity
 // with a Launcher also gets its aim line (see DrawLauncherAimIndicator), and one with a Material its wall numbers.
+// The piece the transform tool edits while the SHAPE view is open (Collider2dFields_ActivePiece): magenta, as the 3D
+// view draws it (world_renderer3d.c), apart from the selection's cyan.
+static const ColourRgba collider_active_piece_colour = {255, 80, 220, 255};
+
+// Outline every collider piece of a selected 2D entity (what COLLIDES, apart from the outline you SEE), in the selection
+// colour; the piece being edited with the SHAPE tab open is drawn magenta.
+static void DrawColliderPieceOutlines(const Newtonoid2d *entity, Matrix3x3 space_to_pixel)
+{
+    const int active = Collider2dFields_ActivePiece(entity);
+    Vector2d corners[COLLIDER2D_MAX_PIECE_POINTS];
+    for (int piece = 0; piece < entity->collider.piece_count; piece++)
+    {
+        const int count = Collider2d_WorldPiece(entity, piece, corners, COLLIDER2D_MAX_PIECE_POINTS);
+        const ColourRgba colour = (piece == active) ? collider_active_piece_colour : selection_highlight_colour;
+        for (int i = 0; i < count; i++)
+        {
+            DrawTransformedLineV(corners[i], corners[(i + 1) % count], space_to_pixel, colour);
+        }
+    }
+}
+
 // The world in focus gets its Sun drawn once, as a sun on a line (see DrawSunGizmo for when).
 void WorldRenderer_DrawSelectionHighlights(Universe *universe)
 {
@@ -517,6 +540,7 @@ void WorldRenderer_DrawSelectionHighlights(Universe *universe)
                 Matrix3x3 space_to_pixel = ResolveWorldToPixelMatrix(owning_world, &universe->camera);
                 DrawSelectionHighlightAABB(entity->bounds_origin, entity->bounds_size,
                                            space_to_pixel, selection_highlight_colour);
+                DrawColliderPieceOutlines(entity, space_to_pixel);
                 DrawLauncherAimIndicator(entity, owning_world, space_to_pixel);
                 DrawMaterialWallNumbers(entity, owning_world, &universe->camera, space_to_pixel);
                 break;

@@ -603,6 +603,35 @@
             <Button type="simple" id="sm_piece_add" text="+ ADD PIECE" surface="button" width="fill" />
             <Button type="simple" id="sm_piece_remove" text="REMOVE PIECE" surface="danger" width="fill" />
         </Container>
+        <!-- 2D entities only: the pieces of its collider (physics/collider2d.h). The outline is what you SEE; the    -->
+        <!-- pieces are what COLLIDES. A chip chooses a piece (only the entity's pieces are shown); its shape chips,  -->
+        <!-- Size, Offset (entity axes, from the anchor) and Turn edit it, and FIT PIECES TO OUTLINE drops the edits  -->
+        <!-- so the pieces follow the outline again. The geometry editor drags a POLYGON piece's corners.             -->
+        <Container id="sm_pieces2d" style="card" enabled="false">
+            <Label text="Collider pieces" style="title" />
+            <Container id="sm_piece2d_chips" width="fill" height="hug" style="chip-grid">
+                <Button type="simple" id="sm_piece2d_chip0" text="1" />
+                <Button type="simple" id="sm_piece2d_chip1" text="2" />
+                <Button type="simple" id="sm_piece2d_chip2" text="3" />
+                <Button type="simple" id="sm_piece2d_chip3" text="4" />
+                <Button type="simple" id="sm_piece2d_chip4" text="5" />
+                <Button type="simple" id="sm_piece2d_chip5" text="6" />
+                <Button type="simple" id="sm_piece2d_chip6" text="7" />
+                <Button type="simple" id="sm_piece2d_chip7" text="8" />
+            </Container>
+            <TextField id="sm_piece2d" label="Chosen" io="readonly" binding="sm.piece2d.piece" />
+            <Container id="sm_piece2d_shapes" width="fill" height="hug" style="chip-grid">
+                <Button type="simple" id="sm_piece2d_shape_box" text="BOX" />
+                <Button type="simple" id="sm_piece2d_shape_circle" text="CIRCLE" />
+                <Button type="simple" id="sm_piece2d_shape_polygon" text="POLYGON" />
+            </Container>
+            <TextField id="sm_piece2d_size" label="Size" type="vector2" io="safe" binding="sm.piece2d.piece_size" />
+            <TextField id="sm_piece2d_offset" label="Offset" type="vector2" io="safe" binding="sm.piece2d.piece_offset" />
+            <TextField id="sm_piece2d_turn" label="Turn" type="float" io="safe" binding="sm.piece2d.piece_turn" />
+            <Button type="simple" id="sm_piece2d_add" text="+ ADD PIECE" surface="button" width="fill" />
+            <Button type="simple" id="sm_piece2d_remove" text="REMOVE PIECE" surface="danger" width="fill" />
+            <Button type="simple" id="sm_piece2d_fit" text="FIT PIECES TO OUTLINE" surface="button" width="fill" />
+        </Container>
         <!-- 3D bodies with a CONVEX chosen piece: its corners (the piece's own axes, from its centre), typed here or  -->
         <!-- dragged in the world with the geometry editor on. A move that would stop a corner being a true corner is  -->
         <!-- refused (the row reverts). ADD CORNER pulls out the middle of the largest face; REMOVE the chosen corner. -->

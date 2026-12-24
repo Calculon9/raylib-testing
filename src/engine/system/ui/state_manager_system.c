@@ -32,6 +32,7 @@
 #include "ui/binding.h"                          // BindingValue / BIND_STRING
 #include <stdio.h>                               // snprintf for the read-only label text
 #include "system/ui/body3d_fields.h"           // The 3D Body card (sm.body.*)
+#include "system/ui/collider2d_fields.h"       // The SHAPE view's 2D Collider pieces card (sm.piece2d.*)
 #include "system/ui/mesh_fields.h"             // The COMP MESH card (sm.mesh.*)
 #include "system/ui/matter_fields.h"           // The COMP MATTER card (sm.matter.*), CONVERT / BAKE
 #include "system/ui/prefab_fields.h"           // The Prefab card (sm.prefab.*), SAVE AS PREFAB
@@ -56,6 +57,11 @@ static UIElement *s_sm_piece_chips[BODY3D_MAX_PIECES] = {NULL};
 static UIElement *s_sm_corners_card = NULL;
 static UIElement *s_sm_corner_rows[BODY3D_MAX_CONVEX_POINTS] = {NULL};
 static UIElement *s_sm_vertices_card = NULL;
+// The SHAPE view's Collider pieces card (2D entities only), its piece chips (shown up to the entity's piece count) and
+// its Size, Offset and Turn fields (locked with the other fields).
+static UIElement *s_sm_pieces2d_card = NULL;
+static UIElement *s_sm_piece2d_chips[MAX_COLLIDER_PIECES] = {NULL};
+static UIElement *s_sm_piece2d_fields[3] = {NULL};
 
 // ============================================================================
 // Module State
@@ -548,6 +554,11 @@ static UIBinding StateManager_ResolveBinding(const char *binding_string, UILoade
     if (!strncmp(binding_string, "sm.body.", 8))
     {
         return Body3dFields_ResolveBinding(binding_string);
+    }
+    // The SHAPE view's 2D Collider pieces card (sm.piece2d.*): the selected entity's chosen piece (collider2d_fields.c).
+    if (!strncmp(binding_string, "sm.piece2d.", 11))
+    {
+        return Collider2dFields_ResolveBinding(binding_string);
     }
     // The COMP MESH card (sm.mesh.*): the selected 3D body's render mesh (mesh_fields.c).
     if (!strncmp(binding_string, "sm.mesh.", 8))
@@ -1582,6 +1593,51 @@ static void HandlePieceRemoveClick(UIElement *button)
     Body3dFields_RemovePiece();
 }
 
+// DYNAMIC read for 2D piece chip `index`: 1 (amber) while it is the selected entity's chosen piece.
+static BindingValue StateManager_QueryPiece2dChip(int index)
+{
+    const Newtonoid2d *entity = Collider2dFields_SelectedEntity();
+    return (BindingValue){.type = BIND_INT, .as.i = (entity && Collider2dFields_SelectedPiece(entity) == index) ? 1 : 0};
+}
+
+// DYNAMIC read for 2D shape chip `shape`: 1 (amber) while the chosen piece has that shape.
+static BindingValue StateManager_QueryPiece2dShapeChip(int shape)
+{
+    const Newtonoid2d *entity = Collider2dFields_SelectedEntity();
+    const bool chosen = entity && entity->collider.piece_count > 0 &&
+                        (int)entity->collider.pieces[Collider2dFields_SelectedPiece(entity)].shape == shape;
+    return (BindingValue){.type = BIND_INT, .as.i = chosen ? 1 : 0};
+}
+
+// Click on a 2D piece chip: choose that piece (its index rides in interaction_user_data).
+static void HandlePiece2dChipClick(UIElement *button)
+{
+    Collider2dFields_SelectPiece((int)(intptr_t)button->interaction_user_data);
+}
+
+// Click on a 2D shape chip: change the chosen piece to that shape (the shape rides in interaction_user_data).
+static void HandlePiece2dShapeClick(UIElement *button)
+{
+    Collider2dFields_SetPieceShape((Piece2dShape)(intptr_t)button->interaction_user_data);
+}
+
+// Click on the 2D card's + ADD PIECE / REMOVE PIECE / FIT PIECES TO OUTLINE.
+static void HandlePiece2dAddClick(UIElement *button)
+{
+    (void)button;
+    Collider2dFields_AddPiece();
+}
+static void HandlePiece2dRemoveClick(UIElement *button)
+{
+    (void)button;
+    Collider2dFields_RemovePiece();
+}
+static void HandlePiece2dFitClick(UIElement *button)
+{
+    (void)button;
+    Collider2dFields_FitToOutline();
+}
+
 // Click on the MESH card's FIT button: fit the selected body's pieces to its mesh (MeshFields_FitBody).
 static void HandleMeshFitClick(UIElement *button)
 {
@@ -2355,6 +2411,66 @@ static void StateManager_RegisterElements(UIElement *root)
         remove_piece->on_click = HandlePieceRemoveClick;
     }
 
+    // The 2D Collider pieces card: its chips, shape chips, buttons and the three fields to lock.
+    s_sm_pieces2d_card = StateManager_Find(root, "sm_pieces2d");
+    for (int i = 0; i < MAX_COLLIDER_PIECES; i++)
+    {
+        char id[28];
+        snprintf(id, sizeof id, "sm_piece2d_chip%d", i);
+        UIElement *chip = StateManager_Find(root, id);
+        s_sm_piece2d_chips[i] = chip;
+        if (chip)
+        {
+            chip->on_click = HandlePiece2dChipClick;
+            chip->interaction_user_data = (void *)(intptr_t)i;
+            Binding binding = {.source = {.kind = BIND_SRC_QUERY, .value_type = BIND_INT,
+                                          .query = StateManager_QueryPiece2dChip, .query_key = i}};
+            chip->data.button.binding = Binding_Create(binding);
+        }
+    }
+    static const struct
+    {
+        const char *id;
+        Piece2dShape shape;
+    } s_piece2d_shape_chips[] = {
+        {"sm_piece2d_shape_box", PIECE2D_BOX},
+        {"sm_piece2d_shape_circle", PIECE2D_CIRCLE},
+        {"sm_piece2d_shape_polygon", PIECE2D_POLYGON},
+    };
+    for (size_t i = 0; i < ARRAY_COUNT(s_piece2d_shape_chips); i++)
+    {
+        UIElement *chip = StateManager_Find(root, s_piece2d_shape_chips[i].id);
+        if (chip)
+        {
+            chip->on_click = HandlePiece2dShapeClick;
+            chip->interaction_user_data = (void *)(intptr_t)s_piece2d_shape_chips[i].shape;
+            Binding binding = {.source = {.kind = BIND_SRC_QUERY, .value_type = BIND_INT,
+                                          .query = StateManager_QueryPiece2dShapeChip,
+                                          .query_key = (int)s_piece2d_shape_chips[i].shape}};
+            chip->data.button.binding = Binding_Create(binding);
+        }
+    }
+    static const struct
+    {
+        const char *id;
+        void (*on_click)(UIElement *);
+    } s_piece2d_buttons[] = {
+        {"sm_piece2d_add", HandlePiece2dAddClick},
+        {"sm_piece2d_remove", HandlePiece2dRemoveClick},
+        {"sm_piece2d_fit", HandlePiece2dFitClick},
+    };
+    for (size_t i = 0; i < ARRAY_COUNT(s_piece2d_buttons); i++)
+    {
+        UIElement *button = StateManager_Find(root, s_piece2d_buttons[i].id);
+        if (button)
+        {
+            button->on_click = s_piece2d_buttons[i].on_click;
+        }
+    }
+    s_sm_piece2d_fields[0] = StateManager_Find(root, "sm_piece2d_size");
+    s_sm_piece2d_fields[1] = StateManager_Find(root, "sm_piece2d_offset");
+    s_sm_piece2d_fields[2] = StateManager_Find(root, "sm_piece2d_turn");
+
     UIElement *play_chip = StateManager_Find(root, "sm_mesh_play");
     if (play_chip)
     {
@@ -2780,6 +2896,20 @@ static void RefreshGeometryView(const Newtonoid2d *object)
     {
         SetEnabledState(s_sm_piece_chips[i], i < body->piece_count);
     }
+    // A selected 2D entity shows its Collider pieces card and only as many chips as it has pieces. While its chosen
+    // piece is a POLYGON, the vertex rows list that piece's corners (its own axes, from its centre) in place of the
+    // outline, as a 3D body's rows list its chosen piece's footprint.
+    const bool has_pieces2d = !body && object != NULL && object->id != INVALID_ENTITY_ID && object->collider.piece_count > 0;
+    SetEnabledState(s_sm_pieces2d_card, has_pieces2d);
+    for (int i = 0; has_pieces2d && i < MAX_COLLIDER_PIECES; i++)
+    {
+        SetEnabledState(s_sm_piece2d_chips[i], i < object->collider.piece_count);
+    }
+    const Piece2d *chosen2d = has_pieces2d ? &object->collider.pieces[Collider2dFields_SelectedPiece(object)] : NULL;
+    const Vector2d *piece_corners = (chosen2d && chosen2d->shape == PIECE2D_POLYGON && chosen2d->first >= 0 &&
+                                     chosen2d->first + chosen2d->count <= object->collider.point_count)
+                                        ? &object->collider.points[chosen2d->first]
+                                        : NULL;
     // A convex chosen piece lists its 3D corners (Corners card) instead of an outline (Vertices card).
     const Body3dPiece *chosen = body ? &body->pieces[Body3dFields_SelectedPiece(body)] : NULL;
     const bool convex = chosen && chosen->shape == BODY3D_SHAPE_CONVEX;
@@ -2796,7 +2926,10 @@ static void RefreshGeometryView(const Newtonoid2d *object)
     bool is_valid = body ? footprint_count > 0 : (object != NULL && object->id != INVALID_ENTITY_ID);
 
     // Vertex-count readout: a NULL value pointer makes the field render the "-" placeholder.
-    int count = !is_valid ? 0 : body ? footprint_count : (int)object->surface.surface_vectors.count;
+    int count = !is_valid       ? 0
+                : body          ? footprint_count
+                : piece_corners ? chosen2d->count
+                                : (int)object->surface.surface_vectors.count;
     TextboxField count_field[] = {
         {s_sm_ui.geo_vertex_count_tbox, INT, is_valid ? (void *)&count : NULL, 0, UI_NO_VALUE_TEXT},
     };
@@ -2815,9 +2948,10 @@ static void RefreshGeometryView(const Newtonoid2d *object)
 
     // Local vertices as stored (relative to the anchor); the same Vector2d buffer the drag editor
     // reads and writes via surface.surface_vectors.items.
-    const Vector2d *verts = !is_valid ? NULL
-                            : body    ? footprint
-                                      : (const Vector2d *)object->surface.surface_vectors.items;
+    const Vector2d *verts = !is_valid       ? NULL
+                            : body          ? footprint
+                            : piece_corners ? piece_corners
+                                            : (const Vector2d *)object->surface.surface_vectors.items;
 
     for (int i = 0; i < STATE_MANAGER_GEOMETRY_ROW_COUNT; i++)
     {
@@ -2962,6 +3096,8 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.body_fields[12], s_sm_ui.body_fields[13], s_sm_ui.body_fields[14], s_sm_ui.body_fields[15],
         s_sm_ui.body_fields[16], s_sm_ui.body_fields[17], s_sm_ui.body_fields[18], s_sm_ui.body_fields[19],
         s_sm_ui.body_fields[20], s_sm_ui.body_fields[21],
+        // The 2D Collider pieces card's fields follow the same rule.
+        s_sm_piece2d_fields[0], s_sm_piece2d_fields[1], s_sm_piece2d_fields[2],
     };
     _Static_assert(COMPONENT_CARD_LIGHT_FIELDS == 5, "List every LIGHT card field above");
     _Static_assert(STATE_MANAGER_BODY3D_FIELD_COUNT == 22, "List every 3D Body card and MESH field above");
