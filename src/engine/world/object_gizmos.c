@@ -11,11 +11,11 @@
 
 #include "world/world.h"   // World2d::world3d
 #include "world/world3d.h" // World3d_Events
+#include "world/collider_view.h" // GIZMO_HULL is the collider view's state
 
 // Per-gizmo enabled flags. Axes/hull/AABB default false, matching the previous debug-overlay
 // defaults. Collision markers now also default FALSE (switched on from the toolbar when wanted).
 static bool axes_gizmo_enabled = false;
-static bool hull_gizmo_enabled = false;
 static bool aabb_gizmo_enabled = false;
 static bool collisions_gizmo_enabled = false;
 static bool cells_gizmo_enabled = false;
@@ -29,7 +29,7 @@ void ToggleGizmo(GizmoId gizmo_id)
         axes_gizmo_enabled = !axes_gizmo_enabled;
         break;
     case GIZMO_HULL:
-        hull_gizmo_enabled = !hull_gizmo_enabled;
+        ColliderView_Cycle(); // The hull gizmo is the collider view: LOOK -> BOTH -> COLLIDER -> LOOK
         break;
     case GIZMO_AABB:
         aabb_gizmo_enabled = !aabb_gizmo_enabled;
@@ -53,7 +53,7 @@ int IsGizmoEnabled(GizmoId gizmo_id)
     case GIZMO_AXES:
         return axes_gizmo_enabled;
     case GIZMO_HULL:
-        return hull_gizmo_enabled;
+        return ColliderView_ShowsAll(); // On in BOTH and COLLIDER (every collider outlined)
     case GIZMO_AABB:
         return aabb_gizmo_enabled;
     case GIZMO_COLLISIONS:

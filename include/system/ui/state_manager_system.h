@@ -12,8 +12,9 @@ void DrawStateManagerSystem(void);
 UIElement *GetStateManagerRoot(void);
 void MarkStateManagerRefreshDirty(void);
 void UpdateStateManagerSelectedObject(void);
-// True while the Entity Manager shows its SHAPE view (the geometry view: a 3D body's pieces, a 2D entity's vertices).
-bool StateManager_IsShapeViewActive(void);
+// True while the Entity Manager shows its COLLIDER tab (the pieces an entity or body collides as): the transform tool
+// and the geometry editor then work on the chosen piece instead of the whole object or its outline.
+bool StateManager_IsColliderViewActive(void);
 
 // Debug-basis hooks for the panel's coordinate space (used by the diagnostics basis editor).
 Frame2d *GetStateManagerSpaceFrame(void);

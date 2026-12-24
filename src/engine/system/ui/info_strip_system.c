@@ -26,6 +26,9 @@ which is strictly read-only with respect to input routing.
 #include "system/ui/ui_state.h"       // G_UIState.selection_set (set tally)
 #include <stdio.h>                     // snprintf for the count summary
 #include "persistence/scene_io.h"      // SceneIO_StatusText (save/load status field)
+#include "editor/transform_gizmo.h"    // TransformGizmo_GetMode (what the editing tools act on)
+#include "system/ui/body3d_fields.h"   // Body3dFields_SelectedBody / ActivePiece / SelectedPiece
+#include "system/ui/collider2d_fields.h" // Collider2dFields_SelectedEntity / ActivePiece
 
 // ============================================================================
 // Panel + hover state (module-owned)
@@ -240,14 +243,52 @@ static BindingValue InfoStrip_QueryActiveTile(int key)
 // Seconds a save/load status line stays visible in the strip before it clears.
 #define INFO_STRIP_STATUS_SECONDS 4.0f
 
-// Report the latest save/load status line, or an empty string once it is older than
-// INFO_STRIP_STATUS_SECONDS. Returns a BIND_STRING value pointing at SceneIO's own buffer; the key is unused.
+// What the editing tools act on now, so LOOK and COLLIDER edits are never mistaken for each other: "Editing: collider
+// piece 2 of 3" while the COLLIDER tab gives the transform tool or geometry editor a chosen piece (a 3D body's geometry
+// editor always edits its chosen piece), "Editing: look outline" for a 2D entity's outline in the geometry editor,
+// "Editing: whole object" for the transform tool without a piece. NULL when neither tool is on or nothing is selected.
+static const char *InfoStrip_EditingText(void)
+{
+    static char text[64];
+    const bool geometry_edit = UIState_IsGeometryEditActive();
+    const bool transform = TransformGizmo_GetMode() != TRANSFORM_GIZMO_OFF;
+    const Body3d *body = Body3dFields_SelectedBody();
+    const Newtonoid2d *entity = body ? NULL : Collider2dFields_SelectedEntity();
+    if ((!geometry_edit && !transform) || (!body && !entity))
+    {
+        return NULL;
+    }
+    const int pieces = body ? body->piece_count : entity->collider.piece_count;
+    int piece = body ? Body3dFields_ActivePiece(body) : Collider2dFields_ActivePiece(entity);
+    if (piece < 0 && geometry_edit && body && !(body->id != INVALID_ENTITY_ID && EntityRegistry_GetMatter(body->id)))
+    {
+        piece = Body3dFields_SelectedPiece(body); // The 3D geometry editor's handles are the chosen piece's
+    }
+    if (piece >= 0)
+    {
+        snprintf(text, sizeof text, "Editing: collider piece %d of %d", piece + 1, pieces);
+        return text;
+    }
+    if (geometry_edit && entity)
+    {
+        return "Editing: look outline";
+    }
+    return transform ? "Editing: whole object" : NULL;
+}
+
+// Report the latest save/load status line while it is younger than INFO_STRIP_STATUS_SECONDS, else what the editing
+// tools act on (InfoStrip_EditingText), else an empty string. Returns a BIND_STRING value; the key is unused.
 static BindingValue InfoStrip_QueryStatus(int key)
 {
     (void)key;
     float age_seconds = 0.0f;
     const char *text = SceneIO_StatusText(&age_seconds);
-    return (BindingValue){ .type = BIND_STRING, .as.s = (age_seconds <= INFO_STRIP_STATUS_SECONDS) ? text : "" };
+    if (text && text[0] != '\0' && age_seconds <= INFO_STRIP_STATUS_SECONDS)
+    {
+        return (BindingValue){ .type = BIND_STRING, .as.s = text };
+    }
+    const char *editing = InfoStrip_EditingText();
+    return (BindingValue){ .type = BIND_STRING, .as.s = editing ? editing : "" };
 }
 
 // ============================================================================

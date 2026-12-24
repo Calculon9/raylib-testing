@@ -31,6 +31,8 @@
 #include "system/ui/ui_state.h"
 #include "system/ui/collider2d_fields.h" // Collider2dFields_ActivePiece (the edited piece's outline)
 #include "physics/collider2d.h"          // Collider2d_WorldPiece
+#include "world/collider_view.h"         // The collider colour and view (colliders outlined, looks dimmed)
+#include "system/player_system.h"        // PlayerSystem_IsActive (play mode shows no collider view)
 #include "system/ui_system.h" // UIState_GetContextWorld (the sun arrow)
 #include "input/drag_interaction.h"
 #include "system/frame_profiler.h" // PROFILER
@@ -51,8 +53,6 @@ static void DrawRotatedObjectVertices(Vector2d *local_vertices, int vertices_cou
                                       Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
                                       ColourRgba fill_colour, float line_width, const SceneLight *light, float height);
 static void DrawNewtonoidAxes(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx);
-static void DrawNewtonoidHull(const Vector2d *world_vertices, int vertices_count,
-                              Matrix3x3 space_to_pixel_mtx);
 static void DrawNewtonoidAABB(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx);
 static void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 space_to_pixel_mtx);
 
@@ -138,40 +138,6 @@ static bool NewtonoidIsPotentiallyVisible(const Newtonoid2d *newtonoid, const Sp
     Vector2d centre = newtonoid->anchor_position;
     return (centre.x + half_extent >= view_min.x) && (centre.x - half_extent <= view_max.x) &&
            (centre.y + half_extent >= view_min.y) && (centre.y - half_extent <= view_max.y);
-}
-
-// Convex hull of world-space vertices for the hull gizmo. Delegates to the shared geometry-module hull.
-static int BuildConvexHull(Vector2d *vertices, int vertices_count, Vector2d *out_hull)
-{
-    if (vertices_count < 3)
-    {
-        return 0;
-    }
-    return ConvexHull_2d(vertices, vertices_count > MAX_SHAPE_VERTICES ? MAX_SHAPE_VERTICES : vertices_count, out_hull);
-}
-
-// Draw the convex collision hull around an object's transformed world vertices.
-static void DrawNewtonoidHull(const Vector2d *world_vertices, int vertices_count,
-                              Matrix3x3 space_to_pixel_mtx)
-{
-    if (!world_vertices || vertices_count < 3 || !IsGizmoEnabled(GIZMO_HULL))
-    {
-        return;
-    }
-
-    Vector2d hull_vertices[MAX_SHAPE_VERTICES];
-    int hull_count = BuildConvexHull((Vector2d *)world_vertices, vertices_count, hull_vertices);
-    if (hull_count < 2)
-    {
-        return;
-    }
-
-    for (int vertex_index = 0; vertex_index < hull_count; vertex_index++)
-    {
-        int next_index = (vertex_index + 1) % hull_count;
-        DrawTransformedLineV(hull_vertices[vertex_index], hull_vertices[next_index],
-                             space_to_pixel_mtx, game_default_palette.primary);
-    }
 }
 
 // Draw the tight world-space axis-aligned bounds used by the broad phase.
@@ -490,12 +456,9 @@ static void DrawSunGizmo(const Universe *universe)
 // expose cell geometry; cells still participate in the set and the info-strip count. Unresolved
 // members (deleted entity, invalid world, or invalid bounds) are skipped silently. A selected entity
 // with a Launcher also gets its aim line (see DrawLauncherAimIndicator), and one with a Material its wall numbers.
-// The piece the transform tool edits while the SHAPE view is open (Collider2dFields_ActivePiece): magenta, as the 3D
-// view draws it (world_renderer3d.c), apart from the selection's cyan.
-static const ColourRgba collider_active_piece_colour = {255, 80, 220, 255};
-
-// Outline every collider piece of a selected 2D entity (what COLLIDES, apart from the outline you SEE), in the selection
-// colour; the piece being edited with the SHAPE tab open is drawn magenta.
+// Outline every collider piece of a 2D entity (what COLLIDES, apart from the outline you SEE) in the collider colour
+// (world/collider_view.h); the piece being edited with the COLLIDER tab open (Collider2dFields_ActivePiece) in its
+// brighter shade. Used for the selection and, in the collider view's BOTH and COLLIDER modes, for every entity.
 static void DrawColliderPieceOutlines(const Newtonoid2d *entity, Matrix3x3 space_to_pixel)
 {
     const int active = Collider2dFields_ActivePiece(entity);
@@ -503,7 +466,7 @@ static void DrawColliderPieceOutlines(const Newtonoid2d *entity, Matrix3x3 space
     for (int piece = 0; piece < entity->collider.piece_count; piece++)
     {
         const int count = Collider2d_WorldPiece(entity, piece, corners, COLLIDER2D_MAX_PIECE_POINTS);
-        const ColourRgba colour = (piece == active) ? collider_active_piece_colour : selection_highlight_colour;
+        const ColourRgba colour = (piece == active) ? COLLIDER_ACTIVE_COLOUR : COLLIDER_COLOUR;
         for (int i = 0; i < count; i++)
         {
             DrawTransformedLineV(corners[i], corners[(i + 1) % count], space_to_pixel, colour);
@@ -769,6 +732,7 @@ void DrawWorldEntities(World2d *world, Camera2d *universe_camera)
     Matrix3x3 world_to_pixel_mtx = ResolveWorldToPixelMatrix(world, universe_camera);
     SceneLight world_light = Lighting_ResolveForWorld(world->universe, world);
     world_light.shade_bands = PostFX_ActiveCelBands(); // Cel shading effect (0 = smooth)
+    ColliderView_DimLight(&world_light);               // The collider view's COLLIDER mode draws looks dimmed
     DrawNewtonoids(&world->objects, world_to_pixel_mtx, ResolveWorldHeightColumn(world, universe_camera), &world_light);
     GeometryEditor_DrawHandles(world, universe_camera);
     PROFILE_END(PROF_WORLDREGION); // PROFILER
@@ -1674,7 +1638,7 @@ static void DrawEntityGizmos(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pi
         vertices_count = MAX_SHAPE_VERTICES;
     }
     Newtonoid_TransformVertices(newtonoid, world_vertices, vertices_count);
-    DrawNewtonoidHull(world_vertices, vertices_count, space_to_pixel_mtx);
+    // (The collider outlines of the collider view are drawn after every body: see DrawNewtonoids.)
     DrawNewtonoidAABB(newtonoid, space_to_pixel_mtx);
     DrawNewtonoidAxes(newtonoid, space_to_pixel_mtx);
 }
@@ -1745,6 +1709,19 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
     for (int i = 0; i < queued_count; i++)
     {
         DrawEntityBody(&entity_depth_queue[i], space_to_pixel_mtx, height_column, light);
+    }
+
+    // The collider view (BOTH, COLLIDER): every visible entity's collider pieces, after every body so no look covers
+    // them (not in play mode, which shows the scene as the game does).
+    if (ColliderView_ShowsAll() && !PlayerSystem_IsActive())
+    {
+        LArray_ForEach(newtonoids, Newtonoid2d *, newtonoid)
+        {
+            if (newtonoid->status_flags & ENTITY_STATUS_FLAG_VISIBLE)
+            {
+                DrawColliderPieceOutlines(newtonoid, space_to_pixel_mtx);
+            }
+        }
     }
 }
 

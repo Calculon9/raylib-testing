@@ -19,10 +19,12 @@ following the new shape), and its z handle, shown only when it has an extrusion,
 selected object in the primary's world is scaled, each along its own matching axes, and their centres spread out or
 draw in about the primary's along the handles' axes, so a group scales as one.
 Ctrl while dragging snaps: moves to whole quarters of a world unit, turns to 15 degrees, scales to tenths.
-PIECE EDITING: while the Entity Manager's SHAPE view is open, the tool works on the selected body's chosen piece
-(Body3dFields_ActivePiece, drawn magenta) instead of the whole body: a move or turn places the piece within the body
-and a scale resizes it (Body3dFields_PlacePiece), the other pieces staying where they are. LOCAL axes are the piece's
-own. Clicking a piece of the selected body (not on a handle) chooses it. The rest of the selection is not carried.
+PIECE EDITING: while the Entity Manager's COLLIDER tab is open, the tool works on the selected object's chosen collider
+piece (Body3dFields_ActivePiece / Collider2dFields_ActivePiece, drawn in the bright collider colour of
+world/collider_view.h) instead of the whole object: a move or turn places the piece within the object and a scale
+resizes it (Body3dFields_PlacePiece / Collider2dFields_PlacePiece), the other pieces staying where they are. LOCAL axes
+are the piece's own. Clicking a piece of the selected object (not on a handle) chooses it. The rest of the selection is
+not carried.
 L switches the handles between WORLD axes and the primary object's LOCAL axes (an arrow then moves along the object's
 own x, y or z, a ring turns it about its own axis, and the square moves it across its own x-y plane).
 SEVERAL OBJECTS: the handles sit on the selection's primary object, and a drag carries every other selected entity or

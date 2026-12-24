@@ -20,7 +20,7 @@ Body3d_ParamsOf); editing the position or a velocity sets it directly. Every edi
 Body3d *Body3dFields_SelectedBody(void);
 
 // Resolve a "sm.body.*" binding name: shape, size, pos, turn, vel, spin, mass, restitution, friction, state, fill,
-// line, emissive, gravity_scale, line_width, and the SHAPE tab's chosen piece: piece (read-only), piece_size,
+// line, emissive, gravity_scale, line_width, and the COLLIDER tab's chosen piece: piece (read-only), piece_size,
 // piece_offset, piece_turn, and corner0 .. corner23 (a convex chosen piece's corners). Any other name is
 // UI_BIND_SRC_NONE.
 UIBinding Body3dFields_ResolveBinding(const char *binding_string);
@@ -33,16 +33,17 @@ bool Body3dFields_Resize(Body3d *body, Vector3d size);
 // Make `body` again from `params` in place (Body3d_MakeInPlace: each piece lands where the params put it in the
 // world), keeping its id and its components' effects; its render mesh's offset is moved by the shift of its centre of
 // mass, so the mesh stays where it was drawn. False (the body unchanged) when the params are refused. For edits that
-// reshape a body's pieces (the SHAPE tab, the footprint editor, fitting pieces to a mesh).
+// reshape a body's pieces (the COLLIDER tab, the footprint editor, fitting pieces to a mesh).
 bool Body3dFields_RebuildInPlace(Body3d *body, const Body3dParams *params);
 
-// The chosen piece of `body` on the SHAPE tab (0 .. piece_count - 1; the footprint editor edits it), and choosing one
-// (kept for whichever body is selected, clamped to its pieces when read).
+// The chosen piece of `body` on the COLLIDER tab (0 .. piece_count - 1; the footprint editor edits it), and choosing
+// one (kept for whichever body is selected, clamped to its pieces when read).
 int Body3dFields_SelectedPiece(const Body3d *body);
 void Body3dFields_SelectPiece(int index);
-// PIECE EDITING with the mouse: while the SHAPE view is open, the selected body's chosen piece is the one the transform
-// tool works on (and is drawn highlighted). Its index for `body` when `body` is the selected body, the SHAPE view is
-// open and the body is not matter (whose pieces come from its cells); else -1 (the tool works on the whole object).
+// PIECE EDITING with the mouse: while the COLLIDER tab is open, the selected body's chosen piece is the one the
+// transform tool works on (and is drawn in the bright collider colour). Its index for `body` when `body` is the selected
+// body, the COLLIDER tab is open and the body is not matter (whose pieces come from its cells); else -1 (the tool works
+// on the whole object).
 int Body3dFields_ActivePiece(const Body3d *body);
 // The full size of `body` along its own axes (its Size field), and of piece `piece` along the piece's own axes (the
 // piece Size field).
@@ -64,7 +65,7 @@ bool Body3dFields_SetPieceShape(Body3dShape shape);
 bool Body3dFields_AddPiece(void);
 bool Body3dFields_RemovePiece(void);
 
-// CORNER EDITING of a convex piece (the SHAPE tab's Corners card and the in-world corner handles).
+// CORNER EDITING of a convex piece (the COLLIDER tab's Corners card and the in-world corner handles).
 // The chosen corner (the last one dragged or typed; REMOVE CORNER removes it), and choosing one.
 int Body3dFields_SelectedCorner(void);
 void Body3dFields_SelectCorner(int index);

@@ -18,6 +18,7 @@
 #include "camera/camera.h"            // Camera_ProjectPoint3d, Camera_ScreenRay
 #include "editor/undo.h"              // Undo_NoteEdit (a vertex drag is an undo step)
 #include "entities/entity_registry.h"  // EntityRegistry_GetMatter (a matter body has no handles)
+#include "world/collider_view.h"       // COLLIDER_COLOUR (collider piece handles; outline handles stay white)
 
 typedef struct
 {
@@ -38,7 +39,7 @@ static VertexHandleTarget vertex_handle_target = {0};
 typedef struct
 {
     EntityId body_id;
-    int piece;  // Which of its pieces (the SHAPE tab's chosen one when grabbed)
+    int piece;  // Which of its pieces (the COLLIDER tab's chosen one when grabbed)
     int corner;
     bool top;
     bool corner_mode;
@@ -341,8 +342,10 @@ static bool GeometryEditor_UpdateDrag(World2d *world, Vector2d pixel_coords, New
 }
 
 // ---- Corner editing of a POLYGON collider piece of a selected 2D entity ----------------------------------------------
-// While the SHAPE tab is open and the chosen piece is a POLYGON, the editor edits that piece's corners instead of the
-// outline (the look): grab and drag, double-click an edge to add one, Delete over one to remove it. Each accepted edit
+// The editor edits whichever Entity Manager tab is open: with the LOOK tab (or any other but COLLIDER) the outline (the
+// look); with the COLLIDER tab and a POLYGON chosen piece that piece's corners instead: grab and drag, double-click an
+// edge to add one, Delete over one to remove it (a box or circle piece has no corners, so nothing is edited). Each
+// accepted edit
 // is one undo step (Collider2dFields_*); a move that would make the piece non-convex is refused, so the corner waits
 // at its last good place. The handles sit where the piece is in the world, turned with the entity.
 
@@ -356,7 +359,7 @@ typedef struct
 
 static PieceHandleTarget piece_handle_target = {.entity_id = INVALID_ENTITY_ID, .piece = -1, .corner = -1};
 
-// The chosen piece of `entity` when the editor edits its corners (editing on, SHAPE tab open, piece a POLYGON), or -1.
+// The chosen piece of `entity` when the editor edits its corners (editing on, COLLIDER tab open, piece a POLYGON), or -1.
 static int ActivePolygonPiece(const Newtonoid2d *entity)
 {
     if (!GeometryEditor_IsEnabled(entity))
@@ -885,7 +888,8 @@ static void GeometryEditor_DrawCornerHandles(const World2d *world, const Body3d 
             continue;
         }
         const bool chosen = (i == Body3dFields_SelectedCorner());
-        Gfx_DrawCircle(handle, 5.0f, chosen ? (ColourRgba){253, 249, 0, 255} : (ColourRgba){255, 255, 255, 255});
+        // A collider handle: the collider colour (an outline handle is white), the chosen corner yellow.
+        Gfx_DrawCircle(handle, 5.0f, chosen ? (ColourRgba){253, 249, 0, 255} : COLLIDER_COLOUR);
         Gfx_DrawCircleOutline(handle, 5.0f, (ColourRgba){0, 0, 0, 255});
     }
 }
@@ -1062,10 +1066,10 @@ void GeometryEditor_DrawBodyHandles(void)
             {
                 continue;
             }
-            // As the 2D handles: the grabbed corner yellow, the others white, each with a black rim.
+            // A collider handle: the grabbed corner yellow, the others the collider colour, each with a black rim.
             bool grabbed = footprint_handle_target.body_id == body->id && footprint_handle_target.piece == piece &&
                            footprint_handle_target.corner == i && footprint_handle_target.top == (face == 1);
-            ColourRgba colour = grabbed ? (ColourRgba){253, 249, 0, 255} : (ColourRgba){255, 255, 255, 255};
+            ColourRgba colour = grabbed ? (ColourRgba){253, 249, 0, 255} : COLLIDER_COLOUR;
             Gfx_DrawCircle(handle, 5.0f, colour);
             Gfx_DrawCircleOutline(handle, 5.0f, (ColourRgba){0, 0, 0, 255});
         }
@@ -1121,11 +1125,17 @@ InputRouteResult UpdateGeometryEditor(World2d *world, const InputFrame *input)
         return INPUT_ROUTE_IGNORED;
     }
 
-    // SHAPE tab open on a POLYGON piece: its corners are edited, not the outline.
+    // COLLIDER tab open on a POLYGON piece: its corners are edited, not the outline (the look).
     const int polygon_piece = ActivePolygonPiece(selected_object);
     if (polygon_piece >= 0)
     {
         return UpdatePieceEditor(world, input, selected_object, polygon_piece);
+    }
+    // COLLIDER tab open on a piece without corners (a box or circle): the editor edits whichever tab is open, so the
+    // outline is left alone (its handles are not drawn either; resize the piece with its fields or the transform tool).
+    if (Collider2dFields_ActivePiece(selected_object) >= 0)
+    {
+        return INPUT_ROUTE_IGNORED;
     }
     // A piece corner's capture cannot outlive the piece edit (the tab closed or another piece was chosen).
     if (drag_ctx->has_capture && drag_ctx->target_kind == DRAG_TARGET_VERTEX_HANDLE &&
@@ -1231,9 +1241,15 @@ void GeometryEditor_DrawHandles(const World2d *world, Camera2d *universe_camera)
             const bool grabbed = piece_handle_target.entity_id == object->id &&
                                  piece_handle_target.piece == polygon_piece && piece_handle_target.corner == i;
             const Vector2d pixel_corner = TransformCoordinates(world_to_pixel, corners[i]);
-            Gfx_DrawCircle(pixel_corner, 5.0f, grabbed ? (ColourRgba){253, 249, 0, 255} : (ColourRgba){255, 255, 255, 255});
+            // A collider handle is in the collider colour (an outline handle is white), the grabbed one yellow.
+            Gfx_DrawCircle(pixel_corner, 5.0f, grabbed ? (ColourRgba){253, 249, 0, 255} : COLLIDER_COLOUR);
             Gfx_DrawCircleOutline(pixel_corner, 5.0f, (ColourRgba){0, 0, 0, 255});
         }
+        return;
+    }
+    // COLLIDER tab open on a box or circle piece: no corners to edit, and the outline is not the tab's (no handles).
+    if (Collider2dFields_ActivePiece(object) >= 0)
+    {
         return;
     }
     Vector2d *vertices = object->surface.surface_vectors.items;

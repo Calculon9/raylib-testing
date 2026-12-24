@@ -36,6 +36,8 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "entities/mesh.h"        // MeshComponent_FileToBody
 #include "system/ui_system.h"     // SelectionSet_Contains (selected bodies are outlined)
 #include "system/ui/body3d_fields.h" // Body3dFields_ActivePiece (the edited piece's outline)
+#include "world/collider_view.h"     // The collider colour and view (colliders outlined, looks dimmed)
+#include "physics/collider2d.h"      // Collider2d_WorldPiece (a 2D entity's pieces in the collider view)
 #include "system/player_system.h" // Play mode: no outlines, and the played body hidden up close
 
 // A flat body is drawn this far (world-local units) above its height, so it is not hidden by the ground it lies on (the
@@ -1058,10 +1060,24 @@ static void DrawConvexBody3d(const Body3d *body, const Body3dPiecePose *pose, fl
 
 // The selection outline colour and width, as the 2D view's selection highlight (world_renderer.c).
 static const ColourRgba body_selection_colour = {64, 224, 255, 255};
-// The piece the transform tool edits while the SHAPE view is open (Body3dFields_ActivePiece): magenta, apart from the
-// selection's cyan, the cells gizmo's amber and the handles' hover yellow.
-static const ColourRgba body_active_piece_colour = {255, 80, 220, 255};
 #define BODY3D_SELECTED_LINE_WIDTH_PX 2.5f
+
+// One piece's outline by its shape (a sphere's rings, a convex solid's edges, a prism's edges).
+static void DrawPieceOutline3d(const Body3dPiecePose *pose, float line_width, ColourRgba colour)
+{
+    if (pose->shape == BODY3D_SHAPE_SPHERE)
+    {
+        DrawSphereOutline3d(pose, line_width, colour);
+    }
+    else if (pose->shape == BODY3D_SHAPE_CONVEX)
+    {
+        DrawConvexOutline3d(pose, line_width, colour);
+    }
+    else
+    {
+        DrawPrismOutline3d(pose, line_width, colour);
+    }
+}
 
 // Colour `a` multiplied by colour `b`, channel by channel (white leaves the other as it is).
 static ColourRgba MultiplyColours(ColourRgba a, ColourRgba b)
@@ -1299,13 +1315,20 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
             DrawMatterBody3d(body, matter_grid);
         }
         const bool replaced = meshed || matter_grid != NULL; // Its pieces are not drawn as solids
-        // The piece being edited on its own (SHAPE view open), outlined in its own colour; -1 for none.
+        // The piece being edited on its own (COLLIDER tab open), outlined in its own colour; -1 for none.
         const int active_piece = selected ? Body3dFields_ActivePiece(body) : -1;
         // Each piece: drawn as its solid (without a mesh or cells), or only its outline when the body is selected.
+        // LOOK vs COLLIDER (world/collider_view.h): with a mesh or cells the pieces are only the collider, so a selected
+        // body's piece outlines are in the collider colour; without, the pieces ARE the look, so their edges keep the
+        // selection colour. Either way the piece being edited is in the bright collider colour.
         for (int p = 0; p < body->piece_count; p++)
         {
             const Body3dPiecePose pose = Body3d_PiecePose(body, p);
-            const ColourRgba colour = (p == active_piece) ? body_active_piece_colour : body_colour;
+            // In the collider view's BOTH and COLLIDER modes every piece edge is the collider's, so it is green too (an
+            // outline drawn over the solid's own edges, at the same depth, would lose the depth test to them).
+            const ColourRgba colour = (p == active_piece)                              ? COLLIDER_ACTIVE_COLOUR
+                                      : ((replaced && selected) || ColliderView_ShowsAll()) ? COLLIDER_COLOUR
+                                                                                       : body_colour;
             const bool sphere = pose.shape == BODY3D_SHAPE_SPHERE;
             if (pose.shape == BODY3D_SHAPE_CONVEX)
             {
@@ -1449,23 +1472,12 @@ static void DrawBodyGizmos3d(const Body3d *body)
                          VectorSum_3d(body->position, VectorScale_3d(axes.basis_w, fmaxf(size.z * 0.75f, 0.5f))),
                          COLOUR_GAME_AXIS_Z_RGBA);
     }
-    if (IsGizmoEnabled(GIZMO_HULL))
+    if (IsGizmoEnabled(GIZMO_HULL)) // The collider view (BOTH, COLLIDER): every body's pieces in the collider colour
     {
         for (int p = 0; p < body->piece_count; p++)
         {
             const Body3dPiecePose pose = Body3d_PiecePose(body, p);
-            if (pose.shape == BODY3D_SHAPE_SPHERE)
-            {
-                DrawSphereOutline3d(&pose, GIZMO_LINE_WIDTH_PX, game_default_palette.primary);
-            }
-            else if (pose.shape == BODY3D_SHAPE_CONVEX)
-            {
-                DrawConvexOutline3d(&pose, GIZMO_LINE_WIDTH_PX, game_default_palette.primary);
-            }
-            else
-            {
-                DrawPrismOutline3d(&pose, GIZMO_LINE_WIDTH_PX, game_default_palette.primary);
-            }
+            DrawPieceOutline3d(&pose, COLLIDER_LINE_WIDTH_PX, COLLIDER_COLOUR);
         }
     }
     if (IsGizmoEnabled(GIZMO_AABB))
@@ -1492,18 +1504,15 @@ static void DrawEntityGizmos3d(const Newtonoid2d *entity)
         DrawGizmoArrow3d((Vector3d){centre.x, centre.y, z}, (Vector3d){x_end.x, x_end.y, z}, COLOUR_GAME_AXIS_X_RGBA);
         DrawGizmoArrow3d((Vector3d){centre.x, centre.y, z}, (Vector3d){y_end.x, y_end.y, z}, COLOUR_GAME_AXIS_Y_RGBA);
     }
-    if (IsGizmoEnabled(GIZMO_HULL))
+    if (IsGizmoEnabled(GIZMO_HULL)) // The collider view (BOTH, COLLIDER): its collider pieces in the collider colour
     {
-        const int count = (int)fminf((float)entity->surface.surface_vectors.count, (float)MAX_SHAPE_VERTICES);
-        if (count >= 3)
+        Vector2d corners[COLLIDER2D_MAX_PIECE_POINTS];
+        for (int piece = 0; piece < entity->collider.piece_count; piece++)
         {
-            Vector2d footprint[MAX_SHAPE_VERTICES];
-            Vector2d hull[MAX_SHAPE_VERTICES];
-            Newtonoid_TransformVertices(entity, footprint, count);
-            const int hull_count = ConvexHull_2d(footprint, count, hull);
-            if (hull_count >= 2)
+            const int count = Collider2d_WorldPiece(entity, piece, corners, COLLIDER2D_MAX_PIECE_POINTS);
+            if (count >= 2)
             {
-                DrawOutlineLoop(hull, hull_count, z, GIZMO_LINE_WIDTH_PX, game_default_palette.primary);
+                DrawOutlineLoop(corners, count, z, COLLIDER_LINE_WIDTH_PX, COLLIDER_COLOUR);
             }
         }
     }
@@ -1609,6 +1618,7 @@ static SceneLight ResolveWorldLight3d(const Universe *universe, const World2d *w
 {
     SceneLight light = Lighting_ResolveForWorld(universe, world);
     light.shade_bands = PostFX_ActiveCelBands(); // Cel shading effect (0 = smooth)
+    ColliderView_DimLight(&light);               // The collider view's COLLIDER mode draws looks dimmed
     return light;
 }
 

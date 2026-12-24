@@ -2,7 +2,7 @@
 *
 COLLIDER 2D FIELDS MODULE
 *
-The SHAPE tab's Pieces card for a 2D entity (state_manager.xml, card "sm_pieces2d"), mirroring body3d_fields: the
+The COLLIDER tab's Pieces card for a 2D entity (state_manager.xml, card "sm_pieces2d"), mirroring body3d_fields: the
 chosen piece of the selected entity's collider (physics/collider2d.h), bound by name ("sm.piece2d.<field>") as query
 sources and write callbacks, plus the edits the chips, buttons and the in-world tools make (ADD / REMOVE PIECE, the
 shape chips, FIT PIECES TO OUTLINE, the transform tool's placing, the geometry editor's corner edits).
@@ -22,13 +22,14 @@ Newtonoid2d *Collider2dFields_SelectedEntity(void);
 // Resolve a "sm.piece2d.*" binding name: piece (read-only), piece_size, piece_offset and piece_turn (degrees, relative
 // to the entity). Any other name is UI_BIND_SRC_NONE.
 UIBinding Collider2dFields_ResolveBinding(const char *binding_string);
-// The chosen piece of the selected entity on the SHAPE tab (0 .. piece_count - 1), and choosing one (kept for whichever
-// entity is selected, clamped to its pieces when read).
+// The chosen piece of the selected entity on the COLLIDER tab (0 .. piece_count - 1), and choosing one (kept for
+// whichever entity is selected, clamped to its pieces when read).
 int Collider2dFields_SelectedPiece(const Newtonoid2d *entity);
 void Collider2dFields_SelectPiece(int index);
-// PIECE EDITING with the mouse: while the SHAPE view is open, the selected entity's chosen piece is the one the
-// transform tool and geometry editor work on (and is drawn highlighted). Its index for `entity` when `entity` is the
-// selected entity and the SHAPE view is open; else -1 (the tools work on the whole entity).
+// PIECE EDITING with the mouse: while the COLLIDER tab is open, the selected entity's chosen piece is the one the
+// transform tool and geometry editor work on (and is drawn in the bright collider colour). Its index for `entity` when
+// `entity` is the selected entity and the COLLIDER tab is open; else -1 (the tools work on the whole entity, the
+// geometry editor on its outline).
 int Collider2dFields_ActivePiece(const Newtonoid2d *entity);
 // Piece `piece` of `entity` as it stands in the world: its centre and its turn (the entity's rotation plus its own).
 // False when the piece is out of range.

@@ -19,7 +19,8 @@
 typedef enum GizmoId
 {
     GIZMO_AXES = 0, // Per-object orientation axes.
-    GIZMO_HULL,     // Per-object collision hull outline.
+    GIZMO_HULL,     // The collider view (world/collider_view.h): toggling steps LOOK -> BOTH -> COLLIDER; enabled in
+                    // BOTH and COLLIDER, when every object's collider pieces are outlined in the collider colour.
     GIZMO_AABB,     // Per-object axis-aligned bounding box.
     GIZMO_COLLISIONS, // Collision markers: when enabled, each physical collision spawns a short-lived
                       // effect entity at the contact point. Unlike the gizmos above this gates

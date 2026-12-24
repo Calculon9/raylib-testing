@@ -17,7 +17,7 @@ BODY 3D FIELDS MODULE (implementation)
 #include "math/geometry.h"            // ConvexHull_2d (a convex piece made a prism)
 #include "entities/entity_registry.h" // EntityRegistry_GetMesh (a reshaped body's mesh is kept in place)
 #include "editor/undo.h"              // Undo_NoteEdit (a reshape is an undo step)
-#include "system/ui/state_manager_system.h" // StateManager_IsShapeViewActive (piece editing with the mouse)
+#include "system/ui/state_manager_system.h" // StateManager_IsColliderViewActive (piece editing with the mouse)
 
 // Degrees per radian, for the TURN field.
 #define BODY3D_DEGREES_PER_RADIAN (180.0f / PI)
@@ -369,7 +369,7 @@ bool Body3dFields_Resize(Body3d *body, Vector3d size)
 int Body3dFields_ActivePiece(const Body3d *body)
 {
     const Body3d *selected = Body3dFields_SelectedBody();
-    if (!body || !selected || selected->id != body->id || IsMatterBody(body) || !StateManager_IsShapeViewActive())
+    if (!body || !selected || selected->id != body->id || IsMatterBody(body) || !StateManager_IsColliderViewActive())
     {
         return -1;
     }

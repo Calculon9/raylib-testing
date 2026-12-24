@@ -43,6 +43,7 @@ input.
 #include "editor/transform_gizmo.h"      // The transform tool's mode (its button's state and hint)
 #include "editor/undo.h"                 // Undo_NoteEdit (a nudge is an undo step)
 #include "system/player_system.h"        // PlayerSystem_IsActive (the play button's state)
+#include "world/collider_view.h"         // The collider view's mode (the hull button's hint)
 
 // ============================================================================
 // Panel + tool tuning (module-owned)
@@ -314,6 +315,13 @@ static BindingValue Toolbar_QueryPlay(int unused_key)
     return (BindingValue){.type = BIND_INT, .as.i = PlayerSystem_IsActive() ? 1 : 0};
 }
 
+// Collider view hint: its current mode (the button steps LOOK -> BOTH -> COLLIDER; world/collider_view.h).
+static void Toolbar_HintColliderView(const UIElement *e, char *out, size_t cap)
+{
+    (void)e;
+    UIHint_AppendSegment(out, cap, "View: %s (click to step)", ColliderView_ModeName(ColliderView_GetMode()));
+}
+
 // Geometry-edit toggle hint: report whether vertex editing is enabled.
 static void Toolbar_HintGeometryEdit(const UIElement *e, char *out, size_t cap)
 {
@@ -335,7 +343,6 @@ static const ToolbarToggleHint toolbar_toggle_hints[] = {
     { "toggle_universe_grid_labels", DEBUG_UNIVERSE_GRID_LABELS },
     { "toggle_ui_borders",           DEBUG_UI_BORDERS },
     { "toggle_object_axes",          DEBUG_OBJECT_AXES },
-    { "toggle_object_hull",          DEBUG_OBJECT_HULL },
     { "toggle_object_aabb",          DEBUG_OBJECT_AABB },
     { "toggle_object_cells",         DEBUG_OBJECT_CELLS },
     { "toggle_collisions",           DEBUG_COLLISIONS },
@@ -613,6 +620,7 @@ void InitToolbar(void)
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_world_grid")))    b->on_hint = Toolbar_HintWorldGrid;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_geometry_edit"))) b->on_hint = Toolbar_HintGeometryEdit;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_transform")))     b->on_hint = Toolbar_HintTransform;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_hull")))   b->on_hint = Toolbar_HintColliderView;
 
     // 3) Final layout update over the host's valid coordinate space.
     UpdateUISpace(toolbar->root, toolbar->seed_box);

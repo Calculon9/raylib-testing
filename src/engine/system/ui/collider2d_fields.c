@@ -13,7 +13,7 @@ COLLIDER 2D FIELDS MODULE (implementation)
 #include "editor/undo.h"                    // Undo_NoteEdit (an accepted edit is an undo step)
 #include "physics/collider2d.h"
 #include "system/ui/panel_shared.h"         // PanelShared_PrimaryOfKind
-#include "system/ui/state_manager_system.h" // StateManager_IsShapeViewActive (piece editing with the mouse)
+#include "system/ui/state_manager_system.h" // StateManager_IsColliderViewActive (piece editing with the mouse)
 #include "world/target_resolver.h"          // TargetRef
 #include "world/universe.h"                 // G_Universe, Universe_GetEntityByID, Universe_GetWorldById
 #include "world/world_internal.h"           // RemapEntityInASpace
@@ -62,7 +62,7 @@ void Collider2dFields_SelectPiece(int index)
 int Collider2dFields_ActivePiece(const Newtonoid2d *entity)
 {
     if (!entity || entity->collider.piece_count <= 0 || entity != Collider2dFields_SelectedEntity() ||
-        !StateManager_IsShapeViewActive())
+        !StateManager_IsColliderViewActive())
     {
         return -1;
     }

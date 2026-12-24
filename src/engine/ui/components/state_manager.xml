@@ -4,7 +4,7 @@
     <!-- Layout is selection-driven (see state_manager_system.c). The panel edits ENTITIES only; -->
     <!-- worlds and cells are edited in the World Manager (world_manager.xml):                   -->
     <!--  * header (always): title + sub-line for the entity selection; amber in multi-select.   -->
-    <!--  * tabs PHYS | FLAGS | COMP | SHAPE | TREE (SHAPE / TREE hidden in multi-select).      -->
+    <!--  * tabs PHYS | FLAGS | COMP | LOOK | COLLIDER | TREE (the last three hidden in multi-select). -->
     <!--  * no entity selected: header reads NO ENTITY SELECTED; the tabs and views keep their    -->
     <!--    normal structure with "-" placeholders, locked fields and no actions (see C).        -->
     <!-- View order matters: the five entity views come first, in tab order.                   -->
@@ -41,15 +41,18 @@
         <Textbox id="sm_header_sub" io="readonly" binding="sm.header.sub" surface="transparent" size="header-sub" width="fill" height="fixed" />
     </Container>
 
-    <!-- Entity tabs. Option order MUST equal the first five View ids below (option index == view  -->
+    <!-- Entity tabs. Option order MUST equal the first six View ids below (option index == view   -->
     <!-- index). Each tab is width="hug": its text run plus ui_standard_tab_padding on both    -->
     <!-- sides (rule R-1), with no per-tab pixel size; inline_wrap wraps the row if it ever overflows. -->
-    <!-- The row is always shown; SHAPE and TREE are hidden in multi-select.                       -->
+    <!-- The row is always shown; LOOK, COLLIDER and TREE are hidden in multi-select.              -->
+    <!-- LOOK is what is DRAWN (a 2D outline; a 3D body's mesh, cells or pieces); COLLIDER is what   -->
+    <!-- COLLIDES (the pieces, drawn in the collider colour: world/collider_view.h).                -->
     <ViewSelector id="state_manager_views" type="enumerate" layout="inline_wrap" gap="0,0" width="fill" height="hug">
         <Option text="PHYS" view="phys_view" width="hug" />
         <Option text="FLAGS" view="attri_view" width="hug" />
         <Option text="COMP" view="components_view" width="hug" />
-        <Option text="SHAPE" view="geometry_view" width="hug" />
+        <Option text="LOOK" view="geometry_view" width="hug" />
+        <Option text="COLLIDER" view="collider_view" width="hug" />
         <Option text="TREE" view="ancestry_view" width="hug" />
     </ViewSelector>
     <!-- ================= PHYS view ================= -->
@@ -562,10 +565,10 @@
             </Container>            </Container>
         </Container>
     </View>
-    <!-- ================= GEOMETRY view (v1: readonly surface vectors) ================= -->
+    <!-- ================= LOOK view (geometry_view: the 2D outline, readonly) ================= -->
     <!-- Read-only listing of the selected entity's surface vectors. The vertex COUNT is a           -->
     <!-- readonly integer; each vertex is a readonly vector2 row in LOCAL coordinates (as stored,     -->
-    <!-- relative to the anchor). A fixed pool of geo_vertexN slots (0..MAX_SHAPE_VERTICES-1) is      -->
+    <!-- relative to the anchor). A fixed pool of look_vertexN slots (0..MAX_SHAPE_VERTICES-1) is     -->
     <!-- shown/hidden/relabelled per selection by RefreshGeometryView, exactly like the ancestry_lineN -->
     <!-- fixed slots of the ANCESTRY view. No binding= on the rows: they are                -->
     <!-- refreshed imperatively via the TextboxField/RefreshTextboxFields path.                        -->
@@ -574,12 +577,99 @@
     <!-- a vector2 row is two stacked x / y boxes). All fields are read-only, so they pick up the   -->
     <!-- dimmed-cream read-only style from the renderer. The vertex list is hug-height (like PHYS)  -->
     <!-- so the View's own scroll="y" scrolls it; disabled pool rows take no space.                  -->
+    <!-- (LOOK tab.) What the entity LOOKS like: the Look card names what is drawn, and for a 2D entity the Surface and -->
+    <!-- Vertices cards list its outline (what the geometry editor drags while this tab is open).                    -->
     <View id="geometry_view" type="STATE_MANAGER_GEOMETRY_VIEW" scroll="y" style="sheet">
+        <Container id="sm_look" style="card">
+            <Label text="Look" style="title" />
+            <TextField id="sm_look_source" label="Drawn from" io="readonly" binding="sm.look.source" />
+        </Container>
+        <Container id="geo_summary" style="card">
+            <Label text="Surface" style="title" />
+            <TextField id="geo_vertex_count" label="Vertices" type="integer" io="readonly" />
+            <TextField id="sm_bounds_min" label="Bounds.min" type="vector2" io="readonly" />
+            <TextField id="sm_geo_center" label="Geo.center" type="vector2" io="readonly" />
+        </Container>
+        <Container id="geo_vertices" style="card">
+            <Label text="Vertices (local)" style="title" />
+            <TextField id="look_vertex0" label="V0" type="vector2" io="readonly" />
+            <TextField id="look_vertex1" label="V1" type="vector2" io="readonly" />
+            <TextField id="look_vertex2" label="V2" type="vector2" io="readonly" />
+            <TextField id="look_vertex3" label="V3" type="vector2" io="readonly" />
+            <TextField id="look_vertex4" label="V4" type="vector2" io="readonly" />
+            <TextField id="look_vertex5" label="V5" type="vector2" io="readonly" />
+            <TextField id="look_vertex6" label="V6" type="vector2" io="readonly" />
+            <TextField id="look_vertex7" label="V7" type="vector2" io="readonly" />
+            <TextField id="look_vertex8" label="V8" type="vector2" io="readonly" />
+            <TextField id="look_vertex9" label="V9" type="vector2" io="readonly" />
+            <TextField id="look_vertex10" label="V10" type="vector2" io="readonly" />
+            <TextField id="look_vertex11" label="V11" type="vector2" io="readonly" />
+            <TextField id="look_vertex12" label="V12" type="vector2" io="readonly" />
+            <TextField id="look_vertex13" label="V13" type="vector2" io="readonly" />
+            <TextField id="look_vertex14" label="V14" type="vector2" io="readonly" />
+            <TextField id="look_vertex15" label="V15" type="vector2" io="readonly" />
+            <TextField id="look_vertex16" label="V16" type="vector2" io="readonly" />
+            <TextField id="look_vertex17" label="V17" type="vector2" io="readonly" />
+            <TextField id="look_vertex18" label="V18" type="vector2" io="readonly" />
+            <TextField id="look_vertex19" label="V19" type="vector2" io="readonly" />
+            <TextField id="look_vertex20" label="V20" type="vector2" io="readonly" />
+            <TextField id="look_vertex21" label="V21" type="vector2" io="readonly" />
+            <TextField id="look_vertex22" label="V22" type="vector2" io="readonly" />
+            <TextField id="look_vertex23" label="V23" type="vector2" io="readonly" />
+            <TextField id="look_vertex24" label="V24" type="vector2" io="readonly" />
+            <TextField id="look_vertex25" label="V25" type="vector2" io="readonly" />
+            <TextField id="look_vertex26" label="V26" type="vector2" io="readonly" />
+            <TextField id="look_vertex27" label="V27" type="vector2" io="readonly" />
+            <TextField id="look_vertex28" label="V28" type="vector2" io="readonly" />
+            <TextField id="look_vertex29" label="V29" type="vector2" io="readonly" />
+            <TextField id="look_vertex30" label="V30" type="vector2" io="readonly" />
+            <TextField id="look_vertex31" label="V31" type="vector2" io="readonly" />
+            <TextField id="look_vertex32" label="V32" type="vector2" io="readonly" />
+            <TextField id="look_vertex33" label="V33" type="vector2" io="readonly" />
+            <TextField id="look_vertex34" label="V34" type="vector2" io="readonly" />
+            <TextField id="look_vertex35" label="V35" type="vector2" io="readonly" />
+            <TextField id="look_vertex36" label="V36" type="vector2" io="readonly" />
+            <TextField id="look_vertex37" label="V37" type="vector2" io="readonly" />
+            <TextField id="look_vertex38" label="V38" type="vector2" io="readonly" />
+            <TextField id="look_vertex39" label="V39" type="vector2" io="readonly" />
+            <TextField id="look_vertex40" label="V40" type="vector2" io="readonly" />
+            <TextField id="look_vertex41" label="V41" type="vector2" io="readonly" />
+            <TextField id="look_vertex42" label="V42" type="vector2" io="readonly" />
+            <TextField id="look_vertex43" label="V43" type="vector2" io="readonly" />
+            <TextField id="look_vertex44" label="V44" type="vector2" io="readonly" />
+            <TextField id="look_vertex45" label="V45" type="vector2" io="readonly" />
+            <TextField id="look_vertex46" label="V46" type="vector2" io="readonly" />
+            <TextField id="look_vertex47" label="V47" type="vector2" io="readonly" />
+            <TextField id="look_vertex48" label="V48" type="vector2" io="readonly" />
+            <TextField id="look_vertex49" label="V49" type="vector2" io="readonly" />
+            <TextField id="look_vertex50" label="V50" type="vector2" io="readonly" />
+            <TextField id="look_vertex51" label="V51" type="vector2" io="readonly" />
+            <TextField id="look_vertex52" label="V52" type="vector2" io="readonly" />
+            <TextField id="look_vertex53" label="V53" type="vector2" io="readonly" />
+            <TextField id="look_vertex54" label="V54" type="vector2" io="readonly" />
+            <TextField id="look_vertex55" label="V55" type="vector2" io="readonly" />
+            <TextField id="look_vertex56" label="V56" type="vector2" io="readonly" />
+            <TextField id="look_vertex57" label="V57" type="vector2" io="readonly" />
+            <TextField id="look_vertex58" label="V58" type="vector2" io="readonly" />
+            <TextField id="look_vertex59" label="V59" type="vector2" io="readonly" />
+            <TextField id="look_vertex60" label="V60" type="vector2" io="readonly" />
+            <TextField id="look_vertex61" label="V61" type="vector2" io="readonly" />
+            <TextField id="look_vertex62" label="V62" type="vector2" io="readonly" />
+            <TextField id="look_vertex63" label="V63" type="vector2" io="readonly" />
+        </Container>
+    </View>
+    <!-- ================= COLLIDER view ================= -->
+    <!-- What the entity COLLIDES as: its pieces (drawn in the collider colour, world/collider_view.h). The source     -->
+    <!-- line says whether they follow the look (fitted) or were edited (custom). The transform tool and the geometry -->
+    <!-- editor work on the chosen piece while this tab is open. The Piece corners card lists the chosen piece's      -->
+    <!-- outline corners (a 3D box / hull piece's footprint, a 2D POLYGON piece's corners).                           -->
+    <View id="collider_view" type="STATE_MANAGER_COLLIDER_VIEW" scroll="y" style="sheet">
         <!-- 3D bodies only: the pieces of its collision shape (body3d.h). A chip chooses a piece (only the body's   -->
         <!-- pieces are shown); its shape chips, Size, Offset (body axes, from the centre of mass) and Turn edit it,  -->
         <!-- and the geometry editor drags its outline (box, hull) or corners (convex); the cards below list them.   -->
         <Container id="sm_pieces" style="card" enabled="false">
-            <Label text="Pieces" style="title" />
+            <Label text="Collider pieces" style="title" />
+            <TextField id="sm_collider_source3d" label="Source" io="readonly" binding="sm.collider.source" />
             <Container id="sm_piece_chips" width="fill" height="hug" style="chip-grid">
                 <Button type="simple" id="sm_piece_chip0" text="1" />
                 <Button type="simple" id="sm_piece_chip1" text="2" />
@@ -602,6 +692,8 @@
             <TextField id="sm_body_piece_turn" label="Turn" type="vector3" io="safe" binding="sm.body.piece_turn" />
             <Button type="simple" id="sm_piece_add" text="+ ADD PIECE" surface="button" width="fill" />
             <Button type="simple" id="sm_piece_remove" text="REMOVE PIECE" surface="danger" width="fill" />
+            <!-- Shown only with a render mesh: the same FIT as the COMP MESH card (one piece per mesh segment). -->
+            <Button type="simple" id="sm_piece_fit_mesh" text="FIT PIECES TO MESH" surface="button" width="fill" />
         </Container>
         <!-- 2D entities only: the pieces of its collider (physics/collider2d.h). The outline is what you SEE; the    -->
         <!-- pieces are what COLLIDES. A chip chooses a piece (only the entity's pieces are shown); its shape chips,  -->
@@ -609,6 +701,7 @@
         <!-- so the pieces follow the outline again. The geometry editor drags a POLYGON piece's corners.             -->
         <Container id="sm_pieces2d" style="card" enabled="false">
             <Label text="Collider pieces" style="title" />
+            <TextField id="sm_collider_source2d" label="Source" io="readonly" binding="sm.collider.source" />
             <Container id="sm_piece2d_chips" width="fill" height="hug" style="chip-grid">
                 <Button type="simple" id="sm_piece2d_chip0" text="1" />
                 <Button type="simple" id="sm_piece2d_chip1" text="2" />
@@ -664,14 +757,10 @@
             <Button type="simple" id="sm_corner_add" text="+ ADD CORNER" surface="button" width="fill" />
             <Button type="simple" id="sm_corner_remove" text="REMOVE CORNER" surface="danger" width="fill" />
         </Container>
-        <Container id="geo_summary" style="card">
-            <Label text="Surface" style="title" />
-            <TextField id="geo_vertex_count" label="Vertices" type="integer" io="readonly" />
-            <TextField id="sm_bounds_min" label="Bounds.min" type="vector2" io="readonly" />
-            <TextField id="sm_geo_center" label="Geo.center" type="vector2" io="readonly" />
-        </Container>
-        <Container id="geo_vertices" style="card">
-            <Label text="Vertices (local)" style="title" />
+        <!-- The chosen piece's outline corners (its own axes, from its centre): a 3D box / hull piece's footprint or a -->
+        <!-- 2D POLYGON piece's corners. Hidden for a piece without corners (a sphere, a circle, a convex solid).      -->
+        <Container id="col_corners" style="card">
+            <Label text="Piece corners (local)" style="title" />
             <TextField id="geo_vertex0"  label="V0"  type="vector2" io="readonly" />
             <TextField id="geo_vertex1"  label="V1"  type="vector2" io="readonly" />
             <TextField id="geo_vertex2"  label="V2"  type="vector2" io="readonly" />

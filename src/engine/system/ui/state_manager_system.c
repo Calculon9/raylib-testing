@@ -49,15 +49,20 @@ static UIElement *s_sm_physics_card = NULL;
 static UIElement *s_sm_transform_card = NULL;
 static UIElement *s_sm_body3d_card = NULL;
 static UIElement *s_sm_look_card = NULL; // COMP view's LOOK card (a 3D body's look is on its PHYS card)
-// The SHAPE view's Pieces card (3D bodies only) and its piece chips (shown up to the body's piece count).
+// The COLLIDER view's Pieces card (3D bodies only), its piece chips (shown up to the body's piece count) and its FIT
+// PIECES TO MESH button (shown only with a render mesh).
 static UIElement *s_sm_pieces_card = NULL;
 static UIElement *s_sm_piece_chips[BODY3D_MAX_PIECES] = {NULL};
-// The SHAPE view's Corners card (a convex chosen piece) and its corner rows (shown up to the piece's corner count), and
-// the Vertices card (a 2D entity's outline, or a box or hull piece's), hidden for a convex piece.
+static UIElement *s_sm_piece_fit_mesh_button = NULL;
+// The COLLIDER view's Corners card (a convex chosen piece) and its corner rows (shown up to the piece's corner count), and
+// the Piece corners card (a box or hull piece's footprint, a 2D POLYGON piece's corners), hidden without corners.
 static UIElement *s_sm_corners_card = NULL;
 static UIElement *s_sm_corner_rows[BODY3D_MAX_CONVEX_POINTS] = {NULL};
 static UIElement *s_sm_vertices_card = NULL;
-// The SHAPE view's Collider pieces card (2D entities only), its piece chips (shown up to the entity's piece count) and
+// The LOOK view's Surface and Vertices cards (a 2D entity's outline; hidden for a 3D body).
+static UIElement *s_sm_geo_summary_card = NULL;
+static UIElement *s_sm_look_vertices_card = NULL;
+// The COLLIDER view's Collider pieces card (2D entities only), its piece chips (shown up to the entity's piece count) and
 // its Size, Offset and Turn fields (locked with the other fields).
 static UIElement *s_sm_pieces2d_card = NULL;
 static UIElement *s_sm_piece2d_chips[MAX_COLLIDER_PIECES] = {NULL};
@@ -132,10 +137,11 @@ typedef struct StateManagerComponentSection
 // with more than this many vertices is capped (rows beyond the pool are not shown); matches the
 // MAX_SHAPE_VERTICES vertex budget so no in-range vertex is dropped.
 #define STATE_MANAGER_GEOMETRY_ROW_COUNT MAX_SHAPE_VERTICES
-// SHAPE-view vertex rows [0, this) may be enabled; rows at or beyond it are known to be disabled, so
+// COLLIDER-view corner rows [0, this) may be enabled; rows at or beyond it are known to be disabled, so
 // the per-frame refresh only disables rows that were shown last frame. The pool size means "unknown"
-// (a freshly built panel), which disables every unused row once.
+// (a freshly built panel), which disables every unused row once. The LOOK view's rows keep their own count.
 static int s_sm_geometry_rows_enabled = STATE_MANAGER_GEOMETRY_ROW_COUNT;
+static int s_sm_look_rows_enabled = STATE_MANAGER_GEOMETRY_ROW_COUNT;
 
 // Fixed number of pre-declared ancestry line slots (see the Ancestry View State section below).
 #define STATE_MANAGER_ANCESTRY_LINE_COUNT 6
@@ -232,8 +238,10 @@ typedef struct StateManagerUI
     UIElement *comp_relation_type_tbox;
     String64 *comp_relation_type_str;
 
-    // GEOMETRY view (v1): vertex-count readout + fixed readonly vertex-row pool.
+    // LOOK view: the outline's vertex-count readout + fixed readonly vertex-row pool (look_vertexN).
     UIElement *geo_vertex_count_tbox;
+    UIElement *look_vertex_tbox[STATE_MANAGER_GEOMETRY_ROW_COUNT];
+    // COLLIDER view: the chosen piece's corner-row pool (the markup's geo_vertexN rows in the Piece corners card).
     UIElement *geo_vertex_tbox[STATE_MANAGER_GEOMETRY_ROW_COUNT];
     // ANCESTRY view: fixed line slots, disabled beyond the chain length so they take no space.
     UIElement *ancestry_line_tbox[STATE_MANAGER_ANCESTRY_LINE_COUNT];
@@ -449,6 +457,7 @@ static ViewType StateManager_ResolveViewType(const char *type_string, bool *reso
         SM_VIEW_ENTRY(STATE_MANAGER_ANCESTRY_VIEW),
         SM_VIEW_ENTRY(STATE_MANAGER_COMPONENTS_VIEW),
         SM_VIEW_ENTRY(STATE_MANAGER_GEOMETRY_VIEW),
+        SM_VIEW_ENTRY(STATE_MANAGER_COLLIDER_VIEW),
     };
 #undef SM_VIEW_ENTRY
 
@@ -482,6 +491,51 @@ static int StateManager_ResolveCommand(const char *cmd_string, UILoaderContext *
 
 // Defined below with the other bulk-edit queries; forward-declared for the binding resolver.
 static BindingValue StateManager_QueryHeader(int key);
+
+// The LOOK and COLLIDER tabs' read-only source lines for the selection's primary (key 0: what it is DRAWN as; key 1:
+// where its COLLIDER comes from), so it is always plain which of the two a view or an edit concerns.
+//   Look: a sprite; a 3D body's mesh, matter cells or its collider pieces (it has no other look); a 2D entity's outline
+//   (raised by an extrusion).
+//   Collider: a 2D entity's pieces fitted to its outline (they follow it) or custom (edited); a 3D body's pieces from
+//   its matter cells, fitted to its mesh (every piece follows a mesh segment), custom over a mesh, or its only shape.
+static BindingValue StateManager_QuerySource(int key)
+{
+    const Body3d *body = Body3dFields_SelectedBody();
+    const Newtonoid2d *entity = body ? NULL : Collider2dFields_SelectedEntity();
+    const EntityId id = body ? body->id : (entity ? entity->id : INVALID_ENTITY_ID);
+    const char *text = "-";
+    if (id == INVALID_ENTITY_ID && !body)
+    {
+        return (BindingValue){.type = BIND_STRING, .as.s = text};
+    }
+    const SpriteComponent *sprite = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(id) : NULL;
+    const bool matter = body && id != INVALID_ENTITY_ID && EntityRegistry_GetMatter(id) != NULL;
+    const MeshComponent *mesh = (body && id != INVALID_ENTITY_ID) ? EntityRegistry_GetMesh(id) : NULL;
+    const bool meshed = MeshComponent_HasMesh(mesh);
+    if (key == 0)
+    {
+        text = SpriteComponent_HasTexture(sprite) ? "Sprite"
+               : matter                           ? "Matter cells"
+               : meshed                           ? "Mesh"
+               : body                             ? "Collider pieces"
+               : EntityRegistry_GetExtrusion(id)  ? "Outline (extruded)"
+                                                  : "Outline";
+    }
+    else if (body)
+    {
+        bool fitted = meshed;
+        for (int p = 0; fitted && p < body->piece_count; p++)
+        {
+            fitted = body->pieces[p].follows_segment;
+        }
+        text = matter ? "From matter cells" : fitted ? "Fitted to mesh" : meshed ? "Custom" : "Pieces (also the look)";
+    }
+    else
+    {
+        text = entity->collider.custom ? "Custom" : "Fitted to outline";
+    }
+    return (BindingValue){.type = BIND_STRING, .as.s = text};
+}
 
 // Resolve data bindings for the state-manager fields.
 // STAGE 1: field values stay driven by the per-frame C refresh (RefreshPhysView etc.), so no
@@ -546,6 +600,17 @@ static UIBinding StateManager_ResolveBinding(const char *binding_string, UILoade
             .kind = UI_BIND_SRC_QUERY,
             .query = StateManager_QueryHeader,
             .query_key = !strcmp(binding_string, "sm.header.sub") ? 1 : 0, // HEADER_KEY_SUB / _TITLE
+            .value_type = BIND_STRING,
+        };
+    }
+
+    // LOOK / COLLIDER tabs: what the selection is drawn as, and where its collider comes from (read-only lines).
+    if (!strcmp(binding_string, "sm.look.source") || !strcmp(binding_string, "sm.collider.source"))
+    {
+        return (UIBinding){
+            .kind = UI_BIND_SRC_QUERY,
+            .query = StateManager_QuerySource,
+            .query_key = !strcmp(binding_string, "sm.collider.source") ? 1 : 0,
             .value_type = BIND_STRING,
         };
     }
@@ -2383,7 +2448,9 @@ static void StateManager_RegisterElements(UIElement *root)
     }
     // The Corners card: its rows (bound by name, sm.body.cornerN, with a vector's usual two decimals) and buttons.
     s_sm_corners_card = StateManager_Find(root, "sm_corners");
-    s_sm_vertices_card = StateManager_Find(root, "geo_vertices");
+    s_sm_vertices_card = StateManager_Find(root, "col_corners");
+    s_sm_geo_summary_card = StateManager_Find(root, "geo_summary");
+    s_sm_look_vertices_card = StateManager_Find(root, "geo_vertices");
     for (int i = 0; i < BODY3D_MAX_CONVEX_POINTS; i++)
     {
         char id[24];
@@ -2486,6 +2553,12 @@ static void StateManager_RegisterElements(UIElement *root)
     {
         fit_button->on_click = HandleMeshFitClick;
     }
+    // The COLLIDER view's copy of the same FIT (shown with a mesh), so the collider can be refitted where it is edited.
+    s_sm_piece_fit_mesh_button = StateManager_Find(root, "sm_piece_fit_mesh");
+    if (s_sm_piece_fit_mesh_button)
+    {
+        s_sm_piece_fit_mesh_button->on_click = HandleMeshFitClick;
+    }
 
     // Aim-mode chips: the mode rides in interaction_user_data and a query source (keyed on the mode)
     // colours the active chip amber, exactly as the flag chips do (the click handler owns the write).
@@ -2582,7 +2655,9 @@ static void StateManager_RegisterElements(UIElement *root)
     {
         char id[24];
         snprintf(id, sizeof(id), "geo_vertex%d", i);
-        s_sm_ui.geo_vertex_tbox[i] = StateManager_Find(root, id);
+        s_sm_ui.geo_vertex_tbox[i] = StateManager_Find(root, id); // COLLIDER view: the chosen piece's corners
+        snprintf(id, sizeof(id), "look_vertex%d", i);
+        s_sm_ui.look_vertex_tbox[i] = StateManager_Find(root, id); // LOOK view: the outline
     }
     // --- ANCESTRY view: the dense "ancestry_lineN" slot pool, enabled per chain length. ---
     for (int i = 0; i < STATE_MANAGER_ANCESTRY_LINE_COUNT; i++)
@@ -2879,23 +2954,69 @@ static void RefreshComponentsView(EntityId object_id)
     SetEnabledState(s_sm_ui.comp_attached_empty, attached_count == 0);
     SetEnabledState(s_sm_ui.comp_avail_empty, available_count == 0);
 }
-// Refresh the GEOMETRY view (v1): the selected object's surface-vector count and its per-vertex
-// LOCAL vectors. Reads surface.surface_vectors directly (the same LArray the in-world drag editor
-// edits). Each used slot shows one readonly vector2 row; slots beyond the vertex count (or when
-// nothing frame-bearing is selected) are hidden. Vertices past the fixed pool
-// (> STATE_MANAGER_GEOMETRY_ROW_COUNT) cannot occur for an in-budget shape, but the loop caps at
-// the pool size defensively. No per-frame allocation.
-// A selected 3D body shows its Pieces card, and the vertex rows list its chosen piece's footprint corners instead
-// (Body3d_PieceFootprint, the piece's own x, y: the corners the in-world editor drags; a sphere piece has none).
-static void RefreshGeometryView(const Newtonoid2d *object)
+// Show `shown` (clamped to the pool) of a vector2 row pool `rows` with the values `verts` (NULL: none shown), and
+// hide the rest. `rows_enabled` remembers how many may be shown, so only rows shown last frame are disabled again.
+// Each row binds to its vector's address, so `verts` must outlive the frame.
+static void RefreshVertexRows(UIElement *const *rows, int *rows_enabled, const Vector2d *verts, int shown)
+{
+    shown = (shown > STATE_MANAGER_GEOMETRY_ROW_COUNT) ? STATE_MANAGER_GEOMETRY_ROW_COUNT : (shown < 0 ? 0 : shown);
+    for (int i = 0; i < STATE_MANAGER_GEOMETRY_ROW_COUNT; i++)
+    {
+        UIElement *row = rows[i];
+        if (!row)
+        {
+            continue;
+        }
+        if (i < shown && verts)
+        {
+            TextboxField f[] = {
+                {row, VECTOR2D, (void *)&verts[i], 0, NULL},
+            };
+            RefreshTextboxFields(f, ARRAY_COUNT(f));
+            SetParentEnabledState(row, true);
+        }
+        else if (i < *rows_enabled)
+        {
+            // Only a row that was shown last frame needs disabling now; the rest already are.
+            SetParentEnabledState(row, false);
+        }
+    }
+    *rows_enabled = verts ? shown : 0;
+}
+
+// Refresh the LOOK view: the Look card (what the entity is drawn as, a bound readout) and, for a 2D entity, its
+// outline: the surface-vector count and each LOCAL vertex (surface.surface_vectors, the same LArray the in-world
+// editor drags while this tab is open). A 3D body has no outline to list, so the Surface and Vertices cards hide.
+static void RefreshLookView(const Newtonoid2d *object)
+{
+    const bool outline = !Body3dFields_SelectedBody() && object != NULL && object->id != INVALID_ENTITY_ID;
+    SetEnabledState(s_sm_geo_summary_card, outline);
+    SetEnabledState(s_sm_look_vertices_card, outline);
+    int count = outline ? (int)object->surface.surface_vectors.count : 0;
+    TextboxField count_field[] = {
+        {s_sm_ui.geo_vertex_count_tbox, INT, outline ? (void *)&count : NULL, 0, UI_NO_VALUE_TEXT},
+    };
+    RefreshTextboxFields(count_field, ARRAY_COUNT(count_field));
+    RefreshVertexRows(s_sm_ui.look_vertex_tbox, &s_sm_look_rows_enabled,
+                      outline ? (const Vector2d *)object->surface.surface_vectors.items : NULL, count);
+}
+
+// Refresh the COLLIDER view: the selected 3D body's Collider pieces card or the 2D entity's, with only as many piece
+// chips as it has pieces, and the chosen piece's corners: a convex piece's 3D corners (Corners card), else the Piece
+// corners card lists a 3D box / hull piece's footprint (Body3d_PieceFootprint, the piece's own x, y) or a 2D POLYGON
+// piece's corners (its own axes, from its centre); a piece without outline corners (a sphere, a circle, a box in 2D)
+// hides it.
+static void RefreshColliderView(const Newtonoid2d *object)
 {
     const Body3d *body = Body3dFields_SelectedBody();
-    // The Pieces card and only as many piece chips as the body has.
+    // The Pieces card and only as many piece chips as the body has; its FIT button only with a render mesh.
     SetEnabledState(s_sm_pieces_card, body != NULL);
     for (int i = 0; body && i < BODY3D_MAX_PIECES; i++)
     {
         SetEnabledState(s_sm_piece_chips[i], i < body->piece_count);
     }
+    const MeshComponent *mesh = (body && body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMesh(body->id) : NULL;
+    SetEnabledState(s_sm_piece_fit_mesh_button, MeshComponent_HasMesh(mesh));
     // A selected 2D entity shows its Collider pieces card and only as many chips as it has pieces. While its chosen
     // piece is a POLYGON, the vertex rows list that piece's corners (its own axes, from its centre) in place of the
     // outline, as a 3D body's rows list its chosen piece's footprint.
@@ -2914,7 +3035,6 @@ static void RefreshGeometryView(const Newtonoid2d *object)
     const Body3dPiece *chosen = body ? &body->pieces[Body3dFields_SelectedPiece(body)] : NULL;
     const bool convex = chosen && chosen->shape == BODY3D_SHAPE_CONVEX;
     SetEnabledState(s_sm_corners_card, convex);
-    SetEnabledState(s_sm_vertices_card, !convex);
     for (int i = 0; convex && i < BODY3D_MAX_CONVEX_POINTS; i++)
     {
         const Body3dConvex *solid = Body3dConvex_Get(chosen->convex); // Its shared solid (body3d.h)
@@ -2922,62 +3042,12 @@ static void RefreshGeometryView(const Newtonoid2d *object)
     }
     // Static: the rows bind to their vector's address (BindTextboxData), so it must outlive this call.
     static Vector2d footprint[BODY3D_MAX_HULL_POINTS];
-    int footprint_count = body ? Body3d_PieceFootprint(&body->pieces[Body3dFields_SelectedPiece(body)], footprint) : 0;
-    bool is_valid = body ? footprint_count > 0 : (object != NULL && object->id != INVALID_ENTITY_ID);
-
-    // Vertex-count readout: a NULL value pointer makes the field render the "-" placeholder.
-    int count = !is_valid       ? 0
-                : body          ? footprint_count
-                : piece_corners ? chosen2d->count
-                                : (int)object->surface.surface_vectors.count;
-    TextboxField count_field[] = {
-        {s_sm_ui.geo_vertex_count_tbox, INT, is_valid ? (void *)&count : NULL, 0, UI_NO_VALUE_TEXT},
-    };
-    RefreshTextboxFields(count_field, ARRAY_COUNT(count_field));
-
-    // Clamp the number of shown rows to the fixed pool.
-    int shown = 0;
-    if (is_valid)
-    {
-        shown = count;
-        if (shown > STATE_MANAGER_GEOMETRY_ROW_COUNT)
-        {
-            shown = STATE_MANAGER_GEOMETRY_ROW_COUNT;
-        }
-    }
-
-    // Local vertices as stored (relative to the anchor); the same Vector2d buffer the drag editor
-    // reads and writes via surface.surface_vectors.items.
-    const Vector2d *verts = !is_valid       ? NULL
-                            : body          ? footprint
-                            : piece_corners ? piece_corners
-                                            : (const Vector2d *)object->surface.surface_vectors.items;
-
-    for (int i = 0; i < STATE_MANAGER_GEOMETRY_ROW_COUNT; i++)
-    {
-        UIElement *row = s_sm_ui.geo_vertex_tbox[i];
-        if (!row)
-        {
-            continue;
-        }
-
-        if (i < shown && verts)
-        {
-            // Local vector as stored; matches how the drag editor stores/edits them and the
-            // "local coordinates" requirement.
-            TextboxField f[] = {
-                {row, VECTOR2D, (void *)&verts[i], 0, NULL},
-            };
-            RefreshTextboxFields(f, ARRAY_COUNT(f));
-            SetParentEnabledState(row, true);
-        }
-        else if (i < s_sm_geometry_rows_enabled)
-        {
-            // Only a row that was shown last frame needs disabling now; the rest already are.
-            SetParentEnabledState(row, false);
-        }
-    }
-    s_sm_geometry_rows_enabled = verts ? shown : 0;
+    const int footprint_count =
+        (body && !convex) ? Body3d_PieceFootprint(&body->pieces[Body3dFields_SelectedPiece(body)], footprint) : 0;
+    const Vector2d *verts = (footprint_count > 0) ? footprint : piece_corners;
+    const int shown = (footprint_count > 0) ? footprint_count : (piece_corners ? chosen2d->count : 0);
+    SetEnabledState(s_sm_vertices_card, verts != NULL);
+    RefreshVertexRows(s_sm_ui.geo_vertex_tbox, &s_sm_geometry_rows_enabled, verts, shown);
 }
 
 // ============================================================================
@@ -2993,7 +3063,8 @@ enum
     SM_VIEW_PHYS = 0,
     SM_VIEW_FLAGS,
     SM_VIEW_COMP,
-    SM_VIEW_SHAPE,
+    SM_VIEW_LOOK,
+    SM_VIEW_COLLIDER,
     SM_VIEW_TREE,
 };
 
@@ -3045,11 +3116,12 @@ static void StateManager_ApplyLayout(void)
     // Header tint: amber while several entities are being edited together.
     PanelShared_HeaderSetTint(&s_sm_ui.header, multi);
 
-    // Tab row: always shown. In multi-select the SHAPE and TREE tabs are hidden (single-entity views). A 3D body's
-    // SHAPE tab edits the pieces of its collision shape. A body's FLAGS are the same sets as an entity's.
+    // Tab row: always shown. In multi-select the LOOK, COLLIDER and TREE tabs are hidden (single-entity views). The
+    // COLLIDER tab edits the pieces an entity or body collides as. A body's FLAGS are the same sets as an entity's.
     (void)body;
     SetEnabledState(s_sm_selector->buttons[SM_VIEW_FLAGS], true);
-    SetEnabledState(s_sm_selector->buttons[SM_VIEW_SHAPE], !multi);
+    SetEnabledState(s_sm_selector->buttons[SM_VIEW_LOOK], !multi);
+    SetEnabledState(s_sm_selector->buttons[SM_VIEW_COLLIDER], !multi);
     SetEnabledState(s_sm_selector->buttons[SM_VIEW_TREE], !multi);
 
     // Shown view: the remembered tab, clamped to the bulk-capable tabs in multi-select.
@@ -3164,7 +3236,8 @@ void UpdateStateManagerSelectedObject(void)
     // The Target field only means something in TARGET aim mode, so it is shown only then.
     const LauncherComponent *launcher = StateManager_SelectedLauncher(); // A 2D entity's or a 3D body's
     SetParentEnabledState(s_sm_ui.launcher_target_tbox, launcher && launcher->aim_mode == LAUNCHER_AIM_TARGET);
-    RefreshGeometryView(object);
+    RefreshLookView(object);
+    RefreshColliderView(object);
     RefreshAncestryView();
 }
 // ============================================================================
@@ -3206,6 +3279,7 @@ void InitStateManagerSystem(void)
     // First frame should always render initialised state-manager values; final layout update.
     s_sm_layout_signature_valid = false;
     s_sm_geometry_rows_enabled = STATE_MANAGER_GEOMETRY_ROW_COUNT;
+    s_sm_look_rows_enabled = STATE_MANAGER_GEOMETRY_ROW_COUNT;
     MarkStateManagerRefreshDirty();
     UpdateUISpace(state_manager_panel->root, state_manager_panel->seed_box);
 }
@@ -3261,10 +3335,10 @@ UIElement *GetStateManagerRoot(void)
     return state_manager_panel ? state_manager_panel->root : NULL;
 }
 
-bool StateManager_IsShapeViewActive(void)
+bool StateManager_IsColliderViewActive(void)
 {
     const View *view = state_manager_panel ? ViewHostSystem_GetActiveView(state_manager_panel) : NULL;
-    return view && view->type == STATE_MANAGER_GEOMETRY_VIEW;
+    return view && view->type == STATE_MANAGER_COLLIDER_VIEW;
 }
 
 // Destroy the state-manager panel and clear its cached UI references.
@@ -3289,4 +3363,5 @@ void DestroyStateManagerSystem(void)
     s_sm_fields_locked = false;
     s_sm_layout_signature_valid = false;
     s_sm_geometry_rows_enabled = STATE_MANAGER_GEOMETRY_ROW_COUNT;
+    s_sm_look_rows_enabled = STATE_MANAGER_GEOMETRY_ROW_COUNT;
 }
