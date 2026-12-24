@@ -182,11 +182,8 @@ void PhysicsUpdateJob(void *context, int start, int end)
         // collision broad phase all observe the same location. Use transformed
         // vertices so rotation cannot make the grid footprint too small.
         Vector2d world_vertices[MAX_SHAPE_VERTICES] = {0};
-        UpdateEntityBounds(obj, world_vertices);
-        Vector2d snapped_aabb_verts[4] = {0};
-        CalcSnappedAABB_Vertices(world_vertices, obj->surface.surface_vectors.count,
-                                 ZERO_VECTOR_2D, snapped_aabb_verts);
-        Matrix2x2 snapped_aabb_box = CalcAABBCoords_Tight(snapped_aabb_verts, 4, ZERO_VECTOR_2D);
+        // The extent holds the outline and the collider pieces, so the map covers the look and the collider.
+        Matrix2x2 snapped_aabb_box = Newtonoid_SnapExtent(UpdateEntityBounds(obj, world_vertices));
         MapEntityToASpace(space, obj, snapped_aabb_box, occupancy);
         // Container walls are no longer resolved here: DetectContainerContacts caches them after the job and the
         // solver corrects them together with the pair contacts.
@@ -719,12 +716,7 @@ void RemapEntityInASpace(Space2d *space, Newtonoid2d *object, Matrix2x2 previous
     if (!EntityIsEligbleForSpatialMap(object))
         return;
 
-    Vector2d snapped_aabb_verts[4] = {0};
-    CalcSnappedAABB_Vertices(object->surface.surface_vectors.items,
-                             object->surface.surface_vectors.count,
-                             object->anchor_position,
-                             snapped_aabb_verts);
-    Matrix2x2 current_snapped_aabb_box = CalcAABBCoords_Tight(snapped_aabb_verts, 4, ZERO_VECTOR_2D);
+    Matrix2x2 current_snapped_aabb_box = Newtonoid_SnappedWorldExtent(object);
     MapEntityToASpace(space, object, current_snapped_aabb_box, occupancy);
 }
 
@@ -752,13 +744,7 @@ void RefreshWorldSpatialMap(World2d *world)
         }
 
         Vector2d world_vertices[MAX_SHAPE_VERTICES] = {0};
-        UpdateEntityBounds(object, world_vertices);
-        Vector2d snapped_aabb_verts[4] = {0};
-        CalcSnappedAABB_Vertices(world_vertices,
-                                 object->surface.surface_vectors.count,
-                                 ZERO_VECTOR_2D,
-                                 snapped_aabb_verts);
-        Matrix2x2 snapped_aabb_box = CalcAABBCoords_Tight(snapped_aabb_verts, 4, ZERO_VECTOR_2D);
+        Matrix2x2 snapped_aabb_box = Newtonoid_SnapExtent(UpdateEntityBounds(object, world_vertices));
         MapEntityToASpace(space, object, snapped_aabb_box, &world->cell_occupancy);
     }
 }

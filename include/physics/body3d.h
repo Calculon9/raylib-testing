@@ -31,6 +31,7 @@ and the move goes into the piece's offset).
 #include "entities/entity_id.h" // EntityId
 #include "entities/entity_flags.h" // The flag sets a body carries, as a 2D entity does
 #include "math/cvectors3d.h"
+#include "physics/collider_limits.h" // MAX_COLLIDER_PIECES
 
 // Most corners of a hull's footprint (a 16-sided prism is a good cylinder).
 #define BODY3D_MAX_HULL_POINTS 16
@@ -54,8 +55,8 @@ typedef struct Body3dFlags
 // roles, ALIVE, VISIBLE and SELECTABLE).
 Body3dFlags Body3d_DefaultFlags(void);
 
-// Most pieces a body's collision shape may have.
-#define BODY3D_MAX_PIECES 8
+// Most pieces a body's collision shape may have (the limit shared with 2D colliders).
+#define BODY3D_MAX_PIECES MAX_COLLIDER_PIECES
 
 // Most corners of a convex piece (BODY3D_SHAPE_CONVEX), and so the most faces and edges a convex solid of that many
 // corners can have (Euler's formula: at most 2V - 4 faces and 3V - 6 edges).

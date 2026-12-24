@@ -101,6 +101,16 @@ float Polygon_SignedArea(const Vector2d *vertices, int vertex_count);
 // (capacity 3 * (vertex_count - 2)); each triple keeps the polygon's own winding. Returns the triangle count: 0 for
 // invalid input or zero area, and only the triangles found so far for a malformed (self-crossing) outline.
 int Polygon_Triangulate(const Vector2d *vertices, int vertex_count, int *out_indices);
+// Whether a simple polygon is convex: every corner turns the same way (either winding; collinear corners are allowed).
+// Needs at least 3 vertices. Assumes the polygon does not cross itself.
+bool Polygon_IsConvex(const Vector2d *vertices, int vertex_count);
+// Split a simple polygon (up to MAX_SHAPE_VERTICES) into at most max_pieces convex pieces: ear clipping, then
+// Hertel-Mehlhorn merging of neighbouring triangles while their union stays convex. Piece k's corners are the vertex
+// indices out_indices[start_k .. start_k + out_piece_sizes[k] - 1] (start_k = sum of the earlier sizes), wound like the
+// polygon. Capacities: out_piece_sizes >= max_pieces, out_indices >= vertex_count + 2 * (max_pieces - 1) (each cut
+// diagonal adds two corners). Returns the piece count, or 0 when the polygon is invalid or needs more than max_pieces.
+int Polygon_ConvexDecompose(const Vector2d *vertices, int vertex_count, int max_pieces, int *out_piece_sizes,
+                            int *out_indices);
 // Area centroid (centre of mass of a uniform-density polygon). Returns the zero vector for a degenerate polygon.
 Vector2d Polygon_AreaCentroid(const Vector2d *vertices, int vertex_count);
 // Convex hull of a point set (Andrew's monotone chain). Writes counter-clockwise vertices with duplicate and

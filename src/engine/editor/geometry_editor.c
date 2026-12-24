@@ -73,10 +73,7 @@ static void RefreshObjectGeometry(World2d *world, Newtonoid2d *object,
 // cells it used to cover (RemapEntityInASpace).
 static Matrix2x2 SnappedBoxOf(const Newtonoid2d *object)
 {
-    Vector2d corners[4] = {0};
-    CalcSnappedAABB_Vertices(object->surface.surface_vectors.items, object->surface.surface_vectors.count,
-                             object->anchor_position, corners);
-    return CalcAABBCoords_Tight(corners, 4, ZERO_VECTOR_2D);
+    return Newtonoid_SnappedWorldExtent(object); // The outline and the collider pieces, at the current pose
 }
 
 bool GeometryEditor_ReshapeEntity(World2d *world, Newtonoid2d *object, const Vector2d *vertices, size_t count)

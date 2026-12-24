@@ -453,12 +453,7 @@ Newtonoid2d *ResolveClosestEntityAt(World2d *active_world, Vector2d click_local_
         // (a) Rebuild the picked entity's registered cell indices exactly as the
         // broad phase does: snapped AABB corners (absolute local units) -> tight box
         // -> walk the span and floor each cell coordinate via GetIndexFromCoords.
-        Vector2d dbg_verts[4] = {0};
-        CalcSnappedAABB_Vertices(picked->surface.surface_vectors.items,
-                                 picked->surface.surface_vectors.count,
-                                 picked->anchor_position,
-                                 dbg_verts);
-        Matrix2x2 dbg_box = CalcAABBCoords_Tight(dbg_verts, 4, ZERO_VECTOR_2D);
+        Matrix2x2 dbg_box = Newtonoid_SnappedWorldExtent(picked);
 
         // (b) The click's resolved cell index from the lookup path.
         int dbg_click_cell = cell_index;
@@ -825,14 +820,7 @@ static void MoveEntityByDragDelta(Newtonoid2d *entity,
                                   Vector2d drag_delta_world)
 {
     Undo_NoteEdit(); // The drag's step (its press snapshot) is taken by its first move
-    Vector2d previous_snapped_aabb_verts[4] = {0};
-    CalcSnappedAABB_Vertices(entity->surface.surface_vectors.items,
-                             entity->surface.surface_vectors.count,
-                             entity->anchor_position,
-                             previous_snapped_aabb_verts);
-
-    Matrix2x2 previous_snapped_aabb_box = CalcAABBCoords_Tight(
-        previous_snapped_aabb_verts, 4, ZERO_VECTOR_2D);
+    Matrix2x2 previous_snapped_aabb_box = Newtonoid_SnappedWorldExtent(entity); // Outline and collider pieces, snapped outward to whole cells
 
     Vector2d new_center = VectorSum_2d(base_anchor, drag_delta_world);
 

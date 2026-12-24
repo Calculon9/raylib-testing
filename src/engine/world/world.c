@@ -277,12 +277,7 @@ static void RecoverEntitiesFromAbsentCells(World2d *world, CellOccupancy *occupa
 
         // Remember the old snapped footprint so the spatial map can be updated. This pass now runs AFTER the solve,
         // so the footprint is built from the entity's CURRENT (post-solve) pose, not a stale pre-solve box.
-        Vector2d old_vertices[MAX_SHAPE_VERTICES] = {0};
-        Newtonoid_TransformVertices(entity, old_vertices, MAX_SHAPE_VERTICES);
-        Vector2d old_snapped_verts[4] = {0};
-        CalcSnappedAABB_Vertices(old_vertices, entity->surface.surface_vectors.count,
-                                 ZERO_VECTOR_2D, old_snapped_verts);
-        Matrix2x2 old_snapped_box = CalcAABBCoords_Tight(old_snapped_verts, 4, ZERO_VECTOR_2D);
+        Matrix2x2 old_snapped_box = Newtonoid_SnappedWorldExtent(entity);
 
         // A relocated body leaves its neighbours: wake it (loud, so what rested on it is released) and note it
         // gone so their persistence records are delivered by the next wake pass.

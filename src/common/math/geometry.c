@@ -734,6 +734,145 @@ int Polygon_Triangulate(const Vector2d *vertices, int vertex_count, int *out_ind
     return triangle_count;
 }
 
+// Convex when no corner turns against the first corner that turns at all (collinear corners are skipped).
+bool Polygon_IsConvex(const Vector2d *vertices, int vertex_count)
+{
+    const float epsilon = 0.000001f;
+    if (!vertices || vertex_count < 3)
+    {
+        return false;
+    }
+    float turn_sign = 0.0f;
+    for (int i = 0; i < vertex_count; i++)
+    {
+        float cross = CrossOfThree(vertices[i], vertices[(i + 1) % vertex_count], vertices[(i + 2) % vertex_count]);
+        if (fabsf(cross) <= epsilon)
+        {
+            continue;
+        }
+        float sign = cross > 0.0f ? 1.0f : -1.0f;
+        if (turn_sign == 0.0f)
+        {
+            turn_sign = sign;
+        }
+        else if (sign != turn_sign)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+// Try to join two convex pieces (vertex-index rings wound the same way) along an edge they share. Edges run opposite
+// ways in the two rings, so ring a's edge a[i] -> a[i+1] is ring b's edge b[j] -> b[j+1] with b[j] == a[i+1] and
+// b[j+1] == a[i]. The union is a[i+1] .. a[i] (all of a, starting after the shared edge) followed by b[j+2] .. b[j-1]
+// (b without the two shared corners). Returns true and writes the union when it is convex.
+static bool TryMergeRings(const Vector2d *vertices, const int *ring_a, int count_a, const int *ring_b, int count_b,
+                          int *out_ring, int *out_count)
+{
+    for (int i = 0; i < count_a; i++)
+    {
+        int a_from = ring_a[i];
+        int a_to = ring_a[(i + 1) % count_a];
+        for (int j = 0; j < count_b; j++)
+        {
+            if (ring_b[j] != a_to || ring_b[(j + 1) % count_b] != a_from)
+            {
+                continue;
+            }
+            int merged_count = 0;
+            for (int k = 1; k <= count_a; k++)
+            {
+                out_ring[merged_count++] = ring_a[(i + k) % count_a];
+            }
+            for (int k = 2; k < count_b; k++)
+            {
+                out_ring[merged_count++] = ring_b[(j + k) % count_b];
+            }
+            Vector2d points[MAX_SHAPE_VERTICES];
+            for (int k = 0; k < merged_count; k++)
+            {
+                points[k] = vertices[out_ring[k]];
+            }
+            if (!Polygon_IsConvex(points, merged_count))
+            {
+                return false;
+            }
+            *out_count = merged_count;
+            return true;
+        }
+    }
+    return false;
+}
+// Triangulate, then merge neighbouring triangles greedily while the union stays convex (Hertel-Mehlhorn).
+int Polygon_ConvexDecompose(const Vector2d *vertices, int vertex_count, int max_pieces, int *out_piece_sizes,
+                            int *out_indices)
+{
+    if (!vertices || !out_piece_sizes || !out_indices || max_pieces < 1 || vertex_count < 3 ||
+        vertex_count > MAX_SHAPE_VERTICES)
+    {
+        return 0;
+    }
+    int triangles[3 * MAX_SHAPE_VERTICES];
+    int triangle_count = Polygon_Triangulate(vertices, vertex_count, triangles);
+    if (triangle_count != vertex_count - 2)
+    {
+        return 0; // Zero area or a malformed outline: the triangles do not cover the polygon
+    }
+    // Every piece starts as one triangle; rings[k] lists the corner indices of piece k.
+    int rings[MAX_SHAPE_VERTICES][MAX_SHAPE_VERTICES];
+    int ring_sizes[MAX_SHAPE_VERTICES];
+    bool alive[MAX_SHAPE_VERTICES];
+    for (int k = 0; k < triangle_count; k++)
+    {
+        rings[k][0] = triangles[(k * 3) + 0];
+        rings[k][1] = triangles[(k * 3) + 1];
+        rings[k][2] = triangles[(k * 3) + 2];
+        ring_sizes[k] = 3;
+        alive[k] = true;
+    }
+    int piece_count = triangle_count;
+    bool merged_any = true;
+    while (merged_any)
+    {
+        merged_any = false;
+        for (int a = 0; a < triangle_count && !merged_any; a++)
+        {
+            for (int b = a + 1; b < triangle_count && alive[a] && !merged_any; b++)
+            {
+                int merged_ring[MAX_SHAPE_VERTICES];
+                int merged_count = 0;
+                if (!alive[b] ||
+                    !TryMergeRings(vertices, rings[a], ring_sizes[a], rings[b], ring_sizes[b], merged_ring, &merged_count))
+                {
+                    continue;
+                }
+                memcpy(rings[a], merged_ring, (size_t)merged_count * sizeof(int));
+                ring_sizes[a] = merged_count;
+                alive[b] = false;
+                piece_count--;
+                merged_any = true;
+            }
+        }
+    }
+    if (piece_count > max_pieces)
+    {
+        return 0;
+    }
+    // Flatten the surviving rings into the caller's arrays.
+    int piece_index = 0;
+    int write_index = 0;
+    for (int k = 0; k < triangle_count; k++)
+    {
+        if (!alive[k])
+        {
+            continue;
+        }
+        out_piece_sizes[piece_index++] = ring_sizes[k];
+        memcpy(&out_indices[write_index], rings[k], (size_t)ring_sizes[k] * sizeof(int));
+        write_index += ring_sizes[k];
+    }
+    return piece_count;
+}
 // Area centroid: each fan triangle (v0, v[i], v[i+1]) has centroid (v0 + v[i] + v[i+1]) / 3 and weight equal to its
 // signed area, so the polygon centroid is the area-weighted mean (exact for any simple polygon, convex or not).
 Vector2d Polygon_AreaCentroid(const Vector2d *vertices, int vertex_count)

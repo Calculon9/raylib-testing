@@ -185,6 +185,67 @@ void Newtonoid_ConfigureFriction(Newtonoid2d *object, float friction)
 // Geometry and Coordinate Synchronisation
 //----------------------------------------------------------------------------------
 
+// How far (world units) a piece may poke past the outline's box before it widens the bounds. Fitted pieces are the
+// outline re-centred on their centroid, which differs from it by float rounding only; without this slack that noise
+// could push an exactly cell-aligned entity into the next cell's span (CalcSnappedAABB_Vertices rounds outward).
+#define COLLIDER_BOUNDS_SLACK 1e-4f
+
+// Widen box (min in col1, max in col2) to hold the box min..max, ignoring overhangs within COLLIDER_BOUNDS_SLACK.
+// `valid` false (an unfitted collider) leaves the box alone.
+static void ExpandBoxByLocalPoints(Matrix2x2 *box, Vector2d minimum, Vector2d maximum, bool valid)
+{
+   if (!valid)
+   {
+      return;
+   }
+   if (minimum.x < box->col1.x - COLLIDER_BOUNDS_SLACK)
+      box->col1.x = minimum.x;
+   if (minimum.y < box->col1.y - COLLIDER_BOUNDS_SLACK)
+      box->col1.y = minimum.y;
+   if (maximum.x > box->col2.x + COLLIDER_BOUNDS_SLACK)
+      box->col2.x = maximum.x;
+   if (maximum.y > box->col2.y + COLLIDER_BOUNDS_SLACK)
+      box->col2.y = maximum.y;
+}
+
+// Widen a world box to hold every collider piece at the object's current pose (slack as ExpandBoxByLocalPoints).
+static void ExpandBoxByColliderPieces(const Newtonoid2d *object, Matrix2x2 *box)
+{
+   for (int index = 0; index < object->collider.piece_count; index++)
+   {
+      Vector2d corners[COLLIDER2D_MAX_PIECE_POINTS];
+      int count = Collider2d_WorldPiece(object, index, corners, COLLIDER2D_MAX_PIECE_POINTS);
+      if (count == 0)
+      {
+         continue;
+      }
+      Vector2d minimum = corners[0];
+      Vector2d maximum = corners[0];
+      for (int i = 1; i < count; i++)
+      {
+         minimum = (Vector2d){fminf(minimum.x, corners[i].x), fminf(minimum.y, corners[i].y)};
+         maximum = (Vector2d){fmaxf(maximum.x, corners[i].x), fmaxf(maximum.y, corners[i].y)};
+      }
+      ExpandBoxByLocalPoints(box, minimum, maximum, true);
+   }
+}
+
+// Moment of inertia the body turns with: its mass times the pieces' inertia per unit mass about the anchor (cached by
+// Collider2d_Rebuild, so this is cheap in the per-step path). Zero for a massless body. A collider that was never
+// fitted falls back to the outline's own inertia.
+static float CollisionInertia(const Newtonoid2d *object)
+{
+   if (object->mass <= 0.0f)
+   {
+      return 0.0f;
+   }
+   if (object->collider.piece_count <= 0)
+   {
+      return CalcMomentOfInertia(object->mass, (LArray *)&object->surface.surface_vectors);
+   }
+   return object->mass * object->collider.unit_inertia;
+}
+
 // Rebuild the cached bounds, centre, edge count, and inertia after local geometry changes.
 void RebuildNewtonoidGeometry(Newtonoid2d *object)
 {
@@ -200,6 +261,12 @@ void RebuildNewtonoidGeometry(Newtonoid2d *object)
        object->surface.surface_vectors.items,
        (int)object->surface.surface_vectors.count,
        ZERO_VECTOR_2D);
+   // The collision pieces follow the outline until the user edits them (Collider2d.custom): refit them from the
+   // outline, then widen the bounds to hold them too, so the spatial map covers the look AND the collider.
+   Collider2d_Refit(&object->collider, (const Vector2d *)object->surface.surface_vectors.items,
+                    (int)object->surface.surface_vectors.count, object->shape_type);
+   ExpandBoxByLocalPoints(&local_bounds, object->collider.bounds_min, object->collider.bounds_max,
+                          object->collider.piece_count > 0);
    object->bounds_size = (Vector2d){
        local_bounds.col2.x - local_bounds.col1.x,
        local_bounds.col2.y - local_bounds.col1.y};
@@ -209,7 +276,7 @@ void RebuildNewtonoidGeometry(Newtonoid2d *object)
    // that need a radius-like broad-phase value rather than exact geometry.
    object->radius = fmaxf(object->bounds_size.x, object->bounds_size.y);
    object->edge_count = (int)object->surface.surface_vectors.count;
-   object->inertia = CalcMomentOfInertia(object->mass, &object->surface.surface_vectors);
+   object->inertia = CollisionInertia(object);
    object->inverse_inertia = object->inertia != 0.0f ? 1.0f / object->inertia : 0.0f;
 }
 
@@ -519,7 +586,7 @@ void Newtonoid_RefreshMassProperties(Newtonoid2d *obj)
 
       // Recalculate from local geometry so rotation-induced AABB changes do not
       // alter the body's physical moment of inertia.
-      obj->inertia = CalcMomentOfInertia(obj->mass, &obj->surface.surface_vectors);
+      obj->inertia = CollisionInertia(obj);
       obj->inverse_inertia = obj->inertia > 0.0f ? 1.0f / obj->inertia : 0.0f;
    }
    else
@@ -799,11 +866,41 @@ Matrix2x2 UpdateEntityBounds(Newtonoid2d *object, Vector2d out_world_vertices[MA
    int vertex_count = (int)object->surface.surface_vectors.count;
    Newtonoid_TransformVertices(object, out_world_vertices, MAX_SHAPE_VERTICES);
    Matrix2x2 bounds = CalcAABBCoords_Tight(out_world_vertices, vertex_count, ZERO_VECTOR_2D);
+   ExpandBoxByColliderPieces(object, &bounds);
    object->bounds_origin = bounds.col1;
    object->bounds_size = (Vector2d){
        bounds.col2.x - bounds.col1.x,
        bounds.col2.y - bounds.col1.y};
    return bounds;
+}
+// World AABB of the outline and the collider pieces at the current pose (see the header).
+Matrix2x2 Newtonoid_WorldExtent(const Newtonoid2d *object)
+{
+   if (!object)
+      return (Matrix2x2){0};
+   Vector2d world_vertices[MAX_SHAPE_VERTICES];
+   int vertex_count = (int)object->surface.surface_vectors.count;
+   if (vertex_count > MAX_SHAPE_VERTICES)
+      vertex_count = MAX_SHAPE_VERTICES;
+   if (vertex_count == 0)
+      return (Matrix2x2){object->anchor_position, object->anchor_position};
+   Newtonoid_TransformVertices(object, world_vertices, MAX_SHAPE_VERTICES);
+   Matrix2x2 extent = CalcAABBCoords_Tight(world_vertices, vertex_count, ZERO_VECTOR_2D);
+   ExpandBoxByColliderPieces(object, &extent);
+   return extent;
+}
+// Round a world box outward to whole cells (the corners CalcSnappedAABB_Vertices gives, as a box).
+Matrix2x2 Newtonoid_SnapExtent(Matrix2x2 world_extent)
+{
+   Vector2d corners[2] = {world_extent.col1, world_extent.col2};
+   Vector2d snapped_corners[4] = {0};
+   CalcSnappedAABB_Vertices(corners, 2, ZERO_VECTOR_2D, snapped_corners);
+   return CalcAABBCoords_Tight(snapped_corners, 4, ZERO_VECTOR_2D);
+}
+// The cells an entity covers: its world extent, snapped outward.
+Matrix2x2 Newtonoid_SnappedWorldExtent(const Newtonoid2d *object)
+{
+   return Newtonoid_SnapExtent(Newtonoid_WorldExtent(object));
 }
 
 //----------------------------------------------------------------------------------

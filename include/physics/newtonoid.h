@@ -10,6 +10,7 @@ NEWTONOID MODULE
 #include "math/cvectors.h"
 #include "math/geometry.h"
 #include "memory/cmemory.h"
+#include "physics/collider2d.h"
 
 //----------------------------------------------------------------------------------
 // Macros and Defines
@@ -74,7 +75,8 @@ typedef struct Newtonoid2d
     // ============================================================================
     // COLD FIELDS - Metadata, Rendering, Hierarchy (~variable size)
     // ============================================================================
-    Surface2d surface;       // Vertex data (heap-allocated LArray inside)
+    Surface2d surface;       // Vertex data (heap-allocated LArray inside): the LOOK. Collision uses `collider`
+    Collider2d collider;     // Collision PIECES (inline, copyable by value). Fitted from the outline until edited
     Vector2d parent_offset;   // Relative to parent (only used for child entities)
     ColourRgba line_colour;  // Outline color
     ColourRgba fill_colour;  // Fill color
@@ -105,6 +107,10 @@ typedef struct Newtonoid2dParams
     float width;
     float height;
     PolygonShape hitbox; // Authored local-space polygon (count 0 = none). Inline, so params stay copyable by value
+    // Authored collider pieces (see Newtonoid2d.collider). Applied only when has_collider is set; otherwise the pieces
+    // are fitted from the outline.
+    bool has_collider;
+    Collider2d collider;
     int vertice_count;
     // Gravity scale (see Newtonoid2d.gravity_scale). Applied only when has_gravity_scale is set, so zero-initialised
     // params keep the default of 1.
@@ -178,7 +184,15 @@ void CalcVectors(Newtonoid2d *object, float deltaTime, float height_gravity);
 void Newtonoid_RefreshMassProperties(Newtonoid2d *object);
 float CalcMomentOfInertia(float mass, LArray *surface_vectors);
 void Newtonoid_TransformVertices(const Newtonoid2d *object, Vector2d *out_world_vertices, int max_vertices);
+// Refreshes bounds_origin/size and returns that box: the union of the outline and the collider pieces, at the pose.
 Matrix2x2 UpdateEntityBounds(Newtonoid2d *object, Vector2d out_world_vertices[MAX_SHAPE_VERTICES]);
+// World AABB (min in col1, max in col2) of the outline and every collider piece at the entity's current pose,
+// anchor and rotation (the same box UpdateEntityBounds stores). Pieces within rounding of the outline add nothing.
+Matrix2x2 Newtonoid_WorldExtent(const Newtonoid2d *object);
+// The integer-cell box (CalcSnappedAABB_Vertices) covering Newtonoid_WorldExtent: what the spatial map registers.
+Matrix2x2 Newtonoid_SnappedWorldExtent(const Newtonoid2d *object);
+// Round an already computed world box outward to whole cells (for callers that hold the extent from UpdateEntityBounds).
+Matrix2x2 Newtonoid_SnapExtent(Matrix2x2 world_extent);
 // Assemble a derived coordinate frame for an object from its existing pose fields, so a
 // Newtonoid2d can be viewed as a first-class Frame2d uniformly with a Space2d. The frame is a
 // read-only VIEW (nothing is cached on the object): the loose pose fields remain the single
