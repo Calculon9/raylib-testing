@@ -1197,10 +1197,9 @@ static float BodyReach3d(const Body3d *body); // Defined with the sun's map code
 // The debris particles of a 3D world (matter knocked off destructible bodies): each a small axis-aligned cube in the body's
 // fill colour, lit by `light`, fading out over the last part of its life (MatterDebris_Alpha). Particles cast no shadow, so
 // a shadow pass draws none.
-static void DrawMatterParticles3d(const World3d *world3d, const SceneLight *light)
+static void DrawMatterParticles3d(const MatterWorld3d *matter, const SceneLight *light)
 {
-    const MatterWorld3d *matter = &world3d->matter;
-    if (matter->particle_count == 0 || Gfx3d_InShadowPass())
+    if (!matter || matter->particle_count == 0 || Gfx3d_InShadowPass())
     {
         return;
     }
@@ -1364,7 +1363,7 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
             }
         }
     }
-    DrawMatterParticles3d(world3d, light); // After the bodies, in the world's own lighting
+    DrawMatterParticles3d(&world3d->matter, light); // After the bodies, in the world's own lighting
 }
 
 // ---- Object gizmos (the toolbar's axes, hull, AABB and collision toggles, object_gizmos.h) ---------------------------
@@ -1687,6 +1686,10 @@ static void DrawWorld3d(Universe *universe, World2d *world, Matrix4x4 pixel_proj
         DrawDropShadows3d(world); // The sun's own shadow is on the ground instead where the map reaches
     }
     DrawWorldEntities3d(world, &light, CameraRightInWorld(&universe->camera, world));
+    if (world->matter2d)
+    {
+        DrawMatterParticles3d(world->matter2d, &light); // The debris of its 2D matter entities
+    }
     if (world->kind == WORLD_KIND_3D && world->world3d)
     {
         // A 3D world's blocks and bodies (its ground is drawn above like any world's).

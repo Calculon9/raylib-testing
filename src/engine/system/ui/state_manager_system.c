@@ -509,7 +509,7 @@ static BindingValue StateManager_QuerySource(int key)
         return (BindingValue){.type = BIND_STRING, .as.s = text};
     }
     const SpriteComponent *sprite = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(id) : NULL;
-    const bool matter = body && id != INVALID_ENTITY_ID && EntityRegistry_GetMatter(id) != NULL;
+    const bool matter = id != INVALID_ENTITY_ID && EntityRegistry_GetMatter(id) != NULL;
     const MeshComponent *mesh = (body && id != INVALID_ENTITY_ID) ? EntityRegistry_GetMesh(id) : NULL;
     const bool meshed = MeshComponent_HasMesh(mesh);
     if (key == 0)
@@ -532,7 +532,9 @@ static BindingValue StateManager_QuerySource(int key)
     }
     else
     {
-        text = entity->collider.custom ? "Custom" : "Fitted to outline";
+        text = EntityRegistry_GetMatter(id) ? "From matter cells"
+               : entity->collider.custom    ? "Custom"
+                                            : "Fitted to outline";
     }
     return (BindingValue){.type = BIND_STRING, .as.s = text};
 }

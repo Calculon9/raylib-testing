@@ -10,6 +10,11 @@
 #include "world/matter_body.h" // MatterBody_RemoveInRadius and the tuning constants
 #include "world/world.h"
 #include "world/world3d.h"
+#include "world/matter_entity.h"  // 2D matter entities: their breaks and their world's debris store
+#include "world/contact_cache.h"  // A 2D world's contacts (their closing speeds are the hits)
+#include "world/universe.h"       // A 2D entity by id
+#include "physics/newtonoid.h"    // WakeUp (a blasted 2D entity)
+static void AgeExemptions(MatterWorld3d *matter, float dt); // Defined with the 2D step below
 // Whether the body `id` is exempt from damage right now.
 static bool IsExempt(const MatterWorld3d *matter, EntityId id)
 {
@@ -108,7 +113,118 @@ void MatterSystem_UpdateWorld3d(World2d *world, float dt)
         return;
     }
     MatterWorld3d *matter = &w->matter;
-    // Exemptions run down; the spent ones leave the list.
+    AgeExemptions(matter, dt); // Exemptions run down; the spent ones leave the list
+    // The hits (each fetches its body again by id: a removal renumbers the bodies). Applying one can push into the debris
+    // ring, which does not touch the hit list.
+    for (int i = 0; i < matter->hit_count; i++)
+    {
+        ApplyHit(world, &matter->hits[i]);
+    }
+    matter->hit_count = 0;
+    // The particles fall under the world's gravity (the 3D world's pull: x, in-plane y, and height down).
+    MatterDebris_Step(matter, (Vector3d){w->gravity_x, world->gravity, -world->height_gravity}, dt);
+}
+// ---- 2D matter entities (world/matter_entity.h) --------------------------------------------------------------------
+
+// Record a hit on the 2D entity `id` (when it is matter and not exempt) in `store`: at `point` with `normal` into it.
+static void AddHit2d(MatterWorld3d *store, EntityId id, Vector2d point, Vector2d normal, float closing_speed,
+                     float inverse_mass_sum)
+{
+    if (id == INVALID_ENTITY_ID || !EntityRegistry_GetMatter(id) || IsExempt(store, id) ||
+        store->hit_count >= MATTER_MAX_HITS || !(inverse_mass_sum > 0.0f))
+    {
+        return;
+    }
+    store->hits[store->hit_count++] = (MatterHit){.body = id,
+                                                  .point = {point.x, point.y, 0.0f},
+                                                  .normal = {normal.x, normal.y, 0.0f},
+                                                  .impact_speed = closing_speed,
+                                                  .effective_mass = 1.0f / inverse_mass_sum};
+}
+
+void MatterSystem_ReadHits2d(World2d *world)
+{
+    if (!world || world->kind != WORLD_KIND_2D)
+    {
+        return;
+    }
+    MatterWorld3d *store = MatterEntity_Debris(world, false);
+    if (store)
+    {
+        store->hit_count = 0;
+    }
+    const ContactCache *cache = &world->contact_cache;
+    for (int i = 0; i < cache->count; i++)
+    {
+        const SolverContact *contact = &cache->contacts[i];
+        const ContactMeta *meta = &cache->meta[i];
+        const bool a_matter = EntityRegistry_GetMatter(meta->id_a) != NULL;
+        const bool b_matter = meta->id_b != INVALID_ENTITY_ID && EntityRegistry_GetMatter(meta->id_b) != NULL;
+        if (!a_matter && !b_matter)
+        {
+            continue;
+        }
+        // The closing speed along the normal (A to B) of the two sides' velocities at the contact point, before the
+        // solve (each body's own plus its spin's, w x r; the static slot does not move).
+        const SolverBody *a = &cache->bodies[contact->body_a];
+        const SolverBody *b = &cache->bodies[contact->body_b];
+        const float ax = a->vx - (a->w * contact->ray), ay = a->vy + (a->w * contact->rax);
+        const float bx = (contact->body_b == CONTACT_BODY_STATIC) ? 0.0f : b->vx - (b->w * contact->rby);
+        const float by = (contact->body_b == CONTACT_BODY_STATIC) ? 0.0f : b->vy + (b->w * contact->rbx);
+        const float closing = ((ax - bx) * contact->nx) + ((ay - by) * contact->ny);
+        const float inverse_mass_sum = a->inv_mass + ((contact->body_b == CONTACT_BODY_STATIC) ? 0.0f : b->inv_mass);
+        if (closing < MATTER_HIT_MIN_SPEED || !(inverse_mass_sum > 0.0f))
+        {
+            continue;
+        }
+        store = store ? store : MatterEntity_Debris(world, true);
+        if (!store)
+        {
+            return;
+        }
+        const Vector2d point = {meta->px, meta->py};
+        const Vector2d normal = {contact->nx, contact->ny}; // From A to B: into B, so its reverse is into A
+        if (a_matter)
+        {
+            AddHit2d(store, meta->id_a, point, VectorScale_2d(normal, -1.0f), closing, inverse_mass_sum);
+        }
+        if (b_matter)
+        {
+            AddHit2d(store, meta->id_b, point, normal, closing, inverse_mass_sum);
+        }
+    }
+}
+
+// Apply one hit on a 2D matter entity: the energy of the touch to a removal radius (a disc of that many cells), then the
+// removal (MatterEntity_RemoveInRadius).
+static void ApplyHit2d(World2d *world, const MatterHit *hit)
+{
+    const MatterComponent *matter = EntityRegistry_GetMatter(hit->body);
+    const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    if (!grid || !MatterEntity_Get(hit->body, NULL)) // Gone when an earlier hit removed it
+    {
+        return;
+    }
+    const Substance substance = matter->substance;
+    const float cell_size = grid->cell_size;
+    const float energy = 0.5f * hit->effective_mass * hit->impact_speed * hit->impact_speed;
+    const float cells_worth = energy / (substance.hardness * cell_size * cell_size * cell_size);
+    if (cells_worth < 1.0f)
+    {
+        return;
+    }
+    // The radius of the disc of that many cells, widened by brittleness (shatter), within the limit.
+    float radius = cell_size * sqrtf(cells_worth / PI) * (1.0f + (MATTER_SHATTER_GAIN * substance.brittleness));
+    radius = fminf(radius, (float)MATTER_MAX_RADIUS_CELLS * cell_size);
+    const Vector2d normal = {hit->normal.x, hit->normal.y};
+    const Vector2d centre = VectorSum_2d((Vector2d){hit->point.x, hit->point.y}, VectorScale_2d(normal, cell_size * 0.5f));
+    const float severity = MATTER_IMPACT_SEVERITY * fmaxf(0.0f, (hit->impact_speed / MATTER_HIT_MIN_SPEED) - 1.0f);
+    MatterEntity_RemoveInRadius(world, hit->body, centre, radius, normal, MATTER_DEBRIS_KICK * hit->impact_speed, severity);
+}
+
+// Run the exemptions of `matter` down by `dt`, dropping the spent ones.
+static void AgeExemptions(MatterWorld3d *matter, float dt)
+{
     int kept = 0;
     for (int i = 0; i < matter->exempt_count; i++)
     {
@@ -120,18 +236,74 @@ void MatterSystem_UpdateWorld3d(World2d *world, float dt)
         }
     }
     matter->exempt_count = kept;
-    // The hits (each fetches its body again by id: a removal renumbers the bodies). Applying one can push into the debris
-    // ring, which does not touch the hit list.
-    for (int i = 0; i < matter->hit_count; i++)
-    {
-        ApplyHit(world, &matter->hits[i]);
-    }
-    matter->hit_count = 0;
-    // The particles fall under the world's gravity (the 3D world's pull: x, in-plane y, and height down).
-    MatterDebris_Step(matter, (Vector3d){w->gravity_x, world->gravity, -world->height_gravity}, dt);
 }
+
+void MatterSystem_UpdateWorld2d(World2d *world, float dt)
+{
+    MatterWorld3d *store = (world && world->kind == WORLD_KIND_2D) ? MatterEntity_Debris(world, false) : NULL;
+    if (!store)
+    {
+        return;
+    }
+    AgeExemptions(store, dt);
+    // The hits (each fetches its entity again by id: a break adds entities and may delete one).
+    for (int i = 0; i < store->hit_count; i++)
+    {
+        ApplyHit2d(world, &store->hits[i]);
+    }
+    store->hit_count = 0;
+    // The particles: across the plane under its gravity (a side view's), and down to the ground under its height's.
+    MatterDebris_Step(store, (Vector3d){0.0f, world->gravity, -world->height_gravity}, dt);
+}
+
+// The Blast tool in a 2D world (MatterSystem_Blast): its matter entities in reach lose the cells in the disc, and every
+// entity in reach is thrown away from the centre across the plane.
+static void Blast2d(World2d *world, Vector2d centre, float radius, float speed)
+{
+    // The entities in reach, by id: breaking matter adds entities (moving the array), so each is fetched again.
+    EntityId ids[MATTER_BLAST_MAX_BODIES];
+    int count = 0;
+    Newtonoid2d *entity;
+    LArray_ForEach(&world->objects, Newtonoid2d *, entity)
+    {
+        const float reach = radius + entity->radius;
+        if (count < MATTER_BLAST_MAX_BODIES && entity->id != INVALID_ENTITY_ID &&
+            !(entity->roles & ENTITY_ROLE_EFFECT) &&
+            VectorMagnitude_2d(VectorDiff_2d(entity->anchor_position, centre)) <= reach)
+        {
+            ids[count++] = entity->id;
+        }
+    }
+    for (int i = 0; i < count; i++)
+    {
+        const Newtonoid2d *found = Universe_GetEntityByID(&G_Universe, ids[i], NULL);
+        if (found && EntityRegistry_GetMatter(ids[i]))
+        {
+            const Vector2d away = VectorNormalize_2d(VectorDiff_2d(found->anchor_position, centre));
+            MatterEntity_RemoveInRadius(world, ids[i], centre, radius, away, speed, MATTER_BLAST_SEVERITY);
+        }
+        // What is left is thrown away from the centre, less the further it is (as a body: full speed at the centre).
+        Newtonoid2d *left = Universe_GetEntityByID(&G_Universe, ids[i], NULL);
+        if (!left || left->inverse_mass <= 0.0f)
+        {
+            continue;
+        }
+        const Vector2d offset = VectorDiff_2d(left->anchor_position, centre);
+        const float distance = VectorMagnitude_2d(offset);
+        const float falloff = fmaxf(0.0f, 1.0f - (distance / (radius + left->radius)));
+        const Vector2d away = (distance > 1e-4f) ? VectorScale_2d(offset, 1.0f / distance) : (Vector2d){0.0f, -1.0f};
+        WakeUp(left);
+        left->velocity = VectorSum_2d(left->velocity, VectorScale_2d(away, speed * falloff));
+    }
+}
+
 void MatterSystem_Blast(World2d *world, Vector3d centre, float radius, float speed)
 {
+    if (world && world->kind == WORLD_KIND_2D && radius > 0.0f && speed >= 0.0f)
+    {
+        Blast2d(world, (Vector2d){centre.x, centre.y}, radius, speed);
+        return;
+    }
     World3d *w = world ? world->world3d : NULL;
     if (!w || !(radius > 0.0f) || !(speed >= 0.0f))
     {
@@ -180,12 +352,13 @@ void MatterSystem_Blast(World2d *world, Vector3d centre, float radius, float spe
 }
 void MatterSystem_Exempt(World2d *world, EntityId id, float seconds)
 {
+    // A 3D world's store, or a 2D world's (made for the first matter entity nudged).
     World3d *w = world ? world->world3d : NULL;
-    if (!w || id == INVALID_ENTITY_ID || !(seconds > 0.0f))
+    MatterWorld3d *matter = w ? &w->matter : (world ? MatterEntity_Debris(world, true) : NULL);
+    if (!matter || id == INVALID_ENTITY_ID || !(seconds > 0.0f))
     {
         return;
     }
-    MatterWorld3d *matter = &w->matter;
     // An existing entry restarts; otherwise a free slot, otherwise the entry nearest to ending.
     int slot = -1;
     for (int i = 0; i < matter->exempt_count; i++)

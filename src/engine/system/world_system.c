@@ -23,6 +23,7 @@
 #include "system/systems.h"
 #include "system/ui_system.h"
 #include "system/ui/toolbar_system.h"   // Toolbar_ApplyNudgeToEntity (post-restore tool action)
+#include "system/universe_system.h"     // UniverseSystem_BlastAtPixel (the Blast tool on a selected entity)
 #include "system/viewport_system.h"
 #include "input/drag_interaction.h"
 #include "combat/projectile.h"
@@ -574,7 +575,9 @@ static void UpdateWorldSimulation(bool step_requested)
                 continue;
             }
             // Clamp the step so a slow frame cannot launch entities through one-cell walls.
-            UpdateWorld(world, fminf(frame_counter.delta_time, MAX_PHYSICS_DELTA_TIME));
+            const float step = fminf(frame_counter.delta_time, MAX_PHYSICS_DELTA_TIME);
+            UpdateWorld(world, step);
+            MatterSystem_UpdateWorld2d(world, step); // Matter entities break by the hits read in the update; debris moves on
         }
         else if (world->kind == WORLD_KIND_3D)
         {
@@ -1086,6 +1089,12 @@ static InputRouteResult TryHandleEntityDragRelease(const InputFrame *input,
                                     INPUT_DRAG_THRESHOLD_PIXELS))
         {
             Toolbar_ApplyNudgeToEntity(captured->id);
+        }
+        // The Blast tool on an already-selected entity, for the same reason (a blast throws what it hits).
+        if (captured && UIState_GetActiveTool() == TOOL_BLAST &&
+            DragInteraction_IsClick(game_drag_ctx, INPUT_CLICK_MAX_HOLD_TICKS, INPUT_DRAG_THRESHOLD_PIXELS))
+        {
+            UniverseSystem_BlastAtPixel(game_drag_ctx->pointer_state.current_pos);
         }
 
         // Cell paint is handled at the universe no-capture commit site (Site A), not here: a cell

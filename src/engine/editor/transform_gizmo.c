@@ -665,7 +665,8 @@ static bool ScaleEntityMember(int slot, Vector3d r)
     EntityId world_id = INVALID_ENTITY_ID;
     Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, member->id, &world_id);
     World2d *world = entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
-    if (!entity || world != s_drag.world || member->vertex_count == 0)
+    // A 2D matter entity's outline is derived from its cells (world/matter_entity.h): it is not scaled.
+    if (!entity || world != s_drag.world || member->vertex_count == 0 || EntityRegistry_GetMatter(member->id))
     {
         return false;
     }

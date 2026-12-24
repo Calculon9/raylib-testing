@@ -33,6 +33,7 @@
 #include "physics/collider2d.h"          // Collider2d_WorldPiece
 #include "world/collider_view.h"         // The collider colour and view (colliders outlined, looks dimmed)
 #include "system/player_system.h"        // PlayerSystem_IsActive (play mode shows no collider view)
+#include "world/matter_debris.h"         // A 2D world's matter debris particles
 #include "system/ui_system.h" // UIState_GetContextWorld (the sun arrow)
 #include "input/drag_interaction.h"
 #include "system/frame_profiler.h" // PROFILER
@@ -726,6 +727,68 @@ void DrawWorldGround(World2d *world, Camera2d *universe_camera)
     PROFILE_END(PROF_WORLDREGION); // PROFILER
 }
 
+// The cells gizmo's line colour (warm, as the 3D view's: apart from the selection's cyan and the collider's green).
+static const ColourRgba matter_cells_colour = {255, 210, 110, 255};
+
+// The cells gizmo of one 2D entity (nothing without a MatterComponent): the outline of each of its matter cells, on the
+// ground, turned with the entity (world/matter_entity.h: cell (x, y) spans origin + (x, y) * cell_size in its axes).
+static void DrawMatterCells2d(const Newtonoid2d *entity, Matrix3x3 space_to_pixel)
+{
+    const MatterComponent *matter = EntityRegistry_GetMatter(entity->id);
+    const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    if (!grid || grid->dim_z != 1)
+    {
+        return;
+    }
+    const float size = grid->cell_size;
+    for (int y = 0; y < grid->dim_y; y++)
+    {
+        for (int x = 0; x < grid->dim_x; x++)
+        {
+            if (!MatterGrid_IsSolid(grid, x, y, 0))
+            {
+                continue;
+            }
+            Vector2d corners[4];
+            const float lx[4] = {(float)x, (float)x + 1.0f, (float)x + 1.0f, (float)x};
+            const float ly[4] = {(float)y, (float)y, (float)y + 1.0f, (float)y + 1.0f};
+            for (int k = 0; k < 4; k++)
+            {
+                const Vector2d local = {grid->origin.x + (lx[k] * size), grid->origin.y + (ly[k] * size)};
+                corners[k] = VectorSum_2d(entity->anchor_position,
+                                          VectorSum_2d(VectorScale_2d(entity->local_axis_x, local.x),
+                                                       VectorScale_2d(entity->local_axis_y, local.y)));
+            }
+            for (int k = 0; k < 4; k++)
+            {
+                DrawTransformedLineV(corners[k], corners[(k + 1) % 4], space_to_pixel, matter_cells_colour);
+            }
+        }
+    }
+}
+
+// The debris particles of a 2D world's matter entities (World2d.matter2d): each a small square of its cell's size in the
+// entity's fill colour, raised to its height (under a tilted camera), fading out at the end of its life.
+static void DrawMatterParticles2d(const World2d *world, Matrix3x3 space_to_pixel, Vector3d height_column)
+{
+    const MatterWorld3d *matter = world->matter2d;
+    if (!matter || matter->particle_count == 0 || PlayerSystem_IsActive())
+    {
+        return;
+    }
+    const Vector3d column = HeightColumnForDrawing(space_to_pixel, height_column);
+    for (int i = 0; i < matter->particle_count; i++)
+    {
+        const MatterParticle *particle = MatterDebris_ParticleAt(matter, i);
+        ColourRgba colour = particle->colour;
+        colour.a = (unsigned char)((float)colour.a * MatterDebris_Alpha(particle));
+        const float h = particle->half_size;
+        const Vector2d at = {particle->position.x, particle->position.y};
+        Vector2d square[4] = {{at.x - h, at.y - h}, {at.x + h, at.y - h}, {at.x + h, at.y + h}, {at.x - h, at.y + h}};
+        DrawPolygonFill(square, 4, RaiseMatrix(space_to_pixel, column, particle->position.z), colour);
+    }
+}
+
 void DrawWorldEntities(World2d *world, Camera2d *universe_camera)
 {
     PROFILE_BEGIN(PROF_WORLDREGION); // PROFILER
@@ -733,7 +796,9 @@ void DrawWorldEntities(World2d *world, Camera2d *universe_camera)
     SceneLight world_light = Lighting_ResolveForWorld(world->universe, world);
     world_light.shade_bands = PostFX_ActiveCelBands(); // Cel shading effect (0 = smooth)
     ColliderView_DimLight(&world_light);               // The collider view's COLLIDER mode draws looks dimmed
-    DrawNewtonoids(&world->objects, world_to_pixel_mtx, ResolveWorldHeightColumn(world, universe_camera), &world_light);
+    const Vector3d height_column = ResolveWorldHeightColumn(world, universe_camera);
+    DrawNewtonoids(&world->objects, world_to_pixel_mtx, height_column, &world_light);
+    DrawMatterParticles2d(world, world_to_pixel_mtx, height_column);
     GeometryEditor_DrawHandles(world, universe_camera);
     PROFILE_END(PROF_WORLDREGION); // PROFILER
     // DrawCollisions(&world->collisions, world_to_pixel_mtx);
@@ -1711,6 +1776,17 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
         DrawEntityBody(&entity_depth_queue[i], space_to_pixel_mtx, height_column, light);
     }
 
+    // The cells gizmo: the matter cells of every SELECTED 2D matter entity, as the 3D view outlines a matter body's.
+    if (IsGizmoEnabled(GIZMO_CELLS) && !PlayerSystem_IsActive())
+    {
+        LArray_ForEach(newtonoids, Newtonoid2d *, newtonoid)
+        {
+            if (SelectionSet_Contains((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = newtonoid->id}))
+            {
+                DrawMatterCells2d(newtonoid, space_to_pixel_mtx);
+            }
+        }
+    }
     // The collider view (BOTH, COLLIDER): every visible entity's collider pieces, after every body so no look covers
     // them (not in play mode, which shows the scene as the game does).
     if (ColliderView_ShowsAll() && !PlayerSystem_IsActive())

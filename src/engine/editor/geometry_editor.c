@@ -59,7 +59,9 @@ static bool GeometryEditor_IsEnabled(const Newtonoid2d *selected_object)
     // selection can never be edited. selected_object is already existence-validated by
     // UIState_GetSelectedObject at the call sites, so a NULL check here is equivalent to (and far
     // cheaper than) a universe-wide entity scan.
-    return UIState_IsGeometryEditActive() && (selected_object != NULL);
+    // A 2D matter entity's outline and pieces are derived from its cells (world/matter_entity.h), so it has no handles.
+    return UIState_IsGeometryEditActive() && (selected_object != NULL) &&
+           !EntityRegistry_GetMatter(selected_object->id);
 }
 
 static void RefreshObjectGeometry(World2d *world, Newtonoid2d *object,
@@ -80,12 +82,33 @@ static Matrix2x2 SnappedBoxOf(const Newtonoid2d *object)
 
 bool GeometryEditor_ReshapeEntity(World2d *world, Newtonoid2d *object, const Vector2d *vertices, size_t count)
 {
+    if (!GeometryEditor_ReshapeEntityAt(world, object, object ? object->anchor_position : ZERO_VECTOR_2D, NULL, vertices,
+                                        count))
+    {
+        return false;
+    }
+    // Held still while it is reshaped, as a dragged vertex is.
+    object->velocity = ZERO_VECTOR_2D;
+    object->acceleration = ZERO_VECTOR_2D;
+    object->momentum = ZERO_VECTOR_2D;
+    return true;
+}
+
+bool GeometryEditor_ReshapeEntityAt(World2d *world, Newtonoid2d *object, Vector2d anchor, const Collider2d *collider,
+                                    const Vector2d *vertices, size_t count)
+{
     if (!world || !object || !vertices || count < 3 || count > MAX_SHAPE_VERTICES ||
         object->surface.surface_vectors.count == 0)
     {
         return false;
     }
+    // The cells the entity covers NOW, before anything moves, so the space map can be moved off them afterwards.
     const Matrix2x2 previous_box = SnappedBoxOf(object);
+    object->anchor_position = anchor;
+    if (collider)
+    {
+        object->collider = *collider; // Set before the rebuild, which keeps a custom collider (and refits otherwise)
+    }
     // Grow or shrink the outline's array to the new count first (an added or removed vertex), then copy every vertex.
     LArray *outline = &object->surface.surface_vectors;
     while ((size_t)outline->count < count)
@@ -105,10 +128,6 @@ bool GeometryEditor_ReshapeEntity(World2d *world, Newtonoid2d *object, const Vec
         local_vertices[index] = vertices[index];
     }
     RefreshObjectGeometry(world, object, previous_box);
-    // Held still while it is reshaped, as a dragged vertex is.
-    object->velocity = ZERO_VECTOR_2D;
-    object->acceleration = ZERO_VECTOR_2D;
-    object->momentum = ZERO_VECTOR_2D;
     return true;
 }
 

@@ -73,6 +73,10 @@ typedef struct World2d
     // bodies in `world3d`, see world/world3d.h; set by World3d_AttachToWorld). Everything above is shared by both.
     WorldKind kind;
     struct World3d *world3d; // WORLD_KIND_3D only (heap, so it survives the world array's compaction); else NULL
+    // The debris of its 2D matter entities (world/matter_debris.h: particles, debris entities, this update's hits),
+    // made on first use by MatterEntity_Debris (heap, as world3d) and freed with the world; NULL until then. A 3D
+    // world's is in its world3d.
+    struct MatterWorld3d *matter2d;
 } World2d;
 
 // Shared tile palette accessors, backed by the data-driven tile catalogue (tile_catalogue.c).

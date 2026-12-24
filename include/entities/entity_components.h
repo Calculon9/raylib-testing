@@ -99,7 +99,7 @@ typedef enum EntityComponentType
     ENTITY_COMPONENT_AMBIENCE = 14, // A world's ambient light: darkness and colour (see AmbienceComponent).
     ENTITY_COMPONENT_MESH = 15,     // A 3D body's render mesh, drawn in place of its shape (see MeshComponent).
     ENTITY_COMPONENT_SUN = 16,      // A world's directional light: heading, elevation, strength (see SunComponent).
-    ENTITY_COMPONENT_MATTER = 17    // A 3D body made of destructible matter cells; its collider and mass derive from them (see MatterComponent).
+    ENTITY_COMPONENT_MATTER = 17    // An object (3D body or 2D entity) made of destructible matter cells; its collider and mass derive from them (see MatterComponent).
 } EntityComponentType;
 
 // Highest valid component type, for iteration bounds (e.g. EntityRegistry_Describe).
@@ -123,7 +123,8 @@ typedef enum EntityComponentTarget
 // body takes none of them; an EXTRUSION an
 // entity already had stays with its id as data, for when it becomes an entity again. MESH is a 3D body's render mesh
 // (in place of its shape), so only a body takes it; like EXTRUSION, one a body had stays with the id while it is an
-// entity. MATTER is a 3D body's destructible cells (its collider and mass derive from them), so only a body takes it, and not with a MESH.
+// entity. MATTER is an object's destructible cells (its collider, mass and, for a 2D entity, its outline derive from
+// them): a 3D body (not with a MESH) or a 2D entity (world/matter_entity.h).
 // The COMP views list only what applies to their target (EntityRegistry_TargetOf), and
 // EntityRegistry_AttachComponent refuses the rest.
 static inline EntityComponentTarget EntityComponent_AppliesTo(EntityComponentType type)
@@ -135,7 +136,6 @@ static inline EntityComponentTarget EntityComponent_AppliesTo(EntityComponentTyp
     case ENTITY_COMPONENT_SUN:
         return COMPONENT_TARGET_WORLD;
     case ENTITY_COMPONENT_MESH:
-    case ENTITY_COMPONENT_MATTER:
         return COMPONENT_TARGET_BODY;
     case ENTITY_COMPONENT_ROTOR:
     case ENTITY_COMPONENT_GEAR:

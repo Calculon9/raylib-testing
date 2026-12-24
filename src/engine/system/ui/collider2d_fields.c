@@ -11,6 +11,7 @@ COLLIDER 2D FIELDS MODULE (implementation)
 
 #include "common/common.h"                  // PI (the turn is shown in degrees)
 #include "editor/undo.h"                    // Undo_NoteEdit (an accepted edit is an undo step)
+#include "entities/entity_registry.h"       // EntityRegistry_GetMatter (a matter entity's pieces are derived)
 #include "physics/collider2d.h"
 #include "system/ui/panel_shared.h"         // PanelShared_PrimaryOfKind
 #include "system/ui/state_manager_system.h" // StateManager_IsColliderViewActive (piece editing with the mouse)
@@ -61,8 +62,9 @@ void Collider2dFields_SelectPiece(int index)
 
 int Collider2dFields_ActivePiece(const Newtonoid2d *entity)
 {
+    // Not for a matter entity, whose pieces come from its cells (as a 3D matter body's: Body3dFields_ActivePiece).
     if (!entity || entity->collider.piece_count <= 0 || entity != Collider2dFields_SelectedEntity() ||
-        !StateManager_IsColliderViewActive())
+        !StateManager_IsColliderViewActive() || EntityRegistry_GetMatter(entity->id))
     {
         return -1;
     }
@@ -109,6 +111,11 @@ Vector2d Collider2dFields_EntityLocalPoint(const Newtonoid2d *entity, Vector2d w
 // entity is not in a world.
 static bool CommitCollider(Newtonoid2d *entity, const Collider2d *edited, bool hold_still)
 {
+    // A matter entity's pieces are derived from its cells (world/matter_entity.h): they are not edited by hand.
+    if (entity && EntityRegistry_GetMatter(entity->id))
+    {
+        return false;
+    }
     EntityId world_id = INVALID_ENTITY_ID;
     if (!entity || !Universe_GetEntityByID(&G_Universe, entity->id, &world_id))
     {

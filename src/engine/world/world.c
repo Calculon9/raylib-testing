@@ -14,6 +14,9 @@
 #include "world/cell_walls.h"
 #include "world/contact_point.h"
 #include "world/world3d.h" // World3d_Destroy (a 3D world's bodies)
+#include "world/matter_debris.h" // MatterWorld3d (a 2D world's matter debris, freed with it)
+#include "system/entities/matter_system.h" // MatterSystem_ReadHits2d (2D matter entities' impacts, before the solve)
+#include "memory/cmemory.h" // Deallocate
 #include "physics/physics.h"
 #include "system/entities/relation_system.h"
 #include "system/entities/rotor_system.h"
@@ -383,6 +386,7 @@ bool CreateWorld(GridSpace2d space_obj, float gravity, struct Universe *universe
     out_world->style_id = 0; // Inherit the parent's (or the global) render style
     out_world->kind = WORLD_KIND_2D; // A 3D world is made from a new world by World3d_AttachToWorld
     out_world->world3d = NULL;
+    out_world->matter2d = NULL; // Made on a 2D matter entity's first break
     out_world->grid_space.object.id = EntityRegistry_AllocateId();
 
     if (out_world->grid_space.object.id == INVALID_ENTITY_ID)
@@ -477,6 +481,10 @@ void DestroyWorld(World2d *world)
     SleepWake_Free(&world->sleep_wake_scratch);
     ClearFlatMapInt(&world->resolved_collisions);
     World3d_Destroy(&world->world3d); // A 3D world's bodies and solver (nothing for a 2D world)
+    if (world->matter2d)
+    {
+        Deallocate((void **)&world->matter2d, sizeof(MatterWorld3d)); // Its 2D matter debris
+    }
     MemorySet(world, 0, sizeof(*world));
 }
 
@@ -633,6 +641,7 @@ void UpdateWorld(World2d *world, float delta_time)
     PROFILE_BEGIN(PROF_SOLVE); // PROFILER
     ResolveSleepWakes(world);
     DamageSystem_Update(world);
+    MatterSystem_ReadHits2d(world); // Matter entities' impacts, from the contacts' closing speeds before the solve
     SolveWorldContacts(world, physics_dt);
     ClampEntitiesToContainer(world);
     PROFILE_END(PROF_SOLVE); // PROFILER

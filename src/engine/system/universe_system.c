@@ -109,23 +109,37 @@ static Ray3d PointerRay(Vector2d pixel)
     return Camera_ScreenRay(&G_Universe.camera, pixel, game_viewport.tunnel.dest_to_source_mtx);
 }
 
-// The Blast tool's click: a blast (MatterSystem_Blast) where the pointer's ray first meets a 3D body, in that body's
-// world (the ray's t names the same point in source and world-local space, World3d_PickBody). A click that meets no
-// body does nothing. The blast is one undo step.
-static void BlastAtPixel(Vector2d pixel)
+void UniverseSystem_BlastAtPixel(Vector2d pixel)
 {
     const Ray3d ray = PointerRay(pixel);
     float t = 0.0f;
     World2d *world = NULL;
     Ray3d local;
+    const float *tools = GraphicsSettings_Get()->tools; // The tool's radius and speed (its right-click card)
     const EntityId id = World3d_PickBody(&G_Universe, ray, &t);
-    if (id == INVALID_ENTITY_ID || !World3d_BodyOfId(id, &world) || !World3d_RayToLocal(world, ray, &local))
+    if (id != INVALID_ENTITY_ID && World3d_BodyOfId(id, &world) && World3d_RayToLocal(world, ray, &local))
+    {
+        Undo_NoteEdit();
+        MatterSystem_Blast(world, Ray3d_PointAt(local, t), tools[GRAPHICS_TOOL_BLAST_RADIUS],
+                           tools[GRAPHICS_TOOL_BLAST_SPEED]);
+        return;
+    }
+    // No body: a 2D entity under the pointer, blasted at the point of its world's ground under the pointer (at the
+    // entity's height), in its world (only 2D matter entities lose matter there; the rest are thrown).
+    const TargetRef ref = Target_ResolveAtPoint(&G_Universe, ResolvePixelToWorldFrame(&G_Universe.root_world, pixel), pixel);
+    EntityId world_id = INVALID_ENTITY_ID;
+    const Newtonoid2d *entity = (ref.kind == TARGET_KIND_ENTITY)
+                                    ? Universe_GetEntityByID(&G_Universe, ref.as.entity, &world_id)
+                                    : NULL;
+    world = entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
+    if (!world || world->kind != WORLD_KIND_2D)
     {
         return;
     }
+    const Vector2d point = ResolvePixelToWorldFrame(world, pixel);
     Undo_NoteEdit();
-    const float *tools = GraphicsSettings_Get()->tools; // The tool's radius and speed (its right-click card)
-    MatterSystem_Blast(world, Ray3d_PointAt(local, t), tools[GRAPHICS_TOOL_BLAST_RADIUS], tools[GRAPHICS_TOOL_BLAST_SPEED]);
+    MatterSystem_Blast(world, (Vector3d){point.x, point.y, entity->z}, tools[GRAPHICS_TOOL_BLAST_RADIUS],
+                       tools[GRAPHICS_TOOL_BLAST_SPEED]);
 }
 
 // Arm a drag of the selected 3D body ody_id grabbed under pixel. False when it is not a body or the grab point
@@ -897,7 +911,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
         }
         else if (tool_click && UIState_GetActiveTool() == TOOL_BLAST)
         {
-            BlastAtPixel(mouse_pixel_coords);
+            UniverseSystem_BlastAtPixel(mouse_pixel_coords);
         }
         else if (tool_click && UIState_GetActiveTool() == TOOL_CELL_PAINT)
         {

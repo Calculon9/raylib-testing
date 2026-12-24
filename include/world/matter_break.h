@@ -1,0 +1,66 @@
+/**********************************************************************************************
+*
+MATTER BREAK MODULE
+*
+How a break takes matter off a grid of cells, shared by 3D matter bodies (world/matter_body.h) and 2D matter entities
+(world/matter_entity.h). It works on the cells alone, in the grid's own frame; what the pieces become in a world (new
+bodies or entities, particles) is left to the caller's SINK, so both kinds of object break by exactly the same rules:
+*
+1. The HIT: every matter cell whose centre lies within the radius of the break's centre goes, its edge roughened
+   deterministically from the cell's index by the substance's brittleness (a brittle edge is ragged; a scene replays the
+   same).
+2. COHESION: cells the hit leaves hanging loose go too (one pass, no cascade; see MatterBreak_MarkLoose).
+3. The SURVIVORS are split into their face-connected islands: the largest stays in the grid (the parent), each other
+   island of at least MATTER_MIN_BODY_CELLS cells is handed to the sink as a new object (no push), a smaller one flies
+   off as particles.
+4. The REMOVED matter is cut into FRAGMENTS (world/matter_body.h: Fragmentation; `severity` makes them finer), laid out
+   from `seed`: a fragment of fewer than MATTER_MIN_BODY_CELLS cells flies off as particles, a larger one is handed to
+   the sink as a debris object (pushed by `kick`) while `max_debris` allows, else particles. Fragments are made larger
+   until their particles fit a world's MATTER_MAX_PARTICLES.
+*
+A one-cell-deep grid (a 2D entity's) breaks the same way when the break's centre is at the cells' height: distances are
+then measured across the plane only.
+*
+**********************************************************************************************/
+#ifndef MATTER_BREAK_H
+#define MATTER_BREAK_H
+
+#include <stdbool.h>
+#include "entities/entity_id.h"
+#include "entities/substance.h"  // Substance
+#include "physics/matter_grid.h" // MatterGrid, MatterGridId
+
+// The smallest number of cells that make an object of their own; fewer fly off as particles.
+#define MATTER_MIN_BODY_CELLS 4
+
+// What a break's pieces become, supplied by the object kind that is breaking.
+typedef struct MatterBreakSink
+{
+    void *context;
+    // Make a new matter object of the cells of grid `cells` (in the breaking object's frame), which it takes over on
+    // success. `kick` is the speed a debris piece flies away from the break with (0 for an island of the survivors).
+    // Returns the new id, or INVALID_ENTITY_ID (the grid is still the break's, which frees it) on failure.
+    EntityId (*spawn)(void *context, MatterGridId cells, float kick);
+    // Cell (x, y, z) of `grid` flies off as a particle at `kick`.
+    void (*particle)(void *context, const MatterGrid *grid, int x, int y, int z, float kick);
+} MatterBreakSink;
+
+// A number in [0, 1) that depends only on `index` and `salt` (an integer hash): the randomness of a break, without a
+// random generator, so replaying a scene gives the same break.
+float MatterBreak_CellHash(int index, unsigned int salt);
+
+// The centre of cell (x, y, z), and the mean of the centres of the grid's matter cells (its middle when it has none), in
+// the grid's frame.
+Vector3d MatterBreak_CellCentre(const MatterGrid *grid, int x, int y, int z);
+Vector3d MatterBreak_GridCentroid(const MatterGrid *grid);
+
+// Apply a break to `grid` (see the module comment): centre `centre` and `radius` in the grid's frame, by `substance`,
+// `severity` (>= 0) and `seed`. Debris objects are pushed at `kick`; at most `max_debris` of them are made, and their
+// ids are written to `debris_ids` (`*debris_count` of them). Afterwards the grid holds only the parent's cells (not
+// trimmed; it may hold none, when the break took everything). Returns the number of cells removed (0: the break reached
+// nothing, or memory ran out before anything changed).
+int MatterBreak_Apply(MatterGrid *grid, const Substance *substance, Vector3d centre, float radius, float severity,
+                      unsigned int seed, float kick, int max_debris, const MatterBreakSink *sink, EntityId *debris_ids,
+                      int *debris_count);
+
+#endif // MATTER_BREAK_H

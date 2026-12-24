@@ -5,6 +5,27 @@ MATTER DEBRIS MODULE (implementation)
 **********************************************************************************************/
 #include "world/matter_debris.h"
 #include "world/world3d.h" // World3d_BodyOfId, World3d_RemoveBody
+#include "world/universe.h"        // A 2D debris entity by id (World2d.matter2d's ring)
+#include "system/command_system.h" // EnqueueDeleteEntity (a 2D debris entity is removed by the command queue)
+
+// Whether debris object `id` (a 3D body, or a 2D matter entity) still exists.
+static bool DebrisAlive(EntityId id)
+{
+    return World3d_BodyOfId(id, NULL) != NULL || Universe_GetEntityByID(&G_Universe, id, NULL) != NULL;
+}
+
+// Remove debris object `id`: a 3D body at once, a 2D entity through the command queue (its world may be updating).
+static void RemoveDebris(EntityId id)
+{
+    if (World3d_BodyOfId(id, NULL))
+    {
+        World3d_RemoveBody(id);
+    }
+    else
+    {
+        EnqueueDeleteEntity(id);
+    }
+}
 // What a particle keeps of its speed when it bounces on the floor: the vertical (reversed) and the horizontal.
 #define PARTICLE_BOUNCE_VERTICAL 0.4f
 #define PARTICLE_BOUNCE_HORIZONTAL 0.7f
@@ -29,7 +50,7 @@ void MatterDebris_PushBody(MatterWorld3d *matter, EntityId id)
     for (int i = 0; i < matter->debris_count; i++)
     {
         const EntityId existing = matter->debris_bodies[(matter->debris_first + i) % MATTER_MAX_DEBRIS_BODIES];
-        if (World3d_BodyOfId(existing, NULL))
+        if (DebrisAlive(existing))
         {
             // The write index never passes the read index, so compacting in place is safe.
             matter->debris_bodies[(matter->debris_first + kept) % MATTER_MAX_DEBRIS_BODIES] = existing;
@@ -40,7 +61,7 @@ void MatterDebris_PushBody(MatterWorld3d *matter, EntityId id)
     // A full ring gives up its oldest body.
     if (matter->debris_count == MATTER_MAX_DEBRIS_BODIES)
     {
-        World3d_RemoveBody(matter->debris_bodies[matter->debris_first]);
+        RemoveDebris(matter->debris_bodies[matter->debris_first]);
         matter->debris_first = (matter->debris_first + 1) % MATTER_MAX_DEBRIS_BODIES;
         matter->debris_count--;
     }

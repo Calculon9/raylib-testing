@@ -25,6 +25,14 @@ bool GeometryEditor_ShowsWireframe(const Newtonoid2d *entity);
 // at least three, a convex solid four); Delete elsewhere deletes the selection as usual. Each is one undo step.
 bool GeometryEditor_ReshapeEntity(World2d *world, Newtonoid2d *object, const Vector2d *vertices, size_t count);
 
+// GeometryEditor_ReshapeEntity's core, which keeps the entity's motion (for reshapes the simulation makes, such as a
+// matter entity breaking): the outline `vertices` (from the new `anchor`) and, when `collider` is not NULL, those
+// collider pieces (a custom collider is kept by the rebuild), placed with the anchor moved to `anchor`, then the cached
+// geometry rebuilt and the entity moved in the world's space map (off the cells it covered before). False (nothing
+// changed) as GeometryEditor_ReshapeEntity.
+bool GeometryEditor_ReshapeEntityAt(World2d *world, Newtonoid2d *object, Vector2d anchor, const Collider2d *collider,
+                                    const Vector2d *vertices, size_t count);
+
 // The footprint corner handles of the selected 3D body (a box or a hull) while the geometry editor is on: one at each
 // footprint corner on its bottom and top faces, projected onto the window. Drawn in both views, after the bodies.
 void GeometryEditor_DrawBodyHandles(void);

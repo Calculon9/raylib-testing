@@ -32,6 +32,11 @@ void UniverseSystem_SetCameraState(const Camera2d *in);
 // dragging): grabbed under window pixel `pixel`, or at its centre when the pointer's ray misses it.
 void UniverseSystem_ContinueDragAsBody(EntityId body_id, Vector2d pixel);
 InputRouteResult UpdateUniverseSystem(const InputFrame *input, InputRouteResult prior_result);
+// The Blast tool's click at window pixel `pixel`: a blast (MatterSystem_Blast) where the pointer's ray first meets a 3D
+// body, in that body's world (the ray's t names the same point in source and world-local space, World3d_PickBody), or
+// else on the 2D entity under the pointer, at its world's ground point under the pointer. A click on nothing does
+// nothing. The blast is one undo step.
+void UniverseSystem_BlastAtPixel(Vector2d pixel);
 void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport);
 // Draw the universe and its worlds (inside the post-process scene, so render styles apply).
 void DrawUniverse(void);

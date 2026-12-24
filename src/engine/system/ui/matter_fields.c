@@ -11,7 +11,10 @@ MATTER FIELDS MODULE (implementation)
 #include "entities/entity_registry.h" // EntityRegistry_GetMatter
 #include "physics/matter_grid.h"     // MatterGrid_Get, MATTER_*_CELL_SIZE
 #include "system/ui/body3d_fields.h" // Body3dFields_SelectedBody
-#include "world/matter_body.h"       // MatterBody_Rebuild / Convert / BakeToPieces / SetCellSize
+#include "world/matter_body.h"       // MatterBody_Rebuild / Convert / BakeToPieces / SetCellSize (a 3D body)
+#include "world/matter_entity.h"     // The same for a 2D entity
+#include "world/world3d.h"           // World3d_BodyOfId
+#include "system/ui/collider2d_fields.h" // Collider2dFields_SelectedEntity (a selected 2D entity)
 // The fields of the card, as binding keys.
 typedef enum MatterField
 {
@@ -34,11 +37,32 @@ static bool CellSizeInRange(float size)
 {
     return isfinite(size) && size >= MATTER_MIN_CELL_SIZE && size <= MATTER_MAX_CELL_SIZE;
 }
-// The selected 3D body when it is a matter body, else NULL.
-static Body3d *SelectedMatterBody(void)
+// The selection's primary object (a 3D body, else a 2D entity), as an id; INVALID_ENTITY_ID for none. `out_is_body`
+// says which kind it is.
+static EntityId SelectedObject(bool *out_is_body)
 {
-    Body3d *body = Body3dFields_SelectedBody();
-    return (body && body->id != INVALID_ENTITY_ID && EntityRegistry_GetMatter(body->id)) ? body : NULL;
+    const Body3d *body = Body3dFields_SelectedBody();
+    const Newtonoid2d *entity = body ? NULL : Collider2dFields_SelectedEntity();
+    *out_is_body = body != NULL;
+    return body ? body->id : (entity ? entity->id : INVALID_ENTITY_ID);
+}
+// The selected object's id when it is matter (a matter body or a 2D matter entity), else INVALID_ENTITY_ID.
+static EntityId SelectedMatterId(bool *out_is_body)
+{
+    const EntityId id = SelectedObject(out_is_body);
+    return (id != INVALID_ENTITY_ID && EntityRegistry_GetMatter(id)) ? id : INVALID_ENTITY_ID;
+}
+// Make the matter object `id` again from its cells (a 3D body or a 2D entity: world/matter_body.h, matter_entity.h).
+static bool RebuildObject(EntityId id, bool is_body)
+{
+    if (is_body)
+    {
+        Body3d *body = World3d_BodyOfId(id, NULL);
+        return body && MatterBody_Rebuild(body);
+    }
+    World2d *world = NULL;
+    Newtonoid2d *entity = MatterEntity_Get(id, &world);
+    return entity && MatterEntity_Rebuild(world, entity);
 }
 // Read one field of the selected body's matter; BIND_NONE without one (the card is hidden then). The new cell size
 // belongs to the panel, so it reads whenever asked.
@@ -48,8 +72,9 @@ static BindingValue MatterFields_Query(int key)
     {
         return (BindingValue){.type = BIND_FLOAT, .as.f = s_new_cell_size};
     }
-    const Body3d *body = SelectedMatterBody();
-    const MatterComponent *matter = body ? EntityRegistry_GetMatter(body->id) : NULL;
+    bool is_body = false;
+    const EntityId id = SelectedMatterId(&is_body);
+    const MatterComponent *matter = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetMatter(id) : NULL;
     MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
     if (!grid)
     {
@@ -101,8 +126,9 @@ static bool MatterFields_Write(int key, BindingValue value)
         s_new_cell_size = value.as.f;
         return true;
     }
-    Body3d *body = SelectedMatterBody();
-    MatterComponent *matter = body ? EntityRegistry_GetMatter(body->id) : NULL;
+    bool is_body = false;
+    const EntityId id = SelectedMatterId(&is_body);
+    MatterComponent *matter = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetMatter(id) : NULL;
     MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
     if (!grid)
     {
@@ -119,7 +145,7 @@ static bool MatterFields_Write(int key, BindingValue value)
             return true; // Nothing to resample
         }
         Undo_NoteEdit();
-        return MatterBody_SetCellSize(body->id, value.as.f);
+        return is_body ? MatterBody_SetCellSize(id, value.as.f) : MatterEntity_SetCellSize(id, value.as.f);
     }
     // A substance field: the substance as it would be, validated before it is applied.
     Substance substance = matter->substance;
@@ -152,7 +178,7 @@ static bool MatterFields_Write(int key, BindingValue value)
     }
     Undo_NoteEdit();
     matter->substance = substance;
-    return MatterBody_Rebuild(body); // The density decides the mass; the other fields leave it as it was
+    return RebuildObject(id, is_body); // The density decides the mass; the other fields leave it as it was
 }
 UIBinding MatterFields_ResolveBinding(const char *binding_string)
 {
@@ -190,25 +216,28 @@ UIBinding MatterFields_ResolveBinding(const char *binding_string)
 }
 bool MatterFields_SelectedIsMatter(void)
 {
-    return SelectedMatterBody() != NULL;
+    bool is_body = false;
+    return SelectedMatterId(&is_body) != INVALID_ENTITY_ID;
 }
 bool MatterFields_ConvertSelected(void)
 {
-    const Body3d *body = Body3dFields_SelectedBody();
-    if (!body || body->id == INVALID_ENTITY_ID || EntityRegistry_GetMatter(body->id) || !CellSizeInRange(s_new_cell_size))
+    bool is_body = false;
+    const EntityId id = SelectedObject(&is_body);
+    if (id == INVALID_ENTITY_ID || EntityRegistry_GetMatter(id) || !CellSizeInRange(s_new_cell_size))
     {
         return false;
     }
     Undo_NoteEdit(); // The whole conversion is one step
-    return MatterBody_Convert(body->id, s_new_cell_size);
+    return is_body ? MatterBody_Convert(id, s_new_cell_size) : MatterEntity_Convert(id, s_new_cell_size);
 }
 bool MatterFields_BakeSelected(void)
 {
-    const Body3d *body = SelectedMatterBody();
-    if (!body)
+    bool is_body = false;
+    const EntityId id = SelectedMatterId(&is_body);
+    if (id == INVALID_ENTITY_ID)
     {
         return false;
     }
     Undo_NoteEdit();
-    return MatterBody_BakeToPieces(body->id);
+    return is_body ? MatterBody_BakeToPieces(id) : MatterEntity_BakeToPieces(id);
 }
