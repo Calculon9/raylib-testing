@@ -156,13 +156,11 @@ void DetectContainerContacts(World2d *world)
         if (DamageSystem_ResolveEnvironmentHit(world, entity))
             continue;
 
-        Vector2d vertices[MAX_SHAPE_VERTICES] = {0};
-        int count = (int)entity->surface.surface_vectors.count;
+        // A wall is a half-plane, so the support of ALL the pieces' corners together is the body's support.
+        Vector2d vertices[MAX_COLLIDER_PIECES * COLLIDER2D_MAX_PIECE_POINTS] = {0};
+        int count = Collider2d_WorldPoints(entity, vertices, MAX_COLLIDER_PIECES * COLLIDER2D_MAX_PIECE_POINTS);
         if (count < 1)
             continue;
-        if (count > MAX_SHAPE_VERTICES)
-            count = MAX_SHAPE_VERTICES;
-        Newtonoid_TransformVertices(entity, vertices, MAX_SHAPE_VERTICES);
 
         for (int axis = 0; axis < 2; axis++)
         {

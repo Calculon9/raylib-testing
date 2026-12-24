@@ -74,12 +74,100 @@ Vector2d FindDeepestVertex(Vector2d *vertices, size_t count, Vector2d axis, bool
     return deepest;
 }
 
-// Convex hull of world-space vertices for the SAT narrow phase. Delegates to the shared monotone-chain hull in
-// the geometry module (the same routine that cleans authored hit-boxes), so there is one implementation.
-static size_t BuildConvexHull(Vector2d *vertices, size_t vertex_count,
-                              Vector2d *out_hull)
+// One entity's collider pieces in world space, gathered once so every piece pair reuses them.
+typedef struct WorldPieces
 {
-    return (size_t)ConvexHull_2d(vertices, (int)vertex_count, out_hull);
+    int count;
+    int point_counts[MAX_COLLIDER_PIECES];
+    Matrix2x2 bounds[MAX_COLLIDER_PIECES];                                    // Tight world AABB of each piece (cheap reject)
+    Vector2d points[MAX_COLLIDER_PIECES][COLLIDER2D_MAX_PIECE_POINTS];        // Each piece's world corners (convex, CCW)
+} WorldPieces;
+// Fill `out` with every usable (3+ corner) piece of the entity in world space. Returns the piece count.
+static int GatherWorldPieces(const Newtonoid2d *entity, WorldPieces *out)
+{
+    out->count = 0;
+    for (int index = 0; index < entity->collider.piece_count; index++)
+    {
+        int written = Collider2d_WorldPiece(entity, index, out->points[out->count], COLLIDER2D_MAX_PIECE_POINTS);
+        if (written < 3)
+            continue; // Degenerate piece: ignore it
+        out->point_counts[out->count] = written;
+        out->bounds[out->count] = CalcAABBCoords_Tight(out->points[out->count], written, ZERO_VECTOR_2D);
+        out->count++;
+    }
+    return out->count;
+}
+// SAT between two convex world polygons (the per-pair body of the narrow phase). On overlap returns true with the
+// least-overlap axis (unit, oriented from A toward B by the projection-interval centres on that axis), its depth
+// and which polygon supplied the axis (1 = A, 2 = B). The interval-centre sign stays right for a body lying inside
+// a concave cup, where an anchor-to-anchor test would not.
+static bool CollidePolygons(const Vector2d *a, int a_count, const Vector2d *b, int b_count, Vector2d *out_axis,
+                            float *out_depth, int *out_owner)
+{
+    float min_overlap = INFINITY;
+    Vector2d best_axis = {0};
+    float best_a_centre = 0.0f, best_b_centre = 0.0f;
+    int owner = 0;
+    // The Separating Axis Theorem says two convex polygons are disjoint if at least one axis has non-overlapping
+    // projections. Testing the perpendicular of each edge of both shapes is sufficient.
+    for (int side = 0; side < 2; side++)
+    {
+        const Vector2d *edge_owner = side == 0 ? a : b;
+        int edge_count = side == 0 ? a_count : b_count;
+        for (int i = 0; i < edge_count; i++)
+        {
+            Vector2d p1 = edge_owner[i];
+            Vector2d p2 = edge_owner[(i + 1) % edge_count];
+            Vector2d edge_unit = VectorNormalize_2d((Vector2d){p2.x - p1.x, p2.y - p1.y});
+            Vector2d axis = (Vector2d){-edge_unit.y, edge_unit.x};
+            // Project both polygons onto the candidate normal and reject on the first separating gap; otherwise
+            // keep the smallest overlap, the minimum translation depth that describes the contact.
+            float a_min, a_max, b_min, b_max;
+            FindMinMaxProjection((Vector2d *)a, (size_t)a_count, axis, &a_min, &a_max);
+            FindMinMaxProjection((Vector2d *)b, (size_t)b_count, axis, &b_min, &b_max);
+            float overlap = CalculateOverlap(a_min, a_max, b_min, b_max);
+            if (overlap <= 0.0f)
+                return false;
+            if (overlap < min_overlap)
+            {
+                min_overlap = overlap;
+                best_axis = axis;
+                best_a_centre = 0.5f * (a_min + a_max);
+                best_b_centre = 0.5f * (b_min + b_max);
+                owner = side + 1;
+            }
+        }
+    }
+    if (owner == 0)
+        return false;
+    // Orient the axis from A toward B so later response code has one consistent normal sign.
+    if (best_b_centre < best_a_centre)
+        best_axis = (Vector2d){-best_axis.x, -best_axis.y};
+    *out_axis = best_axis;
+    *out_depth = min_overlap;
+    *out_owner = owner;
+    return true;
+}
+// True when two convex world polygons overlap or are closer than `margin` along every edge axis of both.
+static bool PolygonsWithinMargin(const Vector2d *a, int a_count, const Vector2d *b, int b_count, float margin)
+{
+    for (int side = 0; side < 2; side++)
+    {
+        const Vector2d *edge_owner = side == 0 ? a : b;
+        int edge_count = side == 0 ? a_count : b_count;
+        for (int i = 0; i < edge_count; i++)
+        {
+            Vector2d p1 = edge_owner[i], p2 = edge_owner[(i + 1) % edge_count];
+            Vector2d edge_unit = VectorNormalize_2d((Vector2d){p2.x - p1.x, p2.y - p1.y});
+            Vector2d axis = (Vector2d){-edge_unit.y, edge_unit.x};
+            float a_min, a_max, b_min, b_max;
+            FindMinMaxProjection((Vector2d *)a, (size_t)a_count, axis, &a_min, &a_max);
+            FindMinMaxProjection((Vector2d *)b, (size_t)b_count, axis, &b_min, &b_max);
+            if (CalculateOverlap(a_min, a_max, b_min, b_max) < -margin)
+                return false;
+        }
+    }
+    return true;
 }
 
 // Combine two material coefficients using the geometric mean:
@@ -199,126 +287,55 @@ CollisionResult_SAT CheckForCollision_SAT(Newtonoid2d *a, Newtonoid2d *b)
     if (!a || !b)
         return result;
 
-    Vector2d a_world_vertices[MAX_SHAPE_VERTICES];
-    Vector2d b_world_vertices[MAX_SHAPE_VERTICES];
-    Vector2d a_hull[MAX_SHAPE_VERTICES];
-    Vector2d b_hull[MAX_SHAPE_VERTICES];
-    Vector2d *a_world = a_world_vertices;
-    Vector2d *b_world = b_world_vertices;
+    // Every piece in world space, gathered once because each piece pair reuses them. A convex entity is one piece.
+    WorldPieces a_pieces, b_pieces;
+    if (GatherWorldPieces(a, &a_pieces) == 0 || GatherWorldPieces(b, &b_pieces) == 0)
+        return result; // No usable piece (degenerate shape)
 
-    size_t a_count = a->surface.surface_vectors.count;
-    size_t b_count = b->surface.surface_vectors.count;
-
-    // Early exit for degenerate shapes
-    if (a_count < 3 || b_count < 3)
-        return result;
-
-    // SAT applies to convex polygons with consistently ordered vertices. The
-    // vertices are transformed once because every candidate axis reuses them.
-    Newtonoid_TransformVertices(a, a_world_vertices, MAX_SHAPE_VERTICES);
-    Newtonoid_TransformVertices(b, b_world_vertices, MAX_SHAPE_VERTICES);
-
-    // Rotor outlines are concave, while this narrow phase requires convex
-    // polygons. Use the outer hull for collision without changing the detailed
-    // outline used by rendering.
-    if (a->shape_type == SHAPE_ROTOR)
-    {
-        a_count = BuildConvexHull(a_world_vertices, a_count, a_hull);
-        a_world = a_hull;
-    }
-    if (b->shape_type == SHAPE_ROTOR)
-    {
-        b_count = BuildConvexHull(b_world_vertices, b_count, b_hull);
-        b_world = b_hull;
-    }
-
-    if (a_count < 3 || b_count < 3)
-    {
-        return result;
-    }
-
-    // Use current transformed bounds for the cheap rejection so manually
-    // rotated objects cannot be rejected using stale unrotated AABBs. These axis-aligned boxes used as a cheap broad phase.
-    Matrix2x2 a_world_bounds = CalcAABBCoords_Tight(a_world, (int)a_count, ZERO_VECTOR_2D);
-    Matrix2x2 b_world_bounds = CalcAABBCoords_Tight(b_world, (int)b_count, ZERO_VECTOR_2D);
-    if (!AABB2d_Overlaps(a_world_bounds, b_world_bounds))
-        return result;
-
-    float min_overlap_u = INFINITY;
+    // The DEEPEST overlapping piece pair becomes the entity pair's single contact, so the contact cache and warm
+    // start need no change. Each pair is first rejected by the pieces' current (rotated) world boxes.
+    float min_overlap_u = 0.0f;
+    int best_a = -1, best_b = -1, normal_owner = 0;
     Vector2d final_u_axis = {0};
-    int normal_owner = 0;
-
-    // The Separating Axis Theorem says two convex polygons are disjoint if at
-    // least one axis has non-overlapping projections. For a polygon, it is
-    // sufficient to test the perpendicular to each edge of both shapes.
-    // Test candidate axes from shape A.
-    for (size_t i = 0; i < a_count; i++)
+    for (int i = 0; i < a_pieces.count; i++)
     {
-        Vector2d p1_world = a_world[i];
-        Vector2d p2_world = a_world[(i + 1) % a_count];
-        Vector2d u_axis_edge = (Vector2d){p2_world.x - p1_world.x, p2_world.y - p1_world.y};
-        Vector2d u_axis_unit = VectorNormalize_2d(u_axis_edge);
-        Vector2d v_axis_unit = (Vector2d){-u_axis_unit.y, u_axis_unit.x};
-
-        // Project both polygons onto the candidate normal and reject as soon
-        // as a separating gap is found. Otherwise retain the smallest overlap;
-        // it is the minimum translation depth used to describe the contact.
-        float a_min_v, a_max_v, b_min_v, b_max_v;
-        FindMinMaxProjection(a_world, a_count, v_axis_unit, &a_min_v, &a_max_v);
-        FindMinMaxProjection(b_world, b_count, v_axis_unit, &b_min_v, &b_max_v);
-
-        float dynamic_overlap = CalculateOverlap(a_min_v, a_max_v, b_min_v, b_max_v);
-        if (dynamic_overlap <= 0.0f)
-            return result;
-
-        if (dynamic_overlap < min_overlap_u)
+        for (int j = 0; j < b_pieces.count; j++)
         {
-            min_overlap_u = dynamic_overlap;
-            final_u_axis = v_axis_unit;
-            normal_owner = 1;
+            if (!AABB2d_Overlaps(a_pieces.bounds[i], b_pieces.bounds[j]))
+                continue;
+            Vector2d axis;
+            float depth;
+            int owner;
+            if (!CollidePolygons(a_pieces.points[i], a_pieces.point_counts[i], b_pieces.points[j],
+                                 b_pieces.point_counts[j], &axis, &depth, &owner))
+                continue;
+            if (depth > min_overlap_u)
+            {
+                min_overlap_u = depth;
+                best_a = i;
+                best_b = j;
+                normal_owner = owner;
+                final_u_axis = axis;
+            }
         }
     }
+    if (best_a < 0)
+        return result;
 
-    // Shape B contributes the other half of SAT's candidate axes. Testing both
-    // sets matters because either polygon may provide the separating edge.
-    for (size_t i = 0; i < b_count; i++)
-    {
-        Vector2d p1_world = b_world[i];
-        Vector2d p2_world = b_world[(i + 1) % b_count];
-        Vector2d edge = (Vector2d){p2_world.x - p1_world.x, p2_world.y - p1_world.y};
-        Vector2d u_axis_unit = VectorNormalize_2d(edge);
-        Vector2d v_axis_unit = (Vector2d){-u_axis_unit.y, u_axis_unit.x};
-
-        float a_min_v, a_max_v, b_min_v, b_max_v;
-        FindMinMaxProjection(a_world, a_count, v_axis_unit, &a_min_v, &a_max_v);
-        FindMinMaxProjection(b_world, b_count, v_axis_unit, &b_min_v, &b_max_v);
-
-        float dynamic_overlap = CalculateOverlap(a_min_v, a_max_v, b_min_v, b_max_v);
-        if (dynamic_overlap <= 0.0f)
-            return result;
-
-        if (dynamic_overlap < min_overlap_u)
-        {
-            min_overlap_u = dynamic_overlap;
-            final_u_axis = v_axis_unit;
-            normal_owner = 2;
-        }
-    }
+    // The chosen pair's polygons and boxes feed the contact point below.
+    Vector2d *a_world = a_pieces.points[best_a];
+    Vector2d *b_world = b_pieces.points[best_b];
+    size_t a_count = (size_t)a_pieces.point_counts[best_a];
+    size_t b_count = (size_t)b_pieces.point_counts[best_b];
+    Matrix2x2 a_world_bounds = a_pieces.bounds[best_a];
+    Matrix2x2 b_world_bounds = b_pieces.bounds[best_b];
 
     result.is_colliding = true;
     result.entity_a = a;
     result.entity_b = b;
 
-    // The least-overlap axis is the minimum translation direction. Orient it
-    // from A toward B so later response code has one consistent normal sign.
-    Vector2d separation_vector = VectorScale_2d(final_u_axis, min_overlap_u);
-    Vector2d center_to_center = (Vector2d){b->anchor_position.x - a->anchor_position.x, b->anchor_position.y - a->anchor_position.y};
-    if (VectorDot_2d(separation_vector, center_to_center) < 0.0f)
-    {
-        final_u_axis = (Vector2d){-final_u_axis.x, -final_u_axis.y};
-        separation_vector = (Vector2d){-separation_vector.x, -separation_vector.y};
-    }
-
+    // The chosen pair's least-overlap axis (already oriented from A toward B by CollidePolygons) is the
+    // minimum translation direction.
     result.collision_normal = final_u_axis;
     result.penetration_depth = min_overlap_u;
 
@@ -353,7 +370,7 @@ CollisionResult_SAT CheckForCollision_SAT(Newtonoid2d *a, Newtonoid2d *b)
     return result;
 }
 
-// True when two bodies overlap or are closer than `margin` along every SAT edge axis (same shapes, hulls and
+// True when two bodies overlap or are closer than `margin` along every SAT edge axis (same pieces and
 // axes as CheckForCollision_SAT, but a gap up to `margin` still counts). The axis gap is a lower bound of the
 // true distance, so the test can err towards "adjacent" at sharp corners; that is the safe side (a sleeper
 // stays asleep a little longer), and the margin is small. Degenerate shapes are never adjacent.
@@ -361,43 +378,17 @@ bool CheckForAdjacency_SAT(Newtonoid2d *a, Newtonoid2d *b, float margin)
 {
     if (!a || !b)
         return false;
-    Vector2d a_world_vertices[MAX_SHAPE_VERTICES];
-    Vector2d b_world_vertices[MAX_SHAPE_VERTICES];
-    Vector2d a_hull[MAX_SHAPE_VERTICES];
-    Vector2d b_hull[MAX_SHAPE_VERTICES];
-    Vector2d *shape[2] = {a_world_vertices, b_world_vertices};
-    size_t count[2] = {a->surface.surface_vectors.count, b->surface.surface_vectors.count};
-    if (count[0] < 3 || count[1] < 3)
-        return false;
-    Newtonoid_TransformVertices(a, a_world_vertices, MAX_SHAPE_VERTICES);
-    Newtonoid_TransformVertices(b, b_world_vertices, MAX_SHAPE_VERTICES);
-    if (a->shape_type == SHAPE_ROTOR)
-    {
-        count[0] = BuildConvexHull(a_world_vertices, count[0], a_hull);
-        shape[0] = a_hull;
-    }
-    if (b->shape_type == SHAPE_ROTOR)
-    {
-        count[1] = BuildConvexHull(b_world_vertices, count[1], b_hull);
-        shape[1] = b_hull;
-    }
-    if (count[0] < 3 || count[1] < 3)
+    WorldPieces a_pieces, b_pieces;
+    if (GatherWorldPieces(a, &a_pieces) == 0 || GatherWorldPieces(b, &b_pieces) == 0)
         return false;
 
-    // Edge normals of both shapes; a gap larger than the margin on any one of them separates the bodies.
-    for (int owner = 0; owner < 2; owner++)
-        for (size_t i = 0; i < count[owner]; i++)
-        {
-            Vector2d p1 = shape[owner][i], p2 = shape[owner][(i + 1) % count[owner]];
-            Vector2d edge_unit = VectorNormalize_2d((Vector2d){p2.x - p1.x, p2.y - p1.y});
-            Vector2d axis = (Vector2d){-edge_unit.y, edge_unit.x};
-            float a_min, a_max, b_min, b_max;
-            FindMinMaxProjection(shape[0], count[0], axis, &a_min, &a_max);
-            FindMinMaxProjection(shape[1], count[1], axis, &b_min, &b_max);
-            if (CalculateOverlap(a_min, a_max, b_min, b_max) < -margin)
-                return false;
-        }
-    return true;
+    // Adjacent when ANY piece pair is within the margin on every edge axis of both pieces.
+    for (int i = 0; i < a_pieces.count; i++)
+        for (int j = 0; j < b_pieces.count; j++)
+            if (PolygonsWithinMargin(a_pieces.points[i], a_pieces.point_counts[i], b_pieces.points[j],
+                                     b_pieces.point_counts[j], margin))
+                return true;
+    return false;
 }
 
 bool CheckForCollision_AABB(Newtonoid2d a, Newtonoid2d b)
