@@ -1,7 +1,10 @@
 #include "editor/geometry_editor.h"
 
+#include <math.h>
+
 #include "input/drag_interaction.h"
-#include "raylib.h"
+#include "math/geometry.h"            // MAX_SHAPE_VERTICES
+#include "raylib.h"                   // GetTime (double-clicks)
 #include "system/gfx2d.h"
 #include "system/systems.h"
 #include "system/ui_system.h"
@@ -78,12 +81,26 @@ static Matrix2x2 SnappedBoxOf(const Newtonoid2d *object)
 
 bool GeometryEditor_ReshapeEntity(World2d *world, Newtonoid2d *object, const Vector2d *vertices, size_t count)
 {
-    if (!world || !object || !vertices || count != object->surface.surface_vectors.count)
+    if (!world || !object || !vertices || count < 3 || count > MAX_SHAPE_VERTICES ||
+        object->surface.surface_vectors.count == 0)
     {
         return false;
     }
     const Matrix2x2 previous_box = SnappedBoxOf(object);
-    Vector2d *local_vertices = (Vector2d *)object->surface.surface_vectors.items;
+    // Grow or shrink the outline's array to the new count first (an added or removed vertex), then copy every vertex.
+    LArray *outline = &object->surface.surface_vectors;
+    while ((size_t)outline->count < count)
+    {
+        if (!LArray_Push(outline, (void *)&vertices[0]))
+        {
+            return false;
+        }
+    }
+    while ((size_t)outline->count > count)
+    {
+        LArray_Pop(outline, NULL);
+    }
+    Vector2d *local_vertices = (Vector2d *)outline->items;
     for (size_t index = 0; index < count; index++)
     {
         local_vertices[index] = vertices[index];
@@ -93,6 +110,156 @@ bool GeometryEditor_ReshapeEntity(World2d *world, Newtonoid2d *object, const Vec
     object->velocity = ZERO_VECTOR_2D;
     object->acceleration = ZERO_VECTOR_2D;
     object->momentum = ZERO_VECTOR_2D;
+    return true;
+}
+
+// ---- Adding and removing vertices (shared by the 2D and 3D editors) -------------------------------------------------
+
+// Two presses at most this far apart in time and on screen make a double-click (an added vertex). The lower time
+// bound keeps one press from counting twice: a press is noticed on its first frame or its first held frame.
+#define GEOMETRY_EDITOR_DOUBLE_CLICK_SECONDS 0.5 // The Windows default double-click time
+#define GEOMETRY_EDITOR_DOUBLE_CLICK_MIN_SECONDS 0.05
+#define GEOMETRY_EDITOR_DOUBLE_CLICK_PIXELS 6.0f
+
+static double s_last_edge_press_time = -1.0;
+static Vector2d s_last_edge_press_pixel = {0.0f, 0.0f};
+
+// Note a press at `pixel` on an edge (or a convex piece's surface); true when it is the second of a double-click. A
+// double-click's second press starts afresh, so a third press does not add another vertex.
+static bool NoteEdgePress(Vector2d pixel)
+{
+    const double now = GetTime();
+    const double since = now - s_last_edge_press_time;
+    if (since < GEOMETRY_EDITOR_DOUBLE_CLICK_MIN_SECONDS && s_last_edge_press_time >= 0.0)
+    {
+        return false; // The same press, seen on its next frame
+    }
+    const bool second = s_last_edge_press_time >= 0.0 && since <= GEOMETRY_EDITOR_DOUBLE_CLICK_SECONDS &&
+                        VectorWithinDistance_2d(pixel, s_last_edge_press_pixel, GEOMETRY_EDITOR_DOUBLE_CLICK_PIXELS);
+    s_last_edge_press_time = second ? -1.0 : now;
+    s_last_edge_press_pixel = pixel;
+    return second;
+}
+
+// The distance from `p` to segment a-b (window pixels), and in *out_t how far along it the nearest point is (0 at a,
+// 1 at b).
+static float SegmentDistance(Vector2d p, Vector2d a, Vector2d b, float *out_t)
+{
+    const Vector2d ab = VectorDiff_2d(b, a);
+    const float length_sq = (ab.x * ab.x) + (ab.y * ab.y);
+    float t = (length_sq > 1e-9f) ? (((p.x - a.x) * ab.x) + ((p.y - a.y) * ab.y)) / length_sq : 0.0f;
+    t = fminf(fmaxf(t, 0.0f), 1.0f);
+    *out_t = t;
+    return VectorMagnitude_2d(VectorDiff_2d(p, (Vector2d){a.x + (ab.x * t), a.y + (ab.y * t)}));
+}
+
+// Whether Delete was pressed this frame for the editor (not typed into a text field).
+static bool DeletePressed(const InputFrame *input)
+{
+    return input->delete_pressed && !UIState_TextFieldHasFocus();
+}
+
+// The 2D entity's vertex whose handle is under `pixel` (within the handle radius), or -1. The handles sit at the
+// anchor plus each vertex, as they are drawn.
+static int EntityVertexAt(World2d *world, const Newtonoid2d *object, Vector2d pixel)
+{
+    const Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(world, &G_Universe.camera);
+    const Vector2d *vertices = object->surface.surface_vectors.items;
+    for (int index = 0; index < object->surface.surface_vectors.count; index++)
+    {
+        const Vector2d handle = TransformCoordinates(world_to_pixel, VectorSum_2d(vertices[index], object->anchor_position));
+        if (VectorWithinDistance_2d(handle, pixel, GEOMETRY_EDITOR_HANDLE_RADIUS))
+        {
+            return index;
+        }
+    }
+    return -1;
+}
+
+// The 2D entity's outline edge nearest `pixel` within the handle radius (the edge from vertex i to i + 1, wrapping),
+// or -1; *out_t is how far along it the pointer is.
+static int EntityEdgeAt(World2d *world, const Newtonoid2d *object, Vector2d pixel, float *out_t)
+{
+    const Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(world, &G_Universe.camera);
+    const Vector2d *vertices = object->surface.surface_vectors.items;
+    const int count = object->surface.surface_vectors.count;
+    float best = GEOMETRY_EDITOR_HANDLE_RADIUS;
+    int best_edge = -1;
+    for (int i = 0; i < count; i++)
+    {
+        const Vector2d a = TransformCoordinates(world_to_pixel, VectorSum_2d(vertices[i], object->anchor_position));
+        const Vector2d b = TransformCoordinates(world_to_pixel, VectorSum_2d(vertices[(i + 1) % count], object->anchor_position));
+        float t = 0.0f;
+        const float distance = SegmentDistance(pixel, a, b, &t);
+        if (distance <= best)
+        {
+            best = distance;
+            best_edge = i;
+            *out_t = t;
+        }
+    }
+    return best_edge;
+}
+
+// Grab 2D vertex `index` of `object` (the vertex drag takes it from here).
+static void CaptureEntityVertex(Newtonoid2d *object, int index)
+{
+    vertex_handle_target.object = object;
+    vertex_handle_target.vertex_index = index;
+    DragInteraction_BeginCapture(DragInteraction_GetContext(DRAG_CONTEXT_GAME), DRAG_TARGET_VERTEX_HANDLE,
+                                 &vertex_handle_target, ZERO_VECTOR_2D);
+}
+
+// Remove vertex `index` of `object`'s outline (an outline keeps at least three). One undo step.
+static bool RemoveEntityVertex(World2d *world, Newtonoid2d *object, int index)
+{
+    const int count = object->surface.surface_vectors.count;
+    if (count <= 3 || index < 0 || index >= count)
+    {
+        return false;
+    }
+    Vector2d kept[MAX_SHAPE_VERTICES];
+    int kept_count = 0;
+    for (int i = 0; i < count; i++)
+    {
+        if (i != index)
+        {
+            kept[kept_count++] = ((const Vector2d *)object->surface.surface_vectors.items)[i];
+        }
+    }
+    Undo_NoteEdit();
+    vertex_handle_target.vertex_index = -1; // The grabbed vertex may be gone: no handle stays highlighted
+    return GeometryEditor_ReshapeEntity(world, object, kept, (size_t)kept_count);
+}
+
+// Add a vertex to `object`'s outline on edge `edge` (vertex edge to edge + 1), `t` of the way along, and grab it.
+// One undo step. False when the outline is full.
+static bool InsertEntityVertex(World2d *world, Newtonoid2d *object, int edge, float t)
+{
+    const int count = object->surface.surface_vectors.count;
+    if (count >= MAX_SHAPE_VERTICES)
+    {
+        return false;
+    }
+    const Vector2d *vertices = object->surface.surface_vectors.items;
+    Vector2d grown[MAX_SHAPE_VERTICES];
+    int grown_count = 0;
+    for (int i = 0; i < count; i++)
+    {
+        grown[grown_count++] = vertices[i];
+        if (i == edge)
+        {
+            // The new vertex goes between the edge's two ends, so the outline's order (and winding) is kept.
+            const Vector2d a = vertices[i], b = vertices[(i + 1) % count];
+            grown[grown_count++] = (Vector2d){a.x + ((b.x - a.x) * t), a.y + ((b.y - a.y) * t)};
+        }
+    }
+    Undo_NoteEdit();
+    if (!GeometryEditor_ReshapeEntity(world, object, grown, (size_t)grown_count))
+    {
+        return false;
+    }
+    CaptureEntityVertex(object, edge + 1);
     return true;
 }
 
@@ -107,31 +274,16 @@ static bool GeometryEditor_TryBeginDrag(World2d *world, Vector2d pixel_coords, N
         return false;
     }
 
-    Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(world, &G_Universe.camera);
-    Vector2d *vertices = object->surface.surface_vectors.items;
-    const float handle_radius = GEOMETRY_EDITOR_HANDLE_RADIUS;
-
-    for (size_t index = 0; index < object->surface.surface_vectors.count; index++)
+    const int index = EntityVertexAt(world, object, pixel_coords);
+    if (index < 0)
     {
-        Vector2d world_vertex = VectorSum_2d(vertices[index], object->anchor_position);
-        Vector2d pixel_vertex = TransformCoordinates(world_to_pixel, world_vertex);
-        LOG_INFO("Geometry editor vertex %zu: mouse=(%.1f,%.1f) handle=(%.1f,%.1f)\n",
-                 index, pixel_coords.x, pixel_coords.y, pixel_vertex.x, pixel_vertex.y);
-        if (VectorWithinDistance_2d(pixel_vertex, pixel_coords, handle_radius))
-        {
-            vertex_handle_target.object = object;
-            vertex_handle_target.vertex_index = (int)index;
-            DragInteraction_BeginCapture(
-                DragInteraction_GetContext(DRAG_CONTEXT_GAME),
-                DRAG_TARGET_VERTEX_HANDLE, &vertex_handle_target, ZERO_VECTOR_2D);
-            LOG_INFO("Geometry editor captured vertex handle: index=%d target_kind=%d\n",
-                     vertex_handle_target.vertex_index,
-                     DragInteraction_GetContext(DRAG_CONTEXT_GAME)->target_kind);
-            return true;
-        }
+        return false;
     }
-
-    return false;
+    CaptureEntityVertex(object, index);
+    LOG_INFO("Geometry editor captured vertex handle: index=%d target_kind=%d\n",
+             vertex_handle_target.vertex_index,
+             DragInteraction_GetContext(DRAG_CONTEXT_GAME)->target_kind);
+    return true;
 }
 
 static bool GeometryEditor_UpdateDrag(World2d *world, Vector2d pixel_coords, Newtonoid2d *selected_object)
@@ -310,6 +462,73 @@ static bool ReshapeBodyFootprint(Body3d *body, int piece, const Vector2d *points
     return true;
 }
 
+// Grab a body handle described by `target` (the prism or convex corner drag takes it from here).
+static void CaptureBodyHandle(FootprintHandleTarget target)
+{
+    footprint_handle_target = target;
+    DragInteraction_BeginCapture(DragInteraction_GetContext(DRAG_CONTEXT_GAME), DRAG_TARGET_VERTEX_HANDLE,
+                                 &footprint_handle_target, ZERO_VECTOR_2D);
+}
+
+// The prism outline corner of `body`'s piece `piece` whose handle (on either end) is nearest `pixel` within the handle
+// radius, or -1; *out_top says which end. `footprint` / `count` are the piece's outline (Body3d_PieceFootprint).
+static int FootprintCornerAt(const World2d *world, const Body3dPiecePose *pose, const Vector2d *footprint, int count,
+                             Vector2d pixel, bool *out_top)
+{
+    float best_distance = GEOMETRY_EDITOR_HANDLE_RADIUS;
+    int best_corner = -1;
+    for (int face = 0; face < 2; face++)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            Vector2d handle;
+            if (!ProjectWorldPoint(world, FootprintCornerPoint(pose, footprint[i], face == 1), &handle))
+            {
+                continue;
+            }
+            const float distance = VectorMagnitude_2d(VectorDiff_2d(handle, pixel));
+            if (distance <= best_distance)
+            {
+                best_distance = distance;
+                best_corner = i;
+                *out_top = (face == 1);
+            }
+        }
+    }
+    return best_corner;
+}
+
+// The prism outline edge (corner i to i + 1, wrapping, on either end) nearest `pixel` within the handle radius, or -1;
+// *out_t is how far along it the pointer is and *out_top which end.
+static int FootprintEdgeAt(const World2d *world, const Body3dPiecePose *pose, const Vector2d *footprint, int count,
+                           Vector2d pixel, float *out_t, bool *out_top)
+{
+    float best_distance = GEOMETRY_EDITOR_HANDLE_RADIUS;
+    int best_edge = -1;
+    for (int face = 0; face < 2; face++)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            Vector2d a, b;
+            if (!ProjectWorldPoint(world, FootprintCornerPoint(pose, footprint[i], face == 1), &a) ||
+                !ProjectWorldPoint(world, FootprintCornerPoint(pose, footprint[(i + 1) % count], face == 1), &b))
+            {
+                continue;
+            }
+            float t = 0.0f;
+            const float distance = SegmentDistance(pixel, a, b, &t);
+            if (distance <= best_distance)
+            {
+                best_distance = distance;
+                best_edge = i;
+                *out_t = t;
+                *out_top = (face == 1);
+            }
+        }
+    }
+    return best_edge;
+}
+
 // Grab the footprint handle of the selected body nearest the pointer at `pixel` (within the handle radius); false
 // when none is that close.
 static bool GeometryEditor_TryBeginBodyDrag(Vector2d pixel)
@@ -320,35 +539,14 @@ static bool GeometryEditor_TryBeginBodyDrag(Vector2d pixel)
     Vector2d footprint[BODY3D_MAX_HULL_POINTS];
     int count = body ? Body3d_PieceFootprint(&body->pieces[piece], footprint) : 0;
     const Body3dPiecePose pose = body ? Body3d_RestPiecePose(body, piece) : (Body3dPiecePose){0};
-    float best_distance = GEOMETRY_EDITOR_HANDLE_RADIUS;
-    int best_corner = -1;
-    bool best_top = false;
-    for (int face = 0; face < 2; face++)
-    {
-        for (int i = 0; i < count; i++)
-        {
-            Vector2d handle;
-            if (!ProjectWorldPoint(world, FootprintCornerPoint(&pose, footprint[i], face == 1), &handle))
-            {
-                continue;
-            }
-            float distance = VectorMagnitude_2d(VectorDiff_2d(handle, pixel));
-            if (distance <= best_distance)
-            {
-                best_distance = distance;
-                best_corner = i;
-                best_top = (face == 1);
-            }
-        }
-    }
-    if (best_corner < 0)
+    bool top = false;
+    const int corner = FootprintCornerAt(world, &pose, footprint, count, pixel, &top);
+    if (corner < 0)
     {
         return false;
     }
-    footprint_handle_target = (FootprintHandleTarget){.body_id = body->id, .piece = piece, .corner = best_corner,
-                                                      .top = best_top, .corner_mode = false};
-    DragInteraction_BeginCapture(DragInteraction_GetContext(DRAG_CONTEXT_GAME), DRAG_TARGET_VERTEX_HANDLE,
-                                 &footprint_handle_target, ZERO_VECTOR_2D);
+    CaptureBodyHandle((FootprintHandleTarget){.body_id = body->id, .piece = piece, .corner = corner, .top = top,
+                                              .corner_mode = false});
     return true;
 }
 
@@ -409,17 +607,9 @@ static bool PointerRayInWorld(const World2d *world, Vector2d pixel, Ray3d *out)
                               out);
 }
 
-// Grab the corner handle of the selected body's convex chosen piece nearest the pointer at `pixel` (within the handle
-// radius); false when none is that close.
-static bool GeometryEditor_TryBeginCornerDrag(Vector2d pixel)
+// The corner of `body`'s convex piece `piece` whose handle is nearest `pixel` within the handle radius, or -1.
+static int ConvexCornerAt(const World2d *world, const Body3d *body, int piece, Vector2d pixel)
 {
-    World2d *world = NULL;
-    int piece = 0;
-    Body3d *body = GeometryEditor_SelectedFootprintBody(&world, &piece);
-    if (!body || body->pieces[piece].shape != BODY3D_SHAPE_CONVEX)
-    {
-        return false;
-    }
     const Body3dPiecePose pose = Body3d_RestPiecePose(body, piece);
     Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
     const int count = Body3d_PoseCorners(&pose, corners);
@@ -435,18 +625,37 @@ static bool GeometryEditor_TryBeginCornerDrag(Vector2d pixel)
             best = i;
         }
     }
+    return best;
+}
+
+// Grab corner `corner` of `body`'s convex piece `piece`, pressed at `pixel` (its default plane faces the camera as it
+// does now), and choose it. False when the pointer's ray cannot be placed in the world.
+static bool CaptureConvexCorner(const World2d *world, const Body3d *body, int piece, int corner, Vector2d pixel)
+{
     Ray3d ray;
-    if (best < 0 || !PointerRayInWorld(world, pixel, &ray))
+    if (!PointerRayInWorld(world, pixel, &ray))
     {
         return false;
     }
-    footprint_handle_target = (FootprintHandleTarget){.body_id = body->id, .piece = piece, .corner = best,
-                                                      .corner_mode = true,
-                                                      .grab_normal = VectorNormalize_3d(VectorScale_3d(ray.direction, -1.0f))};
-    Body3dFields_SelectCorner(best);
-    DragInteraction_BeginCapture(DragInteraction_GetContext(DRAG_CONTEXT_GAME), DRAG_TARGET_VERTEX_HANDLE,
-                                 &footprint_handle_target, ZERO_VECTOR_2D);
+    CaptureBodyHandle((FootprintHandleTarget){.body_id = body->id, .piece = piece, .corner = corner, .corner_mode = true,
+                                              .grab_normal = VectorNormalize_3d(VectorScale_3d(ray.direction, -1.0f))});
+    Body3dFields_SelectCorner(corner);
     return true;
+}
+
+// Grab the corner handle of the selected body's convex chosen piece nearest the pointer at `pixel` (within the handle
+// radius); false when none is that close.
+static bool GeometryEditor_TryBeginCornerDrag(Vector2d pixel)
+{
+    World2d *world = NULL;
+    int piece = 0;
+    Body3d *body = GeometryEditor_SelectedFootprintBody(&world, &piece);
+    if (!body || body->pieces[piece].shape != BODY3D_SHAPE_CONVEX)
+    {
+        return false;
+    }
+    const int best = ConvexCornerAt(world, body, piece, pixel);
+    return best >= 0 && CaptureConvexCorner(world, body, piece, best, pixel);
 }
 
 // Move the grabbed convex corner to where the pointer's ray meets its plane (see above; Shift: up and down only, Ctrl:
@@ -526,9 +735,127 @@ static void GeometryEditor_DrawCornerHandles(const World2d *world, const Body3d 
     }
 }
 
+// Delete with the pointer over a handle of the selected body's chosen piece: remove that corner (a prism outline keeps
+// at least three, a convex solid four; one undo step). True when the pointer was over a handle (so the key is the
+// editor's even when the removal is refused, and never deletes the body by surprise).
+static bool RemoveBodyCornerUnder(Vector2d pixel)
+{
+    World2d *world = NULL;
+    int piece = 0;
+    Body3d *body = GeometryEditor_SelectedFootprintBody(&world, &piece);
+    if (!body)
+    {
+        return false;
+    }
+    if (body->pieces[piece].shape == BODY3D_SHAPE_CONVEX)
+    {
+        const int corner = ConvexCornerAt(world, body, piece, pixel);
+        if (corner < 0)
+        {
+            return false;
+        }
+        Undo_NoteEdit();
+        Body3dFields_RemoveCornerAt(body, piece, corner);
+        return true;
+    }
+    Vector2d footprint[BODY3D_MAX_HULL_POINTS];
+    const int count = Body3d_PieceFootprint(&body->pieces[piece], footprint);
+    const Body3dPiecePose pose = Body3d_RestPiecePose(body, piece);
+    bool top = false;
+    const int corner = FootprintCornerAt(world, &pose, footprint, count, pixel, &top);
+    if (corner < 0)
+    {
+        return false;
+    }
+    if (count > 3)
+    {
+        // The rest in order: a convex outline less one corner is still convex.
+        for (int i = corner; i + 1 < count; i++)
+        {
+            footprint[i] = footprint[i + 1];
+        }
+        Undo_NoteEdit();
+        ReshapeBodyFootprint(body, piece, footprint, count - 1);
+        footprint_handle_target.corner = -1; // The grabbed corner is gone: no handle stays highlighted
+    }
+    return true;
+}
+
+// A press at `pixel` off the handles of the selected body's chosen piece. For a box or hull, a press on its prism
+// outline's edge is the editor's (HANDLED), and the second of a double-click adds a corner there, nudged just outside
+// the edge so the outline stays strictly convex, and grabs it on that end (CAPTURED). For a convex piece, the second
+// press of a double-click on its surface adds a corner there (Body3dFields_AddCornerAt) and grabs it; the first press
+// is left to selection (IGNORED), as the press is on the body anyway.
+static InputRouteResult PressOffBodyHandles(Vector2d pixel)
+{
+    World2d *world = NULL;
+    int piece = 0;
+    Body3d *body = GeometryEditor_SelectedFootprintBody(&world, &piece);
+    if (!body)
+    {
+        return INPUT_ROUTE_IGNORED;
+    }
+    const Body3dPiecePose pose = Body3d_RestPiecePose(body, piece);
+    if (body->pieces[piece].shape == BODY3D_SHAPE_CONVEX)
+    {
+        Ray3d ray;
+        float t = 0.0f;
+        if (!PointerRayInWorld(world, pixel, &ray) || World3d_RayCastPieces(body, ray, &t) != piece ||
+            !NoteEdgePress(pixel))
+        {
+            return INPUT_ROUTE_IGNORED;
+        }
+        // The hit on its surface, in the piece's own axes from its centre.
+        const Vector3d local = Quaternion_RotateVector(Quaternion_Conjugate(pose.orientation),
+                                                       VectorDiff_3d(Ray3d_PointAt(ray, t), pose.position));
+        Undo_NoteEdit();
+        const int corner = Body3dFields_AddCornerAt(body, piece, local);
+        return (corner >= 0 && CaptureConvexCorner(world, body, piece, corner, pixel)) ? INPUT_ROUTE_CAPTURED
+                                                                                         : INPUT_ROUTE_HANDLED;
+    }
+    Vector2d footprint[BODY3D_MAX_HULL_POINTS + 1];
+    const int count = Body3d_PieceFootprint(&body->pieces[piece], footprint);
+    float t = 0.0f;
+    bool top = false;
+    const int edge = FootprintEdgeAt(world, &pose, footprint, count, pixel, &t, &top);
+    if (edge < 0)
+    {
+        return INPUT_ROUTE_IGNORED;
+    }
+    if (!NoteEdgePress(pixel) || count >= BODY3D_MAX_HULL_POINTS)
+    {
+        return INPUT_ROUTE_HANDLED;
+    }
+    // The new corner `t` along the edge, pushed out by 2% of its length along the edge's outward normal (the outline
+    // runs counter-clockwise, so outward is the edge turned a quarter clockwise): a corner exactly on the edge would
+    // not be a true corner.
+    const Vector2d a = footprint[edge], b = footprint[(edge + 1) % count];
+    const Vector2d along = VectorDiff_2d(b, a);
+    const Vector2d outward = {along.y * 0.02f, -along.x * 0.02f};
+    const Vector2d added = {a.x + (along.x * t) + outward.x, a.y + (along.y * t) + outward.y};
+    for (int i = count; i > edge + 1; i--)
+    {
+        footprint[i] = footprint[i - 1];
+    }
+    footprint[edge + 1] = added;
+    if (!FootprintIsConvex(footprint, count + 1))
+    {
+        return INPUT_ROUTE_HANDLED;
+    }
+    Undo_NoteEdit();
+    if (!ReshapeBodyFootprint(body, piece, footprint, count + 1))
+    {
+        return INPUT_ROUTE_HANDLED;
+    }
+    CaptureBodyHandle((FootprintHandleTarget){.body_id = body->id, .piece = piece, .corner = edge + 1, .top = top,
+                                              .corner_mode = false});
+    return INPUT_ROUTE_CAPTURED;
+}
+
 // The body editor's input for a selected body's chosen piece: its prism outline handles (a box or hull) or its corner
-// handles (a convex piece). A press on a handle grabs it, holding drags it, and the release lets it go. A press
-// elsewhere is left to the later stages (selecting, dragging the body).
+// handles (a convex piece). A press on a handle grabs it, holding drags it, and the release lets it go; Delete over a
+// handle removes it and a double-click adds one (PressOffBodyHandles). A press elsewhere is left to the later stages
+// (selecting, dragging the body).
 static InputRouteResult UpdateBodyFootprintEditor(const InputFrame *input)
 {
     DragInteractionState *drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
@@ -544,12 +871,16 @@ static InputRouteResult UpdateBodyFootprintEditor(const InputFrame *input)
         }
         return input->left_released ? INPUT_ROUTE_HANDLED : INPUT_ROUTE_CAPTURED;
     }
+    if (DeletePressed(input) && RemoveBodyCornerUnder(input->pointer_position))
+    {
+        return INPUT_ROUTE_HANDLED;
+    }
     if (input->left_pressed || (input->left_down && !drag_ctx->has_capture &&
                                 drag_ctx->pointer_state.left_button_hold_ticks == 1))
     {
         const bool grabbed = GeometryEditor_TryBeginCornerDrag(input->pointer_position) ||
                              GeometryEditor_TryBeginBodyDrag(input->pointer_position);
-        return grabbed ? INPUT_ROUTE_CAPTURED : INPUT_ROUTE_IGNORED;
+        return grabbed ? INPUT_ROUTE_CAPTURED : PressOffBodyHandles(input->pointer_position);
     }
     return INPUT_ROUTE_IGNORED;
 }
@@ -652,10 +983,34 @@ InputRouteResult UpdateGeometryEditor(World2d *world, const InputFrame *input)
         return input->left_released ? INPUT_ROUTE_HANDLED : INPUT_ROUTE_CAPTURED;
     }
 
+    // Delete over a vertex's handle removes that vertex (and is kept from deleting the entity).
+    if (DeletePressed(input))
+    {
+        const int index = EntityVertexAt(world, selected_object, pixel_coords);
+        if (index >= 0)
+        {
+            RemoveEntityVertex(world, selected_object, index);
+            return INPUT_ROUTE_HANDLED;
+        }
+    }
+
     if (input->left_pressed || (input->left_down && !drag_ctx->has_capture &&
                                 drag_ctx->pointer_state.left_button_hold_ticks == 1))
     {
         bool captured = GeometryEditor_TryBeginDrag(world, pixel_coords, selected_object);
+        if (!captured)
+        {
+            // A press on an edge (off the handles) is the editor's, so a click just outside the outline does not
+            // drop the selection; the second of a double-click adds a vertex there and grabs it.
+            float t = 0.0f;
+            const int edge = EntityEdgeAt(world, selected_object, pixel_coords, &t);
+            if (edge >= 0)
+            {
+                return (NoteEdgePress(pixel_coords) && InsertEntityVertex(world, selected_object, edge, t))
+                           ? INPUT_ROUTE_CAPTURED
+                           : INPUT_ROUTE_HANDLED;
+            }
+        }
         if (log_input)
         {
             LOG_INFO("Editor input end: consumed=%d reason=PRESS kind=%d target=%p capture=%d hold=%d\n",

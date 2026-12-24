@@ -13,10 +13,16 @@ void GeometryEditor_DrawHandles(const World2d *world, Camera2d *universe_camera)
 // True when the geometry editor is on and entity is the selected object: its full mesh is then drawn as a wireframe.
 bool GeometryEditor_ShowsWireframe(const Newtonoid2d *entity);
 
-// Give `object` (in `world`) the outline `vertices` (its own unturned axes, from its anchor; `count` must match its
-// vertex count), then rebuild its cached geometry (bounds, centre, inertia; its mass is kept), move it in the world's
-// space map and stop its motion: the vertex drag's path, for whole-outline edits such as the transform tool's scale.
-// False (nothing changed) when the count differs or an argument is missing.
+// Give `object` (in `world`) the outline `vertices` (its own unturned axes, from its anchor; `count` of them, 3 ..
+// MAX_SHAPE_VERTICES, so a vertex can be added or removed), then rebuild its cached geometry (bounds, centre, inertia;
+// its mass is kept), move it in the world's space map and stop its motion: the vertex drag's path, for whole-outline
+// edits such as the transform tool's scale. False (nothing changed) for a count out of range or a missing argument.
+//
+// ADDING AND REMOVING VERTICES (while the geometry editor is on, for a 2D entity's outline and for a selected 3D
+// body's chosen piece): a double-click on an edge adds a vertex there and grabs it, so it can be dragged out at once
+// (a 2D outline or a box / hull piece's prism outline: on the edge; a convex piece: anywhere on its surface, the new
+// corner pulled just outside that face). Delete with the pointer over a handle removes that vertex (an outline keeps
+// at least three, a convex solid four); Delete elsewhere deletes the selection as usual. Each is one undo step.
 bool GeometryEditor_ReshapeEntity(World2d *world, Newtonoid2d *object, const Vector2d *vertices, size_t count);
 
 // The footprint corner handles of the selected 3D body (a box or a hull) while the geometry editor is on: one at each

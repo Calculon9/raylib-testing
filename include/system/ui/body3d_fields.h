@@ -80,5 +80,10 @@ bool Body3dFields_SetCorner(Body3d *body, int piece, int corner, Vector3d point)
 // rest, there is no room, or the chosen piece is not convex.
 bool Body3dFields_AddCorner(void);
 bool Body3dFields_RemoveCorner(void);
+// The same for any convex piece `piece` of `body` (the in-world handles): add a corner at `point` (the piece's own
+// axes, on or near its surface), pulled just outside the face it lies on, and choose it, giving its index (-1 when
+// refused); or remove corner `corner` (false when refused, as above).
+int Body3dFields_AddCornerAt(Body3d *body, int piece, Vector3d point);
+bool Body3dFields_RemoveCornerAt(Body3d *body, int piece, int corner);
 
 #endif // BODY3D_FIELDS_H

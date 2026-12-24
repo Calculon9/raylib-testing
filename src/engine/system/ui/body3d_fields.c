@@ -577,16 +577,80 @@ bool Body3dFields_SetCorner(Body3d *body, int piece, int corner, Vector3d point)
     return RebuildWithCorners(body, piece, corners, count);
 }
 
+int Body3dFields_AddCornerAt(Body3d *body, int piece, Vector3d point)
+{
+    const Body3dConvex *convex = (body && !IsMatterBody(body) && piece >= 0 && piece < body->piece_count)
+                                     ? PieceSolid(&body->pieces[piece])
+                                     : NULL;
+    if (!convex || convex->point_count >= BODY3D_MAX_CONVEX_POINTS || !isfinite(point.x) || !isfinite(point.y) ||
+        !isfinite(point.z))
+    {
+        return -1;
+    }
+    // The face `point` lies on: the one whose plane it is nearest (a point on the surface is on its plane, and inside
+    // every other face's).
+    int face = 0;
+    float nearest = INFINITY;
+    for (int f = 0; f < convex->face_count; f++)
+    {
+        const Vector3d normal = Body3d_ConvexFaceNormal(convex, f);
+        const Vector3d on_face = convex->points[convex->face_index[convex->face_first[f]]];
+        const float distance = fabsf(VectorDot_3d(normal, VectorDiff_3d(point, on_face)));
+        if (distance < nearest)
+        {
+            nearest = distance;
+            face = f;
+        }
+    }
+    // A corner on a face would not be a true corner (the solid would drop it), so it is pulled outward along the
+    // face's normal by a fifth of the piece's smallest reach.
+    const Vector3d h = body->pieces[piece].half_extents;
+    const float lift = 0.2f * fmaxf(fminf(h.x, fminf(h.y, h.z)), 0.01f);
+    Vector3d corners[BODY3D_MAX_CONVEX_POINTS];
+    int corner_count = CopyCorners(body, piece, corners);
+    corners[corner_count++] = VectorSum_3d(point, VectorScale_3d(Body3d_ConvexFaceNormal(convex, face), lift));
+    if (!RebuildWithCorners(body, piece, corners, corner_count))
+    {
+        return -1;
+    }
+    Body3dFields_SelectCorner(corner_count - 1);
+    return corner_count - 1;
+}
+
+bool Body3dFields_RemoveCornerAt(Body3d *body, int piece, int corner)
+{
+    Vector3d corners[BODY3D_MAX_CONVEX_POINTS];
+    int count = (body && !IsMatterBody(body) && piece >= 0 && piece < body->piece_count)
+                    ? CopyCorners(body, piece, corners)
+                    : 0;
+    if (count <= 4 || corner < 0 || corner >= count)
+    {
+        return false; // A solid needs at least four corners
+    }
+    for (int i = corner; i + 1 < count; i++)
+    {
+        corners[i] = corners[i + 1];
+    }
+    count--;
+    // The rest must still span a solid of all their corners (removing one can leave another inside the rest).
+    if (!RebuildWithCorners(body, piece, corners, count))
+    {
+        return false;
+    }
+    Body3dFields_SelectCorner(corner > 0 ? corner - 1 : 0);
+    return true;
+}
+
 bool Body3dFields_AddCorner(void)
 {
     Body3d *body = Body3dFields_SelectedBody();
     const int piece = Body3dFields_SelectedPiece(body);
     const Body3dConvex *convex = (body && !IsMatterBody(body)) ? PieceSolid(&body->pieces[piece]) : NULL;
-    if (!convex || convex->point_count >= BODY3D_MAX_CONVEX_POINTS)
+    if (!convex)
     {
         return false;
     }
-    // The new corner pulls the middle of the largest face outward, by a fifth of the piece's smallest reach.
+    // The new corner pulls the middle of the largest face outward (Body3dFields_AddCornerAt).
     int largest = 0;
     float largest_area = -1.0f;
     for (int f = 0; f < convex->face_count; f++)
@@ -614,42 +678,16 @@ bool Body3dFields_AddCorner(void)
         middle = VectorSum_3d(middle, convex->points[convex->face_index[first + k]]);
     }
     middle = VectorScale_3d(middle, 1.0f / (float)count);
-    const Vector3d h = body->pieces[piece].half_extents;
-    const float lift = 0.2f * fmaxf(fminf(h.x, fminf(h.y, h.z)), 0.01f);
-    Vector3d corners[BODY3D_MAX_CONVEX_POINTS];
-    int corner_count = CopyCorners(body, piece, corners);
-    corners[corner_count++] = VectorSum_3d(middle, VectorScale_3d(Body3d_ConvexFaceNormal(convex, largest), lift));
-    if (!RebuildWithCorners(body, piece, corners, corner_count))
-    {
-        return false;
-    }
-    Body3dFields_SelectCorner(corner_count - 1);
-    return true;
+    return Body3dFields_AddCornerAt(body, piece, middle) >= 0;
 }
 
 bool Body3dFields_RemoveCorner(void)
 {
     Body3d *body = Body3dFields_SelectedBody();
     const int piece = Body3dFields_SelectedPiece(body);
-    Vector3d corners[BODY3D_MAX_CONVEX_POINTS];
-    int count = (body && !IsMatterBody(body)) ? CopyCorners(body, piece, corners) : 0;
-    if (count <= 4)
-    {
-        return false; // A solid needs at least four corners
-    }
+    const int count = (body && !IsMatterBody(body)) ? CornerCount(&body->pieces[piece]) : 0;
     const int corner = (s_selected_corner < count) ? s_selected_corner : count - 1;
-    for (int i = corner; i + 1 < count; i++)
-    {
-        corners[i] = corners[i + 1];
-    }
-    count--;
-    // The rest must still span a solid of all their corners (removing one can leave another inside the rest).
-    if (!RebuildWithCorners(body, piece, corners, count))
-    {
-        return false;
-    }
-    Body3dFields_SelectCorner(corner > 0 ? corner - 1 : 0);
-    return true;
+    return Body3dFields_RemoveCornerAt(body, piece, corner);
 }
 
 bool Body3dFields_AddPiece(void)
