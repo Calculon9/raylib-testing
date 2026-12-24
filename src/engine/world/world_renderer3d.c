@@ -1132,25 +1132,26 @@ static void DrawMeshBody3d(const Body3d *body, const MeshComponent *mesh, const 
     }
 }
 
-// A matter body drawn from its cells (MatterGrid): every exposed face (MatterGrid_Faces; interior faces are never
-// emitted) is two triangles in the body's fill colour, lit by the current lighting. Each face corner is a point in the
-// body's axes (grid origin plus the corner's cell position times the cell size) placed with the body's orientation and
-// position, and the face normal is turned by the orientation. The faces' order is the grid's: +x, -x, +y, -y, +z, -z.
-// The four corners of an exposed cell face, in order round it, in the world (world-local), and its outward normal. Each
-// corner is a point in the body's axes (grid origin plus the corner's cell position times the cell size) placed with the
-// body's orientation (`axes`, its rotation) and position. Shared by the body's drawing and the cells gizmo.
-static void MatterFaceCorners(const Body3d *body, const MatterGrid *grid, const Basis3d *axes, const MatterFace *face,
-                              Vector3d out_corners[4], Vector3d *out_normal)
+// A matter body drawn from its cells (MatterGrid): its exposed surface (interior faces are never emitted) as merged
+// quads in the body's fill colour, lit by the current lighting. Each corner is a point in the body's axes (grid origin
+// plus the corner's cell position times the cell size) placed with the body's orientation (`axes`, its rotation) and
+// position, in order round the rectangle, and the normal is turned by the orientation. Shared by the body's drawing
+// (quads) and the cells gizmo (single faces).
+// The face's corners in turn, as (u, v) offsets on the face's two in-plane axes (scaled by a quad's size in cells).
+static const int kMatterCornerU[4] = {0, 1, 1, 0};
+static const int kMatterCornerV[4] = {0, 0, 1, 1};
+// The corners of a rectangle of exposed faces looking along `direction`, starting at `cell` and spanning size_u x size_v
+// cells on the direction's in-plane axes (one cell face for 1 x 1, a merged MatterQuad otherwise). See MatterFaceCorners.
+static void MatterRectCorners(const Body3d *body, const MatterGrid *grid, const Basis3d *axes, int direction,
+                              const int cell[3], int size_u, int size_v, Vector3d out_corners[4], Vector3d *out_normal)
 {
-    // The face's corners in turn, as (u, v) offsets on the face's two in-plane axes.
-    static const int corner_u[4] = {0, 1, 1, 0};
-    static const int corner_v[4] = {0, 0, 1, 1};
+    const int *corner_u = kMatterCornerU;
+    const int *corner_v = kMatterCornerV;
     // Direction d faces along axis d / 2 (0 x, 1 y, 2 z), positive when d is even; u and v are the other two axes.
-    const int axis = face->direction / 2;
-    const float sign = (face->direction % 2 == 0) ? 1.0f : -1.0f;
+    const int axis = direction / 2;
+    const float sign = (direction % 2 == 0) ? 1.0f : -1.0f;
     const int axis_u = (axis + 1) % 3;
     const int axis_v = (axis + 2) % 3;
-    const int cell[3] = {face->x, face->y, face->z};
     const float origin[3] = {grid->origin.x, grid->origin.y, grid->origin.z};
     // The normal in the body's axes, then in the world's.
     float local_normal[3] = {0.0f, 0.0f, 0.0f};
@@ -1163,8 +1164,8 @@ static void MatterFaceCorners(const Body3d *body, const MatterGrid *grid, const 
         // The corner in cell units: on the face's plane along its axis, at the quad's corner along the others.
         float point[3];
         point[axis] = (float)cell[axis] + (sign > 0.0f ? 1.0f : 0.0f);
-        point[axis_u] = (float)(cell[axis_u] + corner_u[k]);
-        point[axis_v] = (float)(cell[axis_v] + corner_v[k]);
+        point[axis_u] = (float)(cell[axis_u] + (corner_u[k] * size_u));
+        point[axis_v] = (float)(cell[axis_v] + (corner_v[k] * size_v));
         const Vector3d local = {origin[0] + (point[0] * grid->cell_size), origin[1] + (point[1] * grid->cell_size),
                                 origin[2] + (point[2] * grid->cell_size)};
         out_corners[k] = VectorSum_3d(
@@ -1173,24 +1174,42 @@ static void MatterFaceCorners(const Body3d *body, const MatterGrid *grid, const 
                          VectorScale_3d(axes->basis_w, local.z)));
     }
 }
+// The four corners of one exposed cell face (a 1 x 1 rectangle), for the cells gizmo.
+static void MatterFaceCorners(const Body3d *body, const MatterGrid *grid, const Basis3d *axes, const MatterFace *face,
+                              Vector3d out_corners[4], Vector3d *out_normal)
+{
+    const int cell[3] = {face->x, face->y, face->z};
+    MatterRectCorners(body, grid, axes, face->direction, cell, 1, 1, out_corners, out_normal);
+}
+// The body is drawn from the grid's merged quads (MatterGrid_UpdateQuads remeshes only the chunks changed since the last
+// frame), each two triangles. The texture coordinates run in cells (0 .. size_u, 0 .. size_v), so a texture that repeats
+// once per cell would still show every cell on a merged quad.
 static void DrawMatterBody3d(const Body3d *body, MatterGrid *grid)
 {
-    int face_count = 0;
-    const MatterFace *faces = MatterGrid_Faces(grid, &face_count);
+    MatterGrid_UpdateQuads(grid);
     const Basis3d axes = Quaternion_ToBasis(body->orientation);
-    for (int f = 0; f < face_count; f++)
+    const int chunk_count = MatterGrid_ChunkCount(grid);
+    for (int c = 0; c < chunk_count; c++)
     {
-        Vector3d points[4];
-        Vector3d normal;
-        MatterFaceCorners(body, grid, &axes, &faces[f], points, &normal);
-        // A quad, split into two triangles.
-        Gfx3dVertex corners[4];
-        for (int k = 0; k < 4; k++)
+        int quad_count = 0;
+        const MatterQuad *quads = MatterGrid_ChunkQuads(grid, c, &quad_count);
+        for (int q = 0; q < quad_count; q++)
         {
-            corners[k] = (Gfx3dVertex){points[k], normal, body->fill_colour, {0.0f, 0.0f}};
+            const MatterQuad *quad = &quads[q];
+            const int cell[3] = {quad->x, quad->y, quad->z};
+            Vector3d points[4];
+            Vector3d normal;
+            MatterRectCorners(body, grid, &axes, quad->direction, cell, quad->size_u, quad->size_v, points, &normal);
+            // A quad, split into two triangles.
+            Gfx3dVertex corners[4];
+            for (int k = 0; k < 4; k++)
+            {
+                const Vector2d uv = {(float)(kMatterCornerU[k] * quad->size_u), (float)(kMatterCornerV[k] * quad->size_v)};
+                corners[k] = (Gfx3dVertex){points[k], normal, body->fill_colour, uv};
+            }
+            Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &corners[0], &corners[1], &corners[2]);
+            Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &corners[0], &corners[2], &corners[3]);
         }
-        Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &corners[0], &corners[1], &corners[2]);
-        Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &corners[0], &corners[2], &corners[3]);
     }
 }
 static float BodyReach3d(const Body3d *body); // Defined with the sun's map code below

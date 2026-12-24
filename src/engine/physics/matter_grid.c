@@ -22,13 +22,50 @@ static int s_capacity = 0;            // Slots allocated
 static int s_live = 0;                // Grids held
 static int s_live_after_collect = 0;  // Grids held when the last collection ended
 
-// Free a grid's memory (its cells, its face cache and itself); *grid is set to NULL.
+// The bytes of one MIXED chunk's bits.
+#define CHUNK_BITS_BYTES ((size_t)MATTER_CHUNK_WORDS * sizeof(uint64_t))
+
+// Free a chunk array of `count` chunks and the bits of its MIXED chunks; *chunks is set to NULL.
+static void FreeChunks(MatterChunk **chunks, int count)
+{
+    for (int c = 0; c < count; c++)
+    {
+        if ((*chunks)[c].bits)
+        {
+            Deallocate((void **)&(*chunks)[c].bits, CHUNK_BITS_BYTES);
+        }
+    }
+    Deallocate((void **)chunks, (size_t)count * sizeof(MatterChunk));
+}
+
+// Free the grid's quad cache (every chunk's quads and the per-chunk records); it is rebuilt by the next
+// MatterGrid_UpdateQuads.
+static void FreeMeshes(MatterGrid *grid)
+{
+    if (!grid->meshes)
+    {
+        return;
+    }
+    const int chunk_count = MatterGrid_ChunkCount(grid);
+    for (int c = 0; c < chunk_count; c++)
+    {
+        if (grid->meshes[c].quads)
+        {
+            Deallocate((void **)&grid->meshes[c].quads, (size_t)grid->meshes[c].capacity * sizeof(MatterQuad));
+        }
+    }
+    Deallocate((void **)&grid->meshes, (size_t)chunk_count * sizeof(MatterChunkMesh));
+    grid->quad_count = 0;
+}
+
+// Free a grid's memory (its cells, its face and quad caches and itself); *grid is set to NULL.
 static void FreeGrid(MatterGrid **grid)
 {
     MatterGrid *g = *grid;
-    if (g->cells)
+    FreeMeshes(g);
+    if (g->chunks)
     {
-        Deallocate((void **)&g->cells, (size_t)MatterGrid_CellCount(g));
+        FreeChunks(&g->chunks, MatterGrid_ChunkCount(g));
     }
     if (g->faces)
     {
@@ -102,11 +139,28 @@ MatterGridId MatterGrid_Create(int dim_x, int dim_y, int dim_z, float cell_size,
     {
         return MATTER_NO_GRID;
     }
-    grid->cells = (unsigned char *)TryAllocateBytes((size_t)dim_x * dim_y * dim_z);
-    if (!grid->cells)
+    // Every chunk starts EMPTY (zeroed: no bits, count 0); only its capacity, the cells it has inside the grid, is set.
+    grid->chunks_x = (dim_x + MATTER_CHUNK_MASK) >> MATTER_CHUNK_SHIFT;
+    grid->chunks_y = (dim_y + MATTER_CHUNK_MASK) >> MATTER_CHUNK_SHIFT;
+    grid->chunks_z = (dim_z + MATTER_CHUNK_MASK) >> MATTER_CHUNK_SHIFT;
+    grid->chunks = (MatterChunk *)TryAllocateBytes((size_t)MatterGrid_ChunkCount(grid) * sizeof(MatterChunk));
+    if (!grid->chunks)
     {
         Deallocate((void **)&grid, sizeof(MatterGrid));
         return MATTER_NO_GRID;
+    }
+    for (int cz = 0; cz < grid->chunks_z; cz++)
+    {
+        const int ez = (dim_z - (cz << MATTER_CHUNK_SHIFT) < MATTER_CHUNK_EDGE) ? dim_z - (cz << MATTER_CHUNK_SHIFT) : MATTER_CHUNK_EDGE;
+        for (int cy = 0; cy < grid->chunks_y; cy++)
+        {
+            const int ey = (dim_y - (cy << MATTER_CHUNK_SHIFT) < MATTER_CHUNK_EDGE) ? dim_y - (cy << MATTER_CHUNK_SHIFT) : MATTER_CHUNK_EDGE;
+            for (int cx = 0; cx < grid->chunks_x; cx++)
+            {
+                const int ex = (dim_x - (cx << MATTER_CHUNK_SHIFT) < MATTER_CHUNK_EDGE) ? dim_x - (cx << MATTER_CHUNK_SHIFT) : MATTER_CHUNK_EDGE;
+                grid->chunks[((cz * grid->chunks_y) + cy) * grid->chunks_x + cx].capacity = (uint16_t)(ex * ey * ez);
+            }
+        }
     }
     grid->cell_size = cell_size;
     grid->origin = origin;
@@ -146,13 +200,76 @@ void MatterGrid_Release(MatterGridId id)
     }
 }
 
-bool MatterGrid_IsSolid(const MatterGrid *grid, int x, int y, int z)
+// The cells of chunk (cx, cy, cz) inside the grid: lo .. hi - 1 on each axis (hi exclusive).
+static void ChunkCells(const MatterGrid *grid, int cx, int cy, int cz, int lo[3], int hi[3])
 {
-    if (x < 0 || y < 0 || z < 0 || x >= grid->dim_x || y >= grid->dim_y || z >= grid->dim_z)
+    const int chunk[3] = {cx, cy, cz};
+    const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
+    for (int a = 0; a < 3; a++)
+    {
+        lo[a] = chunk[a] << MATTER_CHUNK_SHIFT;
+        hi[a] = (lo[a] + MATTER_CHUNK_EDGE < dims[a]) ? lo[a] + MATTER_CHUNK_EDGE : dims[a];
+    }
+}
+
+// Give a FULL or EMPTY chunk (cx, cy, cz) its bits, matching what it holds (every in-grid bit set when FULL, none when
+// EMPTY), so it can become MIXED. False when memory runs out.
+static bool GiveChunkBits(const MatterGrid *grid, MatterChunk *chunk, int cx, int cy, int cz)
+{
+    chunk->bits = (uint64_t *)TryAllocateBytes(CHUNK_BITS_BYTES); // Zeroed: the EMPTY pattern
+    if (!chunk->bits)
     {
         return false;
     }
-    return grid->cells[MatterGrid_Index(grid, x, y, z)] != 0;
+    if (chunk->count == 0)
+    {
+        return true;
+    }
+    int lo[3], hi[3];
+    ChunkCells(grid, cx, cy, cz, lo, hi);
+    for (int z = lo[2]; z < hi[2]; z++)
+    {
+        for (int y = lo[1]; y < hi[1]; y++)
+        {
+            for (int x = lo[0]; x < hi[0]; x++)
+            {
+                const int bit = MatterChunk_Bit(x, y, z);
+                chunk->bits[bit >> 6] |= (uint64_t)1u << (bit & 63);
+            }
+        }
+    }
+    return true;
+}
+
+// Mark the quads of the chunk holding cell (x, y, z) for remeshing, and, for a cell on a chunk's side, those of the chunk
+// across that side too (whether its faces there are exposed depends on this cell). Nothing before the cache exists.
+static void MarkMeshesDirty(MatterGrid *grid, int x, int y, int z)
+{
+    if (!grid->meshes)
+    {
+        return;
+    }
+    const int chunk[3] = {x >> MATTER_CHUNK_SHIFT, y >> MATTER_CHUNK_SHIFT, z >> MATTER_CHUNK_SHIFT};
+    const int local[3] = {x & MATTER_CHUNK_MASK, y & MATTER_CHUNK_MASK, z & MATTER_CHUNK_MASK};
+    const int chunks[3] = {grid->chunks_x, grid->chunks_y, grid->chunks_z};
+    grid->meshes[((chunk[2] * grid->chunks_y) + chunk[1]) * grid->chunks_x + chunk[0]].dirty = true;
+    for (int a = 0; a < 3; a++)
+    {
+        int across[3] = {chunk[0], chunk[1], chunk[2]};
+        if (local[a] == 0 && chunk[a] > 0)
+        {
+            across[a] = chunk[a] - 1;
+        }
+        else if (local[a] == MATTER_CHUNK_MASK && chunk[a] + 1 < chunks[a])
+        {
+            across[a] = chunk[a] + 1;
+        }
+        else
+        {
+            continue;
+        }
+        grid->meshes[((across[2] * grid->chunks_y) + across[1]) * grid->chunks_x + across[0]].dirty = true;
+    }
 }
 
 bool MatterGrid_Set(MatterGrid *grid, int x, int y, int z, bool solid)
@@ -161,14 +278,47 @@ bool MatterGrid_Set(MatterGrid *grid, int x, int y, int z, bool solid)
     {
         return false;
     }
-    unsigned char *cell = &grid->cells[MatterGrid_Index(grid, x, y, z)];
-    if ((*cell != 0) != solid)
+    if (MatterGrid_CellAt(grid, x, y, z) == solid)
     {
-        *cell = solid ? 1 : 0;
-        grid->solid_count += solid ? 1 : -1;
-        grid->revision++;
+        return true; // Already so: nothing changes
     }
+    MatterChunk *chunk = (MatterChunk *)MatterGrid_ChunkOf(grid, x, y, z);
+    // A chunk changing from EMPTY or FULL is MIXED from now on (unless this change fills or empties it, as for a chunk
+    // of one cell); the bits are made only when it will stay MIXED.
+    const int after = chunk->count + (solid ? 1 : -1);
+    const bool stays_mixed = after > 0 && after < chunk->capacity;
+    if (stays_mixed && !chunk->bits &&
+        !GiveChunkBits(grid, chunk, x >> MATTER_CHUNK_SHIFT, y >> MATTER_CHUNK_SHIFT, z >> MATTER_CHUNK_SHIFT))
+    {
+        LOG_WARN("MATTER GRID: out of memory changing a cell; it is left as it was\n");
+        return false;
+    }
+    if (stays_mixed)
+    {
+        const int bit = MatterChunk_Bit(x, y, z);
+        const uint64_t mask = (uint64_t)1u << (bit & 63);
+        chunk->bits[bit >> 6] = solid ? (chunk->bits[bit >> 6] | mask) : (chunk->bits[bit >> 6] & ~mask);
+    }
+    else if (chunk->bits)
+    {
+        Deallocate((void **)&chunk->bits, CHUNK_BITS_BYTES); // Now EMPTY or FULL: the count alone says which
+    }
+    chunk->count = (uint16_t)after;
+    grid->solid_count += solid ? 1 : -1;
+    grid->revision++;
+    MarkMeshesDirty(grid, x, y, z);
     return true;
+}
+
+size_t MatterGrid_StorageBytes(const MatterGrid *grid)
+{
+    const int chunk_count = MatterGrid_ChunkCount(grid);
+    size_t bytes = (size_t)chunk_count * sizeof(MatterChunk);
+    for (int c = 0; c < chunk_count; c++)
+    {
+        bytes += grid->chunks[c].bits ? CHUNK_BITS_BYTES : 0;
+    }
+    return bytes;
 }
 
 // The smallest box (cell indices, inclusive) holding every cell for which `keep` is true; false when there is none.
@@ -177,21 +327,47 @@ static bool CellBounds(const MatterGrid *grid, const int *labels, int label, int
 {
     low[0] = grid->dim_x; low[1] = grid->dim_y; low[2] = grid->dim_z;
     high[0] = high[1] = high[2] = -1;
-    for (int z = 0; z < grid->dim_z; z++)
+    // Visited chunk by chunk: EMPTY chunks are skipped, and a FULL one (when matter is what counts) adds its whole box.
+    for (int cz = 0; cz < grid->chunks_z; cz++)
     {
-        for (int y = 0; y < grid->dim_y; y++)
+        for (int cy = 0; cy < grid->chunks_y; cy++)
         {
-            for (int x = 0; x < grid->dim_x; x++)
+            for (int cx = 0; cx < grid->chunks_x; cx++)
             {
-                const int index = MatterGrid_Index(grid, x, y, z);
-                const bool keep = labels ? (labels[index] == label) : (grid->cells[index] != 0);
-                if (!keep)
+                const MatterChunk *chunk = &grid->chunks[((cz * grid->chunks_y) + cy) * grid->chunks_x + cx];
+                if (chunk->count == 0)
                 {
+                    continue; // No matter, so no label either
+                }
+                int lo[3], hi[3];
+                ChunkCells(grid, cx, cy, cz, lo, hi);
+                if (!labels && !chunk->bits)
+                {
+                    for (int a = 0; a < 3; a++)
+                    {
+                        low[a] = (lo[a] < low[a]) ? lo[a] : low[a];
+                        high[a] = (hi[a] - 1 > high[a]) ? hi[a] - 1 : high[a];
+                    }
                     continue;
                 }
-                low[0] = (x < low[0]) ? x : low[0]; high[0] = (x > high[0]) ? x : high[0];
-                low[1] = (y < low[1]) ? y : low[1]; high[1] = (y > high[1]) ? y : high[1];
-                low[2] = (z < low[2]) ? z : low[2]; high[2] = (z > high[2]) ? z : high[2];
+                for (int z = lo[2]; z < hi[2]; z++)
+                {
+                    for (int y = lo[1]; y < hi[1]; y++)
+                    {
+                        for (int x = lo[0]; x < hi[0]; x++)
+                        {
+                            const bool keep = labels ? (labels[MatterGrid_Index(grid, x, y, z)] == label)
+                                                     : MatterGrid_CellAt(grid, x, y, z);
+                            if (!keep)
+                            {
+                                continue;
+                            }
+                            low[0] = (x < low[0]) ? x : low[0]; high[0] = (x > high[0]) ? x : high[0];
+                            low[1] = (y < low[1]) ? y : low[1]; high[1] = (y > high[1]) ? y : high[1];
+                            low[2] = (z < low[2]) ? z : low[2]; high[2] = (z > high[2]) ? z : high[2];
+                        }
+                    }
+                }
             }
         }
     }
@@ -217,8 +393,7 @@ static MatterGridId CopyBox(const MatterGrid *grid, const int *labels, int label
         {
             for (int x = low[0]; x <= high[0]; x++)
             {
-                const int index = MatterGrid_Index(grid, x, y, z);
-                if (labels ? (labels[index] == label) : (grid->cells[index] != 0))
+                if (labels ? (labels[MatterGrid_Index(grid, x, y, z)] == label) : MatterGrid_CellAt(grid, x, y, z))
                 {
                     MatterGrid_Set(copy, x - low[0], y - low[1], z - low[2], true);
                 }
@@ -248,16 +423,62 @@ bool MatterGrid_Trim(MatterGrid *grid)
     {
         return true; // No memory: left as it was (still valid, only roomier)
     }
-    Deallocate((void **)&grid->cells, (size_t)MatterGrid_CellCount(grid));
-    grid->cells = copy->cells;
+    FreeMeshes(grid); // The chunks are laid out afresh, so the quad cache starts over
+    FreeChunks(&grid->chunks, MatterGrid_ChunkCount(grid));
+    grid->chunks = copy->chunks;
+    grid->chunks_x = copy->chunks_x;
+    grid->chunks_y = copy->chunks_y;
+    grid->chunks_z = copy->chunks_z;
     grid->dim_x = copy->dim_x;
     grid->dim_y = copy->dim_y;
     grid->dim_z = copy->dim_z;
     grid->origin = copy->origin;
     grid->revision++;
-    copy->cells = NULL; // Handed over: the copy is freed without them
+    copy->chunks = NULL; // Handed over: the copy is freed without them
     MatterGrid_Release(copy_id);
     return true;
+}
+
+// Label matter cell (x, y, z), not yet labelled, with `label` and queue it to spread further. A cell of a FULL chunk
+// claims the whole chunk at once (a full chunk is connected inside itself): all its cells are labelled, and only those
+// on its outer layer are queued, since an inner cell's neighbours are all in the chunk and already labelled.
+static void ClaimCell(const MatterGrid *grid, int x, int y, int z, int label, int *labels, int *queue, int *tail)
+{
+    const MatterChunk *chunk = MatterGrid_ChunkOf(grid, x, y, z);
+    if (chunk->bits)
+    {
+        const int index = MatterGrid_Index(grid, x, y, z);
+        labels[index] = label;
+        queue[(*tail)++] = index;
+        return;
+    }
+    int lo[3], hi[3];
+    ChunkCells(grid, x >> MATTER_CHUNK_SHIFT, y >> MATTER_CHUNK_SHIFT, z >> MATTER_CHUNK_SHIFT, lo, hi);
+    // A side on the grid's own edge leads nowhere, so its layer is only queued when the grid goes on past it (this keeps
+    // a one-deep plate from queueing every cell through its two flat sides).
+    const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
+    int open_lo[3], open_hi[3]; // The layer's coordinate on each side, or -1 for a side on the grid's edge
+    for (int a = 0; a < 3; a++)
+    {
+        open_lo[a] = (lo[a] > 0) ? lo[a] : -1;
+        open_hi[a] = (hi[a] < dims[a]) ? hi[a] - 1 : -1;
+    }
+    for (int cz = lo[2]; cz < hi[2]; cz++)
+    {
+        for (int cy = lo[1]; cy < hi[1]; cy++)
+        {
+            const bool outer_row = cz == open_lo[2] || cz == open_hi[2] || cy == open_lo[1] || cy == open_hi[1];
+            int index = MatterGrid_Index(grid, lo[0], cy, cz);
+            for (int cx = lo[0]; cx < hi[0]; cx++, index++)
+            {
+                labels[index] = label;
+                if (outer_row || cx == open_lo[0] || cx == open_hi[0])
+                {
+                    queue[(*tail)++] = index;
+                }
+            }
+        }
+    }
 }
 
 int MatterGrid_LabelIslands(const MatterGrid *grid, int *labels)
@@ -272,37 +493,44 @@ int MatterGrid_LabelIslands(const MatterGrid *grid, int *labels)
     {
         labels[i] = 0;
     }
-    // Flood fill (breadth first) from each matter cell not yet labelled, across the six face neighbours.
+    // Flood fill (breadth first) from each matter cell not yet labelled, across the six face neighbours. Seeds are found
+    // row by row (x fastest), skipping the row segments of EMPTY chunks.
     static const int step[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
     int islands = 0;
-    for (int seed = 0; seed < count; seed++)
+    for (int sz = 0; sz < grid->dim_z; sz++)
     {
-        if (!grid->cells[seed] || labels[seed])
+        for (int sy = 0; sy < grid->dim_y; sy++)
         {
-            continue;
-        }
-        islands++;
-        int head = 0, tail = 0;
-        queue[tail++] = seed;
-        labels[seed] = islands;
-        while (head < tail)
-        {
-            const int index = queue[head++];
-            const int x = index % grid->dim_x;
-            const int y = (index / grid->dim_x) % grid->dim_y;
-            const int z = index / (grid->dim_x * grid->dim_y);
-            for (int s = 0; s < 6; s++)
+            for (int sx = 0; sx < grid->dim_x; sx++)
             {
-                const int nx = x + step[s][0], ny = y + step[s][1], nz = z + step[s][2];
-                if (!MatterGrid_IsSolid(grid, nx, ny, nz))
+                const MatterChunk *chunk = MatterGrid_ChunkOf(grid, sx, sy, sz);
+                if (chunk->count == 0)
+                {
+                    sx |= MATTER_CHUNK_MASK; // Last cell of the chunk's row; the loop's ++ moves past it
+                    continue;
+                }
+                if (labels[MatterGrid_Index(grid, sx, sy, sz)] || (chunk->bits && !MatterGrid_CellAt(grid, sx, sy, sz)))
                 {
                     continue;
                 }
-                const int next = MatterGrid_Index(grid, nx, ny, nz);
-                if (!labels[next])
+                islands++;
+                int head = 0, tail = 0;
+                ClaimCell(grid, sx, sy, sz, islands, labels, queue, &tail);
+                while (head < tail)
                 {
-                    labels[next] = islands;
-                    queue[tail++] = next;
+                    const int index = queue[head++];
+                    const int x = index % grid->dim_x;
+                    const int y = (index / grid->dim_x) % grid->dim_y;
+                    const int z = index / (grid->dim_x * grid->dim_y);
+                    for (int s = 0; s < 6; s++)
+                    {
+                        const int nx = x + step[s][0], ny = y + step[s][1], nz = z + step[s][2];
+                        if (!MatterGrid_IsSolid(grid, nx, ny, nz) || labels[MatterGrid_Index(grid, nx, ny, nz)])
+                        {
+                            continue;
+                        }
+                        ClaimCell(grid, nx, ny, nz, islands, labels, queue, &tail);
+                    }
                 }
             }
         }
@@ -398,7 +626,7 @@ MatterGridId MatterGrid_Resample(const MatterGrid *grid, float new_size)
                         const float dy = Overlap(lo[1], lo[1] + new_size, oy, old_size);
                         for (int ox = first[0]; ox <= last[0]; ox++)
                         {
-                            if (grid->cells[MatterGrid_Index(grid, ox, oy, oz)])
+                            if (MatterGrid_CellAt(grid, ox, oy, oz))
                             {
                                 covered += Overlap(lo[0], lo[0] + new_size, ox, old_size) * dy * dz;
                             }
@@ -490,10 +718,52 @@ static int GreedyBoxes(const MatterGrid *grid, unsigned char *remaining, Body3dP
                         .orientation = IDENTITY_QUATERNION};
                 }
                 boxes++;
+                if (boxes > capacity)
+                {
+                    return boxes; // Too many already: the caller only asks whether they fit
+                }
             }
         }
     }
     return boxes;
+}
+
+// Write the grid's cells into `out` (one byte per cell at its linear index, 1 matter), chunk by chunk: EMPTY chunks
+// stay 0 and each row of a FULL chunk is one MemorySet. `out` must start zeroed.
+static void CellsToBytes(const MatterGrid *grid, unsigned char *out)
+{
+    for (int cz = 0; cz < grid->chunks_z; cz++)
+    {
+        for (int cy = 0; cy < grid->chunks_y; cy++)
+        {
+            for (int cx = 0; cx < grid->chunks_x; cx++)
+            {
+                const MatterChunk *chunk = &grid->chunks[((cz * grid->chunks_y) + cy) * grid->chunks_x + cx];
+                if (chunk->count == 0)
+                {
+                    continue;
+                }
+                int lo[3], hi[3];
+                ChunkCells(grid, cx, cy, cz, lo, hi);
+                for (int z = lo[2]; z < hi[2]; z++)
+                {
+                    for (int y = lo[1]; y < hi[1]; y++)
+                    {
+                        unsigned char *row = &out[MatterGrid_Index(grid, lo[0], y, z)];
+                        if (!chunk->bits)
+                        {
+                            MemorySet(row, 1, (size_t)(hi[0] - lo[0]));
+                            continue;
+                        }
+                        for (int x = lo[0]; x < hi[0]; x++)
+                        {
+                            row[x - lo[0]] = MatterGrid_CellAt(grid, x, y, z) ? 1 : 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // The one convex piece for matter too ragged for BODY3D_MAX_PIECES boxes: the hull of the matter's extreme cell corners
@@ -517,7 +787,7 @@ static bool HullPiece(const MatterGrid *grid, Body3dPiece *out_piece)
         {
             for (int x = 0; x < grid->dim_x; x++)
             {
-                if (!grid->cells[MatterGrid_Index(grid, x, y, z)])
+                if (!MatterGrid_CellAt(grid, x, y, z))
                 {
                     continue;
                 }
@@ -566,7 +836,7 @@ int MatterGrid_BuildPieces(const MatterGrid *grid, Body3dPiece out_pieces[BODY3D
     {
         return 0;
     }
-    MemoryCopy(remaining, grid->cells, (size_t)count);
+    CellsToBytes(grid, remaining); // TryAllocateBytes zeroes, as CellsToBytes needs
     const int boxes = GreedyBoxes(grid, remaining, out_pieces, BODY3D_MAX_PIECES);
     Deallocate((void **)&remaining, (size_t)count);
     if (boxes <= BODY3D_MAX_PIECES)
@@ -585,6 +855,77 @@ int MatterGrid_BuildPieces(const MatterGrid *grid, Body3dPiece out_pieces[BODY3D
     return 1;
 }
 
+// The exposed faces of a FULL chunk whose cells are lo .. hi - 1: only its six sides can have any, and each side is
+// settled by the chunk beyond it: outside the grid or EMPTY, every cell of the side has a face; FULL, none has; MIXED,
+// each cell's neighbour is looked up. Faces are written to `out` from `found` on (counted only when `out` is NULL);
+// returns the new count.
+// What lies beyond side `d` of a FULL chunk whose cells are lo .. hi - 1, which settles that side's exposed faces.
+typedef enum SideState
+{
+    SIDE_ALL_EXPOSED, // The grid's edge or an EMPTY chunk: every cell of the side has a face
+    SIDE_COVERED,     // A FULL chunk: none has
+    SIDE_PER_CELL     // A MIXED chunk: each cell's neighbour decides
+} SideState;
+
+// The state beyond side `d` (as MatterFace.direction) of the chunk whose cells are lo .. hi - 1.
+static SideState ChunkSideState(const MatterGrid *grid, const int lo[3], const int hi[3], int d)
+{
+    const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
+    const int axis = d / 2;
+    const int beyond = (d % 2 == 0) ? hi[axis] : lo[axis] - 1; // The layer just past the side
+    if (beyond < 0 || beyond >= dims[axis])
+    {
+        return SIDE_ALL_EXPOSED;
+    }
+    int probe[3] = {lo[0], lo[1], lo[2]};
+    probe[axis] = beyond;
+    const MatterChunk *next = MatterGrid_ChunkOf(grid, probe[0], probe[1], probe[2]);
+    return next->bits ? SIDE_PER_CELL : (next->count != 0 ? SIDE_COVERED : SIDE_ALL_EXPOSED);
+}
+
+static int FullChunkFaces(const MatterGrid *grid, const int lo[3], const int hi[3], MatterFace *out, int found)
+{
+    for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)
+    {
+        const int axis = d / 2;                // Directions come in +/- pairs along x, y, z
+        const bool positive = (d % 2) == 0;
+        const int side = positive ? hi[axis] - 1 : lo[axis];  // The chunk's layer of cells on this side
+        const int beyond = positive ? hi[axis] : lo[axis] - 1; // The layer just past it
+        // The other two axes span the side.
+        const int u = (axis + 1) % 3, v = (axis + 2) % 3;
+        const SideState state = ChunkSideState(grid, lo, hi, d);
+        if (state == SIDE_COVERED)
+        {
+            continue;
+        }
+        for (int j = lo[v]; j < hi[v]; j++)
+        {
+            for (int i = lo[u]; i < hi[u]; i++)
+            {
+                int cell[3];
+                cell[axis] = side;
+                cell[u] = i;
+                cell[v] = j;
+                if (state == SIDE_PER_CELL)
+                {
+                    int across[3] = {cell[0], cell[1], cell[2]};
+                    across[axis] = beyond;
+                    if (MatterGrid_CellAt(grid, across[0], across[1], across[2]))
+                    {
+                        continue;
+                    }
+                }
+                if (out)
+                {
+                    out[found] = (MatterFace){cell[0], cell[1], cell[2], (unsigned char)d};
+                }
+                found++;
+            }
+        }
+    }
+    return found;
+}
+
 const MatterFace *MatterGrid_Faces(MatterGrid *grid, int *out_count)
 {
     if (!grid->faces || grid->faces_revision != grid->revision)
@@ -592,30 +933,50 @@ const MatterFace *MatterGrid_Faces(MatterGrid *grid, int *out_count)
         // Rebuilt: every face of a matter cell whose neighbour is empty or outside. Counted first, so the list is
         // allocated once, at the size it needs.
         static const int step[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        // Visited chunk by chunk (the faces come out in chunk order): an EMPTY chunk has none, a FULL chunk is settled
+        // side by side (FullChunkFaces), and a MIXED chunk is checked cell by cell.
         for (int pass = 0; pass < 2; pass++)
         {
             int found = 0;
-            for (int z = 0; z < grid->dim_z; z++)
+            for (int c = 0; c < MatterGrid_ChunkCount(grid); c++)
             {
-                for (int y = 0; y < grid->dim_y; y++)
+                const MatterChunk *chunk = &grid->chunks[c];
+                if (chunk->count == 0)
                 {
-                    for (int x = 0; x < grid->dim_x; x++)
+                    continue;
+                }
+                const int cx = c % grid->chunks_x;
+                const int cy = (c / grid->chunks_x) % grid->chunks_y;
+                const int cz = c / (grid->chunks_x * grid->chunks_y);
+                int lo[3], hi[3];
+                ChunkCells(grid, cx, cy, cz, lo, hi);
+                if (!chunk->bits)
+                {
+                    found = FullChunkFaces(grid, lo, hi, (pass == 1) ? grid->faces : NULL, found);
+                    continue;
+                }
+                for (int z = lo[2]; z < hi[2]; z++)
+                {
+                    for (int y = lo[1]; y < hi[1]; y++)
                     {
-                        if (!grid->cells[MatterGrid_Index(grid, x, y, z)])
+                        for (int x = lo[0]; x < hi[0]; x++)
                         {
-                            continue;
-                        }
-                        for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)
-                        {
-                            if (MatterGrid_IsSolid(grid, x + step[d][0], y + step[d][1], z + step[d][2]))
+                            if (!MatterGrid_CellAt(grid, x, y, z))
                             {
                                 continue;
                             }
-                            if (pass == 1)
+                            for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)
                             {
-                                grid->faces[found] = (MatterFace){x, y, z, (unsigned char)d};
+                                if (MatterGrid_IsSolid(grid, x + step[d][0], y + step[d][1], z + step[d][2]))
+                                {
+                                    continue;
+                                }
+                                if (pass == 1)
+                                {
+                                    grid->faces[found] = (MatterFace){x, y, z, (unsigned char)d};
+                                }
+                                found++;
                             }
-                            found++;
                         }
                     }
                 }
@@ -646,6 +1007,193 @@ const MatterFace *MatterGrid_Faces(MatterGrid *grid, int *out_count)
     }
     *out_count = grid->face_count;
     return grid->faces;
+}
+
+//----------------------------------------------------------------------------------
+// Quads (greedy meshing per chunk)
+//----------------------------------------------------------------------------------
+// Append a quad to a chunk's mesh, growing its array (doubling) when full. False when memory runs out.
+static bool AddQuad(MatterChunkMesh *mesh, MatterQuad quad)
+{
+    if (mesh->count == mesh->capacity)
+    {
+        const int capacity = (mesh->capacity > 0) ? mesh->capacity * 2 : 16;
+        MatterQuad *quads = (MatterQuad *)TryAllocateBytes((size_t)capacity * sizeof(MatterQuad));
+        if (!quads)
+        {
+            return false;
+        }
+        if (mesh->quads)
+        {
+            MemoryCopy(quads, mesh->quads, (size_t)mesh->count * sizeof(MatterQuad));
+            Deallocate((void **)&mesh->quads, (size_t)mesh->capacity * sizeof(MatterQuad));
+        }
+        mesh->quads = quads;
+        mesh->capacity = capacity;
+    }
+    mesh->quads[mesh->count++] = quad;
+    return true;
+}
+
+// Remesh chunk `c` into `mesh`. For each direction, each layer of the chunk across that direction gets a mask of its
+// exposed faces (the cell holds matter, its neighbour that way does not or is outside the grid), which is covered by
+// rectangles greedily: from the first set face, grow along u while set, then along v while the whole row is set, clear
+// the rectangle and repeat. A FULL chunk only has faces in its outer layer on each side. False when memory runs out.
+static bool MeshChunk(const MatterGrid *grid, int c, MatterChunkMesh *mesh)
+{
+    mesh->count = 0;
+    const MatterChunk *chunk = &grid->chunks[c];
+    if (chunk->count == 0)
+    {
+        return true;
+    }
+    const int cx = c % grid->chunks_x;
+    const int cy = (c / grid->chunks_x) % grid->chunks_y;
+    const int cz = c / (grid->chunks_x * grid->chunks_y);
+    int lo[3], hi[3];
+    ChunkCells(grid, cx, cy, cz, lo, hi);
+    const bool full = !chunk->bits;
+    unsigned char mask[MATTER_CHUNK_EDGE][MATTER_CHUNK_EDGE]; // [v][u]: 1 = an exposed face not yet in a quad
+    for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)
+    {
+        const int axis = d / 2;
+        const int sign = (d % 2 == 0) ? 1 : -1;
+        const int u = (axis + 1) % 3, v = (axis + 2) % 3;
+        const int size_u = hi[u] - lo[u], size_v = hi[v] - lo[v];
+        const int outer = (sign > 0) ? hi[axis] - 1 : lo[axis];
+        // A FULL chunk's side is settled by what lies beyond it: covered, nothing; exposed, one quad over the whole side;
+        // only a MIXED chunk beyond needs the mask.
+        const SideState side = full ? ChunkSideState(grid, lo, hi, d) : SIDE_PER_CELL;
+        if (side == SIDE_COVERED)
+        {
+            continue;
+        }
+        if (side == SIDE_ALL_EXPOSED)
+        {
+            int first[3] = {lo[0], lo[1], lo[2]};
+            first[axis] = outer;
+            const MatterQuad quad = {first[0], first[1], first[2], (unsigned char)d, (unsigned char)size_u,
+                                     (unsigned char)size_v};
+            if (!AddQuad(mesh, quad))
+            {
+                return false;
+            }
+            continue;
+        }
+        for (int layer = lo[axis]; layer < hi[axis]; layer++)
+        {
+            if (full && layer != outer)
+            {
+                continue; // Inside a full chunk every neighbour that way is matter
+            }
+            bool any = false;
+            int cell[3];
+            cell[axis] = layer;
+            for (int j = 0; j < size_v; j++)
+            {
+                cell[v] = lo[v] + j;
+                for (int i = 0; i < size_u; i++)
+                {
+                    cell[u] = lo[u] + i;
+                    int next[3] = {cell[0], cell[1], cell[2]};
+                    next[axis] += sign;
+                    const bool exposed = (full || MatterGrid_CellAt(grid, cell[0], cell[1], cell[2])) &&
+                                         !MatterGrid_IsSolid(grid, next[0], next[1], next[2]);
+                    mask[j][i] = exposed ? 1 : 0;
+                    any = any || exposed;
+                }
+            }
+            if (!any)
+            {
+                continue;
+            }
+            // Cover the mask with rectangles.
+            for (int j = 0; j < size_v; j++)
+            {
+                for (int i = 0; i < size_u; i++)
+                {
+                    if (!mask[j][i])
+                    {
+                        continue;
+                    }
+                    int width = 1;
+                    while (i + width < size_u && mask[j][i + width])
+                    {
+                        width++;
+                    }
+                    int height = 1;
+                    for (bool grow = true; grow && j + height < size_v;)
+                    {
+                        for (int k = 0; k < width && grow; k++)
+                        {
+                            grow = mask[j + height][i + k] != 0;
+                        }
+                        height += grow ? 1 : 0;
+                    }
+                    for (int jj = 0; jj < height; jj++)
+                    {
+                        for (int k = 0; k < width; k++)
+                        {
+                            mask[j + jj][i + k] = 0;
+                        }
+                    }
+                    int first[3];
+                    first[axis] = layer;
+                    first[u] = lo[u] + i;
+                    first[v] = lo[v] + j;
+                    const MatterQuad quad = {first[0], first[1], first[2], (unsigned char)d, (unsigned char)width,
+                                             (unsigned char)height};
+                    if (!AddQuad(mesh, quad))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
+int MatterGrid_UpdateQuads(MatterGrid *grid)
+{
+    const int chunk_count = MatterGrid_ChunkCount(grid);
+    if (!grid->meshes)
+    {
+        // First use: every chunk starts dirty.
+        grid->meshes = (MatterChunkMesh *)TryAllocateBytes((size_t)chunk_count * sizeof(MatterChunkMesh));
+        if (!grid->meshes)
+        {
+            return 0;
+        }
+        for (int c = 0; c < chunk_count; c++)
+        {
+            grid->meshes[c].dirty = true;
+        }
+    }
+    int total = 0;
+    for (int c = 0; c < chunk_count; c++)
+    {
+        MatterChunkMesh *mesh = &grid->meshes[c];
+        if (mesh->dirty)
+        {
+            // A chunk that ran out of memory keeps what it managed and stays dirty, so it is tried again.
+            mesh->dirty = !MeshChunk(grid, c, mesh);
+        }
+        total += mesh->count;
+    }
+    grid->quad_count = total;
+    return total;
+}
+
+const MatterQuad *MatterGrid_ChunkQuads(const MatterGrid *grid, int chunk, int *out_count)
+{
+    if (!grid->meshes || chunk < 0 || chunk >= MatterGrid_ChunkCount(grid) || grid->meshes[chunk].count == 0)
+    {
+        *out_count = 0;
+        return NULL;
+    }
+    *out_count = grid->meshes[chunk].count;
+    return grid->meshes[chunk].quads;
 }
 
 bool MatterGrid_WantsCollect(void)
@@ -759,6 +1307,43 @@ bool MatterGrid_Verify(void)
     const MatterGrid *right = MatterGrid_Get(extracted);
     failures += (!right || right->solid_count != 2 || fabsf(right->origin.x - 0.3f) > 1e-5f);
     MatterGrid_Release(extracted);
+    MatterGrid_Release(id_a);
+
+    // Chunks: a full 33 x 17 x 5 block spans 3 x 2 x 1 chunks (the far ones partly outside the grid), all FULL, so it
+    // keeps no bits; its faces are only the outer ones. Emptying a cell makes its chunk MIXED (bits), refilling it makes
+    // it FULL again (bits freed), and the cell reads back right across a chunk border.
+    MatterGrid *chunked = VerifyGrid(33, 17, 5, 0.1f, FillAll, &id_a);
+    const size_t records = chunked ? (size_t)MatterGrid_ChunkCount(chunked) * sizeof(MatterChunk) : 0;
+    int chunked_faces = 0;
+    failures += (!chunked || MatterGrid_ChunkCount(chunked) != 6 || MatterGrid_StorageBytes(chunked) != records ||
+                 !MatterGrid_Faces(chunked, &chunked_faces) || chunked_faces != 2 * ((33 * 17) + (33 * 5) + (17 * 5)));
+    if (chunked)
+    {
+        MatterGrid_Set(chunked, 16, 16, 2, false);
+        failures += (MatterGrid_StorageBytes(chunked) == records || MatterGrid_IsSolid(chunked, 16, 16, 2) ||
+                     !MatterGrid_IsSolid(chunked, 15, 16, 2) || !MatterGrid_IsSolid(chunked, 16, 15, 2) ||
+                     chunked->solid_count != (33 * 17 * 5) - 1);
+        MatterGrid_Set(chunked, 16, 16, 2, true);
+        failures += (MatterGrid_StorageBytes(chunked) != records || !MatterGrid_IsSolid(chunked, 16, 16, 2));
+        // Quads: one per chunk side on the block's surface (12 on +-z, 4 on +-x, 6 on +-y), covering exactly the
+        // exposed faces; emptying and refilling a cell remeshes back to the same.
+        int quads_before = MatterGrid_UpdateQuads(chunked);
+        int area = 0;
+        for (int c = 0; c < MatterGrid_ChunkCount(chunked); c++)
+        {
+            int count = 0;
+            const MatterQuad *quads = MatterGrid_ChunkQuads(chunked, c, &count);
+            for (int q = 0; q < count; q++)
+            {
+                area += quads[q].size_u * quads[q].size_v;
+            }
+        }
+        failures += (quads_before != 22 || area != chunked_faces);
+        MatterGrid_Set(chunked, 0, 0, 0, false);
+        failures += (MatterGrid_UpdateQuads(chunked) == quads_before);
+        MatterGrid_Set(chunked, 0, 0, 0, true);
+        failures += (MatterGrid_UpdateQuads(chunked) != quads_before);
+    }
     MatterGrid_Release(id_a);
 
     // Resampling finer by a whole ratio is exact: each cell splits into 2 x 2 x 2.

@@ -34,6 +34,7 @@ UNIVERSE SYSTEM MODULE
 #include "world/world_renderer3d.h" // UniverseRenderer3d_RenderSunShadow
 #include "world/sun_shadow.h"       // SunShadow_Verify (start-up self-check)
 #include "physics/matter_grid.h"    // MatterGrid_Verify (start-up self-check)
+#include "world/matter_bench.h"     // MatterBench_RunIfRequested (the matter timings, on request)
 #include "world/point_shadow.h"     // PointShadow_Verify (start-up self-check)
 #include "editor/undo.h"   // Undo_NoteEdit (a world drag is an undo step)
 
@@ -529,6 +530,7 @@ void InitUniverseSystem(void)
     SunShadow_Verify();
     PointShadow_Verify();
     MatterGrid_Verify(); // The matter grids' islands, resampling, pieces and faces (logs MATTER GRID: ...)
+    MatterBench_RunIfRequested(); // Only with MATTER_BENCH set: the matter cell timings (logs MATTER BENCH: ...)
 
     int initial_world_columns = (int)fmaxf(1.0f, ceilf(G_Universe.next_resolution.x));
     int initial_world_rows = (int)fmaxf(1.0f, ceilf(G_Universe.next_resolution.y));

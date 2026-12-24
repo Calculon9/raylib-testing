@@ -994,20 +994,27 @@ static void Scene_WriteMatter(SceneWriteCtx *ctx, const void *data)
     SceneWrite_Printf(ctx, ",\"origin\":");
     Scene_WriteVec3(ctx, grid->origin);
     SceneWrite_Printf(ctx, ",\"dims\":[%d,%d,%d],\"runs\":[", grid->dim_x, grid->dim_y, grid->dim_z);
-    const int count = MatterGrid_CellCount(grid);
-    unsigned char run_kind = 0; // The kind of cell the current run holds (0 empty first, then alternating)
+    bool run_kind = false; // The kind of cell the current run holds (empty first, then alternating)
     int run_length = 0;
     bool first = true;
-    for (int i = 0; i < count; i++)
+    // Visited in linear index order (x fastest, then y, then z), as the runs are defined.
+    for (int z = 0; z < grid->dim_z; z++)
     {
-        if (grid->cells[i] != run_kind)
+        for (int y = 0; y < grid->dim_y; y++)
         {
-            SceneWrite_Printf(ctx, first ? "%d" : ",%d", run_length); // The run that just ended
-            first = false;
-            run_kind = grid->cells[i];
-            run_length = 0;
+            for (int x = 0; x < grid->dim_x; x++)
+            {
+                const bool solid = MatterGrid_CellAt(grid, x, y, z);
+                if (solid != run_kind)
+                {
+                    SceneWrite_Printf(ctx, first ? "%d" : ",%d", run_length); // The run that just ended
+                    first = false;
+                    run_kind = solid;
+                    run_length = 0;
+                }
+                run_length++;
+            }
         }
-        run_length++;
     }
     SceneWrite_Printf(ctx, first ? "%d" : ",%d", run_length); // The last run
     const Substance *substance = &matter->substance;

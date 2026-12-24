@@ -50,7 +50,7 @@ Vector3d MatterBreak_GridCentroid(const MatterGrid *grid)
         {
             for (int x = 0; x < grid->dim_x; x++)
             {
-                if (grid->cells[MatterGrid_Index(grid, x, y, z)])
+                if (MatterGrid_CellAt(grid, x, y, z))
                 {
                     sum = VectorSum_3d(sum, MatterBreak_CellCentre(grid, x, y, z));
                     count++;
@@ -62,43 +62,98 @@ Vector3d MatterBreak_GridCentroid(const MatterGrid *grid)
                      : MatterBreak_CellCentre(grid, grid->dim_x / 2, grid->dim_y / 2, grid->dim_z / 2);
 }
 
-// Mark in `removed` (one byte per cell, 1 = hit) every matter cell whose centre lies within the radius of `centre`.
-// The edge is roughened: a cell goes when its distance is below radius * (1 + jaggedness * brittleness * (hash - 0.5)),
-// so brittle matter breaks raggedly and the same cell always decides the same way. Returns the count.
-static int MarkHitCells(const MatterGrid *grid, const Substance *substance, Vector3d centre, float radius, unsigned char *removed)
+// ---- Local boxes ----------------------------------------------------------------------------------------------------
+// A break only touches the cells near its hit, so its work is done over a box of the grid rather than the whole grid:
+// the scratch arrays are sized to the box (stored x fastest, like a grid) and the loops visit only the box. The cost of a
+// break then follows the size of the hit, not the size of the object.
+typedef struct CellBox
 {
-    // Only the box the radius can reach (at its widest edge) is visited.
+    int lo[3], hi[3]; // Inclusive cell range on each axis (x, y, z), inside the grid
+    int dim[3];       // hi - lo + 1 on each axis
+} CellBox;
+
+// The number of cells in the box.
+static int BoxCellCount(const CellBox *box)
+{
+    return box->dim[0] * box->dim[1] * box->dim[2];
+}
+
+// The box-local index of grid cell (x, y, z), which must lie in the box (x fastest, then y, then z).
+static int BoxIndex(const CellBox *box, int x, int y, int z)
+{
+    return (((z - box->lo[2]) * box->dim[1]) + (y - box->lo[1])) * box->dim[0] + (x - box->lo[0]);
+}
+
+// Whether grid cell (x, y, z) lies in the box.
+static bool BoxContains(const CellBox *box, int x, int y, int z)
+{
+    return x >= box->lo[0] && x <= box->hi[0] && y >= box->lo[1] && y <= box->hi[1] && z >= box->lo[2] &&
+           z <= box->hi[2];
+}
+
+// The box grown by `by` cells on every side, clamped to the grid.
+static CellBox GrowBox(const CellBox *box, int by, const MatterGrid *grid)
+{
+    const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
+    CellBox grown;
+    for (int a = 0; a < 3; a++)
+    {
+        grown.lo[a] = (box->lo[a] - by > 0) ? box->lo[a] - by : 0;
+        grown.hi[a] = (box->hi[a] + by < dims[a] - 1) ? box->hi[a] + by : dims[a] - 1;
+        grown.dim[a] = grown.hi[a] - grown.lo[a] + 1;
+    }
+    return grown;
+}
+
+// The box of cells a hit of `radius` at `centre` can reach at its widest (jagged) edge, clamped to the grid. False when
+// the reach misses the grid entirely.
+static bool HitBox(const MatterGrid *grid, const Substance *substance, Vector3d centre, float radius, CellBox *out)
+{
     const float reach = radius * (1.0f + (MATTER_JAGGEDNESS * substance->brittleness * 0.5f));
     const float centre_axis[3] = {centre.x, centre.y, centre.z};
     const float origin_axis[3] = {grid->origin.x, grid->origin.y, grid->origin.z};
     const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
-    int low[3], high[3];
     for (int a = 0; a < 3; a++)
     {
         // Clamped as floats first, so a far-off centre cannot overflow the conversion to int.
         const float lowest = (centre_axis[a] - reach - origin_axis[a]) / grid->cell_size;
         const float highest = (centre_axis[a] + reach - origin_axis[a]) / grid->cell_size;
-        low[a] = (int)floorf(fminf(fmaxf(lowest, 0.0f), (float)dims[a]));
-        high[a] = (int)floorf(fminf(fmaxf(highest, -1.0f), (float)(dims[a] - 1)));
-    }
-    int count = 0;
-    for (int z = low[2]; z <= high[2]; z++)
-    {
-        for (int y = low[1]; y <= high[1]; y++)
+        out->lo[a] = (int)floorf(fminf(fmaxf(lowest, 0.0f), (float)dims[a]));
+        out->hi[a] = (int)floorf(fminf(fmaxf(highest, -1.0f), (float)(dims[a] - 1)));
+        if (out->hi[a] < out->lo[a])
         {
-            for (int x = low[0]; x <= high[0]; x++)
+            return false;
+        }
+        out->dim[a] = out->hi[a] - out->lo[a] + 1;
+    }
+    return true;
+}
+
+// Mark in `removed` (one byte per cell of the `work` box, 1 = hit) every matter cell of the `hit` box whose centre lies
+// within the radius of `centre`. The edge is roughened: a cell goes when its distance is below
+// radius * (1 + jaggedness * brittleness * (hash - 0.5)), so brittle matter breaks raggedly and the same cell always
+// decides the same way (the hash is of the cell's grid index). Returns the count.
+static int MarkHitCells(const MatterGrid *grid, const Substance *substance, Vector3d centre, float radius,
+                        const CellBox *hit, const CellBox *work, unsigned char *removed)
+{
+    int count = 0;
+    for (int z = hit->lo[2]; z <= hit->hi[2]; z++)
+    {
+        for (int y = hit->lo[1]; y <= hit->hi[1]; y++)
+        {
+            for (int x = hit->lo[0]; x <= hit->hi[0]; x++)
             {
-                const int index = MatterGrid_Index(grid, x, y, z);
-                if (!grid->cells[index])
+                if (!MatterGrid_CellAt(grid, x, y, z))
                 {
                     continue;
                 }
+                const int index = MatterGrid_Index(grid, x, y, z); // Hashed, so each cell decides the same way
                 const float distance = VectorMagnitude_3d(VectorDiff_3d(MatterBreak_CellCentre(grid, x, y, z), centre));
                 const float edge =
                     radius * (1.0f + (MATTER_JAGGEDNESS * substance->brittleness * (MatterBreak_CellHash(index, 0) - 0.5f)));
                 if (distance < edge)
                 {
-                    removed[index] = 1;
+                    removed[BoxIndex(work, x, y, z)] = 1;
                     count++;
                 }
             }
@@ -110,8 +165,9 @@ static int MarkHitCells(const MatterGrid *grid, const Substance *substance, Vect
 // Cohesion pass: mark in `removed` (as 2) every surviving cell that touches a hit cell (1) and has fewer face neighbours
 // than floor((1 - cohesion) * MATTER_LOOSE_MAX_NEIGHBOURS + 0.5): cohesion 1 loses none, 0.5 the cells hanging by one
 // face, 0 those with fewer than three neighbours. A single pass judged against the state after the hit, so it never
-// cascades (a loose cell still counts as a neighbour of the others). Returns the count.
-static int MarkLooseCells(const MatterGrid *grid, float cohesion, unsigned char *removed)
+// cascades (a loose cell still counts as a neighbour of the others). Only the `work` box (the hit box grown by one cell)
+// is visited: a cell touching a hit cell is never further out. Returns the count.
+static int MarkLooseCells(const MatterGrid *grid, float cohesion, const CellBox *work, unsigned char *removed)
 {
     const int limit = (int)floorf(((1.0f - cohesion) * (float)MATTER_LOOSE_MAX_NEIGHBOURS) + 0.5f);
     if (limit <= 0)
@@ -119,14 +175,14 @@ static int MarkLooseCells(const MatterGrid *grid, float cohesion, unsigned char 
         return 0;
     }
     int count = 0;
-    for (int z = 0; z < grid->dim_z; z++)
+    for (int z = work->lo[2]; z <= work->hi[2]; z++)
     {
-        for (int y = 0; y < grid->dim_y; y++)
+        for (int y = work->lo[1]; y <= work->hi[1]; y++)
         {
-            for (int x = 0; x < grid->dim_x; x++)
+            for (int x = work->lo[0]; x <= work->hi[0]; x++)
             {
-                const int index = MatterGrid_Index(grid, x, y, z);
-                if (!grid->cells[index] || removed[index])
+                const int local = BoxIndex(work, x, y, z);
+                if (!MatterGrid_CellAt(grid, x, y, z) || removed[local])
                 {
                     continue;
                 }
@@ -139,7 +195,8 @@ static int MarkLooseCells(const MatterGrid *grid, float cohesion, unsigned char 
                     {
                         continue;
                     }
-                    if (removed[MatterGrid_Index(grid, nx, ny, nz)] == 1)
+                    // Hit cells all lie inside the box, so a neighbour outside it is never one.
+                    if (BoxContains(work, nx, ny, nz) && removed[BoxIndex(work, nx, ny, nz)] == 1)
                     {
                         touches_hit = true;
                     }
@@ -150,7 +207,7 @@ static int MarkLooseCells(const MatterGrid *grid, float cohesion, unsigned char 
                 }
                 if (touches_hit && neighbours < limit)
                 {
-                    removed[index] = 2;
+                    removed[local] = 2;
                     count++;
                 }
             }
@@ -298,7 +355,9 @@ static int FragmentCells(const MatterGrid *grid, Vector3d centre, float radius, 
     for (int i = 0; i < cell_count; i++)
     {
         labels[i] = 0;
-        if (grid->cells[i])
+        int x, y, z;
+        CellCoords(grid, i, &x, &y, &z);
+        if (MatterGrid_CellAt(grid, x, y, z))
         {
             order[solid++] = (FragmentOrder){.key = MatterBreak_CellHash(i, seed), .index = i};
         }
@@ -411,6 +470,132 @@ static int FragmentRemoved(const MatterGrid *taken, const Substance *substance, 
     return count;
 }
 
+// ---- Survivor connectivity ------------------------------------------------------------------------------------------
+// Removing cells can only split the survivors through the hole: every piece cut off must touch a removed cell. So the
+// survivors touching the hole (the SEEDS) decide it. When one flood fill from any seed reaches all the others, nothing
+// was cut off, and the fill stops there (usually after a few cells around the hole); only a real split costs a full
+// labelling of the grid.
+
+// Mark in `seeds` (one byte per cell of `seed_box`, the work box grown by one) every surviving matter cell with a face
+// neighbour in `removed` (the work box's marks). Returns the count; *first receives one seed's grid index.
+static int MarkSeeds(const MatterGrid *grid, const CellBox *work, const unsigned char *removed, const CellBox *seed_box,
+                     unsigned char *seeds, int *first)
+{
+    int count = 0;
+    for (int z = seed_box->lo[2]; z <= seed_box->hi[2]; z++)
+    {
+        for (int y = seed_box->lo[1]; y <= seed_box->hi[1]; y++)
+        {
+            for (int x = seed_box->lo[0]; x <= seed_box->hi[0]; x++)
+            {
+                if (!MatterGrid_CellAt(grid, x, y, z))
+                {
+                    continue; // Empty, or removed (removed cells have already left the grid)
+                }
+                for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)
+                {
+                    const int nx = x + kFaceStep[d][0], ny = y + kFaceStep[d][1], nz = z + kFaceStep[d][2];
+                    if (BoxContains(work, nx, ny, nz) && removed[BoxIndex(work, nx, ny, nz)])
+                    {
+                        seeds[BoxIndex(seed_box, x, y, z)] = 1;
+                        *first = MatterGrid_Index(grid, x, y, z);
+                        count++;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    return count;
+}
+
+// Whether every seed is face-connected to the seed at grid index `first` through the grid's matter: 1 yes, 0 no (the
+// survivors have split), -1 out of memory. A breadth-first flood fill over the whole grid that stops as soon as it has
+// met all `seed_count` seeds. Visited cells are kept as one bit each (an eighth of a byte per cell, cleared up front).
+static int SeedsConnected(const MatterGrid *grid, const CellBox *seed_box, const unsigned char *seeds, int seed_count,
+                          int first)
+{
+    const int cell_count = MatterGrid_CellCount(grid);
+    const size_t visited_bytes = ((size_t)cell_count + 7u) / 8u;
+    unsigned char *visited = (unsigned char *)TryAllocateBytes(visited_bytes);
+    // The queue may in the worst case hold every cell; the memory is only touched as far as the fill gets.
+    int *queue = visited ? (int *)TryAllocateBytes((size_t)cell_count * sizeof(int)) : NULL;
+    if (!queue)
+    {
+        if (visited)
+        {
+            Deallocate((void **)&visited, visited_bytes);
+        }
+        return -1;
+    }
+    MemorySet(visited, 0, visited_bytes);
+    // Bit `index & 7` of byte `index >> 3` marks cell `index` as visited.
+    visited[first >> 3] |= (unsigned char)(1u << (first & 7));
+    queue[0] = first;
+    int head = 0, tail = 1, found = 1;
+    while (head < tail && found < seed_count)
+    {
+        int x, y, z;
+        CellCoords(grid, queue[head++], &x, &y, &z);
+        for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)
+        {
+            const int nx = x + kFaceStep[d][0], ny = y + kFaceStep[d][1], nz = z + kFaceStep[d][2];
+            if (!MatterGrid_IsSolid(grid, nx, ny, nz))
+            {
+                continue;
+            }
+            const int next = MatterGrid_Index(grid, nx, ny, nz);
+            const unsigned char bit = (unsigned char)(1u << (next & 7));
+            if (visited[next >> 3] & bit)
+            {
+                continue;
+            }
+            visited[next >> 3] |= bit;
+            queue[tail++] = next;
+            if (BoxContains(seed_box, nx, ny, nz) && seeds[BoxIndex(seed_box, nx, ny, nz)])
+            {
+                found++;
+            }
+        }
+    }
+    Deallocate((void **)&queue, (size_t)cell_count * sizeof(int));
+    Deallocate((void **)&visited, visited_bytes);
+    return (found >= seed_count) ? 1 : 0;
+}
+
+// The survivors have (or may have) split: label the whole grid's groups; the largest stays, any other becomes an object
+// or particles through the sink and leaves the grid.
+static void SplitSurvivors(MatterGrid *grid, const MatterBreakSink *sink)
+{
+    const int cell_count = MatterGrid_CellCount(grid);
+    int *labels = (int *)TryAllocateBytes((size_t)cell_count * sizeof(int));
+    if (!labels)
+    {
+        LOG_WARN("MATTER: out of memory splitting an object; its pieces stay together\n");
+        return;
+    }
+    const int island_count = MatterGrid_LabelIslands(grid, labels);
+    if (island_count > 1)
+    {
+        const int keep = SplitRegions(grid, labels, island_count, true, 0.0f, 0, sink, NULL, NULL);
+        for (int z = 0; keep > 0 && z < grid->dim_z; z++)
+        {
+            for (int y = 0; y < grid->dim_y; y++)
+            {
+                for (int x = 0; x < grid->dim_x; x++)
+                {
+                    const int label = labels[MatterGrid_Index(grid, x, y, z)];
+                    if (label > 0 && label != keep)
+                    {
+                        MatterGrid_Set(grid, x, y, z, false);
+                    }
+                }
+            }
+        }
+    }
+    Deallocate((void **)&labels, (size_t)cell_count * sizeof(int));
+}
+
 int MatterBreak_Apply(MatterGrid *grid, const Substance *substance, Vector3d centre, float radius, float severity,
                       unsigned int seed, float kick, int max_debris, const MatterBreakSink *sink, EntityId *debris_ids,
                       int *debris_count)
@@ -420,73 +605,80 @@ int MatterBreak_Apply(MatterGrid *grid, const Substance *substance, Vector3d cen
     {
         return 0;
     }
-    // Which cells go: the hit, then the loose ones.
-    const int cell_count = MatterGrid_CellCount(grid);
-    unsigned char *removed = (unsigned char *)TryAllocateBytes((size_t)cell_count);
+    // The boxes the break works in: the hit's reach, then one cell more for the loose cells around it.
+    CellBox hit;
+    if (!HitBox(grid, substance, centre, radius, &hit))
+    {
+        return 0;
+    }
+    const CellBox work = GrowBox(&hit, 1, grid);
+    const int work_count = BoxCellCount(&work);
+    // Which cells go: the hit, then the loose ones (marked per cell of the work box).
+    unsigned char *removed = (unsigned char *)TryAllocateBytes((size_t)work_count);
     if (!removed)
     {
         return 0;
     }
-    for (int i = 0; i < cell_count; i++)
-    {
-        removed[i] = 0;
-    }
-    int removed_count = MarkHitCells(grid, substance, centre, radius, removed);
+    MemorySet(removed, 0, (size_t)work_count);
+    int removed_count = MarkHitCells(grid, substance, centre, radius, &hit, &work, removed);
     if (removed_count == 0)
     {
-        Deallocate((void **)&removed, (size_t)cell_count);
+        Deallocate((void **)&removed, (size_t)work_count);
         return 0;
     }
-    removed_count += MarkLooseCells(grid, substance->cohesion, removed);
-    // The removed matter as a grid of its own (same lattice) so its groups are found and cut out like the survivors';
-    // the cells leave the parent's grid as they are copied.
-    const MatterGridId taken_id = MatterGrid_Create(grid->dim_x, grid->dim_y, grid->dim_z, grid->cell_size, grid->origin);
+    removed_count += MarkLooseCells(grid, substance->cohesion, &work, removed);
+    // The removed matter as a grid of its own, the size of the work box and placed on the parent's lattice (its cell
+    // (0, 0, 0) is the box's first cell), so its groups are found and cut out like the survivors'. The cells leave the
+    // parent's grid as they are copied.
+    const Vector3d taken_origin = {grid->origin.x + ((float)work.lo[0] * grid->cell_size),
+                                   grid->origin.y + ((float)work.lo[1] * grid->cell_size),
+                                   grid->origin.z + ((float)work.lo[2] * grid->cell_size)};
+    const MatterGridId taken_id = MatterGrid_Create(work.dim[0], work.dim[1], work.dim[2], grid->cell_size, taken_origin);
     MatterGrid *taken = MatterGrid_Get(taken_id);
     if (!taken)
     {
-        Deallocate((void **)&removed, (size_t)cell_count);
+        Deallocate((void **)&removed, (size_t)work_count);
         return 0;
     }
-    for (int z = 0; z < grid->dim_z; z++)
+    for (int z = work.lo[2]; z <= work.hi[2]; z++)
     {
-        for (int y = 0; y < grid->dim_y; y++)
+        for (int y = work.lo[1]; y <= work.hi[1]; y++)
         {
-            for (int x = 0; x < grid->dim_x; x++)
+            for (int x = work.lo[0]; x <= work.hi[0]; x++)
             {
-                if (removed[MatterGrid_Index(grid, x, y, z)])
+                if (removed[BoxIndex(&work, x, y, z)])
                 {
-                    MatterGrid_Set(taken, x, y, z, true);
+                    MatterGrid_Set(taken, x - work.lo[0], y - work.lo[1], z - work.lo[2], true);
                     MatterGrid_Set(grid, x, y, z, false);
                 }
             }
         }
     }
-    Deallocate((void **)&removed, (size_t)cell_count);
-    int *labels = (int *)TryAllocateBytes((size_t)cell_count * sizeof(int));
-    // The survivors: the largest group stays, any other becomes an object or particles and leaves the grid.
-    if (labels && grid->solid_count > 0)
+    // The survivors: a split is only possible when two or more seeds exist and the fill cannot join them all. Without
+    // memory for the check, the full labelling decides.
+    if (grid->solid_count > 0)
     {
-        const int island_count = MatterGrid_LabelIslands(grid, labels);
-        if (island_count > 1)
+        const CellBox seed_box = GrowBox(&work, 1, grid);
+        const int seed_cells = BoxCellCount(&seed_box);
+        unsigned char *seeds = (unsigned char *)TryAllocateBytes((size_t)seed_cells);
+        int connected = -1;
+        if (seeds)
         {
-            const int keep = SplitRegions(grid, labels, island_count, true, 0.0f, 0, sink, NULL, NULL);
-            for (int z = 0; keep > 0 && z < grid->dim_z; z++)
-            {
-                for (int y = 0; y < grid->dim_y; y++)
-                {
-                    for (int x = 0; x < grid->dim_x; x++)
-                    {
-                        const int label = labels[MatterGrid_Index(grid, x, y, z)];
-                        if (label > 0 && label != keep)
-                        {
-                            MatterGrid_Set(grid, x, y, z, false);
-                        }
-                    }
-                }
-            }
+            MemorySet(seeds, 0, (size_t)seed_cells);
+            int first = -1;
+            const int seed_count = MarkSeeds(grid, &work, removed, &seed_box, seeds, &first);
+            connected = (seed_count > 1) ? SeedsConnected(grid, &seed_box, seeds, seed_count, first) : 1;
+            Deallocate((void **)&seeds, (size_t)seed_cells);
+        }
+        if (connected != 1)
+        {
+            SplitSurvivors(grid, sink);
         }
     }
+    Deallocate((void **)&removed, (size_t)work_count);
     // The removed matter, cut into fragments (fine near the hit, coarse further out, by the substance and the severity).
+    const int taken_count = MatterGrid_CellCount(taken);
+    int *labels = (int *)TryAllocateBytes((size_t)taken_count * sizeof(int));
     if (labels)
     {
         const int fragment_count = FragmentRemoved(taken, substance, centre, radius, severity, seed, labels);
@@ -494,7 +686,7 @@ int MatterBreak_Apply(MatterGrid *grid, const Substance *substance, Vector3d cen
         {
             SplitRegions(taken, labels, fragment_count, false, kick, max_debris, sink, debris_ids, debris_count);
         }
-        Deallocate((void **)&labels, (size_t)cell_count * sizeof(int));
+        Deallocate((void **)&labels, (size_t)taken_count * sizeof(int));
     }
     else
     {
