@@ -483,6 +483,7 @@ static MatterGridId Resample2d(const MatterGrid *grid, float new_size)
             const float y0 = (origin.y + ((float)y * new_size) - grid->origin.y) / old_size;
             const float span = new_size / old_size;
             float covered = 0.0f;
+            float by_material[MATTER_MAX_MATERIALS + 1] = {0.0f}; // Area per material (majority rule, as in 3D)
             for (int oy = (int)floorf(y0); oy < (int)ceilf(y0 + span); oy++)
             {
                 const float overlap_y = fminf(y0 + span, (float)oy + 1.0f) - fmaxf(y0, (float)oy);
@@ -490,13 +491,15 @@ static MatterGridId Resample2d(const MatterGrid *grid, float new_size)
                 {
                     if (Solid(grid, ox, oy))
                     {
-                        covered += overlap_y * (fminf(x0 + span, (float)ox + 1.0f) - fmaxf(x0, (float)ox));
+                        const float part = overlap_y * (fminf(x0 + span, (float)ox + 1.0f) - fmaxf(x0, (float)ox));
+                        covered += part;
+                        by_material[MatterGrid_MaterialAt(grid, ox, oy, 0)] += part;
                     }
                 }
             }
             if (covered >= 0.5f * span * span)
             {
-                MatterGrid_Set(made, x, y, 0, true);
+                MatterGrid_SetMaterial(made, x, y, 0, MatterGrid_MajorityMaterial(by_material));
             }
         }
     }

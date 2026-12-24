@@ -976,9 +976,9 @@ static bool Scene_BindMesh(SceneLoadCtx *ctx, SceneComponentSet *set, EntityComp
 //----------------------------------------------------------------------------------
 // Write a matter body: its cell size, grid origin and dimensions, the cells as run lengths, its substance and its break
 // count ("breaks", which seeds its next break, so a scene and an undo step break the same way again). The cells
-// are run-length encoded over the linear cell index (x fastest, then y, then z) as alternating run lengths of empty and
-// matter cells, starting with empty (so a grid that starts with matter begins with a 0), which keeps a solid block to a
-// few numbers. The body's collider is derived from the cells, so it is not saved.
+// ("cells") are run-length encoded over the linear cell index (x fastest, then y, then z) as (material, length) pairs,
+// material 0 being empty, which keeps a block of one material to a few numbers. The body's collider is derived from the
+// cells, so it is not saved.
 static void Scene_WriteMatter(SceneWriteCtx *ctx, const void *data)
 {
     const MatterComponent *matter = (const MatterComponent *)data;
@@ -993,30 +993,31 @@ static void Scene_WriteMatter(SceneWriteCtx *ctx, const void *data)
     SceneWrite_Float(ctx, grid->cell_size);
     SceneWrite_Printf(ctx, ",\"origin\":");
     Scene_WriteVec3(ctx, grid->origin);
-    SceneWrite_Printf(ctx, ",\"dims\":[%d,%d,%d],\"runs\":[", grid->dim_x, grid->dim_y, grid->dim_z);
-    bool run_kind = false; // The kind of cell the current run holds (empty first, then alternating)
+    SceneWrite_Printf(ctx, ",\"dims\":[%d,%d,%d],\"cells\":[", grid->dim_x, grid->dim_y, grid->dim_z);
+    int run_material = MatterGrid_MaterialAt(grid, 0, 0, 0); // The material the current run holds (0 empty)
     int run_length = 0;
     bool first = true;
-    // Visited in linear index order (x fastest, then y, then z), as the runs are defined.
+    // Visited in linear index order (x fastest, then y, then z), as the runs are defined; each run is written as a
+    // (material, length) pair.
     for (int z = 0; z < grid->dim_z; z++)
     {
         for (int y = 0; y < grid->dim_y; y++)
         {
             for (int x = 0; x < grid->dim_x; x++)
             {
-                const bool solid = MatterGrid_CellAt(grid, x, y, z);
-                if (solid != run_kind)
+                const int material = MatterGrid_MaterialAt(grid, x, y, z);
+                if (material != run_material)
                 {
-                    SceneWrite_Printf(ctx, first ? "%d" : ",%d", run_length); // The run that just ended
+                    SceneWrite_Printf(ctx, first ? "%d,%d" : ",%d,%d", run_material, run_length); // The run that ended
                     first = false;
-                    run_kind = solid;
+                    run_material = material;
                     run_length = 0;
                 }
                 run_length++;
             }
         }
     }
-    SceneWrite_Printf(ctx, first ? "%d" : ",%d", run_length); // The last run
+    SceneWrite_Printf(ctx, first ? "%d,%d" : ",%d,%d", run_material, run_length); // The last run
     const Substance *substance = &matter->substance;
     SceneWrite_Printf(ctx, "],\"substance\":{\"density\":");
     SceneWrite_Float(ctx, substance->density);
@@ -1077,19 +1078,41 @@ static SceneParseResult Scene_ParseMatter(SceneLoadCtx *ctx, const cJSON *json, 
     SCENE_REQUIRE(!breaks || (cJSON_IsNumber(breaks) && breaks->valuedouble >= 0.0 &&
                               breaks->valuedouble <= (double)UINT32_MAX && breaks->valuedouble == floor(breaks->valuedouble)));
     params->break_count = breaks ? (uint32_t)breaks->valuedouble : 0u;
-    // The runs: whole, non-negative, summing to the cell count; the odd-numbered ones (the second, fourth, ...) are matter.
-    params->runs = SceneJson_Item(json, "runs");
+    // The cells, in one of two forms (both over the linear cell index, x fastest):
+    //  - "cells" (current): (material, length) pairs; material 0 .. MATTER_MAX_MATERIALS (0 empty).
+    //  - "runs" (scenes saved before materials): alternating empty and matter run lengths from empty; matter is
+    //    material 1.
+    // Every length is whole and non-negative, and they sum to the cell count.
+    params->runs = SceneJson_Item(json, "cells");
+    params->runs_have_materials = params->runs != NULL;
+    if (!params->runs)
+    {
+        params->runs = SceneJson_Item(json, "runs");
+    }
     SCENE_REQUIRE(cJSON_IsArray(params->runs));
+    SCENE_REQUIRE(!params->runs_have_materials || cJSON_GetArraySize(params->runs) % 2 == 0);
     long long total = 0;
     long long matter_cells = 0;
     int index = 0;
+    int material = MATTER_NO_MATERIAL; // The material of the run whose length comes next
     const cJSON *run = NULL;
     cJSON_ArrayForEach(run, params->runs)
     {
-        SCENE_REQUIRE(cJSON_IsNumber(run) && run->valuedouble >= 0.0 && run->valuedouble <= (double)cell_count &&
-                      run->valuedouble == floor(run->valuedouble));
+        SCENE_REQUIRE(cJSON_IsNumber(run) && run->valuedouble == floor(run->valuedouble));
+        if (params->runs_have_materials && index % 2 == 0)
+        {
+            SCENE_REQUIRE(run->valuedouble >= 0.0 && run->valuedouble <= MATTER_MAX_MATERIALS);
+            material = (int)run->valuedouble;
+            index++;
+            continue;
+        }
+        SCENE_REQUIRE(run->valuedouble >= 0.0 && run->valuedouble <= (double)cell_count);
+        if (!params->runs_have_materials)
+        {
+            material = (index % 2 == 1) ? 1 : MATTER_NO_MATERIAL; // Old form: every second run is matter
+        }
         total += (long long)run->valuedouble;
-        matter_cells += (index % 2 == 1) ? (long long)run->valuedouble : 0;
+        matter_cells += (material != MATTER_NO_MATERIAL) ? (long long)run->valuedouble : 0;
         index++;
         SCENE_REQUIRE(total <= cell_count);
     }
@@ -1119,16 +1142,27 @@ static bool Scene_BindMatter(SceneLoadCtx *ctx, SceneComponentSet *set, EntityCo
     }
     int cell = 0;
     int index = 0;
+    int material = MATTER_NO_MATERIAL; // The material of the run being decoded
     const cJSON *run = NULL;
     cJSON_ArrayForEach(run, params->runs)
     {
+        if (params->runs_have_materials && index % 2 == 0)
+        {
+            material = (int)run->valuedouble; // A pair's first number: the run's material
+            index++;
+            continue;
+        }
+        if (!params->runs_have_materials)
+        {
+            material = (index % 2 == 1) ? 1 : MATTER_NO_MATERIAL; // Old form: every second run is matter
+        }
         const int length = (int)run->valuedouble;
         for (int i = 0; i < length; i++, cell++)
         {
-            if (index % 2 == 1) // A matter run
+            if (material != MATTER_NO_MATERIAL)
             {
-                MatterGrid_Set(grid, cell % grid->dim_x, (cell / grid->dim_x) % grid->dim_y,
-                               cell / (grid->dim_x * grid->dim_y), true);
+                MatterGrid_SetMaterial(grid, cell % grid->dim_x, (cell / grid->dim_x) % grid->dim_y,
+                                       cell / (grid->dim_x * grid->dim_y), material);
             }
         }
         index++;

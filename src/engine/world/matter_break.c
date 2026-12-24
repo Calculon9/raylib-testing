@@ -648,7 +648,9 @@ int MatterBreak_Apply(MatterGrid *grid, const Substance *substance, Vector3d cen
             {
                 if (removed[BoxIndex(&work, x, y, z)])
                 {
-                    MatterGrid_Set(taken, x - work.lo[0], y - work.lo[1], z - work.lo[2], true);
+                    // The cell moves with its material.
+                    MatterGrid_SetMaterial(taken, x - work.lo[0], y - work.lo[1], z - work.lo[2],
+                                           MatterGrid_MaterialAt(grid, x, y, z));
                     MatterGrid_Set(grid, x, y, z, false);
                 }
             }

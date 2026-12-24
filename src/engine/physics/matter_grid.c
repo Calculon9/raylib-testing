@@ -212,8 +212,15 @@ static void ChunkCells(const MatterGrid *grid, int cx, int cy, int cz, int lo[3]
     }
 }
 
-// Give a FULL or EMPTY chunk (cx, cy, cz) its bits, matching what it holds (every in-grid bit set when FULL, none when
-// EMPTY), so it can become MIXED. False when memory runs out.
+// Write material `material` into nibble `place` of a MIXED chunk's nibbles (clear the 4 bits, then set them).
+static void WriteNibble(uint64_t *bits, int place, int material)
+{
+    const int shift = (place & 15) * 4;
+    bits[place >> 4] = (bits[place >> 4] & ~((uint64_t)0xFu << shift)) | ((uint64_t)material << shift);
+}
+
+// Give an EMPTY or UNIFORM chunk (cx, cy, cz) its nibbles, matching what it holds (every in-grid cell its `material`;
+// all zero when EMPTY), so it can become MIXED. False when memory runs out.
 static bool GiveChunkBits(const MatterGrid *grid, MatterChunk *chunk, int cx, int cy, int cz)
 {
     chunk->bits = (uint64_t *)TryAllocateBytes(CHUNK_BITS_BYTES); // Zeroed: the EMPTY pattern
@@ -233,8 +240,30 @@ static bool GiveChunkBits(const MatterGrid *grid, MatterChunk *chunk, int cx, in
         {
             for (int x = lo[0]; x < hi[0]; x++)
             {
-                const int bit = MatterChunk_Bit(x, y, z);
-                chunk->bits[bit >> 6] |= (uint64_t)1u << (bit & 63);
+                WriteNibble(chunk->bits, MatterChunk_Bit(x, y, z), chunk->material);
+            }
+        }
+    }
+    chunk->material = MATTER_NO_MATERIAL; // Only a UNIFORM chunk keeps it in the record
+    return true;
+}
+
+// Whether every in-grid cell of MIXED chunk (cx, cy, cz) holds `material` (so the chunk can become UNIFORM).
+static bool ChunkAllMaterial(const MatterGrid *grid, const MatterChunk *chunk, int cx, int cy, int cz, int material)
+{
+    int lo[3], hi[3];
+    ChunkCells(grid, cx, cy, cz, lo, hi);
+    for (int z = lo[2]; z < hi[2]; z++)
+    {
+        for (int y = lo[1]; y < hi[1]; y++)
+        {
+            for (int x = lo[0]; x < hi[0]; x++)
+            {
+                const int place = MatterChunk_Bit(x, y, z);
+                if ((int)((chunk->bits[place >> 4] >> ((place & 15) * 4)) & 0xFu) != material)
+                {
+                    return false;
+                }
             }
         }
     }
@@ -272,6 +301,54 @@ static void MarkMeshesDirty(MatterGrid *grid, int x, int y, int z)
     }
 }
 
+bool MatterGrid_SetMaterial(MatterGrid *grid, int x, int y, int z, int material)
+{
+    if (x < 0 || y < 0 || z < 0 || x >= grid->dim_x || y >= grid->dim_y || z >= grid->dim_z || material < 0 ||
+        material > MATTER_MAX_MATERIALS)
+    {
+        return false;
+    }
+    const int before = MatterGrid_MaterialAt(grid, x, y, z);
+    if (before == material)
+    {
+        return true; // Already so: nothing changes
+    }
+    MatterChunk *chunk = (MatterChunk *)MatterGrid_ChunkOf(grid, x, y, z);
+    const int cx = x >> MATTER_CHUNK_SHIFT, cy = y >> MATTER_CHUNK_SHIFT, cz = z >> MATTER_CHUNK_SHIFT;
+    const int delta = (material != MATTER_NO_MATERIAL) - (before != MATTER_NO_MATERIAL);
+    const int after = chunk->count + delta;
+    if (after == 0 || chunk->capacity == 1)
+    {
+        // EMPTY now, or a one-cell chunk (always EMPTY or UNIFORM): the record alone says what it holds.
+        if (chunk->bits)
+        {
+            Deallocate((void **)&chunk->bits, CHUNK_BITS_BYTES);
+        }
+        chunk->material = (uint8_t)material;
+    }
+    else
+    {
+        // MIXED, at least until this change: write the nibble. A chunk that ends full of this one material turns
+        // UNIFORM (its nibbles freed); a full chunk of several materials stays MIXED.
+        if (!chunk->bits && !GiveChunkBits(grid, chunk, cx, cy, cz))
+        {
+            LOG_WARN("MATTER GRID: out of memory changing a cell; it is left as it was\n");
+            return false;
+        }
+        WriteNibble(chunk->bits, MatterChunk_Bit(x, y, z), material);
+        if (after == chunk->capacity && ChunkAllMaterial(grid, chunk, cx, cy, cz, material))
+        {
+            Deallocate((void **)&chunk->bits, CHUNK_BITS_BYTES);
+            chunk->material = (uint8_t)material;
+        }
+    }
+    chunk->count = (uint16_t)after;
+    grid->solid_count += delta;
+    grid->revision++;
+    MarkMeshesDirty(grid, x, y, z);
+    return true;
+}
+
 bool MatterGrid_Set(MatterGrid *grid, int x, int y, int z, bool solid)
 {
     if (x < 0 || y < 0 || z < 0 || x >= grid->dim_x || y >= grid->dim_y || z >= grid->dim_z)
@@ -280,34 +357,9 @@ bool MatterGrid_Set(MatterGrid *grid, int x, int y, int z, bool solid)
     }
     if (MatterGrid_CellAt(grid, x, y, z) == solid)
     {
-        return true; // Already so: nothing changes
+        return true; // Already so (a solid cell keeps its material)
     }
-    MatterChunk *chunk = (MatterChunk *)MatterGrid_ChunkOf(grid, x, y, z);
-    // A chunk changing from EMPTY or FULL is MIXED from now on (unless this change fills or empties it, as for a chunk
-    // of one cell); the bits are made only when it will stay MIXED.
-    const int after = chunk->count + (solid ? 1 : -1);
-    const bool stays_mixed = after > 0 && after < chunk->capacity;
-    if (stays_mixed && !chunk->bits &&
-        !GiveChunkBits(grid, chunk, x >> MATTER_CHUNK_SHIFT, y >> MATTER_CHUNK_SHIFT, z >> MATTER_CHUNK_SHIFT))
-    {
-        LOG_WARN("MATTER GRID: out of memory changing a cell; it is left as it was\n");
-        return false;
-    }
-    if (stays_mixed)
-    {
-        const int bit = MatterChunk_Bit(x, y, z);
-        const uint64_t mask = (uint64_t)1u << (bit & 63);
-        chunk->bits[bit >> 6] = solid ? (chunk->bits[bit >> 6] | mask) : (chunk->bits[bit >> 6] & ~mask);
-    }
-    else if (chunk->bits)
-    {
-        Deallocate((void **)&chunk->bits, CHUNK_BITS_BYTES); // Now EMPTY or FULL: the count alone says which
-    }
-    chunk->count = (uint16_t)after;
-    grid->solid_count += solid ? 1 : -1;
-    grid->revision++;
-    MarkMeshesDirty(grid, x, y, z);
-    return true;
+    return MatterGrid_SetMaterial(grid, x, y, z, solid ? 1 : MATTER_NO_MATERIAL);
 }
 
 size_t MatterGrid_StorageBytes(const MatterGrid *grid)
@@ -395,7 +447,8 @@ static MatterGridId CopyBox(const MatterGrid *grid, const int *labels, int label
             {
                 if (labels ? (labels[MatterGrid_Index(grid, x, y, z)] == label) : MatterGrid_CellAt(grid, x, y, z))
                 {
-                    MatterGrid_Set(copy, x - low[0], y - low[1], z - low[2], true);
+                    // The cell keeps its material in the copy.
+                    MatterGrid_SetMaterial(copy, x - low[0], y - low[1], z - low[2], MatterGrid_MaterialAt(grid, x, y, z));
                 }
             }
         }
@@ -557,6 +610,20 @@ static float Overlap(float low, float high, int index, float size)
     return (hi > lo) ? (hi - lo) : 0.0f;
 }
 
+int MatterGrid_MajorityMaterial(const float amount[MATTER_MAX_MATERIALS + 1])
+{
+    int best = MATTER_NO_MATERIAL;
+    for (int material = 1; material <= MATTER_MAX_MATERIALS; material++)
+    {
+        // Strictly more wins, so a tie goes to the lower-numbered material (the same answer every time).
+        if (amount[material] > 0.0f && (best == MATTER_NO_MATERIAL || amount[material] > amount[best]))
+        {
+            best = material;
+        }
+    }
+    return best;
+}
+
 MatterGridId MatterGrid_Resample(const MatterGrid *grid, float new_size)
 {
     if (!CellSizeIsValid(new_size))
@@ -616,8 +683,10 @@ MatterGridId MatterGrid_Resample(const MatterGrid *grid, float new_size)
                     first[axis] = (first[axis] < 0) ? 0 : first[axis];
                     last[axis] = (last[axis] >= old_dim[axis]) ? old_dim[axis] - 1 : last[axis];
                 }
-                // The volume of old matter inside it: each old cell's overlap along x, y and z multiplied.
+                // The volume of old matter inside it (each old cell's overlap along x, y and z multiplied), in total and
+                // per material.
                 float covered = 0.0f;
+                float by_material[MATTER_MAX_MATERIALS + 1] = {0.0f};
                 for (int oz = first[2]; oz <= last[2]; oz++)
                 {
                     const float dz = Overlap(lo[2], lo[2] + new_size, oz, old_size);
@@ -626,16 +695,19 @@ MatterGridId MatterGrid_Resample(const MatterGrid *grid, float new_size)
                         const float dy = Overlap(lo[1], lo[1] + new_size, oy, old_size);
                         for (int ox = first[0]; ox <= last[0]; ox++)
                         {
-                            if (MatterGrid_CellAt(grid, ox, oy, oz))
+                            const int material = MatterGrid_MaterialAt(grid, ox, oy, oz);
+                            if (material != MATTER_NO_MATERIAL)
                             {
-                                covered += Overlap(lo[0], lo[0] + new_size, ox, old_size) * dy * dz;
+                                const float part = Overlap(lo[0], lo[0] + new_size, ox, old_size) * dy * dz;
+                                covered += part;
+                                by_material[material] += part;
                             }
                         }
                     }
                 }
                 if (covered / new_volume >= MATTER_HALF_VOLUME)
                 {
-                    MatterGrid_Set(out, nx, ny, nz, true);
+                    MatterGrid_SetMaterial(out, nx, ny, nz, MatterGrid_MajorityMaterial(by_material));
                 }
             }
         }
@@ -1344,6 +1416,48 @@ bool MatterGrid_Verify(void)
         MatterGrid_Set(chunked, 0, 0, 0, true);
         failures += (MatterGrid_UpdateQuads(chunked) != quads_before);
     }
+    MatterGrid_Release(id_a);
+
+    // Materials: a 20 x 1 x 1 row of material 2 is two UNIFORM chunks (no nibbles). A different material in one cell
+    // makes its chunk MIXED and reads back beside its neighbours; restoring it makes the chunk UNIFORM again. Refilling
+    // an emptied cell gives material 1.
+    MatterGrid *row_m = VerifyGrid(20, 1, 1, 0.1f, FillAll, &id_a);
+    if (row_m)
+    {
+        for (int x = 0; x < 20; x++)
+        {
+            MatterGrid_SetMaterial(row_m, x, 0, 0, 2);
+        }
+        const size_t row_records = (size_t)MatterGrid_ChunkCount(row_m) * sizeof(MatterChunk);
+        failures += (MatterGrid_StorageBytes(row_m) != row_records || MatterGrid_MaterialAt(row_m, 17, 0, 0) != 2);
+        MatterGrid_SetMaterial(row_m, 3, 0, 0, 5);
+        failures += (MatterGrid_StorageBytes(row_m) == row_records || MatterGrid_MaterialAt(row_m, 3, 0, 0) != 5 ||
+                     MatterGrid_MaterialAt(row_m, 4, 0, 0) != 2 || row_m->solid_count != 20);
+        MatterGrid_SetMaterial(row_m, 3, 0, 0, 2);
+        failures += (MatterGrid_StorageBytes(row_m) != row_records);
+        MatterGrid_Set(row_m, 4, 0, 0, false);
+        MatterGrid_Set(row_m, 4, 0, 0, true);
+        failures += (MatterGrid_MaterialAt(row_m, 4, 0, 0) != 1 || row_m->solid_count != 20);
+    }
+    failures += !row_m;
+    MatterGrid_Release(id_a);
+    // Coarsening keeps the majority material: 4 x 2 x 2 cells of materials 3, 3, 4, 4 along x become 3, 4.
+    MatterGrid *pair_m = VerifyGrid(4, 2, 2, 0.1f, FillAll, &id_a);
+    for (int z = 0; pair_m && z < 2; z++)
+    {
+        for (int y = 0; y < 2; y++)
+        {
+            for (int x = 0; x < 4; x++)
+            {
+                MatterGrid_SetMaterial(pair_m, x, y, z, (x < 2) ? 3 : 4);
+            }
+        }
+    }
+    const MatterGridId coarse_m_id = pair_m ? MatterGrid_Resample(pair_m, 0.2f) : MATTER_NO_GRID;
+    const MatterGrid *coarse_m = MatterGrid_Get(coarse_m_id);
+    failures += (!coarse_m || coarse_m->dim_x != 2 || MatterGrid_MaterialAt(coarse_m, 0, 0, 0) != 3 ||
+                 MatterGrid_MaterialAt(coarse_m, 1, 0, 0) != 4);
+    MatterGrid_Release(coarse_m_id);
     MatterGrid_Release(id_a);
 
     // Resampling finer by a whole ratio is exact: each cell splits into 2 x 2 x 2.
