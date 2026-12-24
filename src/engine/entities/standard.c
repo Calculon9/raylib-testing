@@ -99,6 +99,12 @@ Newtonoid2d *StandardEntity_Create(const Newtonoid2dParams *params)
     }
 
     entity->shape_type = shape_type;
+    // Authored (custom) collider pieces replace the fitted ones; the rebuild recomputes bounds and inertia from them.
+    if (params->has_collider)
+    {
+        entity->collider = params->collider;
+        RebuildNewtonoidGeometry(entity);
+    }
     Newtonoid_ConfigureRestitution(entity, params->restitution);
     Newtonoid_ConfigureFriction(entity, params->friction);
     return entity;

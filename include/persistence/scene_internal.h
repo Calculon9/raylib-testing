@@ -231,6 +231,8 @@ typedef struct SceneEntityRecord
     bool visible, selectable, sleeping, woken;
     int vertex_count;
     Vector2d vertices[MAX_SHAPE_VERTICES];
+    bool has_pieces;     // The record carried a "pieces" list (a custom collider); absent = fit from the outline
+    Collider2d collider; // Valid when has_pieces
     SceneComponentSet components;
 } SceneEntityRecord;
 

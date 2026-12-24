@@ -29,6 +29,7 @@
 #include "math/geometry.h"
 #include "physics/newtonoid.h" // NEWTONOID_TIME_TO_SLEEP
 #include "memory/cmemory.h"
+#include "persistence/collider2d_json.h"
 #include "persistence/scene_internal.h"
 #include "world/contact_persist.h"
 #include "world/world_internal.h" // AddObjectToWorld_Restore
@@ -160,6 +161,8 @@ void SceneEntityCodec_Write(SceneWriteCtx *ctx, const Newtonoid2d *entity, int s
     }
     SceneWrite_Printf(ctx, "]");
 
+    // Collider pieces: only an edited (custom) collider is written; otherwise the loader fits them from the outline.
+    Collider2dJson_WriteScene(ctx, &entity->collider);
     // Components (portal, rotor, gear, relation, health, sprite, damage, projectile, launcher, extrusion).
     SceneComponentCodec_Write(ctx, entity->id);
     SceneWrite_Printf(ctx, "}");
@@ -404,6 +407,16 @@ bool SceneEntityCodec_Parse(SceneLoadCtx *ctx, const cJSON *json, SceneEntityRec
         }
     }
     out->vertex_count = vertex_count;
+    // Optional collider pieces: absent = fitted from the outline at build time (older files).
+    const cJSON *pieces = SceneJson_Item(json, "pieces");
+    if (pieces)
+    {
+        if (!Collider2dJson_Parse(pieces, &out->collider))
+        {
+            return SceneLoad_Fail(ctx, "Entity %d has an invalid collider piece list", out->sid);
+        }
+        out->has_pieces = true;
+    }
 
     return SceneComponentCodec_Parse(ctx, SceneJson_Item(json, "components"), &out->components);
 }
@@ -452,6 +465,13 @@ bool SceneEntityCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_i
 
     // Saved physical state.
     entity.shape_type = record->shape;
+    // Saved (custom) collider pieces replace the fitted ones; the rebuild then recomputes the bounds and inertia from
+    // them (a custom collider is not refitted). Without them the pieces stay as fitted from the outline.
+    if (record->has_pieces)
+    {
+        entity.collider = record->collider;
+    }
+    RebuildNewtonoidGeometry(&entity); // Also refits for the saved shape_type (rotor blades) when not custom
     entity.rotation = record->rotation;
     entity.angular_velocity = record->angular_velocity;
     entity.z = fmaxf(record->z, 0.0f); // A body below the ground is placed on it

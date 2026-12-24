@@ -19,6 +19,7 @@ one slot in its fill colour). Sprite, health, light and launcher components are 
 #include "entities/material.h"
 #include "entities/prefab_json.h" // EntityRoleFlags_ToNames and the other flag-name helpers
 #include "filesystem/filesystem.h"
+#include "persistence/collider2d_json.h"
 #include "system/texture_registry.h"
 // A number rounded to six decimals so the file reads "0.1" rather than the float's long expansion.
 static cJSON *RoundedNumber(float value)
@@ -164,6 +165,8 @@ bool EntityPrefab_SaveEntity(const Newtonoid2d *entity, const char *prefab_id, c
         cJSON_AddItemToArray(item, RoundedNumber(pair[1]));
         cJSON_AddItemToArray(vertices, item);
     }
+    // Collider pieces beside the vertices, only when the user edited them (otherwise they are fitted on load).
+    Collider2dJson_AddToObject(shape, &entity->collider);
     cJSON_AddItemToObject(physics, "mass", RoundedNumber(entity->mass));
     cJSON_AddItemToObject(physics, "restitution", RoundedNumber(entity->restitution));
     cJSON_AddItemToObject(physics, "friction", RoundedNumber(entity->friction));

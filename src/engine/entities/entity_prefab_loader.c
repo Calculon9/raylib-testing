@@ -12,6 +12,7 @@
 #include "entities/entity_prefab.h"
 #include "entities/prefab_json.h" // Shared JSON read helpers (defined below)
 #include "filesystem/filesystem.h" // FS_ReadFileText / FS_FreeFileText
+#include "persistence/collider2d_json.h" // Collider2dJson_Parse (a polygon shape's optional "pieces")
 #include "persistence/scene_body_prefab.h" // SceneBodyPrefab_Validate (a body prefab's record)
 
 // Size of the buffer holding a lower-cased launcher name (aim mode or projectile template).
@@ -239,6 +240,20 @@ static bool ParsePhysicsComponent(const cJSON *physics, Newtonoid2dParams *out_p
 		result.width = size.x;
 		result.height = size.y;
 		result.shape_type = SHAPE_POLYGON;
+		// Optional authored collider pieces beside the vertices (absent = fitted from the outline). They are written in the
+		// same frame as the vertices, which Polygon_BuildHitbox re-centred, so shift them by the same amount.
+		const cJSON *pieces = cJSON_GetObjectItemCaseSensitive(shape, "pieces");
+		if (pieces)
+		{
+			if (!Collider2dJson_Parse(pieces, &result.collider))
+			{
+				LOG_WARN("Prefab physics: 'pieces' is not a valid collider piece list.\n");
+				return false;
+			}
+			Collider2d_Translate(&result.collider,
+								 (Vector2d){-result.hitbox.centroid_shift.x, -result.hitbox.centroid_shift.y});
+			result.has_collider = true;
+		}
 	}
 	else if (!ReadPrefabFloatMember(physics, "width", 0.0, FLT_MAX, &result.width) ||
 			 !ReadPrefabFloatMember(physics, "height", 0.0, FLT_MAX, &result.height) ||
