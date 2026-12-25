@@ -127,6 +127,8 @@ typedef struct MatterGrid
     MatterChunkMesh *meshes;    // One per chunk (the quad cache), or NULL before the first MatterGrid_UpdateQuads
     int quad_count;             // Quads over all chunks, as of the last MatterGrid_UpdateQuads
     MatterChunkBoxes *collision; // One per chunk (the collision box cache), or NULL before the first MatterGrid_ChunkBoxes
+    int hull_cells[14][3];      // The cells the last hull was taken from, one per direction (MatterGrid_HullStillHolds)
+    bool hull_known;            // hull_cells is set and no cell has gained matter since
     bool marked;                // Private: the current collection's mark
 } MatterGrid;
 // The number of cells in the grid's box (empty ones included).
@@ -245,10 +247,19 @@ int MatterGrid_FitBoxes(const MatterGrid *grid, MatterBox *out, int capacity);
 // (it collides by its cells, world3d.c; the hull serves the blocks, shadows and picking). It fills the shape's dents and
 // holes. False for an empty grid, corners that span no volume, or no memory.
 bool MatterGrid_HullPiece(const MatterGrid *grid, Body3dPiece *out_piece);
+// Whether the hull MatterGrid_HullPiece last made from this grid is still exactly its hull: no cell has gained matter
+// since, and each of the 14 cells it was taken from (the furthest in each direction) still holds matter. Removing any
+// other cell cannot move a furthest cell, so after a break that spared them the body keeps its hull instead of
+// scanning every cell again. False when no hull has been made from the grid yet.
+bool MatterGrid_HullStillHolds(const MatterGrid *grid);
 // The pieces a matter body keeps when it is baked into an ordinary body (MatterBody_BakeToPieces): box pieces when at
 // most BODY3D_MAX_PIECES boxes make the matter (MatterGrid_FitBoxes on the cells as they are), otherwise the hull
 // (MatterGrid_HullPiece). Returns the piece count (1 .. BODY3D_MAX_PIECES), or 0 for an empty grid or no memory.
 int MatterGrid_BakePieces(const MatterGrid *grid, Body3dPiece out_pieces[BODY3D_MAX_PIECES]);
+// Where the ray origin + t * direction (both in the body's axes, as the grid's `origin`) first enters a cell holding
+// matter, for t from 0 up to max_t: walked cell by cell through the grid's box, so holes and dents let it through. A ray
+// starting inside matter hits at t = 0. True with *out_t set on a hit.
+bool MatterGrid_RayCast(const MatterGrid *grid, Vector3d origin, Vector3d direction, float max_t, float *out_t);
 // The grid's exposed faces (those with an empty or outside neighbour), cached: rebuilt only when the revision has
 // changed. *out_count receives their number. NULL (and 0) for no faces or no memory. Valid until the grid changes.
 const MatterFace *MatterGrid_Faces(MatterGrid *grid, int *out_count);

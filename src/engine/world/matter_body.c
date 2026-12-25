@@ -33,7 +33,17 @@ static bool RemakeFromCells(Body3d *body, bool bake)
         return false;
     }
     Body3dParams params = Body3d_ParamsOf(body);
-    params.piece_count = bake ? MatterGrid_BakePieces(grid, params.pieces) : (MatterGrid_HullPiece(grid, &params.pieces[0]) ? 1 : 0);
+    if (!bake && body->piece_count == 1 && body->pieces[0].shape == BODY3D_SHAPE_CONVEX && MatterGrid_HullStillHolds(grid))
+    {
+        // INCREMENTAL: the break spared every cell the hull was taken from, so the hull is unchanged and the body keeps
+        // its piece (params already holds it, in the same body frame the grid's origin is measured in) instead of
+        // scanning every cell for it again. Only the mass below follows the cells that went.
+        params.piece_count = 1;
+    }
+    else
+    {
+        params.piece_count = bake ? MatterGrid_BakePieces(grid, params.pieces) : (MatterGrid_HullPiece(grid, &params.pieces[0]) ? 1 : 0);
+    }
     if (params.piece_count == 0)
     {
         return false;
@@ -116,6 +126,9 @@ bool MatterBody_Convert(EntityId id, float cell_size)
             }
         }
     }
+    // Shrink the lattice to the cells that hold matter now (the bounds' edge layers can be empty when their centres fall
+    // just outside the pieces), so the first break does not pay for trimming the whole grid.
+    MatterGrid_Trim(grid);
     // The substance (material 1): the default, with the density that keeps the body's mass (a static body keeps the
     // default).
     Substance substance = Substance_Default();
@@ -394,6 +407,38 @@ static bool FetchMatter(struct World2d *world, EntityId id, Body3d **out_body, M
     *out_palette = matter->palette;
     return true;
 }
+
+// After a break that left the body `id` cells: shrink its grid to them and rebuild it from them.
+static void SettleAfterBreak(EntityId id)
+{
+    const MatterComponent *matter = EntityRegistry_GetMatter(id);
+    MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    Body3d *body = World3d_BodyOfId(id, NULL);
+    if (!grid || !body || grid->solid_count <= 0)
+    {
+        return; // Gone since (removed, or broken to nothing)
+    }
+    MatterGrid_Trim(grid);
+    if (!MatterBody_Rebuild(body))
+    {
+        LOG_WARN("MATTER: body %d could not be rebuilt after a break\n", id);
+    }
+}
+
+void MatterBody_RebuildPending(struct World2d *world)
+{
+    MatterWorld3d *matter = (world && world->world3d) ? &world->world3d->matter : NULL;
+    if (!matter)
+    {
+        return;
+    }
+    for (int i = 0; i < matter->pending_rebuild_count; i++)
+    {
+        SettleAfterBreak(matter->pending_rebuilds[i]);
+    }
+    matter->pending_rebuild_count = 0;
+}
+
 int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centre, float radius, Vector3d outward, float kick,
                               float severity)
 {
@@ -426,10 +471,10 @@ int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centr
     const BodyBreak context = {.world = world, .parent = &parent, .palette = &palette,
                                .break_count = break_count + 1u, .look = look, .centre = centre, .outward = outward};
     const MatterBreakSink sink = {.context = (void *)&context, .spawn = BodyBreak_Spawn, .particle = BodyBreak_Particle};
-    EntityId debris_ids[MATTER_MAX_DEBRIS_BODIES]; // Registered with the world's ring once the parent is settled
+    EntityId debris_ids[MATTER_MAX_DEBRIS_PER_BREAK]; // Registered with the world's ring once the parent is settled
     int debris_count = 0;
     const int removed_count = MatterBreak_Apply(grid, &palette, local_centre, radius, severity, seed, kick,
-                                                MATTER_MAX_DEBRIS_BODIES, &sink, debris_ids, &debris_count);
+                                                MATTER_MAX_DEBRIS_PER_BREAK, &sink, debris_ids, &debris_count);
     if (removed_count == 0)
     {
         return 0;
@@ -442,11 +487,10 @@ int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centr
     }
     else
     {
-        MatterGrid_Trim(grid);
-        Body3d *rebuilt = World3d_BodyOfId(id, NULL);
-        if (!rebuilt || !MatterBody_Rebuild(rebuilt))
+        // Rebuilt now, or at the end of the matter system's hit loop when it defers rebuilds (once for all its hits).
+        if (!MatterDebris_DeferRebuild(&world->world3d->matter, id))
         {
-            LOG_WARN("MATTER: body %d could not be rebuilt after a break\n", id);
+            SettleAfterBreak(id);
         }
         // One more break: the next is laid out from a new seed (fetched again: attaching the debris' components may
         // have moved the component store).

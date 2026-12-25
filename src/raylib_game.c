@@ -35,6 +35,7 @@
 #include "system/gfx3d.h"          // Gfx3d_Shutdown (the 3D view's shader)
 #include "system/graphics_settings.h" // GraphicsSettings_* (settings.json: MSAA, VSync, FPS cap)
 #include "persistence/scene_io.h"     // SceneIO_RequestLoadLatest (reopen the last save at start-up)
+#include "world/matter_bench.h"       // MatterBench_FrameTestStep (the matter frame test, MATTER_FRAMETEST only)
 #include "system/light_map.h"         // LightMap_Shutdown
 #include "system/bloom.h"             // Bloom_Apply / Bloom_Shutdown
 #include "system/custom_filter.h"     // CustomFilter_Apply / CustomFilter_Shutdown
@@ -294,6 +295,10 @@ int main(void)
     while (!WindowShouldClose()) // Detect window close button or ESC key
     {
         UpdateDrawFrame();
+        if (!MatterBench_FrameTestStep()) // Only with MATTER_FRAMETEST set: the matter frame test, then closes
+        {
+            break;
+        }
     }
 #endif
 

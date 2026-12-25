@@ -39,9 +39,10 @@
 #include "entities/entity_id.h"
 #include "memory/cmemory.h"
 
-// Maximum entities one cell can list. Further occupants are refused (CELL_OCC_FULL).
-#define MAX_CELL_OCCUPANCY 24
-// Initial pool size in blocks (6.9 KB pool + 2 KB table); doubles on demand.
+// Maximum entities one cell can list. Further occupants are refused (CELL_OCC_FULL) and go untracked (no collisions), so it
+// leaves room for a break's debris landing round its object (raised from 24 for that).
+#define MAX_CELL_OCCUPANCY 64
+// Initial pool size in blocks (about 17 KB pool + 2 KB table); doubles on demand.
 #define CELL_OCCUPANCY_INITIAL_BLOCKS 64
 
 // One occupied cell: its dense index plus the entity list. Referenced by block index, never by

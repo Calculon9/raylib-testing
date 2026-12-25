@@ -789,18 +789,19 @@ static bool PaletteHasLooks(const MatterPalette *palette)
     return false;
 }
 
-// A 2D matter entity's CELL LOOKS, over its top (`mtx`: the matrix its top is drawn through, raised to the roof for an
+// A 2D matter entity's TOP, drawn from its cells (`mtx`: the matrix its top is drawn through, raised to the roof for an
 // extruded one): the grid's top faces (MatterGrid_UpdateQuads, direction +z, merged per material) as quads tiled with
 // each material's look texture once per cell (a plain white cell for a look without one), in its colour (the entity's
 // fill colour when it has none), with the per-cell variety from the 2D cell shader. As the 3D view draws a matter body,
-// one material at a time. Nothing when no material has a look, so plain matter looks as it always did.
-static void DrawMatterLook2d(const Newtonoid2d *entity, Matrix3x3 mtx)
+// one material at a time. Drawn from the cells rather than the outline's fill, so the holes show (the entity collides by
+// its cells too). Returns whether it drew (false for an entity that is not 2D matter, which keeps its outline's fill).
+static bool DrawMatterLook2d(const Newtonoid2d *entity, Matrix3x3 mtx)
 {
     const MatterComponent *matter = EntityRegistry_GetMatter(entity->id);
     MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
-    if (!grid || grid->dim_z != 1 || !PaletteHasLooks(&matter->palette))
+    if (!grid || grid->dim_z != 1)
     {
-        return;
+        return false;
     }
     if (!s_matter_cells_shader_tried)
     {
@@ -858,6 +859,23 @@ static void DrawMatterLook2d(const Newtonoid2d *entity, Matrix3x3 mtx)
             EndShaderMode();
         }
     }
+    return true;
+}
+
+// An entity's outline alone (no fill), through `mtx`, `line_width` pixels wide, rim-lit by `light` at `height` (as
+// DrawEntityTop draws it over the fill): for a 2D matter entity, whose top is its cells (DrawMatterLook2d).
+static void DrawEntityOutline(const Newtonoid2d *entity, Matrix3x3 mtx, float line_width, const SceneLight *light,
+                              float height)
+{
+    int vertices_count = (int)entity->surface.surface_vectors.count;
+    if (vertices_count < 3)
+    {
+        return;
+    }
+    vertices_count = (vertices_count > MAX_SHAPE_VERTICES) ? MAX_SHAPE_VERTICES : vertices_count;
+    Vector2d world_vertices[MAX_SHAPE_VERTICES];
+    Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
+    DrawPolygonOutline(world_vertices, vertices_count, mtx, height, light, entity->line_colour, line_width);
 }
 // The material of the cells along the outline edge `a` -> `b` (in the entity's own axes, as the grid): the edge is
 // sampled once per cell along its length, half a cell to each side of it, and the material the most samples land in
@@ -1792,13 +1810,18 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
         if (top->scale > 0.0f)
         {
             Matrix3x3 roof_mtx = RaiseMatrix(body_mtx, height_column, top->height);
-            DrawEntityRoof(entity, WorldRenderer_LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), top->scale, roof_mtx,
-                           line_width, light, item->z + top->height);
-            MaskEmissiveFootprint(entity, top->scale, roof_mtx, emissive);
-            if (top->scale >= 0.999f)
+            // A matter entity's full-size roof is its cells' top (its holes show), outlined; a tapered roof is smaller
+            // than the cells, so it stays the footprint, as does any other entity's.
+            if (top->scale >= 0.999f && DrawMatterLook2d(entity, roof_mtx))
             {
-                DrawMatterLook2d(entity, roof_mtx); // A full-size roof is the cells' top (a tapered one is smaller)
+                DrawEntityOutline(entity, roof_mtx, line_width, light, item->z + top->height);
             }
+            else
+            {
+                DrawEntityRoof(entity, WorldRenderer_LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0),
+                               top->scale, roof_mtx, line_width, light, item->z + top->height);
+            }
+            MaskEmissiveFootprint(entity, top->scale, roof_mtx, emissive);
         }
         // In the geometry editor the selected solid also shows its whole mesh, over the roof so no edge is hidden.
         if (GeometryEditor_ShowsWireframe(entity))
@@ -1809,16 +1832,29 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
         break;
     }
     case ENTITY_DRAW_TEXTURED_POLYGON:
-        DrawEntityTop(entity, WorldRenderer_LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), body_mtx, line_width, light,
-                      item->z);
+        // A matter entity's top is its cells (its holes show), with its outline over them; any other its footprint.
+        if (DrawMatterLook2d(entity, body_mtx))
+        {
+            DrawEntityOutline(entity, body_mtx, line_width, light, item->z);
+        }
+        else
+        {
+            DrawEntityTop(entity, WorldRenderer_LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), body_mtx,
+                          line_width, light, item->z);
+        }
         MaskEmissiveFootprint(entity, 1.0f, body_mtx, emissive);
-        DrawMatterLook2d(entity, body_mtx);
         break;
     case ENTITY_DRAW_POLYGON:
     default:
-        DrawEntityTop(entity, NULL, body_mtx, line_width, light, item->z);
+        if (DrawMatterLook2d(entity, body_mtx))
+        {
+            DrawEntityOutline(entity, body_mtx, line_width, light, item->z);
+        }
+        else
+        {
+            DrawEntityTop(entity, NULL, body_mtx, line_width, light, item->z);
+        }
         MaskEmissiveFootprint(entity, 1.0f, body_mtx, emissive);
-        DrawMatterLook2d(entity, body_mtx);
         break;
     }
 

@@ -838,12 +838,14 @@ bool DetectCollisionPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, i
     }
 
     CollisionResult_SAT collision_result = CheckForCollision_SAT(a, b);
+
+    // Mark the pair seen as soon as SAT has run, touching or not: the test does not depend on the cell, so each other
+    // shared cell would only repeat it. A pair is then processed (SAT, sensor callback) at most once per frame instead
+    // of once per shared cell, which matters for a large entity (a matter plate spans hundreds of cells, and each of
+    // its tests walks its cell boxes).
+    FlatMapInt_InsertOrUpdate(resolved_collisions, obj_pair_hash_key, 1);
     if (!collision_result.is_colliding)
         return false;
-
-    // Mark the pair seen as soon as SAT confirms it, so a pair rejected later by the role-mask test below is
-    // processed (SAT, sensor callback) at most once per frame instead of once per shared cell.
-    FlatMapInt_InsertOrUpdate(resolved_collisions, obj_pair_hash_key, 1);
 
     // Sensors generate gameplay interaction events independently of physical
     // response. A pair with two sensors does not select an entrant, but it may

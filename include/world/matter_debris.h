@@ -18,6 +18,7 @@ removes the oldest debris body. Neither ring is saved (debris bodies are ordinar
 #include "math/cvectors3d.h" // Vector3d
 #define MATTER_MAX_PARTICLES 256     // Particles alive at once per world
 #define MATTER_MAX_DEBRIS_BODIES 32  // Debris bodies a world keeps before the oldest is removed
+#define MATTER_MAX_DEBRIS_PER_BREAK 12 // Debris bodies one break may make (the rest of its fragments go as particles)
 #define MATTER_MAX_HITS 64           // Impacts read from one update (more are dropped)
 #define MATTER_MAX_EXEMPT 8          // Bodies that can be exempt from damage at once
 #define MATTER_PARTICLE_LIFE 2.5f    // Seconds a particle lives
@@ -56,8 +57,14 @@ typedef struct MatterWorld3d
     EntityId debris_bodies[MATTER_MAX_DEBRIS_BODIES]; // A ring of ids, oldest first
     int debris_first;
     int debris_count;
-    MatterHit hits[MATTER_MAX_HITS]; // This update's impacts (MatterSystem_ReadHits)
+    MatterHit hits[MATTER_MAX_HITS]; // Impacts still to apply: this update's, after any carried over (MatterSystem_*)
     int hit_count;
+    // While set (the matter system's hit loop), a broken object's rebuild waits in `pending_rebuilds` for the end of the
+    // loop, so an object hit several times in one update is rebuilt once (MatterBody_RebuildPending and
+    // MatterEntity_RebuildPending).
+    bool defer_rebuilds;
+    EntityId pending_rebuilds[MATTER_MAX_HITS];
+    int pending_rebuild_count;
     MatterExempt exempt[MATTER_MAX_EXEMPT];
     int exempt_count;
 } MatterWorld3d;
@@ -72,6 +79,10 @@ void MatterDebris_PushParticle(MatterWorld3d *matter, const MatterParticle *part
 // oldest debris body is removed from its world (World3d_RemoveBody), which renumbers that world's bodies: a caller holding
 // a Body3d pointer must fetch it again by id.
 void MatterDebris_PushBody(MatterWorld3d *matter, EntityId id);
+// While `defer_rebuilds` is set, note that object `id` waits for its rebuild (once, however often it is noted). True when
+// it is noted (the caller then leaves the rebuild for later); false when rebuilds are not deferred or the list is full
+// (the caller rebuilds it now).
+bool MatterDebris_DeferRebuild(MatterWorld3d *matter, EntityId id);
 // Move the particles on by `dt` seconds under `gravity` (world-local units per second squared): they fall, bounce on the
 // floor (z = half their size) keeping 0.4 of their vertical and 0.7 of their horizontal speed, age, and are dropped at the
 // end of their life. They collide with nothing else, by design.

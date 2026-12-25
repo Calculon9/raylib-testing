@@ -41,6 +41,7 @@
 #include "editor/transform_gizmo.h"   // L: the transform tool's world / local axes
 #include "world/world3d.h"        // 3D worlds: World3d_Update, 3D bodies
 #include "physics/matter_grid.h"  // The matter grid store: its collection and shutdown
+#include "world/matter_entity.h"  // MatterEntity_HoldsPoint (clicks fall through a 2D matter entity's holes)
 #include "world/object_gizmos.h"  // Gizmo_UpdateCollisionMarkers3d
 #include "system/entities/damage_system.h" // DamageSystem_UpdateWorld3d (3D worlds' hits)
 #include "system/entities/matter_system.h" // MatterSystem_ReadHits / UpdateWorld3d (impact damage to matter bodies)
@@ -384,7 +385,8 @@ static Newtonoid2d *FindClosestObjectInCell(World2d *world, OccupancyList occupa
         bool click_in_object = IsPointInPolygon(click_local_coords,
                                                 (Vector2d *)surface.surface_vectors.items,
                                                 vertice_offset,
-                                                surface.surface_vectors.count);
+                                                surface.surface_vectors.count) &&
+                               MatterEntity_HoldsPoint(obj, click_local_coords); // A matter hole takes no click
 
         float click_to_obj_dist_squared = VectorDistanceSquared_2d(click_local_coords, obj->anchor_position);
         if (click_to_obj_dist_squared < shortest_dist_squared && click_in_object)

@@ -39,7 +39,8 @@ struct World2d;
 //     MATTER_FRAGMENT_SIZE * (0.25 + 1.5 * cohesion) * (1.25 - brittleness) / (1 + severity)
 // at the break's centre, growing by up to MATTER_FRAGMENT_GROWTH times that towards the edge of its radius (fine near the
 // hit, coarse further out), each varied by +-half the substance's variation. A fragment of fewer than 4 cells flies off
-// as particles (one per cell), a larger one as a debris body.
+// as particles (one per cell, at most MATTER_MAX_PARTICLES a break, spread evenly; the rest are lost as dust), a larger
+// one as a debris body (at most MATTER_MAX_DEBRIS_PER_BREAK a break; the rest go as particles).
 #define MATTER_FRAGMENT_SIZE 0.4f      // Fragment size (world units) of the default substance under the mildest break
 #define MATTER_FRAGMENT_GROWTH 2.0f    // How much larger fragments are at the edge of the break than at its centre
 #define MATTER_IMPACT_SEVERITY 0.25f   // An impact's severity per multiple of MATTER_HIT_MIN_SPEED above it
@@ -94,4 +95,7 @@ void MatterBody_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip, f
 // reached nothing).
 int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centre, float radius, Vector3d outward,
                               float kick, float severity);
+// Rebuild every body of `world` whose rebuild waited for the end of the matter system's hit loop (MatterWorld3d's
+// defer_rebuilds), each once, and empty the list. Bodies gone since are skipped.
+void MatterBody_RebuildPending(struct World2d *world);
 #endif // MATTER_BODY_H

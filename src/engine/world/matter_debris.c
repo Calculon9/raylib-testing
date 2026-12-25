@@ -68,6 +68,28 @@ void MatterDebris_PushBody(MatterWorld3d *matter, EntityId id)
     matter->debris_bodies[(matter->debris_first + matter->debris_count) % MATTER_MAX_DEBRIS_BODIES] = id;
     matter->debris_count++;
 }
+
+bool MatterDebris_DeferRebuild(MatterWorld3d *matter, EntityId id)
+{
+    if (!matter || !matter->defer_rebuilds)
+    {
+        return false;
+    }
+    // Already waiting: one rebuild covers every break of this update.
+    for (int i = 0; i < matter->pending_rebuild_count; i++)
+    {
+        if (matter->pending_rebuilds[i] == id)
+        {
+            return true;
+        }
+    }
+    if (matter->pending_rebuild_count >= MATTER_MAX_HITS)
+    {
+        return false;
+    }
+    matter->pending_rebuilds[matter->pending_rebuild_count++] = id;
+    return true;
+}
 void MatterDebris_Step(MatterWorld3d *matter, Vector3d gravity, float dt)
 {
     int kept = 0;

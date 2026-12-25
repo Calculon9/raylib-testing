@@ -998,14 +998,29 @@ static void Scene_WriteMatter(SceneWriteCtx *ctx, const void *data)
     int run_length = 0;
     bool first = true;
     // Visited in linear index order (x fastest, then y, then z), as the runs are defined; each run is written as a
-    // (material, length) pair.
+    // (material, length) pair. Where a row crosses an EMPTY or UNIFORM chunk (no per-cell bits), every cell of that row
+    // segment holds the chunk's one material, so the whole segment (up to 16 cells) is taken in one step instead of
+    // cell by cell: most of a large, lightly damaged body is such chunks.
     for (int z = 0; z < grid->dim_z; z++)
     {
         for (int y = 0; y < grid->dim_y; y++)
         {
-            for (int x = 0; x < grid->dim_x; x++)
+            for (int x = 0; x < grid->dim_x;)
             {
-                const int material = MatterGrid_MaterialAt(grid, x, y, z);
+                const MatterChunk *chunk = MatterGrid_ChunkOf(grid, x, y, z);
+                int span = 1;
+                int material;
+                if (!chunk->bits)
+                {
+                    // To the end of the chunk's row, or of the grid's for an edge chunk.
+                    const int chunk_end = (x | MATTER_CHUNK_MASK) + 1;
+                    span = ((chunk_end < grid->dim_x) ? chunk_end : grid->dim_x) - x;
+                    material = chunk->material;
+                }
+                else
+                {
+                    material = MatterGrid_MaterialAt(grid, x, y, z);
+                }
                 if (material != run_material)
                 {
                     SceneWrite_Printf(ctx, first ? "%d,%d" : ",%d,%d", run_material, run_length); // The run that ended
@@ -1013,7 +1028,8 @@ static void Scene_WriteMatter(SceneWriteCtx *ctx, const void *data)
                     run_material = material;
                     run_length = 0;
                 }
-                run_length++;
+                run_length += span;
+                x += span;
             }
         }
     }

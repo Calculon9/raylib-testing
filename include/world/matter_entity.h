@@ -36,9 +36,10 @@ struct MatterWorld3d;
 typedef struct Newtonoid2d Newtonoid2d;
 typedef struct MatterGrid MatterGrid; // Same typedefs as physics/matter_grid.h and physics/collider2d.h (allowed in C11)
 typedef struct Collider2d Collider2d;
-// The collider pieces of one-deep cells (see the module comment): the one hull piece, written to `out` as a custom
-// collider in the grid's frame. False when none can be made (no matter, or a hull the limits refuse).
-bool MatterEntity_BuildCollider(const MatterGrid *grid, Collider2d *out);
+// The collider piece of one-deep cells (see the module comment): the hull of the matter (its extreme corners in 16
+// directions, about their area centroid) as one convex POLYGON piece, written to `out` as a custom collider in the
+// grid's frame. False when it spans no area or the limits refuse it. The 2D counterpart of MatterGrid_HullPiece.
+bool MatterEntity_HullCollider(const MatterGrid *grid, Collider2d *out);
 
 // The 2D matter entity `id` and its world, or NULL (the id is not a 2D entity with a MatterComponent).
 Newtonoid2d *MatterEntity_Get(EntityId id, struct World2d **out_world);
@@ -75,6 +76,10 @@ int MatterEntity_PaintAt(EntityId id, Vector2d point, float radius_cells, int ma
 // cell nearest the point (MatterBreak_StruckSubstance), as a 3D body's (MatterBody_SurfaceAt). 1 and 1 for an entity
 // that is not matter.
 void MatterEntity_SurfaceAt(const Newtonoid2d *entity, Vector2d point, float *out_grip, float *out_bounce);
+// Whether the world-frame `point` is on `entity`'s matter: false only for a matter entity whose cell under the point is
+// empty (a hole or dent its outline still covers) or outside its cells. True for an entity that is not matter, so
+// picking can test the outline first and then this.
+bool MatterEntity_HoldsPoint(const Newtonoid2d *entity, Vector2d point);
 
 // The debris store of a 2D world (World2d.matter2d), made on first use when `create` (NULL when it does not exist and
 // `create` is false, or memory runs out).
@@ -91,5 +96,8 @@ struct MatterWorld3d *MatterEntity_Debris(struct World2d *world, bool create);
 // by the caller is stale afterwards. Returns the number of cells removed (0: not matter, or the break reached nothing).
 int MatterEntity_RemoveInRadius(struct World2d *world, EntityId id, Vector2d centre, float radius, Vector2d outward,
                                 float kick, float severity);
+// Rebuild every matter entity of `world` whose rebuild waited for the end of the matter system's hit loop (its debris
+// store's defer_rebuilds), each once, and empty the list. Entities gone since are skipped.
+void MatterEntity_RebuildPending(struct World2d *world);
 
 #endif // MATTER_ENTITY_H

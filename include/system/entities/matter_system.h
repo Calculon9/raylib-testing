@@ -18,9 +18,15 @@
 struct World2d;
 // Read the touch events of the 3D world's last update into its list of hits (a begin touch with a closing speed of at
 // least MATTER_HIT_MIN_SPEED on a matter body that is not exempt, one hit per damaged body; a body-body touch can damage
-// both). Hits beyond MATTER_MAX_HITS are dropped. Replaces the previous list.
+// both). They join the hits still waiting from the last update (see MATTER_HIT_BUDGET_SECONDS); hits beyond
+// MATTER_MAX_HITS are dropped.
 void MatterSystem_ReadHits(struct World2d *world);
-// Apply the hits read by MatterSystem_ReadHits, then step the world's particles by `dt` seconds under the world's gravity.
+// Time one update may spend applying hits (MatterSystem_UpdateWorld3d / _UpdateWorld2d). The hits are applied in order
+// until it is spent (always at least one); the rest wait for the next update, so a burst of impacts is spread over a
+// few frames instead of stalling one. Each object broken in the update is rebuilt once, after its hits.
+#define MATTER_HIT_BUDGET_SECONDS 0.004
+// Apply the hits read by MatterSystem_ReadHits within MATTER_HIT_BUDGET_SECONDS (the rest wait for the next update), each
+// broken body rebuilt once at the end, then step the world's particles by `dt` seconds under the world's gravity.
 // For a hit: with m the touch's effective mass and v its speed, the energy 0.5 m v^2 over the substance's hardness times a
 // cell's volume is the number of cells' worth of matter N (below 1 removes nothing), and the radius is
 // cell_size * cbrt(3N / 4pi) * (1 + MATTER_SHATTER_GAIN * brittleness), at most MATTER_MAX_RADIUS_CELLS cells; the centre is

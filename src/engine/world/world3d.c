@@ -2861,6 +2861,20 @@ bool World3d_RayCastStatic(const struct World2d *world, Ray3d ray, float max_t, 
     return hit;
 }
 
+// Where `ray` first meets a cell of `grid`, the cells of the matter body `body`: the ray is turned into the body's axes
+// (the grid's frame) and walked through the cells, so it passes through holes the hull would stop at.
+static bool RayHitsCells(const Body3d *body, const MatterGrid *grid, Ray3d ray, float *out_t)
+{
+    const Basis3d axes = Quaternion_ToBasis(body->orientation);
+    const Vector3d from_body = VectorDiff_3d(ray.origin, body->position);
+    // Projecting onto the orthonormal axes turns both vectors without scaling them, so t keeps its meaning.
+    const Vector3d origin = {VectorDot_3d(from_body, axes.basis_u), VectorDot_3d(from_body, axes.basis_v),
+                             VectorDot_3d(from_body, axes.basis_w)};
+    const Vector3d direction = {VectorDot_3d(ray.direction, axes.basis_u), VectorDot_3d(ray.direction, axes.basis_v),
+                                VectorDot_3d(ray.direction, axes.basis_w)};
+    return MatterGrid_RayCast(grid, origin, direction, INFINITY, out_t);
+}
+
 int World3d_RayCastPieces(const Body3d *body, Ray3d ray, float *out_t)
 {
     int best = -1;
@@ -2874,6 +2888,23 @@ int World3d_RayCastPieces(const Body3d *body, Ray3d ray, float *out_t)
         {
             best_t = t;
             best = p;
+        }
+    }
+    // A matter body is hit where its cells are, not its hull (which fills holes and dents, and can sit a little inside
+    // the outermost cells). The hull piece is still the piece reported, as the editors pick pieces.
+    const MatterGrid *cells = body ? CellsOf(body) : NULL;
+    if (cells)
+    {
+        float t = 0.0f;
+        if (!RayHitsCells(body, cells, ray, &t))
+        {
+            return -1;
+        }
+        best_t = t;
+        best = (best >= 0) ? best : 0;
+        if (body->piece_count <= 0)
+        {
+            return -1;
         }
     }
     if (best >= 0 && out_t)

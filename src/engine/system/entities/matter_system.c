@@ -15,6 +15,7 @@
 #include "world/contact_cache.h"  // A 2D world's contacts (their closing speeds are the hits)
 #include "world/universe.h"       // A 2D entity by id
 #include "physics/newtonoid.h"    // WakeUp (a blasted 2D entity)
+#include "raylib.h"               // GetTime (the hits' time budget)
 static void AgeExemptions(MatterWorld3d *matter, float dt); // Defined with the 2D step below
 // Whether the body `id` is exempt from damage right now.
 static bool IsExempt(const MatterWorld3d *matter, EntityId id)
@@ -52,7 +53,7 @@ void MatterSystem_ReadHits(World2d *world)
     {
         return;
     }
-    w->matter.hit_count = 0;
+    // New hits go after any carried over from the last update (MatterSystem_UpdateWorld3d's budget).
     int event_count = 0;
     const World3dEvent *events = World3d_Events(w, &event_count);
     for (int i = 0; i < event_count; i++)
@@ -108,6 +109,32 @@ static void ApplyHit(World2d *world, const MatterHit *hit)
     MatterBody_RemoveInRadius(world, hit->body, centre, radius, hit->normal, MATTER_DEBRIS_KICK * hit->impact_speed,
                               severity);
 }
+// Apply the store's hits in order with `apply` until MATTER_HIT_BUDGET_SECONDS of this update have been spent (at least
+// one, so the hits always move on). Returns how many were applied. A hit applied an update late lands where the contact
+// was then, which a frame or two of motion does not show.
+static int ApplyHitsWithinBudget(World2d *world, MatterWorld3d *store, void (*apply)(World2d *, const MatterHit *))
+{
+    const double start = GetTime();
+    int applied = 0;
+    while (applied < store->hit_count && (applied == 0 || GetTime() - start < MATTER_HIT_BUDGET_SECONDS))
+    {
+        apply(world, &store->hits[applied]);
+        applied++;
+    }
+    return applied;
+}
+
+// Drop the first `applied` hits of the store, keeping the rest (in order) for the next update.
+static void CarryHits(MatterWorld3d *store, int applied)
+{
+    const int left = store->hit_count - applied;
+    for (int i = 0; i < left; i++)
+    {
+        store->hits[i] = store->hits[applied + i];
+    }
+    store->hit_count = (left > 0) ? left : 0;
+}
+
 void MatterSystem_UpdateWorld3d(World2d *world, float dt)
 {
     World3d *w = world ? world->world3d : NULL;
@@ -117,13 +144,13 @@ void MatterSystem_UpdateWorld3d(World2d *world, float dt)
     }
     MatterWorld3d *matter = &w->matter;
     AgeExemptions(matter, dt); // Exemptions run down; the spent ones leave the list
-    // The hits (each fetches its body again by id: a removal renumbers the bodies). Applying one can push into the debris
-    // ring, which does not touch the hit list.
-    for (int i = 0; i < matter->hit_count; i++)
-    {
-        ApplyHit(world, &matter->hits[i]);
-    }
-    matter->hit_count = 0;
+    // The hits (each fetches its body again by id: a removal renumbers the bodies), within the frame's budget, each
+    // broken body rebuilt once at the end. Applying one can push into the debris ring, which does not touch the hit list.
+    matter->defer_rebuilds = true;
+    const int applied = ApplyHitsWithinBudget(world, matter, ApplyHit);
+    matter->defer_rebuilds = false;
+    MatterBody_RebuildPending(world);
+    CarryHits(matter, applied);
     // The particles fall under the world's gravity (the 3D world's pull: x, in-plane y, and height down).
     MatterDebris_Step(matter, (Vector3d){w->gravity_x, world->gravity, -world->height_gravity}, dt);
 }
@@ -151,11 +178,8 @@ void MatterSystem_ReadHits2d(World2d *world)
     {
         return;
     }
+    // New hits go after any carried over from the last update (MatterSystem_UpdateWorld2d's budget).
     MatterWorld3d *store = MatterEntity_Debris(world, false);
-    if (store)
-    {
-        store->hit_count = 0;
-    }
     const ContactCache *cache = &world->contact_cache;
     for (int i = 0; i < cache->count; i++)
     {
@@ -254,12 +278,13 @@ void MatterSystem_UpdateWorld2d(World2d *world, float dt)
         return;
     }
     AgeExemptions(store, dt);
-    // The hits (each fetches its entity again by id: a break adds entities and may delete one).
-    for (int i = 0; i < store->hit_count; i++)
-    {
-        ApplyHit2d(world, &store->hits[i]);
-    }
-    store->hit_count = 0;
+    // The hits (each fetches its entity again by id: a break adds entities and may delete one), within the frame's
+    // budget, each broken entity rebuilt once at the end.
+    store->defer_rebuilds = true;
+    const int applied = ApplyHitsWithinBudget(world, store, ApplyHit2d);
+    store->defer_rebuilds = false;
+    MatterEntity_RebuildPending(world);
+    CarryHits(store, applied);
     // The particles: across the plane under its gravity (a side view's), and down to the ground under its height's.
     MatterDebris_Step(store, (Vector3d){0.0f, world->gravity, -world->height_gravity}, dt);
 }

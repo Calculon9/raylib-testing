@@ -389,6 +389,10 @@ bool MatterGrid_SetMaterial(MatterGrid *grid, int x, int y, int z, int material)
     chunk->count = (uint16_t)after;
     grid->solid_count += delta;
     grid->revision++;
+    if (delta > 0)
+    {
+        grid->hull_known = false; // A cell gained matter: it may reach further than the remembered hull
+    }
     MarkCachesDirty(grid, x, y, z, delta != 0);
     return true;
 }
@@ -616,6 +620,15 @@ bool MatterGrid_Trim(MatterGrid *grid)
     grid->dim_z = copy->dim_z;
     grid->origin = copy->origin;
     grid->revision++;
+    // The remembered hull cells move with the cells (the box now starts at `low`); every one is inside it, as it holds
+    // matter, or the hull is no longer known anyway.
+    for (int d = 0; grid->hull_known && d < 14; d++)
+    {
+        for (int a = 0; a < 3; a++)
+        {
+            grid->hull_cells[d][a] -= low[a];
+        }
+    }
     copy->chunks = NULL; // Handed over: the copy is freed without them
     MatterGrid_Release(copy_id);
     return true;
@@ -1008,9 +1021,9 @@ static void CellsToBytes(const MatterGrid *grid, unsigned char *out)
     }
 }
 
-// The one convex piece for matter too ragged for BODY3D_MAX_PIECES boxes: the hull of the matter's extreme cell corners
-// in 14 directions (the six axes, the eight diagonals), written to *out_piece. False when the corners span no volume
-// or the solid store is out of memory.
+// The matter's one convex piece (MatterGrid_HullPiece, and the bake's fallback): the hull of the matter's extreme cell
+// corners in 14 directions (the six axes, the eight diagonals), written to *out_piece. False when the corners span no
+// volume or the solid store is out of memory.
 static bool HullPiece(const MatterGrid *grid, Body3dPiece *out_piece)
 {
     static const float directions[14][3] = {{1, 0, 0},  {-1, 0, 0}, {0, 1, 0},  {0, -1, 0}, {0, 0, 1},
@@ -1097,6 +1110,16 @@ static bool HullPiece(const MatterGrid *grid, Body3dPiece *out_piece)
     {
         return false;
     }
+    // Remember the 14 cells the hull came from (MatterGrid_HullStillHolds). This is a cache of what the cells already
+    // say, not a change to them, so it is written through a cast on the otherwise read-only grid.
+    MatterGrid *memo = (MatterGrid *)grid;
+    for (int d = 0; d < 14; d++)
+    {
+        memo->hull_cells[d][0] = best_index[d] % grid->dim_x;
+        memo->hull_cells[d][1] = (best_index[d] / grid->dim_x) % grid->dim_y;
+        memo->hull_cells[d][2] = best_index[d] / (grid->dim_x * grid->dim_y);
+    }
+    memo->hull_known = true;
     // The corners are in the body's axes, so the piece sits at the origin; Body3d_Make centres it on its own centre.
     *out_piece = (Body3dPiece){.shape = BODY3D_SHAPE_CONVEX, .convex = solid, .orientation = IDENTITY_QUATERNION};
     return true;
@@ -1124,6 +1147,21 @@ bool MatterGrid_HullPiece(const MatterGrid *grid, Body3dPiece *out_piece)
 {
     return grid && grid->solid_count > 0 && HullPiece(grid, out_piece);
 }
+bool MatterGrid_HullStillHolds(const MatterGrid *grid)
+{
+    if (!grid || !grid->hull_known)
+    {
+        return false;
+    }
+    for (int d = 0; d < 14; d++)
+    {
+        if (!MatterGrid_IsSolid(grid, grid->hull_cells[d][0], grid->hull_cells[d][1], grid->hull_cells[d][2]))
+        {
+            return false; // A furthest cell went: the hull may have moved in that direction
+        }
+    }
+    return true;
+}
 
 int MatterGrid_BakePieces(const MatterGrid *grid, Body3dPiece out_pieces[BODY3D_MAX_PIECES])
 {
@@ -1148,6 +1186,91 @@ int MatterGrid_BakePieces(const MatterGrid *grid, Body3dPiece out_pieces[BODY3D_
     }
     // Too ragged for boxes: the one convex piece.
     return HullPiece(grid, &out_pieces[0]) ? 1 : 0;
+}
+
+bool MatterGrid_RayCast(const MatterGrid *grid, Vector3d origin, Vector3d direction, float max_t, float *out_t)
+{
+    if (!grid || grid->solid_count <= 0 || !(max_t >= 0.0f))
+    {
+        return false;
+    }
+    // The ray in cell units, measured from cell (0, 0, 0)'s minimum corner. Dividing both the origin and the direction
+    // by the cell size keeps t meaning the same point, so the t found here is the caller's t.
+    const float inv = 1.0f / grid->cell_size;
+    const float p[3] = {(origin.x - grid->origin.x) * inv, (origin.y - grid->origin.y) * inv, (origin.z - grid->origin.z) * inv};
+    const float d[3] = {direction.x * inv, direction.y * inv, direction.z * inv};
+    const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
+
+    // Clip t to the grid's box (the slab test on each axis): the walk only runs where the ray is inside it.
+    float t_in = 0.0f;
+    float t_out = max_t;
+    for (int a = 0; a < 3; a++)
+    {
+        if (fabsf(d[a]) <= 1e-12f)
+        {
+            if (p[a] < 0.0f || p[a] > (float)dims[a])
+            {
+                return false; // Parallel to this axis's slab and outside it
+            }
+            continue;
+        }
+        const float t0 = (0.0f - p[a]) / d[a];
+        const float t1 = ((float)dims[a] - p[a]) / d[a];
+        t_in = fmaxf(t_in, fminf(t0, t1));
+        t_out = fminf(t_out, fmaxf(t0, t1));
+    }
+    if (t_in > t_out)
+    {
+        return false; // Misses the box, or meets it beyond max_t
+    }
+
+    // Grid traversal (Amanatides and Woo): start in the cell where the ray enters the box, then step into whichever
+    // neighbour's shared face the ray crosses first. next[a] is the t of the next face crossing along axis a, and
+    // delta[a] the t one whole cell takes along it.
+    int cell[3], step[3];
+    float next[3], delta[3];
+    for (int a = 0; a < 3; a++)
+    {
+        const int c = (int)floorf(p[a] + (d[a] * t_in));
+        cell[a] = (c < 0) ? 0 : ((c >= dims[a]) ? dims[a] - 1 : c); // Clamp: rounding at the entry face
+        step[a] = (d[a] > 0.0f) ? 1 : -1;
+        if (fabsf(d[a]) <= 1e-12f)
+        {
+            next[a] = INFINITY;
+            delta[a] = INFINITY;
+        }
+        else
+        {
+            const float face = (float)(cell[a] + ((d[a] > 0.0f) ? 1 : 0));
+            next[a] = (face - p[a]) / d[a];
+            delta[a] = fabsf(1.0f / d[a]);
+        }
+    }
+    float t = t_in;
+    for (;;)
+    {
+        if (MatterGrid_CellAt(grid, cell[0], cell[1], cell[2]))
+        {
+            if (out_t)
+            {
+                *out_t = t;
+            }
+            return true;
+        }
+        // The axis whose face comes first.
+        const int a = (next[0] < next[1]) ? ((next[0] < next[2]) ? 0 : 2) : ((next[1] < next[2]) ? 1 : 2);
+        t = next[a];
+        if (t > t_out)
+        {
+            return false; // Left the box (or passed max_t) through empty cells only
+        }
+        cell[a] += step[a];
+        if (cell[a] < 0 || cell[a] >= dims[a])
+        {
+            return false;
+        }
+        next[a] += delta[a];
+    }
 }
 
 // The exposed faces of a FULL chunk whose cells are lo .. hi - 1: only its six sides can have any, and each side is

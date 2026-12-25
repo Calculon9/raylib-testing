@@ -18,9 +18,13 @@ MATTER BENCHMARK MODULE (implementation)
 #include "physics/matter_grid.h"
 #include "raylib.h"             // GetTime (a high-resolution clock)
 #include "world/matter_body.h"   // MATTER_MAX_RADIUS_CELLS / MATTER_BLAST_SEVERITY (the break-path timing)
-#include "world/matter_entity.h" // MatterEntity_BuildCollider (a 2D matter entity's hull)
+#include "world/matter_entity.h" // MatterEntity_HullCollider (a 2D matter entity's hull)
 #include "world/world_internal.h" // CheckForCollision_SAT (the 2D cell collision check)
-#include "world/world.h"         // World2d (the host of the headless 3D world in the pile test)
+#include "world/world.h"         // World2d (the host of the headless 3D world in the pile test), AddObjectToWorld
+#include "world/universe.h"      // G_Universe (the frame test's worlds)
+#include "editor/undo.h"         // Undo_NoteEdit (the frame test blasts as the Blast tool does)
+#include "system/command_system.h"         // EnqueueDeleteEntity (the frame test's clean-up)
+#include "system/entities/matter_system.h" // MatterSystem_Blast
 #include "world/world3d.h"       // World3d_AttachToWorld / World3d_Update (the pile test)
 #include "world/matter_break.h"
 
@@ -153,6 +157,108 @@ static void CheckSplit(void)
     const bool ok = removed > 0 && (left * 2) + removed == 41 * 3 * 3 && counted.particles == removed + left;
     BenchPrint("MATTER BENCH: split check: %s (%d removed, %d left, %d particles)\n", ok ? "ok" : "FAILED", removed,
                grid->solid_count, counted.particles);
+    MatterGrid_Release(id);
+}
+
+// Correctness check of the split floods (SettleByFloods): a square ring 41 x 41 cells across, 3 cells thick and 3 deep.
+// Cut once through one side, the two ends join the long way round, far beyond the box round the hole, so nothing may
+// leave. Cut again through the opposite side, it falls in two equal halves: one stays and the other flies (as particles,
+// the sink refusing new objects). Logs ok or FAILED.
+static void CheckRing(void)
+{
+    const MatterGridId id = MatterGrid_Create(41, 41, 3, 0.1f, (Vector3d){0.0f, 0.0f, 0.0f});
+    MatterGrid *grid = MatterGrid_Get(id);
+    if (!grid)
+    {
+        BenchPrint("MATTER BENCH: ring split check: no memory\n");
+        return;
+    }
+    for (int z = 0; z < 3; z++)
+    {
+        for (int y = 0; y < 41; y++)
+        {
+            for (int x = 0; x < 41; x++)
+            {
+                MatterGrid_Set(grid, x, y, z, x < 3 || x > 37 || y < 3 || y > 37);
+            }
+        }
+    }
+    const int total = grid->solid_count;
+    Substance substance = Substance_Default();
+    substance.brittleness = 0.0f; // Smooth edges and no loose cells, as CheckSplit
+    substance.cohesion = 1.0f;
+    const MatterPalette palette = MatterPalette_Single(substance);
+    BenchSink counted = {0};
+    const MatterBreakSink sink = {.context = &counted, .spawn = BenchSpawn, .particle = BenchParticle};
+    EntityId debris[1];
+    int debris_count = 0;
+    // The middle of the bottom side (x 20, y 0 .. 2), then of the top side (y 38 .. 40): each ball of 1.45 cells takes
+    // that side's middle slice whole.
+    const float s = grid->cell_size;
+    const int first = MatterBreak_Apply(grid, &palette, (Vector3d){20.5f * s, 1.5f * s, 1.5f * s}, 1.45f * s, 0.0f, 0u,
+                                        0.0f, 0, &sink, debris, &debris_count);
+    const bool whole = first > 0 && grid->solid_count == total - first && counted.particles == first;
+    const int after_first = grid->solid_count;
+    const int particles_first = counted.particles;
+    const int second = MatterBreak_Apply(grid, &palette, (Vector3d){20.5f * s, 39.5f * s, 1.5f * s}, 1.45f * s, 0.0f, 0u,
+                                         0.0f, 0, &sink, debris, &debris_count);
+    // The second cut leaves two mirror halves: one stays, the other (as many cells) left the grid with the cut, as
+    // particles (thinned to MATTER_MAX_PARTICLES a break, so only their presence is checked).
+    const int left = grid->solid_count;
+    const bool halves = second > 0 && (left * 2) + second == after_first && counted.particles > particles_first;
+    BenchPrint("MATTER BENCH: ring split check: %s (one cut: %s; two cuts: %d left of %d)\n", (whole && halves) ? "ok" : "FAILED",
+               whole ? "whole" : "SPLIT", left, after_first - second);
+    MatterGrid_Release(id);
+}
+
+// Correctness check of the remembered hull (MatterGrid_HullStillHolds, which lets a rebuild keep a body's hull): on a
+// full 10 x 10 x 10 grid with a hull made, removing an inner cell keeps it; trimming the grid after emptying its
+// x = 0 layer (no extreme cell there once the hull is remade) keeps it too; removing a corner cell (furthest along a
+// diagonal) drops it; adding a cell drops it. Logs ok or FAILED.
+static void CheckHullMemo(void)
+{
+    const MatterGridId id = MatterGrid_Create(10, 10, 10, 0.1f, (Vector3d){0.0f, 0.0f, 0.0f});
+    MatterGrid *grid = MatterGrid_Get(id);
+    if (!grid)
+    {
+        BenchPrint("MATTER BENCH: hull memo check: no memory\n");
+        return;
+    }
+    for (int z = 0; z < 10; z++)
+    {
+        for (int y = 0; y < 10; y++)
+        {
+            for (int x = 0; x < 10; x++)
+            {
+                MatterGrid_Set(grid, x, y, z, true);
+            }
+        }
+    }
+    Body3dPiece piece;
+    const bool made = MatterGrid_HullPiece(grid, &piece);
+    MatterGrid_Set(grid, 5, 5, 5, false); // Inside: no direction's furthest cell
+    const bool inner_kept = MatterGrid_HullStillHolds(grid);
+    // Empty the x = 0 layer and trim: the hull must be remade (its -x cells went), then trimming shifts the cells.
+    for (int z = 0; z < 10; z++)
+    {
+        for (int y = 0; y < 10; y++)
+        {
+            MatterGrid_Set(grid, 0, y, z, false);
+        }
+    }
+    const bool layer_dropped = !MatterGrid_HullStillHolds(grid);
+    MatterGrid_HullPiece(grid, &piece);
+    MatterGrid_Trim(grid);
+    const bool trim_kept = grid->dim_x == 9 && MatterGrid_HullStillHolds(grid);
+    MatterGrid_Set(grid, 8, 9, 9, false); // The corner furthest along (+x, +y, +z) after the trim
+    const bool corner_dropped = !MatterGrid_HullStillHolds(grid);
+    MatterGrid_HullPiece(grid, &piece);
+    MatterGrid_Set(grid, 4, 5, 5, true); // Gains matter (refilling the hole, one cell lower in x after the trim)
+    const bool added_dropped = !MatterGrid_HullStillHolds(grid);
+    const bool ok = made && inner_kept && layer_dropped && trim_kept && corner_dropped && added_dropped;
+    BenchPrint("MATTER BENCH: hull memo check: %s (inner %s, layer %s, trim %s, corner %s, added %s)\n", ok ? "ok" : "FAILED",
+               inner_kept ? "kept" : "DROPPED", layer_dropped ? "dropped" : "KEPT", trim_kept ? "kept" : "DROPPED",
+               corner_dropped ? "dropped" : "KEPT", added_dropped ? "dropped" : "KEPT");
     MatterGrid_Release(id);
 }
 
@@ -340,14 +446,14 @@ static void BreakRepeatedly(MatterGrid *grid, const MatterPalette *palette, int 
 }
 
 // A matter object's collider work after a change, as the game does it: its hull piece (a 3D grid's MatterGrid_HullPiece,
-// written to *out_piece when given; a one-deep grid's 2D hull, MatterEntity_BuildCollider), then the collision boxes of
+// written to *out_piece when given; a one-deep grid's 2D hull, MatterEntity_HullCollider), then the collision boxes of
 // every chunk brought up to date (only the dirty ones are rebuilt; all of them the first time). Returns the number of
 // collision boxes over all chunks, or 0 when the hull cannot be made.
 static int CellCollider(MatterGrid *grid, Body3dPiece *out_piece)
 {
     static Collider2d hull2d; // Large: kept off the stack
     Body3dPiece hull3d;
-    const bool hull = (grid->dim_z == 1) ? MatterEntity_BuildCollider(grid, &hull2d)
+    const bool hull = (grid->dim_z == 1) ? MatterEntity_HullCollider(grid, &hull2d)
                                          : MatterGrid_HullPiece(grid, out_piece ? out_piece : &hull3d);
     if (!hull)
     {
@@ -629,6 +735,15 @@ static void CheckCellCollision(void)
     BenchPrint("MATTER BENCH: cell collision check: %s (through the holes: ball %.2f, box %.2f; on the slab: ball %.2f, "
                "box %.2f)\n",
                ok ? "ok" : "FAILED", z[0], z[1], z[2], z[3]);
+    // Ray casts by cells (picking): straight down from z 5, one through the first hole's centre (it must miss the
+    // slab) and one over the solid part (it must meet the slab's top, z 1.2, at t 3.8).
+    float t_solid = -1.0f;
+    const Vector3d down = {0.0f, 0.0f, -1.0f};
+    const bool hole_clear = all && World3d_RayCastPieces(&bodies[0], (Ray3d){{9.6f, 10.0f, 5.0f}, down}, NULL) < 0;
+    const bool solid_hit = all && World3d_RayCastPieces(&bodies[0], (Ray3d){{10.55f, 9.7f, 5.0f}, down}, &t_solid) >= 0;
+    const bool rays_ok = hole_clear && solid_hit && fabsf(t_solid - 3.8f) < 0.01f;
+    BenchPrint("MATTER BENCH: cell ray check: %s (through the hole: %s; on the slab: t %.3f)\n", rays_ok ? "ok" : "FAILED",
+               hole_clear ? "clear" : "hit", t_solid);
     World3d_Destroy(&host.world3d);
     MatterGrid_Release(slab_id);
 }
@@ -688,6 +803,10 @@ static void CheckCellCollision2d(void)
                "depth %.3f)\n",
                ok ? "ok" : "FAILED", inside.is_colliding ? "touches" : "clear", hole_edge.penetration_depth,
                top_edge.penetration_depth);
+    // Picking by cells: a point in the hole is not on the matter, one on the solid part is.
+    const bool pick_ok = !MatterEntity_HoldsPoint(&matter, (Vector2d){0.6f, 1.0f}) &&
+                         MatterEntity_HoldsPoint(&matter, (Vector2d){1.5f, 1.5f});
+    BenchPrint("MATTER BENCH: 2D cell pick check: %s\n", pick_ok ? "ok" : "FAILED");
     EntityRegistry_ReleaseId(id);
     MatterGrid_Release(slab_id);
 }
@@ -870,6 +989,8 @@ bool MatterBench_RunIfRequested(void)
         RunCase(&cases[i]);
     }
     CheckSplit();
+    CheckRing();
+    CheckHullMemo();
     CheckMaterials();
     // Colliders of broken matter (the hull and the first build of every chunk's collision boxes).
     static const BenchCase ragged[] = {
@@ -897,5 +1018,469 @@ bool MatterBench_RunIfRequested(void)
     }
     BenchPrint("MATTER BENCH: done\n");
     fflush(stdout); // The lines reach a redirected log before the game is closed
+    return true;
+}
+
+// ---- Frame test (MatterBench_FrameTestStep) --------------------------------------------------------------------------
+
+// Frames the scene is given to load and settle before the test starts, and the length of each phase of an object.
+#define FRAME_TEST_WAIT 240
+#define FRAME_TEST_REST 60
+#define FRAME_TEST_IMPACTS 180
+#define FRAME_TEST_BLASTS 180
+#define FRAME_TEST_CLEANUP 30
+// Frames between two thrown objects, and between two blasts.
+#define FRAME_TEST_THROW_EVERY 30
+#define FRAME_TEST_BLAST_EVERY 45
+// Most bodies or entities a world's snapshot of ids holds (WORLD3D_MAX_BODIES).
+#define FRAME_TEST_MAX_IDS 4096
+
+// One object of the frame test, at `cell` size: a `size` x `size` x `size` / 2 block in the 3D world, or a `size` x
+// `size` plate in the 2D world.
+typedef struct FrameTestCase
+{
+    bool is_3d;
+    float cell;
+    float size;
+} FrameTestCase;
+
+// The frame times of one phase.
+typedef struct FrameStats
+{
+    double total, slowest;
+    int frames, over_20ms, over_33ms;
+} FrameStats;
+
+typedef enum FrameTestPhase
+{
+    FRAME_PHASE_WAIT,
+    FRAME_PHASE_REST,
+    FRAME_PHASE_IMPACTS,
+    FRAME_PHASE_BLASTS,
+    FRAME_PHASE_CLEANUP,
+    FRAME_PHASE_DONE
+} FrameTestPhase;
+
+// The test's state across frames. The worlds are kept by id and fetched again each frame.
+static struct
+{
+    bool asked, checked;
+    FrameTestPhase phase;
+    int phase_frame;
+    int case_index;
+    EntityId world_3d, world_2d;
+    EntityId target;   // The matter object of the current case
+    char name[48];     // Its description in the log
+    FrameStats stats;
+    int picks, picks_ok, picks_deeper; // The blast phase's pick checks (FrameTest_CheckPick)
+    double undo_slowest, blast_slowest; // The blast phase's slowest undo step and blast call, in seconds
+    int snapshot_count; // Ids in the world before the case (what is not among them is removed afterwards)
+    EntityId snapshot[FRAME_TEST_MAX_IDS];
+} g_frame_test;
+
+static const FrameTestCase kFrameTestCases[] = {
+    {true, 0.1f, 2.0f},   {true, 0.05f, 2.0f},  {true, 0.025f, 2.0f}, {true, 0.0156f, 2.0f},
+    {false, 0.05f, 3.0f}, {false, 0.02f, 3.0f}, {false, 0.01f, 3.0f}, {false, 0.01f, 6.0f}, {false, 0.01f, 10.0f},
+};
+#define FRAME_TEST_CASE_COUNT ((int)(sizeof kFrameTestCases / sizeof kFrameTestCases[0]))
+
+// Log a phase's frame times and start the next phase's afresh.
+static void FrameTest_EndPhase(const char *phase)
+{
+    const FrameStats *s = &g_frame_test.stats;
+    BenchPrint("MATTER FRAME: %-24s %-8s mean %6.2f ms, slowest %6.2f ms, %3d of %3d frames over 20 ms, %3d over 33 ms\n",
+               g_frame_test.name, phase, s->frames ? (s->total * 1000.0) / s->frames : 0.0, s->slowest * 1000.0,
+               s->over_20ms, s->frames, s->over_33ms);
+    if (g_frame_test.picks > 0)
+    {
+        BenchPrint("MATTER FRAME: %-24s pick     %s: %d of %d rays met the cells right, %d into the crater\n",
+                   g_frame_test.name, (g_frame_test.picks_ok == g_frame_test.picks) ? "ok" : "FAILED",
+                   g_frame_test.picks_ok, g_frame_test.picks, g_frame_test.picks_deeper);
+        BenchPrint("MATTER FRAME: %-24s slowest undo step %.2f ms, slowest blast call %.2f ms\n", g_frame_test.name,
+                   g_frame_test.undo_slowest * 1000.0, g_frame_test.blast_slowest * 1000.0);
+    }
+    g_frame_test.undo_slowest = g_frame_test.blast_slowest = 0.0;
+    g_frame_test.stats = (FrameStats){0};
+    g_frame_test.picks = g_frame_test.picks_ok = g_frame_test.picks_deeper = 0;
+}
+
+// Pick the scene's 3D world (the one with the largest floor) and 2D world (the non-root one with the most entities).
+static void FrameTest_FindWorlds(void)
+{
+    int best_floor = -1, best_objects = -1;
+    for (int i = 0; i < Universe_GetWorldCount(&G_Universe); i++)
+    {
+        const EntityId id = Universe_GetWorldIdByIndex(&G_Universe, i);
+        World2d *world = Universe_GetWorldById(&G_Universe, id);
+        if (!world || Universe_IsRootWorldId(&G_Universe, id))
+        {
+            continue;
+        }
+        const int floor = world->grid_space.space.columns * world->grid_space.space.rows;
+        if (world->kind == WORLD_KIND_3D && world->world3d && floor > best_floor)
+        {
+            best_floor = floor;
+            g_frame_test.world_3d = id;
+        }
+        else if (world->kind == WORLD_KIND_2D && (int)world->objects.count > best_objects)
+        {
+            best_objects = (int)world->objects.count;
+            g_frame_test.world_2d = id;
+        }
+    }
+    BenchPrint("MATTER FRAME: 3D world %d, 2D world %d\n", (int)g_frame_test.world_3d, (int)g_frame_test.world_2d);
+}
+
+// The ids now in `world` (its bodies in 3D, its entities in 2D), written to `out`; returns how many.
+static int FrameTest_IdsOf(const World2d *world, EntityId *out)
+{
+    int count = 0;
+    if (world->kind == WORLD_KIND_3D)
+    {
+        for (int i = 0; i < World3d_BodyCount(world->world3d) && count < FRAME_TEST_MAX_IDS; i++)
+        {
+            out[count++] = World3d_Bodies(world->world3d)[i].id;
+        }
+        return count;
+    }
+    const Newtonoid2d *objects = (const Newtonoid2d *)world->objects.items;
+    for (int i = 0; i < (int)world->objects.count && count < FRAME_TEST_MAX_IDS; i++)
+    {
+        out[count++] = objects[i].id;
+    }
+    return count;
+}
+
+// The world's middle (on its floor's grid), in its own units.
+static Vector2d FrameTest_Middle(const World2d *world)
+{
+    const Space2d *space = &world->grid_space.space;
+    return (Vector2d){space->grid_origin.x + ((float)space->columns * 0.5f),
+                      space->grid_origin.y + ((float)space->rows * 0.5f)};
+}
+
+// Start case `index`: note the world's ids, then make its matter object at the world's middle (timed and logged).
+// False when it cannot be made.
+static bool FrameTest_StartCase(int index)
+{
+    const FrameTestCase *c = &kFrameTestCases[index];
+    World2d *world = Universe_GetWorldById(&G_Universe, c->is_3d ? g_frame_test.world_3d : g_frame_test.world_2d);
+    if (!world)
+    {
+        return false;
+    }
+    g_frame_test.snapshot_count = FrameTest_IdsOf(world, g_frame_test.snapshot);
+    const Vector2d middle = FrameTest_Middle(world);
+    const double start = GetTime();
+    bool made = false;
+    if (c->is_3d)
+    {
+        Body3dParams params = {0};
+        params.shape = BODY3D_SHAPE_BOX;
+        params.half_extents = (Vector3d){c->size * 0.5f, c->size * 0.5f, c->size * 0.25f};
+        params.position = (Vector3d){middle.x, middle.y, c->size * 0.25f};
+        params.orientation = IDENTITY_QUATERNION;
+        params.mass = 100.0f;
+        params.restitution = 0.2f;
+        params.friction = 0.6f;
+        params.fill_colour = (ColourRgba){{200, 90, 60, 255}};
+        params.line_colour = (ColourRgba){{40, 20, 10, 255}};
+        Body3d body;
+        g_frame_test.target = Body3d_Make(&params, &body) ? World3d_SpawnBody(world, &body) : INVALID_ENTITY_ID;
+        made = g_frame_test.target != INVALID_ENTITY_ID && MatterBody_Convert(g_frame_test.target, c->cell);
+        snprintf(g_frame_test.name, sizeof g_frame_test.name, "3D block %dx%dx%d", (int)ceilf(c->size / c->cell - 1e-3f),
+                 (int)ceilf(c->size / c->cell - 1e-3f), (int)ceilf(c->size * 0.5f / c->cell - 1e-3f));
+    }
+    else
+    {
+        const NewtonoidPrimitiveParams shape = {.dimensions = {c->size, c->size}, .colour = {{200, 90, 60, 255}}};
+        Newtonoid2d plate = CreateNewtonoid2d_Primitive(SHAPE_RECTANGLE, shape, 100.0f, middle, ZERO_VECTOR_2D, ZERO_VECTOR_2D);
+        Newtonoid_ConfigureMetadata(&plate, ENTITY_ROLE_NEWTONOID, ENTITY_DEFAULT_COLLISION_ROLE_MASK, ENTITY_CAPABILITY_NONE,
+                                    ENTITY_CONSTRAINT_NONE, ENTITY_STATUS_FLAG_ALIVE | ENTITY_STATUS_DEFAULT_PRESENTATION,
+                                    (ColourRgba){{40, 20, 10, 255}}, (ColourRgba){{200, 90, 60, 255}});
+        g_frame_test.target = AddObjectToWorld(world, &plate, world->grid_space.object.id);
+        made = g_frame_test.target != INVALID_ENTITY_ID && MatterEntity_Convert(g_frame_test.target, c->cell);
+        snprintf(g_frame_test.name, sizeof g_frame_test.name, "2D plate %dx%d", (int)ceilf(c->size / c->cell - 1e-3f),
+                 (int)ceilf(c->size / c->cell - 1e-3f));
+    }
+    BenchPrint("MATTER FRAME: %-24s made in %.1f ms%s\n", g_frame_test.name, (GetTime() - start) * 1000.0,
+               made ? "" : " (FAILED)");
+    return made;
+}
+
+// The matter object's place now (a 3D body's centre, a 2D entity's anchor at its height), or false when it is gone.
+static bool FrameTest_TargetAt(World2d *world, Vector3d *out)
+{
+    if (world->kind == WORLD_KIND_3D)
+    {
+        const Body3d *body = World3d_BodyOfId(g_frame_test.target, NULL);
+        if (body)
+        {
+            *out = body->position;
+        }
+        return body != NULL;
+    }
+    const Newtonoid2d *entity = MatterEntity_Get(g_frame_test.target, NULL);
+    if (entity)
+    {
+        *out = (Vector3d){entity->anchor_position.x, entity->anchor_position.y, entity->z};
+    }
+    return entity != NULL;
+}
+
+// Throw throw number `k` at the matter object: a heavy ball (3D) or box (2D) from one of its four sides in turn, at 12
+// units a second straight at it.
+static void FrameTest_Throw(World2d *world, int k)
+{
+    Vector3d at;
+    if (!FrameTest_TargetAt(world, &at))
+    {
+        return;
+    }
+    const Vector2d sides[4] = {{1.0f, 0.0f}, {-1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, -1.0f}};
+    const Vector2d side = sides[k % 4];
+    const float speed = 12.0f;
+    const float reach = (kFrameTestCases[g_frame_test.case_index].size * 0.5f) + 1.0f; // From just beyond its side
+    if (world->kind == WORLD_KIND_3D)
+    {
+        Body3dParams params = {0};
+        params.shape = BODY3D_SHAPE_SPHERE;
+        params.half_extents = (Vector3d){0.1f, 0.1f, 0.1f};
+        params.position = (Vector3d){at.x + (side.x * reach), at.y + (side.y * reach), 0.25f};
+        params.linear_velocity = (Vector3d){-side.x * speed, -side.y * speed, 0.0f};
+        params.orientation = IDENTITY_QUATERNION;
+        params.mass = 20.0f;
+        params.restitution = 0.2f;
+        params.friction = 0.6f;
+        params.fill_colour = (ColourRgba){{220, 220, 230, 255}};
+        params.line_colour = (ColourRgba){{30, 30, 40, 255}};
+        Body3d body;
+        if (Body3d_Make(&params, &body))
+        {
+            World3d_SpawnBody(world, &body);
+        }
+        return;
+    }
+    const NewtonoidPrimitiveParams shape = {.dimensions = {0.25f, 0.25f}, .colour = {{220, 220, 230, 255}}};
+    Newtonoid2d box = CreateNewtonoid2d_Primitive(SHAPE_RECTANGLE, shape, 20.0f,
+                                                  (Vector2d){at.x + (side.x * reach), at.y + (side.y * reach)},
+                                                  (Vector2d){-side.x * speed, -side.y * speed}, ZERO_VECTOR_2D);
+    Newtonoid_ConfigureMetadata(&box, ENTITY_ROLE_NEWTONOID, ENTITY_DEFAULT_COLLISION_ROLE_MASK, ENTITY_CAPABILITY_NONE,
+                                ENTITY_CONSTRAINT_NONE, ENTITY_STATUS_FLAG_ALIVE | ENTITY_STATUS_DEFAULT_PRESENTATION,
+                                (ColourRgba){{30, 30, 40, 255}}, (ColourRgba){{220, 220, 230, 255}});
+    AddObjectToWorld(world, &box, world->grid_space.object.id);
+}
+
+// Whether the world-frame `point` lies in a cell of `grid` holding matter, the cells of the matter body `body`.
+static bool FrameTest_SolidAt(const Body3d *body, const MatterGrid *grid, Vector3d point)
+{
+    const Basis3d axes = Quaternion_ToBasis(body->orientation);
+    const Vector3d from_body = VectorDiff_3d(point, body->position);
+    const float s = grid->cell_size;
+    const int x = (int)floorf((VectorDot_3d(from_body, axes.basis_u) - grid->origin.x) / s);
+    const int y = (int)floorf((VectorDot_3d(from_body, axes.basis_v) - grid->origin.y) / s);
+    const int z = (int)floorf((VectorDot_3d(from_body, axes.basis_w) - grid->origin.z) / s);
+    return MatterGrid_IsSolid(grid, x, y, z);
+}
+
+// Check picking on the blasted object, straight after a blast, with the ray `down` onto the blast centre (`t_before`:
+// where it met the object before the blast, INFINITY for not at all). 3D: the ray must stop where its cells start (a
+// quarter cell further on is matter, a quarter cell short is not); a stop more than half a cell below t_before went
+// into the crater. 2D: the centre must no longer be on the entity (MatterEntity_HoldsPoint). Tallied for the phase's
+// log line.
+static void FrameTest_CheckPick(World2d *world, Ray3d down, float t_before)
+{
+    if (world->kind != WORLD_KIND_3D)
+    {
+        const Newtonoid2d *entity = MatterEntity_Get(g_frame_test.target, NULL);
+        if (entity)
+        {
+            g_frame_test.picks++;
+            g_frame_test.picks_ok += !MatterEntity_HoldsPoint(entity, (Vector2d){down.origin.x, down.origin.y}) ? 1 : 0;
+        }
+        return;
+    }
+    const Body3d *body = World3d_BodyOfId(g_frame_test.target, NULL);
+    const MatterComponent *matter = body ? EntityRegistry_GetMatter(g_frame_test.target) : NULL;
+    const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    if (!grid)
+    {
+        return; // Blown away entirely
+    }
+    float t = 0.0f;
+    g_frame_test.picks++;
+    if (World3d_RayCastPieces(body, down, &t) < 0)
+    {
+        // A miss is right only when no cell lies under the ray at all.
+        bool any = false;
+        for (float u = 0.0f; u < 6.0f && !any; u += grid->cell_size * 0.5f)
+        {
+            any = FrameTest_SolidAt(body, grid, Ray3d_PointAt(down, u));
+        }
+        g_frame_test.picks_ok += any ? 0 : 1;
+        return;
+    }
+    const float quarter = grid->cell_size * 0.25f;
+    const bool on_surface = FrameTest_SolidAt(body, grid, Ray3d_PointAt(down, t + quarter)) &&
+                            !FrameTest_SolidAt(body, grid, Ray3d_PointAt(down, t - quarter));
+    g_frame_test.picks_ok += on_surface ? 1 : 0;
+    g_frame_test.picks_deeper += (t > t_before + (grid->cell_size * 0.5f)) ? 1 : 0;
+}
+
+// Blast number `k` at the matter object, as the Blast tool does: an undo step, then a blast of the tool's default
+// radius (0.35) and speed (6) on its top (3D) or its middle (2D), moved about between blasts.
+static void FrameTest_Blast(World2d *world, int k)
+{
+    Vector3d at;
+    if (!FrameTest_TargetAt(world, &at))
+    {
+        return;
+    }
+    const float offsets[4][2] = {{0.4f, 0.0f}, {-0.4f, 0.3f}, {0.0f, -0.4f}, {0.3f, 0.3f}};
+    const Vector3d centre = {at.x + offsets[k % 4][0], at.y + offsets[k % 4][1],
+                             (world->kind == WORLD_KIND_3D) ? at.z + 0.45f : at.z};
+    // Picking through the crater: a ray straight down onto the blast centre, before and after (FrameTest_CheckPick).
+    const Ray3d down = {{centre.x, centre.y, centre.z + 3.0f}, {0.0f, 0.0f, -1.0f}};
+    float t_before = INFINITY;
+    const Body3d *before = (world->kind == WORLD_KIND_3D) ? World3d_BodyOfId(g_frame_test.target, NULL) : NULL;
+    if (!before || World3d_RayCastPieces(before, down, &t_before) < 0)
+    {
+        t_before = INFINITY;
+    }
+    // The undo step and the blast are timed apart, as both land in the blast's frame.
+    const double t0 = GetTime();
+    Undo_NoteEdit();
+    const double t1 = GetTime();
+    MatterSystem_Blast(world, centre, 0.35f, 6.0f);
+    const double t2 = GetTime();
+    g_frame_test.undo_slowest = fmax(g_frame_test.undo_slowest, t1 - t0);
+    g_frame_test.blast_slowest = fmax(g_frame_test.blast_slowest, t2 - t1);
+    FrameTest_CheckPick(world, down, t_before);
+}
+
+// Remove what the case made: every body or entity of the world that was not there before it.
+static void FrameTest_Cleanup(World2d *world)
+{
+    static EntityId now[FRAME_TEST_MAX_IDS];
+    const int count = FrameTest_IdsOf(world, now);
+    for (int i = 0; i < count; i++)
+    {
+        bool old = false;
+        for (int j = 0; j < g_frame_test.snapshot_count && !old; j++)
+        {
+            old = now[i] == g_frame_test.snapshot[j];
+        }
+        if (old)
+        {
+            continue;
+        }
+        if (world->kind == WORLD_KIND_3D)
+        {
+            World3d_RemoveBody(now[i]);
+        }
+        else
+        {
+            EnqueueDeleteEntity(now[i]);
+        }
+    }
+}
+
+bool MatterBench_FrameTestStep(void)
+{
+    if (!g_frame_test.checked)
+    {
+        g_frame_test.checked = true;
+        g_frame_test.asked = getenv("MATTER_FRAMETEST") != NULL;
+    }
+    if (!g_frame_test.asked)
+    {
+        return true;
+    }
+    // This frame's time (raylib's: from the last frame's end to this one's, so it holds what this step did before).
+    const double frame = (double)GetFrameTime();
+    const FrameTestPhase phase = g_frame_test.phase;
+    if (phase == FRAME_PHASE_REST || phase == FRAME_PHASE_IMPACTS || phase == FRAME_PHASE_BLASTS)
+    {
+        // The rest's first frame holds the object's making, which is logged on its own.
+        if (!(phase == FRAME_PHASE_REST && g_frame_test.phase_frame == 0))
+        {
+            FrameStats *s = &g_frame_test.stats;
+            s->total += frame;
+            s->frames++;
+            s->slowest = (frame > s->slowest) ? frame : s->slowest;
+            s->over_20ms += (frame > 0.020) ? 1 : 0;
+            s->over_33ms += (frame > 0.0334) ? 1 : 0;
+        }
+    }
+    const FrameTestCase *c = (g_frame_test.case_index < FRAME_TEST_CASE_COUNT) ? &kFrameTestCases[g_frame_test.case_index] : NULL;
+    World2d *world = c ? Universe_GetWorldById(&G_Universe, c->is_3d ? g_frame_test.world_3d : g_frame_test.world_2d) : NULL;
+    const int f = g_frame_test.phase_frame++;
+    switch (phase)
+    {
+    case FRAME_PHASE_WAIT:
+        if (f + 1 >= FRAME_TEST_WAIT)
+        {
+            FrameTest_FindWorlds();
+            g_frame_test.phase = FrameTest_StartCase(0) ? FRAME_PHASE_REST : FRAME_PHASE_CLEANUP;
+            g_frame_test.phase_frame = 0;
+        }
+        break;
+    case FRAME_PHASE_REST:
+        if (f + 1 >= FRAME_TEST_REST)
+        {
+            FrameTest_EndPhase("rest");
+            g_frame_test.phase = FRAME_PHASE_IMPACTS;
+            g_frame_test.phase_frame = 0;
+        }
+        break;
+    case FRAME_PHASE_IMPACTS:
+        if (world && f % FRAME_TEST_THROW_EVERY == 0)
+        {
+            FrameTest_Throw(world, f / FRAME_TEST_THROW_EVERY);
+        }
+        if (f + 1 >= FRAME_TEST_IMPACTS)
+        {
+            FrameTest_EndPhase("impacts");
+            g_frame_test.phase = FRAME_PHASE_BLASTS;
+            g_frame_test.phase_frame = 0;
+        }
+        break;
+    case FRAME_PHASE_BLASTS:
+        if (world && f % FRAME_TEST_BLAST_EVERY == 0)
+        {
+            FrameTest_Blast(world, f / FRAME_TEST_BLAST_EVERY);
+        }
+        if (f + 1 >= FRAME_TEST_BLASTS)
+        {
+            FrameTest_EndPhase("blasts");
+            if (world)
+            {
+                FrameTest_Cleanup(world);
+            }
+            g_frame_test.phase = FRAME_PHASE_CLEANUP;
+            g_frame_test.phase_frame = 0;
+        }
+        break;
+    case FRAME_PHASE_CLEANUP:
+        // A few frames for the removals to go through, then the next case (or the end).
+        if (f + 1 >= FRAME_TEST_CLEANUP)
+        {
+            g_frame_test.case_index++;
+            g_frame_test.phase_frame = 0;
+            if (g_frame_test.case_index >= FRAME_TEST_CASE_COUNT)
+            {
+                g_frame_test.phase = FRAME_PHASE_DONE;
+            }
+            else
+            {
+                g_frame_test.phase = FrameTest_StartCase(g_frame_test.case_index) ? FRAME_PHASE_REST : FRAME_PHASE_CLEANUP;
+            }
+        }
+        break;
+    case FRAME_PHASE_DONE:
+        BenchPrint("MATTER FRAME: done\n");
+        fflush(stdout);
+        return false;
+    }
     return true;
 }
