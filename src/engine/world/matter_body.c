@@ -38,8 +38,17 @@ bool MatterBody_Rebuild(Body3d *body)
     }
     if (params.mass > 0.0f)
     {
-        const float volume = (float)grid->solid_count * grid->cell_size * grid->cell_size * grid->cell_size;
-        params.mass = matter->substance.density * volume;
+        // Mass, centre of mass and inertia from the cells, each a cube of its own material's density, so a heavy core
+        // or a light shell moves the centre and changes how the body turns.
+        MatterMass cells;
+        if (!Matter_MassProperties(grid, &matter->palette, &cells))
+        {
+            return false;
+        }
+        params.mass = cells.mass;
+        params.has_mass_properties = true;
+        params.mass_centre = cells.centre;
+        params.mass_inertia = cells.inertia;
     }
     Body3d made;
     if (!Body3d_MakeInPlace(&params, &made))
@@ -100,12 +109,14 @@ bool MatterBody_Convert(EntityId id, float cell_size)
             }
         }
     }
-    // The substance: the default, with the density that keeps the body's mass (a static body keeps the default).
-    MatterComponent matter = {.grid = grid_id, .substance = Substance_Default()};
+    // The substance (material 1): the default, with the density that keeps the body's mass (a static body keeps the
+    // default).
+    Substance substance = Substance_Default();
     if (grid->solid_count > 0 && body->mass > 0.0f)
     {
-        matter.substance.density = body->mass / ((float)grid->solid_count * cell_size * cell_size * cell_size);
+        substance.density = body->mass / ((float)grid->solid_count * cell_size * cell_size * cell_size);
     }
+    MatterComponent matter = {.grid = grid_id, .palette = MatterPalette_Single(substance)};
     // The cells are the body's look, so a mesh goes (kept to put back if the conversion fails below).
     MeshComponent *mesh = EntityRegistry_GetMesh(id);
     const bool had_mesh = (mesh != NULL);
@@ -114,7 +125,7 @@ bool MatterBody_Convert(EntityId id, float cell_size)
     {
         EntityRegistry_RemoveMesh(id);
     }
-    if (grid->solid_count > 0 && Substance_IsValid(&matter.substance) && EntityRegistry_AttachMatter(id, &matter))
+    if (grid->solid_count > 0 && MatterPalette_IsValid(&matter.palette) && EntityRegistry_AttachMatter(id, &matter))
     {
         if (MatterBody_Rebuild(body))
         {
@@ -227,7 +238,7 @@ static Vector3d AwayFrom(Vector3d point, Vector3d centre, Vector3d outward)
 // moves as the parent does at its own centre, plus `extra_velocity`. The collider and mass come from MatterBody_Rebuild.
 // Returns the new id, or INVALID_ENTITY_ID (the grid still the caller's, nothing added) on failure. The world's bodies
 // grow, so Body3d pointers into it are stale afterwards.
-static EntityId SpawnFromCells(struct World2d *world, const Body3d *parent, const Substance *substance,
+static EntityId SpawnFromCells(struct World2d *world, const Body3d *parent, const MatterPalette *palette,
                                uint32_t break_count, const MaterialComponent *look, MatterGridId grid_id,
                                Vector3d extra_velocity)
 {
@@ -258,7 +269,7 @@ static EntityId SpawnFromCells(struct World2d *world, const Body3d *parent, cons
     {
         return INVALID_ENTITY_ID;
     }
-    const MatterComponent component = {.grid = grid_id, .substance = *substance, .break_count = break_count};
+    const MatterComponent component = {.grid = grid_id, .palette = *palette, .break_count = break_count};
     Body3d *body = World3d_BodyOfId(id, NULL);
     if (!body || !EntityRegistry_AttachMatter(id, &component) || !MatterBody_Rebuild(body))
     {
@@ -277,7 +288,7 @@ typedef struct BodyBreak
 {
     struct World2d *world;
     const Body3d *parent;
-    const Substance *substance;
+    const MatterPalette *palette;  // The parent's materials, carried on by the new bodies (cells keep their materials)
     uint32_t break_count;          // Carried on by the new bodies
     const MaterialComponent *look; // The parent's MaterialComponent, or NULL
     Vector3d centre;
@@ -294,7 +305,7 @@ static EntityId BodyBreak_Spawn(void *context, MatterGridId cells, float kick)
         return INVALID_ENTITY_ID;
     }
     const Vector3d at = BodyToWorld(b->parent, GridCentroid(grid));
-    return SpawnFromCells(b->world, b->parent, b->substance, b->break_count, b->look, cells,
+    return SpawnFromCells(b->world, b->parent, b->palette, b->break_count, b->look, cells,
                           VectorScale_3d(AwayFrom(at, b->centre, b->outward), kick));
 }
 
@@ -306,8 +317,9 @@ static void BodyBreak_Particle(void *context, const MatterGrid *grid, int x, int
     EmitParticle(&b->world->world3d->matter, b->parent, grid, x, y, z, AwayFrom(at, b->centre, b->outward), kick);
 }
 // Whether the body `id` is the matter body of `world` (so a removal there is valid), with its cells and a copy of its
-// substance. Fetched again each time, since adding or removing bodies moves the body array.
-static bool FetchMatter(struct World2d *world, EntityId id, Body3d **out_body, MatterGrid **out_grid, Substance *out_substance)
+// palette. Fetched again each time, since adding or removing bodies moves the body array.
+static bool FetchMatter(struct World2d *world, EntityId id, Body3d **out_body, MatterGrid **out_grid,
+                        MatterPalette *out_palette)
 {
     struct World2d *owner = NULL;
     Body3d *body = World3d_BodyOfId(id, &owner);
@@ -319,7 +331,7 @@ static bool FetchMatter(struct World2d *world, EntityId id, Body3d **out_body, M
     }
     *out_body = body;
     *out_grid = grid;
-    *out_substance = matter->substance;
+    *out_palette = matter->palette;
     return true;
 }
 int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centre, float radius, Vector3d outward, float kick,
@@ -327,18 +339,21 @@ int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centr
 {
     Body3d *body;
     MatterGrid *grid;
-    Substance substance;
+    MatterPalette palette;
     if (!world || !world->world3d || !(radius > 0.0f) || !isfinite(radius) || !isfinite(centre.x) || !isfinite(centre.y) ||
-        !isfinite(centre.z) || !FetchMatter(world, id, &body, &grid, &substance))
+        !isfinite(centre.z) || !FetchMatter(world, id, &body, &grid, &palette))
     {
         return 0;
     }
     // The parent as it is before the break (its pose is the frame of the grid, until the rebuild at the end), and the
-    // break's seed: the body's break count (unless the substance has no variation) and its cell count, so the same
-    // break of the same body lays its fragments out the same way, after an undo too.
+    // break's seed: the body's break count (unless the struck substance has no variation) and its cell count, so the
+    // same break of the same body lays its fragments out the same way, after an undo too.
     const Body3d parent = *body;
     const uint32_t break_count = EntityRegistry_GetMatter(id)->break_count;
-    const unsigned int seed = ((substance.variation > 0.0f ? break_count : 0u) * 0x9E3779B9u) ^ (unsigned int)grid->solid_count;
+    const Vector3d local_centre = Quaternion_RotateVector(Quaternion_Conjugate(parent.orientation),
+                                                          VectorDiff_3d(centre, parent.position));
+    const Substance *struck = MatterBreak_StruckSubstance(grid, &palette, local_centre);
+    const unsigned int seed = ((struck->variation > 0.0f ? break_count : 0u) * 0x9E3779B9u) ^ (unsigned int)grid->solid_count;
     MaterialComponent look_copy;
     const MaterialComponent *registered_look = EntityRegistry_GetMaterial(id);
     const bool has_look = registered_look != NULL;
@@ -348,14 +363,12 @@ int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centr
     }
     const MaterialComponent *look = has_look ? &look_copy : NULL;
     // The break itself (world/matter_break.h), in the body's axes; its pieces become bodies and particles here.
-    const Vector3d local_centre = Quaternion_RotateVector(Quaternion_Conjugate(parent.orientation),
-                                                          VectorDiff_3d(centre, parent.position));
-    const BodyBreak context = {.world = world, .parent = &parent, .substance = &substance,
+    const BodyBreak context = {.world = world, .parent = &parent, .palette = &palette,
                                .break_count = break_count + 1u, .look = look, .centre = centre, .outward = outward};
     const MatterBreakSink sink = {.context = (void *)&context, .spawn = BodyBreak_Spawn, .particle = BodyBreak_Particle};
     EntityId debris_ids[MATTER_MAX_DEBRIS_BODIES]; // Registered with the world's ring once the parent is settled
     int debris_count = 0;
-    const int removed_count = MatterBreak_Apply(grid, &substance, local_centre, radius, severity, seed, kick,
+    const int removed_count = MatterBreak_Apply(grid, &palette, local_centre, radius, severity, seed, kick,
                                                 MATTER_MAX_DEBRIS_BODIES, &sink, debris_ids, &debris_count);
     if (removed_count == 0)
     {

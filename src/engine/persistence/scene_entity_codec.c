@@ -32,6 +32,7 @@
 #include "persistence/collider2d_json.h"
 #include "persistence/scene_internal.h"
 #include "world/contact_persist.h"
+#include "world/matter_entity.h"  // MatterEntity_RefreshMass (a loaded matter entity's inertia)
 #include "world/world_internal.h" // AddObjectToWorld_Restore
 
 //----------------------------------------------------------------------------------
@@ -526,6 +527,11 @@ bool SceneEntityCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_i
     // Components first, registration second (see the function header).
     entity.id = id;
     SceneComponentCodec_Attach(ctx, id, &record->components);
+    // A matter entity's turning resistance comes from its cells' densities, which the saved collider does not carry.
+    if (EntityRegistry_GetMatter(id))
+    {
+        MatterEntity_RefreshMass(&entity);
+    }
 
     if (record->sleeping)
     {

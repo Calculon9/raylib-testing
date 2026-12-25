@@ -176,6 +176,9 @@ typedef struct Body3d
     float mass;                // As given (0 = static); kept so a save writes it back exactly
     float inv_mass;            // 0 = static
     Basis3d inv_inertia_local; // Inverse inertia tensor about the body's own axes; all zero = static
+    // The inverse inertia it was made with, kept while it is held (STATIC or PINNED zero inv_inertia_local), so letting
+    // it go restores it exactly, given mass properties included (Body3dParams.has_mass_properties). All zero = none kept.
+    Basis3d free_inv_inertia;
     float restitution;          // 0 .. 1
     float friction;             // Coulomb coefficient, >= 0
     Body3dFlags flags;          // Roles, collision mask, capabilities, constraints and status (see Body3dFlags)
@@ -224,6 +227,12 @@ typedef struct Body3dParams
     float gravity_scale;
     bool has_line_width;
     float line_width;
+    // Given mass properties (a matter body's, from its cells' densities), used instead of the pieces' uniform-density
+    // ones when `has_mass_properties` is set: `mass_centre` in the same frame as the pieces' offsets (they are measured
+    // again from it), and `mass_inertia` the inertia tensor about it for the whole `mass`, in the body's axes.
+    bool has_mass_properties;
+    Vector3d mass_centre;
+    Basis3d mass_inertia;
 } Body3dParams;
 
 // A body from its params, with its mass properties worked out from its pieces as a solid of uniform density (each

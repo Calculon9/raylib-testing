@@ -57,27 +57,6 @@ static Vector2d Corner(const MatterGrid *grid, int x, int y)
     return (Vector2d){grid->origin.x + ((float)x * grid->cell_size), grid->origin.y + ((float)y * grid->cell_size)};
 }
 
-// The mean of the matter cells' centres, in the entity's own axes (the grid's middle when it holds none).
-static Vector2d CellCentroid(const MatterGrid *grid)
-{
-    double sum_x = 0.0, sum_y = 0.0;
-    int count = 0;
-    for (int y = 0; y < grid->dim_y; y++)
-    {
-        for (int x = 0; x < grid->dim_x; x++)
-        {
-            if (Solid(grid, x, y))
-            {
-                sum_x += (double)x + 0.5;
-                sum_y += (double)y + 0.5;
-                count++;
-            }
-        }
-    }
-    const double cx = (count > 0) ? sum_x / count : grid->dim_x * 0.5;
-    const double cy = (count > 0) ? sum_y / count : grid->dim_y * 0.5;
-    return (Vector2d){grid->origin.x + (float)(cx * grid->cell_size), grid->origin.y + (float)(cy * grid->cell_size)};
-}
 
 // The convex hull of the matter's extreme corners in MATTER_ENTITY_HULL_DIRECTIONS directions (counter-clockwise, at
 // most that many corners) into `out`. Only each row's first and last matter cell can hold an extreme corner, so only
@@ -318,6 +297,18 @@ static int IslandCount(const MatterGrid *grid)
     return count;
 }
 
+// Give the entity the turning resistance of its cells: the inertia about the z axis through the cells' centre of mass
+// (where the anchor sits), stored per unit mass in the collider (which the 2D solver reads as mass * unit_inertia), then
+// the inverses refreshed. The collider's own unit inertia assumes one density, so it is replaced.
+static void ApplyCellInertia(Newtonoid2d *entity, const MatterMass *cells)
+{
+    if (cells->mass > 0.0f && entity->collider.piece_count > 0)
+    {
+        entity->collider.unit_inertia = cells->inertia.basis_w.z / cells->mass;
+    }
+    Newtonoid_RefreshMassProperties(entity);
+}
+
 bool MatterEntity_Rebuild(struct World2d *world, Newtonoid2d *entity)
 {
     const MatterComponent *matter = entity ? EntityRegistry_GetMatter(entity->id) : NULL;
@@ -329,7 +320,14 @@ bool MatterEntity_Rebuild(struct World2d *world, Newtonoid2d *entity)
     // The anchor goes to the cells' centre (a 2D entity turns about its anchor); the grid's origin moves back by the
     // same amount, so the cells stay where they are in the world. Put back if the rebuild is refused.
     const Vector3d previous_origin = grid->origin;
-    const Vector2d centre = CellCentroid(grid);
+    // The cells' mass properties (each cell a cube of its own material's density): the anchor goes to their centre of
+    // mass, so a heavier part pulls the turning point towards it, as in 3D.
+    MatterMass cells;
+    if (!Matter_MassProperties(grid, &matter->palette, &cells))
+    {
+        return false;
+    }
+    const Vector2d centre = {cells.centre.x, cells.centre.y};
     grid->origin.x -= centre.x;
     grid->origin.y -= centre.y;
     const Vector2d anchor = VectorSum_2d(entity->anchor_position,
@@ -342,8 +340,8 @@ bool MatterEntity_Rebuild(struct World2d *world, Newtonoid2d *entity)
     {
         outline_count = HullOfCells(grid, outline);
     }
-    // The collider and the mass (density times the cells' volume; mass 0 stays static). The mass is set before the
-    // reshape, whose rebuild works the inertia out from it.
+    // The collider and the mass (the cells' densities times their volume; mass 0 stays static). The mass is set before
+    // the reshape; the inertia from the cells replaces the collider's uniform one after it.
     Collider2d collider;
     const float previous_mass = entity->mass;
     if (outline_count < 3 || !BuildCollider(grid, &collider))
@@ -353,8 +351,7 @@ bool MatterEntity_Rebuild(struct World2d *world, Newtonoid2d *entity)
     }
     if (entity->mass > 0.0f)
     {
-        const float volume = (float)grid->solid_count * grid->cell_size * grid->cell_size * grid->cell_size;
-        entity->mass = matter->substance.density * volume;
+        entity->mass = cells.mass;
     }
     if (!GeometryEditor_ReshapeEntityAt(world, entity, anchor, &collider, outline, (size_t)outline_count))
     {
@@ -362,8 +359,25 @@ bool MatterEntity_Rebuild(struct World2d *world, Newtonoid2d *entity)
         entity->mass = previous_mass;
         return false;
     }
-    Newtonoid_RefreshMassProperties(entity);
+    ApplyCellInertia(entity, &cells);
     entity->momentum = (Vector2d){entity->mass * entity->velocity.x, entity->mass * entity->velocity.y};
+    return true;
+}
+
+bool MatterEntity_RefreshMass(Newtonoid2d *entity)
+{
+    const MatterComponent *matter = entity ? EntityRegistry_GetMatter(entity->id) : NULL;
+    const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    MatterMass cells;
+    if (!grid || !Matter_MassProperties(grid, &matter->palette, &cells))
+    {
+        return false;
+    }
+    if (entity->mass > 0.0f)
+    {
+        entity->mass = cells.mass;
+    }
+    ApplyCellInertia(entity, &cells);
     return true;
 }
 
@@ -417,13 +431,15 @@ bool MatterEntity_Convert(EntityId id, float cell_size)
             }
         }
     }
-    // The substance: the default, with the density that keeps the entity's mass (a static entity keeps the default).
-    MatterComponent matter = {.grid = grid_id, .substance = Substance_Default()};
+    // The substance (material 1): the default, with the density that keeps the entity's mass (a static entity keeps
+    // the default).
+    Substance substance = Substance_Default();
     if (grid->solid_count > 0 && entity->mass > 0.0f)
     {
-        matter.substance.density = entity->mass / ((float)grid->solid_count * cell_size * cell_size * cell_size);
+        substance.density = entity->mass / ((float)grid->solid_count * cell_size * cell_size * cell_size);
     }
-    if (grid->solid_count > 0 && Substance_IsValid(&matter.substance) && EntityRegistry_AttachMatter(id, &matter))
+    MatterComponent matter = {.grid = grid_id, .palette = MatterPalette_Single(substance)};
+    if (grid->solid_count > 0 && MatterPalette_IsValid(&matter.palette) && EntityRegistry_AttachMatter(id, &matter))
     {
         if (MatterEntity_Rebuild(world, entity))
         {
@@ -566,7 +582,7 @@ typedef struct EntityBreak
 {
     World2d *world;
     Newtonoid2d parent;
-    Substance substance;
+    MatterPalette palette; // The parent's materials, carried on by the new entities (cells keep their materials)
     uint32_t break_count; // Carried on by the new entities
     bool has_extrusion;   // The look the parent's pieces keep (copies of its components)
     ExtrusionComponent extrusion;
@@ -630,7 +646,7 @@ static EntityId EntityBreak_Spawn(void *context, MatterGridId cells, float kick)
         return INVALID_ENTITY_ID;
     }
     // Its cells (the grid is the component's from here), its look, then everything derived from the cells.
-    const MatterComponent component = {.grid = cells, .substance = b->substance, .break_count = b->break_count};
+    const MatterComponent component = {.grid = cells, .palette = b->palette, .break_count = b->break_count};
     Newtonoid2d *entity = EntityRegistry_AttachMatter(id, &component) ? Universe_GetEntityByID(&G_Universe, id, NULL) : NULL;
     if (!entity || !MatterEntity_Rebuild(b->world, entity))
     {
@@ -682,12 +698,16 @@ int MatterEntity_RemoveInRadius(struct World2d *world, EntityId id, Vector2d cen
         return 0;
     }
     // The parent as it is before the break (its pose is the frame of the grid until the rebuild), the look its pieces
-    // keep, and the seed: the break count (unless the substance has no variation) and the cell count, as a 3D body's.
-    EntityBreak context = {.world = world, .parent = *entity, .substance = matter->substance,
+    // keep, and the seed: the break count (unless the struck substance has no variation) and the cell count, as a 3D
+    // body's. The centre in the entity's frame, at the cells' height (so the break measures across the plane only).
+    EntityBreak context = {.world = world, .parent = *entity, .palette = matter->palette,
                            .break_count = matter->break_count + 1u, .centre = centre, .outward = outward, .debris = debris};
+    const Vector2d offset = VectorDiff_2d(centre, entity->anchor_position);
+    const Vector3d local = {VectorDot_2d(offset, entity->local_axis_x), VectorDot_2d(offset, entity->local_axis_y),
+                            grid->origin.z + (grid->cell_size * 0.5f)};
     const uint32_t break_count = matter->break_count;
-    const unsigned int seed =
-        ((context.substance.variation > 0.0f ? break_count : 0u) * 0x9E3779B9u) ^ (unsigned int)grid->solid_count;
+    const Substance *struck = MatterBreak_StruckSubstance(grid, &context.palette, local);
+    const unsigned int seed = ((struck->variation > 0.0f ? break_count : 0u) * 0x9E3779B9u) ^ (unsigned int)grid->solid_count;
     const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(id);
     const MaterialComponent *material = EntityRegistry_GetMaterial(id);
     context.has_extrusion = extrusion != NULL;
@@ -700,14 +720,10 @@ int MatterEntity_RemoveInRadius(struct World2d *world, EntityId id, Vector2d cen
     {
         context.material = *material;
     }
-    // The centre in the entity's frame, at the cells' height (so the break measures across the plane only).
-    const Vector2d offset = VectorDiff_2d(centre, entity->anchor_position);
-    const Vector3d local = {VectorDot_2d(offset, entity->local_axis_x), VectorDot_2d(offset, entity->local_axis_y),
-                            grid->origin.z + (grid->cell_size * 0.5f)};
     const MatterBreakSink sink = {.context = &context, .spawn = EntityBreak_Spawn, .particle = EntityBreak_Particle};
     EntityId debris_ids[MATTER_MAX_DEBRIS_BODIES]; // Entered in the world's ring once the parent is settled
     int debris_count = 0;
-    const int removed = MatterBreak_Apply(grid, &context.substance, local, radius, severity, seed, kick,
+    const int removed = MatterBreak_Apply(grid, &context.palette, local, radius, severity, seed, kick,
                                           MATTER_MAX_DEBRIS_BODIES, &sink, debris_ids, &debris_count);
     if (removed == 0)
     {

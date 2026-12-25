@@ -40,6 +40,10 @@ Newtonoid2d *MatterEntity_Get(EntityId id, struct World2d **out_world);
 // Derive `entity`'s collider, outline, mass and anchor from its cells (see the module comment), keeping its motion.
 // False (the entity unchanged) without a matter component, without matter, or for a shape that cannot be made.
 bool MatterEntity_Rebuild(struct World2d *world, Newtonoid2d *entity);
+// Set `entity`'s mass and turning resistance from its cells' densities (as the rebuild does) without reshaping it, for
+// an entity whose collider and anchor are already the cells' (a loaded one, whose saved collider carries a uniform
+// inertia). False without a matter component or matter.
+bool MatterEntity_RefreshMass(Newtonoid2d *entity);
 
 // Pieces to Matter for a 2D entity: cells of `cell_size` over its collider pieces (a cell holds matter when its centre
 // is inside a piece), the default substance with the density that keeps the mass (a mass-0 entity keeps the default),

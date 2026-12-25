@@ -48,7 +48,7 @@ _Static_assert(sizeof(MaterialComponent) == 136, "MaterialComponent changed: upd
 _Static_assert(sizeof(AmbienceComponent) == 8, "AmbienceComponent changed: update the scene codec");
 _Static_assert(sizeof(SunComponent) == 16, "SunComponent changed: update the scene codec");
 _Static_assert(sizeof(MeshComponent) == 48, "MeshComponent changed: update the scene codec");
-_Static_assert(sizeof(MatterComponent) == 32, "MatterComponent changed: update the scene codec");
+_Static_assert(sizeof(MatterComponent) == 372, "MatterComponent changed: update the scene codec");
 
 // Outcome of parsing one component object.
 typedef enum SceneParseResult
@@ -1018,20 +1018,37 @@ static void Scene_WriteMatter(SceneWriteCtx *ctx, const void *data)
         }
     }
     SceneWrite_Printf(ctx, first ? "%d,%d" : ",%d,%d", run_material, run_length); // The last run
-    const Substance *substance = &matter->substance;
-    SceneWrite_Printf(ctx, "],\"substance\":{\"density\":");
-    SceneWrite_Float(ctx, substance->density);
-    SceneWrite_Printf(ctx, ",\"hardness\":");
-    SceneWrite_Float(ctx, substance->hardness);
-    SceneWrite_Printf(ctx, ",\"brittleness\":");
-    SceneWrite_Float(ctx, substance->brittleness);
-    SceneWrite_Printf(ctx, ",\"cohesion\":");
-    SceneWrite_Float(ctx, substance->cohesion);
-    SceneWrite_Printf(ctx, ",\"melting_point\":");
-    SceneWrite_Float(ctx, substance->melting_point);
-    SceneWrite_Printf(ctx, ",\"variation\":");
-    SceneWrite_Float(ctx, substance->variation);
-    SceneWrite_Printf(ctx, "},\"breaks\":%u}", (unsigned)matter->break_count);
+    // The palette: one substance object per material, material 1 first.
+    SceneWrite_Printf(ctx, "],\"palette\":[");
+    for (int i = 0; i < matter->palette.count; i++)
+    {
+        const Substance *substance = &matter->palette.entries[i];
+        SceneWrite_Printf(ctx, (i == 0) ? "{\"density\":" : ",{\"density\":");
+        SceneWrite_Float(ctx, substance->density);
+        SceneWrite_Printf(ctx, ",\"hardness\":");
+        SceneWrite_Float(ctx, substance->hardness);
+        SceneWrite_Printf(ctx, ",\"brittleness\":");
+        SceneWrite_Float(ctx, substance->brittleness);
+        SceneWrite_Printf(ctx, ",\"cohesion\":");
+        SceneWrite_Float(ctx, substance->cohesion);
+        SceneWrite_Printf(ctx, ",\"melting_point\":");
+        SceneWrite_Float(ctx, substance->melting_point);
+        SceneWrite_Printf(ctx, ",\"variation\":");
+        SceneWrite_Float(ctx, substance->variation);
+        SceneWrite_Printf(ctx, "}");
+    }
+    SceneWrite_Printf(ctx, "],\"breaks\":%u}", (unsigned)matter->break_count);
+}
+
+// Read one substance object into *s (a missing key keeps the value already in *s). False for a malformed value.
+static bool Scene_ReadSubstance(const cJSON *json, Substance *s)
+{
+    return SceneJson_Float(json, "density", &s->density, s->density) &&
+           SceneJson_Float(json, "hardness", &s->hardness, s->hardness) &&
+           SceneJson_Float(json, "brittleness", &s->brittleness, s->brittleness) &&
+           SceneJson_Float(json, "cohesion", &s->cohesion, s->cohesion) &&
+           SceneJson_Float(json, "melting_point", &s->melting_point, s->melting_point) &&
+           SceneJson_Float(json, "variation", &s->variation, s->variation);
 }
 // Parse a matter body into its params without allocating: the cell size, origin and dimensions are checked against the
 // grid's limits, the runs must be whole numbers that add up to the dimensions' cell count with at least one matter cell,
@@ -1043,7 +1060,7 @@ static SceneParseResult Scene_ParseMatter(SceneLoadCtx *ctx, const cJSON *json, 
 {
     (void)out;
     MatterComponentParams *params = &set->matter_params;
-    *params = (MatterComponentParams){.substance = Substance_Default()};
+    *params = (MatterComponentParams){.palette = MatterPalette_Single(Substance_Default())};
     SCENE_REQUIRE(SceneJson_Float(json, "cell_size", &params->cell_size, MATTER_DEFAULT_CELL_SIZE));
     SCENE_REQUIRE(Scene_ReadVec3(json, "origin", &params->origin, ZERO_VECTOR_3D));
     // The dimensions: three whole numbers, each at least 1, in as many cells as the grid allows.
@@ -1060,18 +1077,28 @@ static SceneParseResult Scene_ParseMatter(SceneLoadCtx *ctx, const cJSON *json, 
     }
     const bool in_range = params->cell_size >= MATTER_MIN_CELL_SIZE && params->cell_size <= MATTER_MAX_CELL_SIZE &&
                           isfinite(params->origin.x) && isfinite(params->origin.y) && isfinite(params->origin.z);
-    // The substance (a missing key takes the default).
+    // The materials: "palette" (one substance per material, 1 .. MATTER_MAX_MATERIALS of them), or the single
+    // "substance" of scenes saved before materials (material 1). A missing key in a substance takes the default.
+    const cJSON *palette = SceneJson_Item(json, "palette");
     const cJSON *substance = SceneJson_Item(json, "substance");
+    SCENE_REQUIRE(!palette || (cJSON_IsArray(palette) && cJSON_GetArraySize(palette) >= 1 &&
+                               cJSON_GetArraySize(palette) <= MATTER_MAX_MATERIALS));
     SCENE_REQUIRE(!substance || cJSON_IsObject(substance));
-    if (substance)
+    if (palette)
     {
-        Substance *s = &params->substance;
-        SCENE_REQUIRE(SceneJson_Float(substance, "density", &s->density, s->density));
-        SCENE_REQUIRE(SceneJson_Float(substance, "hardness", &s->hardness, s->hardness));
-        SCENE_REQUIRE(SceneJson_Float(substance, "brittleness", &s->brittleness, s->brittleness));
-        SCENE_REQUIRE(SceneJson_Float(substance, "cohesion", &s->cohesion, s->cohesion));
-        SCENE_REQUIRE(SceneJson_Float(substance, "melting_point", &s->melting_point, s->melting_point));
-        SCENE_REQUIRE(SceneJson_Float(substance, "variation", &s->variation, s->variation));
+        params->palette.count = 0;
+        const cJSON *entry = NULL;
+        cJSON_ArrayForEach(entry, palette)
+        {
+            SCENE_REQUIRE(cJSON_IsObject(entry));
+            Substance *s = &params->palette.entries[params->palette.count++];
+            *s = Substance_Default();
+            SCENE_REQUIRE(Scene_ReadSubstance(entry, s));
+        }
+    }
+    else if (substance)
+    {
+        SCENE_REQUIRE(Scene_ReadSubstance(substance, &params->palette.entries[0]));
     }
     // The breaks so far (a missing key, as in scenes saved before it existed, is 0): a whole number.
     const cJSON *breaks = SceneJson_Item(json, "breaks");
@@ -1095,6 +1122,7 @@ static SceneParseResult Scene_ParseMatter(SceneLoadCtx *ctx, const cJSON *json, 
     long long matter_cells = 0;
     int index = 0;
     int material = MATTER_NO_MATERIAL; // The material of the run whose length comes next
+    int highest_material = MATTER_NO_MATERIAL; // The highest material any cell holds
     const cJSON *run = NULL;
     cJSON_ArrayForEach(run, params->runs)
     {
@@ -1113,11 +1141,17 @@ static SceneParseResult Scene_ParseMatter(SceneLoadCtx *ctx, const cJSON *json, 
         }
         total += (long long)run->valuedouble;
         matter_cells += (material != MATTER_NO_MATERIAL) ? (long long)run->valuedouble : 0;
+        if (run->valuedouble > 0.0 && material > highest_material)
+        {
+            highest_material = material;
+        }
         index++;
         SCENE_REQUIRE(total <= cell_count);
     }
     SCENE_REQUIRE(total == cell_count);
-    if (!in_range || cell_count > MATTER_MAX_CELLS || matter_cells == 0 || !Substance_IsValid(&params->substance))
+    // Every cell's material must name a palette entry (checked as the runs were read: highest_material).
+    if (!in_range || cell_count > MATTER_MAX_CELLS || matter_cells == 0 || !MatterPalette_IsValid(&params->palette) ||
+        highest_material > params->palette.count)
     {
         return SCENE_PARSE_DROP;
     }
@@ -1168,7 +1202,7 @@ static bool Scene_BindMatter(SceneLoadCtx *ctx, SceneComponentSet *set, EntityCo
         index++;
     }
     component->data.matter =
-        (MatterComponent){.grid = id, .substance = params->substance, .break_count = params->break_count};
+        (MatterComponent){.grid = id, .palette = params->palette, .break_count = params->break_count};
     return true;
 }
 //----------------------------------------------------------------------------------

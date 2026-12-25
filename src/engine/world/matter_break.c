@@ -105,11 +105,11 @@ static CellBox GrowBox(const CellBox *box, int by, const MatterGrid *grid)
     return grown;
 }
 
-// The box of cells a hit of `radius` at `centre` can reach at its widest (jagged) edge, clamped to the grid. False when
-// the reach misses the grid entirely.
-static bool HitBox(const MatterGrid *grid, const Substance *substance, Vector3d centre, float radius, CellBox *out)
+// The box of cells a hit of `radius` at `centre` can reach at its widest (jagged) edge for `brittleness` (the most
+// brittle material's, so every cell's edge fits), clamped to the grid. False when the reach misses the grid entirely.
+static bool HitBox(const MatterGrid *grid, float brittleness, Vector3d centre, float radius, CellBox *out)
 {
-    const float reach = radius * (1.0f + (MATTER_JAGGEDNESS * substance->brittleness * 0.5f));
+    const float reach = radius * (1.0f + (MATTER_JAGGEDNESS * brittleness * 0.5f));
     const float centre_axis[3] = {centre.x, centre.y, centre.z};
     const float origin_axis[3] = {grid->origin.x, grid->origin.y, grid->origin.z};
     const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
@@ -131,10 +131,12 @@ static bool HitBox(const MatterGrid *grid, const Substance *substance, Vector3d 
 
 // Mark in `removed` (one byte per cell of the `work` box, 1 = hit) every matter cell of the `hit` box whose centre lies
 // within the radius of `centre`. The edge is roughened: a cell goes when its distance is below
-// radius * (1 + jaggedness * brittleness * (hash - 0.5)), so brittle matter breaks raggedly and the same cell always
-// decides the same way (the hash is of the cell's grid index). Returns the count.
-static int MarkHitCells(const MatterGrid *grid, const Substance *substance, Vector3d centre, float radius,
-                        const CellBox *hit, const CellBox *work, unsigned char *removed)
+// radius * reach * (1 + jaggedness * brittleness * (hash - 0.5)), with the reach (see MatterBreak_Apply) and
+// brittleness of the cell's own material, so harder matter holds out nearer the centre, brittle matter breaks raggedly,
+// and the same cell always decides the same way (the hash is of the cell's grid index). Returns the count.
+static int MarkHitCells(const MatterGrid *grid, const MatterPalette *palette, Vector3d centre, float radius,
+                        const float reach_factor[MATTER_MAX_MATERIALS + 1], const CellBox *hit, const CellBox *work,
+                        unsigned char *removed)
 {
     int count = 0;
     for (int z = hit->lo[2]; z <= hit->hi[2]; z++)
@@ -143,14 +145,16 @@ static int MarkHitCells(const MatterGrid *grid, const Substance *substance, Vect
         {
             for (int x = hit->lo[0]; x <= hit->hi[0]; x++)
             {
-                if (!MatterGrid_CellAt(grid, x, y, z))
+                const int material = MatterGrid_MaterialAt(grid, x, y, z);
+                if (material == MATTER_NO_MATERIAL)
                 {
                     continue;
                 }
+                const float brittleness = MatterPalette_Substance(palette, material)->brittleness;
                 const int index = MatterGrid_Index(grid, x, y, z); // Hashed, so each cell decides the same way
                 const float distance = VectorMagnitude_3d(VectorDiff_3d(MatterBreak_CellCentre(grid, x, y, z), centre));
-                const float edge =
-                    radius * (1.0f + (MATTER_JAGGEDNESS * substance->brittleness * (MatterBreak_CellHash(index, 0) - 0.5f)));
+                const float edge = radius * reach_factor[material] *
+                                   (1.0f + (MATTER_JAGGEDNESS * brittleness * (MatterBreak_CellHash(index, 0) - 0.5f)));
                 if (distance < edge)
                 {
                     removed[BoxIndex(work, x, y, z)] = 1;
@@ -165,12 +169,21 @@ static int MarkHitCells(const MatterGrid *grid, const Substance *substance, Vect
 // Cohesion pass: mark in `removed` (as 2) every surviving cell that touches a hit cell (1) and has fewer face neighbours
 // than floor((1 - cohesion) * MATTER_LOOSE_MAX_NEIGHBOURS + 0.5): cohesion 1 loses none, 0.5 the cells hanging by one
 // face, 0 those with fewer than three neighbours. A single pass judged against the state after the hit, so it never
-// cascades (a loose cell still counts as a neighbour of the others). Only the `work` box (the hit box grown by one cell)
-// is visited: a cell touching a hit cell is never further out. Returns the count.
-static int MarkLooseCells(const MatterGrid *grid, float cohesion, const CellBox *work, unsigned char *removed)
+// cascades (a loose cell still counts as a neighbour of the others). Each cell is judged by its own material's cohesion.
+// Only the `work` box (the hit box grown by one cell) is visited: a cell touching a hit cell is never further out.
+// Returns the count.
+static int MarkLooseCells(const MatterGrid *grid, const MatterPalette *palette, const CellBox *work, unsigned char *removed)
 {
-    const int limit = (int)floorf(((1.0f - cohesion) * (float)MATTER_LOOSE_MAX_NEIGHBOURS) + 0.5f);
-    if (limit <= 0)
+    // The neighbour limit of each material, worked out once.
+    int limits[MATTER_MAX_MATERIALS + 1] = {0};
+    bool any = false;
+    for (int material = 1; material <= MATTER_MAX_MATERIALS; material++)
+    {
+        const float cohesion = MatterPalette_Substance(palette, material)->cohesion;
+        limits[material] = (int)floorf(((1.0f - cohesion) * (float)MATTER_LOOSE_MAX_NEIGHBOURS) + 0.5f);
+        any = any || limits[material] > 0;
+    }
+    if (!any)
     {
         return 0;
     }
@@ -182,7 +195,13 @@ static int MarkLooseCells(const MatterGrid *grid, float cohesion, const CellBox 
             for (int x = work->lo[0]; x <= work->hi[0]; x++)
             {
                 const int local = BoxIndex(work, x, y, z);
-                if (!MatterGrid_CellAt(grid, x, y, z) || removed[local])
+                const int material = MatterGrid_MaterialAt(grid, x, y, z);
+                if (material == MATTER_NO_MATERIAL || removed[local])
+                {
+                    continue;
+                }
+                const int limit = limits[material];
+                if (limit <= 0)
                 {
                     continue;
                 }
@@ -596,18 +615,74 @@ static void SplitSurvivors(MatterGrid *grid, const MatterBreakSink *sink)
     Deallocate((void **)&labels, (size_t)cell_count * sizeof(int));
 }
 
-int MatterBreak_Apply(MatterGrid *grid, const Substance *substance, Vector3d centre, float radius, float severity,
+const Substance *MatterBreak_StruckSubstance(const MatterGrid *grid, const MatterPalette *palette, Vector3d point)
+{
+    // The cells within two cells of the point (clamped to the grid), nearest centre first.
+    const float origin[3] = {grid->origin.x, grid->origin.y, grid->origin.z};
+    const float at[3] = {point.x, point.y, point.z};
+    const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
+    int lo[3], hi[3];
+    for (int a = 0; a < 3; a++)
+    {
+        const float cell = (at[a] - origin[a]) / grid->cell_size;
+        lo[a] = (int)floorf(fminf(fmaxf(cell - 2.0f, 0.0f), (float)dims[a]));
+        hi[a] = (int)floorf(fminf(fmaxf(cell + 2.0f, -1.0f), (float)(dims[a] - 1)));
+    }
+    int best = MATTER_NO_MATERIAL;
+    float best_distance = INFINITY;
+    for (int z = lo[2]; z <= hi[2]; z++)
+    {
+        for (int y = lo[1]; y <= hi[1]; y++)
+        {
+            for (int x = lo[0]; x <= hi[0]; x++)
+            {
+                const int material = MatterGrid_MaterialAt(grid, x, y, z);
+                if (material == MATTER_NO_MATERIAL)
+                {
+                    continue;
+                }
+                const float distance = VectorMagnitude_3d(VectorDiff_3d(MatterBreak_CellCentre(grid, x, y, z), point));
+                if (distance < best_distance)
+                {
+                    best_distance = distance;
+                    best = material;
+                }
+            }
+        }
+    }
+    return MatterPalette_Substance(palette, (best != MATTER_NO_MATERIAL) ? best : 1);
+}
+
+int MatterBreak_Apply(MatterGrid *grid, const MatterPalette *palette, Vector3d centre, float radius, float severity,
                       unsigned int seed, float kick, int max_debris, const MatterBreakSink *sink, EntityId *debris_ids,
                       int *debris_count)
 {
     *debris_count = 0;
-    if (!grid || !substance || !sink || !(radius > 0.0f) || !isfinite(radius))
+    if (!grid || !palette || !sink || !(radius > 0.0f) || !isfinite(radius))
     {
         return 0;
     }
-    // The boxes the break works in: the hit's reach, then one cell more for the loose cells around it.
+    // The struck substance sizes the fragments. `radius` is the struck matter's; each material's REACH scales it by
+    // how much energy that material needs per volume compared with the struck one (its hardness): the energy that
+    // clears a ball (or, one cell deep, a disc) of struck matter clears one of (h_struck / h)^(1/3) (or ^(1/2)) times
+    // the radius of a material of hardness h. The widest reach and the most brittle material bound the box.
+    const Substance *substance = MatterBreak_StruckSubstance(grid, palette, centre);
+    const float exponent = (grid->dim_z == 1) ? 0.5f : (1.0f / 3.0f);
+    float reach_factor[MATTER_MAX_MATERIALS + 1] = {0.0f};
+    float widest = 0.0f, brittleness = 0.0f;
+    for (int material = 1; material <= MATTER_MAX_MATERIALS; material++)
+    {
+        const Substance *own = MatterPalette_Substance(palette, material);
+        reach_factor[material] = powf(substance->hardness / own->hardness, exponent);
+        if (material <= palette->count)
+        {
+            widest = fmaxf(widest, reach_factor[material]);
+            brittleness = fmaxf(brittleness, own->brittleness);
+        }
+    }
+    // The boxes the break works in: the hit's widest reach, then one cell more for the loose cells around it.
     CellBox hit;
-    if (!HitBox(grid, substance, centre, radius, &hit))
+    if (!HitBox(grid, brittleness, centre, radius * widest, &hit))
     {
         return 0;
     }
@@ -620,13 +695,13 @@ int MatterBreak_Apply(MatterGrid *grid, const Substance *substance, Vector3d cen
         return 0;
     }
     MemorySet(removed, 0, (size_t)work_count);
-    int removed_count = MarkHitCells(grid, substance, centre, radius, &hit, &work, removed);
+    int removed_count = MarkHitCells(grid, palette, centre, radius, reach_factor, &hit, &work, removed);
     if (removed_count == 0)
     {
         Deallocate((void **)&removed, (size_t)work_count);
         return 0;
     }
-    removed_count += MarkLooseCells(grid, substance->cohesion, &work, removed);
+    removed_count += MarkLooseCells(grid, palette, &work, removed);
     // The removed matter as a grid of its own, the size of the work box and placed on the parent's lattice (its cell
     // (0, 0, 0) is the box's first cell), so its groups are found and cut out like the survivors'. The cells leave the
     // parent's grid as they are copied.

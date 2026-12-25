@@ -91,17 +91,17 @@ static BindingValue MatterFields_Query(int key)
     case MATTER_FIELD_CELL_SIZE:
         return (BindingValue){.type = BIND_FLOAT, .as.f = grid->cell_size};
     case MATTER_FIELD_DENSITY:
-        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->substance.density};
+        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[0].density};
     case MATTER_FIELD_HARDNESS:
-        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->substance.hardness};
+        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[0].hardness};
     case MATTER_FIELD_BRITTLENESS:
-        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->substance.brittleness};
+        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[0].brittleness};
     case MATTER_FIELD_COHESION:
-        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->substance.cohesion};
+        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[0].cohesion};
     case MATTER_FIELD_MELTING_POINT:
-        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->substance.melting_point};
+        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[0].melting_point};
     case MATTER_FIELD_VARIATION:
-        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->substance.variation};
+        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[0].variation};
     default:
         return (BindingValue){.type = BIND_NONE};
     }
@@ -148,7 +148,8 @@ static bool MatterFields_Write(int key, BindingValue value)
         return is_body ? MatterBody_SetCellSize(id, value.as.f) : MatterEntity_SetCellSize(id, value.as.f);
     }
     // A substance field: the substance as it would be, validated before it is applied.
-    Substance substance = matter->substance;
+    // The panel edits material 1's substance (a list of the palette's materials comes with painting).
+    Substance substance = matter->palette.entries[0];
     switch ((MatterField)key)
     {
     case MATTER_FIELD_DENSITY:
@@ -177,7 +178,7 @@ static bool MatterFields_Write(int key, BindingValue value)
         return false;
     }
     Undo_NoteEdit();
-    matter->substance = substance;
+    matter->palette.entries[0] = substance;
     return RebuildObject(id, is_body); // The density decides the mass; the other fields leave it as it was
 }
 UIBinding MatterFields_ResolveBinding(const char *binding_string)

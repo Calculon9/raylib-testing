@@ -7,9 +7,10 @@ How a break takes matter off a grid of cells, shared by 3D matter bodies (world/
 bodies or entities, particles) is left to the caller's SINK, so both kinds of object break by exactly the same rules:
 *
 1. The HIT: every matter cell whose centre lies within the radius of the break's centre goes, its edge roughened
-   deterministically from the cell's index by the substance's brittleness (a brittle edge is ragged; a scene replays the
-   same).
-2. COHESION: cells the hit leaves hanging loose go too (one pass, no cascade; see MatterBreak_MarkLoose).
+   deterministically from the cell's index by the brittleness of that cell's own substance (a brittle edge is ragged;
+   a scene replays the same).
+2. COHESION: cells the hit leaves hanging loose go too, each judged by its own substance's cohesion (one pass, no
+   cascade; see MarkLooseCells).
 3. The SURVIVORS are split into their face-connected islands: the largest stays in the grid (the parent), each other
    island of at least MATTER_MIN_BODY_CELLS cells is handed to the sink as a new object (no push), a smaller one flies
    off as particles.
@@ -27,6 +28,7 @@ then measured across the plane only.
 
 #include <stdbool.h>
 #include "entities/entity_id.h"
+#include "entities/matter.h"     // MatterPalette
 #include "entities/substance.h"  // Substance
 #include "physics/matter_grid.h" // MatterGrid, MatterGridId
 
@@ -54,12 +56,20 @@ float MatterBreak_CellHash(int index, unsigned int salt);
 Vector3d MatterBreak_CellCentre(const MatterGrid *grid, int x, int y, int z);
 Vector3d MatterBreak_GridCentroid(const MatterGrid *grid);
 
-// Apply a break to `grid` (see the module comment): centre `centre` and `radius` in the grid's frame, by `substance`,
-// `severity` (>= 0) and `seed`. Debris objects are pushed at `kick`; at most `max_debris` of them are made, and their
-// ids are written to `debris_ids` (`*debris_count` of them). Afterwards the grid holds only the parent's cells (not
-// trimmed; it may hold none, when the break took everything). Returns the number of cells removed (0: the break reached
-// nothing, or memory ran out before anything changed).
-int MatterBreak_Apply(MatterGrid *grid, const Substance *substance, Vector3d centre, float radius, float severity,
+// The substance of the matter a hit at `point` (grid frame) strikes: the material of the matter cell whose centre is
+// nearest it, searched within two cells; material 1 when none is that close. Decides a hit's removal radius (hardness,
+// brittleness) and the fragments' sizes and variation.
+const Substance *MatterBreak_StruckSubstance(const MatterGrid *grid, const MatterPalette *palette, Vector3d point);
+
+// Apply a break to `grid` (see the module comment): centre `centre` and `radius` in the grid's frame, by the materials'
+// substances in `palette`, `severity` (>= 0) and `seed`. `radius` is the reach in the struck substance
+// (MatterBreak_StruckSubstance at `centre`), which also sizes the fragments; a material of hardness h reaches
+// (h_struck / h)^(1/3) times as far (^(1/2) in a one-deep grid), so a hard core holds out inside a soft shell. Each
+// cell's own substance decides its jagged edge (brittleness) and whether it hangs loose (cohesion). Debris objects are pushed at `kick`; at most `max_debris` of them are made, and their ids are
+// written to `debris_ids` (`*debris_count` of them). Afterwards the grid holds only the parent's cells (not trimmed; it
+// may hold none, when the break took everything). Returns the number of cells removed (0: the break reached nothing, or
+// memory ran out before anything changed).
+int MatterBreak_Apply(MatterGrid *grid, const MatterPalette *palette, Vector3d centre, float radius, float severity,
                       unsigned int seed, float kick, int max_debris, const MatterBreakSink *sink, EntityId *debris_ids,
                       int *debris_count);
 

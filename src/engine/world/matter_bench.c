@@ -5,10 +5,12 @@ MATTER BENCHMARK MODULE (implementation)
 **********************************************************************************************/
 #include "world/matter_bench.h"
 
+#include <math.h>   // fabsf
 #include <stdarg.h> // va_list (BenchPrint)
 #include <stdio.h>  // vprintf / fflush
 #include <stdlib.h> // getenv
 
+#include "entities/matter.h"    // MatterPalette, Matter_MassProperties
 #include "entities/substance.h"
 #include "memory/cmemory.h"     // TryAllocateBytes / Deallocate (the islands' labels)
 #include "physics/matter_grid.h"
@@ -85,7 +87,7 @@ static MatterGridId MakeSolid(const BenchCase *bench)
 // removed and the particles made.
 static void TimeBreak(const BenchCase *bench, const char *label, float radius_cells, float severity)
 {
-    const Substance substance = Substance_Default();
+    const MatterPalette palette = MatterPalette_Single(Substance_Default());
     double total = 0.0;
     int removed = 0, particles = 0;
     for (int run = 0; run < MATTER_BENCH_RUNS; run++)
@@ -105,7 +107,7 @@ static void TimeBreak(const BenchCase *bench, const char *label, float radius_ce
         EntityId debris[1];
         int debris_count = 0;
         const double start = GetTime();
-        removed = MatterBreak_Apply(grid, &substance, centre, radius_cells * size, severity, (unsigned int)run, 2.0f, 0,
+        removed = MatterBreak_Apply(grid, &palette, centre, radius_cells * size, severity, (unsigned int)run, 2.0f, 0,
                                     &sink, debris, &debris_count);
         total += GetTime() - start;
         particles = counted.particles;
@@ -137,13 +139,131 @@ static void CheckSplit(void)
     int debris_count = 0;
     // A ball of 1.45 cells takes the whole middle slice (its corners are 1.41 cells out) and part of the slices beside
     // it, so two equal halves are left; one stays and the other flies.
-    const int removed = MatterBreak_Apply(grid, &substance, centre, 1.45f * grid->cell_size, 0.0f, 0u, 0.0f, 0, &sink,
+    const MatterPalette palette = MatterPalette_Single(substance);
+    const int removed = MatterBreak_Apply(grid, &palette, centre, 1.45f * grid->cell_size, 0.0f, 0u, 0.0f, 0, &sink,
                                           debris, &debris_count);
     const int left = grid->solid_count;
     const bool ok = removed > 0 && (left * 2) + removed == 41 * 3 * 3 && counted.particles == removed + left;
     BenchPrint("MATTER BENCH: split check: %s (%d removed, %d left, %d particles)\n", ok ? "ok" : "FAILED", removed,
                grid->solid_count, counted.particles);
     MatterGrid_Release(id);
+}
+
+// Count the cells of `grid` holding `material`.
+static int CountMaterial(const MatterGrid *grid, int material)
+{
+    int count = 0;
+    for (int z = 0; z < grid->dim_z; z++)
+    {
+        for (int y = 0; y < grid->dim_y; y++)
+        {
+            for (int x = 0; x < grid->dim_x; x++)
+            {
+                count += (MatterGrid_MaterialAt(grid, x, y, z) == material) ? 1 : 0;
+            }
+        }
+    }
+    return count;
+}
+
+// Break a 32^3 cube with a 16^3 core of material 2 at its middle, struck in the middle of its +x side with a reach of
+// 12 cells in the shell (material 1). With a core 100 times harder, the core's reach is a fifth of that (100^(1/3) is
+// about 4.6), so it holds while the shell around the hit goes; with one material the same hit cuts into the core.
+// Returns the core cells removed.
+static int CoreCellsRemoved(float core_hardness, int *out_shell_removed)
+{
+    const BenchCase cube = {"core cube", 32, 32, 32};
+    const MatterGridId id = MakeSolid(&cube);
+    MatterGrid *grid = MatterGrid_Get(id);
+    if (!grid)
+    {
+        return -1;
+    }
+    for (int z = 8; z < 24; z++)
+    {
+        for (int y = 8; y < 24; y++)
+        {
+            for (int x = 8; x < 24; x++)
+            {
+                MatterGrid_SetMaterial(grid, x, y, z, 2);
+            }
+        }
+    }
+    Substance shell = Substance_Default();
+    shell.brittleness = 0.0f; // Smooth edges and no loose cells, so the counts are exact
+    shell.cohesion = 1.0f;
+    Substance core = shell;
+    core.hardness = core_hardness;
+    MatterPalette palette = MatterPalette_Single(shell);
+    palette.entries[1] = core;
+    palette.count = 2;
+    const int core_before = CountMaterial(grid, 2), shell_before = CountMaterial(grid, 1);
+    const float s = grid->cell_size;
+    BenchSink counted = {0};
+    const MatterBreakSink sink = {.context = &counted, .spawn = BenchSpawn, .particle = BenchParticle};
+    EntityId debris[1];
+    int debris_count = 0;
+    MatterBreak_Apply(grid, &palette, (Vector3d){32.0f * s, 16.0f * s, 16.0f * s}, 12.0f * s, 0.0f, 0u, 0.0f, 0, &sink,
+                      debris, &debris_count);
+    const int core_removed = core_before - CountMaterial(grid, 2);
+    *out_shell_removed = shell_before - CountMaterial(grid, 1);
+    // A picture of the middle slice (z = 16) after the break, for checking by eye: a binary PPM image, one pixel per
+    // cell, y up (empty dark, shell sand, core steel blue).
+    char path[64];
+    snprintf(path, sizeof path, "bench_core_slice_%s.ppm", (core_hardness > Substance_Default().hardness) ? "hard" : "same");
+    FILE *file = fopen(path, "wb");
+    if (file)
+    {
+        static const unsigned char colours[3][3] = {{24, 22, 20}, {214, 186, 130}, {90, 130, 190}};
+        fprintf(file, "P6 %d %d 255\n", grid->dim_x, grid->dim_y);
+        for (int y = grid->dim_y - 1; y >= 0; y--)
+        {
+            for (int x = 0; x < grid->dim_x; x++)
+            {
+                const int material = MatterGrid_MaterialAt(grid, x, y, 16);
+                fwrite(colours[(material <= 2) ? material : 1], 1, 3, file);
+            }
+        }
+        fclose(file);
+    }
+    MatterGrid_Release(id);
+    return core_removed;
+}
+
+// Correctness checks of the materials: a hard core holds out inside a soft shell, and the mass properties follow the
+// densities (a 4 x 1 x 1 row, two cells of density 1 then two of density 3, has its centre of mass 2.5 cells along).
+// Logs ok or FAILED.
+static void CheckMaterials(void)
+{
+    int shell_hard = 0, shell_same = 0;
+    const int core_hard = CoreCellsRemoved(100.0f * Substance_Default().hardness, &shell_hard);
+    const int core_same = CoreCellsRemoved(Substance_Default().hardness, &shell_same);
+    const bool core_ok = core_hard == 0 && core_same > 0 && shell_hard > 0;
+    BenchPrint("MATTER BENCH: hard core check: %s (hard core: %d shell, %d core cells removed; same hardness: %d shell, "
+               "%d core)\n",
+               core_ok ? "ok" : "FAILED", shell_hard, core_hard, shell_same, core_same);
+    const BenchCase row = {"density row", 4, 1, 1};
+    const MatterGridId id = MakeSolid(&row);
+    MatterGrid *grid = MatterGrid_Get(id);
+    MatterMass mass = {0};
+    bool mass_ok = false;
+    if (grid)
+    {
+        MatterGrid_SetMaterial(grid, 2, 0, 0, 2);
+        MatterGrid_SetMaterial(grid, 3, 0, 0, 2);
+        Substance light = Substance_Default(), heavy = Substance_Default();
+        light.density = 1.0f;
+        heavy.density = 3.0f;
+        MatterPalette palette = MatterPalette_Single(light);
+        palette.entries[1] = heavy;
+        palette.count = 2;
+        const float s = grid->cell_size;
+        mass_ok = Matter_MassProperties(grid, &palette, &mass) && fabsf(mass.centre.x - 2.5f * s) < 1e-5f &&
+                  fabsf(mass.mass - 8.0f * s * s * s) < 1e-7f;
+        MatterGrid_Release(id);
+    }
+    BenchPrint("MATTER BENCH: density check: %s (centre of mass %.4f, expected %.4f)\n", mass_ok ? "ok" : "FAILED",
+               mass.centre.x, 0.25f);
 }
 
 // Time every operation for one case.
@@ -233,6 +353,7 @@ bool MatterBench_RunIfRequested(void)
         RunCase(&cases[i]);
     }
     CheckSplit();
+    CheckMaterials();
     BenchPrint("MATTER BENCH: done\n");
     fflush(stdout); // The lines reach a redirected log before the game is closed
     return true;

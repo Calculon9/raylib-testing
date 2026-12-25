@@ -8,6 +8,7 @@
 #include "common/common.h" // PI
 #include "entities/entity_registry.h"
 #include "world/matter_body.h" // MatterBody_RemoveInRadius and the tuning constants
+#include "world/matter_break.h" // MatterBreak_StruckSubstance (a hit's substance)
 #include "world/world.h"
 #include "world/world3d.h"
 #include "world/matter_entity.h"  // 2D matter entities: their breaks and their world's debris store
@@ -86,8 +87,12 @@ static void ApplyHit(World2d *world, const MatterHit *hit)
     {
         return;
     }
-    const Substance substance = matter->substance;
     const float cell_size = grid->cell_size;
+    // Half a cell into the body from the contact point (the normal points into it), so the surface cells are caught.
+    const Vector3d centre = VectorSum_3d(hit->point, VectorScale_3d(hit->normal, cell_size * 0.5f));
+    // The substance struck: that of the cell nearest the hit, in the body's axes.
+    const Vector3d local = Quaternion_RotateVector(Quaternion_Conjugate(body->orientation), VectorDiff_3d(centre, body->position));
+    const Substance substance = *MatterBreak_StruckSubstance(grid, &matter->palette, local);
     // Energy of the touch, in cells' worth of matter (a cell takes hardness * its volume to remove).
     const float energy = 0.5f * hit->effective_mass * hit->impact_speed * hit->impact_speed;
     const float cells_worth = energy / (substance.hardness * cell_size * cell_size * cell_size);
@@ -98,8 +103,6 @@ static void ApplyHit(World2d *world, const MatterHit *hit)
     // The radius of the sphere of that many cells, widened by brittleness (shatter), within the limit.
     float radius = cell_size * cbrtf((3.0f * cells_worth) / (4.0f * PI)) * (1.0f + (MATTER_SHATTER_GAIN * substance.brittleness));
     radius = fminf(radius, (float)MATTER_MAX_RADIUS_CELLS * cell_size);
-    // Half a cell into the body from the contact point (the normal points into it), so the surface cells are caught.
-    const Vector3d centre = VectorSum_3d(hit->point, VectorScale_3d(hit->normal, cell_size * 0.5f));
     // Harder hits break finer: the severity grows with each multiple of the harmless speed the impact is over it.
     const float severity = MATTER_IMPACT_SEVERITY * fmaxf(0.0f, (hit->impact_speed / MATTER_HIT_MIN_SPEED) - 1.0f);
     MatterBody_RemoveInRadius(world, hit->body, centre, radius, hit->normal, MATTER_DEBRIS_KICK * hit->impact_speed,
@@ -201,12 +204,17 @@ static void ApplyHit2d(World2d *world, const MatterHit *hit)
 {
     const MatterComponent *matter = EntityRegistry_GetMatter(hit->body);
     const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
-    if (!grid || !MatterEntity_Get(hit->body, NULL)) // Gone when an earlier hit removed it
+    const Newtonoid2d *entity = grid ? MatterEntity_Get(hit->body, NULL) : NULL;
+    if (!entity) // Gone when an earlier hit removed it
     {
         return;
     }
-    const Substance substance = matter->substance;
     const float cell_size = grid->cell_size;
+    // The substance struck: that of the cell nearest the contact, in the entity's frame at the cells' height.
+    const Vector2d offset = VectorDiff_2d((Vector2d){hit->point.x, hit->point.y}, entity->anchor_position);
+    const Vector3d local = {VectorDot_2d(offset, entity->local_axis_x), VectorDot_2d(offset, entity->local_axis_y),
+                            grid->origin.z + (cell_size * 0.5f)};
+    const Substance substance = *MatterBreak_StruckSubstance(grid, &matter->palette, local);
     const float energy = 0.5f * hit->effective_mass * hit->impact_speed * hit->impact_speed;
     const float cells_worth = energy / (substance.hardness * cell_size * cell_size * cell_size);
     if (cells_worth < 1.0f)

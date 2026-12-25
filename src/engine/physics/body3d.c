@@ -930,23 +930,34 @@ static bool MakeBody(const Body3dParams *params, Body3d *out, Vector3d *out_cent
     {
         return false;
     }
-    // The centre of mass (the volume-weighted centre); the offsets are measured from it. A rounding-sized one (a lone
-    // piece at the centre) is taken as exactly 0, so a saved body's pieces never drift.
+    // The centre of mass (the volume-weighted centre, or the given one); the offsets are measured from it. A
+    // rounding-sized one (a lone piece at the centre) is taken as exactly 0, so a saved body's pieces never drift.
     // A lone piece's centre is its own offset exactly (no rounding through the weighting), so it lands at 0.
-    Vector3d centre = (count == 1) ? body.pieces[0].offset : VectorScale_3d(weighted, 1.0f / total_volume);
+    const bool given_mass = params->has_mass_properties;
+    if (given_mass && (!Vector3dIsFinite(params->mass_centre) || !Vector3dIsFinite(params->mass_inertia.basis_u) ||
+                       !Vector3dIsFinite(params->mass_inertia.basis_v) || !Vector3dIsFinite(params->mass_inertia.basis_w)))
+    {
+        return false;
+    }
+    Vector3d centre = given_mass ? params->mass_centre
+                                 : ((count == 1) ? body.pieces[0].offset : VectorScale_3d(weighted, 1.0f / total_volume));
     if (fabsf(centre.x) < 1e-6f && fabsf(centre.y) < 1e-6f && fabsf(centre.z) < 1e-6f)
     {
         centre = ZERO_VECTOR_3D;
     }
 
-    // The inertia about the centre of mass: each piece's own (R J R^T, turned into the body's axes) plus the
-    // parallel-axis term of its offset, times its mass (its share of the volume).
+    // The inertia about the centre of mass: the given one, or each piece's own (R J R^T, turned into the body's axes)
+    // plus the parallel-axis term of its offset, times its mass (its share of the volume).
     const float m = params->mass;
-    Basis3d inertia = {{0}};
+    Basis3d inertia = given_mass ? params->mass_inertia : (Basis3d){{0}};
     for (int i = 0; i < count; i++)
     {
         Body3dPiece *piece = &body.pieces[i];
         piece->offset = VectorDiff_3d(piece->offset, centre);
+        if (given_mass)
+        {
+            continue;
+        }
         const Basis3d r = Quaternion_ToBasis(piece->orientation);
         const Basis3d own = Basis3d_Multiply(Basis3d_Multiply(r, unit_inertia[i]), Basis3d_Transpose(r));
         const float piece_mass = m * (volume[i] / total_volume);
@@ -984,6 +995,7 @@ static bool MakeBody(const Body3dParams *params, Body3d *out, Vector3d *out_cent
         }
         body.inv_mass = 1.0f / m;
         body.inv_inertia_local = inverse;
+        body.free_inv_inertia = inverse; // Kept for letting it go after it is held (Body3d_ApplyFlags)
     }
     // Its native state from its flags (a sensor, held still); a body just made is never held, so nothing is rebuilt.
     Body3d_ApplyFlags(&body);
@@ -1038,14 +1050,24 @@ void Body3d_ApplyFlags(Body3d *body)
     }
     if (body->inv_mass <= 0.0f && body->mass > 0.0f)
     {
-        // Let go: its mass properties made again from its kept mass and shape (the fresh body is not held, so this
+        // Let go: the inverse inertia it was made with, when kept (so given mass properties survive being held);
+        // otherwise its mass properties made again from its kept mass and shape (the fresh body is not held, so this
         // does not come back here).
+        const Basis3d *kept = &body->free_inv_inertia;
+        const bool has_kept = kept->basis_u.x != 0.0f || kept->basis_v.y != 0.0f || kept->basis_w.z != 0.0f;
+        if (has_kept)
+        {
+            body->inv_mass = 1.0f / body->mass;
+            body->inv_inertia_local = *kept;
+            return;
+        }
         const Body3dParams params = Body3d_ParamsOf(body);
         Body3d fresh;
         if (Body3d_Make(&params, &fresh))
         {
             body->inv_mass = fresh.inv_mass;
             body->inv_inertia_local = fresh.inv_inertia_local;
+            body->free_inv_inertia = fresh.inv_inertia_local;
         }
     }
 }
