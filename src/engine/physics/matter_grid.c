@@ -78,12 +78,21 @@ static void FreeCollision(MatterGrid *grid)
     Deallocate((void **)&grid->collision, (size_t)chunk_count * sizeof(MatterChunkBoxes));
 }
 
-// Free a grid's memory (its cells, its face, quad and collision caches and itself); *grid is set to NULL.
+// Free the grid's hull cache; it is rebuilt by the next hull.
+static void FreeHullCache(MatterGrid *grid)
+{
+    if (grid->hull_chunks)
+    {
+        Deallocate((void **)&grid->hull_chunks, (size_t)MatterGrid_ChunkCount(grid) * sizeof(MatterChunkHull));
+    }
+}
+// Free a grid's memory (its cells, its face, quad, collision and hull caches and itself); *grid is set to NULL.
 static void FreeGrid(MatterGrid **grid)
 {
     MatterGrid *g = *grid;
     FreeMeshes(g);
     FreeCollision(g);
+    FreeHullCache(g);
     if (g->chunks)
     {
         FreeChunks(&g->chunks, MatterGrid_ChunkCount(g));
@@ -325,6 +334,13 @@ static int ChunksOfCell(const MatterGrid *grid, int x, int y, int z, int out[4])
 // the cell gained or lost matter (`solidity_changed`; they do not depend on materials). Nothing before a cache exists.
 static void MarkCachesDirty(MatterGrid *grid, int x, int y, int z, bool solidity_changed)
 {
+    // The hull cache: only the cell's own chunk (a chunk's furthest cells depend on its cells alone).
+    if (solidity_changed && grid->hull_chunks)
+    {
+        grid->hull_chunks[(((z >> MATTER_CHUNK_SHIFT) * grid->chunks_y) + (y >> MATTER_CHUNK_SHIFT)) * grid->chunks_x +
+                          (x >> MATTER_CHUNK_SHIFT)]
+            .dirty = true;
+    }
     const bool collision = solidity_changed && grid->collision;
     if (!grid->meshes && !collision)
     {
@@ -610,6 +626,7 @@ bool MatterGrid_Trim(MatterGrid *grid)
     }
     FreeMeshes(grid);    // The chunks are laid out afresh, so the quad cache starts over
     FreeCollision(grid); // And so does the collision box cache
+    FreeHullCache(grid); // And the hull cache
     FreeChunks(&grid->chunks, MatterGrid_ChunkCount(grid));
     grid->chunks = copy->chunks;
     grid->chunks_x = copy->chunks_x;
@@ -1021,110 +1038,175 @@ static void CellsToBytes(const MatterGrid *grid, unsigned char *out)
     }
 }
 
-// The matter's one convex piece (MatterGrid_HullPiece, and the bake's fallback): the hull of the matter's extreme cell
-// corners in 14 directions (the six axes, the eight diagonals), written to *out_piece. False when the corners span no
-// volume or the solid store is out of memory.
-static bool HullPiece(const MatterGrid *grid, Body3dPiece *out_piece)
+// The 14 directions the hull is taken in (the six axes and the eight diagonals), as whole numbers of each axis.
+static const int kHullDirections[14][3] = {{1, 0, 0},  {-1, 0, 0}, {0, 1, 0},  {0, -1, 0}, {0, 0, 1},
+                                           {0, 0, -1}, {1, 1, 1},  {1, 1, -1}, {1, -1, 1}, {1, -1, -1},
+                                           {-1, 1, 1}, {-1, 1, -1}, {-1, -1, 1}, {-1, -1, -1}};
+
+// How far cell (x, y, z) reaches in hull direction d, in cell units (whole numbers): its furthest corner (the far side
+// on each axis the direction points along, the near side on the rest) along the direction. The reach in the body's
+// axes is the grid origin's along the direction plus the cell size times this, so for every grid position and size the
+// cells compare as these numbers do.
+static int HullReach(int d, int x, int y, int z)
 {
-    static const float directions[14][3] = {{1, 0, 0},  {-1, 0, 0}, {0, 1, 0},  {0, -1, 0}, {0, 0, 1},
-                                            {0, 0, -1}, {1, 1, 1},   {1, 1, -1}, {1, -1, 1}, {1, -1, -1},
-                                            {-1, 1, 1}, {-1, 1, -1}, {-1, -1, 1}, {-1, -1, -1}};
-    float best[14];
-    int best_index[14]; // The linear index of the cell that gave best[d], for ties (see below)
-    Vector3d point[14];
+    const int *dir = kHullDirections[d];
+    return (dir[0] * (x + (dir[0] > 0 ? 1 : 0))) + (dir[1] * (y + (dir[1] > 0 ? 1 : 0))) +
+           (dir[2] * (z + (dir[2] > 0 ? 1 : 0)));
+}
+
+// Find chunk `c`'s furthest cell in each hull direction into `entry` (its linear index; -1 for an EMPTY chunk). Equal
+// reaches keep the lower linear index, the cell a plain x, y, z scan of the whole grid would keep.
+static void HullOfChunk(const MatterGrid *grid, int c, MatterChunkHull *entry)
+{
+    const MatterChunk *chunk = &grid->chunks[c];
     for (int d = 0; d < 14; d++)
     {
-        best[d] = -INFINITY;
-        best_index[d] = INT_MAX;
+        entry->cell[d] = -1;
     }
-    const float s = grid->cell_size;
-    // Cell (x, y, z) as a candidate in direction d: its furthest corner is the one on the positive side of each axis the
-    // direction points along (a direction of 0 on an axis takes the near side). The chunks are not visited in the cells'
-    // linear order, so an equal reach goes to the lower linear index: the cell a plain x, y, z scan would have kept.
-#define HULL_CONSIDER(d, x, y, z)                                                                                     \
-    do                                                                                                                \
-    {                                                                                                                 \
-        const Vector3d corner = {grid->origin.x + s * (float)((x) + (directions[d][0] > 0.0f ? 1 : 0)),               \
-                                 grid->origin.y + s * (float)((y) + (directions[d][1] > 0.0f ? 1 : 0)),               \
-                                 grid->origin.z + s * (float)((z) + (directions[d][2] > 0.0f ? 1 : 0))};              \
-        const float along = corner.x * directions[d][0] + corner.y * directions[d][1] + corner.z * directions[d][2]; \
-        const int index = MatterGrid_Index(grid, (x), (y), (z));                                                     \
-        if (along > best[d] || (along == best[d] && index < best_index[d]))                                          \
-        {                                                                                                             \
-            best[d] = along;                                                                                          \
-            best_index[d] = index;                                                                                    \
-            point[d] = corner;                                                                                        \
-        }                                                                                                             \
-    } while (0)
-    for (int cz = 0; cz < grid->chunks_z; cz++)
+    entry->dirty = false;
+    if (chunk->count == 0)
     {
-        for (int cy = 0; cy < grid->chunks_y; cy++)
+        return; // EMPTY: nothing to reach
+    }
+    int lo[3], hi[3];
+    ChunkCells(grid, c % grid->chunks_x, (c / grid->chunks_x) % grid->chunks_y, c / (grid->chunks_x * grid->chunks_y), lo,
+               hi);
+    int best[14];
+    if (!chunk->bits)
+    {
+        // UNIFORM (every cell matter): its furthest cell in each direction is at its far side along the axes the
+        // direction points along and its near side along the rest (also the lowest index of the ties).
+        for (int d = 0; d < 14; d++)
         {
-            for (int cx = 0; cx < grid->chunks_x; cx++)
+            const int x = (kHullDirections[d][0] > 0) ? hi[0] - 1 : lo[0];
+            const int y = (kHullDirections[d][1] > 0) ? hi[1] - 1 : lo[1];
+            const int z = (kHullDirections[d][2] > 0) ? hi[2] - 1 : lo[2];
+            entry->cell[d] = MatterGrid_Index(grid, x, y, z);
+        }
+        return;
+    }
+    // MIXED: row by row. A row (y, z) of the chunk is one 64-bit word of nibbles (x the nibble), and a direction's reach
+    // along x depends only on whether it points +x (the row's highest cell holding matter is its furthest), -x or not
+    // along x (its lowest: furthest, or of equal reach the lowest index). So each row offers one cell per direction,
+    // and the rows are taken in linear order (the first of equal reaches is the lowest index).
+    for (int z = lo[2]; z < hi[2]; z++)
+    {
+        for (int y = lo[1]; y < hi[1]; y++)
+        {
+            const uint64_t word = chunk->bits[((z & MATTER_CHUNK_MASK) << MATTER_CHUNK_SHIFT) | (y & MATTER_CHUNK_MASK)];
+            if (word == 0)
             {
-                const MatterChunk *chunk = &grid->chunks[((cz * grid->chunks_y) + cy) * grid->chunks_x + cx];
-                if (chunk->count == 0)
+                continue;
+            }
+            int lowest = -1, highest = -1; // Chunk-relative x of the row's first and last cell holding matter
+            for (int x = 0; x < hi[0] - lo[0]; x++)
+            {
+                if ((word >> (4 * x)) & 0xFu)
                 {
-                    continue; // EMPTY: nothing to reach
+                    lowest = (lowest < 0) ? x : lowest;
+                    highest = x;
                 }
-                int lo[3], hi[3];
-                ChunkCells(grid, cx, cy, cz, lo, hi);
-                if (!chunk->bits)
+            }
+            if (lowest < 0)
+            {
+                continue;
+            }
+            for (int d = 0; d < 14; d++)
+            {
+                const int x = lo[0] + ((kHullDirections[d][0] > 0) ? highest : lowest);
+                const int reach = HullReach(d, x, y, z);
+                if (entry->cell[d] < 0 || reach > best[d])
                 {
-                    // UNIFORM (every cell matter): in each direction its furthest cell is at its far side along the
-                    // axes the direction points along and its near side along the rest (the near side is also the
-                    // lowest index, the tie the scan keeps), so one cell per direction stands for the whole chunk.
-                    for (int d = 0; d < 14; d++)
-                    {
-                        const int x = (directions[d][0] > 0.0f) ? hi[0] - 1 : lo[0];
-                        const int y = (directions[d][1] > 0.0f) ? hi[1] - 1 : lo[1];
-                        const int z = (directions[d][2] > 0.0f) ? hi[2] - 1 : lo[2];
-                        HULL_CONSIDER(d, x, y, z);
-                    }
-                    continue;
-                }
-                // MIXED: every cell holding matter.
-                for (int z = lo[2]; z < hi[2]; z++)
-                {
-                    for (int y = lo[1]; y < hi[1]; y++)
-                    {
-                        for (int x = lo[0]; x < hi[0]; x++)
-                        {
-                            if (!MatterGrid_CellAt(grid, x, y, z))
-                            {
-                                continue;
-                            }
-                            for (int d = 0; d < 14; d++)
-                            {
-                                HULL_CONSIDER(d, x, y, z);
-                            }
-                        }
-                    }
+                    best[d] = reach;
+                    entry->cell[d] = MatterGrid_Index(grid, x, y, z);
                 }
             }
         }
     }
-#undef HULL_CONSIDER
+}
+
+// The matter's one convex piece (MatterGrid_HullPiece, and the bake's fallback): the hull of the matter's extreme cell
+// corners in 14 directions (the six axes, the eight diagonals), written to *out_piece. False when the corners span no
+// volume or the solid store is out of memory.
+//
+// HULL CACHE. Each chunk keeps its own furthest cell in each direction (MatterChunkHull), worked out again only when a
+// cell of it gained or lost matter (MarkCachesDirty). The hull then compares the chunks' cells rather than scanning
+// every cell: a break that chips a block's corner costs the chunks it touched, not the whole block. Cells are kept as
+// indices and compared by their whole-number reach (HullReach), so the cache survives the grid's origin moving with its
+// centre of mass, and the result is exactly the scan's.
+static bool HullPiece(const MatterGrid *grid, Body3dPiece *out_piece)
+{
+    // The cache is a memo of what the cells already say, so it is kept through a cast on the otherwise read-only grid.
+    MatterGrid *memo = (MatterGrid *)grid;
+    const int chunk_count = MatterGrid_ChunkCount(grid);
+    if (!memo->hull_chunks)
+    {
+        memo->hull_chunks = (MatterChunkHull *)TryAllocateBytes((size_t)chunk_count * sizeof(MatterChunkHull));
+        for (int c = 0; memo->hull_chunks && c < chunk_count; c++)
+        {
+            memo->hull_chunks[c].dirty = true; // First use: every chunk is worked out
+        }
+    }
+    static MatterChunkHull scratch; // Without memory for the cache, each chunk is worked out here and not kept
+    int best_index[14];
+    int best_reach[14];
+    for (int d = 0; d < 14; d++)
+    {
+        best_index[d] = -1;
+    }
+    for (int c = 0; c < chunk_count; c++)
+    {
+        MatterChunkHull *entry = memo->hull_chunks ? &memo->hull_chunks[c] : &scratch;
+        if (!memo->hull_chunks || entry->dirty)
+        {
+            HullOfChunk(grid, c, entry);
+        }
+        for (int d = 0; d < 14; d++)
+        {
+            const int index = entry->cell[d];
+            if (index < 0)
+            {
+                continue;
+            }
+            const int x = index % grid->dim_x, y = (index / grid->dim_x) % grid->dim_y, z = index / (grid->dim_x * grid->dim_y);
+            const int reach = HullReach(d, x, y, z);
+            if (best_index[d] < 0 || reach > best_reach[d] || (reach == best_reach[d] && index < best_index[d]))
+            {
+                best_reach[d] = reach;
+                best_index[d] = index;
+            }
+        }
+    }
+    if (best_index[0] < 0)
+    {
+        return false; // No matter
+    }
+    // Each direction's furthest corner in the body's axes (the remembered cells change, so they stand only once the
+    // piece is made).
+    memo->hull_known = false;
+    const float s = grid->cell_size;
+    Vector3d point[14];
+    for (int d = 0; d < 14; d++)
+    {
+        const int index = best_index[d];
+        const int cell[3] = {index % grid->dim_x, (index / grid->dim_x) % grid->dim_y, index / (grid->dim_x * grid->dim_y)};
+        point[d] = (Vector3d){grid->origin.x + s * (float)(cell[0] + (kHullDirections[d][0] > 0 ? 1 : 0)),
+                              grid->origin.y + s * (float)(cell[1] + (kHullDirections[d][1] > 0 ? 1 : 0)),
+                              grid->origin.z + s * (float)(cell[2] + (kHullDirections[d][2] > 0 ? 1 : 0))};
+        memo->hull_cells[d][0] = cell[0]; // Remembered for MatterGrid_HullStillHolds
+        memo->hull_cells[d][1] = cell[1];
+        memo->hull_cells[d][2] = cell[2];
+    }
     const Body3dConvexId solid = Body3dConvex_FromPoints(point, 14); // Duplicate corners are merged by the store
     if (solid == BODY3D_NO_CONVEX)
     {
         return false;
-    }
-    // Remember the 14 cells the hull came from (MatterGrid_HullStillHolds). This is a cache of what the cells already
-    // say, not a change to them, so it is written through a cast on the otherwise read-only grid.
-    MatterGrid *memo = (MatterGrid *)grid;
-    for (int d = 0; d < 14; d++)
-    {
-        memo->hull_cells[d][0] = best_index[d] % grid->dim_x;
-        memo->hull_cells[d][1] = (best_index[d] / grid->dim_x) % grid->dim_y;
-        memo->hull_cells[d][2] = best_index[d] / (grid->dim_x * grid->dim_y);
     }
     memo->hull_known = true;
     // The corners are in the body's axes, so the piece sits at the origin; Body3d_Make centres it on its own centre.
     *out_piece = (Body3dPiece){.shape = BODY3D_SHAPE_CONVEX, .convex = solid, .orientation = IDENTITY_QUATERNION};
     return true;
 }
-
 int MatterGrid_FitBoxes(const MatterGrid *grid, MatterBox *out, int capacity)
 {
     if (!grid || grid->solid_count <= 0 || capacity < 1)

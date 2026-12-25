@@ -111,6 +111,13 @@ typedef struct MatterChunkMesh
     int capacity;
     bool dirty;                 // Needs remeshing before use
 } MatterChunkMesh;
+// The hull cache of one chunk (see the hull in matter_grid.c): the linear index of its furthest cell in each of the
+// hull's 14 directions (-1 when it holds no matter), worked out again when a cell of it gains or loses matter.
+typedef struct MatterChunkHull
+{
+    int cell[14];
+    bool dirty;                 // Needs working out before use
+} MatterChunkHull;
 typedef struct MatterGrid
 {
     float cell_size;            // Edge of one cell, MATTER_MIN_CELL_SIZE .. MATTER_MAX_CELL_SIZE
@@ -127,6 +134,7 @@ typedef struct MatterGrid
     MatterChunkMesh *meshes;    // One per chunk (the quad cache), or NULL before the first MatterGrid_UpdateQuads
     int quad_count;             // Quads over all chunks, as of the last MatterGrid_UpdateQuads
     MatterChunkBoxes *collision; // One per chunk (the collision box cache), or NULL before the first MatterGrid_ChunkBoxes
+    MatterChunkHull *hull_chunks; // One per chunk (the hull cache), or NULL before the first hull is made
     int hull_cells[14][3];      // The cells the last hull was taken from, one per direction (MatterGrid_HullStillHolds)
     bool hull_known;            // hull_cells is set and no cell has gained matter since
     bool marked;                // Private: the current collection's mark
