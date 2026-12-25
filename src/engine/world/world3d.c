@@ -118,6 +118,10 @@ bool World3d_AttachToWorld(World2d *world)
     world3d->touches_previous = MakeLArray(64, sizeof(uint64_t));
     world3d->events = MakeLArray(16, sizeof(World3dEvent));
     world3d->pairs = MakeLArray(64, sizeof(uint64_t));
+    world3d->resting = MakeLArray(16, sizeof(World3dRestingPair));
+    world3d->resting_contacts = MakeLArray(64, sizeof(Contact3d));
+    world3d->resting_next = MakeLArray(16, sizeof(World3dRestingPair));
+    world3d->resting_contacts_next = MakeLArray(64, sizeof(Contact3d));
     // Vertical placement: on the root floor, heights scaled as the x axis is (today's placement).
     world3d->origin_z = WORLD3D_ORIGIN_Z_DEFAULT;
     world3d->scale_z = WORLD3D_SCALE_Z_DEFAULT;
@@ -149,6 +153,10 @@ void World3d_Destroy(World3d **world3d)
     ClearLArray(&w->touches_previous);
     ClearLArray(&w->events);
     ClearLArray(&w->pairs);
+    ClearLArray(&w->resting);
+    ClearLArray(&w->resting_contacts);
+    ClearLArray(&w->resting_next);
+    ClearLArray(&w->resting_contacts_next);
     FreeArray((void **)&w->sweep, w->sweep_capacity, sizeof(World3dSweepEntry));
     FreeArray((void **)&w->warm, w->warm_capacity, sizeof(World3dWarm));
     FreeArray((void **)&w->inv_inertia, w->scratch_capacity, sizeof(Basis3d));
@@ -2491,6 +2499,152 @@ static bool FindCandidatePairs(World3d *w, int count)
     return true;
 }
 
+// CONTACT LIMIT. A matter body touches by its cell boxes, so a pair (or a body against the floor) can find a contact at
+// every touching box corner: hundreds for a pile of ragged debris, which the solver then pays for each. As a contact
+// manifold in other engines, at most MATTER_CONTACT_LIMIT of them are kept: the deepest, then each time the one farthest
+// from all those kept (so the kept points spread over the whole touching area, and the overlap is still pushed out
+// where it is worst). They keep their keys, so they keep their warm starts.
+#define MATTER_CONTACT_LIMIT 4
+
+// Cut the contacts from `first` to the end of this step's list down to `limit` (see CONTACT LIMIT).
+static void ReduceContacts(World3d *w, int first, int limit)
+{
+    const int n = w->contacts.count - first;
+    if (n <= limit)
+    {
+        return;
+    }
+    Contact3d *found = &CONTACTS(w)[first];
+    int chosen[MATTER_CONTACT_LIMIT];
+    int kept = 0;
+    // The deepest first.
+    int deepest = 0;
+    for (int i = 1; i < n; i++)
+    {
+        deepest = (found[i].depth0 > found[deepest].depth0) ? i : deepest;
+    }
+    chosen[kept++] = deepest;
+    // Then, each time, the contact whose nearest kept one is farthest away (farthest-point sampling).
+    while (kept < limit)
+    {
+        int pick = -1;
+        float pick_distance = 0.0f;
+        for (int i = 0; i < n; i++)
+        {
+            float nearest = INFINITY;
+            for (int c = 0; c < kept; c++)
+            {
+                const Vector3d gap = VectorDiff_3d(found[i].point, found[chosen[c]].point);
+                nearest = fminf(nearest, VectorDot_3d(gap, gap));
+            }
+            if (nearest > pick_distance)
+            {
+                pick_distance = nearest;
+                pick = i;
+            }
+        }
+        if (pick < 0)
+        {
+            break; // Every other contact sits on a kept one: nothing more to spread
+        }
+        chosen[kept++] = pick;
+    }
+    Contact3d keep[MATTER_CONTACT_LIMIT];
+    for (int c = 0; c < kept; c++)
+    {
+        keep[c] = found[chosen[c]];
+    }
+    for (int c = 0; c < kept; c++)
+    {
+        found[c] = keep[c];
+    }
+    w->contacts.count = first + kept;
+}
+
+// What a body's contacts depend on besides its pose: its pieces, collision flags and sensor setting, and for a matter
+// body its cells (their revision). A hash (FNV-1a over those bytes): when it is unchanged, so is what the body collides
+// with. A body edited, or a matter body broken, in place gets a new one.
+static uint64_t ShapeKey(const Body3d *body)
+{
+    uint64_t h = 1469598103934665603ull;
+    const unsigned char *bytes = (const unsigned char *)body->pieces;
+    const size_t piece_bytes = (size_t)body->piece_count * sizeof(body->pieces[0]);
+    for (size_t i = 0; i < piece_bytes; i++)
+    {
+        h = (h ^ bytes[i]) * 1099511628211ull;
+    }
+    const unsigned char *flags = (const unsigned char *)&body->flags;
+    for (size_t i = 0; i < sizeof(body->flags); i++)
+    {
+        h = (h ^ flags[i]) * 1099511628211ull;
+    }
+    const MatterGrid *cells = CellsOf(body);
+    const uint64_t extra = ((uint64_t)(unsigned int)body->piece_count << 33) | ((uint64_t)(body->sensor ? 1u : 0u) << 32) |
+                           (uint64_t)(cells ? cells->revision : 0u);
+    return (h ^ extra) * 1099511628211ull;
+}
+
+// RESTING PAIRS. A pair in which neither body is awake and dynamic (sleepers, or a sleeper and a static body) does not
+// move, so while both bodies are exactly where they were, with the same shape, their contacts are the same as last
+// step's: those are reused instead of detected again (a sleeping pile of matter debris no longer costs its box tests
+// every step). They still take part in waking and the touch events as before. `cursor` walks last step's resting pairs,
+// which are sorted by pair as the candidate pairs are.
+static void DetectPair(World3d *w, int a, int b, int *cursor)
+{
+    const uint64_t pair = ((uint64_t)a << 32) | (uint64_t)b;
+    const Body3d *body_a = &BODIES(w)[a];
+    const Body3d *body_b = &BODIES(w)[b];
+    const bool resting = !IsAwakeDynamic(w, a) && !IsAwakeDynamic(w, b);
+    const int before = w->contacts.count;
+    const uint64_t shape_a = resting ? ShapeKey(body_a) : 0u;
+    const uint64_t shape_b = resting ? ShapeKey(body_b) : 0u;
+    bool reused = false;
+    if (resting)
+    {
+        const World3dRestingPair *last = (const World3dRestingPair *)w->resting.items;
+        while (*cursor < w->resting.count && last[*cursor].pair < pair)
+        {
+            (*cursor)++;
+        }
+        const World3dRestingPair *entry = (*cursor < w->resting.count && last[*cursor].pair == pair) ? &last[*cursor] : NULL;
+        if (entry && entry->id_a == body_a->id && entry->id_b == body_b->id && entry->shape_a == shape_a &&
+            entry->shape_b == shape_b && memcmp(&entry->position_a, &body_a->position, sizeof(Vector3d)) == 0 &&
+            memcmp(&entry->position_b, &body_b->position, sizeof(Vector3d)) == 0 &&
+            memcmp(&entry->orientation_a, &body_a->orientation, sizeof(Quaternion3d)) == 0 &&
+            memcmp(&entry->orientation_b, &body_b->orientation, sizeof(Quaternion3d)) == 0)
+        {
+            const Contact3d *contacts = (const Contact3d *)w->resting_contacts.items;
+            for (int k = 0; k < entry->count; k++)
+            {
+                LArray_Push(&w->contacts, (void *)&contacts[entry->first + k]);
+            }
+            reused = true;
+        }
+    }
+    if (!reused)
+    {
+        CollidePair(w, a, b);
+        if (CellsOf(body_a) || CellsOf(body_b))
+        {
+            ReduceContacts(w, before, MATTER_CONTACT_LIMIT);
+        }
+    }
+    if (resting)
+    {
+        // Kept for the next step (no contacts is kept too: a near miss between sleepers is not tested again either).
+        const World3dRestingPair entry = {.pair = pair, .id_a = body_a->id, .id_b = body_b->id, .shape_a = shape_a,
+                                          .shape_b = shape_b, .position_a = body_a->position,
+                                          .position_b = body_b->position, .orientation_a = body_a->orientation,
+                                          .orientation_b = body_b->orientation,
+                                          .first = w->resting_contacts_next.count, .count = w->contacts.count - before};
+        LArray_Push(&w->resting_next, (void *)&entry);
+        for (int k = before; k < w->contacts.count; k++)
+        {
+            LArray_Push(&w->resting_contacts_next, (void *)&CONTACTS(w)[k]);
+        }
+    }
+}
+
 // One fixed step of the whole world (see world3d.h).
 static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float dt)
 {
@@ -2519,6 +2673,9 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
     // first and then its pairs in order of the other's index, the contacts are emitted in the order the all-pairs loop
     // gave them. Should the broad phase run out of memory, every pair is tested as before.
     w->contacts.count = 0;
+    w->resting_next.count = 0; // This step's resting pairs, for the next (DetectPair)
+    w->resting_contacts_next.count = 0;
+    int resting_cursor = 0;
     const bool swept = FindCandidatePairs(w, count);
     const uint64_t *pairs = (const uint64_t *)w->pairs.items;
     int next_pair = 0;
@@ -2526,13 +2683,18 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
     {
         if (BODIES(w)[i].inv_mass > 0.0f)
         {
+            const int before = w->contacts.count;
             CollideStatic(w, world, i);
+            if (CellsOf(&BODIES(w)[i]))
+            {
+                ReduceContacts(w, before, MATTER_CONTACT_LIMIT); // A matter body on the floor touches by every box
+            }
         }
         if (swept)
         {
             for (; next_pair < w->pairs.count && (int)(pairs[next_pair] >> 32) == i; next_pair++)
             {
-                CollidePair(w, i, (int)(pairs[next_pair] & 0xFFFFFFFFu));
+                DetectPair(w, i, (int)(pairs[next_pair] & 0xFFFFFFFFu), &resting_cursor);
             }
             continue;
         }
@@ -2540,10 +2702,17 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
         {
             if (BODIES(w)[i].inv_mass > 0.0f || BODIES(w)[j].inv_mass > 0.0f)
             {
-                CollidePair(w, i, j);
+                DetectPair(w, i, j, &resting_cursor);
             }
         }
     }
+    // This step's resting pairs become the ones the next step looks up (swap, so neither list is reallocated).
+    LArray swap_pairs = w->resting;
+    w->resting = w->resting_next;
+    w->resting_next = swap_pairs;
+    LArray swap_contacts = w->resting_contacts;
+    w->resting_contacts = w->resting_contacts_next;
+    w->resting_contacts_next = swap_contacts;
 
     // 3 and 4. Wake, events, and which contacts are solved.
     WakeSleepers(w);

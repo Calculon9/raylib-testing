@@ -86,6 +86,17 @@ typedef struct Contact3d
     uint64_t key;         // Pair and feature (never 0)
 } Contact3d;
 
+// A resting pair's contacts kept for the next step (World3d.resting): the pair (as World3d.pairs), the two bodies' ids
+// and poses when they were detected, and where its contacts are in resting_contacts.
+typedef struct World3dRestingPair
+{
+    uint64_t pair;
+    EntityId id_a, id_b;
+    uint64_t shape_a, shape_b; // What else each body's contacts depend on (its pieces, flags, cells), hashed
+    Vector3d position_a, position_b;
+    Quaternion3d orientation_a, orientation_b;
+    int first, count;
+} World3dRestingPair;
 // One stored impulse set for warm starting (key 0 = empty slot).
 typedef struct World3dWarm
 {
@@ -152,6 +163,13 @@ typedef struct World3d
     int sweep_capacity;
     int sweep_axis;            // 0: x, 1: y (whichever the bodies spread along more)
     LArray pairs;              // uint64_t: (lower index << 32) | higher index, sorted
+    // Resting pairs (neither body awake and dynamic) are not detected again while both stay exactly where they were:
+    // their contacts of the last step are reused (World3dRestingPair, sorted by pair as `pairs` is). Built afresh each
+    // step into the `_next` arrays, which then swap with these.
+    LArray resting;            // World3dRestingPair
+    LArray resting_contacts;   // Contact3d: each resting pair's contacts, at its `first`
+    LArray resting_next;
+    LArray resting_contacts_next;
     // Vertical placement in root units (the xy placement is the world's 2D basis and origin). See
     // World3d_LocalToRootMatrix. Set only through World3d_SetOriginZ / World3d_SetScaleZ.
     float origin_z;            // Root height of local z = 0 (negative: sunken below the root floor); default 0
