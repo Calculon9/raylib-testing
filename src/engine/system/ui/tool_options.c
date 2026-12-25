@@ -40,6 +40,7 @@ static const struct
 } s_sections[TOOL_OPTIONS_COUNT] = {
     [TOOL_OPTIONS_NUDGE] = {"tool_options_nudge", "NUDGE"}, // Upper case, as the loader writes title labels
     [TOOL_OPTIONS_BLAST] = {"tool_options_blast", "BLAST"},
+    [TOOL_OPTIONS_MATTER_PAINT] = {"tool_options_matter_paint", "MATTER PAINT"},
 };
 // Each setting's field (markup id), made a slider over the setting's range when the card is built.
 static const struct
@@ -50,6 +51,8 @@ static const struct
     {"nudge_strength", GRAPHICS_TOOL_NUDGE_STRENGTH},
     {"blast_radius", GRAPHICS_TOOL_BLAST_RADIUS},
     {"blast_speed", GRAPHICS_TOOL_BLAST_SPEED},
+    {"paint_radius", GRAPHICS_TOOL_PAINT_RADIUS},
+    {"paint_depth", GRAPHICS_TOOL_PAINT_DEPTH},
 };
 static UIElement *s_section_elements[TOOL_OPTIONS_COUNT]; // The sections (one shown at a time)
 static UIElement *s_title = NULL;                         // The card's title
@@ -71,6 +74,19 @@ static bool ToolOptions_Write(int key, BindingValue value)
     return true;
 }
 
+// The SURFACE ONLY chip's state (1 on, 0 off), for its fill.
+static BindingValue ToolOptions_QuerySurfaceOnly(int key)
+{
+    (void)key;
+    return (BindingValue){.type = BIND_INT, .as.i = (GraphicsSettings_Get()->tools[GRAPHICS_TOOL_PAINT_SURFACE] >= 0.5f) ? 1 : 0};
+}
+// A click on the SURFACE ONLY chip: flip the setting (kept in settings.json with the others).
+static void ToolOptions_ToggleSurfaceOnly(UIElement *button)
+{
+    (void)button;
+    const bool on = GraphicsSettings_Get()->tools[GRAPHICS_TOOL_PAINT_SURFACE] >= 0.5f;
+    GraphicsSettings_SetTool(GRAPHICS_TOOL_PAINT_SURFACE, on ? 0.0f : 1.0f);
+}
 // Resolve the card's binding names, "tool.<setting key>" for each tool setting; anything else is unresolved.
 static UIBinding ToolOptions_ResolveBinding(const char *binding_string, UILoaderContext *ctx)
 {
@@ -163,6 +179,16 @@ static bool ToolOptions_EnsureHost(void)
         // A slider across the setting's range; no toggle (a click types a value), neutral at the low end.
         UIElement_ConfigureSlider(field, (UISlider){.minimum = info->minimum, .maximum = info->maximum,
                                                     .neutral = info->minimum});
+    }
+    // The matter paint brush's SURFACE ONLY chip: a click flips the setting; its fill shows it (amber while on).
+    UIElement *surface = PanelShared_Find(markup, "ToolOptions", "paint_surface");
+    if (surface)
+    {
+        surface->on_click = ToolOptions_ToggleSurfaceOnly;
+        Binding binding = {
+            .source = {.kind = BIND_SRC_QUERY, .value_type = BIND_INT, .query = ToolOptions_QuerySurfaceOnly, .query_key = 0},
+        };
+        surface->data.button.binding = Binding_Create(binding);
     }
     return true;
 }

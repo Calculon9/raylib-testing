@@ -188,7 +188,9 @@ EntityId SceneLoad_IdOfSid(const SceneLoadCtx *ctx, int sid);
 // document, which outlives the binder; the cells are only decoded into a grid when the component is bound).
 typedef struct MatterComponentParams
 {
-    MatterPalette palette; // The materials' substances ("palette", or the old single "substance" as material 1)
+    MatterPalette palette; // The materials' substances ("palette", or the old single "substance" as material 1) and
+                           // looks ("looks"; their texture ids are set by the binder from look_paths)
+    char look_paths[MATTER_MAX_MATERIALS][TEXTURE_REGISTRY_PATH_MAX]; // Each look's texture path ("" for none)
     float cell_size;
     Vector3d origin;
     int dim_x, dim_y, dim_z;

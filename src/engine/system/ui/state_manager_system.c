@@ -1711,6 +1711,32 @@ static void HandleMeshFitClick(UIElement *button)
     (void)button;
     MeshFields_FitBody();
 }
+// Clicks on the MATTER card's material buttons: step the active material, add one, remove the active one, fill with it.
+static void HandleMatterMaterialPrevClick(UIElement *button)
+{
+    (void)button;
+    MatterFields_StepMaterial(-1);
+}
+static void HandleMatterMaterialNextClick(UIElement *button)
+{
+    (void)button;
+    MatterFields_StepMaterial(1);
+}
+static void HandleMatterMaterialAddClick(UIElement *button)
+{
+    (void)button;
+    MatterFields_AddMaterial();
+}
+static void HandleMatterMaterialRemoveClick(UIElement *button)
+{
+    (void)button;
+    MatterFields_RemoveMaterial();
+}
+static void HandleMatterMaterialFillClick(UIElement *button)
+{
+    (void)button;
+    MatterFields_FillAll();
+}
 
 // DYNAMIC read for the UPRIGHT chip: 1 when the primary entity's sprite stands up, else 0 (also 0 with
 // no selection or no sprite), so the chip is amber while it is on.
@@ -2131,7 +2157,7 @@ static void StateManager_RegisterElements(UIElement *root)
         int precision;
     } s_matter_float_ids[] = {{"sm_matter_cell_size", 3},   {"sm_matter_new_cell_size", 3}, {"sm_matter_density", 2},
                               {"sm_matter_hardness", 2},    {"sm_matter_brittleness", 2},   {"sm_matter_cohesion", 2},
-                              {"sm_matter_melting_point", 2}, {"sm_matter_variation", 2}};
+                              {"sm_matter_melting_point", 2}, {"sm_matter_variation", 2}, {"sm_matter_look_variety", 2}};
     for (size_t i = 0; i < ARRAY_COUNT(s_matter_float_ids); i++)
     {
         UIElement *field = StateManager_Find(root, s_matter_float_ids[i].id);
@@ -2549,6 +2575,26 @@ static void StateManager_RegisterElements(UIElement *root)
                         .query = StateManager_QueryMeshPlaying, .query_key = 0},
         };
         play_chip->data.button.binding = Binding_Create(binding);
+    }
+    // The COMP MATTER card's material buttons (matter_fields.h).
+    static const struct
+    {
+        const char *id;
+        void (*on_click)(UIElement *);
+    } s_matter_material_buttons[] = {
+        {"sm_matter_material_prev", HandleMatterMaterialPrevClick},
+        {"sm_matter_material_next", HandleMatterMaterialNextClick},
+        {"sm_matter_material_add", HandleMatterMaterialAddClick},
+        {"sm_matter_material_remove", HandleMatterMaterialRemoveClick},
+        {"sm_matter_material_fill", HandleMatterMaterialFillClick},
+    };
+    for (size_t i = 0; i < ARRAY_COUNT(s_matter_material_buttons); i++)
+    {
+        UIElement *button = StateManager_Find(root, s_matter_material_buttons[i].id);
+        if (button)
+        {
+            button->on_click = s_matter_material_buttons[i].on_click;
+        }
     }
     UIElement *fit_button = StateManager_Find(root, "sm_mesh_fit");
     if (fit_button)

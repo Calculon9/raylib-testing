@@ -59,6 +59,7 @@ static Matrix lit3d_frame_mvp;     // The frame's 2D pixel transform when the pa
 static SceneLight lit3d_light;
 static bool lit3d_depth_write = true;  // Whether the pending draws write depth (Gfx3d_SetDepthWrite)
 static Gfx3dBlend lit3d_blend = GFX3D_BLEND_NORMAL; // How the pending triangles blend (Gfx3d_SetBlend)
+static float lit3d_cell_variety = 0.0f; // The pending triangles' matter-cell variety (Gfx3d_SetCellVariety)
 static unsigned int lit3d_texture = 0; // GPU texture of the buffered triangles (the default white one when plain)
 
 // A depth-only render target: a fixed-size depth texture on its own framebuffer, made on first use (DepthMap_Make). The sun's
@@ -119,6 +120,7 @@ enum
     LIT3D_U_POINT_BIAS,
     LIT3D_U_POINT_ATLAS,
     LIT3D_U_POINT_AXES,
+    LIT3D_U_CELL_VARIETY,
     LIT3D_U_COUNT
 };
 static int lit3d_uniforms[LIT3D_U_COUNT];
@@ -167,7 +169,8 @@ static bool Lit3d_Load(void)
                                                      "uSunModel",  "uSunElevation", "uSunShadow",
                                                      "uShadowMap", "uShadowMatrix", "uShadowParams",
                                                      "uPointShadowMap", "uPointShadowSlot", "uPointShadowParams",
-                                                     "uPointShadowBias", "uPointShadowAtlas", "uPointShadowAxes"};
+                                                     "uPointShadowBias", "uPointShadowAtlas", "uPointShadowAxes",
+                                                     "uCellVariety"};
     for (int i = 0; i < LIT3D_U_COUNT; i++)
     {
         lit3d_uniforms[i] = GetShaderLocation(lit3d_shader, names[i]);
@@ -499,6 +502,7 @@ static void Lit3d_Flush(void)
     const bool marking = lit3d_blend == GFX3D_BLEND_MARK_SHADOW || lit3d_blend == GFX3D_BLEND_CLEAR_SHADOW;
     float depth_pull = marking ? SHADOW_MARK_DEPTH_PULL : 0.0f;
     rlSetUniform(lit3d_uniforms[LIT3D_U_DEPTH_PULL], &depth_pull, RL_SHADER_UNIFORM_FLOAT, 1);
+    rlSetUniform(lit3d_uniforms[LIT3D_U_CELL_VARIETY], &lit3d_cell_variety, RL_SHADER_UNIFORM_FLOAT, 1);
 
     // The sun: this backend alone sets the elevation model, so the 2D view (which never does) keeps the flat sun.
     int sun_model = 1;
@@ -683,6 +687,7 @@ bool Gfx3d_Begin(void)
     lit3d_texture = rlGetTextureIdDefault();
     lit3d_depth_write = true;
     lit3d_blend = GFX3D_BLEND_NORMAL;
+    lit3d_cell_variety = 0.0f;
     lit3d_sun_pass = false;
     lit3d_point_pass = false;
     lit3d_sun_shadow_on = false; // Each pass names its receivers afresh (the 2D view's bodies never have one)
@@ -726,6 +731,7 @@ bool Gfx3d_BeginSunShadow(void)
     lit3d_texture = rlGetTextureIdDefault();
     lit3d_depth_write = true;
     lit3d_blend = GFX3D_BLEND_NORMAL;
+    lit3d_cell_variety = 0.0f;
     lit3d_count = 0;
     sun_map_ready = false; // Becomes true only when the pass ends
     lit3d_sun_shadow_on = false;
@@ -796,6 +802,7 @@ bool Gfx3d_BeginPointShadows(void)
     lit3d_texture = rlGetTextureIdDefault();
     lit3d_depth_write = true;
     lit3d_blend = GFX3D_BLEND_NORMAL;
+    lit3d_cell_variety = 0.0f;
     lit3d_count = 0;
     lit3d_depth_triangles = 0;
     point_map_ready = false; // Becomes true only when the pass ends
@@ -943,6 +950,16 @@ void Gfx3d_SetBlend(Gfx3dBlend blend)
     {
         Lit3d_Flush(); // The pending triangles keep the blending they were made with
         lit3d_blend = blend;
+    }
+}
+
+void Gfx3d_SetCellVariety(float amount)
+{
+    const float value = (isfinite(amount) && amount > 0.0f) ? amount : 0.0f;
+    if (lit3d_in_pass && !Lit3d_InDepthPass() && value != lit3d_cell_variety)
+    {
+        Lit3d_Flush(); // The pending triangles keep the variety they were made with
+        lit3d_cell_variety = value;
     }
 }
 

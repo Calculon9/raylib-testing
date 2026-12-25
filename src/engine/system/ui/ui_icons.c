@@ -186,6 +186,41 @@ void UIIcon_DrawBlast(UIElement *e)
         }
     }
 }
+// Draw the Matter Paint pictogram: a row of three cells along the bottom (outlined, the two under the brush filled),
+// and a brush coming down from the top right onto them: a handle line ending in a wider, square bristle tip.
+// Monochrome in the button's ink, centred like the other glyphs (UIIcon_Fit).
+void UIIcon_DrawMatterPaint(UIElement *e)
+{
+    UIIconFit fit;
+    if (!UIIcon_Fit(e, &fit))
+    {
+        return;
+    }
+    const Color ink = UIIcon_Ink(e);
+    // The cells: three squares side by side, the row centred under the glyph's middle.
+    const float cell = fit.half * 0.5f;
+    const float row_left = fit.cx - (cell * 1.5f);
+    const float row_top = fit.cy + (fit.half * 0.3f);
+    for (int i = 0; i < 3; i++)
+    {
+        const Rectangle box = {row_left + ((float)i * cell), row_top, cell, cell};
+        if (i < 2)
+        {
+            DrawRectangleRec(box, ink); // Painted
+        }
+        else
+        {
+            DrawRectangleLinesEx(box, fmaxf(1.0f, fit.stroke * 0.5f), ink); // Not yet
+        }
+    }
+    // The brush: a handle from the top right down to the tip, which sits just above the painted cells.
+    const Vector2 tip = {row_left + cell, row_top - (cell * 0.35f)};
+    const Vector2 handle_end = {fit.cx + (fit.half * 0.85f), fit.cy - (fit.half * 0.85f)};
+    DrawLineEx(handle_end, tip, fit.stroke * 0.8f, ink);
+    const float bristle = cell * 0.7f;
+    DrawRectanglePro((Rectangle){tip.x, tip.y, bristle, bristle * 0.6f}, (Vector2){bristle * 0.5f, bristle * 0.3f},
+                     -45.0f, ink);
+}
 // ============================================================================
 // Cell paint tool glyph
 // ============================================================================

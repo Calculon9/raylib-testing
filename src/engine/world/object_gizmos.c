@@ -46,6 +46,18 @@ void ToggleGizmo(GizmoId gizmo_id)
 }
 
 // Return non-zero when the gizmo is enabled, 0 otherwise (including unknown ids).
+ColourRgba Gizmo_MatterCellColour(int material)
+{
+    // Material 1 is the gizmo's warm amber; the others step round the colour wheel in clear, light hues that stay apart
+    // from the selection's cyan and the collider's green.
+    static const ColourRgba colours[15] = {
+        {255, 210, 110, 255}, {255, 110, 110, 255}, {120, 160, 255, 255}, {230, 120, 255, 255}, {255, 255, 255, 255},
+        {255, 150, 60, 255},  {170, 120, 90, 255},  {255, 120, 190, 255}, {150, 150, 150, 255}, {200, 255, 90, 255},
+        {110, 110, 200, 255}, {255, 235, 0, 255},   {180, 60, 60, 255},   {90, 200, 200, 255},  {200, 170, 255, 255},
+    };
+    return colours[(material >= 1 && material <= 15) ? material - 1 : 0];
+}
+
 int IsGizmoEnabled(GizmoId gizmo_id)
 {
     switch (gizmo_id)

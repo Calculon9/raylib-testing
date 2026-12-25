@@ -15,4 +15,14 @@
         <TextField id="blast_radius" label="Radius" type="float" io="safe" unit="u" binding="tool.blast_radius" />
         <TextField id="blast_speed" label="Speed" type="float" io="safe" unit="u/s" binding="tool.blast_speed" />
     </Container>
+    <!-- Matter paint: the brush sphere's radius, and how far past the touched surface its centre sits (to paint a  -->
+    <!-- core), both in cells of the painted object. -->
+    <Container id="tool_options_matter_paint" layout="stack" width="fill" height="hug" padding="0">
+        <TextField id="paint_radius" label="Radius" type="float" io="safe" unit="cells" binding="tool.paint_radius" />
+        <TextField id="paint_depth" label="Depth" type="float" io="safe" unit="cells" binding="tool.paint_depth" />
+        <!-- SURFACE ONLY: paint just the cells on the surface, a skin one cell thick (amber while on). -->
+        <Container id="paint_surface_grid" width="fill" height="hug" style="chip-grid">
+            <Button type="simple" id="paint_surface" text="SURFACE ONLY" />
+        </Container>
+    </Container>
 </Container>

@@ -2,8 +2,10 @@
 #define MATTER_COMPONENT_H
 #include <stdbool.h>
 #include <stdint.h>              // uint32_t (break_count)
-#include "physics/matter_grid.h" // MatterGridId, MATTER_MAX_MATERIALS
-#include "entities/substance.h"  // Substance
+#include "common/common.h"            // ColourRgba (a look's colour)
+#include "physics/matter_grid.h"      // MatterGridId, MATTER_MAX_MATERIALS
+#include "entities/substance.h"       // Substance
+#include "system/texture_registry.h" // TextureId (a look's texture)
 // Matter component: makes a 3D body a MATTER body, or a 2D entity a MATTER entity. Its cells (a MatterGrid,
 // physics/matter_grid.h; one cell deep for a 2D entity) are the single source of truth for the object: its pieces
 // (collider), mass, centre of mass and inertia, and a 2D entity's outline, are always derived from them
@@ -15,11 +17,25 @@
 // this). A flat POD holding only the registry handle of its grid (no heap), so it is memcpy-safe like the others; the
 // grid is owned by this component alone and freed by the grid store's collection once no component holds it.
 
-// The substances of a matter object's materials: entries[m - 1] is material m. At least one entry; a cell whose material
-// is past `count` (which a valid grid never holds) reads as material 1.
+// How a material's cells LOOK (its CELL LOOK; the substance says how they behave). Every exposed face of a cell of this
+// material is drawn with it, so a break shows the looks of whatever materials it uncovers.
+// - texture_id: one cell's worth of texture, repeated once per cell (INVALID_TEXTURE_ID: plain colour).
+// - colour: the colour the texture is tinted with, or the plain colour; alpha 0 means the object's own fill colour.
+// - variety: 0 .. MATTER_MAX_VARIETY, how much each cell's brightness differs from its neighbours' (by a hash of the
+//   cell), so a block reads as separate cells; 0 = every cell alike.
+#define MATTER_MAX_VARIETY 1.0f
+typedef struct MatterLook
+{
+    TextureId texture_id;
+    ColourRgba colour;
+    float variety;
+} MatterLook;
+// The materials of a matter object: entries[m - 1] is material m's substance and looks[m - 1] its look. At least one
+// entry; a cell whose material is past `count` (which a valid grid never holds) reads as material 1.
 typedef struct MatterPalette
 {
     Substance entries[MATTER_MAX_MATERIALS];
+    MatterLook looks[MATTER_MAX_MATERIALS];
     int count; // 1 .. MATTER_MAX_MATERIALS
 } MatterPalette;
 typedef struct MatterComponent
@@ -39,10 +55,16 @@ typedef struct MatterMass
     Vector3d centre;  // Centre of mass
     Basis3d inertia;  // Inertia tensor about the centre of mass (symmetric; columns u, v, w are x, y, z)
 } MatterMass;
-// A palette of the one substance `substance` (material 1).
+// A palette of the one substance `substance` (material 1), every look the default (MatterLook_Default).
 MatterPalette MatterPalette_Single(Substance substance);
 // The substance of `material` (1 .. count; anything else reads as material 1).
 const Substance *MatterPalette_Substance(const MatterPalette *palette, int material);
+// The look of `material` (1 .. count; anything else reads as material 1).
+const MatterLook *MatterPalette_Look(const MatterPalette *palette, int material);
+// The default look: no texture, the object's fill colour, no variety (exactly how matter was drawn before looks).
+MatterLook MatterLook_Default(void);
+// Whether a look's values are usable (a finite variety in range; any texture id and colour are).
+bool MatterLook_IsValid(const MatterLook *look);
 // Whether the palette has 1 .. MATTER_MAX_MATERIALS entries, each a valid substance.
 bool MatterPalette_IsValid(const MatterPalette *palette);
 // The mass properties of the grid's cells under `palette`. Chunk by chunk: a UNIFORM chunk adds as one box, a MIXED one

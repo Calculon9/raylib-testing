@@ -83,6 +83,7 @@ typedef struct MatterQuad
     int x, y, z;
     unsigned char direction;    // 0 .. MATTER_FACE_DIRECTIONS - 1
     unsigned char size_u, size_v; // 1 .. MATTER_CHUNK_EDGE
+    unsigned char material;     // The material of every cell under it (only faces of one material are merged)
 } MatterQuad;
 // The cached quads of one chunk, rebuilt when the chunk or a neighbouring cell across its sides changes.
 typedef struct MatterChunkMesh
@@ -176,6 +177,15 @@ void MatterGrid_Release(MatterGridId id);
 // outside the grid, for a material over MATTER_MAX_MATERIALS, or when a chunk turning MIXED cannot get its nibbles (the
 // cell is then left as it was).
 bool MatterGrid_SetMaterial(MatterGrid *grid, int x, int y, int z, int material);
+// Give every MATTER cell whose centre lies within `radius` of `centre` (grid frame) material `material` (1 ..
+// MATTER_MAX_MATERIALS); empty cells stay empty (painting changes materials only). Only the box the sphere reaches is
+// visited. With `surface_only`, only cells on the surface are painted: those with an empty or outside face neighbour (in a
+// one-deep grid, the in-plane neighbours only, since every cell's two flat faces are open), so a stroke lays a skin one
+// cell thick. Returns how many cells changed.
+int MatterGrid_PaintSphere(MatterGrid *grid, Vector3d centre, float radius, int material, bool surface_only);
+// Change every matter cell's material m to map[m] (map[0] is ignored; each map[m] 1 .. MATTER_MAX_MATERIALS). Returns
+// how many cells changed.
+int MatterGrid_RemapMaterials(MatterGrid *grid, const int map[MATTER_MAX_MATERIALS + 1]);
 // Make cell (x, y, z) hold matter (`solid` true) or empty. A cell that already holds matter keeps its material; an empty
 // one filled gets material 1. Otherwise as MatterGrid_SetMaterial.
 bool MatterGrid_Set(MatterGrid *grid, int x, int y, int z, bool solid);
@@ -214,7 +224,8 @@ const MatterFace *MatterGrid_Faces(MatterGrid *grid, int *out_count);
 // chunks marked dirty since the last call are remeshed: MatterGrid_Set marks a cell's chunk and, for a cell on a chunk's
 // side, the chunk across that side (its faces there depend on the cell). Each chunk is meshed on its own: per direction
 // and per layer, the exposed faces form a mask that is covered greedily by rectangles (grown along u, then v), so a flat
-// side of a block is one quad per chunk instead of 256 faces.
+// side of a block is one quad per chunk instead of 256 faces. Only faces of the same material merge, so each quad is
+// drawn with one material's look.
 int MatterGrid_UpdateQuads(MatterGrid *grid);
 // The quads of chunk `chunk` (0 .. MatterGrid_ChunkCount - 1) as of the last MatterGrid_UpdateQuads; *out_count gets
 // their number. NULL (and 0) when the chunk has none or the cache has not been built.

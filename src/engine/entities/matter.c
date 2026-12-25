@@ -5,12 +5,25 @@ MATTER COMPONENT MODULE (implementation)
 **********************************************************************************************/
 #include "entities/matter.h"
 
+#include <math.h> // isfinite
+
+MatterLook MatterLook_Default(void)
+{
+    return (MatterLook){.texture_id = INVALID_TEXTURE_ID, .colour = {0, 0, 0, 0}, .variety = 0.0f};
+}
+
+bool MatterLook_IsValid(const MatterLook *look)
+{
+    return look && isfinite(look->variety) && look->variety >= 0.0f && look->variety <= MATTER_MAX_VARIETY;
+}
+
 MatterPalette MatterPalette_Single(Substance substance)
 {
     MatterPalette palette = {.count = 1};
     for (int i = 0; i < MATTER_MAX_MATERIALS; i++)
     {
-        palette.entries[i] = substance; // Unused entries hold a valid substance too
+        palette.entries[i] = substance; // Unused entries hold a valid substance and look too
+        palette.looks[i] = MatterLook_Default();
     }
     return palette;
 }
@@ -18,6 +31,11 @@ MatterPalette MatterPalette_Single(Substance substance)
 const Substance *MatterPalette_Substance(const MatterPalette *palette, int material)
 {
     return (material >= 1 && material <= palette->count) ? &palette->entries[material - 1] : &palette->entries[0];
+}
+
+const MatterLook *MatterPalette_Look(const MatterPalette *palette, int material)
+{
+    return (material >= 1 && material <= palette->count) ? &palette->looks[material - 1] : &palette->looks[0];
 }
 
 bool MatterPalette_IsValid(const MatterPalette *palette)
@@ -28,7 +46,7 @@ bool MatterPalette_IsValid(const MatterPalette *palette)
     }
     for (int i = 0; i < palette->count; i++)
     {
-        if (!Substance_IsValid(&palette->entries[i]))
+        if (!Substance_IsValid(&palette->entries[i]) || !MatterLook_IsValid(&palette->looks[i]))
         {
             return false;
         }

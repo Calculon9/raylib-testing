@@ -64,6 +64,13 @@ bool MatterBody_BakeToPieces(EntityId id);
 // shape exactly, coarser loses detail by the half-volume rule) and the body rebuilt. False (nothing changed) for a body
 // that is not matter, a size outside the range, or a result that is too large or has no matter.
 bool MatterBody_SetCellSize(EntityId id, float cell_size);
+// Paint the matter body `id` (painting changes materials only): every matter cell within `radius_cells` cells of the
+// point `depth_cells` cells past the world-local `point` along the world-local `direction` (a pointer ray's, so depth
+// reaches into the body, for a core) gets `material`. The body is rebuilt (its mass follows the densities) when any
+// cell changed. With `surface_only` only cells on the surface are painted (MatterGrid_PaintSphere). Returns the cells
+// changed (0: none, no such matter body, or a material past its palette).
+int MatterBody_PaintAt(EntityId id, Vector3d point, Vector3d direction, float radius_cells, float depth_cells,
+                       int material, bool surface_only);
 // Knock matter off the body `id` of the 3D world `world`: every cell whose centre lies within `radius` of `centre`
 // (world-local) goes, the edge roughened deterministically from the cell's index by the substance's brittleness
 // (a brittle edge is ragged, so a scene replays the same), then cells the break leaves hanging loose by the substance's

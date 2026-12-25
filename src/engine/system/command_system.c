@@ -161,6 +161,8 @@ int CommandSystem_ResolveString(const char *cmd_string)
         return CMD_TOOL_SPAWN;
     else if (!strcmp(cmd_string, "tool-blast"))
         return CMD_TOOL_BLAST;
+    else if (!strcmp(cmd_string, "tool-matter-paint"))
+        return CMD_TOOL_MATTER_PAINT;
     else if (!strcmp(cmd_string, "toggle-geometry-edit"))
         return CMD_TOGGLE_GEOMETRY_EDIT;
     else if (!strcmp(cmd_string, "toggle-transform"))
@@ -421,6 +423,11 @@ void ExecuteCommand(CommandType type, const void *data)
     if (type == CMD_TOOL_BLAST)
     {
         UIState_SetActiveTool(UIState_IsToolActive(TOOL_BLAST) ? TOOL_NONE : TOOL_BLAST);
+        return;
+    }
+    if (type == CMD_TOOL_MATTER_PAINT)
+    {
+        UIState_SetActiveTool(UIState_IsToolActive(TOOL_MATTER_PAINT) ? TOOL_NONE : TOOL_MATTER_PAINT);
         return;
     }
     if (type == CMD_TOGGLE_GEOMETRY_EDIT)

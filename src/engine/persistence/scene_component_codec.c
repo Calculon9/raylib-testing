@@ -48,7 +48,7 @@ _Static_assert(sizeof(MaterialComponent) == 136, "MaterialComponent changed: upd
 _Static_assert(sizeof(AmbienceComponent) == 8, "AmbienceComponent changed: update the scene codec");
 _Static_assert(sizeof(SunComponent) == 16, "SunComponent changed: update the scene codec");
 _Static_assert(sizeof(MeshComponent) == 48, "MeshComponent changed: update the scene codec");
-_Static_assert(sizeof(MatterComponent) == 372, "MatterComponent changed: update the scene codec");
+_Static_assert(sizeof(MatterComponent) == 552, "MatterComponent changed: update the scene codec");
 
 // Outcome of parsing one component object.
 typedef enum SceneParseResult
@@ -1037,6 +1037,26 @@ static void Scene_WriteMatter(SceneWriteCtx *ctx, const void *data)
         SceneWrite_Float(ctx, substance->variation);
         SceneWrite_Printf(ctx, "}");
     }
+    // The looks, one per material in the same order: the texture by its path ("" for none), the colour (alpha 0: the
+    // object's fill colour) and the variety.
+    SceneWrite_Printf(ctx, "],\"looks\":[");
+    for (int i = 0; i < matter->palette.count; i++)
+    {
+        const MatterLook *look = &matter->palette.looks[i];
+        const char *path = TextureRegistry_GetPath(look->texture_id);
+        if (!path)
+        {
+            ctx->warnings += (look->texture_id != INVALID_TEXTURE_ID) ? 1 : 0; // A texture with no path cannot be restored
+            path = "";
+        }
+        SceneWrite_Printf(ctx, (i == 0) ? "{\"texture\":" : ",{\"texture\":");
+        SceneWrite_String(ctx, path);
+        SceneWrite_Printf(ctx, ",\"colour\":");
+        SceneWrite_Colour(ctx, look->colour);
+        SceneWrite_Printf(ctx, ",\"variety\":");
+        SceneWrite_Float(ctx, look->variety);
+        SceneWrite_Printf(ctx, "}");
+    }
     SceneWrite_Printf(ctx, "],\"breaks\":%u}", (unsigned)matter->break_count);
 }
 
@@ -1099,6 +1119,28 @@ static SceneParseResult Scene_ParseMatter(SceneLoadCtx *ctx, const cJSON *json, 
     else if (substance)
     {
         SCENE_REQUIRE(Scene_ReadSubstance(substance, &params->palette.entries[0]));
+    }
+    // The looks (absent in scenes saved before looks: every material keeps the default). The textures are only named
+    // here; the binder loads them.
+    const cJSON *looks = SceneJson_Item(json, "looks");
+    SCENE_REQUIRE(!looks || (cJSON_IsArray(looks) && cJSON_GetArraySize(looks) <= params->palette.count));
+    int look_index = 0;
+    const cJSON *look_json = NULL;
+    cJSON_ArrayForEach(look_json, looks)
+    {
+        SCENE_REQUIRE(cJSON_IsObject(look_json));
+        MatterLook *look = &params->palette.looks[look_index];
+        *look = MatterLook_Default();
+        const char *path = SceneJson_String(look_json, "texture");
+        if (!SceneCopyTexturePath(ctx, path ? path : "", params->look_paths[look_index], sizeof params->look_paths[0],
+                                  "matter look"))
+        {
+            return SCENE_PARSE_DROP;
+        }
+        SCENE_REQUIRE(SceneJson_Colour(look_json, "colour", &look->colour, look->colour));
+        SCENE_REQUIRE(SceneJson_Float(look_json, "variety", &look->variety, look->variety));
+        SCENE_REQUIRE(MatterLook_IsValid(look));
+        look_index++;
     }
     // The breaks so far (a missing key, as in scenes saved before it existed, is 0): a whole number.
     const cJSON *breaks = SceneJson_Item(json, "breaks");
@@ -1203,6 +1245,21 @@ static bool Scene_BindMatter(SceneLoadCtx *ctx, SceneComponentSet *set, EntityCo
     }
     component->data.matter =
         (MatterComponent){.grid = id, .palette = params->palette, .break_count = params->break_count};
+    // The looks' textures, through the registry; one that fails to load leaves that look plain, with a warning.
+    for (int i = 0; i < component->data.matter.palette.count; i++)
+    {
+        MatterLook *look = &component->data.matter.palette.looks[i];
+        look->texture_id = INVALID_TEXTURE_ID;
+        if (params->look_paths[i][0] != '\0')
+        {
+            look->texture_id = TextureRegistry_LoadOrGet(params->look_paths[i]);
+            if (look->texture_id == INVALID_TEXTURE_ID)
+            {
+                SceneLoad_Warn(ctx, "Matter look texture '%s' could not be loaded; that material is drawn plain",
+                               params->look_paths[i]);
+            }
+        }
+    }
     return true;
 }
 //----------------------------------------------------------------------------------

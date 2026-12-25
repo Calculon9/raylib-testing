@@ -21,6 +21,8 @@ tint because the Nudge button carries no binding=.
 void UIIcon_DrawNudge(UIElement *e);
 // Blast tool glyph: rays bursting from a centre, with small chips flying off.
 void UIIcon_DrawBlast(UIElement *e);
+// Matter paint tool glyph: a brush laid across a row of cells, the cells under its tip filled.
+void UIIcon_DrawMatterPaint(UIElement *e);
 
 // Cell Paint tool glyph: a 2x2 grid of cells with one cell filled ("paint a cell"). The frame
 // ink follows the active-tool state while the inner swatch shows the ACTIVE TILE TYPE's palette

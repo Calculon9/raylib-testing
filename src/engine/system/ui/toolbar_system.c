@@ -273,6 +273,20 @@ static void Toolbar_BlastRightClick(UIElement *button)
 {
     ToolOptions_Open(button, TOOL_OPTIONS_BLAST);
 }
+// Matter paint tool hint: the brush's radius and depth in cells, and whether the tool is active.
+static void Toolbar_HintMatterPaint(const UIElement *e, char *out, size_t cap)
+{
+    (void)e;
+    const float *tools = GraphicsSettings_Get()->tools;
+    UIHint_AppendSegment(out, cap, "r %.1f, depth %.1f cells", tools[GRAPHICS_TOOL_PAINT_RADIUS],
+                         tools[GRAPHICS_TOOL_PAINT_DEPTH]);
+    Toolbar_AppendState(out, cap, UIState_IsToolActive(TOOL_MATTER_PAINT));
+}
+// Matter paint button right-click: open the tool options card beside it (the brush radius and depth).
+static void Toolbar_MatterPaintRightClick(UIElement *button)
+{
+    ToolOptions_Open(button, TOOL_OPTIONS_MATTER_PAINT);
+}
 
 // Cell paint tool hint: report the active tile and whether the tool is active.
 static void Toolbar_HintCellPaint(const UIElement *e, char *out, size_t cap)
@@ -387,6 +401,7 @@ static const struct { const char *name; ActiveTool tool; } toolbar_tool_bindings
     { "tool.cell-paint", TOOL_CELL_PAINT },
     { "tool.spawn",      TOOL_SPAWN },
     { "tool.blast",      TOOL_BLAST },
+    { "tool.matter-paint", TOOL_MATTER_PAINT },
 };
 
 // Resolve a toolbar button's binding= name to a live query source. The tool.* names map to the
@@ -578,6 +593,12 @@ void InitToolbar(void)
         b->on_draw = UIIcon_DrawBlast;             // Blast tool glyph
         b->on_right_click = Toolbar_BlastRightClick; // Right-click sets the radius and speed
         b->on_hint = Toolbar_HintBlast;
+    }
+    if ((b = PanelShared_Find(root, "Toolbar", "tool_matter_paint")))
+    {
+        b->on_draw = UIIcon_DrawMatterPaint;              // Brush over cells glyph
+        b->on_right_click = Toolbar_MatterPaintRightClick; // Right-click sets the brush radius and depth
+        b->on_hint = Toolbar_HintMatterPaint;
     }
 
     // Toggle glyphs: look each up by id and attach its on_draw. Each button's binding= makes the

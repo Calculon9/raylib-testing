@@ -15,6 +15,7 @@ which the component command queue does not carry.
 #ifndef MATTER_FIELDS_H
 #define MATTER_FIELDS_H
 #include <stdbool.h>
+#include "entities/entity_id.h"  // EntityId
 #include "system/ui/ui_loader.h" // UIBinding
 // Resolve a "sm.matter.*" binding name: cells (read-only: "N cells"), cell_size, density, hardness,
 // brittleness, cohesion, melting_point, and new_cell_size (the cell size the next conversion uses; not part of any
@@ -28,4 +29,19 @@ bool MatterFields_ConvertSelected(void);
 bool MatterFields_BakeSelected(void);
 // Whether the selected 3D body is a matter body (the panel's click handler chooses CONVERT or BAKE from this).
 bool MatterFields_SelectedIsMatter(void);
+// MATERIALS. The card has an ACTIVE material (panel state: the one MATTER PAINT paints and the substance fields edit),
+// read clamped to the object's palette, and buttons to step it, add a material, remove the active one and fill the
+// whole object with it.
+// The active material of matter object `id` (1 .. its palette's count), or 0 when `id` is not matter.
+int MatterFields_ActiveMaterial(EntityId id);
+// Step the active material by `delta` within the selected object's palette (wrapping). Panel state: no undo step.
+void MatterFields_StepMaterial(int delta);
+// Add a material to the selected object's palette (a copy of the active one, which it then becomes), as one undo
+// step. False without a selected matter object or with a full palette (MATTER_MAX_MATERIALS).
+bool MatterFields_AddMaterial(void);
+// Remove the active material, as one undo step: its cells become material 1 (or the old material 2, when material 1
+// goes) and later materials move down one. False without a selected matter object or when it has one material.
+bool MatterFields_RemoveMaterial(void);
+// Give every cell of the selected object the active material, as one undo step. False without a selected matter object.
+bool MatterFields_FillAll(void);
 #endif // MATTER_FIELDS_H

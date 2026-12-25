@@ -65,6 +65,7 @@ typedef enum
     // toggles because 204 to 207 are taken (every value in this enum must be unique: ExecuteCommand tests them in turn,
     // so a shared value runs the first match).
     CMD_TOOL_BLAST = 208,
+    CMD_TOOL_MATTER_PAINT = 209, // Radio tool: paint the selected matter object's cells with the active material.
 
     // Scene persistence buttons (toolbar file group). Momentary: not CMD_TOGGLE_* (no overlay) and not
     // CMD_TOOL_* (no active-tool change). ExecuteCommand queues a quick-slot save for

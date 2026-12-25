@@ -146,6 +146,31 @@ bool MatterBody_Convert(EntityId id, float cell_size)
     return false;
 }
 
+int MatterBody_PaintAt(EntityId id, Vector3d point, Vector3d direction, float radius_cells, float depth_cells,
+                       int material, bool surface_only)
+{
+    Body3d *body = World3d_BodyOfId(id, NULL);
+    const MatterComponent *matter = body ? EntityRegistry_GetMatter(id) : NULL;
+    MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    if (!grid || material < 1 || material > matter->palette.count || !isfinite(point.x) || !isfinite(point.y) ||
+        !isfinite(point.z) || !isfinite(direction.x) || !isfinite(direction.y) || !isfinite(direction.z))
+    {
+        return 0;
+    }
+    // The brush centre: `depth` cells on along the ray from the touched point, in the body's axes.
+    const float length = VectorMagnitude_3d(direction);
+    const Vector3d step = (length > 0.0f) ? VectorScale_3d(direction, grid->cell_size * fmaxf(depth_cells, 0.0f) / length)
+                                          : ZERO_VECTOR_3D;
+    const Vector3d centre = Quaternion_RotateVector(Quaternion_Conjugate(body->orientation),
+                                                    VectorDiff_3d(VectorSum_3d(point, step), body->position));
+    const int changed = MatterGrid_PaintSphere(grid, centre, radius_cells * grid->cell_size, material, surface_only);
+    if (changed > 0 && !MatterBody_Rebuild(body))
+    {
+        LOG_WARN("MATTER: body %d could not be rebuilt after painting\n", id);
+    }
+    return changed;
+}
+
 bool MatterBody_BakeToPieces(EntityId id)
 {
     const MatterComponent *matter = World3d_BodyOfId(id, NULL) ? EntityRegistry_GetMatter(id) : NULL;
@@ -201,10 +226,11 @@ static Vector3d BodyToWorld(const Body3d *body, Vector3d local)
 {
     return VectorSum_3d(body->position, Quaternion_RotateVector(body->orientation, local));
 }
-// Make one cell of the parent body (grid cell `index` at (x, y, z)) a particle: at the cell's world position, moving with
-// the body there, plus a push along `outward` and a deterministic scatter, both scaled by `kick` (no push for 0).
+// Make one cell of the parent body (grid cell `index` at (x, y, z)) a particle of `colour`: at the cell's world position,
+// moving with the body there, plus a push along `outward` and a deterministic scatter, both scaled by `kick` (no push
+// for 0).
 static void EmitParticle(MatterWorld3d *matter, const Body3d *parent, const MatterGrid *grid, int x, int y, int z,
-                         Vector3d outward, float kick)
+                         ColourRgba colour, Vector3d outward, float kick)
 {
     const int index = MatterGrid_Index(grid, x, y, z);
     MatterParticle particle = {0};
@@ -215,7 +241,7 @@ static void EmitParticle(MatterWorld3d *matter, const Body3d *parent, const Matt
                                      VectorSum_3d(push, VectorScale_3d(scatter, kick)));
     particle.life = MATTER_PARTICLE_LIFE;
     particle.half_size = grid->cell_size * 0.5f;
-    particle.colour = parent->fill_colour;
+    particle.colour = colour;
     MatterDebris_PushParticle(matter, &particle);
 }
 // The direction debris at `point` flies in: away from the break's `centre`, bent towards `outward` (both world-local;
@@ -314,7 +340,10 @@ static void BodyBreak_Particle(void *context, const MatterGrid *grid, int x, int
 {
     const BodyBreak *b = (const BodyBreak *)context;
     const Vector3d at = BodyToWorld(b->parent, CellCentre(grid, x, y, z));
-    EmitParticle(&b->world->world3d->matter, b->parent, grid, x, y, z, AwayFrom(at, b->centre, b->outward), kick);
+    // The particle is the colour of its cell's look (the parent's fill colour when the look has none).
+    const MatterLook *look = MatterPalette_Look(b->palette, MatterGrid_MaterialAt(grid, x, y, z));
+    const ColourRgba colour = (look->colour.a > 0) ? look->colour : b->parent->fill_colour;
+    EmitParticle(&b->world->world3d->matter, b->parent, grid, x, y, z, colour, AwayFrom(at, b->centre, b->outward), kick);
 }
 // Whether the body `id` is the matter body of `world` (so a removal there is valid), with its cells and a copy of its
 // palette. Fetched again each time, since adding or removing bodies moves the body array.

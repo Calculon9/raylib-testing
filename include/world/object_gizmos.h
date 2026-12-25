@@ -13,6 +13,7 @@
 #define OBJECT_GIZMOS_H
 
 #include <stdbool.h>
+#include "common/common.h"  // ColourRgba (the cells gizmo's material colours)
 #include "math/cvectors.h" // Vector3d (the collision markers)
 
 // Identifies a single object-inspection gizmo.
@@ -34,6 +35,11 @@ void ToggleGizmo(GizmoId gizmo_id);
 
 // Return non-zero when the gizmo is enabled, 0 otherwise (including unknown ids).
 int IsGizmoEnabled(GizmoId gizmo_id);
+
+// The Cells gizmo's line colour for a cell of `material` (1 .. MATTER_MAX_MATERIALS), so painted materials can be told
+// apart before they have looks: material 1 is the gizmo's usual warm colour, the rest distinct hues. Shared by the 2D and
+// 3D views.
+ColourRgba Gizmo_MatterCellColour(int material);
 
 // ---- Collision markers in 3D worlds -------------------------------------------------------------------------------
 // A 3D world's touches are not 2D entities, so its markers are kept here instead: a short list of recent touches

@@ -315,9 +315,11 @@ enum
     LIT_U_LIGHT_COUNT,
     LIT_U_LIGHTS,
     LIT_U_LIGHT_COLOURS,
+    LIT_U_CELL_VARIETY,
     LIT_U_COUNT
 };
 static int lit_uniforms[LIT_U_COUNT];
+static float lit_cell_variety = 0.0f; // The buffered triangles' matter-cell variety (Gfx_SetLitCellVariety)
 
 // Compile the shader files and build the vertex array for them. A version that compiles replaces the running one (its
 // vertex array too: the attribute locations come from the shader, so they can move when it changes); one that does not,
@@ -340,7 +342,8 @@ static bool LitSolids_Load(void)
     }
     lit_shader = fresh;
     static const char *const names[LIT_U_COUNT] = {"uMode", "uTowardSun", "uSunStrength", "uSunAmbient",
-                                                   "uBands", "uAmbient", "uLightCount", "uLights", "uLightColours"};
+                                                   "uBands", "uAmbient", "uLightCount", "uLights", "uLightColours",
+                                                   "uCellVariety"};
     for (int i = 0; i < LIT_U_COUNT; i++)
     {
         lit_uniforms[i] = GetShaderLocation(lit_shader, names[i]);
@@ -431,6 +434,7 @@ static void LitSolids_Flush(void)
     rlSetUniform(lit_uniforms[LIT_U_LIGHT_COUNT], &light_count, RL_SHADER_UNIFORM_INT, 1);
     rlSetUniform(lit_uniforms[LIT_U_LIGHTS], lights, RL_SHADER_UNIFORM_VEC4, SCENE_MAX_POINT_LIGHTS);
     rlSetUniform(lit_uniforms[LIT_U_LIGHT_COLOURS], colours, RL_SHADER_UNIFORM_VEC4, SCENE_MAX_POINT_LIGHTS);
+    rlSetUniform(lit_uniforms[LIT_U_CELL_VARIETY], &lit_cell_variety, RL_SHADER_UNIFORM_FLOAT, 1);
 
     // Triangles of either winding are submitted, so face culling is off for the draw.
     rlActiveTextureSlot(0);
@@ -475,7 +479,18 @@ bool Gfx_BeginLitSolid(const SceneLight *light)
     lit_light = *light;
     lit_mode = 0;
     lit_count = 0;
+    lit_cell_variety = 0.0f;
     return true;
+}
+
+void Gfx_SetLitCellVariety(float amount)
+{
+    const float value = (isfinite(amount) && amount > 0.0f) ? amount : 0.0f;
+    if (value != lit_cell_variety)
+    {
+        LitSolids_Flush(); // The buffered triangles keep the variety they were made with
+        lit_cell_variety = value;
+    }
 }
 
 void Gfx_DrawLitTriangle(TextureId texture_id, const GfxLitVertex *a, const GfxLitVertex *b, const GfxLitVertex *c)

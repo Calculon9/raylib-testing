@@ -349,6 +349,90 @@ bool MatterGrid_SetMaterial(MatterGrid *grid, int x, int y, int z, int material)
     return true;
 }
 
+// Whether matter cell (x, y, z) is on the surface: a face neighbour is empty or outside the grid. A one-deep grid looks
+// at its in-plane neighbours only (its two flat faces are always open).
+static bool OnSurface(const MatterGrid *grid, int x, int y, int z)
+{
+    static const int step[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    const int directions = (grid->dim_z == 1) ? 4 : 6;
+    for (int d = 0; d < directions; d++)
+    {
+        if (!MatterGrid_IsSolid(grid, x + step[d][0], y + step[d][1], z + step[d][2]))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+int MatterGrid_PaintSphere(MatterGrid *grid, Vector3d centre, float radius, int material, bool surface_only)
+{
+    if (!grid || material < 1 || material > MATTER_MAX_MATERIALS || !(radius > 0.0f) || !isfinite(radius) ||
+        !isfinite(centre.x) || !isfinite(centre.y) || !isfinite(centre.z))
+    {
+        return 0;
+    }
+    // The cells the sphere can reach (clamped as floats first, so a far-off centre cannot overflow the conversion).
+    const float at[3] = {centre.x, centre.y, centre.z};
+    const float origin[3] = {grid->origin.x, grid->origin.y, grid->origin.z};
+    const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
+    int lo[3], hi[3];
+    for (int a = 0; a < 3; a++)
+    {
+        lo[a] = (int)floorf(fminf(fmaxf((at[a] - radius - origin[a]) / grid->cell_size, 0.0f), (float)dims[a]));
+        hi[a] = (int)floorf(fminf(fmaxf((at[a] + radius - origin[a]) / grid->cell_size, -1.0f), (float)(dims[a] - 1)));
+    }
+    const float radius_squared = radius * radius;
+    int changed = 0;
+    for (int z = lo[2]; z <= hi[2]; z++)
+    {
+        const float dz = origin[2] + (((float)z + 0.5f) * grid->cell_size) - at[2];
+        for (int y = lo[1]; y <= hi[1]; y++)
+        {
+            const float dy = origin[1] + (((float)y + 0.5f) * grid->cell_size) - at[1];
+            for (int x = lo[0]; x <= hi[0]; x++)
+            {
+                const float dx = origin[0] + (((float)x + 0.5f) * grid->cell_size) - at[0];
+                const int before = MatterGrid_MaterialAt(grid, x, y, z);
+                if (before == MATTER_NO_MATERIAL || before == material ||
+                    (dx * dx) + (dy * dy) + (dz * dz) > radius_squared || (surface_only && !OnSurface(grid, x, y, z)))
+                {
+                    continue;
+                }
+                changed += MatterGrid_SetMaterial(grid, x, y, z, material) ? 1 : 0;
+            }
+        }
+    }
+    return changed;
+}
+
+int MatterGrid_RemapMaterials(MatterGrid *grid, const int map[MATTER_MAX_MATERIALS + 1])
+{
+    int changed = 0;
+    for (int z = 0; grid && z < grid->dim_z; z++)
+    {
+        for (int y = 0; y < grid->dim_y; y++)
+        {
+            for (int x = 0; x < grid->dim_x; x++)
+            {
+                const MatterChunk *chunk = MatterGrid_ChunkOf(grid, x, y, z);
+                if (chunk->count == 0)
+                {
+                    x |= MATTER_CHUNK_MASK; // An EMPTY chunk's row: skip to its last cell (the loop's ++ moves on)
+                    continue;
+                }
+                const int before = MatterGrid_MaterialAt(grid, x, y, z);
+                const int after = (before != MATTER_NO_MATERIAL) ? map[before] : MATTER_NO_MATERIAL;
+                if (after != before && after >= 1 && after <= MATTER_MAX_MATERIALS)
+                {
+                    changed += MatterGrid_SetMaterial(grid, x, y, z, after) ? 1 : 0;
+                }
+            }
+        }
+    }
+    return changed;
+}
+
 bool MatterGrid_Set(MatterGrid *grid, int x, int y, int z, bool solid)
 {
     if (x < 0 || y < 0 || z < 0 || x >= grid->dim_x || y >= grid->dim_y || z >= grid->dim_z)
@@ -1125,7 +1209,8 @@ static bool MeshChunk(const MatterGrid *grid, int c, MatterChunkMesh *mesh)
     int lo[3], hi[3];
     ChunkCells(grid, cx, cy, cz, lo, hi);
     const bool full = !chunk->bits;
-    unsigned char mask[MATTER_CHUNK_EDGE][MATTER_CHUNK_EDGE]; // [v][u]: 1 = an exposed face not yet in a quad
+    unsigned char mask[MATTER_CHUNK_EDGE][MATTER_CHUNK_EDGE]; // [v][u]: the material of an exposed face not yet in a
+                                                              // quad, 0 = none
     for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)
     {
         const int axis = d / 2;
@@ -1145,7 +1230,7 @@ static bool MeshChunk(const MatterGrid *grid, int c, MatterChunkMesh *mesh)
             int first[3] = {lo[0], lo[1], lo[2]};
             first[axis] = outer;
             const MatterQuad quad = {first[0], first[1], first[2], (unsigned char)d, (unsigned char)size_u,
-                                     (unsigned char)size_v};
+                                     (unsigned char)size_v, chunk->material};
             if (!AddQuad(mesh, quad))
             {
                 return false;
@@ -1169,9 +1254,10 @@ static bool MeshChunk(const MatterGrid *grid, int c, MatterChunkMesh *mesh)
                     cell[u] = lo[u] + i;
                     int next[3] = {cell[0], cell[1], cell[2]};
                     next[axis] += sign;
-                    const bool exposed = (full || MatterGrid_CellAt(grid, cell[0], cell[1], cell[2])) &&
-                                         !MatterGrid_IsSolid(grid, next[0], next[1], next[2]);
-                    mask[j][i] = exposed ? 1 : 0;
+                    // The mask holds the exposed face's material (0: no exposed face here).
+                    const int material = full ? chunk->material : MatterGrid_MaterialAt(grid, cell[0], cell[1], cell[2]);
+                    const bool exposed = material != MATTER_NO_MATERIAL && !MatterGrid_IsSolid(grid, next[0], next[1], next[2]);
+                    mask[j][i] = exposed ? (unsigned char)material : 0;
                     any = any || exposed;
                 }
             }
@@ -1184,12 +1270,14 @@ static bool MeshChunk(const MatterGrid *grid, int c, MatterChunkMesh *mesh)
             {
                 for (int i = 0; i < size_u; i++)
                 {
-                    if (!mask[j][i])
+                    const unsigned char material = mask[j][i];
+                    if (!material)
                     {
                         continue;
                     }
+                    // Grow over faces of the same material only.
                     int width = 1;
-                    while (i + width < size_u && mask[j][i + width])
+                    while (i + width < size_u && mask[j][i + width] == material)
                     {
                         width++;
                     }
@@ -1198,7 +1286,7 @@ static bool MeshChunk(const MatterGrid *grid, int c, MatterChunkMesh *mesh)
                     {
                         for (int k = 0; k < width && grow; k++)
                         {
-                            grow = mask[j + height][i + k] != 0;
+                            grow = mask[j + height][i + k] == material;
                         }
                         height += grow ? 1 : 0;
                     }
@@ -1214,7 +1302,7 @@ static bool MeshChunk(const MatterGrid *grid, int c, MatterChunkMesh *mesh)
                     first[u] = lo[u] + i;
                     first[v] = lo[v] + j;
                     const MatterQuad quad = {first[0], first[1], first[2], (unsigned char)d, (unsigned char)width,
-                                             (unsigned char)height};
+                                             (unsigned char)height, material};
                     if (!AddQuad(mesh, quad))
                     {
                         return false;

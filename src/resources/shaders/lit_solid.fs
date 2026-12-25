@@ -40,6 +40,7 @@ uniform vec4 uPointShadowBias;      // x: constant bias in texels, y: slope fact
 uniform vec2 uPointShadowAtlas;     // The atlas size in texels
 uniform vec3 uPointShadowAxes[18];  // Per face: right, up, forward (three entries each)
 
+uniform float uCellVariety; // Matter cells' brightness variety (the 3D view sets it per matter draw; 0 everywhere else)
 out vec4 finalColor;
 
 const float WALL_GAIN = 0.6;   // A wall facing a light brightens by this x amount x the light's colour
@@ -260,6 +261,18 @@ void main()
 
     vec4 texel = texture(texture0, fragTexCoord);
     finalColor = vec4(texel.rgb * fragColor.rgb * light, texel.a * fragColor.a);
+    // Matter cells (uCellVariety > 0, the 3D view's matter bodies only): the texture coordinates count cells, so the
+    // whole part names this pixel's cell. Its hash (0 .. 1) brightens or darkens the cell by up to half the variety,
+    // so a block reads as separate cells. Where a cell shrinks towards a pixel on screen the change fades out, so far
+    // surfaces do not shimmer.
+    if (uCellVariety > 0.0)
+    {
+        vec2 cell = floor(fragTexCoord);
+        float hash = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+        vec2 per_pixel = fwidth(fragTexCoord); // Cells crossed per screen pixel
+        float fade = clamp(2.0 - (4.0 * max(per_pixel.x, per_pixel.y)), 0.0, 1.0);
+        finalColor.rgb *= 1.0 + (uCellVariety * (hash - 0.5) * fade);
+    }
     // A (nearly) clear texel is not drawn at all, so in the 3D view, where surfaces write depth, a sprite's transparent
     // corners do not hide what is behind them. (The 2D view writes no depth, so there it looks the same.)
     if (finalColor.a < 0.1)

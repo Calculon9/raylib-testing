@@ -34,6 +34,7 @@
 #include "world/collider_view.h"         // The collider colour and view (colliders outlined, looks dimmed)
 #include "system/player_system.h"        // PlayerSystem_IsActive (play mode shows no collider view)
 #include "world/matter_debris.h"         // A 2D world's matter debris particles
+#include "system/shaders.h"             // SHADER_PATH (the 2D matter cell shader)
 #include "system/ui_system.h" // UIState_GetContextWorld (the sun arrow)
 #include "input/drag_interaction.h"
 #include "system/frame_profiler.h" // PROFILER
@@ -727,8 +728,6 @@ void DrawWorldGround(World2d *world, Camera2d *universe_camera)
     PROFILE_END(PROF_WORLDREGION); // PROFILER
 }
 
-// The cells gizmo's line colour (warm, as the 3D view's: apart from the selection's cyan and the collider's green).
-static const ColourRgba matter_cells_colour = {255, 210, 110, 255};
 
 // The cells gizmo of one 2D entity (nothing without a MatterComponent): the outline of each of its matter cells, on the
 // ground, turned with the entity (world/matter_entity.h: cell (x, y) spans origin + (x, y) * cell_size in its axes).
@@ -745,10 +744,12 @@ static void DrawMatterCells2d(const Newtonoid2d *entity, Matrix3x3 space_to_pixe
     {
         for (int x = 0; x < grid->dim_x; x++)
         {
-            if (!MatterGrid_IsSolid(grid, x, y, 0))
+            const int material = MatterGrid_MaterialAt(grid, x, y, 0);
+            if (material == MATTER_NO_MATERIAL)
             {
                 continue;
             }
+            const ColourRgba colour = Gizmo_MatterCellColour(material); // Tells painted materials apart
             Vector2d corners[4];
             const float lx[4] = {(float)x, (float)x + 1.0f, (float)x + 1.0f, (float)x};
             const float ly[4] = {(float)y, (float)y, (float)y + 1.0f, (float)y + 1.0f};
@@ -761,12 +762,170 @@ static void DrawMatterCells2d(const Newtonoid2d *entity, Matrix3x3 space_to_pixe
             }
             for (int k = 0; k < 4; k++)
             {
-                DrawTransformedLineV(corners[k], corners[(k + 1) % 4], space_to_pixel, matter_cells_colour);
+                DrawTransformedLineV(corners[k], corners[(k + 1) % 4], space_to_pixel, colour);
             }
         }
     }
 }
 
+// The 2D view's matter cell shader (matter_cells2d.fs: the per-cell variety), loaded on first use; id 0 when it could not
+// be (the looks are then drawn without variety).
+static Shader s_matter_cells_shader = {0};
+static bool s_matter_cells_shader_tried = false;
+static int s_matter_cells_variety_loc = -1;
+
+// Whether any of the palette's materials has a look of its own (a texture, a colour or variety). Without one the entity
+// is drawn as before, by its outline's fill alone.
+static bool PaletteHasLooks(const MatterPalette *palette)
+{
+    for (int i = 0; i < palette->count; i++)
+    {
+        const MatterLook *look = &palette->looks[i];
+        if (look->texture_id != INVALID_TEXTURE_ID || look->colour.a > 0 || look->variety > 0.0f)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A 2D matter entity's CELL LOOKS, over its top (`mtx`: the matrix its top is drawn through, raised to the roof for an
+// extruded one): the grid's top faces (MatterGrid_UpdateQuads, direction +z, merged per material) as quads tiled with
+// each material's look texture once per cell (a plain white cell for a look without one), in its colour (the entity's
+// fill colour when it has none), with the per-cell variety from the 2D cell shader. As the 3D view draws a matter body,
+// one material at a time. Nothing when no material has a look, so plain matter looks as it always did.
+static void DrawMatterLook2d(const Newtonoid2d *entity, Matrix3x3 mtx)
+{
+    const MatterComponent *matter = EntityRegistry_GetMatter(entity->id);
+    MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    if (!grid || grid->dim_z != 1 || !PaletteHasLooks(&matter->palette))
+    {
+        return;
+    }
+    if (!s_matter_cells_shader_tried)
+    {
+        s_matter_cells_shader_tried = true;
+        s_matter_cells_shader = LoadShader(NULL, SHADER_PATH("matter_cells2d.fs"));
+        s_matter_cells_variety_loc =
+            s_matter_cells_shader.id ? GetShaderLocation(s_matter_cells_shader, "uCellVariety") : -1;
+    }
+    MatterGrid_UpdateQuads(grid);
+    const float s = grid->cell_size;
+    const TextureId plain = TextureRegistry_LoadOrGet("@cell:plain");
+    for (int material = 1; material <= matter->palette.count; material++)
+    {
+        const MatterLook *look = &matter->palette.looks[material - 1];
+        const TextureId texture = (look->texture_id != INVALID_TEXTURE_ID) ? look->texture_id : plain;
+        const ColourRgba colour = (look->colour.a > 0) ? look->colour : entity->fill_colour;
+        TextureRegistry_EnableMipmaps(texture);
+        const bool varied = look->variety > 0.0f && s_matter_cells_shader.id != 0;
+        if (varied)
+        {
+            BeginShaderMode(s_matter_cells_shader);
+            SetShaderValue(s_matter_cells_shader, s_matter_cells_variety_loc, &look->variety, SHADER_UNIFORM_FLOAT);
+        }
+        for (int c = 0; c < MatterGrid_ChunkCount(grid); c++)
+        {
+            int quad_count = 0;
+            const MatterQuad *quads = MatterGrid_ChunkQuads(grid, c, &quad_count);
+            for (int q = 0; q < quad_count; q++)
+            {
+                const MatterQuad *quad = &quads[q];
+                const int own = (quad->material >= 1 && quad->material <= matter->palette.count) ? quad->material : 1;
+                if (quad->direction != 4 || own != material)
+                {
+                    continue; // Only the top faces (+z), of this material
+                }
+                // The quad's corners in the entity's axes (size_u along x, size_v along y for a +z face), then in the
+                // world; its texture coordinates are its cells.
+                const float x0 = grid->origin.x + ((float)quad->x * s), y0 = grid->origin.y + ((float)quad->y * s);
+                const float x1 = x0 + ((float)quad->size_u * s), y1 = y0 + ((float)quad->size_v * s);
+                const Vector2d local[3] = {{x0, y0}, {x1, y0}, {x0, y1}};
+                Vector2d world[3];
+                for (int k = 0; k < 3; k++)
+                {
+                    world[k] = VectorSum_2d(entity->anchor_position,
+                                            VectorSum_2d(VectorScale_2d(entity->local_axis_x, local[k].x),
+                                                         VectorScale_2d(entity->local_axis_y, local[k].y)));
+                }
+                DrawTiledQuadInWorld(texture, world[0], world[1], world[2], (Vector2d){(float)quad->x, (float)quad->y},
+                                     (Vector2d){(float)(quad->x + quad->size_u), (float)(quad->y + quad->size_v)}, mtx,
+                                     colour);
+            }
+        }
+        if (varied)
+        {
+            EndShaderMode();
+        }
+    }
+}
+// The material of the cells along the outline edge `a` -> `b` (in the entity's own axes, as the grid): the edge is
+// sampled once per cell along its length, half a cell to each side of it, and the material the most samples land in
+// wins (MatterGrid_MajorityMaterial); material 1 when none land in matter (a hull edge clear of the cells).
+static int WallMaterial(const MatterGrid *grid, Vector2d a, Vector2d b)
+{
+    const float s = grid->cell_size;
+    const Vector2d d = {b.x - a.x, b.y - a.y};
+    const float length = sqrtf((d.x * d.x) + (d.y * d.y));
+    if (!(length > 0.0f))
+    {
+        return 1;
+    }
+    const Vector2d normal = {-d.y / length, d.x / length};
+    const int steps = (int)fmaxf(1.0f, roundf(length / s));
+    float amount[MATTER_MAX_MATERIALS + 1] = {0.0f};
+    for (int k = 0; k < steps; k++)
+    {
+        const float t = ((float)k + 0.5f) / (float)steps;
+        const Vector2d at = {a.x + (d.x * t), a.y + (d.y * t)};
+        for (int side = -1; side <= 1; side += 2)
+        {
+            // The cell half a cell off the edge on this side (one side is inside, the other out).
+            const int x = (int)floorf((at.x + (normal.x * (float)side * 0.5f * s) - grid->origin.x) / s);
+            const int y = (int)floorf((at.y + (normal.y * (float)side * 0.5f * s) - grid->origin.y) / s);
+            const int material = MatterGrid_IsSolid(grid, x, y, 0) ? MatterGrid_MaterialAt(grid, x, y, 0) : 0;
+            if (material != MATTER_NO_MATERIAL)
+            {
+                amount[material] += 1.0f;
+                break;
+            }
+        }
+    }
+    const int best = MatterGrid_MajorityMaterial(amount);
+    return (best != MATTER_NO_MATERIAL) ? best : 1;
+}
+
+// The wall faces of a 2D matter entity with cell looks (nothing, false, without): wall i (outline edge i -> i + 1) takes
+// the look of the cells along it (WallMaterial), TILE-mapped one cell to a tile so its texture repeats once per cell
+// along the wall and up it (the cells are cubes), in the look's colour (the entity's fill when it has none; a plain white
+// cell when it has no texture, so the variety still has cells to vary), with the look's variety. `faces` holds `count`.
+static bool MatterWallFaces(const Newtonoid2d *entity, int count, ExtrusionFace *faces)
+{
+    const MatterComponent *matter = EntityRegistry_GetMatter(entity->id);
+    const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    if (!grid || grid->dim_z != 1 || !PaletteHasLooks(&matter->palette) ||
+        (int)entity->surface.surface_vectors.count < count)
+    {
+        return false;
+    }
+    const Vector2d *local = (const Vector2d *)entity->surface.surface_vectors.items; // The outline in the entity's axes
+    const TextureId plain = TextureRegistry_LoadOrGet("@cell:plain");
+    for (int wall = 0; wall < count; wall++)
+    {
+        const MatterLook *look =
+            MatterPalette_Look(&matter->palette, WallMaterial(grid, local[wall], local[(wall + 1) % count]));
+        const TextureId texture = (look->texture_id != INVALID_TEXTURE_ID) ? look->texture_id : plain;
+        const ColourRgba colour = (look->colour.a > 0) ? look->colour : entity->fill_colour;
+        TextureRegistry_EnableMipmaps(texture);
+        faces[wall] = (ExtrusionFace){.texture_id = texture,
+                                      .tint = colour,
+                                      .mapping = EXTRUSION_TEXTURE_TILE,
+                                      .tile_size = grid->cell_size,
+                                      .colour = colour,
+                                      .cell_variety = look->variety};
+    }
+    return true;
+}
 // The debris particles of a 2D world's matter entities (World2d.matter2d): each a small square of its cell's size in the
 // entity's fill colour, raised to its height (under a tilted camera), fading out at the end of its life.
 static void DrawMatterParticles2d(const World2d *world, Matrix3x3 space_to_pixel, Vector3d height_column)
@@ -1605,6 +1764,15 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
                 any_wall_face = true;
             }
         }
+        // A matter entity with cell looks shows them on its walls too (each wall the look of the cells along it).
+        if (MatterWallFaces(entity, vertices_count, wall_storage))
+        {
+            for (int wall = 0; wall < vertices_count; wall++)
+            {
+                wall_faces[wall] = &wall_storage[wall];
+            }
+            any_wall_face = true;
+        }
         // The sides follow the extrusion's profile (box, taper, dome, sphere); the roof is the top ring, when it has
         // any size left (a pyramid, dome or sphere closes to a point and has none).
         ExtrusionRing rings[EXTRUSION_MAX_RINGS];
@@ -1627,6 +1795,10 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
             DrawEntityRoof(entity, WorldRenderer_LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), top->scale, roof_mtx,
                            line_width, light, item->z + top->height);
             MaskEmissiveFootprint(entity, top->scale, roof_mtx, emissive);
+            if (top->scale >= 0.999f)
+            {
+                DrawMatterLook2d(entity, roof_mtx); // A full-size roof is the cells' top (a tapered one is smaller)
+            }
         }
         // In the geometry editor the selected solid also shows its whole mesh, over the roof so no edge is hidden.
         if (GeometryEditor_ShowsWireframe(entity))
@@ -1640,11 +1812,13 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
         DrawEntityTop(entity, WorldRenderer_LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), body_mtx, line_width, light,
                       item->z);
         MaskEmissiveFootprint(entity, 1.0f, body_mtx, emissive);
+        DrawMatterLook2d(entity, body_mtx);
         break;
     case ENTITY_DRAW_POLYGON:
     default:
         DrawEntityTop(entity, NULL, body_mtx, line_width, light, item->z);
         MaskEmissiveFootprint(entity, 1.0f, body_mtx, emissive);
+        DrawMatterLook2d(entity, body_mtx);
         break;
     }
 

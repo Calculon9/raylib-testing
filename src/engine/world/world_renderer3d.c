@@ -1182,35 +1182,57 @@ static void MatterFaceCorners(const Body3d *body, const MatterGrid *grid, const 
     MatterRectCorners(body, grid, axes, face->direction, cell, 1, 1, out_corners, out_normal);
 }
 // The body is drawn from the grid's merged quads (MatterGrid_UpdateQuads remeshes only the chunks changed since the last
-// frame), each two triangles. The texture coordinates run in cells (0 .. size_u, 0 .. size_v), so a texture that repeats
-// once per cell would still show every cell on a merged quad.
+// frame), each two triangles, one material at a time so each material's look (MatterLook: texture, colour, variety) is
+// set once. The texture coordinates are the quad's cell coordinates on its two in-plane axes (a quad from cell 37 three
+// cells wide runs 37 .. 40), so a one-cell texture repeats once per cell and the shader can tell the cells apart for the
+// variety. A look without a colour (alpha 0) uses the body's fill colour.
 static void DrawMatterBody3d(const Body3d *body, MatterGrid *grid)
 {
+    const MatterComponent *matter = EntityRegistry_GetMatter(body->id);
     MatterGrid_UpdateQuads(grid);
     const Basis3d axes = Quaternion_ToBasis(body->orientation);
     const int chunk_count = MatterGrid_ChunkCount(grid);
-    for (int c = 0; c < chunk_count; c++)
+    const int material_count = matter ? matter->palette.count : 1;
+    for (int material = 1; material <= material_count; material++)
     {
-        int quad_count = 0;
-        const MatterQuad *quads = MatterGrid_ChunkQuads(grid, c, &quad_count);
-        for (int q = 0; q < quad_count; q++)
+        const MatterLook *look = matter ? MatterPalette_Look(&matter->palette, material) : NULL;
+        const TextureId texture = look ? look->texture_id : INVALID_TEXTURE_ID;
+        const ColourRgba colour = (look && look->colour.a > 0) ? look->colour : body->fill_colour;
+        TextureRegistry_EnableMipmaps(texture); // Once per texture: a far surface of tiny cells does not shimmer
+        Gfx3d_SetCellVariety(look ? look->variety : 0.0f);
+        for (int c = 0; c < chunk_count; c++)
         {
-            const MatterQuad *quad = &quads[q];
-            const int cell[3] = {quad->x, quad->y, quad->z};
-            Vector3d points[4];
-            Vector3d normal;
-            MatterRectCorners(body, grid, &axes, quad->direction, cell, quad->size_u, quad->size_v, points, &normal);
-            // A quad, split into two triangles.
-            Gfx3dVertex corners[4];
-            for (int k = 0; k < 4; k++)
+            int quad_count = 0;
+            const MatterQuad *quads = MatterGrid_ChunkQuads(grid, c, &quad_count);
+            for (int q = 0; q < quad_count; q++)
             {
-                const Vector2d uv = {(float)(kMatterCornerU[k] * quad->size_u), (float)(kMatterCornerV[k] * quad->size_v)};
-                corners[k] = (Gfx3dVertex){points[k], normal, body->fill_colour, uv};
+                const MatterQuad *quad = &quads[q];
+                // A material past the palette (never in a valid grid) draws as material 1.
+                const int own = (quad->material >= 1 && quad->material <= material_count) ? quad->material : 1;
+                if (own != material)
+                {
+                    continue;
+                }
+                const int cell[3] = {quad->x, quad->y, quad->z};
+                const int axis = quad->direction / 2;
+                const int axis_u = (axis + 1) % 3, axis_v = (axis + 2) % 3;
+                Vector3d points[4];
+                Vector3d normal;
+                MatterRectCorners(body, grid, &axes, quad->direction, cell, quad->size_u, quad->size_v, points, &normal);
+                // A quad, split into two triangles.
+                Gfx3dVertex corners[4];
+                for (int k = 0; k < 4; k++)
+                {
+                    const Vector2d uv = {(float)(cell[axis_u] + (kMatterCornerU[k] * quad->size_u)),
+                                         (float)(cell[axis_v] + (kMatterCornerV[k] * quad->size_v))};
+                    corners[k] = (Gfx3dVertex){points[k], normal, colour, uv};
+                }
+                Gfx3d_DrawTriangle(texture, &corners[0], &corners[1], &corners[2]);
+                Gfx3d_DrawTriangle(texture, &corners[0], &corners[2], &corners[3]);
             }
-            Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &corners[0], &corners[1], &corners[2]);
-            Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &corners[0], &corners[2], &corners[3]);
         }
     }
+    Gfx3d_SetCellVariety(0.0f); // Whatever draws next is not matter
 }
 static float BodyReach3d(const Body3d *body); // Defined with the sun's map code below
 // The debris particles of a 3D world (matter knocked off destructible bodies): each a small axis-aligned cube in the body's
@@ -1543,8 +1565,6 @@ static void DrawEntityGizmos3d(const Newtonoid2d *entity)
     }
 }
 
-// The cells gizmo's line colour (warm, apart from the selection's cyan outline and the hull gizmo's colour).
-#define GIZMO_CELLS_COLOUR (ColourRgba){255, 210, 110, 255}
 
 // The cells gizmo of one matter body (a body without a MatterComponent draws nothing): the outline of every exposed cell
 // face (MatterGrid_Faces, cached by the grid until its cells change), so the body's cells show as a grid over its
@@ -1565,9 +1585,12 @@ static void DrawMatterCellsGizmo3d(const Body3d *body)
         Vector3d corners[4];
         Vector3d normal;
         MatterFaceCorners(body, grid, &axes, &faces[f], corners, &normal);
+        // Coloured by the cell's material, so painted materials can be told apart.
+        const ColourRgba colour =
+            Gizmo_MatterCellColour(MatterGrid_MaterialAt(grid, faces[f].x, faces[f].y, faces[f].z));
         for (int k = 0; k < 4; k++)
         {
-            Gfx3d_DrawLine(corners[k], corners[(k + 1) % 4], GIZMO_LINE_WIDTH_PX, GIZMO_CELLS_COLOUR);
+            Gfx3d_DrawLine(corners[k], corners[(k + 1) % 4], GIZMO_LINE_WIDTH_PX, colour);
         }
     }
 }

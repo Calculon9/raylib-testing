@@ -68,6 +68,10 @@ typedef enum Gfx3dBlend
 
 // Set the blending of the triangles that follow (GFX3D_BLEND_NORMAL at the start of each pass).
 void Gfx3d_SetBlend(Gfx3dBlend blend);
+// Set the matter-cell variety of the triangles that follow (0 at the start of each pass): above 0, each cell (the whole
+// part of the texture coordinates, which a matter quad counts in cells) is brightened or darkened by up to half of it,
+// by a hash of the cell, fading out where a cell is near a pixel on screen. 0 draws as before.
+void Gfx3d_SetCellVariety(float amount);
 
 // One triangle (either winding; both sides are drawn), textured from `texture` (modulated by the vertex colours) or plain
 // with INVALID_TEXTURE_ID.

@@ -20,6 +20,7 @@ is still open. Get returns a borrowed pointer that the caller never frees.
 
 #include "collections/linear_array.h" // LArray and its API
 #include "common/common.h"            // LOG_ERROR
+#include "rlgl.h"                     // rlTextureParameters (mipmapped sampling)
 
 // ============================================================================
 // Registry storage (module-owned)
@@ -40,6 +41,7 @@ typedef struct TextureRecord
     char      path[TEXTURE_REGISTRY_PATH_MAX]; // Load path, for load-once de-duplication.
     int       width;                           // Cached texture.width at load (convenience).
     int       height;                          // Cached texture.height at load.
+    bool      mipmapped;                       // TextureRegistry_EnableMipmaps has run for it.
 } TextureRecord;
 
 // ============================================================================
@@ -68,14 +70,84 @@ static float GrainHash(uint32_t x, uint32_t y)
     return (float)(h & 0xFFFFu) / 65535.0f;
 }
 
+// The CELL LOOKS: one matter cell's worth of texture (a matter quad repeats it once per cell), white so a material's
+// colour tints it, CELL_TEXTURE_SIZE texels square:
+//   "@cell:edge"  a dark rim one texel wide round the cell, so every cell is outlined;
+//   "@cell:bevel" light top and left edges and dark bottom and right ones, so each cell looks raised;
+//   "@cell:dot"   a dark round dot in the middle of a plain cell;
+//   "@cell:plain" plain white (a colour on its own).
+#define CELL_TEXTURE_SIZE 16
+
+// The level (0 .. 255) of texel (x, y) of the cell look `style` (see above); -1 for an unknown style.
+static int CellLookLevel(const char *style, int x, int y)
+{
+    const int last = CELL_TEXTURE_SIZE - 1;
+    if (!strcmp(style, "edge"))
+    {
+        return (x == 0 || y == 0 || x == last || y == last) ? 150 : 255;
+    }
+    if (!strcmp(style, "bevel"))
+    {
+        if (y <= 1 || x <= 1)
+        {
+            return (y > last - 2 || x > last - 2) ? 215 : 255; // Light top and left (the corners blend)
+        }
+        return (y >= last - 1 || x >= last - 1) ? 160 : 225;  // Dark bottom and right; the face a step down
+    }
+    if (!strcmp(style, "plain"))
+    {
+        return 255; // A plain white cell: the colour alone (the 2D view's look without a texture)
+    }
+    if (!strcmp(style, "dot"))
+    {
+        const float dx = (float)x + 0.5f - (CELL_TEXTURE_SIZE * 0.5f), dy = (float)y + 0.5f - (CELL_TEXTURE_SIZE * 0.5f);
+        return ((dx * dx) + (dy * dy) <= 9.0f) ? 165 : 255; // A dot of radius 3 texels
+    }
+    return -1;
+}
+
+// Make the cell look `style` (CellLookLevel), or a texture with id 0 for an unknown style.
+static Texture2D GenerateCellLook(const char *style)
+{
+    Texture2D none = {0};
+    if (CellLookLevel(style, 0, 0) < 0)
+    {
+        LOG_ERROR("TextureRegistry: unknown cell look '@cell:%s' (use edge, bevel or dot)", style);
+        return none;
+    }
+    Image image = GenImageColor(CELL_TEXTURE_SIZE, CELL_TEXTURE_SIZE, WHITE);
+    Color *pixels = (Color *)image.data;
+    for (int y = 0; y < CELL_TEXTURE_SIZE; y++)
+    {
+        for (int x = 0; x < CELL_TEXTURE_SIZE; x++)
+        {
+            const unsigned char level = (unsigned char)CellLookLevel(style, x, y);
+            pixels[y * CELL_TEXTURE_SIZE + x] = (Color){level, level, level, 255};
+        }
+    }
+    Texture2D texture = LoadTextureFromImage(image);
+    UnloadImage(image);
+    if (texture.id != 0)
+    {
+        SetTextureFilter(texture, TEXTURE_FILTER_POINT); // Crisp texels
+        SetTextureWrap(texture, TEXTURE_WRAP_REPEAT);    // One per cell, repeated
+    }
+    return texture;
+}
+
 // Make the texture a reserved name describes, or a texture with id 0 (a failure) for an unknown name.
 static Texture2D GenerateTexture(const char *name)
 {
     Texture2D none = {0};
+    if (!strncmp(name, "@cell:", 6))
+    {
+        return GenerateCellLook(name + 6);
+    }
     float amount = GRAIN_DEFAULT_AMOUNT;
     if (strncmp(name, "@grain", 6) != 0 || (name[6] != '\0' && (name[6] != ':' || sscanf(name + 7, "%f", &amount) != 1)))
     {
-        LOG_ERROR("TextureRegistry: unknown generated texture '%s' (use @grain or @grain:<amount 0..1>)", name);
+        LOG_ERROR("TextureRegistry: unknown generated texture '%s' (use @grain, @grain:<amount 0..1> or @cell:<look>)",
+                  name);
         return none;
     }
     amount = (amount > 1.0f) ? 1.0f : (amount < 0.0f ? 0.0f : amount);
@@ -208,6 +280,24 @@ const Texture2D *TextureRegistry_Get(TextureId id)
 
     const TextureRecord *record = (const TextureRecord *)LArray_Get(&g_textures, index);
     return record ? &record->texture : NULL; // Borrowed: caller must not UnloadTexture it.
+}
+
+void TextureRegistry_EnableMipmaps(TextureId id)
+{
+    const int index = (int)id - 1;
+    TextureRecord *record = (id != INVALID_TEXTURE_ID && index < g_textures.count)
+                                ? (TextureRecord *)LArray_Get(&g_textures, index)
+                                : NULL;
+    if (!record || record->mipmapped || record->texture.id == 0)
+    {
+        return;
+    }
+    // Smaller copies of the texture for when it is drawn small: sampled crisp up close (nearest when magnified), blended
+    // between the copies as it shrinks, so a surface tiled with many tiny repeats does not shimmer.
+    GenTextureMipmaps(&record->texture);
+    rlTextureParameters(record->texture.id, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_NEAREST);
+    rlTextureParameters(record->texture.id, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_MIP_LINEAR);
+    record->mipmapped = true;
 }
 
 // Release every GPU texture (while the GL context is still open) then dispose the backing array.

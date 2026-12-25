@@ -493,6 +493,24 @@
                     <TextField id="sm_matter_cells" label="Cells" io="readonly" binding="sm.matter.cells" />
                     <!-- Cell size: editing it resamples the grid at once (finer keeps the shape, coarser loses detail). -->
                     <TextField id="sm_matter_cell_size" label="Cell size" type="float" io="safe" binding="sm.matter.cell_size" />
+                    <!-- MATERIALS: the active material (painted by the MATTER PAINT tool; the fields below edit its -->
+                    <!-- substance). < > step it, ADD copies it into a new material, REMOVE gives its cells to      -->
+                    <!-- material 1, FILL gives every cell the active material.                                     -->
+                    <TextField id="sm_matter_material" label="Material" io="readonly" binding="sm.matter.material" />
+                    <TextField id="sm_matter_material_cells" label="Of it" io="readonly" binding="sm.matter.material_cells" />
+                    <Container id="sm_matter_material_grid" width="fill" height="hug" style="chip-grid">
+                        <Button type="simple" id="sm_matter_material_prev" text="&lt;" />
+                        <Button type="simple" id="sm_matter_material_next" text="&gt;" />
+                        <Button type="simple" id="sm_matter_material_add" text="ADD" />
+                        <Button type="simple" id="sm_matter_material_remove" text="REMOVE" />
+                        <Button type="simple" id="sm_matter_material_fill" text="FILL" />
+                    </Container>
+                    <!-- The active material's CELL LOOK: a texture repeated once per cell (a file, or a built-in   -->
+                    <!-- by name: edge, bevel, dot, plain), its colour (empty: the object's fill) and how much cells  -->
+                    <!-- differ in brightness (variety).                                                             -->
+                    <TextField id="sm_matter_look_texture" label="Look" type="text" io="safe" binding="sm.matter.look_texture" />
+                    <TextField id="sm_matter_look_colour" label="Colour" type="text" io="safe" binding="sm.matter.look_colour" />
+                    <TextField id="sm_matter_look_variety" label="Variety" type="float" io="safe" binding="sm.matter.look_variety" />
                     <TextField id="sm_matter_density" label="Density" type="float" io="safe" binding="sm.matter.density" />
                     <TextField id="sm_matter_hardness" label="Hardness" type="float" io="safe" binding="sm.matter.hardness" />
                     <TextField id="sm_matter_brittleness" label="Brittleness" type="float" io="safe" binding="sm.matter.brittleness" />

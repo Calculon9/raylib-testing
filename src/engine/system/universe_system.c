@@ -37,6 +37,9 @@ UNIVERSE SYSTEM MODULE
 #include "world/matter_bench.h"     // MatterBench_RunIfRequested (the matter timings, on request)
 #include "world/point_shadow.h"     // PointShadow_Verify (start-up self-check)
 #include "editor/undo.h"   // Undo_NoteEdit (a world drag is an undo step)
+#include "system/ui/matter_fields.h" // MatterFields_ActiveMaterial (the material a paint stroke lays down)
+#include "world/matter_body.h"       // MatterBody_PaintAt (a stroke on a 3D matter body)
+#include "world/matter_entity.h"     // MatterEntity_PaintAt (a stroke on a 2D matter entity)
 
 static bool camera_diagnostic_printed = false;
 ColourRgba camera_marker_colour = {86, 139, 127, 230};
@@ -145,6 +148,90 @@ void UniverseSystem_BlastAtPixel(Vector2d pixel)
 
 // Arm a drag of the selected 3D body ody_id grabbed under pixel. False when it is not a body or the grab point
 // cannot be found (the ray misses it).
+static bool ArmBodyDrag(EntityId body_id, Vector2d pixel);
+
+// A MATTER PAINT stroke: from a press on the SELECTED matter object (with TOOL_MATTER_PAINT active) until the button is
+// released, the object's cells under the pointer take the matter card's active material. The stroke owns the press (no
+// selection, move or marquee) and is one undo step, noted as it begins.
+typedef struct MatterStroke
+{
+    bool active;
+    EntityId id; // The object being painted (a 3D body or a 2D entity)
+} MatterStroke;
+static MatterStroke g_matter_stroke = {0};
+
+// The object under `pixel`: a 3D body when the pointer's ray hits one (*out_is_body true), else a 2D entity resolved at
+// the pointer, as the Blast tool picks. False when there is neither.
+static bool ObjectUnderPixel(Vector2d pixel, EntityId *out_id, bool *out_is_body)
+{
+    float t = 0.0f;
+    const EntityId body_id = World3d_PickBody(&G_Universe, PointerRay(pixel), &t);
+    if (body_id != INVALID_ENTITY_ID)
+    {
+        *out_id = body_id;
+        *out_is_body = true;
+        return true;
+    }
+    const TargetRef ref = Target_ResolveAtPoint(&G_Universe, ResolvePixelToWorldFrame(&G_Universe.root_world, pixel), pixel);
+    *out_id = (ref.kind == TARGET_KIND_ENTITY) ? ref.as.entity : INVALID_ENTITY_ID;
+    *out_is_body = false;
+    return *out_id != INVALID_ENTITY_ID;
+}
+
+// Paint the stroke's object where `pixel` touches it, with the brush of the tool settings (radius and depth in the
+// object's cells). Nothing when the pointer is off the object.
+static void PaintStrokeAt(Vector2d pixel)
+{
+    EntityId id = INVALID_ENTITY_ID;
+    bool is_body = false;
+    if (!ObjectUnderPixel(pixel, &id, &is_body) || id != g_matter_stroke.id)
+    {
+        return;
+    }
+    const float *tools = GraphicsSettings_Get()->tools;
+    const int material = MatterFields_ActiveMaterial(id);
+    const bool surface_only = tools[GRAPHICS_TOOL_PAINT_SURFACE] >= 0.5f;
+    if (is_body)
+    {
+        // The touched point and the ray's direction in the body's world (the depth reaches in along the ray).
+        const Ray3d ray = PointerRay(pixel);
+        World2d *world = NULL;
+        Ray3d local;
+        float t = 0.0f;
+        if (World3d_PickBody(&G_Universe, ray, &t) == id && World3d_BodyOfId(id, &world) &&
+            World3d_RayToLocal(world, ray, &local))
+        {
+            MatterBody_PaintAt(id, Ray3d_PointAt(local, t), local.direction, tools[GRAPHICS_TOOL_PAINT_RADIUS],
+                               tools[GRAPHICS_TOOL_PAINT_DEPTH], material, surface_only);
+        }
+        return;
+    }
+    EntityId world_id = INVALID_ENTITY_ID;
+    World2d *world = Universe_GetEntityByID(&G_Universe, id, &world_id) ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
+    if (world)
+    {
+        MatterEntity_PaintAt(id, ResolvePixelToWorldFrame(world, pixel), tools[GRAPHICS_TOOL_PAINT_RADIUS], material,
+                             surface_only);
+    }
+}
+
+// Begin a stroke when `pixel` is over the selected matter object, painting at once. False (nothing begun) otherwise, so
+// the press goes on as usual (a click on another object still selects it).
+static bool BeginMatterStroke(Vector2d pixel)
+{
+    EntityId id = INVALID_ENTITY_ID;
+    bool is_body = false;
+    if (!ObjectUnderPixel(pixel, &id, &is_body) || !EntityRegistry_GetMatter(id) ||
+        !SelectionSet_Contains((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = id}))
+    {
+        return false;
+    }
+    Undo_NoteEdit(); // The whole stroke is one step
+    g_matter_stroke = (MatterStroke){.active = true, .id = id};
+    PaintStrokeAt(pixel);
+    return true;
+}
+
 static bool ArmBodyDrag(EntityId body_id, Vector2d pixel)
 {
     World2d *world = NULL;
@@ -701,7 +788,26 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
     // never on the bare down frame, so no sub-threshold frame can clobber an existing selection.
     // ------------------------------------------------------------------------------------------
 
-    if (input->left_pressed && cursor_in_game_viewport)
+    // MATTER PAINT: a plain press on the selected matter object begins a stroke, which takes the press (the generic
+    // press below never runs, so nothing selects, moves or draws a marquee); it paints while held and ends on release.
+    if (g_matter_stroke.active)
+    {
+        if (input->left_down && cursor_in_game_viewport)
+        {
+            PaintStrokeAt(mouse_pixel_coords);
+        }
+        if (!input->left_down || input->left_released)
+        {
+            g_matter_stroke.active = false;
+        }
+    }
+    else if (input->left_pressed && cursor_in_game_viewport && !input->ctrl_down && !input->shift_down &&
+             UIState_GetActiveTool() == TOOL_MATTER_PAINT && BeginMatterStroke(mouse_pixel_coords))
+    {
+        g_game_press = (GamePress){0}; // Not a selection press: its down and release do nothing
+        g_body_drag.active = false;
+    }
+    else if (input->left_pressed && cursor_in_game_viewport)
     {
         // PRESS: resolve the selection ref once and remember the press. Do NOT touch the
         // SelectionSet on this frame.

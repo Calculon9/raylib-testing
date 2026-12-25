@@ -101,6 +101,10 @@ typedef struct GfxLitVertex
 bool Gfx_BeginLitSolid(const SceneLight *light);
 // A wall triangle, textured from `texture` (modulated by the vertex colours) or plain with INVALID_TEXTURE_ID.
 void Gfx_DrawLitTriangle(TextureId texture, const GfxLitVertex *a, const GfxLitVertex *b, const GfxLitVertex *c);
+// Set the matter-cell variety of the wall triangles that follow (0 at the start of each solid): above 0, each cell (the
+// whole part of the texture coordinates, which a matter wall tiles in cells) is brightened or darkened by up to half of
+// it, as in the 3D view (lit_solid.fs). 0 draws as before.
+void Gfx_SetLitCellVariety(float amount);
 // From here the solid's outline edges: lit lines whose colour is rim-lit where they face a light.
 void Gfx_BeginLitOutline(void);
 // A rim-lit outline edge `width` pixels wide (never thinner than the line floor), with round joins as

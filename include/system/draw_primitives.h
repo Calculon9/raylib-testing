@@ -36,6 +36,12 @@ Color ToRaylibColor(ColourRgba colour);
 // convention (local_axis_x = (cos, sin); the matrix angle is atan2(U.y, U.x)), so they simply ADD.
 void DrawTextureInWorld(TextureId texture_id, Vector2d world_centre, Vector2d world_size,
                         Matrix3x3 space_to_pixel_mtx, ColourRgba tint, float world_rotation_radians);
+// Draw a world-space parallelogram (`top_left`, `top_right`, `bottom_left`; the fourth corner implied) textured with
+// coordinates running from `uv_min` at top_left to `uv_max` at the far corner, so a repeating texture tiles across it
+// (a matter quad's cells: one repeat per cell). Works under a flat or a tilted camera (the latter cut into pieces so the
+// texture does not warp).
+void DrawTiledQuadInWorld(TextureId texture_id, Vector2d top_left, Vector2d top_right, Vector2d bottom_left,
+                          Vector2d uv_min, Vector2d uv_max, Matrix3x3 space_to_pixel_mtx, ColourRgba tint);
 // Draw a texture STANDING on the ground at `ground_position` (its feet), `world_size` wide and tall
 // in world units. Under a projective (tilted ground camera) matrix it is a screen-facing billboard
 // scaled by depth, with its bottom edge on the projected feet. Under an affine (flat top-down)
@@ -85,6 +91,7 @@ typedef struct ExtrusionFace
     ExtrusionTextureMapping mapping;
     float tile_size; // TILE only, > 0
     ColourRgba colour; // Used when there is no texture: the face's flat colour (alpha 0 = the solid's fill colour)
+    float cell_variety; // A matter wall's per-cell brightness variety (Gfx_SetLitCellVariety; TILE in cells); 0 = none
 } ExtrusionFace;
 
 // How textures lie on an extruded solid's walls, measured once per solid and shared by the 2D and 3D views: where each

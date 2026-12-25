@@ -280,8 +280,11 @@ void DrawTransformedArrowV(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, Col
 // of smaller quads in WORLD space and each is projected on its own; N grows with how much depth
 // (matrix w) changes across the quad, and is 1 when the depth is nearly constant. Cells with a
 // corner on or behind the near plane are skipped.
+// The texture coordinates run from `uv_min` at top_left to `uv_max` at the opposite corner (0, 0 .. 1, 1 shows the
+// texture once; larger spans repeat it, with a repeating texture).
 static void DrawTexturedGroundQuad(TextureId texture_id, Vector2d top_left, Vector2d top_right,
-                                   Vector2d bottom_left, Matrix3x3 tfrm_mtx, ColourRgba tint)
+                                   Vector2d bottom_left, Vector2d uv_min, Vector2d uv_max, Matrix3x3 tfrm_mtx,
+                                   ColourRgba tint)
 {
     const float near_w = CAMERA_NEAR_DEPTH_RATIO;
     const int max_subdivisions = 8;
@@ -332,10 +335,11 @@ static void DrawTexturedGroundQuad(TextureId texture_id, Vector2d top_left, Vect
                 continue;
             }
 
-            float u0 = (float)col / (float)cells;
-            float u1 = (float)(col + 1) / (float)cells;
-            float v0 = (float)row / (float)cells;
-            float v1 = (float)(row + 1) / (float)cells;
+            const float span_u = uv_max.x - uv_min.x, span_v = uv_max.y - uv_min.y;
+            float u0 = uv_min.x + (span_u * (float)col / (float)cells);
+            float u1 = uv_min.x + (span_u * (float)(col + 1) / (float)cells);
+            float v0 = uv_min.y + (span_v * (float)row / (float)cells);
+            float v1 = uv_min.y + (span_v * (float)(row + 1) / (float)cells);
             Gfx_DrawTexturedQuad(texture_id,
                                  TransformCoordinates(tfrm_mtx, tl), TransformCoordinates(tfrm_mtx, bl),
                                  TransformCoordinates(tfrm_mtx, br), TransformCoordinates(tfrm_mtx, tr),
@@ -468,6 +472,14 @@ void DrawTexturedPolygonInWorld(TextureId texture_id, const Vector2d *world_vert
     }
 }
 
+void DrawTiledQuadInWorld(TextureId texture_id, Vector2d top_left, Vector2d top_right, Vector2d bottom_left,
+                          Vector2d uv_min, Vector2d uv_max, Matrix3x3 space_to_pixel_mtx, ColourRgba tint)
+{
+    // The ground quad's path serves both cameras: under an affine matrix its depth is the same everywhere, so it is one
+    // quad; under a tilted one it is cut into pieces so the texture does not warp.
+    DrawTexturedGroundQuad(texture_id, top_left, top_right, bottom_left, uv_min, uv_max, space_to_pixel_mtx, tint);
+}
+
 // Draw a whole texture as a world-space quad (see the A3-limitation note on the declaration in
 // draw_primitives.h). Under an affine matrix it decomposes the world->pixel matrix into the position +
 // per-axis size + single-rotation model Gfx_DrawTexture understands, then issues one Gfx_DrawTexture
@@ -489,7 +501,8 @@ void DrawTextureInWorld(TextureId texture_id, Vector2d world_centre, Vector2d wo
         Vector2d top_left = {world_centre.x - half_u.x - half_v.x, world_centre.y - half_u.y - half_v.y};
         Vector2d top_right = {world_centre.x + half_u.x - half_v.x, world_centre.y + half_u.y - half_v.y};
         Vector2d bottom_left = {world_centre.x - half_u.x + half_v.x, world_centre.y - half_u.y + half_v.y};
-        DrawTexturedGroundQuad(texture_id, top_left, top_right, bottom_left, space_to_pixel_mtx, tint);
+        DrawTexturedGroundQuad(texture_id, top_left, top_right, bottom_left, (Vector2d){0.0f, 0.0f},
+                               (Vector2d){1.0f, 1.0f}, space_to_pixel_mtx, tint);
         return;
     }
 
@@ -1356,6 +1369,7 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
 
         if (lit)
         {
+            Gfx_SetLitCellVariety(texture ? texture->cell_variety : 0.0f); // A matter wall's cells differ in brightness
             DrawLitProfileFace(mesh, r, i, textured ? texture->texture_id : INVALID_TEXTURE_ID, uv, base, matrix,
                                up_column);
         }
@@ -1386,7 +1400,8 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
     }
     if (lit)
     {
-        Gfx_BeginLitOutline(); // The edges below are rim-lit by the same lights
+        Gfx_SetLitCellVariety(0.0f); // The outline edges are not cells
+        Gfx_BeginLitOutline();       // The edges below are rim-lit by the same lights
     }
 
     DrawProfileEdges(mesh, false, lit, look->line, look->line_width);

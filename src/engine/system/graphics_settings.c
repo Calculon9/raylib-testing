@@ -35,6 +35,9 @@ static const GraphicsToolSettingInfo s_tool_settings[GRAPHICS_TOOL_SETTING_COUNT
     [GRAPHICS_TOOL_NUDGE_STRENGTH] = {"nudge_strength", 0.5f, 50.0f, 6.0f},
     [GRAPHICS_TOOL_BLAST_RADIUS] = {"blast_radius", 0.05f, 3.0f, 0.35f},
     [GRAPHICS_TOOL_BLAST_SPEED] = {"blast_speed", 0.0f, 50.0f, 6.0f},
+    [GRAPHICS_TOOL_PAINT_RADIUS] = {"paint_radius", 0.5f, 32.0f, 2.0f},
+    [GRAPHICS_TOOL_PAINT_DEPTH] = {"paint_depth", 0.0f, 64.0f, 0.0f},
+    [GRAPHICS_TOOL_PAINT_SURFACE] = {"paint_surface", 0.0f, 1.0f, 0.0f},
 };
 #define KEY_WINDOW "window"
 
@@ -60,7 +63,7 @@ static GraphicsSettings s_settings = {.window_mode = GRAPHICS_WINDOW_1800X900,
                                       .min_line_width = 1.0f,
                                       .effects = STYLE_INDEX_OFF,
                                       .look_speed = 1.0f,
-                                      .tools = {6.0f, 0.35f, 6.0f}}; // s_tool_settings' defaults, in order
+                                      .tools = {6.0f, 0.35f, 6.0f, 2.0f, 0.0f, 0.0f}}; // s_tool_settings' defaults, in order
 
 // The restart-only values the window was created with (set by GraphicsSettings_ApplyWindowFlags).
 static bool s_window_msaa = true;

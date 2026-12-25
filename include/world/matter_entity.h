@@ -58,6 +58,11 @@ bool MatterEntity_BakeToPieces(EntityId id);
 // of it) and the entity rebuilt. False (nothing changed) when not matter, for a size outside the range, or a result
 // that is too large or has no matter.
 bool MatterEntity_SetCellSize(EntityId id, float cell_size);
+// Paint the 2D matter entity `id` (materials only): every matter cell within `radius_cells` cells of the world-frame
+// `point` gets `material` (a 2D grid is one cell deep, so there is no depth). The entity is rebuilt (its mass and
+// turning point follow the densities) when any cell changed. With `surface_only` only the cells on the outline's edge are
+// painted (MatterGrid_PaintSphere). Returns the cells changed.
+int MatterEntity_PaintAt(EntityId id, Vector2d point, float radius_cells, int material, bool surface_only);
 
 // The debris store of a 2D world (World2d.matter2d), made on first use when `create` (NULL when it does not exist and
 // `create` is false, or memory runs out).

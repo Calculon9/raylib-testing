@@ -38,6 +38,9 @@ typedef enum GraphicsToolSetting
     GRAPHICS_TOOL_NUDGE_STRENGTH = 0, // Speed (units / s) one nudge adds to a body
     GRAPHICS_TOOL_BLAST_RADIUS,       // Radius (world units) of a blast's sphere
     GRAPHICS_TOOL_BLAST_SPEED,        // Speed (units / s) a blast throws matter and bodies at
+    GRAPHICS_TOOL_PAINT_RADIUS,       // Radius (in cells) of the matter paint brush's sphere
+    GRAPHICS_TOOL_PAINT_DEPTH,        // How far (in cells) past the touched surface the brush's centre sits (cores)
+    GRAPHICS_TOOL_PAINT_SURFACE,      // 1: the brush paints only cells on the surface (a skin one cell thick); 0: all
     GRAPHICS_TOOL_SETTING_COUNT
 } GraphicsToolSetting;
 // One tool setting's settings-file key, range and default.

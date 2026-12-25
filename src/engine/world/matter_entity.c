@@ -681,7 +681,9 @@ static void EntityBreak_Particle(void *context, const MatterGrid *grid, int x, i
                                    b->parent.vz + (MatterBreak_CellHash(index, 3) * kick)};
     particle.life = MATTER_PARTICLE_LIFE;
     particle.half_size = grid->cell_size * 0.5f;
-    particle.colour = b->parent.fill_colour;
+    // The particle is the colour of its cell's look (the parent's fill colour when the look has none).
+    const MatterLook *look = MatterPalette_Look(&b->palette, MatterGrid_MaterialAt(grid, x, y, z));
+    particle.colour = (look->colour.a > 0) ? look->colour : b->parent.fill_colour;
     MatterDebris_PushParticle(b->debris, &particle);
 }
 
@@ -786,4 +788,26 @@ bool MatterEntity_SetCellSize(EntityId id, float cell_size)
     }
     MatterGrid_Release(previous);
     return true;
+}
+
+int MatterEntity_PaintAt(EntityId id, Vector2d point, float radius_cells, int material, bool surface_only)
+{
+    World2d *world = NULL;
+    Newtonoid2d *entity = MatterEntity_Get(id, &world);
+    const MatterComponent *matter = entity ? EntityRegistry_GetMatter(id) : NULL;
+    MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    if (!grid || material < 1 || material > matter->palette.count || !isfinite(point.x) || !isfinite(point.y))
+    {
+        return 0;
+    }
+    // The point in the entity's own axes, at the cells' height (the brush measures across the plane only).
+    const Vector2d offset = VectorDiff_2d(point, entity->anchor_position);
+    const Vector3d local = {VectorDot_2d(offset, entity->local_axis_x), VectorDot_2d(offset, entity->local_axis_y),
+                            grid->origin.z + (grid->cell_size * 0.5f)};
+    const int changed = MatterGrid_PaintSphere(grid, local, radius_cells * grid->cell_size, material, surface_only);
+    if (changed > 0 && !MatterEntity_Rebuild(world, entity))
+    {
+        LOG_WARN("MATTER: entity %d could not be rebuilt after painting\n", id);
+    }
+    return changed;
 }
