@@ -98,4 +98,8 @@ int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centr
 // Rebuild every body of `world` whose rebuild waited for the end of the matter system's hit loop (MatterWorld3d's
 // defer_rebuilds), each once, and empty the list. Bodies gone since are skipped.
 void MatterBody_RebuildPending(struct World2d *world);
+// Make the debris bodies and particles of the breaks of `world` deferred in earlier frames (a break leaves its removed
+// matter for the next frame: matter_debris.h, DEFERRED FRAGMENTS), from copies of each parent as it stood at its break.
+// Called by the matter system at the start of the world's update.
+void MatterBody_FinishPending(struct World2d *world);
 #endif // MATTER_BODY_H

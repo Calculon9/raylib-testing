@@ -135,6 +135,22 @@ static void CarryHits(MatterWorld3d *store, int applied)
     store->hit_count = (left > 0) ? left : 0;
 }
 
+void MatterSystem_FinishBreaks(World2d *world)
+{
+    if (!world)
+    {
+        return;
+    }
+    if (world->kind == WORLD_KIND_3D)
+    {
+        MatterBody_FinishPending(world);
+    }
+    else
+    {
+        MatterEntity_FinishPending(world);
+    }
+}
+
 void MatterSystem_UpdateWorld3d(World2d *world, float dt)
 {
     World3d *w = world ? world->world3d : NULL;

@@ -134,6 +134,7 @@ void World3d_Destroy(World3d **world3d)
         return;
     }
     World3d *w = *world3d;
+    MatterDebris_ClearPending(&w->matter); // Breaks still waiting to be cut into debris
     // The bodies' ids go with them (and so their components), as a 2D world's entities' do.
     for (int i = 0; i < w->bodies.count; i++)
     {

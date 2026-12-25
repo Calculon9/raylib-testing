@@ -36,6 +36,20 @@ then measured across the plane only.
 // The smallest number of cells that make an object of their own; fewer fly off as particles.
 #define MATTER_MIN_BODY_CELLS 4
 
+// How a break's removed matter is cut into fragments (MatterBreak_Fragment): the struck substance, the break's centre
+// (in the removed matter's frame, which is the parent's) and radius, its severity and seed, the debris push `kick` and
+// the most debris objects to make.
+typedef struct MatterFragmentJob
+{
+    Substance substance;
+    Vector3d centre;
+    float radius;
+    float severity;
+    float kick;
+    unsigned int seed;
+    int max_debris;
+} MatterFragmentJob;
+
 // What a break's pieces become, supplied by the object kind that is breaking.
 typedef struct MatterBreakSink
 {
@@ -46,6 +60,11 @@ typedef struct MatterBreakSink
     EntityId (*spawn)(void *context, MatterGridId cells, float kick);
     // Cell (x, y, z) of `grid` flies off as a particle at `kick`.
     void (*particle)(void *context, const MatterGrid *grid, int x, int y, int z, float kick);
+    // Optional (NULL: the removed matter is cut up at once). Take over the break's removed matter, grid `taken`, to cut
+    // it up later with `job` (MatterBreak_Fragment, through a sink like this one): its debris and particles are only
+    // looks, so they need not cost the frame of the break. True when taken over (the grid is then the sink's to pass on
+    // or release); false to have it cut up now.
+    bool (*defer)(void *context, MatterGridId taken, const MatterFragmentJob *job);
 } MatterBreakSink;
 
 // A number in [0, 1) that depends only on `index` and `salt` (an integer hash): the randomness of a break, without a
@@ -73,5 +92,11 @@ const Substance *MatterBreak_StruckSubstance(const MatterGrid *grid, const Matte
 int MatterBreak_Apply(MatterGrid *grid, const MatterPalette *palette, Vector3d centre, float radius, float severity,
                       unsigned int seed, float kick, int max_debris, const MatterBreakSink *sink, EntityId *debris_ids,
                       int *debris_count);
+
+// Cut a break's removed matter, grid `taken` (released here), into fragments by `job` and hand them to `sink` (whose
+// `defer` is not used): debris objects (their ids written to `debris_ids`, `*debris_count` of them, at most
+// job->max_debris) and particles; the rest is dust. MatterBreak_Apply does this at once unless its sink defers it.
+void MatterBreak_Fragment(MatterGridId taken, const MatterFragmentJob *job, const MatterBreakSink *sink,
+                          EntityId *debris_ids, int *debris_count);
 
 #endif // MATTER_BREAK_H

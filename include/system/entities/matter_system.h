@@ -32,6 +32,10 @@ void MatterSystem_ReadHits(struct World2d *world);
 // cell_size * cbrt(3N / 4pi) * (1 + MATTER_SHATTER_GAIN * brittleness), at most MATTER_MAX_RADIUS_CELLS cells; the centre is
 // the contact point moved half a cell into the body.
 void MatterSystem_UpdateWorld3d(struct World2d *world, float dt);
+// Make the debris and particles of the earlier frames' breaks in `world` (3D or 2D): a break leaves its removed matter
+// for the next frame (world/matter_debris.h, DEFERRED FRAGMENTS). Called once a frame for every world, paused or not, so
+// a blast in a paused world still shows its debris a frame later.
+void MatterSystem_FinishBreaks(struct World2d *world);
 // Most bodies one blast reaches (the first in body order; the rest are left alone). The Blast tool's radius and speed
 // are tool settings (GRAPHICS_TOOL_BLAST_RADIUS / _SPEED in system/graphics_settings.h), set from its right-click card.
 #define MATTER_BLAST_MAX_BODIES 64

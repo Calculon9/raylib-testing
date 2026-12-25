@@ -5,18 +5,29 @@ MATTER DEBRIS MODULE
 What a 3D world keeps of matter that has been knocked off a MATTER body (world/matter_body.h): small DEBRIS PARTICLES (a
 few cells, drawn as little cubes, no collision beyond the floor), the ids of the larger pieces that became DEBRIS BODIES
 (ordinary matter bodies), and the bookkeeping of the destruction step (the hits read from the last update, and the
-bodies that cannot be damaged for a while). All of it is a fixed-size struct embedded in World3d, so destroying the
-world needs nothing. Both rings are bounded: a full particle ring overwrites the oldest particle, and a full debris ring
-removes the oldest debris body. Neither ring is saved (debris bodies are ordinary bodies after a load, particles are gone).
+bodies that cannot be damaged for a while). All of it is a fixed-size struct embedded in World3d (a 2D world's is
+allocated, World2d.matter2d). Both rings are bounded: a full particle ring overwrites the oldest particle, and a full
+debris ring removes the oldest debris body. Neither ring is saved (debris bodies are ordinary bodies after a load,
+particles are gone).
+*
+DEFERRED FRAGMENTS. A break's removed matter only becomes looks (debris bodies and particles; the parent is already
+right), so it is cut up on the next matter update rather than in the frame of the break, which has the break's other
+work to do. The store keeps each such break's removed grid, how to cut it (MatterFragmentJob) and a copy of what its
+object kind needs to make the pieces (an allocated `context`). Only these hold memory: MatterDebris_ClearPending frees
+them (a world being destroyed), and MatterDebris_MarkPending keeps their grids through the grid store's collection.
 *
 **********************************************************************************************/
 #ifndef MATTER_DEBRIS_H
 #define MATTER_DEBRIS_H
 #include <stdbool.h>
+#include <stddef.h> // size_t
+#include <stdint.h> // uint64_t
 #include "common/common.h" // ColourRgba
 #include "entities/entity_id.h"
 #include "math/cvectors3d.h" // Vector3d
+#include "world/matter_break.h" // MatterFragmentJob, MatterGridId (deferred fragments)
 #define MATTER_MAX_PARTICLES 256     // Particles alive at once per world
+#define MATTER_MAX_PENDING_FRAGMENTS 16 // Breaks whose debris waits for the next update (more are cut up at once)
 #define MATTER_MAX_DEBRIS_BODIES 32  // Debris bodies a world keeps before the oldest is removed
 #define MATTER_MAX_DEBRIS_PER_BREAK 12 // Debris bodies one break may make (the rest of its fragments go as particles)
 #define MATTER_MAX_HITS 64           // Impacts read from one update (more are dropped)
@@ -49,6 +60,17 @@ typedef struct MatterExempt
     EntityId body;
     float remaining;
 } MatterExempt;
+// One break's removed matter waiting to be cut up (see DEFERRED FRAGMENTS): its grid, how to cut it, a copy of what the
+// breaking object's kind needs to make the pieces (`context_bytes` allocated bytes, the kind's own struct) and the frame
+// it was deferred in (frame_counter.total_frames).
+typedef struct MatterPendingFragments
+{
+    MatterGridId taken;
+    MatterFragmentJob job;
+    void *context;
+    size_t context_bytes;
+    uint64_t frame;
+} MatterPendingFragments;
 typedef struct MatterWorld3d
 {
     MatterParticle particles[MATTER_MAX_PARTICLES]; // A ring: `particle_count` from `particle_first`, oldest first
@@ -67,6 +89,10 @@ typedef struct MatterWorld3d
     int pending_rebuild_count;
     MatterExempt exempt[MATTER_MAX_EXEMPT];
     int exempt_count;
+    // Breaks whose removed matter is cut into debris and particles in a later frame than the break's
+    // (MatterDebris_DeferFragments), oldest first.
+    MatterPendingFragments pending[MATTER_MAX_PENDING_FRAGMENTS];
+    int pending_count;
 } MatterWorld3d;
 // The particle at position `i` (0 = oldest) of the ring. `i` must be below particle_count.
 static inline const MatterParticle *MatterDebris_ParticleAt(const MatterWorld3d *matter, int i)
@@ -89,4 +115,19 @@ bool MatterDebris_DeferRebuild(MatterWorld3d *matter, EntityId id);
 void MatterDebris_Step(MatterWorld3d *matter, Vector3d gravity, float dt);
 // A particle's opacity (1 until the last MATTER_PARTICLE_FADE of its life, then falling to 0).
 float MatterDebris_Alpha(const MatterParticle *particle);
+// Defer the cutting of a break's removed matter, grid `taken`, by `job` to a later matter update, with a copy of the
+// `context_bytes` bytes at `context` (the breaking kind's own data for making the pieces). True when kept (the store
+// then owns the grid); false when the list is full or memory runs out (the caller cuts it up now).
+bool MatterDebris_DeferFragments(MatterWorld3d *matter, MatterGridId taken, const MatterFragmentJob *job,
+                                 const void *context, size_t context_bytes);
+// Take the oldest deferred break that is ready (deferred in an earlier frame than this one) into *out: true while there
+// is one. The caller then owns its grid and `context` and must pass them on or free them (MatterDebris_FreePending).
+bool MatterDebris_TakeReadyFragments(MatterWorld3d *matter, MatterPendingFragments *out);
+// Free one taken record's context and release its grid.
+void MatterDebris_FreePending(MatterPendingFragments *pending);
+// Free every deferred break (a world being destroyed): their contexts and grids.
+void MatterDebris_ClearPending(MatterWorld3d *matter);
+// Keep the deferred breaks' grids through the grid store's collection (between MatterGrid_BeginCollect and
+// MatterGrid_EndCollect).
+void MatterDebris_MarkPending(const MatterWorld3d *matter);
 #endif // MATTER_DEBRIS_H

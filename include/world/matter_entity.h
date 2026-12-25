@@ -99,5 +99,8 @@ int MatterEntity_RemoveInRadius(struct World2d *world, EntityId id, Vector2d cen
 // Rebuild every matter entity of `world` whose rebuild waited for the end of the matter system's hit loop (its debris
 // store's defer_rebuilds), each once, and empty the list. Entities gone since are skipped.
 void MatterEntity_RebuildPending(struct World2d *world);
+// Make the debris entities and particles of the breaks of `world` deferred in earlier frames (as
+// MatterBody_FinishPending, for 2D matter entities). Called by the matter system at the start of the world's update.
+void MatterEntity_FinishPending(struct World2d *world);
 
 #endif // MATTER_ENTITY_H

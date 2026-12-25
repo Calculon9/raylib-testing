@@ -990,17 +990,38 @@ int MatterBreak_Apply(MatterGrid *grid, const MatterPalette *palette, Vector3d c
         }
     }
     Deallocate((void **)&removed, (size_t)work_count);
-    // The removed matter, cut into fragments (fine near the hit, coarse further out, by the substance and the severity).
+    // The removed matter, cut into fragments now, or later when the sink takes it over (its debris and particles are
+    // only looks: the parent is already right).
+    const MatterFragmentJob job = {.substance = *substance, .centre = centre, .radius = radius, .severity = severity,
+                                   .kick = kick, .seed = seed, .max_debris = max_debris};
+    if (!sink->defer || !sink->defer(sink->context, taken_id, &job))
+    {
+        MatterBreak_Fragment(taken_id, &job, sink, debris_ids, debris_count);
+    }
+    return removed_count;
+}
+
+void MatterBreak_Fragment(MatterGridId taken_id, const MatterFragmentJob *job, const MatterBreakSink *sink,
+                          EntityId *debris_ids, int *debris_count)
+{
+    const MatterGrid *taken = MatterGrid_Get(taken_id);
+    if (!taken || !job || !sink)
+    {
+        MatterGrid_Release(taken_id);
+        return;
+    }
+    // Cut into fragments (fine near the hit, coarse further out, by the substance and the severity).
     const int taken_count = MatterGrid_CellCount(taken);
     int *labels = (int *)TryAllocateBytes((size_t)taken_count * sizeof(int));
     if (labels)
     {
         // Objects the break may still make (SplitRegions' limit): its debris budget, or no limit without one.
-        const int body_room = debris_ids ? (max_debris - *debris_count) : INT_MAX;
-        const int fragment_count = FragmentRemoved(taken, substance, centre, radius, severity, seed, body_room, labels);
+        const int body_room = debris_ids ? (job->max_debris - *debris_count) : INT_MAX;
+        const int fragment_count = FragmentRemoved(taken, &job->substance, job->centre, job->radius, job->severity,
+                                                   job->seed, body_room, labels);
         if (fragment_count > 0)
         {
-            SplitRegions(taken, labels, fragment_count, false, kick, max_debris, sink, debris_ids, debris_count);
+            SplitRegions(taken, labels, fragment_count, false, job->kick, job->max_debris, sink, debris_ids, debris_count);
         }
         Deallocate((void **)&labels, (size_t)taken_count * sizeof(int));
     }
@@ -1009,5 +1030,4 @@ int MatterBreak_Apply(MatterGrid *grid, const MatterPalette *palette, Vector3d c
         LOG_WARN("MATTER: out of memory splitting an object; the removed matter vanishes\n");
     }
     MatterGrid_Release(taken_id);
-    return removed_count;
 }

@@ -317,11 +317,17 @@ static EntityId SpawnFromCells(struct World2d *world, const Body3d *parent, cons
     {
         return INVALID_ENTITY_ID;
     }
-    // A stand-in collider (the parent's first piece) and mass: the rebuild below replaces both from the cells. The
-    // position stays the parent's, which is the frame the grid's origin is measured from.
+    // A stand-in collider (a box the size of the cells' grid) and mass: the rebuild below replaces both from the cells.
+    // A plain box rather than the parent's own piece, which may be a convex solid already collected when the pieces are
+    // made a frame after the break (deferred fragments). The position stays the parent's, which is the frame the grid's
+    // origin is measured from.
     Body3dParams params = Body3d_ParamsOf(parent);
     params.piece_count = 1;
-    params.pieces[0] = parent->pieces[0];
+    const float half_cell = grid->cell_size * 0.5f;
+    params.pieces[0] = (Body3dPiece){.shape = BODY3D_SHAPE_BOX,
+                                     .half_extents = {half_cell * (float)grid->dim_x, half_cell * (float)grid->dim_y,
+                                                      half_cell * (float)grid->dim_z},
+                                     .orientation = IDENTITY_QUATERNION};
     if (params.mass <= 0.0f)
     {
         params.mass = 1.0f; // A mass-0 parent was static; the piece is dynamic, and the rebuild derives its mass
@@ -388,6 +394,58 @@ static void BodyBreak_Particle(void *context, const MatterGrid *grid, int x, int
     const MatterLook *look = MatterPalette_Look(b->palette, MatterGrid_MaterialAt(grid, x, y, z));
     const ColourRgba colour = (look->colour.a > 0) ? look->colour : b->parent->fill_colour;
     EmitParticle(&b->world->world3d->matter, b->parent, grid, x, y, z, colour, AwayFrom(at, b->centre, b->outward), kick);
+}
+
+// What a deferred break keeps of its BodyBreak (whose pointers are to the break's own stack): copies of the parent as it
+// stood, its materials and look, and the directions the pieces fly in. The world is the one finishing it.
+typedef struct BodyBreakSaved
+{
+    Body3d parent;
+    MatterPalette palette;
+    uint32_t break_count;
+    bool has_look;
+    MaterialComponent look;
+    Vector3d centre;
+    Vector3d outward;
+} BodyBreakSaved;
+
+// Sink: keep the break's removed matter for the next frame (MatterBody_FinishPending) instead of cutting it up now.
+static bool BodyBreak_Defer(void *context, MatterGridId taken, const MatterFragmentJob *job)
+{
+    const BodyBreak *b = (const BodyBreak *)context;
+    static BodyBreakSaved saved; // Large: kept off the stack (the matter code runs on one thread); copied by the store
+    saved = (BodyBreakSaved){.parent = *b->parent, .palette = *b->palette, .break_count = b->break_count,
+                             .has_look = b->look != NULL, .centre = b->centre, .outward = b->outward};
+    if (b->look)
+    {
+        saved.look = *b->look;
+    }
+    return MatterDebris_DeferFragments(&b->world->world3d->matter, taken, job, &saved, sizeof saved);
+}
+
+void MatterBody_FinishPending(struct World2d *world)
+{
+    MatterWorld3d *matter = (world && world->world3d) ? &world->world3d->matter : NULL;
+    MatterPendingFragments pending;
+    while (matter && MatterDebris_TakeReadyFragments(matter, &pending))
+    {
+        // The break's sink again, from the saved copies, without deferring.
+        const BodyBreakSaved *saved = (const BodyBreakSaved *)pending.context;
+        const BodyBreak context = {.world = world, .parent = &saved->parent, .palette = &saved->palette,
+                                   .break_count = saved->break_count, .look = saved->has_look ? &saved->look : NULL,
+                                   .centre = saved->centre, .outward = saved->outward};
+        const MatterBreakSink sink = {.context = (void *)&context, .spawn = BodyBreak_Spawn, .particle = BodyBreak_Particle};
+        EntityId debris_ids[MATTER_MAX_DEBRIS_PER_BREAK];
+        int debris_count = 0;
+        MatterBreak_Fragment(pending.taken, &pending.job, &sink, debris_ids, &debris_count);
+        pending.taken = MATTER_NO_GRID; // Released by the fragmenting
+        MatterDebris_FreePending(&pending);
+        // Entered in the ring last (its oldest bodies are removed when it is full, which may renumber).
+        for (int i = 0; i < debris_count; i++)
+        {
+            MatterDebris_PushBody(matter, debris_ids[i]);
+        }
+    }
 }
 // Whether the body `id` is the matter body of `world` (so a removal there is valid), with its cells and a copy of its
 // palette. Fetched again each time, since adding or removing bodies moves the body array.
@@ -470,7 +528,9 @@ int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centr
     // The break itself (world/matter_break.h), in the body's axes; its pieces become bodies and particles here.
     const BodyBreak context = {.world = world, .parent = &parent, .palette = &palette,
                                .break_count = break_count + 1u, .look = look, .centre = centre, .outward = outward};
-    const MatterBreakSink sink = {.context = (void *)&context, .spawn = BodyBreak_Spawn, .particle = BodyBreak_Particle};
+    // The removed matter's debris and particles are made next frame (BodyBreak_Defer, MatterBody_FinishPending).
+    const MatterBreakSink sink = {.context = (void *)&context, .spawn = BodyBreak_Spawn, .particle = BodyBreak_Particle,
+                                  .defer = BodyBreak_Defer};
     EntityId debris_ids[MATTER_MAX_DEBRIS_PER_BREAK]; // Registered with the world's ring once the parent is settled
     int debris_count = 0;
     const int removed_count = MatterBreak_Apply(grid, &palette, local_centre, radius, severity, seed, kick,

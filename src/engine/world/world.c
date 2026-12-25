@@ -483,6 +483,7 @@ void DestroyWorld(World2d *world)
     World3d_Destroy(&world->world3d); // A 3D world's bodies and solver (nothing for a 2D world)
     if (world->matter2d)
     {
+        MatterDebris_ClearPending(world->matter2d); // Breaks still waiting to be cut into debris
         Deallocate((void **)&world->matter2d, sizeof(MatterWorld3d)); // Its 2D matter debris
     }
     MemorySet(world, 0, sizeof(*world));

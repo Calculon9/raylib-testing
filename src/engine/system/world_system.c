@@ -548,6 +548,13 @@ static void UpdateWorldSimulation(bool step_requested)
         {
             MatterGrid_BeginCollect();
             EntityRegistry_MarkMatterGrids();
+            // The removed matter of breaks waiting to be cut into debris (no component holds those grids).
+            for (int i = 0; i < G_Universe.world_count; i++)
+            {
+                const World2d *each = &G_Universe.worlds[i];
+                MatterDebris_MarkPending(each->world3d ? &each->world3d->matter : NULL);
+                MatterDebris_MarkPending(each->matter2d);
+            }
             MatterGrid_EndCollect();
         }
     }
@@ -555,6 +562,9 @@ static void UpdateWorldSimulation(bool step_requested)
     for (int world_index = 0; world_index < G_Universe.world_count; world_index++)
     {
         World2d *world = &G_Universe.worlds[world_index];
+        // Earlier frames' breaks get their debris and particles first, paused or not (a break leaves them for the next
+        // frame, which would otherwise be whenever the world runs again).
+        MatterSystem_FinishBreaks(world);
         // N5: a world is simulated only while it and every non-root ancestor are unpaused.
         bool paused = Universe_IsWorldPaused(&G_Universe, world);
         if (!paused || step_requested)

@@ -729,6 +729,39 @@ static void EntityBreak_Particle(void *context, const MatterGrid *grid, int x, i
     particle.colour = (look->colour.a > 0) ? look->colour : b->parent.fill_colour;
     MatterDebris_PushParticle(b->debris, &particle);
 }
+// Sink: keep the break's removed matter for the next frame (MatterEntity_FinishPending) instead of cutting it up now. The
+// EntityBreak is kept whole (it holds copies, not pointers, apart from the world and its store, which are fetched again).
+// Its copy of the parent is only read for plain values (pose, velocities, flags, colours): the arrays it points to (its
+// outline) may be gone by then and are never touched.
+static bool EntityBreak_Defer(void *context, MatterGridId taken, const MatterFragmentJob *job)
+{
+    const EntityBreak *b = (const EntityBreak *)context;
+    return MatterDebris_DeferFragments(b->debris, taken, job, b, sizeof *b);
+}
+
+void MatterEntity_FinishPending(struct World2d *world)
+{
+    MatterWorld3d *debris = world ? MatterEntity_Debris(world, false) : NULL;
+    MatterPendingFragments pending;
+    while (debris && MatterDebris_TakeReadyFragments(debris, &pending))
+    {
+        // The break's sink again, from its saved EntityBreak, without deferring.
+        static EntityBreak context; // Large (a whole entity): kept off the stack (the matter code runs on one thread)
+        MemoryCopy(&context, pending.context, sizeof context);
+        context.world = world;
+        context.debris = debris;
+        const MatterBreakSink sink = {.context = &context, .spawn = EntityBreak_Spawn, .particle = EntityBreak_Particle};
+        EntityId debris_ids[MATTER_MAX_DEBRIS_PER_BREAK];
+        int debris_count = 0;
+        MatterBreak_Fragment(pending.taken, &pending.job, &sink, debris_ids, &debris_count);
+        pending.taken = MATTER_NO_GRID; // Released by the fragmenting
+        MatterDebris_FreePending(&pending);
+        for (int i = 0; i < debris_count; i++)
+        {
+            MatterDebris_PushBody(debris, debris_ids[i]);
+        }
+    }
+}
 
 // After a break that left the entity `id` of `world` cells: shrink its grid to them and rebuild it from them (the break
 // kept the survivors as one group).
@@ -797,7 +830,9 @@ int MatterEntity_RemoveInRadius(struct World2d *world, EntityId id, Vector2d cen
     {
         context.material = *material;
     }
-    const MatterBreakSink sink = {.context = &context, .spawn = EntityBreak_Spawn, .particle = EntityBreak_Particle};
+    // The removed matter's debris and particles are made next frame (EntityBreak_Defer, MatterEntity_FinishPending).
+    const MatterBreakSink sink = {.context = &context, .spawn = EntityBreak_Spawn, .particle = EntityBreak_Particle,
+                                  .defer = EntityBreak_Defer};
     EntityId debris_ids[MATTER_MAX_DEBRIS_PER_BREAK]; // Entered in the world's ring once the parent is settled
     int debris_count = 0;
     const int removed = MatterBreak_Apply(grid, &context.palette, local, radius, severity, seed, kick,

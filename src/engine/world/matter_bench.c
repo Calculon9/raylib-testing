@@ -1112,6 +1112,12 @@ static void FrameTest_FindWorlds(void)
     {
         const EntityId id = Universe_GetWorldIdByIndex(&G_Universe, i);
         World2d *world = Universe_GetWorldById(&G_Universe, id);
+        if (world && world->mode == PAUSED)
+        {
+            // The scene may be saved with worlds paused; the test needs them running (a paused world is not stepped, so
+            // its thrown objects would never move or hit). The test run ends the program, so nothing is put back.
+            world->mode = RUNNING;
+        }
         if (!world || Universe_IsRootWorldId(&G_Universe, id))
         {
             continue;

@@ -7,6 +7,8 @@ MATTER DEBRIS MODULE (implementation)
 #include "world/world3d.h" // World3d_BodyOfId, World3d_RemoveBody
 #include "world/universe.h"        // A 2D debris entity by id (World2d.matter2d's ring)
 #include "system/command_system.h" // EnqueueDeleteEntity (a 2D debris entity is removed by the command queue)
+#include "system/systems.h"        // frame_counter (the frame a deferred break was made in)
+#include "memory/cmemory.h"        // TryAllocateBytes / Deallocate / MemoryCopy / MemoryMove (deferred breaks)
 
 // Whether debris object `id` (a 3D body, or a 2D matter entity) still exists.
 static bool DebrisAlive(EntityId id)
@@ -89,6 +91,62 @@ bool MatterDebris_DeferRebuild(MatterWorld3d *matter, EntityId id)
     }
     matter->pending_rebuilds[matter->pending_rebuild_count++] = id;
     return true;
+}
+bool MatterDebris_DeferFragments(MatterWorld3d *matter, MatterGridId taken, const MatterFragmentJob *job,
+                                 const void *context, size_t context_bytes)
+{
+    if (!matter || !job || matter->pending_count >= MATTER_MAX_PENDING_FRAGMENTS || context_bytes == 0)
+    {
+        return false;
+    }
+    void *copy = TryAllocateBytes(context_bytes);
+    if (!copy)
+    {
+        return false;
+    }
+    MemoryCopy(copy, context, context_bytes);
+    matter->pending[matter->pending_count++] = (MatterPendingFragments){
+        .taken = taken, .job = *job, .context = copy, .context_bytes = context_bytes, .frame = frame_counter.total_frames};
+    return true;
+}
+bool MatterDebris_TakeReadyFragments(MatterWorld3d *matter, MatterPendingFragments *out)
+{
+    // Oldest first, so the list is in deferring order and only its front can be ready.
+    if (!matter || matter->pending_count == 0 || matter->pending[0].frame == frame_counter.total_frames)
+    {
+        return false; // None, or the oldest was deferred this frame (and so is every later one)
+    }
+    *out = matter->pending[0];
+    matter->pending_count--;
+    MemoryMove(&matter->pending[0], &matter->pending[1], (size_t)matter->pending_count * sizeof(MatterPendingFragments));
+    return true;
+}
+void MatterDebris_FreePending(MatterPendingFragments *pending)
+{
+    if (pending->context)
+    {
+        Deallocate(&pending->context, pending->context_bytes);
+    }
+    MatterGrid_Release(pending->taken);
+    pending->taken = MATTER_NO_GRID;
+}
+void MatterDebris_ClearPending(MatterWorld3d *matter)
+{
+    for (int i = 0; matter && i < matter->pending_count; i++)
+    {
+        MatterDebris_FreePending(&matter->pending[i]);
+    }
+    if (matter)
+    {
+        matter->pending_count = 0;
+    }
+}
+void MatterDebris_MarkPending(const MatterWorld3d *matter)
+{
+    for (int i = 0; matter && i < matter->pending_count; i++)
+    {
+        MatterGrid_Mark(matter->pending[i].taken);
+    }
 }
 void MatterDebris_Step(MatterWorld3d *matter, Vector3d gravity, float dt)
 {
