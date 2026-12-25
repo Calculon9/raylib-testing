@@ -1453,6 +1453,164 @@ static bool AddQuad(MatterChunkMesh *mesh, MatterQuad quad)
     return true;
 }
 
+// The index of the lowest set bit of `bits` (not 0). The compiler's instruction where it has one, else a plain scan.
+static inline int LowestBit(uint32_t bits)
+{
+#if defined(__GNUC__) || defined(__clang__)
+    return __builtin_ctz(bits);
+#else
+    int index = 0;
+    while (!(bits & 1u))
+    {
+        bits >>= 1;
+        index++;
+    }
+    return index;
+#endif
+}
+
+// BINARY GREEDY MESHING of a MIXED chunk whose matter is all one material (the usual damaged chunk): the same quads, in
+// the same order, as MeshChunk's per-cell path, found with bit operations on whole rows instead of a lookup per cell and
+// neighbour.
+//
+// The chunk's cells (and the layer of cells just beyond each side) are held as 16-bit ROWS in three orientations: `along_x`
+// [z][y] has bit x set for a cell holding matter, `along_y` [x][z] bit y, `along_z` [y][x] bit z (indices shifted by one
+// so -1 and the far side's neighbour fit). For direction d along axis a, the quads' u axis is (a + 1) % 3 and v is
+// (a + 2) % 3, so the orientation whose rows run along u is used: in layer L its row v holds the layer's cells, and the
+// exposed faces are `row(L) & ~row(L + sign)` (matter here, none beyond). The mask's rows are then covered greedily as
+// MeshChunk does: the lowest set face, its run of set bits along u (a count of trailing ones), then down v while the next
+// row holds the whole run, clearing it as it goes. Returns -1 when the chunk is not of this kind (several materials),
+// else whether every quad fitted in memory.
+static int MeshChunkBits(const MatterGrid *grid, const MatterChunk *chunk, const int lo[3], const int hi[3],
+                         MatterChunkMesh *mesh)
+{
+    const int n[3] = {hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]};
+    uint32_t along_x[MATTER_CHUNK_EDGE + 2][MATTER_CHUNK_EDGE + 2] = {{0}};
+    uint32_t along_y[MATTER_CHUNK_EDGE + 2][MATTER_CHUNK_EDGE + 2] = {{0}};
+    uint32_t along_z[MATTER_CHUNK_EDGE + 2][MATTER_CHUNK_EDGE + 2] = {{0}};
+    // The chunk's own cells. Row (y, z) of the chunk is one 64-bit word of nibbles (MatterChunk_Bit: x is the nibble):
+    // a nibble that is not 0 holds matter. The row must also be all one material: its word must equal the material
+    // repeated in exactly the nibbles that hold matter.
+    int material = 0;
+    for (int z = 0; z < n[2]; z++)
+    {
+        for (int y = 0; y < n[1]; y++)
+        {
+            const uint64_t word = chunk->bits[(z << MATTER_CHUNK_SHIFT) | y];
+            if (word == 0)
+            {
+                continue;
+            }
+            uint32_t row = 0;
+            uint64_t ones = 0; // A 1 in each nibble that holds matter
+            for (int x = 0; x < n[0]; x++)
+            {
+                const unsigned int nibble = (unsigned int)((word >> (4 * x)) & 0xFu);
+                if (nibble)
+                {
+                    row |= 1u << x;
+                    ones |= 1ull << (4 * x);
+                    material = material ? material : (int)nibble;
+                }
+            }
+            if (word != ones * (uint64_t)material)
+            {
+                return -1; // Two materials (or matter in nibbles past the grid's edge): the per-cell path
+            }
+            along_x[z + 1][y + 1] = row;
+            // The same cells in the other two orientations (one entry per cell holding matter).
+            for (uint32_t bits = row; bits; bits &= bits - 1u)
+            {
+                const int x = LowestBit(bits);
+                along_y[x + 1][z + 1] |= 1u << y;
+                along_z[y + 1][x + 1] |= 1u << z;
+            }
+        }
+    }
+    if (material == 0)
+    {
+        return 1; // No matter (a MIXED chunk always has some; nothing to draw either way)
+    }
+    // The layer of cells just beyond each side (outside the grid counts as empty), in the orientation that sees it as a
+    // neighbouring layer: below and above along z in along_x, along x in along_y, along y in along_z.
+    for (int i = 0; i < MATTER_CHUNK_EDGE; i++)
+    {
+        for (int j = 0; j < MATTER_CHUNK_EDGE; j++)
+        {
+            // along_x[z][y], bit x, for z = -1 and z = n[2]
+            if (i < n[1] && j < n[0])
+            {
+                along_x[0][i + 1] |= MatterGrid_IsSolid(grid, lo[0] + j, lo[1] + i, lo[2] - 1) ? (1u << j) : 0u;
+                along_x[n[2] + 1][i + 1] |= MatterGrid_IsSolid(grid, lo[0] + j, lo[1] + i, hi[2]) ? (1u << j) : 0u;
+            }
+            // along_y[x][z], bit y, for x = -1 and x = n[0]
+            if (i < n[2] && j < n[1])
+            {
+                along_y[0][i + 1] |= MatterGrid_IsSolid(grid, lo[0] - 1, lo[1] + j, lo[2] + i) ? (1u << j) : 0u;
+                along_y[n[0] + 1][i + 1] |= MatterGrid_IsSolid(grid, hi[0], lo[1] + j, lo[2] + i) ? (1u << j) : 0u;
+            }
+            // along_z[y][x], bit z, for y = -1 and y = n[1]
+            if (i < n[0] && j < n[2])
+            {
+                along_z[0][i + 1] |= MatterGrid_IsSolid(grid, lo[0] + i, lo[1] - 1, lo[2] + j) ? (1u << j) : 0u;
+                along_z[n[1] + 1][i + 1] |= MatterGrid_IsSolid(grid, lo[0] + i, hi[1], lo[2] + j) ? (1u << j) : 0u;
+            }
+        }
+    }
+    for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)
+    {
+        const int axis = d / 2;
+        const int sign = (d % 2 == 0) ? 1 : -1;
+        const int u = (axis + 1) % 3, v = (axis + 2) % 3;
+        // The orientation whose rows run along u, indexed [layer][row v]: x faces use along_y ([x][z], bits y), y faces
+        // along_z ([y][x], bits z), z faces along_x ([z][y], bits x).
+        uint32_t(*rows)[MATTER_CHUNK_EDGE + 2] = (axis == 0) ? along_y : ((axis == 1) ? along_z : along_x);
+        for (int layer = 0; layer < n[axis]; layer++)
+        {
+            uint32_t mask[MATTER_CHUNK_EDGE];
+            bool any = false;
+            for (int j = 0; j < n[v]; j++)
+            {
+                mask[j] = rows[layer + 1][j + 1] & ~rows[layer + 1 + sign][j + 1];
+                any = any || mask[j] != 0u;
+            }
+            if (!any)
+            {
+                continue;
+            }
+            for (int j = 0; j < n[v]; j++)
+            {
+                while (mask[j])
+                {
+                    const int i = LowestBit(mask[j]);
+                    // The run of set faces from i along u: the trailing ones of the row shifted down to i.
+                    const uint32_t from_i = mask[j] >> i;
+                    const int width = (from_i == 0xFFFFFFFFu) ? 32 - i : LowestBit(~from_i);
+                    const uint32_t run = ((width >= 32) ? 0xFFFFFFFFu : ((1u << width) - 1u)) << i;
+                    mask[j] &= ~run;
+                    int height = 1;
+                    while (j + height < n[v] && (mask[j + height] & run) == run)
+                    {
+                        mask[j + height] &= ~run;
+                        height++;
+                    }
+                    int first[3];
+                    first[axis] = lo[axis] + layer;
+                    first[u] = lo[u] + i;
+                    first[v] = lo[v] + j;
+                    const MatterQuad quad = {first[0], first[1], first[2], (unsigned char)d, (unsigned char)width,
+                                             (unsigned char)height, (unsigned char)material};
+                    if (!AddQuad(mesh, quad))
+                    {
+                        return 0;
+                    }
+                }
+            }
+        }
+    }
+    return 1;
+}
+
 // Remesh chunk `c` into `mesh`. For each direction, each layer of the chunk across that direction gets a mask of its
 // exposed faces (the cell holds matter, its neighbour that way does not or is outside the grid), which is covered by
 // rectangles greedily: from the first set face, grow along u while set, then along v while the whole row is set, clear
@@ -1471,6 +1629,15 @@ static bool MeshChunk(const MatterGrid *grid, int c, MatterChunkMesh *mesh)
     int lo[3], hi[3];
     ChunkCells(grid, cx, cy, cz, lo, hi);
     const bool full = !chunk->bits;
+    if (!full)
+    {
+        // A MIXED chunk of one material (most damaged chunks) is meshed with bit operations on whole rows.
+        const int done = MeshChunkBits(grid, chunk, lo, hi, mesh);
+        if (done >= 0)
+        {
+            return done == 1;
+        }
+    }
     unsigned char mask[MATTER_CHUNK_EDGE][MATTER_CHUNK_EDGE]; // [v][u]: the material of an exposed face not yet in a
                                                               // quad, 0 = none
     for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)

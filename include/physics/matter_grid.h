@@ -268,7 +268,8 @@ const MatterFace *MatterGrid_Faces(MatterGrid *grid, int *out_count);
 // side, the chunk across that side (its faces there depend on the cell). Each chunk is meshed on its own: per direction
 // and per layer, the exposed faces form a mask that is covered greedily by rectangles (grown along u, then v), so a flat
 // side of a block is one quad per chunk instead of 256 faces. Only faces of the same material merge, so each quad is
-// drawn with one material's look.
+// drawn with one material's look. A damaged chunk of one material is meshed with bit operations on whole 16-cell rows
+// (binary greedy meshing: the same quads, many times faster); a chunk of several materials cell by cell.
 int MatterGrid_UpdateQuads(MatterGrid *grid);
 // The quads of chunk `chunk` (0 .. MatterGrid_ChunkCount - 1) as of the last MatterGrid_UpdateQuads; *out_count gets
 // their number. NULL (and 0) when the chunk has none or the cache has not been built.
