@@ -211,11 +211,29 @@ MatterGridId MatterGrid_Resample(const MatterGrid *grid, float new_size);
 // The material with the largest `amount` (indexed by material; entry 0, empty, is ignored), ties going to the lower
 // number; MATTER_NO_MATERIAL when every amount is 0. Shared by the 3D and 2D resampling.
 int MatterGrid_MajorityMaterial(const float amount[MATTER_MAX_MATERIALS + 1]);
-// The collider of the grid, as pieces in the body's axes (offsets include the origin): greedy-merged boxes when at most
-// BODY3D_MAX_PIECES make the matter (scanning x, then y, then z, growing a box along x, then y, then z while every cell
-// is matter), otherwise ONE convex piece, the hull of the matter's extreme corners in 14 directions (the six axes and
-// the eight diagonals). Returns the piece count (1 .. BODY3D_MAX_PIECES), or 0 for an empty grid or no memory. The
-// convex piece is an approximation (it fills the shape's dents); out_is_hull, when not NULL, says which was made.
+// One axis-aligned box of matter (MatterGrid_FitBoxes), by its minimum and maximum corners in the grid's frame.
+typedef struct MatterBox
+{
+    Vector3d low, high;
+} MatterBox;
+// A coarser grid is only used for boxes when at most this share of the cells come out the other kind (matter where
+// there is none, or none where there is), so a coarse collider stays close to what is drawn.
+#define MATTER_COARSE_MAX_MISMATCH 0.15f
+// Boxes that make the matter, at most `capacity` of them, written to `out`; returns how many (0: none fit, an empty
+// grid, or no memory). Greedy merging (start at the first cell not yet boxed, grow along one axis, then the next, then
+// the last while every cell taken in is matter) is tried in each of the six axis orders, the original (x, then y, then
+// z) first. When no order fits, the matter is resampled to cells 2x and then 4x as large (`resample`, majority rule:
+// MatterGrid_Resample in 3D, the area-based one-deep resample in 2D, since a volume rule would leave a one-deep grid's
+// coarse cells at most half full) and boxed the same way, but a coarse grid is only used when at most
+// MATTER_COARSE_MAX_MISMATCH of the cells come out wrong. So large holes stay open where the cells alone need too many
+// boxes. Shared by the 3D and 2D colliders.
+typedef MatterGridId (*MatterResampleFn)(const MatterGrid *grid, float new_size);
+int MatterGrid_FitBoxes(const MatterGrid *grid, MatterResampleFn resample, MatterBox *out, int capacity);
+// The collider of the grid, as pieces in the body's axes (offsets include the origin): boxes when at most
+// BODY3D_MAX_PIECES make the matter (MatterGrid_FitBoxes: any axis order, or coarser cells close enough to the matter),
+// otherwise ONE convex piece, the hull of the matter's extreme corners in 14 directions (the six axes and the eight
+// diagonals). Returns the piece count (1 .. BODY3D_MAX_PIECES), or 0 for an empty grid or no memory. The convex piece
+// is an approximation (it fills the shape's dents and holes); out_is_hull, when not NULL, says which was made.
 int MatterGrid_BuildPieces(const MatterGrid *grid, Body3dPiece out_pieces[BODY3D_MAX_PIECES], bool *out_is_hull);
 // The grid's exposed faces (those with an empty or outside neighbour), cached: rebuilt only when the revision has
 // changed. *out_count receives their number. NULL (and 0) for no faces or no memory. Valid until the grid changes.

@@ -200,70 +200,30 @@ static int TraceOutline(const MatterGrid *grid, Vector2d *out, int capacity)
     return (closed && count >= 3) ? count : 0;
 }
 
-// The collider of the matter: greedy-merged rectangles (rows first: each grows along x, then up while every cell of
-// its row is unclaimed matter) as BOX pieces when at most MAX_COLLIDER_PIECES make it, else one convex POLYGON piece
-// (HullOfCells, its corners about their area centroid). Written to `out` (a custom collider). False when none can be
-// made (no memory, or a collider the limits refuse).
+static MatterGridId Resample2d(const MatterGrid *grid, float new_size); // Defined with the breaking code below
+
+// The collider of the matter: BOX pieces when at most MAX_COLLIDER_PIECES boxes make it (MatterGrid_FitBoxes, shared
+// with 3D: any axis order, or coarser cells close enough to the matter, so large holes can stay open), else one convex
+// POLYGON piece (HullOfCells, its corners about their area centroid). Written to `out` (a custom collider). False when
+// none can be made (no memory, or a collider the limits refuse).
 static bool BuildCollider(const MatterGrid *grid, Collider2d *out)
 {
-    const int cell_count = MatterGrid_CellCount(grid);
-    unsigned char *claimed = (unsigned char *)TryAllocateBytes((size_t)cell_count);
+    MatterBox boxes[MAX_COLLIDER_PIECES];
     Piece2d pieces[MAX_COLLIDER_PIECES];
-    int piece_count = 0;
-    bool fits = claimed != NULL;
-    for (int i = 0; fits && i < cell_count; i++)
+    const int piece_count = MatterGrid_FitBoxes(grid, Resample2d, boxes, MAX_COLLIDER_PIECES);
+    // Each box (corners in the grid's frame, one cell deep in z) becomes a rectangle about its centre.
+    for (int i = 0; i < piece_count; i++)
     {
-        claimed[i] = 0;
-    }
-    const float size = grid->cell_size;
-    for (int y = 0; fits && y < grid->dim_y; y++)
-    {
-        for (int x = 0; fits && x < grid->dim_x; x++)
-        {
-            if (!Solid(grid, x, y) || claimed[MatterGrid_Index(grid, x, y, 0)])
-            {
-                continue;
-            }
-            if (piece_count >= MAX_COLLIDER_PIECES)
-            {
-                fits = false;
-                break;
-            }
-            int w = 1;
-            while (x + w < grid->dim_x && Solid(grid, x + w, y) && !claimed[MatterGrid_Index(grid, x + w, y, 0)])
-            {
-                w++;
-            }
-            int h = 1;
-            for (bool grows = true; grows && y + h < grid->dim_y;)
-            {
-                for (int k = 0; k < w && grows; k++)
-                {
-                    grows = Solid(grid, x + k, y + h) && !claimed[MatterGrid_Index(grid, x + k, y + h, 0)];
-                }
-                h += grows ? 1 : 0;
-            }
-            for (int j = 0; j < h; j++)
-            {
-                for (int k = 0; k < w; k++)
-                {
-                    claimed[MatterGrid_Index(grid, x + k, y + j, 0)] = 1;
-                }
-            }
-            const Vector2d low = Corner(grid, x, y);
-            pieces[piece_count++] = (Piece2d){
-                .shape = PIECE2D_BOX,
-                .half_extents = {(float)w * size * 0.5f, (float)h * size * 0.5f},
-                .offset = {low.x + ((float)w * size * 0.5f), low.y + ((float)h * size * 0.5f)},
-            };
-        }
-    }
-    if (claimed)
-    {
-        Deallocate((void **)&claimed, (size_t)cell_count);
+        const float half_x = (boxes[i].high.x - boxes[i].low.x) * 0.5f;
+        const float half_y = (boxes[i].high.y - boxes[i].low.y) * 0.5f;
+        pieces[i] = (Piece2d){
+            .shape = PIECE2D_BOX,
+            .half_extents = {half_x, half_y},
+            .offset = {boxes[i].low.x + half_x, boxes[i].low.y + half_y},
+        };
     }
     *out = (Collider2d){0};
-    if (fits && piece_count > 0 && Collider2d_SetPieces(out, pieces, piece_count, NULL, 0))
+    if (piece_count > 0 && Collider2d_SetPieces(out, pieces, piece_count, NULL, 0))
     {
         return true;
     }
