@@ -18,7 +18,8 @@ MATTER BENCHMARK MODULE (implementation)
 #include "physics/matter_grid.h"
 #include "raylib.h"             // GetTime (a high-resolution clock)
 #include "world/matter_body.h"   // MATTER_MAX_RADIUS_CELLS / MATTER_BLAST_SEVERITY (the break-path timing)
-#include "world/matter_entity.h" // MatterEntity_BuildCollider
+#include "world/matter_entity.h" // MatterEntity_BuildCollider (a 2D matter entity's hull)
+#include "world/world_internal.h" // CheckForCollision_SAT (the 2D cell collision check)
 #include "world/world.h"         // World2d (the host of the headless 3D world in the pile test)
 #include "world/world3d.h"       // World3d_AttachToWorld / World3d_Update (the pile test)
 #include "world/matter_break.h"
@@ -307,80 +308,6 @@ static void CheckMaterials(void)
                surface_ok ? "ok" : "FAILED", left_grip, right_grip, right_bounce);
 }
 
-// Cell tests for the 2D collider shapes (a 32 x 32 one-deep grid). A round hole of radius 8 cells in the middle:
-static bool FillRoundHole2d(int x, int y)
-{
-    const float dx = (float)x - 15.5f, dy = (float)y - 15.5f;
-    return (dx * dx) + (dy * dy) >= 64.0f;
-}
-// A diamond (a square turned 45 degrees), all stepped edges:
-static bool FillDiamond2d(int x, int y)
-{
-    return fabsf((float)x - 15.5f) + fabsf((float)y - 15.5f) <= 15.0f;
-}
-// A checkerboard, too ragged for any pieces but the hull:
-static bool FillChecker2d(int x, int y)
-{
-    return ((x + y) & 1) == 0;
-}
-
-// Build the 2D collider of a 32 x 32 one-deep grid filled by `fill` (cell size 0.1, origin at 0) into `out`, and
-// report whether `point` (in the grid's frame) is inside any piece. False when the grid or collider cannot be made.
-static bool BuildCollider2d(bool (*fill)(int, int), Vector2d point, Collider2d *out, bool *out_covers)
-{
-    const MatterGridId id = MatterGrid_Create(32, 32, 1, 0.1f, (Vector3d){0.0f, 0.0f, 0.0f});
-    MatterGrid *grid = MatterGrid_Get(id);
-    for (int y = 0; grid && y < 32; y++)
-    {
-        for (int x = 0; x < 32; x++)
-        {
-            MatterGrid_Set(grid, x, y, 0, fill(x, y));
-        }
-    }
-    const bool built = grid && MatterEntity_BuildCollider(grid, out);
-    MatterGrid_Release(id);
-    *out_covers = false;
-    for (int i = 0; built && i < out->piece_count; i++)
-    {
-        // Inside a convex counter-clockwise polygon: on the left of (or on) every edge.
-        Vector2d corners[COLLIDER2D_MAX_PIECE_POINTS];
-        const int n = Collider2d_PiecePolygon(out, i, corners, COLLIDER2D_MAX_PIECE_POINTS);
-        bool inside = n >= 3;
-        for (int c = 0; inside && c < n; c++)
-        {
-            const Vector2d a = corners[c], b = corners[(c + 1) % n];
-            inside = ((b.x - a.x) * (point.y - a.y)) - ((b.y - a.y) * (point.x - a.x)) >= 0.0f;
-        }
-        *out_covers = *out_covers || inside;
-    }
-    return built;
-}
-
-// Correctness check of the 2D collider: a round hole stays open (no piece covers its centre), a diamond becomes a few
-// 4-corner convex pieces rather than the hull, and a checkerboard falls back to the one hull piece. Logs ok or FAILED.
-static void CheckCollider2d(void)
-{
-    static Collider2d collider; // Large: kept off the stack
-    const Vector2d centre = {1.6f, 1.6f};
-    bool covers = true;
-    const bool hole_built = BuildCollider2d(FillRoundHole2d, centre, &collider, &covers);
-    const int hole_pieces = collider.piece_count;
-    const bool hole_ok = hole_built && !covers;
-    const char *hole_kind = (hole_built && collider.pieces[0].shape == PIECE2D_POLYGON) ? "convex" : "box";
-    const bool diamond_built = BuildCollider2d(FillDiamond2d, centre, &collider, &covers);
-    bool diamond_ok = diamond_built && covers && collider.piece_count >= 2;
-    for (int i = 0; diamond_ok && i < collider.piece_count; i++)
-    {
-        diamond_ok = collider.pieces[i].shape == PIECE2D_POLYGON && collider.pieces[i].count == 4;
-    }
-    const int diamond_pieces = collider.piece_count;
-    const bool checker_ok = BuildCollider2d(FillChecker2d, centre, &collider, &covers) && collider.piece_count == 1;
-    BenchPrint("MATTER BENCH: 2D collider check: %s (round hole %d %s pieces, open %s; diamond %d convex pieces; "
-               "checkerboard %d piece)\n",
-               (hole_ok && diamond_ok && checker_ok) ? "ok" : "FAILED", hole_pieces, hole_kind, hole_ok ? "yes" : "no",
-               diamond_pieces, collider.piece_count);
-}
-
 // Break a solid grid of the case `count` times, `radius_cells` cells at `severity` each, with the sink refusing new
 // objects (their cells become particles). The hits spread over the grid by the golden ratio (so they rarely land on
 // one another): a one-deep grid is hit inside its area (holes), a solid one on its top and +x faces in turn (craters).
@@ -412,12 +339,17 @@ static void BreakRepeatedly(MatterGrid *grid, const MatterPalette *palette, int 
     }
 }
 
-// A 3D matter body's collider work after a change, as the game does it: its hull piece (MatterGrid_HullPiece, written to
-// *out_piece), then the collision boxes of every chunk brought up to date (only the dirty ones are rebuilt; all of them
-// the first time). Returns the number of collision boxes over all chunks, or 0 when the hull cannot be made.
-static int Collider3d(MatterGrid *grid, Body3dPiece *out_piece)
+// A matter object's collider work after a change, as the game does it: its hull piece (a 3D grid's MatterGrid_HullPiece,
+// written to *out_piece when given; a one-deep grid's 2D hull, MatterEntity_BuildCollider), then the collision boxes of
+// every chunk brought up to date (only the dirty ones are rebuilt; all of them the first time). Returns the number of
+// collision boxes over all chunks, or 0 when the hull cannot be made.
+static int CellCollider(MatterGrid *grid, Body3dPiece *out_piece)
 {
-    if (!MatterGrid_HullPiece(grid, out_piece))
+    static Collider2d hull2d; // Large: kept off the stack
+    Body3dPiece hull3d;
+    const bool hull = (grid->dim_z == 1) ? MatterEntity_BuildCollider(grid, &hull2d)
+                                         : MatterGrid_HullPiece(grid, out_piece ? out_piece : &hull3d);
+    if (!hull)
     {
         return 0;
     }
@@ -436,7 +368,7 @@ typedef enum BreakStage
 {
     STAGE_BREAK,    // MatterBreak_Apply: the hit, the loose cells, the split check (and any split)
     STAGE_TRIM,     // MatterGrid_Trim
-    STAGE_COLLIDER, // 3D Collider3d (the hull and the changed chunks' collision boxes), 2D MatterEntity_BuildCollider
+    STAGE_COLLIDER, // CellCollider: the hull and the changed chunks' collision boxes
     STAGE_MASS,     // Matter_MassProperties
     STAGE_ISLANDS,  // 2D only: the island count before tracing the outline (a full MatterGrid_LabelIslands)
     STAGE_BODY,     // 3D only: Body3d_MakeInPlace from the pieces and the cells' mass
@@ -503,9 +435,8 @@ static void TimeBreakPath(const BenchCase *bench, const char *label, int breaks,
                 Deallocate((void **)&labels, label_bytes);
             }
             took[STAGE_ISLANDS] = GetTime() - start;
-            static Collider2d collider; // Large: kept off the stack
             start = GetTime();
-            pieces = MatterEntity_BuildCollider(grid, &collider) ? collider.piece_count : 0;
+            pieces = CellCollider(grid, NULL); // The collision boxes, counted as the pieces
             took[STAGE_COLLIDER] = GetTime() - start;
         }
         else
@@ -513,7 +444,7 @@ static void TimeBreakPath(const BenchCase *bench, const char *label, int breaks,
             Body3dParams params = {0};
             params.orientation = IDENTITY_QUATERNION;
             start = GetTime();
-            pieces = Collider3d(grid, &params.pieces[0]); // The collision boxes, counted as the pieces
+            pieces = CellCollider(grid, &params.pieces[0]); // The collision boxes, counted as the pieces
             params.piece_count = (pieces > 0) ? 1 : 0;
             took[STAGE_COLLIDER] = GetTime() - start;
             params.mass = cells.mass;
@@ -551,10 +482,9 @@ static void TimeBreakPath(const BenchCase *bench, const char *label, int breaks,
     MatterGrid_Release(id);
 }
 
-// Time the collider of a solid grid of the case after BreakRepeatedly: a 3D grid's (Collider3d: the hull and every
-// chunk's collision boxes, built once, as the first contact after a load would), a one-deep grid's 2D collider
-// (MatterEntity_BuildCollider, the mean of MATTER_BENCH_RUNS builds). Logs the time, the count and what they are
-// (collision boxes in 3D; boxes, convex pieces or the one hull in 2D).
+// Time the collider of a solid grid of the case after BreakRepeatedly (CellCollider: the hull and every chunk's
+// collision boxes, built once, as the first contact after a load would). Logs the time, the collision box count and the
+// cells left.
 static void TimeBrokenCollider(const BenchCase *bench, const char *label, int count, float radius_cells, float severity)
 {
     const MatterPalette palette = MatterPalette_Single(Substance_Default());
@@ -566,38 +496,16 @@ static void TimeBrokenCollider(const BenchCase *bench, const char *label, int co
         return;
     }
     BreakRepeatedly(grid, &palette, count, radius_cells, severity);
-    static Collider2d collider; // Large: kept off the stack
-    Body3dPiece hull;
-    int piece_count = 0;
-    const char *kind = "none";
-    double total = 0.0;
-    // The 3D collision boxes are cached once built, so they are timed once.
-    const int runs = (grid->dim_z == 1) ? MATTER_BENCH_RUNS : 1;
-    for (int run = 0; run < runs; run++)
-    {
-        const double start = GetTime();
-        if (grid->dim_z == 1)
-        {
-            piece_count = MatterEntity_BuildCollider(grid, &collider) ? collider.piece_count : 0;
-        }
-        else
-        {
-            piece_count = Collider3d(grid, &hull);
-            kind = "cell boxes";
-        }
-        total += GetTime() - start;
-    }
-    if (grid->dim_z == 1 && piece_count > 0)
-    {
-        kind = (collider.pieces[0].shape == PIECE2D_BOX) ? "boxes" : (piece_count == 1) ? "hull" : "convex";
-    }
+    // The collision boxes are cached once built, so they are timed once.
+    const double start = GetTime();
+    const int boxes = CellCollider(grid, NULL);
+    const double took = GetTime() - start;
     char line[64];
     snprintf(line, sizeof line, "collider %s", label);
-    BenchPrint("MATTER BENCH: %-14s %-22s %9.3f ms  (%d %s, %d cells left)\n", bench->name, line,
-               (total * 1000.0) / runs, piece_count, kind, grid->solid_count);
+    BenchPrint("MATTER BENCH: %-14s %-22s %9.3f ms  (%d cell boxes, %d cells left)\n", bench->name, line, took * 1000.0,
+               boxes, grid->solid_count);
     MatterGrid_Release(id);
 }
-
 // A headless 3D world for the physics checks: a zeroed 2D world as its host (no space: the bodies leave the WALL role
 // out of their mask, so only the floor and each other are collided), gravity 9.8 down, a floor of friction 0.6. False
 // when memory runs out.
@@ -735,6 +643,65 @@ static void CheckCellCollision(void)
     MatterGrid_Release(slab_id);
 }
 
+// One 2D box of half size 0.12 at `at` against the matter entity `matter` through the 2D narrow phase
+// (CheckForCollision_SAT, which collides a matter entity by its cells).
+static CollisionResult_SAT TouchMatter2d(Newtonoid2d *matter, Vector2d at)
+{
+    static Newtonoid2d box; // Large: kept off the stack
+    MemorySet(&box, 0, sizeof box);
+    box.id = INVALID_ENTITY_ID; // An entity of pieces
+    box.anchor_position = at;
+    box.local_axis_x = (Vector2d){1.0f, 0.0f};
+    box.local_axis_y = (Vector2d){0.0f, 1.0f};
+    const Piece2d piece = {.shape = PIECE2D_BOX, .half_extents = {0.12f, 0.12f}};
+    Collider2d_SetPieces(&box.collider, &piece, 1, NULL, 0);
+    return CheckForCollision_SAT(matter, &box);
+}
+
+// Correctness check of 2D collision by cells: a one-deep matter slab (the 30 x 20 slab with two holes of
+// CheckCellCollision, 0.1 cells, from the origin) and a small box. Inside a hole the box touches nothing (a hull
+// collider would have it collide); across the hole's lower edge, and across the slab's top edge, it collides with a
+// normal along y and a depth of about half its size. Logs ok or FAILED.
+static void CheckCellCollision2d(void)
+{
+    const MatterGridId slab_id = MatterGrid_Create(30, 20, 1, 0.1f, (Vector3d){0.0f, 0.0f, 0.0f});
+    MatterGrid *slab = MatterGrid_Get(slab_id);
+    const EntityId id = slab ? EntityRegistry_AllocateId() : INVALID_ENTITY_ID;
+    const MatterComponent component = {.grid = slab_id, .palette = MatterPalette_Single(Substance_Default())};
+    if (!slab || id == INVALID_ENTITY_ID || !EntityRegistry_AttachMatter(id, &component))
+    {
+        BenchPrint("MATTER BENCH: 2D cell collision check: no memory\n");
+        EntityRegistry_ReleaseId(id);
+        MatterGrid_Release(slab_id);
+        return;
+    }
+    for (int y = 0; y < 20; y++)
+    {
+        for (int x = 0; x < 30; x++)
+        {
+            MatterGrid_Set(slab, x, y, 0, FillHoledSlab(x, y));
+        }
+    }
+    static Newtonoid2d matter;
+    MemorySet(&matter, 0, sizeof matter);
+    matter.id = id;
+    matter.local_axis_x = (Vector2d){1.0f, 0.0f};
+    matter.local_axis_y = (Vector2d){0.0f, 1.0f};
+    // The first hole spans x 0.3 .. 0.9 and y 0.7 .. 1.3; the slab's top edge is y 2.
+    const CollisionResult_SAT inside = TouchMatter2d(&matter, (Vector2d){0.6f, 1.0f});
+    const CollisionResult_SAT hole_edge = TouchMatter2d(&matter, (Vector2d){0.6f, 0.7f});
+    const CollisionResult_SAT top_edge = TouchMatter2d(&matter, (Vector2d){1.5f, 2.0f});
+    const bool ok = !inside.is_colliding && hole_edge.is_colliding && fabsf(hole_edge.collision_normal.y) > 0.99f &&
+                    fabsf(hole_edge.penetration_depth - 0.12f) < 0.01f && top_edge.is_colliding &&
+                    fabsf(top_edge.collision_normal.y) > 0.99f && fabsf(top_edge.penetration_depth - 0.12f) < 0.01f;
+    BenchPrint("MATTER BENCH: 2D cell collision check: %s (in the hole: %s; the hole's edge: depth %.3f; the top edge: "
+               "depth %.3f)\n",
+               ok ? "ok" : "FAILED", inside.is_colliding ? "touches" : "clear", hole_edge.penetration_depth,
+               top_edge.penetration_depth);
+    EntityRegistry_ReleaseId(id);
+    MatterGrid_Release(slab_id);
+}
+
 // Time a pile of 12 bodies settling in a headless 3D world (300 steps, 5 seconds): 3 layers of 2 x 2, each layer turned
 // a little and shifted half a body so it lies across the one below. With `ragged`, each body is a 16 x 16 x 8 grid of
 // 0.1 cells with 3 craters, as its matter collider (up to BODY3D_MAX_PIECES boxes); otherwise each is one box of the
@@ -866,7 +833,7 @@ static void RunCase(const BenchCase *bench)
         quads_change += GetTime() - start;
         Body3dPiece hull;
         start = GetTime();
-        piece_count = Collider3d(grid, &hull); // The hull and the first build of every chunk's collision boxes
+        piece_count = CellCollider(grid, &hull); // The hull and the first build of every chunk's collision boxes
         pieces += GetTime() - start;
         storage = MatterGrid_StorageBytes(grid); // One MIXED chunk (the emptied corner), the rest FULL
         const size_t label_bytes = (size_t)cells * sizeof(int);
@@ -914,8 +881,7 @@ bool MatterBench_RunIfRequested(void)
     }
     CheckSplit();
     CheckMaterials();
-    CheckCollider2d();
-    // Colliders of broken matter (the slow path: no axis order fits straight away).
+    // Colliders of broken matter (the hull and the first build of every chunk's collision boxes).
     static const BenchCase ragged[] = {
         {"cube 64^3", 64, 64, 64}, {"cube 128^3", 128, 128, 128}, {"plate 512^2", 512, 512, 1}, {"plate 1000^2", 1000, 1000, 1},
     };
@@ -926,6 +892,7 @@ bool MatterBench_RunIfRequested(void)
         TimeBrokenCollider(&ragged[i], "after 20 dents", 20, 3.0f, 0.25f);
     }
     CheckCellCollision();
+    CheckCellCollision2d();
     TimePile(true);
     TimePile(false);
     // The whole break path, 8 breaks in a row of each size: impacts (the biggest an impact can make, 12 cells) and blasts.

@@ -910,41 +910,31 @@ static bool SlabRemains(const MatterGrid *grid, const unsigned char *remaining, 
     return true;
 }
 
-// Greedy boxes over the matter in axis order `order` (order[0] the fastest): the next box starts at the first cell not
-// yet boxed, scanning order[0] fastest, then order[1], then order[2], and grows along order[0], then order[1], then
-// order[2] while every cell it would take in is matter not yet boxed. Order {0, 1, 2} (x, then y, then z) is the
-// original merge. Boxes are written to `out` as body-axes corners; returns how many boxes the matter needs, stopping
-// as soon as that is more than `capacity` (nothing is written beyond it).
-static int GreedyBoxes(const MatterGrid *grid, unsigned char *remaining, const int order[3], MatterBox *out, int capacity)
+// Greedy boxes over the matter: the next box starts at the first cell not yet boxed (x fastest, then y, then z) and
+// grows along x, then y, then z while every cell it would take in is matter not yet boxed. Boxes are written to `out`
+// as body-axes corners; returns how many boxes the matter needs, stopping as soon as that is more than `capacity`
+// (nothing is written beyond it).
+static int GreedyBoxes(const MatterGrid *grid, unsigned char *remaining, MatterBox *out, int capacity)
 {
     const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
     const float s = grid->cell_size;
     const float origin[3] = {grid->origin.x, grid->origin.y, grid->origin.z};
-    // The linear index step of one cell along each axis (x fastest in memory), so the scan, whatever its order, walks
-    // the bytes with one addition per cell rather than rebuilding the index from three coordinates.
-    const int stride[3] = {1, grid->dim_x, grid->dim_x * grid->dim_y};
     int boxes = 0;
-    for (int a2 = 0; a2 < dims[order[2]]; a2++)
+    for (int z = 0; z < dims[2]; z++)
     {
-        for (int a1 = 0; a1 < dims[order[1]]; a1++)
+        for (int y = 0; y < dims[1]; y++)
         {
-            const unsigned char *line = &remaining[(a2 * stride[order[2]]) + (a1 * stride[order[1]])];
-            for (int a0 = 0; a0 < dims[order[0]]; a0++)
+            const unsigned char *row = &remaining[MatterGrid_Index(grid, 0, y, z)];
+            for (int x = 0; x < dims[0]; x++)
             {
-                if (!line[a0 * stride[order[0]]])
+                if (!row[x])
                 {
                     continue;
                 }
-                // The cell's coordinates back from the scan's axes.
-                int c[3];
-                c[order[0]] = a0;
-                c[order[1]] = a1;
-                c[order[2]] = a2;
                 // Grow along each axis in turn (first a run, then a whole row of it, then a whole slab).
-                int lo[3] = {c[0], c[1], c[2]}, hi[3] = {c[0], c[1], c[2]};
-                for (int g = 0; g < 3; g++)
+                int lo[3] = {x, y, z}, hi[3] = {x, y, z};
+                for (int axis = 0; axis < 3; axis++)
                 {
-                    const int axis = order[g];
                     while (hi[axis] + 1 < dims[axis] && SlabRemains(grid, remaining, lo, hi, axis, hi[axis] + 1))
                     {
                         hi[axis]++;
@@ -1112,99 +1102,24 @@ static bool HullPiece(const MatterGrid *grid, Body3dPiece *out_piece)
     return true;
 }
 
-// The six axis orders the box merge tries, the original (x, then y, then z) first, so a grid that fits with it keeps the
-// collider it always had.
-static const int kBoxOrders[6][3] = {{0, 1, 2}, {1, 0, 2}, {0, 2, 1}, {2, 0, 1}, {1, 2, 0}, {2, 1, 0}};
-
-// The boxes of `grid` in the first axis order that needs at most `capacity` (written to `out`), or 0 when none does or
-// memory runs out. The boxes are cut from a byte copy of the cells, made again for each order.
-static int BoxesInAnyOrder(const MatterGrid *grid, MatterBox *out, int capacity)
-{
-    const int count = MatterGrid_CellCount(grid);
-    // Two byte copies of the cells: `cells` made once from the chunks, and `remaining`, which each try cuts boxes from,
-    // copied back from `cells` before every try after the first (a plain copy is cheaper than walking the chunks again).
-    unsigned char *cells = (unsigned char *)TryAllocateBytes((size_t)count * 2);
-    if (!cells)
-    {
-        return 0;
-    }
-    unsigned char *remaining = cells + count;
-    CellsToBytes(grid, cells); // TryAllocateBytes zeroes, as CellsToBytes needs
-    int found = 0;
-    // Each try stops as soon as it needs more than `capacity` boxes, so a ragged grid costs little per order.
-    for (int o = 0; o < 6 && found == 0; o++)
-    {
-        MemoryCopy(remaining, cells, (size_t)count);
-        const int boxes = GreedyBoxes(grid, remaining, kBoxOrders[o], out, capacity);
-        found = (boxes <= capacity) ? boxes : 0;
-    }
-    Deallocate((void **)&cells, (size_t)count * 2);
-    return found;
-}
-
-// How many of `fine`'s cells a coarser grid of the same matter gets wrong: fine cells whose centre falls in coarse
-// cells of the other kind (matter where there is none, or none where there is).
-static long long CoarseMismatch(const MatterGrid *fine, const MatterGrid *coarse)
-{
-    long long wrong = 0;
-    const float s = fine->cell_size;
-    for (int z = 0; z < fine->dim_z; z++)
-    {
-        for (int y = 0; y < fine->dim_y; y++)
-        {
-            for (int x = 0; x < fine->dim_x; x++)
-            {
-                // The fine cell's centre, in the coarse grid's cells.
-                const int cx = (int)floorf((fine->origin.x + (((float)x + 0.5f) * s) - coarse->origin.x) / coarse->cell_size);
-                const int cy = (int)floorf((fine->origin.y + (((float)y + 0.5f) * s) - coarse->origin.y) / coarse->cell_size);
-                // One-deep grids share their only layer (the 2D resample puts its layer at z = 0 whatever the depth).
-                const int cz = (coarse->dim_z == 1 && fine->dim_z == 1)
-                                   ? 0
-                                   : (int)floorf((fine->origin.z + (((float)z + 0.5f) * s) - coarse->origin.z) /
-                                                 coarse->cell_size);
-                wrong += (MatterGrid_CellAt(fine, x, y, z) != MatterGrid_IsSolid(coarse, cx, cy, cz)) ? 1 : 0;
-            }
-        }
-    }
-    return wrong;
-}
-
-int MatterGrid_FitCoarseBoxes(const MatterGrid *grid, MatterResampleFn resample, MatterBox *out, int capacity)
-{
-    if (!grid || !resample || grid->solid_count <= 0 || capacity < 1)
-    {
-        return 0;
-    }
-    // Coarser cells (2x, 4x; a coarse cell holds matter when at least half of it does), each kept only when it stays
-    // close to the matter: at most MATTER_COARSE_MAX_MISMATCH of the cells come out the other kind. The small coarse
-    // grid is boxed first, so the mismatch (a pass over every fine cell) is only counted for boxes that fit.
-    const float coarseness[2] = {2.0f, 4.0f};
-    int found = 0;
-    for (int i = 0; i < 2 && found == 0; i++)
-    {
-        const MatterGridId coarse_id = resample(grid, grid->cell_size * coarseness[i]);
-        const MatterGrid *coarse = MatterGrid_Get(coarse_id);
-        found = coarse ? BoxesInAnyOrder(coarse, out, capacity) : 0;
-        if (found > 0 && (float)CoarseMismatch(grid, coarse) > MATTER_COARSE_MAX_MISMATCH * (float)grid->solid_count)
-        {
-            found = 0; // Boxes that fit, but on cells too far from the matter
-        }
-        MatterGrid_Release(coarse_id);
-    }
-    return found;
-}
-
-int MatterGrid_FitBoxes(const MatterGrid *grid, MatterResampleFn resample, MatterBox *out, int capacity)
+int MatterGrid_FitBoxes(const MatterGrid *grid, MatterBox *out, int capacity)
 {
     if (!grid || grid->solid_count <= 0 || capacity < 1)
     {
         return 0;
     }
-    // The cells as they are, in any axis order; then, with a resample, coarser cells.
-    const int found = BoxesInAnyOrder(grid, out, capacity);
-    return (found == 0 && resample) ? MatterGrid_FitCoarseBoxes(grid, resample, out, capacity) : found;
+    // The boxes are cut from a byte copy of the cells, which the cutting empties.
+    const int count = MatterGrid_CellCount(grid);
+    unsigned char *remaining = (unsigned char *)TryAllocateBytes((size_t)count);
+    if (!remaining)
+    {
+        return 0;
+    }
+    CellsToBytes(grid, remaining); // TryAllocateBytes zeroes, as CellsToBytes needs
+    const int boxes = GreedyBoxes(grid, remaining, out, capacity);
+    Deallocate((void **)&remaining, (size_t)count);
+    return (boxes <= capacity) ? boxes : 0;
 }
-
 bool MatterGrid_HullPiece(const MatterGrid *grid, Body3dPiece *out_piece)
 {
     return grid && grid->solid_count > 0 && HullPiece(grid, out_piece);
@@ -1218,7 +1133,7 @@ int MatterGrid_BakePieces(const MatterGrid *grid, Body3dPiece out_pieces[BODY3D_
     }
     // Boxes when they fit, each a box piece at its centre in the body's axes.
     MatterBox boxes[BODY3D_MAX_PIECES];
-    const int box_count = MatterGrid_FitBoxes(grid, NULL, boxes, BODY3D_MAX_PIECES);
+    const int box_count = MatterGrid_FitBoxes(grid, boxes, BODY3D_MAX_PIECES);
     for (int i = 0; i < box_count; i++)
     {
         out_pieces[i] = (Body3dPiece){
@@ -1843,6 +1758,12 @@ static bool FillChecker(int x, int y, int z) { return ((x + y + z) & 1) == 0; } 
 static bool FillHalfCoarse(int x, int y, int z) { (void)y; (void)z; return x == 0; }   // Half of one coarse cell
 static bool FillLowerHalf(int x, int y, int z) { (void)x; (void)y; return z < 2; }     // The lower half of a cube
 static bool FillThreeEighths(int x, int y, int z) { return z == 0 && x + y <= 1; }
+// A 16 x 16 slab with a square hole of cells 4 .. 11 along x and y.
+static bool FillSquareHole(int x, int y, int z)
+{
+    (void)z;
+    return !(x >= 4 && x <= 11 && y >= 4 && y <= 11);
+}
 // A 16 x 16 slab with a round hole of radius 5 cells through its middle: its stepped rim needs too many boxes as it is.
 static bool FillRoundHole(int x, int y, int z)
 {
@@ -2025,18 +1946,15 @@ bool MatterGrid_Verify(void)
     }
     MatterGrid_Release(id_a);
 
-    // A slab with a round hole. Within MAX_COLLIDER_PIECES (8) boxes its own cells are too many, so coarser cells are
-    // boxed instead, with the hole still open (no box covers the slab's centre, 0.8, 0.8).
+    // A slab with a round hole needs more than BODY3D_MAX_PIECES boxes (its stepped rim), so it bakes to the hull; a
+    // slab with a square hole is exactly 4 boxes round it (the strips below, the two sides, the strip above).
     MatterGrid *holed = VerifyGrid(16, 16, 2, 0.1f, FillRoundHole, &id_a);
     MatterBox holed_boxes[BODY3D_MAX_PIECES];
-    failures += (!holed || BoxesInAnyOrder(holed, holed_boxes, MAX_COLLIDER_PIECES) != 0);
-    const int coarse_count = holed ? MatterGrid_FitBoxes(holed, MatterGrid_Resample, holed_boxes, MAX_COLLIDER_PIECES) : 0;
-    failures += (coarse_count < 1);
-    for (int i = 0; i < coarse_count; i++)
-    {
-        const MatterBox *box = &holed_boxes[i];
-        failures += (box->low.x < 0.8f && box->high.x > 0.8f && box->low.y < 0.8f && box->high.y > 0.8f);
-    }
+    failures += (!holed || MatterGrid_FitBoxes(holed, holed_boxes, BODY3D_MAX_PIECES) != 0 ||
+                 MatterGrid_BakePieces(holed, pieces) != 1 || pieces[0].shape != BODY3D_SHAPE_CONVEX);
+    MatterGrid_Release(id_a);
+    MatterGrid *framed = VerifyGrid(16, 16, 2, 0.1f, FillSquareHole, &id_a);
+    failures += (!framed || MatterGrid_FitBoxes(framed, holed_boxes, BODY3D_MAX_PIECES) != 4);
     MatterGrid_Release(id_a);
 
     LOG_INFO("MATTER GRID: %d self-check(s) failed (islands, resample finer and coarser, pieces, faces)\n", failures);

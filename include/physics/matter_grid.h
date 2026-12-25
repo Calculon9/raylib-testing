@@ -235,22 +235,11 @@ typedef struct MatterBox
 {
     Vector3d low, high;
 } MatterBox;
-// A coarser grid is only used for boxes when at most this share of the cells come out the other kind (matter where
-// there is none, or none where there is), so a coarse collider stays close to what is drawn.
-#define MATTER_COARSE_MAX_MISMATCH 0.15f
-// Boxes that make the matter, at most `capacity` of them, written to `out`; returns how many (0: none fit, an empty
-// grid, or no memory). Greedy merging (start at the first cell not yet boxed, grow along one axis, then the next, then
-// the last while every cell taken in is matter) is tried in each of the six axis orders, the original (x, then y, then
-// z) first. When no order fits, the matter is resampled to cells 2x and then 4x as large (`resample`, majority rule:
-// MatterGrid_Resample in 3D, the area-based one-deep resample in 2D, since a volume rule would leave a one-deep grid's
-// coarse cells at most half full) and boxed the same way, but a coarse grid is only used when at most
-// MATTER_COARSE_MAX_MISMATCH of the cells come out wrong. So large holes stay open where the cells alone need too many
-// boxes. A NULL `resample` tries the cells as they are only. Shared by the 3D and 2D colliders.
-typedef MatterGridId (*MatterResampleFn)(const MatterGrid *grid, float new_size);
-int MatterGrid_FitBoxes(const MatterGrid *grid, MatterResampleFn resample, MatterBox *out, int capacity);
-// Only the coarse part of MatterGrid_FitBoxes (2x, then 4x cells by `resample`, each kept only within
-// MATTER_COARSE_MAX_MISMATCH), for a caller that has already tried the cells as they are. 0 when none fit.
-int MatterGrid_FitCoarseBoxes(const MatterGrid *grid, MatterResampleFn resample, MatterBox *out, int capacity);
+// Boxes that make the matter, at most `capacity` of them, written to `out`; returns how many (0: more are needed, an
+// empty grid, or no memory). Greedy merging: start at the first cell not yet boxed (x fastest, then y, then z), grow
+// along x, then y, then z while every cell taken in is matter. For baking a matter body or entity into fixed pieces
+// (MatterGrid_BakePieces, and the 2D bake), shared by 3D and 2D.
+int MatterGrid_FitBoxes(const MatterGrid *grid, MatterBox *out, int capacity);
 // The grid's one convex piece, in the body's axes (offsets include the origin): the hull of the matter's extreme corners
 // in 14 directions (the six axes and the eight diagonals), written to *out_piece. A matter body carries it as its piece
 // (it collides by its cells, world3d.c; the hull serves the blocks, shadows and picking). It fills the shape's dents and

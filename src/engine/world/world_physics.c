@@ -12,6 +12,8 @@
 #include "world/collision_pair_key.h"
 #include "world/container_correction.h"
 #include "world/contact_point.h"
+#include "entities/matter.h"     // MatterComponent (a matter entity's cells, which it collides by)
+#include "physics/matter_grid.h" // MatterGrid_ChunkBoxes (the cells' collision boxes)
 
 // Apply a local basis to a vector using the project's standard basis-apply idiom
 // (the same maths as Newtonoid_TransformVertices / Frame_TransformPoint_ToParent):
@@ -97,12 +99,26 @@ static int GatherWorldPieces(const Newtonoid2d *entity, WorldPieces *out)
     }
     return out->count;
 }
+// One collision box of a 2D matter entity's cells (MatterGrid_ChunkBoxes) placed in the world: its rectangle (convex,
+// counter-clockwise), the rectangle's world box, and the outward normals of its closed edges (edges inside the matter,
+// which nothing may be pushed out through, as a 3D cell box's closed faces).
+typedef struct CellRect
+{
+    Vector2d points[4];
+    Matrix2x2 bounds;
+    Vector2d closed_normals[4];
+    int closed_count;
+} CellRect;
+
 // SAT between two convex world polygons (the per-pair body of the narrow phase). On overlap returns true with the
 // least-overlap axis (unit, oriented from A toward B by the projection-interval centres on that axis), its depth
 // and which polygon supplied the axis (1 = A, 2 = B). The interval-centre sign stays right for a body lying inside
-// a concave cup, where an anchor-to-anchor test would not.
-static bool CollidePolygons(const Vector2d *a, int a_count, const Vector2d *b, int b_count, Vector2d *out_axis,
-                            float *out_depth, int *out_owner)
+// a concave cup, where an anchor-to-anchor test would not. With a `guard` (a cell rectangle: A when `guard_is_a`, else
+// B), an axis is not taken as the contact when the push it describes, from the rectangle toward the other polygon,
+// leaves through a closed edge (within about 45 degrees of its outward normal); it still separates. False when the
+// polygons do not overlap, or overlap only along guarded axes.
+static bool CollidePolygonsGuarded(const Vector2d *a, int a_count, const Vector2d *b, int b_count, const CellRect *guard,
+                                   bool guard_is_a, Vector2d *out_axis, float *out_depth, int *out_owner)
 {
     float min_overlap = INFINITY;
     Vector2d best_axis = {0};
@@ -128,6 +144,19 @@ static bool CollidePolygons(const Vector2d *a, int a_count, const Vector2d *b, i
             float overlap = CalculateOverlap(a_min, a_max, b_min, b_max);
             if (overlap <= 0.0f)
                 return false;
+            if (overlap < min_overlap && guard && guard->closed_count > 0)
+            {
+                // The push from the rectangle toward the other polygon along this axis.
+                const float sign = ((0.5f * (b_min + b_max)) < (0.5f * (a_min + a_max))) ? -1.0f : 1.0f; // A toward B
+                const Vector2d push = VectorScale_2d(axis, guard_is_a ? sign : -sign);
+                bool leaves_closed = false;
+                for (int k = 0; k < guard->closed_count && !leaves_closed; k++)
+                {
+                    leaves_closed = VectorDot_2d(push, guard->closed_normals[k]) > 0.7f;
+                }
+                if (leaves_closed)
+                    continue;
+            }
             if (overlap < min_overlap)
             {
                 min_overlap = overlap;
@@ -147,6 +176,13 @@ static bool CollidePolygons(const Vector2d *a, int a_count, const Vector2d *b, i
     *out_depth = min_overlap;
     *out_owner = owner;
     return true;
+}
+
+// CollidePolygonsGuarded without a guard: plain SAT between two convex world polygons.
+static bool CollidePolygons(const Vector2d *a, int a_count, const Vector2d *b, int b_count, Vector2d *out_axis,
+                            float *out_depth, int *out_owner)
+{
+    return CollidePolygonsGuarded(a, a_count, b, b_count, NULL, false, out_axis, out_depth, out_owner);
 }
 // True when two convex world polygons overlap or are closer than `margin` along every edge axis of both.
 static bool PolygonsWithinMargin(const Vector2d *a, int a_count, const Vector2d *b, int b_count, float margin)
@@ -279,6 +315,235 @@ void PhysicsUpdateJob(void *context, int start, int end)
     }
 }
 
+static void FillCollisionResult(CollisionResult_SAT *out, Newtonoid2d *a, Newtonoid2d *b, Vector2d *a_world,
+                                size_t a_count, Matrix2x2 a_world_bounds, Vector2d *b_world, size_t b_count,
+                                Matrix2x2 b_world_bounds, Vector2d final_u_axis, float min_overlap_u, int normal_owner);
+
+//----------------------------------------------------------------------------------
+// Matter entities: collision by their cells (mirrors a 3D matter body's, world3d.c)
+//----------------------------------------------------------------------------------
+// A 2D matter entity (world/matter_entity.h) collides with other entities by its CELLS: by the collision boxes of its
+// grid's chunks (MatterGrid_ChunkBoxes), each a rectangle in the world, so its holes and dents collide as they are
+// drawn. As for pieces, the deepest overlapping rectangle and polygon give the pair's one contact. Its collider pieces
+// (the hull) still serve the container walls, the solid cells and the broad phase.
+
+// The cells `entity` collides by (a one-deep grid), or NULL for an entity that collides by its pieces.
+static MatterGrid *Cells2dOf(const Newtonoid2d *entity)
+{
+    if (entity->id == INVALID_ENTITY_ID)
+        return NULL;
+    const MatterComponent *matter = EntityRegistry_GetMatter(entity->id);
+    MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    return (grid && grid->dim_z == 1) ? grid : NULL;
+}
+
+// Chunk `chunk`'s collision box `box` of `grid` (the cells of `entity`, placed in its own unturned axes from its anchor)
+// as a world rectangle, with its closed edges' outward normals (MatterCellBox.closed: +x, -x, +y, -y).
+static void CellRectOf(const Newtonoid2d *entity, const MatterGrid *grid, int chunk, const MatterCellBox *box, CellRect *out)
+{
+    int first[3];
+    MatterGrid_ChunkFirstCell(grid, chunk, first);
+    const float s = grid->cell_size;
+    const float x0 = grid->origin.x + (s * (float)(first[0] + box->lo[0]));
+    const float x1 = grid->origin.x + (s * (float)(first[0] + box->hi[0] + 1));
+    const float y0 = grid->origin.y + (s * (float)(first[1] + box->lo[1]));
+    const float y1 = grid->origin.y + (s * (float)(first[1] + box->hi[1] + 1));
+    const float corner[4][2] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+    for (int c = 0; c < 4; c++)
+    {
+        out->points[c] = VectorSum_2d(entity->anchor_position, VectorSum_2d(VectorScale_2d(entity->local_axis_x, corner[c][0]),
+                                                                            VectorScale_2d(entity->local_axis_y, corner[c][1])));
+    }
+    out->bounds = CalcAABBCoords_Tight(out->points, 4, ZERO_VECTOR_2D);
+    const Vector2d normals[4] = {entity->local_axis_x, VectorScale_2d(entity->local_axis_x, -1.0f), entity->local_axis_y,
+                                 VectorScale_2d(entity->local_axis_y, -1.0f)};
+    out->closed_count = 0;
+    for (int d = 0; d < 4; d++)
+    {
+        if (box->closed & (1u << d))
+            out->closed_normals[out->closed_count++] = normals[d];
+    }
+}
+
+// The deepest contact found so far between a polygon and cell rectangles: its depth and axis (from A toward B), which
+// polygon gave the axis, and copies of the two polygons (A's and B's) and their world boxes.
+typedef struct CellContact
+{
+    float depth;
+    Vector2d axis;
+    int owner;
+    Vector2d a_points[COLLIDER2D_MAX_PIECE_POINTS], b_points[COLLIDER2D_MAX_PIECE_POINTS];
+    int a_count, b_count;
+    Matrix2x2 a_bounds, b_bounds;
+} CellContact;
+
+// The cells of `grid` (of the matter entity `matter`) that the world box `bounds`, widened by `margin`, can touch: their
+// range along x and y (inclusive). False when it misses the grid's box.
+static bool CellRangeOf(const Newtonoid2d *matter, const MatterGrid *grid, Matrix2x2 bounds, float margin, int lo[2],
+                        int hi[2])
+{
+    // The box's corners in the entity's own axes from its anchor, then the cells they span.
+    const Vector2d corners[4] = {bounds.col1, {bounds.col2.x, bounds.col1.y}, bounds.col2, {bounds.col1.x, bounds.col2.y}};
+    float min[2] = {INFINITY, INFINITY}, max[2] = {-INFINITY, -INFINITY};
+    for (int c = 0; c < 4; c++)
+    {
+        const Vector2d d = VectorDiff_2d(corners[c], matter->anchor_position);
+        const float local[2] = {VectorDot_2d(d, matter->local_axis_x), VectorDot_2d(d, matter->local_axis_y)};
+        for (int a = 0; a < 2; a++)
+        {
+            min[a] = fminf(min[a], local[a]);
+            max[a] = fmaxf(max[a], local[a]);
+        }
+    }
+    const float origin[2] = {grid->origin.x, grid->origin.y};
+    const int dims[2] = {grid->dim_x, grid->dim_y};
+    for (int a = 0; a < 2; a++)
+    {
+        lo[a] = (int)floorf((min[a] - margin - origin[a]) / grid->cell_size);
+        hi[a] = (int)floorf((max[a] + margin - origin[a]) / grid->cell_size);
+        lo[a] = (lo[a] < 0) ? 0 : lo[a];
+        hi[a] = (hi[a] >= dims[a]) ? dims[a] - 1 : hi[a];
+        if (lo[a] > hi[a])
+            return false;
+    }
+    return true;
+}
+
+// Polygon `poly` (`count` corners, world box `bounds`; A of the pair when `poly_is_a`, else B) against the cells of the
+// matter entity `matter`: every collision box in reach is a rectangle tested by guarded SAT, and the deepest overlap
+// replaces `best`'s when deeper.
+static void CollidePolygonWithCells(const Vector2d *poly, int count, Matrix2x2 bounds, bool poly_is_a,
+                                    const Newtonoid2d *matter, MatterGrid *grid, CellContact *best)
+{
+    int lo[2], hi[2];
+    if (!CellRangeOf(matter, grid, bounds, 0.0f, lo, hi))
+        return;
+    for (int cy = lo[1] >> MATTER_CHUNK_SHIFT; cy <= hi[1] >> MATTER_CHUNK_SHIFT; cy++)
+    {
+        for (int cx = lo[0] >> MATTER_CHUNK_SHIFT; cx <= hi[0] >> MATTER_CHUNK_SHIFT; cx++)
+        {
+            const int chunk = (cy * grid->chunks_x) + cx;
+            int box_count = 0;
+            const MatterCellBox *boxes = MatterGrid_ChunkBoxes(grid, chunk, &box_count);
+            int first[3];
+            MatterGrid_ChunkFirstCell(grid, chunk, first);
+            for (int i = 0; i < box_count; i++)
+            {
+                const MatterCellBox *box = &boxes[i];
+                if (first[0] + box->hi[0] < lo[0] || first[0] + box->lo[0] > hi[0] || first[1] + box->hi[1] < lo[1] ||
+                    first[1] + box->lo[1] > hi[1])
+                    continue;
+                CellRect rect;
+                CellRectOf(matter, grid, chunk, box, &rect);
+                if (!AABB2d_Overlaps(rect.bounds, bounds))
+                    continue;
+                Vector2d axis;
+                float depth;
+                int owner;
+                const bool hit = poly_is_a ? CollidePolygonsGuarded(poly, count, rect.points, 4, &rect, false, &axis, &depth, &owner)
+                                           : CollidePolygonsGuarded(rect.points, 4, poly, count, &rect, true, &axis, &depth, &owner);
+                if (!hit || depth <= best->depth)
+                    continue;
+                best->depth = depth;
+                best->axis = axis;
+                best->owner = owner;
+                const Vector2d *a_poly = poly_is_a ? poly : rect.points;
+                const Vector2d *b_poly = poly_is_a ? rect.points : poly;
+                best->a_count = poly_is_a ? count : 4;
+                best->b_count = poly_is_a ? 4 : count;
+                for (int k = 0; k < best->a_count; k++)
+                    best->a_points[k] = a_poly[k];
+                for (int k = 0; k < best->b_count; k++)
+                    best->b_points[k] = b_poly[k];
+                best->a_bounds = poly_is_a ? bounds : rect.bounds;
+                best->b_bounds = poly_is_a ? rect.bounds : bounds;
+            }
+        }
+    }
+}
+
+// The pair a, b with at least one matter entity (`cells_a`, `cells_b`: their cells, or NULL), collided by cells: an
+// entity of pieces tests each piece against the matter's cells; two matter entities test each collision box of a near b,
+// as a rectangle, against b's cells (only b's closed edges are guarded). The deepest overlap is the pair's contact.
+static CollisionResult_SAT CollideMatterPair2d(Newtonoid2d *a, Newtonoid2d *b, MatterGrid *cells_a, MatterGrid *cells_b)
+{
+    CollisionResult_SAT result = {0};
+    static CellContact best; // Large: kept off the stack (the physics runs on one thread)
+    best.depth = 0.0f;
+    best.owner = 0;
+    if (cells_a && cells_b)
+    {
+        // a's boxes in reach of b's box, each against b's cells.
+        const Matrix2x2 b_box = {b->bounds_origin, VectorSum_2d(b->bounds_origin, b->bounds_size)};
+        int lo[2], hi[2];
+        if (CellRangeOf(a, cells_a, b_box, 0.0f, lo, hi))
+        {
+            for (int cy = lo[1] >> MATTER_CHUNK_SHIFT; cy <= hi[1] >> MATTER_CHUNK_SHIFT; cy++)
+            {
+                for (int cx = lo[0] >> MATTER_CHUNK_SHIFT; cx <= hi[0] >> MATTER_CHUNK_SHIFT; cx++)
+                {
+                    const int chunk = (cy * cells_a->chunks_x) + cx;
+                    int box_count = 0;
+                    const MatterCellBox *boxes = MatterGrid_ChunkBoxes(cells_a, chunk, &box_count);
+                    for (int i = 0; i < box_count; i++)
+                    {
+                        CellRect rect;
+                        CellRectOf(a, cells_a, chunk, &boxes[i], &rect);
+                        if (AABB2d_Overlaps(rect.bounds, b_box))
+                            CollidePolygonWithCells(rect.points, 4, rect.bounds, true, b, cells_b, &best);
+                    }
+                }
+            }
+        }
+    }
+    else
+    {
+        // Every piece of the entity of pieces against the matter's cells.
+        Newtonoid2d *matter = cells_a ? a : b;
+        Newtonoid2d *other = cells_a ? b : a;
+        MatterGrid *grid = cells_a ? cells_a : cells_b;
+        WorldPieces pieces;
+        GatherWorldPieces(other, &pieces);
+        for (int i = 0; i < pieces.count; i++)
+        {
+            CollidePolygonWithCells(pieces.points[i], pieces.point_counts[i], pieces.bounds[i], other == a, matter, grid,
+                                    &best);
+        }
+    }
+    if (best.owner == 0)
+        return result;
+    FillCollisionResult(&result, a, b, best.a_points, (size_t)best.a_count, best.a_bounds, best.b_points,
+                        (size_t)best.b_count, best.b_bounds, best.axis, best.depth, best.owner);
+    return result;
+}
+
+// Whether polygon `poly` (world box `bounds`) is within `margin` of any of the matter entity's collision boxes (the
+// adjacency test of CheckForAdjacency_SAT, by cells).
+static bool PolygonNearCells(const Vector2d *poly, int count, Matrix2x2 bounds, const Newtonoid2d *matter, MatterGrid *grid,
+                             float margin)
+{
+    int lo[2], hi[2];
+    if (!CellRangeOf(matter, grid, bounds, margin, lo, hi))
+        return false;
+    for (int cy = lo[1] >> MATTER_CHUNK_SHIFT; cy <= hi[1] >> MATTER_CHUNK_SHIFT; cy++)
+    {
+        for (int cx = lo[0] >> MATTER_CHUNK_SHIFT; cx <= hi[0] >> MATTER_CHUNK_SHIFT; cx++)
+        {
+            const int chunk = (cy * grid->chunks_x) + cx;
+            int box_count = 0;
+            const MatterCellBox *boxes = MatterGrid_ChunkBoxes(grid, chunk, &box_count);
+            for (int i = 0; i < box_count; i++)
+            {
+                CellRect rect;
+                CellRectOf(matter, grid, chunk, &boxes[i], &rect);
+                if (PolygonsWithinMargin(poly, count, rect.points, 4, margin))
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
 CollisionResult_SAT CheckForCollision_SAT(Newtonoid2d *a, Newtonoid2d *b)
 {
     CollisionResult_SAT result = {0};
@@ -286,6 +551,12 @@ CollisionResult_SAT CheckForCollision_SAT(Newtonoid2d *a, Newtonoid2d *b)
 
     if (!a || !b)
         return result;
+
+    // A matter entity collides by its cells.
+    MatterGrid *cells_a = Cells2dOf(a);
+    MatterGrid *cells_b = Cells2dOf(b);
+    if (cells_a || cells_b)
+        return CollideMatterPair2d(a, b, cells_a, cells_b);
 
     // Every piece in world space, gathered once because each piece pair reuses them. A convex entity is one piece.
     WorldPieces a_pieces, b_pieces;
@@ -322,14 +593,21 @@ CollisionResult_SAT CheckForCollision_SAT(Newtonoid2d *a, Newtonoid2d *b)
     if (best_a < 0)
         return result;
 
-    // The chosen pair's polygons and boxes feed the contact point below.
-    Vector2d *a_world = a_pieces.points[best_a];
-    Vector2d *b_world = b_pieces.points[best_b];
-    size_t a_count = (size_t)a_pieces.point_counts[best_a];
-    size_t b_count = (size_t)b_pieces.point_counts[best_b];
-    Matrix2x2 a_world_bounds = a_pieces.bounds[best_a];
-    Matrix2x2 b_world_bounds = b_pieces.bounds[best_b];
+    // The chosen pair's polygons and boxes feed the contact point.
+    FillCollisionResult(&result, a, b, a_pieces.points[best_a], (size_t)a_pieces.point_counts[best_a],
+                        a_pieces.bounds[best_a], b_pieces.points[best_b], (size_t)b_pieces.point_counts[best_b],
+                        b_pieces.bounds[best_b], final_u_axis, min_overlap_u, normal_owner);
+    return result;
+}
 
+// Fill `result` for the colliding pair a, b from its chosen polygons (A's `a_world` with `a_count` corners and world box
+// `a_world_bounds`, B's likewise), the least-overlap axis (from A toward B), its depth and which polygon gave the axis
+// (1 = A, 2 = B): the normal, the depth, the contact point and the debug marker's box.
+static void FillCollisionResult(CollisionResult_SAT *out, Newtonoid2d *a, Newtonoid2d *b, Vector2d *a_world,
+                                size_t a_count, Matrix2x2 a_world_bounds, Vector2d *b_world, size_t b_count,
+                                Matrix2x2 b_world_bounds, Vector2d final_u_axis, float min_overlap_u, int normal_owner)
+{
+    CollisionResult_SAT result = {0};
     result.is_colliding = true;
     result.entity_a = a;
     result.entity_b = b;
@@ -367,7 +645,7 @@ CollisionResult_SAT CheckForCollision_SAT(Newtonoid2d *a, Newtonoid2d *b)
 
     result.collision_box.col1 = (Vector2d){deepest_vertex.x - 0.03f, deepest_vertex.y - 0.03f};
     result.collision_box.col2 = (Vector2d){deepest_vertex.x + 0.03f, deepest_vertex.y + 0.03f};
-    return result;
+    *out = result;
 }
 
 // True when two bodies overlap or are closer than `margin` along every SAT edge axis (same pieces and
@@ -381,6 +659,36 @@ bool CheckForAdjacency_SAT(Newtonoid2d *a, Newtonoid2d *b, float margin)
     WorldPieces a_pieces, b_pieces;
     if (GatherWorldPieces(a, &a_pieces) == 0 || GatherWorldPieces(b, &b_pieces) == 0)
         return false;
+    // A matter entity is adjacent by its cells: the other's pieces (or, for two matter entities, a's collision boxes
+    // near b) within the margin of its collision boxes.
+    MatterGrid *cells_a = Cells2dOf(a);
+    MatterGrid *cells_b = Cells2dOf(b);
+    if (cells_a && cells_b)
+    {
+        const Matrix2x2 b_box = {b->bounds_origin, VectorSum_2d(b->bounds_origin, b->bounds_size)};
+        for (int c = 0; c < MatterGrid_ChunkCount(cells_a); c++)
+        {
+            int box_count = 0;
+            const MatterCellBox *boxes = MatterGrid_ChunkBoxes(cells_a, c, &box_count);
+            for (int i = 0; i < box_count; i++)
+            {
+                CellRect rect;
+                CellRectOf(a, cells_a, c, &boxes[i], &rect);
+                if (AABB2d_Overlaps(rect.bounds, b_box) && PolygonNearCells(rect.points, 4, rect.bounds, b, cells_b, margin))
+                    return true;
+            }
+        }
+        return false;
+    }
+    if (cells_a || cells_b)
+    {
+        const WorldPieces *pieces = cells_a ? &b_pieces : &a_pieces;
+        for (int i = 0; i < pieces->count; i++)
+            if (PolygonNearCells(pieces->points[i], pieces->point_counts[i], pieces->bounds[i], cells_a ? a : b,
+                                 cells_a ? cells_a : cells_b, margin))
+                return true;
+        return false;
+    }
 
     // Adjacent when ANY piece pair is within the margin on every edge axis of both pieces.
     for (int i = 0; i < a_pieces.count; i++)
