@@ -24,6 +24,8 @@ MATTER ENTITY MODULE (implementation)
 
 // Directions the hull of ragged matter is taken in (its corners are the matter's extreme corners along each).
 #define MATTER_ENTITY_HULL_DIRECTIONS 16
+// Most share of a convex collider piece's cells its trapezoid may get wrong (empty area covered plus matter left out).
+#define MATTER_ENTITY_CONVEX_MAX_MISMATCH 0.15f
 // Tolerance when a length divided by a cell size is rounded up to whole cells (as matter_grid.c).
 #define MATTER_CEIL_TOLERANCE 1e-3f
 
@@ -202,15 +204,164 @@ static int TraceOutline(const MatterGrid *grid, Vector2d *out, int capacity)
 
 static MatterGridId Resample2d(const MatterGrid *grid, float new_size); // Defined with the breaking code below
 
-// The collider of the matter: BOX pieces when at most MAX_COLLIDER_PIECES boxes make it (MatterGrid_FitBoxes, shared
-// with 3D: any axis order, or coarser cells close enough to the matter, so large holes can stay open), else one convex
-// POLYGON piece (HullOfCells, its corners about their area centroid). Written to `out` (a custom collider). False when
-// none can be made (no memory, or a collider the limits refuse).
-static bool BuildCollider(const MatterGrid *grid, Collider2d *out)
+// Whether cell (u, v) is matter, read along line `v`: rows (u is x) normally, columns (u is y) when `transposed`.
+static bool LineSolid(const MatterGrid *grid, bool transposed, int u, int v)
+{
+    return transposed ? Solid(grid, v, u) : Solid(grid, u, v);
+}
+
+// How badly the trapezoid of a convex piece misses its runs of matter, in cells (about the area it gets wrong). The
+// piece has one run per line, lefts[k] .. rights[k] on line k of n. Its trapezoid's left edge goes straight from
+// lefts[0] at the bottom of line 0 to lefts[n - 1] at the top of line n - 1, and its right edge likewise. Each line
+// adds the distance from each edge, at the line's middle, to the run's end.
+static float TrapezoidMismatch(const int *lefts, const int *rights, int n)
+{
+    float wrong = 0.0f;
+    for (int k = 0; k < n; k++)
+    {
+        const float t = ((float)k + 0.5f) / (float)n; // The line's middle, as a share of the trapezoid's height
+        const float left = (float)lefts[0] + (t * (float)(lefts[n - 1] - lefts[0]));
+        const float right = (float)rights[0] + (t * (float)(rights[n - 1] - rights[0]));
+        wrong += fabsf(left - (float)lefts[k]) + fabsf(right - (float)rights[k]);
+    }
+    return wrong;
+}
+
+// Convex pieces that follow the matter's stepped edges, at most `capacity` (<= MAX_COLLIDER_PIECES), written to
+// `pieces` (POLYGON, 4 corners each in `points`, about their area centroid). Returns how many, or 0 when they do not
+// fit or memory runs out.
+// The lines (rows, or columns when `transposed`) are swept from the first. Each run of matter on a line continues the
+// piece on the line before when the two touch each other and nothing else, and the piece's trapezoid (see
+// TrapezoidMismatch) still gets at most MATTER_ENTITY_CONVEX_MAX_MISMATCH of its cells wrong. Every other run starts a
+// new piece. So a slanted or curved edge becomes a few straight slopes, and a hole stays open: the runs either side of
+// it are separate pieces. Neighbouring pieces meet on the line between them.
+static int ConvexPieces(const MatterGrid *grid, bool transposed, Piece2d *pieces, Vector2d *points, int capacity)
+{
+    const int lines = transposed ? grid->dim_x : grid->dim_y;
+    const int span = transposed ? grid->dim_y : grid->dim_x;
+    // Each piece's runs, one per line from its first: lefts[p * lines + k] .. rights[p * lines + k].
+    const size_t bytes = (size_t)capacity * (size_t)lines * 2 * sizeof(int);
+    int *lefts = (int *)TryAllocateBytes(bytes);
+    if (!lefts)
+    {
+        return 0;
+    }
+    int *rights = lefts + ((size_t)capacity * (size_t)lines);
+    int first[MAX_COLLIDER_PIECES], length[MAX_COLLIDER_PIECES], cells[MAX_COLLIDER_PIECES];
+    int count = 0;
+    bool fits = true;
+    for (int v = 0; fits && v < lines; v++)
+    {
+        // This line's runs of matter (each needs a piece, so more than `capacity` cannot fit).
+        int run_l[MAX_COLLIDER_PIECES], run_r[MAX_COLLIDER_PIECES];
+        int run_count = 0;
+        for (int u = 0; fits && u < span; u++)
+        {
+            if (!LineSolid(grid, transposed, u, v))
+            {
+                continue;
+            }
+            if (run_count >= capacity)
+            {
+                fits = false;
+                break;
+            }
+            int end = u + 1;
+            while (end < span && LineSolid(grid, transposed, end, v))
+            {
+                end++;
+            }
+            run_l[run_count] = u;
+            run_r[run_count++] = end;
+            u = end;
+        }
+        for (int j = 0; fits && j < run_count; j++)
+        {
+            // The pieces still open (their last run on the line before) that this run touches.
+            int below = -1, touching = 0;
+            for (int p = 0; p < count; p++)
+            {
+                const int last = (p * lines) + length[p] - 1;
+                if (first[p] + length[p] == v && lefts[last] < run_r[j] && run_l[j] < rights[last])
+                {
+                    below = p;
+                    touching++;
+                }
+            }
+            // Continue it only when it touches no other run of this line either (no fork or join).
+            bool extends = touching == 1;
+            const int last = extends ? (below * lines) + length[below] - 1 : 0;
+            for (int i = 0; extends && i < run_count; i++)
+            {
+                extends = i == j || !(lefts[last] < run_r[i] && run_l[i] < rights[last]);
+            }
+            const int width = run_r[j] - run_l[j];
+            if (extends)
+            {
+                // Try the run on the piece; it stays only when the trapezoid is still close enough.
+                const int base = below * lines;
+                lefts[base + length[below]] = run_l[j];
+                rights[base + length[below]] = run_r[j];
+                extends = TrapezoidMismatch(&lefts[base], &rights[base], length[below] + 1) <=
+                          MATTER_ENTITY_CONVEX_MAX_MISMATCH * (float)(cells[below] + width);
+                if (extends)
+                {
+                    length[below]++;
+                    cells[below] += width;
+                }
+            }
+            if (!extends)
+            {
+                if (count >= capacity)
+                {
+                    fits = false;
+                    break;
+                }
+                first[count] = v;
+                length[count] = 1;
+                cells[count] = width;
+                lefts[count * lines] = run_l[j];
+                rights[count * lines] = run_r[j];
+                count++;
+            }
+        }
+    }
+    // Each piece's trapezoid: its first run along the bottom of its first line, its last along the top of its last.
+    const float size = grid->cell_size;
+    for (int p = 0; fits && p < count; p++)
+    {
+        const int base = p * lines, n = length[p];
+        const float v0 = (float)first[p], v1 = (float)(first[p] + n);
+        // Counter-clockwise in (u, v); swapping the axes mirrors it, so a transposed piece is listed the other way.
+        const float corner_uv[4][2] = {{(float)lefts[base], v0},
+                                       {(float)rights[base], v0},
+                                       {(float)rights[base + n - 1], v1},
+                                       {(float)lefts[base + n - 1], v1}};
+        Vector2d quad[4];
+        for (int c = 0; c < 4; c++)
+        {
+            const float *uv = corner_uv[transposed ? 3 - c : c];
+            const float x = transposed ? uv[1] : uv[0], y = transposed ? uv[0] : uv[1];
+            quad[c] = (Vector2d){grid->origin.x + (x * size), grid->origin.y + (y * size)};
+        }
+        const Vector2d centroid = Polygon_AreaCentroid(quad, 4);
+        for (int c = 0; c < 4; c++)
+        {
+            points[(p * 4) + c] = VectorDiff_2d(quad[c], centroid);
+        }
+        pieces[p] = (Piece2d){.shape = PIECE2D_POLYGON, .offset = centroid, .first = p * 4, .count = 4};
+    }
+    Deallocate((void **)&lefts, bytes);
+    return fits ? count : 0;
+}
+
+// Box pieces from MatterGrid_FitBoxes (`resample` as it takes: NULL for the cells as they are, Resample2d to allow
+// coarser cells), each a rectangle about its centre, set on `out`. False when none fit or the limits refuse them.
+static bool SetBoxPieces(const MatterGrid *grid, MatterResampleFn resample, Collider2d *out)
 {
     MatterBox boxes[MAX_COLLIDER_PIECES];
     Piece2d pieces[MAX_COLLIDER_PIECES];
-    const int piece_count = MatterGrid_FitBoxes(grid, Resample2d, boxes, MAX_COLLIDER_PIECES);
+    const int piece_count = MatterGrid_FitBoxes(grid, resample, boxes, MAX_COLLIDER_PIECES);
     // Each box (corners in the grid's frame, one cell deep in z) becomes a rectangle about its centre.
     for (int i = 0; i < piece_count; i++)
     {
@@ -223,7 +374,30 @@ static bool BuildCollider(const MatterGrid *grid, Collider2d *out)
         };
     }
     *out = (Collider2d){0};
-    if (piece_count > 0 && Collider2d_SetPieces(out, pieces, piece_count, NULL, 0))
+    return piece_count > 0 && Collider2d_SetPieces(out, pieces, piece_count, NULL, 0);
+}
+
+bool MatterEntity_BuildCollider(const MatterGrid *grid, Collider2d *out)
+{
+    // Exact boxes first (any axis order).
+    if (SetBoxPieces(grid, NULL, out))
+    {
+        return true;
+    }
+    // Then convex pieces along the rows, then along the columns: closer to the cells than coarse boxes.
+    Piece2d pieces[MAX_COLLIDER_PIECES];
+    Vector2d points[MAX_COLLIDER_PIECES * 4];
+    for (int t = 0; t < 2; t++)
+    {
+        const int count = ConvexPieces(grid, t == 1, pieces, points, MAX_COLLIDER_PIECES);
+        *out = (Collider2d){0};
+        if (count > 0 && Collider2d_SetPieces(out, pieces, count, points, count * 4))
+        {
+            return true;
+        }
+    }
+    // Then boxes on coarser cells, when close enough to the matter.
+    if (SetBoxPieces(grid, Resample2d, out))
     {
         return true;
     }
@@ -304,7 +478,7 @@ bool MatterEntity_Rebuild(struct World2d *world, Newtonoid2d *entity)
     // the reshape; the inertia from the cells replaces the collider's uniform one after it.
     Collider2d collider;
     const float previous_mass = entity->mass;
-    if (outline_count < 3 || !BuildCollider(grid, &collider))
+    if (outline_count < 3 || !MatterEntity_BuildCollider(grid, &collider))
     {
         grid->origin = previous_origin;
         return false;

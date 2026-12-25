@@ -13,8 +13,10 @@ MATTER BENCHMARK MODULE (implementation)
 #include "entities/matter.h"    // MatterPalette, Matter_MassProperties
 #include "entities/substance.h"
 #include "memory/cmemory.h"     // TryAllocateBytes / Deallocate (the islands' labels)
+#include "physics/collider2d.h" // Collider2d (the 2D collider check)
 #include "physics/matter_grid.h"
 #include "raylib.h"             // GetTime (a high-resolution clock)
+#include "world/matter_entity.h" // MatterEntity_BuildCollider
 #include "world/matter_break.h"
 
 // Runs of each timed operation (the mean is logged).
@@ -301,6 +303,80 @@ static void CheckMaterials(void)
                surface_ok ? "ok" : "FAILED", left_grip, right_grip, right_bounce);
 }
 
+// Cell tests for the 2D collider shapes (a 32 x 32 one-deep grid). A round hole of radius 8 cells in the middle:
+static bool FillRoundHole2d(int x, int y)
+{
+    const float dx = (float)x - 15.5f, dy = (float)y - 15.5f;
+    return (dx * dx) + (dy * dy) >= 64.0f;
+}
+// A diamond (a square turned 45 degrees), all stepped edges:
+static bool FillDiamond2d(int x, int y)
+{
+    return fabsf((float)x - 15.5f) + fabsf((float)y - 15.5f) <= 15.0f;
+}
+// A checkerboard, too ragged for any pieces but the hull:
+static bool FillChecker2d(int x, int y)
+{
+    return ((x + y) & 1) == 0;
+}
+
+// Build the 2D collider of a 32 x 32 one-deep grid filled by `fill` (cell size 0.1, origin at 0) into `out`, and
+// report whether `point` (in the grid's frame) is inside any piece. False when the grid or collider cannot be made.
+static bool BuildCollider2d(bool (*fill)(int, int), Vector2d point, Collider2d *out, bool *out_covers)
+{
+    const MatterGridId id = MatterGrid_Create(32, 32, 1, 0.1f, (Vector3d){0.0f, 0.0f, 0.0f});
+    MatterGrid *grid = MatterGrid_Get(id);
+    for (int y = 0; grid && y < 32; y++)
+    {
+        for (int x = 0; x < 32; x++)
+        {
+            MatterGrid_Set(grid, x, y, 0, fill(x, y));
+        }
+    }
+    const bool built = grid && MatterEntity_BuildCollider(grid, out);
+    MatterGrid_Release(id);
+    *out_covers = false;
+    for (int i = 0; built && i < out->piece_count; i++)
+    {
+        // Inside a convex counter-clockwise polygon: on the left of (or on) every edge.
+        Vector2d corners[COLLIDER2D_MAX_PIECE_POINTS];
+        const int n = Collider2d_PiecePolygon(out, i, corners, COLLIDER2D_MAX_PIECE_POINTS);
+        bool inside = n >= 3;
+        for (int c = 0; inside && c < n; c++)
+        {
+            const Vector2d a = corners[c], b = corners[(c + 1) % n];
+            inside = ((b.x - a.x) * (point.y - a.y)) - ((b.y - a.y) * (point.x - a.x)) >= 0.0f;
+        }
+        *out_covers = *out_covers || inside;
+    }
+    return built;
+}
+
+// Correctness check of the 2D collider: a round hole stays open (no piece covers its centre), a diamond becomes a few
+// 4-corner convex pieces rather than the hull, and a checkerboard falls back to the one hull piece. Logs ok or FAILED.
+static void CheckCollider2d(void)
+{
+    static Collider2d collider; // Large: kept off the stack
+    const Vector2d centre = {1.6f, 1.6f};
+    bool covers = true;
+    const bool hole_built = BuildCollider2d(FillRoundHole2d, centre, &collider, &covers);
+    const int hole_pieces = collider.piece_count;
+    const bool hole_ok = hole_built && !covers;
+    const char *hole_kind = (hole_built && collider.pieces[0].shape == PIECE2D_POLYGON) ? "convex" : "box";
+    const bool diamond_built = BuildCollider2d(FillDiamond2d, centre, &collider, &covers);
+    bool diamond_ok = diamond_built && covers && collider.piece_count >= 2;
+    for (int i = 0; diamond_ok && i < collider.piece_count; i++)
+    {
+        diamond_ok = collider.pieces[i].shape == PIECE2D_POLYGON && collider.pieces[i].count == 4;
+    }
+    const int diamond_pieces = collider.piece_count;
+    const bool checker_ok = BuildCollider2d(FillChecker2d, centre, &collider, &covers) && collider.piece_count == 1;
+    BenchPrint("MATTER BENCH: 2D collider check: %s (round hole %d %s pieces, open %s; diamond %d convex pieces; "
+               "checkerboard %d piece)\n",
+               (hole_ok && diamond_ok && checker_ok) ? "ok" : "FAILED", hole_pieces, hole_kind, hole_ok ? "yes" : "no",
+               diamond_pieces, collider.piece_count);
+}
+
 // Time every operation for one case.
 static void RunCase(const BenchCase *bench)
 {
@@ -389,6 +465,7 @@ bool MatterBench_RunIfRequested(void)
     }
     CheckSplit();
     CheckMaterials();
+    CheckCollider2d();
     BenchPrint("MATTER BENCH: done\n");
     fflush(stdout); // The lines reach a redirected log before the game is closed
     return true;

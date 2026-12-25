@@ -1049,7 +1049,7 @@ static long long CoarseMismatch(const MatterGrid *fine, const MatterGrid *coarse
 
 int MatterGrid_FitBoxes(const MatterGrid *grid, MatterResampleFn resample, MatterBox *out, int capacity)
 {
-    if (!grid || !resample || grid->solid_count <= 0 || capacity < 1)
+    if (!grid || grid->solid_count <= 0 || capacity < 1)
     {
         return 0;
     }
@@ -1058,7 +1058,7 @@ int MatterGrid_FitBoxes(const MatterGrid *grid, MatterResampleFn resample, Matte
     // Then coarser cells (2x, 4x; a coarse cell holds matter when at least half of it does), each kept only when it
     // stays close to the matter: at most MATTER_COARSE_MAX_MISMATCH of the cells come out the other kind.
     const float coarseness[2] = {2.0f, 4.0f};
-    for (int i = 0; i < 2 && found == 0; i++)
+    for (int i = 0; resample && i < 2 && found == 0; i++)
     {
         const MatterGridId coarse_id = resample(grid, grid->cell_size * coarseness[i]);
         const MatterGrid *coarse = MatterGrid_Get(coarse_id);

@@ -8,9 +8,11 @@ square from origin + (x, y) * cell_size, in the entity's own unturned axes measu
 cube of matter (so a 2D and a 3D body of the same substance and cell size weigh alike).
 *
 The cells are the single source of truth: MatterEntity_Rebuild derives from them, in one place,
-- the COLLIDER (the entity's pieces, custom so they never refit to the outline): greedy-merged rectangles (BOX pieces)
-  when at most MAX_COLLIDER_PIECES make the matter, otherwise ONE convex POLYGON piece, the hull of the matter's extreme
-  corners in 16 directions (the same accepted approximation as a 3D matter body's: dents are filled);
+- the COLLIDER (the entity's pieces, custom so they never refit to the outline), the first of these that fits in
+  MAX_COLLIDER_PIECES: greedy-merged rectangles (BOX pieces, any axis order); convex 4-corner POLYGON pieces that
+  follow the stepped edges row by row (or column by column) with straight slopes, so holes stay open; rectangles on
+  2x or 4x coarser cells close enough to the matter; otherwise ONE convex POLYGON piece, the hull of the matter's
+  extreme corners in 16 directions (the same accepted approximation as a 3D matter body's: dents are filled);
 - the OUTLINE (the look: drawing, picking, lighting and the light map): the traced outer boundary of the cells, its
   straight runs merged, or the same 16-direction hull when the boundary needs more than MAX_SHAPE_VERTICES corners;
 - the MASS (density times the cells' volume; a static entity of mass 0 stays static) and the inertia (from the pieces);
@@ -33,6 +35,11 @@ Every function returns whether it changed the entity and changes nothing when it
 struct World2d;
 struct MatterWorld3d;
 typedef struct Newtonoid2d Newtonoid2d;
+typedef struct MatterGrid MatterGrid; // Same typedefs as physics/matter_grid.h and physics/collider2d.h (allowed in C11)
+typedef struct Collider2d Collider2d;
+// The collider of one-deep cells (see the module comment), written to `out` as custom pieces in the grid's frame.
+// False when none can be made (no matter, no memory, or a collider the limits refuse).
+bool MatterEntity_BuildCollider(const MatterGrid *grid, Collider2d *out);
 
 // The 2D matter entity `id` and its world, or NULL (the id is not a 2D entity with a MatterComponent).
 Newtonoid2d *MatterEntity_Get(EntityId id, struct World2d **out_world);

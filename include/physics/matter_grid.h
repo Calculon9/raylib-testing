@@ -226,7 +226,7 @@ typedef struct MatterBox
 // MatterGrid_Resample in 3D, the area-based one-deep resample in 2D, since a volume rule would leave a one-deep grid's
 // coarse cells at most half full) and boxed the same way, but a coarse grid is only used when at most
 // MATTER_COARSE_MAX_MISMATCH of the cells come out wrong. So large holes stay open where the cells alone need too many
-// boxes. Shared by the 3D and 2D colliders.
+// boxes. A NULL `resample` tries the cells as they are only. Shared by the 3D and 2D colliders.
 typedef MatterGridId (*MatterResampleFn)(const MatterGrid *grid, float new_size);
 int MatterGrid_FitBoxes(const MatterGrid *grid, MatterResampleFn resample, MatterBox *out, int capacity);
 // The collider of the grid, as pieces in the body's axes (offsets include the origin): boxes when at most
