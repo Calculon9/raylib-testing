@@ -89,6 +89,61 @@ void SceneWrite_Fail(SceneWriteCtx *ctx, const char *message)
     }
 }
 
+// Make room in the memory sink for `extra` more bytes and the closing NUL. Capacity doubles so the repeated small appends
+// stay amortised O(1). False (the run marked failed) when memory runs out.
+static bool SceneWrite_Reserve(SceneWriteCtx *ctx, size_t extra)
+{
+    if (ctx->length + extra + 1u <= ctx->capacity)
+    {
+        return true;
+    }
+    size_t new_capacity = ctx->capacity > 0 ? ctx->capacity : SCENE_MEMORY_SAVE_INITIAL_BYTES;
+    while (new_capacity < ctx->length + extra + 1u)
+    {
+        new_capacity *= 2u;
+    }
+    char *grown = (char *)TryAllocateBytes(new_capacity);
+    if (!grown)
+    {
+        SceneWrite_Fail(ctx, "Out of memory");
+        return false;
+    }
+    if (ctx->buffer)
+    {
+        memcpy(grown, ctx->buffer, ctx->length + 1u);
+        Deallocate((void **)&ctx->buffer, ctx->capacity);
+    }
+    else
+    {
+        grown[0] = '\0';
+    }
+    ctx->buffer = grown;
+    ctx->capacity = new_capacity;
+    return true;
+}
+
+void SceneWrite_Text(SceneWriteCtx *ctx, const char *text, size_t length)
+{
+    if (ctx->failed || (!ctx->file && !ctx->to_memory) || length == 0)
+    {
+        return;
+    }
+    if (ctx->to_memory)
+    {
+        if (SceneWrite_Reserve(ctx, length))
+        {
+            memcpy(ctx->buffer + ctx->length, text, length);
+            ctx->length += length;
+            ctx->buffer[ctx->length] = '\0'; // The sink is always a terminated string, as vsnprintf leaves it
+        }
+        return;
+    }
+    if (fwrite(text, 1, length, ctx->file) != length)
+    {
+        SceneWrite_Fail(ctx, "Disk write failed");
+    }
+}
+
 // printf into the output stream; a negative return marks the run as failed.
 void SceneWrite_Printf(SceneWriteCtx *ctx, const char *fmt, ...)
 {
@@ -101,7 +156,7 @@ void SceneWrite_Printf(SceneWriteCtx *ctx, const char *fmt, ...)
     if (ctx->to_memory)
     {
         // Memory sink. vsnprintf consumes its va_list, so measure on a copy (va_copy), grow the buffer, then format
-        // for real. Capacity doubles so the repeated small appends stay amortised O(1).
+        // for real.
         va_list measure;
         va_copy(measure, args);
         int needed = vsnprintf(NULL, 0, fmt, measure);
@@ -110,32 +165,9 @@ void SceneWrite_Printf(SceneWriteCtx *ctx, const char *fmt, ...)
         {
             SceneWrite_Fail(ctx, "Format error");
         }
-        else if (ctx->length + (size_t)needed + 1u > ctx->capacity)
+        else
         {
-            size_t new_capacity = ctx->capacity > 0 ? ctx->capacity : SCENE_MEMORY_SAVE_INITIAL_BYTES;
-            while (new_capacity < ctx->length + (size_t)needed + 1u)
-            {
-                new_capacity *= 2u;
-            }
-            char *grown = (char *)TryAllocateBytes(new_capacity);
-            if (!grown)
-            {
-                SceneWrite_Fail(ctx, "Out of memory");
-            }
-            else
-            {
-                if (ctx->buffer)
-                {
-                    memcpy(grown, ctx->buffer, ctx->length + 1u);
-                    Deallocate((void **)&ctx->buffer, ctx->capacity);
-                }
-                else
-                {
-                    grown[0] = '\0';
-                }
-                ctx->buffer = grown;
-                ctx->capacity = new_capacity;
-            }
+            SceneWrite_Reserve(ctx, (size_t)needed);
         }
         if (!ctx->failed)
         {

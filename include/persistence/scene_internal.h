@@ -63,6 +63,9 @@ typedef struct SceneWriteCtx
 
 // printf into the output; the first failure marks the run as failed.
 void SceneWrite_Printf(SceneWriteCtx *ctx, const char *fmt, ...);
+// `length` bytes of ready text into the output, unformatted (for writers that build long runs of text themselves, such
+// as a matter body's cell runs); the first failure marks the run as failed.
+void SceneWrite_Text(SceneWriteCtx *ctx, const char *text, size_t length);
 // A float with %.9g, which round-trips a float exactly. Non-finite values are written as 0 and counted as a warning.
 void SceneWrite_Float(SceneWriteCtx *ctx, float value);
 // [x,y] and [r,g,b,a].

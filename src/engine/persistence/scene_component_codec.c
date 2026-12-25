@@ -974,6 +974,53 @@ static bool Scene_BindMesh(SceneLoadCtx *ctx, SceneComponentSet *set, EntityComp
 //----------------------------------------------------------------------------------
 // Matter
 //----------------------------------------------------------------------------------
+// A matter body's cell runs are written through this small buffer rather than one formatted print per run: a large,
+// damaged body has tens of thousands of runs, and each print formats twice (to measure, then to write). The pairs are
+// built here with a plain decimal writer and handed to the output a block at a time (SceneWrite_Text), as the exact
+// text "%d,%d" with commas between pairs would give.
+typedef struct MatterRunWriter
+{
+    SceneWriteCtx *ctx;
+    char text[4096];
+    size_t length;
+    bool first; // No pair written yet (no comma before it)
+} MatterRunWriter;
+
+// Write `value` (not negative) in decimal at `out`; returns the digits written.
+static size_t MatterRun_Decimal(char *out, unsigned int value)
+{
+    char reversed[10]; // An unsigned int has at most 10 decimal digits
+    size_t count = 0;
+    do
+    {
+        reversed[count++] = (char)('0' + (value % 10u));
+        value /= 10u;
+    } while (value != 0u);
+    for (size_t i = 0; i < count; i++)
+    {
+        out[i] = reversed[count - 1u - i];
+    }
+    return count;
+}
+
+// Append one (material, length) pair, flushing the buffer first when it may not hold it (a pair is at most 22 bytes).
+static void MatterRun_Pair(MatterRunWriter *writer, int material, int length)
+{
+    if (writer->length + 24u > sizeof writer->text)
+    {
+        SceneWrite_Text(writer->ctx, writer->text, writer->length);
+        writer->length = 0;
+    }
+    if (!writer->first)
+    {
+        writer->text[writer->length++] = ',';
+    }
+    writer->first = false;
+    writer->length += MatterRun_Decimal(&writer->text[writer->length], (unsigned int)material);
+    writer->text[writer->length++] = ',';
+    writer->length += MatterRun_Decimal(&writer->text[writer->length], (unsigned int)length);
+}
+
 // Write a matter body: its cell size, grid origin and dimensions, the cells as run lengths, its substance and its break
 // count ("breaks", which seeds its next break, so a scene and an undo step break the same way again). The cells
 // ("cells") are run-length encoded over the linear cell index (x fastest, then y, then z) as (material, length) pairs,
@@ -996,7 +1043,8 @@ static void Scene_WriteMatter(SceneWriteCtx *ctx, const void *data)
     SceneWrite_Printf(ctx, ",\"dims\":[%d,%d,%d],\"cells\":[", grid->dim_x, grid->dim_y, grid->dim_z);
     int run_material = MatterGrid_MaterialAt(grid, 0, 0, 0); // The material the current run holds (0 empty)
     int run_length = 0;
-    bool first = true;
+    static MatterRunWriter runs; // 4 KB: kept off the stack (the writer runs on one thread)
+    runs = (MatterRunWriter){.ctx = ctx, .length = 0, .first = true};
     // Visited in linear index order (x fastest, then y, then z), as the runs are defined; each run is written as a
     // (material, length) pair. Where a row crosses an EMPTY or UNIFORM chunk (no per-cell bits), every cell of that row
     // segment holds the chunk's one material, so the whole segment (up to 16 cells) is taken in one step instead of
@@ -1023,8 +1071,7 @@ static void Scene_WriteMatter(SceneWriteCtx *ctx, const void *data)
                 }
                 if (material != run_material)
                 {
-                    SceneWrite_Printf(ctx, first ? "%d,%d" : ",%d,%d", run_material, run_length); // The run that ended
-                    first = false;
+                    MatterRun_Pair(&runs, run_material, run_length); // The run that ended
                     run_material = material;
                     run_length = 0;
                 }
@@ -1033,7 +1080,8 @@ static void Scene_WriteMatter(SceneWriteCtx *ctx, const void *data)
             }
         }
     }
-    SceneWrite_Printf(ctx, first ? "%d,%d" : ",%d,%d", run_material, run_length); // The last run
+    MatterRun_Pair(&runs, run_material, run_length); // The last run
+    SceneWrite_Text(ctx, runs.text, runs.length);
     // The palette: one substance object per material, material 1 first.
     SceneWrite_Printf(ctx, "],\"palette\":[");
     for (int i = 0; i < matter->palette.count; i++)
