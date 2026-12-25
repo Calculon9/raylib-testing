@@ -693,7 +693,7 @@ bool Body3dFields_RemoveCorner(void)
 bool Body3dFields_AddPiece(void)
 {
     Body3d *body = Body3dFields_SelectedBody();
-    if (!body || IsMatterBody(body) || body->piece_count >= BODY3D_MAX_EDIT_PIECES)
+    if (!body || IsMatterBody(body) || body->piece_count >= BODY3D_MAX_PIECES)
     {
         return false;
     }

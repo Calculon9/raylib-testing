@@ -52,8 +52,7 @@ static UIElement *s_sm_look_card = NULL; // COMP view's LOOK card (a 3D body's l
 // The COLLIDER view's Pieces card (3D bodies only), its piece chips (shown up to the body's piece count) and its FIT
 // PIECES TO MESH button (shown only with a render mesh).
 static UIElement *s_sm_pieces_card = NULL;
-// One chip per hand-editable piece (the markup has BODY3D_MAX_EDIT_PIECES); a matter body's further pieces get none.
-static UIElement *s_sm_piece_chips[BODY3D_MAX_EDIT_PIECES] = {NULL};
+static UIElement *s_sm_piece_chips[BODY3D_MAX_PIECES] = {NULL};
 static UIElement *s_sm_piece_fit_mesh_button = NULL;
 // The COLLIDER view's Corners card (a convex chosen piece) and its corner rows (shown up to the piece's corner count), and
 // the Piece corners card (a box or hull piece's footprint, a 2D POLYGON piece's corners), hidden without corners.
@@ -2438,7 +2437,7 @@ static void StateManager_RegisterElements(UIElement *root)
     // SHAPE view: the Pieces card's chips (chosen piece, its shape; amber from query sources, the clicks own the
     // writes) and its ADD / REMOVE buttons.
     s_sm_pieces_card = StateManager_Find(root, "sm_pieces");
-    for (int i = 0; i < BODY3D_MAX_EDIT_PIECES; i++)
+    for (int i = 0; i < BODY3D_MAX_PIECES; i++)
     {
         char id[24];
         snprintf(id, sizeof id, "sm_piece_chip%d", i);
@@ -3061,7 +3060,7 @@ static void RefreshColliderView(const Newtonoid2d *object)
     const Body3d *body = Body3dFields_SelectedBody();
     // The Pieces card and only as many piece chips as the body has; its FIT button only with a render mesh.
     SetEnabledState(s_sm_pieces_card, body != NULL);
-    for (int i = 0; body && i < BODY3D_MAX_EDIT_PIECES; i++)
+    for (int i = 0; body && i < BODY3D_MAX_PIECES; i++)
     {
         SetEnabledState(s_sm_piece_chips[i], i < body->piece_count);
     }

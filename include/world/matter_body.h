@@ -3,20 +3,21 @@
 MATTER BODY MODULE
 *
 A MATTER body is a 3D body that carries a MatterComponent (entities/matter.h): its cells (physics/matter_grid.h) are the
-single source of truth, and everything physical about it is DERIVED from them in one place, MatterBody_Rebuild: the
-collider (the body's pieces, made from the cells), the mass (density times the volume of the matter), the centre of mass
-and the inertia (worked out by Body3d_MakeInPlace from those pieces). The solver, contacts, sleeping, ray casts and
-shadows therefore see an ordinary body and need no change. A body without the component is an ordinary PIECES body.
+single source of truth, and everything physical about it is DERIVED from them in one place, MatterBody_Rebuild: its one
+piece (the hull of the cells, MatterGrid_HullPiece), the mass (each cell a cube of its material's density), the centre
+of mass and the inertia (from the cells, Matter_MassProperties). A body without the component is an ordinary PIECES
+body.
+*
+COLLISION BY CELLS. A matter body collides with bodies, the floor and the walls by its cells (the cached collision boxes
+of its grid's chunks, MatterGrid_ChunkBoxes; see world3d.c), so its holes and dents collide as they are drawn. Its hull
+piece serves what still needs a shape: the broad phase (widened to the cells' box), the world's blocks, shadows, ray
+casts and picking (these see the dents filled).
 *
 Terminology: a "cell" is the world's grid cell; the object's units are MATTER CELLS. The "collider" is the body's pieces.
 "Debris" is removed matter in flight. The "substance" is the matter's physical properties (entities/substance.h).
 *
 Every function that changes a body returns whether it did, and changes nothing when it refuses. None of them notes an
 undo step: the callers that edit on the user's behalf do (Undo_NoteEdit).
-*
-ACCEPTED APPROXIMATION. Matter too ragged for BODY3D_MAX_PIECES boxes (32, more than a hand-made body's
-BODY3D_MAX_EDIT_PIECES, so holes and dents mostly stay) gets ONE convex piece (the hull of its extreme corners). The body's mass is still exact (density times cells), but its centre of mass and inertia then come from the
-hull's volume, not the cells'.
 *
 **********************************************************************************************/
 #ifndef MATTER_BODY_H
@@ -43,10 +44,10 @@ struct World2d;
 #define MATTER_FRAGMENT_GROWTH 2.0f    // How much larger fragments are at the edge of the break than at its centre
 #define MATTER_IMPACT_SEVERITY 0.25f   // An impact's severity per multiple of MATTER_HIT_MIN_SPEED above it
 #define MATTER_BLAST_SEVERITY 8.0f     // A blast's severity (it pulverises: mostly single cells, the odd chip)
-// Make the matter body `body` (one with a MatterComponent) again from its cells: pieces from the grid, mass = density
-// times matter volume (still 0 for a body whose mass was 0, so a static body stays static; the STATIC and PINNED flags
-// work as before), then Body3d_MakeInPlace places the pieces where the cells are and moves the position to the new
-// centre of mass; the grid's origin is moved back by that shift so the cells stay where they were. Keeps the id, the
+// Make the matter body `body` (one with a MatterComponent) again from its cells: its hull piece, mass = density times
+// matter volume (still 0 for a body whose mass was 0, so a static body stays static; the STATIC and PINNED flags work
+// as before), then Body3d_MakeInPlace places the piece where the cells are and moves the position to the new centre of
+// mass; the grid's origin is moved back by that shift so the cells stay where they were. Keeps the id, the
 // colours, the flags and the velocities; the body is woken. False (the body unchanged) for a body with no matter
 // component, no matter, or a collider that cannot be made.
 bool MatterBody_Rebuild(Body3d *body);
@@ -57,8 +58,9 @@ bool MatterBody_Rebuild(Body3d *body);
 // is not a 3D body or is already matter, a cell size outside MATTER_MIN_CELL_SIZE .. MATTER_MAX_CELL_SIZE, a lattice
 // of more than MATTER_MAX_CELLS cells, or no matter.
 bool MatterBody_Convert(EntityId id, float cell_size);
-// Matter to Pieces: remove the body's MatterComponent. The collider derived from the cells stays as the body's own
-// (fixed) pieces. False for a body that is not matter.
+// Matter to Pieces: make the body an ordinary one. It is first remade from its cells with the pieces it keeps
+// (MatterGrid_BakePieces: up to BODY3D_MAX_PIECES boxes when they make the matter, else the hull) and the cells' mass,
+// then its MatterComponent is removed (it no longer breaks). False for a body that is not matter.
 bool MatterBody_BakeToPieces(EntityId id);
 // Change the body's cell size on the fly: its grid is resampled (MatterGrid_Resample: finer by a whole ratio keeps the
 // shape exactly, coarser loses detail by the half-volume rule) and the body rebuilt. False (nothing changed) for a body

@@ -85,6 +85,24 @@ typedef struct MatterQuad
     unsigned char size_u, size_v; // 1 .. MATTER_CHUNK_EDGE
     unsigned char material;     // The material of every cell under it (only faces of one material are merged)
 } MatterQuad;
+// One collision box of a chunk's matter (MatterGrid_ChunkBoxes): the chunk's cells lo .. hi (inclusive, counted from
+// the chunk's first cell, so 0 .. MATTER_CHUNK_EDGE - 1), all matter. Bit d of `closed` (the MatterFace direction order:
+// +x, -x, +y, -y, +z, -z) is set when every cell just beyond that face is matter too: the face is inside the matter, so
+// nothing may be pushed out through it (a body sliding over flat matter does not catch on the seams between boxes).
+typedef struct MatterCellBox
+{
+    uint8_t lo[3], hi[3];
+    uint8_t closed;
+} MatterCellBox;
+// The cached collision boxes of one chunk, rebuilt when a cell of the chunk, or one just across its sides, gains or
+// loses matter (a change of material alone keeps them: the boxes only follow where matter is).
+typedef struct MatterChunkBoxes
+{
+    MatterCellBox *boxes;
+    int count;
+    int capacity;
+    bool dirty;                 // Needs rebuilding before use
+} MatterChunkBoxes;
 // The cached quads of one chunk, rebuilt when the chunk or a neighbouring cell across its sides changes.
 typedef struct MatterChunkMesh
 {
@@ -108,6 +126,7 @@ typedef struct MatterGrid
     unsigned int faces_revision; // The revision `faces` was built for
     MatterChunkMesh *meshes;    // One per chunk (the quad cache), or NULL before the first MatterGrid_UpdateQuads
     int quad_count;             // Quads over all chunks, as of the last MatterGrid_UpdateQuads
+    MatterChunkBoxes *collision; // One per chunk (the collision box cache), or NULL before the first MatterGrid_ChunkBoxes
     bool marked;                // Private: the current collection's mark
 } MatterGrid;
 // The number of cells in the grid's box (empty ones included).
@@ -232,12 +251,15 @@ int MatterGrid_FitBoxes(const MatterGrid *grid, MatterResampleFn resample, Matte
 // Only the coarse part of MatterGrid_FitBoxes (2x, then 4x cells by `resample`, each kept only within
 // MATTER_COARSE_MAX_MISMATCH), for a caller that has already tried the cells as they are. 0 when none fit.
 int MatterGrid_FitCoarseBoxes(const MatterGrid *grid, MatterResampleFn resample, MatterBox *out, int capacity);
-// The collider of the grid, as pieces in the body's axes (offsets include the origin): boxes when at most
-// BODY3D_MAX_PIECES make the matter (MatterGrid_FitBoxes: any axis order, or coarser cells close enough to the matter),
-// otherwise ONE convex piece, the hull of the matter's extreme corners in 14 directions (the six axes and the eight
-// diagonals). Returns the piece count (1 .. BODY3D_MAX_PIECES), or 0 for an empty grid or no memory. The convex piece
-// is an approximation (it fills the shape's dents and holes); out_is_hull, when not NULL, says which was made.
-int MatterGrid_BuildPieces(const MatterGrid *grid, Body3dPiece out_pieces[BODY3D_MAX_PIECES], bool *out_is_hull);
+// The grid's one convex piece, in the body's axes (offsets include the origin): the hull of the matter's extreme corners
+// in 14 directions (the six axes and the eight diagonals), written to *out_piece. A matter body carries it as its piece
+// (it collides by its cells, world3d.c; the hull serves the blocks, shadows and picking). It fills the shape's dents and
+// holes. False for an empty grid, corners that span no volume, or no memory.
+bool MatterGrid_HullPiece(const MatterGrid *grid, Body3dPiece *out_piece);
+// The pieces a matter body keeps when it is baked into an ordinary body (MatterBody_BakeToPieces): box pieces when at
+// most BODY3D_MAX_PIECES boxes make the matter (MatterGrid_FitBoxes on the cells as they are), otherwise the hull
+// (MatterGrid_HullPiece). Returns the piece count (1 .. BODY3D_MAX_PIECES), or 0 for an empty grid or no memory.
+int MatterGrid_BakePieces(const MatterGrid *grid, Body3dPiece out_pieces[BODY3D_MAX_PIECES]);
 // The grid's exposed faces (those with an empty or outside neighbour), cached: rebuilt only when the revision has
 // changed. *out_count receives their number. NULL (and 0) for no faces or no memory. Valid until the grid changes.
 const MatterFace *MatterGrid_Faces(MatterGrid *grid, int *out_count);
@@ -251,6 +273,19 @@ int MatterGrid_UpdateQuads(MatterGrid *grid);
 // The quads of chunk `chunk` (0 .. MatterGrid_ChunkCount - 1) as of the last MatterGrid_UpdateQuads; *out_count gets
 // their number. NULL (and 0) when the chunk has none or the cache has not been built.
 const MatterQuad *MatterGrid_ChunkQuads(const MatterGrid *grid, int chunk, int *out_count);
+// The collision boxes of chunk `chunk` (0 .. MatterGrid_ChunkCount - 1), brought up to date first when the chunk was
+// marked dirty (the cache is made on first use, every chunk dirty). The chunk's matter is covered greedily (grown along
+// x, then y, then z, inside the chunk), so a full chunk is one box and only ragged chunks need many. A 3D matter body
+// collides by these boxes (world3d.c), so holes and dents collide as they are drawn. *out_count gets their number;
+// NULL (and 0) for an EMPTY chunk, a chunk out of range or no memory.
+const MatterCellBox *MatterGrid_ChunkBoxes(MatterGrid *grid, int chunk, int *out_count);
+// The first cell of chunk `chunk` along each axis (its cells start there).
+static inline void MatterGrid_ChunkFirstCell(const MatterGrid *grid, int chunk, int out_first[3])
+{
+    out_first[0] = (chunk % grid->chunks_x) << MATTER_CHUNK_SHIFT;
+    out_first[1] = ((chunk / grid->chunks_x) % grid->chunks_y) << MATTER_CHUNK_SHIFT;
+    out_first[2] = (chunk / (grid->chunks_x * grid->chunks_y)) << MATTER_CHUNK_SHIFT;
+}
 // Collection (see SHARED GRID STORE): whether enough grids have been made since the last one for it to be worth
 // running; then Begin, Mark every id still held, and End, which frees the grids left unmarked.
 bool MatterGrid_WantsCollect(void);

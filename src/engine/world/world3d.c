@@ -19,6 +19,8 @@ events).
 #include "world/universe.h"           // G_Universe (World3d_BodyOfId resolves a body's world)
 #include "entities/entity_registry.h" // Body ids: allocation, location, release
 #include "world/matter_body.h"        // MatterBody_SurfaceAt (a matter body's grip and bounce per contact)
+#include "entities/matter.h"          // MatterComponent (a matter body's cells, which it collides by)
+#include "physics/matter_grid.h"      // MatterGrid_ChunkBoxes (the cells' collision boxes)
 
 // Typed views of the World3d arrays (LArray items).
 #define BODIES(w) ((Body3d *)(w)->bodies.items)
@@ -1184,7 +1186,326 @@ static void CollideBlock(World3d *w, const StaticWorld *world, int index, int co
     }
 }
 
-// Body `index` against the static world: the floor, the four border walls, and the blocks its bounds overlap.
+//----------------------------------------------------------------------------------
+// Matter bodies: collision by their cells
+//----------------------------------------------------------------------------------
+// A 3D matter body (world/matter_body.h) collides by its CELLS, not by its pieces: by the collision boxes of its grid's
+// chunks (MatterGrid_ChunkBoxes), so its holes and dents collide as they are drawn. Only the boxes near the other side
+// are tested. A box's faces inside the matter are closed (as a block's against its neighbours), so nothing is pushed out
+// through them. Its pieces (the hull) still serve everything else a shape is used for (the static blocks, shadows,
+// picking). The pair's body order is kept (body A the lower index), as the touch events read it.
+
+// The cells `body` collides by, or NULL for a body that collides by its pieces.
+static MatterGrid *CellsOf(const Body3d *body)
+{
+    if (body->id == INVALID_ENTITY_ID)
+    {
+        return NULL;
+    }
+    const MatterComponent *matter = EntityRegistry_GetMatter(body->id);
+    return matter ? MatterGrid_Get(matter->grid) : NULL;
+}
+
+// How far the grid's box reaches from the body's centre of mass (the grid is placed in the body's axes from it): its
+// furthest corner.
+static float CellsReach(const MatterGrid *grid)
+{
+    const float s = grid->cell_size;
+    const Vector3d lo = grid->origin;
+    const Vector3d hi = {lo.x + (s * (float)grid->dim_x), lo.y + (s * (float)grid->dim_y), lo.z + (s * (float)grid->dim_z)};
+    const float x = fmaxf(fabsf(lo.x), fabsf(hi.x));
+    const float y = fmaxf(fabsf(lo.y), fabsf(hi.y));
+    const float z = fmaxf(fabsf(lo.z), fabsf(hi.z));
+    return sqrtf((x * x) + (y * y) + (z * z));
+}
+
+// The body's reach for the broad phase and the pair and plane tests: its bounding radius, widened for a matter body to
+// its cells' box (the hull, taken in 14 directions, can sit a little inside the outermost cells).
+static float BodyReach(const Body3d *body)
+{
+    const float radius = Body3d_BoundingRadius(body);
+    const MatterGrid *cells = CellsOf(body);
+    return cells ? fmaxf(radius, CellsReach(cells)) : radius;
+}
+
+// The name of chunk `chunk`'s box `box` (a chunk's boxes are fewer than its 4096 cells, so 12 bits hold the box).
+static uint32_t CellBoxId(int chunk, int box)
+{
+    return ((uint32_t)chunk << 12) | (uint32_t)box;
+}
+
+// The piece bits of a contact between a piece named `piece_id` and the cell box `box_id`: both hashed into the 10 bits
+// of PieceBits. A pair of contacts may rarely share a key; that only gives them one warm start between them.
+static uint64_t CellPairBits(uint32_t piece_id, uint32_t box_id)
+{
+    uint32_t h = (piece_id * 0x9E3779B1u) ^ (box_id * 0x85EBCA77u);
+    h ^= h >> 15;
+    h *= 0x2C1B3C6Du;
+    h ^= h >> 12;
+    return (uint64_t)(h & 0x3FFu) << 20;
+}
+
+// A collision box of `grid` (the cells of `body`, whose axes are `axes`) placed in the world as a box pose: chunk
+// `chunk`'s box `box`.
+static Body3dPiecePose CellBoxPose(const Body3d *body, Basis3d axes, const MatterGrid *grid, int chunk,
+                                   const MatterCellBox *box)
+{
+    int first[3];
+    MatterGrid_ChunkFirstCell(grid, chunk, first);
+    const float s = grid->cell_size;
+    // Its centre in the body's axes: the middle of cells first + lo .. first + hi.
+    const Vector3d local = {grid->origin.x + (s * 0.5f * (float)((2 * first[0]) + box->lo[0] + box->hi[0] + 1)),
+                            grid->origin.y + (s * 0.5f * (float)((2 * first[1]) + box->lo[1] + box->hi[1] + 1)),
+                            grid->origin.z + (s * 0.5f * (float)((2 * first[2]) + box->lo[2] + box->hi[2] + 1))};
+    const Vector3d offset = VectorSum_3d(VectorSum_3d(VectorScale_3d(axes.basis_u, local.x), VectorScale_3d(axes.basis_v, local.y)),
+                                         VectorScale_3d(axes.basis_w, local.z));
+    Body3dPiecePose pose = {0};
+    pose.shape = BODY3D_SHAPE_BOX;
+    pose.position = VectorSum_3d(body->position, offset);
+    pose.orientation = body->orientation;
+    pose.half_extents = (Vector3d){s * 0.5f * (float)(box->hi[0] - box->lo[0] + 1), s * 0.5f * (float)(box->hi[1] - box->lo[1] + 1),
+                                   s * 0.5f * (float)(box->hi[2] - box->lo[2] + 1)};
+    return pose;
+}
+
+// The solid of a placed cell box, its faces inside the matter (`closed`, MatterCellBox) closed.
+static void CellBoxPolyhedron(const Body3dPiecePose *pose, uint8_t closed, Polyhedron *out)
+{
+    const Vector3d h = pose->half_extents;
+    const Vector2d square[4] = {{-h.x, -h.y}, {h.x, -h.y}, {h.x, h.y}, {-h.x, h.y}};
+    BuildPrism(out, pose->position, Quaternion_ToBasis(pose->orientation), square, 4, h.z);
+    // The prism's faces are -z, +z, then the sides of the footprint's edges in turn (-y, +x, +y, -x); the closed bits
+    // are in MatterFace order (+x, -x, +y, -y, +z, -z).
+    static const int kPrismFace[MATTER_FACE_DIRECTIONS] = {3, 5, 4, 2, 1, 0};
+    for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)
+    {
+        if (closed & (1u << d))
+        {
+            out->face_open[kPrismFace[d]] = false;
+        }
+    }
+}
+
+// Piece `pose` of body `other` (bounding radius `reach`; `piece_id` names it in the contact keys) against the cells
+// `grid` of the matter body `matter`: each collision box whose cells the piece's bounding box (in the grid's cells)
+// overlaps, tested as a solid with its inner faces closed (a sphere by its nearest point). Contacts are keyed from
+// `pair`, the pair's key, and keep its body order (body A the lower index).
+static void CollidePieceWithCells(World3d *w, int other, const Body3dPiecePose *pose, float reach, uint32_t piece_id,
+                                  int matter, MatterGrid *grid, uint64_t pair)
+{
+    const Body3d *body = &BODIES(w)[matter];
+    const Basis3d axes = Quaternion_ToBasis(body->orientation);
+    // The piece's centre in the body's axes, then the cells its bounding box covers.
+    const Vector3d from_body = VectorDiff_3d(pose->position, body->position);
+    const float local[3] = {VectorDot_3d(from_body, axes.basis_u), VectorDot_3d(from_body, axes.basis_v),
+                            VectorDot_3d(from_body, axes.basis_w)};
+    const float origin[3] = {grid->origin.x, grid->origin.y, grid->origin.z};
+    const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
+    const float s = grid->cell_size;
+    int lo[3], hi[3];
+    for (int a = 0; a < 3; a++)
+    {
+        lo[a] = (int)floorf((local[a] - reach - origin[a]) / s);
+        hi[a] = (int)floorf((local[a] + reach - origin[a]) / s);
+        lo[a] = (lo[a] < 0) ? 0 : lo[a];
+        hi[a] = (hi[a] >= dims[a]) ? dims[a] - 1 : hi[a];
+        if (lo[a] > hi[a])
+        {
+            return; // Beyond the grid's box
+        }
+    }
+    const bool is_sphere = pose->shape == BODY3D_SHAPE_SPHERE;
+    Polyhedron solid;
+    if (!is_sphere)
+    {
+        PolyhedronOfPose(pose, &solid);
+    }
+    const int first_contact = w->contacts.count;
+    for (int cz = lo[2] >> MATTER_CHUNK_SHIFT; cz <= hi[2] >> MATTER_CHUNK_SHIFT; cz++)
+    {
+        for (int cy = lo[1] >> MATTER_CHUNK_SHIFT; cy <= hi[1] >> MATTER_CHUNK_SHIFT; cy++)
+        {
+            for (int cx = lo[0] >> MATTER_CHUNK_SHIFT; cx <= hi[0] >> MATTER_CHUNK_SHIFT; cx++)
+            {
+                const int chunk = ((cz * grid->chunks_y) + cy) * grid->chunks_x + cx;
+                int count = 0;
+                const MatterCellBox *boxes = MatterGrid_ChunkBoxes(grid, chunk, &count);
+                int first[3];
+                MatterGrid_ChunkFirstCell(grid, chunk, first);
+                for (int i = 0; i < count; i++)
+                {
+                    const MatterCellBox *box = &boxes[i];
+                    // Only boxes whose cells meet the piece's.
+                    bool meets = true;
+                    for (int a = 0; a < 3 && meets; a++)
+                    {
+                        meets = (first[a] + box->hi[a] >= lo[a]) && (first[a] + box->lo[a] <= hi[a]);
+                    }
+                    if (!meets)
+                    {
+                        continue;
+                    }
+                    const Body3dPiecePose cell = CellBoxPose(body, axes, grid, chunk, box);
+                    const uint64_t key = pair | CellPairBits(piece_id, CellBoxId(chunk, i));
+                    if (is_sphere)
+                    {
+                        Vector3d normal, point;
+                        float depth;
+                        if (SphereSolidContact(pose, &cell, &normal, &point, &depth))
+                        {
+                            EmitContact(w, other, matter, normal, point, depth, key | FEATURE_SPHERE);
+                        }
+                        continue;
+                    }
+                    Polyhedron cell_solid;
+                    CellBoxPolyhedron(&cell, box->closed, &cell_solid);
+                    CollidePolyhedra(w, other, matter, &solid, &cell_solid, true, key);
+                }
+            }
+        }
+    }
+    // The contacts came out with the other body as A (the normal from the matter toward it); when the matter body is
+    // the lower index it is the pair's A, so they are turned round.
+    if (matter < other)
+    {
+        for (int i = first_contact; i < w->contacts.count; i++)
+        {
+            Contact3d *k = &CONTACTS(w)[i];
+            k->body_a = matter;
+            k->body_b = other;
+            k->normal = VectorScale_3d(k->normal, -1.0f);
+        }
+    }
+}
+
+// Bodies a and b (a < b), at least one a matter body (`cells_a`, `cells_b`: their cells, or NULL), against each other.
+// A body of pieces: each of its pieces near the matter body against the cells. Two matter bodies: each collision box
+// of a near b, as a box piece, against b's cells (b's inner faces are closed; a's are not, which can only matter where
+// both are ragged).
+static void CollideMatterPair(World3d *w, int a, int b, MatterGrid *cells_a, MatterGrid *cells_b)
+{
+    const uint64_t pair = ContactKey3d(KEY_KIND_PAIR, a, b, 0);
+    if (cells_a && cells_b)
+    {
+        const Body3d *body_a = &BODIES(w)[a];
+        const Body3d *body_b = &BODIES(w)[b];
+        const Basis3d axes = Quaternion_ToBasis(body_a->orientation);
+        const float reach_b = BodyReach(body_b);
+        const float s = cells_a->cell_size;
+        const int chunk_count = MatterGrid_ChunkCount(cells_a);
+        for (int c = 0; c < chunk_count; c++)
+        {
+            if (cells_a->chunks[c].count == 0)
+            {
+                continue;
+            }
+            // The whole chunk first: its box's centre and half diagonal (a chunk is at most 16 cells a side).
+            const MatterCellBox whole = {.lo = {0, 0, 0}, .hi = {MATTER_CHUNK_MASK, MATTER_CHUNK_MASK, MATTER_CHUNK_MASK}};
+            const Body3dPiecePose chunk_pose = CellBoxPose(body_a, axes, cells_a, c, &whole);
+            const float chunk_reach = s * (float)MATTER_CHUNK_EDGE * 0.8661f; // Half the diagonal of 16 cells, a hair over
+            const Vector3d chunk_gap = VectorDiff_3d(chunk_pose.position, body_b->position);
+            if (VectorDot_3d(chunk_gap, chunk_gap) >= (chunk_reach + reach_b) * (chunk_reach + reach_b))
+            {
+                continue;
+            }
+            int count = 0;
+            const MatterCellBox *boxes = MatterGrid_ChunkBoxes(cells_a, c, &count);
+            for (int i = 0; i < count; i++)
+            {
+                const Body3dPiecePose pose = CellBoxPose(body_a, axes, cells_a, c, &boxes[i]);
+                const float reach = VectorMagnitude_3d(pose.half_extents);
+                const Vector3d gap = VectorDiff_3d(pose.position, body_b->position);
+                if (VectorDot_3d(gap, gap) < (reach + reach_b) * (reach + reach_b))
+                {
+                    CollidePieceWithCells(w, a, &pose, reach, CellBoxId(c, i), b, cells_b, pair);
+                }
+            }
+        }
+        return;
+    }
+    const int matter = cells_a ? a : b;
+    const int other = cells_a ? b : a;
+    MatterGrid *grid = cells_a ? cells_a : cells_b;
+    const Body3d *body_m = &BODIES(w)[matter];
+    const Body3d *body_o = &BODIES(w)[other];
+    const float matter_reach = BodyReach(body_m);
+    for (int p = 0; p < body_o->piece_count; p++)
+    {
+        const Body3dPiecePose pose = Body3d_PiecePose(body_o, p);
+        const float reach = Body3d_PieceRadius(&body_o->pieces[p]);
+        const Vector3d gap = VectorDiff_3d(pose.position, body_m->position);
+        if (VectorDot_3d(gap, gap) < (reach + matter_reach) * (reach + matter_reach))
+        {
+            CollidePieceWithCells(w, other, &pose, reach, (uint32_t)p, matter, grid, pair);
+        }
+    }
+}
+
+// Matter body `index` (cells `grid`) against the plane dot(n, p) = d, as CollidePlane does for pieces: each corner of a
+// collision box below the plane is a contact. Only chunks and boxes that reach the plane are looked at. The box and the
+// corner are named in the key's feature (27 bits for the box, 3 for the corner).
+static void CollidePlaneCells(World3d *w, int index, MatterGrid *grid, Vector3d n, float d, int key_kind, int key_other)
+{
+    const Body3d *body = &BODIES(w)[index];
+    if (VectorDot_3d(n, body->position) - d > BodyReach(body))
+    {
+        return;
+    }
+    const Basis3d axes = Quaternion_ToBasis(body->orientation);
+    const uint64_t base = ContactKey3d(key_kind, index, key_other, 0);
+    const float chunk_reach = grid->cell_size * (float)MATTER_CHUNK_EDGE * 0.8661f; // Half a chunk's diagonal, a hair over
+    const int chunk_count = MatterGrid_ChunkCount(grid);
+    for (int c = 0; c < chunk_count; c++)
+    {
+        if (grid->chunks[c].count == 0)
+        {
+            continue;
+        }
+        const MatterCellBox whole = {.lo = {0, 0, 0}, .hi = {MATTER_CHUNK_MASK, MATTER_CHUNK_MASK, MATTER_CHUNK_MASK}};
+        const Body3dPiecePose chunk_pose = CellBoxPose(body, axes, grid, c, &whole);
+        if (VectorDot_3d(n, chunk_pose.position) - d > chunk_reach)
+        {
+            continue;
+        }
+        int count = 0;
+        const MatterCellBox *boxes = MatterGrid_ChunkBoxes(grid, c, &count);
+        for (int i = 0; i < count; i++)
+        {
+            const Body3dPiecePose pose = CellBoxPose(body, axes, grid, c, &boxes[i]);
+            if (VectorDot_3d(n, pose.position) - d > VectorMagnitude_3d(pose.half_extents))
+            {
+                continue;
+            }
+            const uint64_t key = base | ((uint64_t)(CellBoxId(c, i) & 0x7FFFFFFu) << 3);
+            Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
+            const int corner_count = Body3d_PoseCorners(&pose, corners);
+            for (int k = 0; k < corner_count; k++)
+            {
+                const float height = VectorDot_3d(n, corners[k]) - d;
+                if (height < 0.0f)
+                {
+                    EmitContact(w, index, -1, n, corners[k], -height, key | (uint64_t)k);
+                }
+            }
+        }
+    }
+}
+
+// Body `index` against the plane dot(n, p) = d: by its cells when it is a matter body (`cells`), else by its pieces.
+static void CollidePlaneOf(World3d *w, int index, MatterGrid *cells, Vector3d n, float d, int key_kind, int key_other)
+{
+    if (cells)
+    {
+        CollidePlaneCells(w, index, cells, n, d, key_kind, key_other);
+    }
+    else
+    {
+        CollidePlane(w, index, n, d, key_kind, key_other);
+    }
+}
+
+// Body `index` against the static world: the floor, the four border walls, and the blocks its bounds overlap. A matter
+// body meets the floor and walls by its cells, and the blocks by its pieces.
 static void CollideStatic(World3d *w, const StaticWorld *world, int index)
 {
     const Body3d *body = &BODIES(w)[index];
@@ -1193,8 +1514,9 @@ static void CollideStatic(World3d *w, const StaticWorld *world, int index)
     const float y0 = world->origin_y;
     const float x1 = x0 + (float)space->columns;
     const float y1 = y0 + (float)space->rows;
+    MatterGrid *cells = CellsOf(body);
 
-    CollidePlane(w, index, (Vector3d){0.0f, 0.0f, 1.0f}, 0.0f, KEY_KIND_FLOOR, 0);
+    CollidePlaneOf(w, index, cells, (Vector3d){0.0f, 0.0f, 1.0f}, 0.0f, KEY_KIND_FLOOR, 0);
     // The walls and blocks are the world's container, a WALL with the default mask, as in 2D (world_contacts.c): a body
     // meets them only when its mask holds WALL and its roles are in the container's mask. The floor is the ground, which
     // every body stands on.
@@ -1202,13 +1524,13 @@ static void CollideStatic(World3d *w, const StaticWorld *world, int index)
     {
         return;
     }
-    CollidePlane(w, index, (Vector3d){1.0f, 0.0f, 0.0f}, x0, KEY_KIND_WALL, 0);
-    CollidePlane(w, index, (Vector3d){-1.0f, 0.0f, 0.0f}, -x1, KEY_KIND_WALL, 1);
-    CollidePlane(w, index, (Vector3d){0.0f, 1.0f, 0.0f}, y0, KEY_KIND_WALL, 2);
-    CollidePlane(w, index, (Vector3d){0.0f, -1.0f, 0.0f}, -y1, KEY_KIND_WALL, 3);
+    CollidePlaneOf(w, index, cells, (Vector3d){1.0f, 0.0f, 0.0f}, x0, KEY_KIND_WALL, 0);
+    CollidePlaneOf(w, index, cells, (Vector3d){-1.0f, 0.0f, 0.0f}, -x1, KEY_KIND_WALL, 1);
+    CollidePlaneOf(w, index, cells, (Vector3d){0.0f, 1.0f, 0.0f}, y0, KEY_KIND_WALL, 2);
+    CollidePlaneOf(w, index, cells, (Vector3d){0.0f, -1.0f, 0.0f}, -y1, KEY_KIND_WALL, 3);
 
     // Blocks: the cells under the body's bounding sphere, when it reaches down into the blocks' height.
-    const float reach = Body3d_BoundingRadius(body);
+    const float reach = BodyReach(body);
     if (body->position.z - reach >= WORLD3D_BLOCK_HEIGHT)
     {
         return;
@@ -1380,9 +1702,17 @@ static void CollidePair(World3d *w, int a, int b)
         return;
     }
     Vector3d between = VectorDiff_3d(body_a->position, body_b->position);
-    float reach = Body3d_BoundingRadius(body_a) + Body3d_BoundingRadius(body_b);
+    float reach = BodyReach(body_a) + BodyReach(body_b);
     if (VectorDot_3d(between, between) >= reach * reach)
     {
+        return;
+    }
+    // A matter body collides by its cells.
+    MatterGrid *cells_a = CellsOf(body_a);
+    MatterGrid *cells_b = CellsOf(body_b);
+    if (cells_a || cells_b)
+    {
+        CollideMatterPair(w, a, b, cells_a, cells_b);
         return;
     }
     // Every piece of A against every piece of B whose bounding spheres meet, each pair by its own test.
@@ -2100,7 +2430,7 @@ static bool FindCandidatePairs(World3d *w, int count)
     {
         const Body3d *body = &BODIES(w)[w->sweep[k].body];
         const float centre = (w->sweep_axis == 0) ? body->position.x : body->position.y;
-        const float reach = Body3d_BoundingRadius(body);
+        const float reach = BodyReach(body); // A matter body's reaches its cells' box
         // A hair wider than the sphere, so rounding can never drop a pair CollidePair's own test would keep.
         w->sweep[k].reach = reach + BROAD_PHASE_MARGIN;
         w->sweep[k].min = centre - w->sweep[k].reach;

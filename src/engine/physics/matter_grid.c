@@ -59,11 +59,31 @@ static void FreeMeshes(MatterGrid *grid)
     grid->quad_count = 0;
 }
 
-// Free a grid's memory (its cells, its face and quad caches and itself); *grid is set to NULL.
+// Free the grid's collision box cache (every chunk's boxes and the per-chunk records); it is rebuilt by the next
+// MatterGrid_ChunkBoxes.
+static void FreeCollision(MatterGrid *grid)
+{
+    if (!grid->collision)
+    {
+        return;
+    }
+    const int chunk_count = MatterGrid_ChunkCount(grid);
+    for (int c = 0; c < chunk_count; c++)
+    {
+        if (grid->collision[c].boxes)
+        {
+            Deallocate((void **)&grid->collision[c].boxes, (size_t)grid->collision[c].capacity * sizeof(MatterCellBox));
+        }
+    }
+    Deallocate((void **)&grid->collision, (size_t)chunk_count * sizeof(MatterChunkBoxes));
+}
+
+// Free a grid's memory (its cells, its face, quad and collision caches and itself); *grid is set to NULL.
 static void FreeGrid(MatterGrid **grid)
 {
     MatterGrid *g = *grid;
     FreeMeshes(g);
+    FreeCollision(g);
     if (g->chunks)
     {
         FreeChunks(&g->chunks, MatterGrid_ChunkCount(g));
@@ -271,18 +291,16 @@ static bool ChunkAllMaterial(const MatterGrid *grid, const MatterChunk *chunk, i
     return true;
 }
 
-// Mark the quads of the chunk holding cell (x, y, z) for remeshing, and, for a cell on a chunk's side, those of the chunk
-// across that side too (whether its faces there are exposed depends on this cell). Nothing before the cache exists.
-static void MarkMeshesDirty(MatterGrid *grid, int x, int y, int z)
+// The chunks whose caches depend on cell (x, y, z): the chunk holding it and, for a cell on a chunk's side, the chunk
+// across that side (whether its faces there are exposed, or its boxes' faces closed, depends on this cell). Written to
+// `out` (at most 4); returns how many.
+static int ChunksOfCell(const MatterGrid *grid, int x, int y, int z, int out[4])
 {
-    if (!grid->meshes)
-    {
-        return;
-    }
     const int chunk[3] = {x >> MATTER_CHUNK_SHIFT, y >> MATTER_CHUNK_SHIFT, z >> MATTER_CHUNK_SHIFT};
     const int local[3] = {x & MATTER_CHUNK_MASK, y & MATTER_CHUNK_MASK, z & MATTER_CHUNK_MASK};
     const int chunks[3] = {grid->chunks_x, grid->chunks_y, grid->chunks_z};
-    grid->meshes[((chunk[2] * grid->chunks_y) + chunk[1]) * grid->chunks_x + chunk[0]].dirty = true;
+    int count = 0;
+    out[count++] = ((chunk[2] * grid->chunks_y) + chunk[1]) * grid->chunks_x + chunk[0];
     for (int a = 0; a < 3; a++)
     {
         int across[3] = {chunk[0], chunk[1], chunk[2]};
@@ -298,7 +316,32 @@ static void MarkMeshesDirty(MatterGrid *grid, int x, int y, int z)
         {
             continue;
         }
-        grid->meshes[((across[2] * grid->chunks_y) + across[1]) * grid->chunks_x + across[0]].dirty = true;
+        out[count++] = ((across[2] * grid->chunks_y) + across[1]) * grid->chunks_x + across[0];
+    }
+    return count;
+}
+
+// Mark the caches that depend on cell (x, y, z) (ChunksOfCell) as dirty: the quads always, and the collision boxes when
+// the cell gained or lost matter (`solidity_changed`; they do not depend on materials). Nothing before a cache exists.
+static void MarkCachesDirty(MatterGrid *grid, int x, int y, int z, bool solidity_changed)
+{
+    const bool collision = solidity_changed && grid->collision;
+    if (!grid->meshes && !collision)
+    {
+        return;
+    }
+    int chunks[4];
+    const int count = ChunksOfCell(grid, x, y, z, chunks);
+    for (int i = 0; i < count; i++)
+    {
+        if (grid->meshes)
+        {
+            grid->meshes[chunks[i]].dirty = true;
+        }
+        if (collision)
+        {
+            grid->collision[chunks[i]].dirty = true;
+        }
     }
 }
 
@@ -346,7 +389,7 @@ bool MatterGrid_SetMaterial(MatterGrid *grid, int x, int y, int z, int material)
     chunk->count = (uint16_t)after;
     grid->solid_count += delta;
     grid->revision++;
-    MarkMeshesDirty(grid, x, y, z);
+    MarkCachesDirty(grid, x, y, z, delta != 0);
     return true;
 }
 
@@ -561,7 +604,8 @@ bool MatterGrid_Trim(MatterGrid *grid)
     {
         return true; // No memory: left as it was (still valid, only roomier)
     }
-    FreeMeshes(grid); // The chunks are laid out afresh, so the quad cache starts over
+    FreeMeshes(grid);    // The chunks are laid out afresh, so the quad cache starts over
+    FreeCollision(grid); // And so does the collision box cache
     FreeChunks(&grid->chunks, MatterGrid_ChunkCount(grid));
     grid->chunks = copy->chunks;
     grid->chunks_x = copy->chunks_x;
@@ -1161,20 +1205,20 @@ int MatterGrid_FitBoxes(const MatterGrid *grid, MatterResampleFn resample, Matte
     return (found == 0 && resample) ? MatterGrid_FitCoarseBoxes(grid, resample, out, capacity) : found;
 }
 
-int MatterGrid_BuildPieces(const MatterGrid *grid, Body3dPiece out_pieces[BODY3D_MAX_PIECES], bool *out_is_hull)
+bool MatterGrid_HullPiece(const MatterGrid *grid, Body3dPiece *out_piece)
 {
-    if (out_is_hull)
-    {
-        *out_is_hull = false;
-    }
-    if (grid->solid_count <= 0)
+    return grid && grid->solid_count > 0 && HullPiece(grid, out_piece);
+}
+
+int MatterGrid_BakePieces(const MatterGrid *grid, Body3dPiece out_pieces[BODY3D_MAX_PIECES])
+{
+    if (!grid || grid->solid_count <= 0)
     {
         return 0;
     }
-    // Boxes when they fit (in any axis order, or on coarser cells close enough to the matter: MatterGrid_FitBoxes),
-    // each a box piece at its centre in the body's axes.
+    // Boxes when they fit, each a box piece at its centre in the body's axes.
     MatterBox boxes[BODY3D_MAX_PIECES];
-    const int box_count = MatterGrid_FitBoxes(grid, MatterGrid_Resample, boxes, BODY3D_MAX_PIECES);
+    const int box_count = MatterGrid_FitBoxes(grid, NULL, boxes, BODY3D_MAX_PIECES);
     for (int i = 0; i < box_count; i++)
     {
         out_pieces[i] = (Body3dPiece){
@@ -1187,16 +1231,8 @@ int MatterGrid_BuildPieces(const MatterGrid *grid, Body3dPiece out_pieces[BODY3D
     {
         return box_count;
     }
-    // Too ragged for boxes: one convex piece.
-    if (!HullPiece(grid, &out_pieces[0]))
-    {
-        return 0;
-    }
-    if (out_is_hull)
-    {
-        *out_is_hull = true;
-    }
-    return 1;
+    // Too ragged for boxes: the one convex piece.
+    return HullPiece(grid, &out_pieces[0]) ? 1 : 0;
 }
 
 // The exposed faces of a FULL chunk whose cells are lo .. hi - 1: only its six sides can have any, and each side is
@@ -1544,6 +1580,172 @@ const MatterQuad *MatterGrid_ChunkQuads(const MatterGrid *grid, int chunk, int *
     return grid->meshes[chunk].quads;
 }
 
+// Whether every cell just beyond face `direction` (MatterFace order) of the box lo .. hi (inclusive, grid cells) holds
+// matter. Beyond the grid's edge there is none, so a face there is open.
+static bool FaceCovered(const MatterGrid *grid, const int lo[3], const int hi[3], int direction)
+{
+    const int axis = direction / 2;
+    const int layer = (direction % 2 == 0) ? hi[axis] + 1 : lo[axis] - 1; // +axis faces are even, -axis odd
+    int from[3] = {lo[0], lo[1], lo[2]}, to[3] = {hi[0], hi[1], hi[2]};
+    from[axis] = to[axis] = layer;
+    for (int z = from[2]; z <= to[2]; z++)
+    {
+        for (int y = from[1]; y <= to[1]; y++)
+        {
+            for (int x = from[0]; x <= to[0]; x++)
+            {
+                if (!MatterGrid_IsSolid(grid, x, y, z))
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// Rebuild the collision boxes of chunk `chunk` into `entry`: the chunk's cells copied to a byte per cell, then covered
+// greedily (the first cell not yet boxed, grown along x, then y, then z while every cell taken in is matter not yet
+// boxed), each box's faces then checked against the cells beyond them. False when memory runs out (the boxes made so
+// far are kept, and the chunk stays dirty).
+static bool BoxChunk(const MatterGrid *grid, int chunk, MatterChunkBoxes *entry)
+{
+    entry->count = 0;
+    const MatterChunk *record = &grid->chunks[chunk];
+    if (record->count == 0)
+    {
+        return true; // EMPTY: no boxes
+    }
+    int first[3];
+    MatterGrid_ChunkFirstCell(grid, chunk, first);
+    const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
+    int size[3];
+    for (int a = 0; a < 3; a++)
+    {
+        size[a] = (first[a] + MATTER_CHUNK_EDGE < dims[a]) ? MATTER_CHUNK_EDGE : dims[a] - first[a];
+    }
+    // The chunk's cells, one byte each (x fastest inside the chunk), cleared as they are boxed.
+    unsigned char left[MATTER_CHUNK_CELLS];
+    for (int z = 0; z < size[2]; z++)
+    {
+        for (int y = 0; y < size[1]; y++)
+        {
+            for (int x = 0; x < size[0]; x++)
+            {
+                left[(((z * size[1]) + y) * size[0]) + x] =
+                    record->bits ? (unsigned char)MatterGrid_CellAt(grid, first[0] + x, first[1] + y, first[2] + z) : 1;
+            }
+        }
+    }
+#define LEFT(x, y, z) left[((((z) * size[1]) + (y)) * size[0]) + (x)]
+    for (int z = 0; z < size[2]; z++)
+    {
+        for (int y = 0; y < size[1]; y++)
+        {
+            for (int x = 0; x < size[0]; x++)
+            {
+                if (!LEFT(x, y, z))
+                {
+                    continue;
+                }
+                // Grow along x (a run), then y (whole runs), then z (whole layers of that rectangle).
+                int hi[3] = {x, y, z};
+                while (hi[0] + 1 < size[0] && LEFT(hi[0] + 1, y, z))
+                {
+                    hi[0]++;
+                }
+                for (bool grows = true; grows && hi[1] + 1 < size[1];)
+                {
+                    for (int i = x; i <= hi[0] && grows; i++)
+                    {
+                        grows = LEFT(i, hi[1] + 1, z) != 0;
+                    }
+                    hi[1] += grows ? 1 : 0;
+                }
+                for (bool grows = true; grows && hi[2] + 1 < size[2];)
+                {
+                    for (int j = y; j <= hi[1] && grows; j++)
+                    {
+                        for (int i = x; i <= hi[0] && grows; i++)
+                        {
+                            grows = LEFT(i, j, hi[2] + 1) != 0;
+                        }
+                    }
+                    hi[2] += grows ? 1 : 0;
+                }
+                for (int k = z; k <= hi[2]; k++)
+                {
+                    for (int j = y; j <= hi[1]; j++)
+                    {
+                        for (int i = x; i <= hi[0]; i++)
+                        {
+                            LEFT(i, j, k) = 0;
+                        }
+                    }
+                }
+                // Store it, growing the list by doubling.
+                if (entry->count == entry->capacity)
+                {
+                    const int grown = (entry->capacity > 0) ? entry->capacity * 2 : 8;
+                    MatterCellBox *boxes = (MatterCellBox *)TryAllocateBytes((size_t)grown * sizeof(MatterCellBox));
+                    if (!boxes)
+                    {
+                        return false;
+                    }
+                    if (entry->boxes)
+                    {
+                        MemoryCopy(boxes, entry->boxes, (size_t)entry->count * sizeof(MatterCellBox));
+                        Deallocate((void **)&entry->boxes, (size_t)entry->capacity * sizeof(MatterCellBox));
+                    }
+                    entry->boxes = boxes;
+                    entry->capacity = grown;
+                }
+                MatterCellBox *box = &entry->boxes[entry->count++];
+                *box = (MatterCellBox){.lo = {(uint8_t)x, (uint8_t)y, (uint8_t)z},
+                                       .hi = {(uint8_t)hi[0], (uint8_t)hi[1], (uint8_t)hi[2]}};
+                const int glo[3] = {first[0] + x, first[1] + y, first[2] + z};
+                const int ghi[3] = {first[0] + hi[0], first[1] + hi[1], first[2] + hi[2]};
+                for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)
+                {
+                    box->closed |= FaceCovered(grid, glo, ghi, d) ? (uint8_t)(1u << d) : 0u;
+                }
+            }
+        }
+    }
+#undef LEFT
+    return true;
+}
+
+const MatterCellBox *MatterGrid_ChunkBoxes(MatterGrid *grid, int chunk, int *out_count)
+{
+    *out_count = 0;
+    const int chunk_count = MatterGrid_ChunkCount(grid);
+    if (chunk < 0 || chunk >= chunk_count || grid->chunks[chunk].count == 0)
+    {
+        return NULL;
+    }
+    if (!grid->collision)
+    {
+        // First use: every chunk starts dirty.
+        grid->collision = (MatterChunkBoxes *)TryAllocateBytes((size_t)chunk_count * sizeof(MatterChunkBoxes));
+        if (!grid->collision)
+        {
+            return NULL;
+        }
+        for (int c = 0; c < chunk_count; c++)
+        {
+            grid->collision[c].dirty = true;
+        }
+    }
+    MatterChunkBoxes *entry = &grid->collision[chunk];
+    if (entry->dirty)
+    {
+        entry->dirty = !BoxChunk(grid, chunk, entry);
+    }
+    *out_count = entry->count;
+    return entry->count > 0 ? entry->boxes : NULL;
+}
+
 bool MatterGrid_WantsCollect(void)
 {
     // Worth it once the store has grown well past what was held after the last collection (splits and resamples leave
@@ -1781,26 +1983,50 @@ bool MatterGrid_Verify(void)
     // A full box is one box piece of the right size; the exposed faces of a 2 x 1 x 1 block are its 10 outer faces.
     MatterGrid *block = VerifyGrid(3, 2, 2, 0.1f, FillAll, &id_a);
     Body3dPiece pieces[BODY3D_MAX_PIECES];
-    bool is_hull = true;
-    failures += (!block || MatterGrid_BuildPieces(block, pieces, &is_hull) != 1 || is_hull ||
-                 pieces[0].shape != BODY3D_SHAPE_BOX || fabsf(pieces[0].half_extents.x - 0.15f) > 1e-5f ||
-                 fabsf(pieces[0].offset.x - 0.15f) > 1e-5f);
+    failures += (!block || MatterGrid_BakePieces(block, pieces) != 1 || pieces[0].shape != BODY3D_SHAPE_BOX ||
+                 fabsf(pieces[0].half_extents.x - 0.15f) > 1e-5f || fabsf(pieces[0].offset.x - 0.15f) > 1e-5f);
+    // Its collision boxes: one chunk, one box, no face closed (every face is on the grid's edge).
+    int block_boxes = 0;
+    const MatterCellBox *block_box = block ? MatterGrid_ChunkBoxes(block, 0, &block_boxes) : NULL;
+    failures += (block_boxes != 1 || !block_box || block_box->hi[0] != 2 || block_box->closed != 0);
     MatterGrid *pair = VerifyGrid(2, 1, 1, 0.1f, FillAll, &id_b);
     int face_count = 0;
     failures += (!pair || MatterGrid_Faces(pair, &face_count) == NULL || face_count != 10);
     MatterGrid_Release(id_b);
     MatterGrid_Release(id_a);
 
-    // A ragged shape (a 6 x 6 x 6 checkerboard) needs 108 boxes, more than BODY3D_MAX_PIECES (and coarse cells get every
-    // cell wrong), so it becomes one convex piece.
+    // A ragged shape (a 6 x 6 x 6 checkerboard) needs 108 boxes, more than BODY3D_MAX_PIECES, so it bakes to one convex
+    // piece (as every matter body's own piece is).
     MatterGrid *ragged = VerifyGrid(6, 6, 6, 0.1f, FillChecker, &id_a);
-    failures += (!ragged || MatterGrid_BuildPieces(ragged, pieces, &is_hull) != 1 || !is_hull ||
-                 pieces[0].shape != BODY3D_SHAPE_CONVEX);
+    failures += (!ragged || MatterGrid_BakePieces(ragged, pieces) != 1 || pieces[0].shape != BODY3D_SHAPE_CONVEX);
+    failures += (!ragged || !MatterGrid_HullPiece(ragged, &pieces[0]) || pieces[0].shape != BODY3D_SHAPE_CONVEX);
+    MatterGrid_Release(id_a);
+
+    // Collision boxes across chunks: a full 20 x 1 x 1 row is two chunks' boxes (16 cells, then 4), the faces where they
+    // meet closed (matter beyond them) and the rest open. Emptying cell 17 splits the second chunk's matter into two
+    // boxes and leaves the first chunk alone (its +x face still closed by cell 16); emptying cell 16, just across the
+    // first chunk's side, boxes the first chunk again with that face open.
+    MatterGrid *strip = VerifyGrid(20, 1, 1, 0.1f, FillAll, &id_a);
+    int first_count = 0, second_count = 0;
+    const MatterCellBox *first_boxes = strip ? MatterGrid_ChunkBoxes(strip, 0, &first_count) : NULL;
+    const MatterCellBox *second_boxes = strip ? MatterGrid_ChunkBoxes(strip, 1, &second_count) : NULL;
+    failures += (first_count != 1 || second_count != 1 || !first_boxes || !second_boxes ||
+                 first_boxes[0].hi[0] != 15 || first_boxes[0].closed != 1u || second_boxes[0].hi[0] != 3 ||
+                 second_boxes[0].closed != 2u);
+    if (strip)
+    {
+        MatterGrid_Set(strip, 17, 0, 0, false);
+        second_boxes = MatterGrid_ChunkBoxes(strip, 1, &second_count);
+        first_boxes = MatterGrid_ChunkBoxes(strip, 0, &first_count);
+        failures += (second_count != 2 || first_count != 1 || first_boxes[0].closed != 1u);
+        MatterGrid_Set(strip, 16, 0, 0, false); // Cell 16 is across chunk 0's +x side: chunk 0 is boxed again, face open
+        first_boxes = MatterGrid_ChunkBoxes(strip, 0, &first_count);
+        failures += (first_count != 1 || first_boxes[0].closed != 0u);
+    }
     MatterGrid_Release(id_a);
 
     // A slab with a round hole. Within MAX_COLLIDER_PIECES (8) boxes its own cells are too many, so coarser cells are
-    // boxed instead, with the hole still open (no box covers the slab's centre, 0.8, 0.8). Within a matter body's
-    // BODY3D_MAX_PIECES its own cells fit as they are: more than 8 exact boxes, the hole open.
+    // boxed instead, with the hole still open (no box covers the slab's centre, 0.8, 0.8).
     MatterGrid *holed = VerifyGrid(16, 16, 2, 0.1f, FillRoundHole, &id_a);
     MatterBox holed_boxes[BODY3D_MAX_PIECES];
     failures += (!holed || BoxesInAnyOrder(holed, holed_boxes, MAX_COLLIDER_PIECES) != 0);
@@ -1810,14 +2036,6 @@ bool MatterGrid_Verify(void)
     {
         const MatterBox *box = &holed_boxes[i];
         failures += (box->low.x < 0.8f && box->high.x > 0.8f && box->low.y < 0.8f && box->high.y > 0.8f);
-    }
-    const int holed_count = holed ? MatterGrid_BuildPieces(holed, pieces, &is_hull) : 0;
-    failures += (holed_count <= MAX_COLLIDER_PIECES || is_hull);
-    for (int i = 0; !is_hull && i < holed_count; i++)
-    {
-        const Vector3d near = VectorDiff_3d(pieces[i].offset, pieces[i].half_extents);
-        const Vector3d far = VectorSum_3d(pieces[i].offset, pieces[i].half_extents);
-        failures += (near.x < 0.8f && far.x > 0.8f && near.y < 0.8f && far.y > 0.8f);
     }
     MatterGrid_Release(id_a);
 

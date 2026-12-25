@@ -16,7 +16,11 @@ MATTER BODY MODULE (implementation)
 // Tolerance when a length divided by a cell size is rounded up to whole cells (as matter_grid.c).
 #define MATTER_CEIL_TOLERANCE 1e-3f
 
-bool MatterBody_Rebuild(Body3d *body)
+// Remake `body` from its cells: its own settings again, with its pieces from the cells and the mass from the matter (a
+// body of mass 0 stays static; the mass is derived, not edited). The pieces are the hull for a matter body (it collides
+// by its cells), or, when `bake`, the pieces it keeps as an ordinary body (MatterGrid_BakePieces). False (the body
+// unchanged) without matter or when the body cannot be made.
+static bool RemakeFromCells(Body3d *body, bool bake)
 {
     if (!body || body->id == INVALID_ENTITY_ID)
     {
@@ -28,10 +32,8 @@ bool MatterBody_Rebuild(Body3d *body)
     {
         return false;
     }
-    // The body's own settings again, with the collider from the cells and the mass from the matter (a body of mass 0
-    // stays static; the mass is derived, not edited).
     Body3dParams params = Body3d_ParamsOf(body);
-    params.piece_count = MatterGrid_BuildPieces(grid, params.pieces, NULL);
+    params.piece_count = bake ? MatterGrid_BakePieces(grid, params.pieces) : (MatterGrid_HullPiece(grid, &params.pieces[0]) ? 1 : 0);
     if (params.piece_count == 0)
     {
         return false;
@@ -61,6 +63,11 @@ bool MatterBody_Rebuild(Body3d *body)
     World3d_ApplyAttachedComponents(&made); // Its components shape it again as they did (a locked portal stays held)
     *body = made;                           // Awake (Body3d_Make makes an awake body)
     return true;
+}
+
+bool MatterBody_Rebuild(Body3d *body)
+{
+    return RemakeFromCells(body, false);
 }
 
 bool MatterBody_Convert(EntityId id, float cell_size)
@@ -190,12 +197,19 @@ void MatterBody_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip, f
 
 bool MatterBody_BakeToPieces(EntityId id)
 {
-    const MatterComponent *matter = World3d_BodyOfId(id, NULL) ? EntityRegistry_GetMatter(id) : NULL;
+    Body3d *body = World3d_BodyOfId(id, NULL);
+    const MatterComponent *matter = body ? EntityRegistry_GetMatter(id) : NULL;
     if (!matter)
     {
         return false;
     }
-    // The derived pieces already are the body's pieces and stay. The grid had one owner, so it is freed now.
+    // A matter body's piece is only its hull: it is first given the pieces it keeps (boxes when they fit), with the
+    // cells' mass. Then the matter goes; the grid had one owner, so it is freed now.
+    if (!RemakeFromCells(body, true))
+    {
+        return false;
+    }
+    matter = EntityRegistry_GetMatter(id); // Fetched again: remaking may have moved the component store
     const MatterGridId grid = matter->grid;
     EntityRegistry_RemoveMatter(id);
     MatterGrid_Release(grid);
