@@ -492,8 +492,11 @@ static int FragmentRemoved(const MatterGrid *taken, const Substance *substance, 
 // ---- Survivor connectivity ------------------------------------------------------------------------------------------
 // Removing cells can only split the survivors through the hole: every piece cut off must touch a removed cell. So the
 // survivors touching the hole (the SEEDS) decide it. When one flood fill from any seed reaches all the others, nothing
-// was cut off, and the fill stops there (usually after a few cells around the hole); only a real split costs a full
-// labelling of the grid.
+// was cut off, and the fill stops there. It is kept to a box MATTER_SEED_CHECK_MARGIN cells round the seeds, with scratch
+// the size of that box. When the seeds do not all meet there, the break has usually cut a few chips off, which the same
+// box settles (SplitNearHole). Only when it cannot (the object may join up beyond the box) does a fill over the whole
+// grid decide, and a split it finds then costs a full labelling of the grid.
+#define MATTER_SEED_CHECK_MARGIN 2
 
 // Mark in `seeds` (one byte per cell of `seed_box`, the work box grown by one) every surviving matter cell with a face
 // neighbour in `removed` (the work box's marks). Returns the count; *first receives one seed's grid index.
@@ -528,16 +531,17 @@ static int MarkSeeds(const MatterGrid *grid, const CellBox *work, const unsigned
     return count;
 }
 
-// Whether every seed is face-connected to the seed at grid index `first` through the grid's matter: 1 yes, 0 no (the
-// survivors have split), -1 out of memory. A breadth-first flood fill over the whole grid that stops as soon as it has
-// met all `seed_count` seeds. Visited cells are kept as one bit each (an eighth of a byte per cell, cleared up front).
-static int SeedsConnected(const MatterGrid *grid, const CellBox *seed_box, const unsigned char *seeds, int seed_count,
-                          int first)
+// Whether every seed is face-connected to the seed at grid index `first` through the grid's matter inside `region`
+// (a box of the grid): 1 yes, 0 not within the region (the survivors may have split, or join only further out), -1 out
+// of memory. A breadth-first flood fill over the region's matter that stops as soon as it has met all `seed_count`
+// seeds. The scratch (a visited bit and a queue entry per region cell) is sized to the region, not the grid.
+static int SeedsConnected(const MatterGrid *grid, const CellBox *region, const CellBox *seed_box,
+                          const unsigned char *seeds, int seed_count, int first)
 {
-    const int cell_count = MatterGrid_CellCount(grid);
+    const int cell_count = BoxCellCount(region);
     const size_t visited_bytes = ((size_t)cell_count + 7u) / 8u;
-    unsigned char *visited = (unsigned char *)TryAllocateBytes(visited_bytes);
-    // The queue may in the worst case hold every cell; the memory is only touched as far as the fill gets.
+    unsigned char *visited = (unsigned char *)TryAllocateBytes(visited_bytes); // Zeroed: nothing visited
+    // The queue may in the worst case hold every region cell; the memory is only touched as far as the fill gets.
     int *queue = visited ? (int *)TryAllocateBytes((size_t)cell_count * sizeof(int)) : NULL;
     if (!queue)
     {
@@ -547,23 +551,28 @@ static int SeedsConnected(const MatterGrid *grid, const CellBox *seed_box, const
         }
         return -1;
     }
-    MemorySet(visited, 0, visited_bytes);
-    // Bit `index & 7` of byte `index >> 3` marks cell `index` as visited.
-    visited[first >> 3] |= (unsigned char)(1u << (first & 7));
-    queue[0] = first;
+    // Queue entries and visited bits are region-local indices (BoxIndex); bit `i & 7` of byte `i >> 3` marks cell i.
+    int fx, fy, fz;
+    CellCoords(grid, first, &fx, &fy, &fz);
+    const int start = BoxIndex(region, fx, fy, fz);
+    visited[start >> 3] |= (unsigned char)(1u << (start & 7));
+    queue[0] = start;
     int head = 0, tail = 1, found = 1;
     while (head < tail && found < seed_count)
     {
-        int x, y, z;
-        CellCoords(grid, queue[head++], &x, &y, &z);
+        // The region-local index back to grid coordinates.
+        const int index = queue[head++];
+        const int x = region->lo[0] + (index % region->dim[0]);
+        const int y = region->lo[1] + ((index / region->dim[0]) % region->dim[1]);
+        const int z = region->lo[2] + (index / (region->dim[0] * region->dim[1]));
         for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)
         {
             const int nx = x + kFaceStep[d][0], ny = y + kFaceStep[d][1], nz = z + kFaceStep[d][2];
-            if (!MatterGrid_IsSolid(grid, nx, ny, nz))
+            if (!BoxContains(region, nx, ny, nz) || !MatterGrid_CellAt(grid, nx, ny, nz))
             {
                 continue;
             }
-            const int next = MatterGrid_Index(grid, nx, ny, nz);
+            const int next = BoxIndex(region, nx, ny, nz);
             const unsigned char bit = (unsigned char)(1u << (next & 7));
             if (visited[next >> 3] & bit)
             {
@@ -581,7 +590,6 @@ static int SeedsConnected(const MatterGrid *grid, const CellBox *seed_box, const
     Deallocate((void **)&visited, visited_bytes);
     return (found >= seed_count) ? 1 : 0;
 }
-
 // The survivors have (or may have) split: label the whole grid's groups; the largest stays, any other becomes an object
 // or particles through the sink and leaves the grid.
 static void SplitSurvivors(MatterGrid *grid, const MatterBreakSink *sink)
@@ -613,6 +621,147 @@ static void SplitSurvivors(MatterGrid *grid, const MatterBreakSink *sink)
         }
     }
     Deallocate((void **)&labels, (size_t)cell_count * sizeof(int));
+}
+
+// The survivors near the hole have split: settle it inside the box `near` alone when that is enough, instead of labelling
+// the whole grid. The box's matter is labelled into face-connected groups (a flood fill kept to the box). A group that
+// reaches a side of the box inside the grid is OPEN (it may go on beyond); one that does not lies wholly in the box, so
+// nothing outside can join it. With one open group (the rest of the object), every other group was cut off by the
+// break: unless one is as large as the open group's part in the box (then the largest is not known), they are cut out
+// through a copy of the box (SplitRegions: objects or particles, as SplitSurvivors would) and leave the grid. With no
+// open group the object lies wholly in the box and its largest group stays. With two or more open groups they may join
+// beyond the box, so only the whole grid can tell. Returns 1 when it was settled here, 0 when the whole grid must
+// decide, -1 when memory runs out.
+static int SplitNearHole(MatterGrid *grid, const CellBox *near, const MatterBreakSink *sink)
+{
+    const int cell_count = BoxCellCount(near);
+    int *labels = (int *)TryAllocateBytes((size_t)cell_count * sizeof(int)); // Zeroed: unlabelled
+    int *queue = labels ? (int *)TryAllocateBytes((size_t)cell_count * sizeof(int)) : NULL;
+    if (!queue)
+    {
+        if (labels)
+        {
+            Deallocate((void **)&labels, (size_t)cell_count * sizeof(int));
+        }
+        return -1;
+    }
+    const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
+    // A side of the box is inside the grid (matter may go on through it) when the box stops short of the grid's edge.
+    const bool open_low[3] = {near->lo[0] > 0, near->lo[1] > 0, near->lo[2] > 0};
+    const bool open_high[3] = {near->hi[0] < dims[0] - 1, near->hi[1] < dims[1] - 1, near->hi[2] < dims[2] - 1};
+    int label_count = 0, open_count = 0, open_label = 0, open_size = 0, largest = 0, largest_size = 0;
+    int closed_largest = 0;
+    for (int z = near->lo[2]; z <= near->hi[2]; z++)
+    {
+        for (int y = near->lo[1]; y <= near->hi[1]; y++)
+        {
+            for (int x = near->lo[0]; x <= near->hi[0]; x++)
+            {
+                const int start = BoxIndex(near, x, y, z);
+                if (labels[start] != 0 || !MatterGrid_CellAt(grid, x, y, z))
+                {
+                    continue;
+                }
+                // A new group: flood it within the box, counting its cells and whether it reaches an open side.
+                const int label = ++label_count;
+                labels[start] = label;
+                queue[0] = start;
+                int head = 0, tail = 1;
+                bool open = false;
+                while (head < tail)
+                {
+                    const int index = queue[head++];
+                    const int c[3] = {near->lo[0] + (index % near->dim[0]), near->lo[1] + ((index / near->dim[0]) % near->dim[1]),
+                                      near->lo[2] + (index / (near->dim[0] * near->dim[1]))};
+                    for (int a = 0; a < 3 && !open; a++)
+                    {
+                        open = (c[a] == near->lo[a] && open_low[a]) || (c[a] == near->hi[a] && open_high[a]);
+                    }
+                    for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)
+                    {
+                        const int nx = c[0] + kFaceStep[d][0], ny = c[1] + kFaceStep[d][1], nz = c[2] + kFaceStep[d][2];
+                        if (!BoxContains(near, nx, ny, nz) || !MatterGrid_CellAt(grid, nx, ny, nz))
+                        {
+                            continue;
+                        }
+                        const int next = BoxIndex(near, nx, ny, nz);
+                        if (labels[next] == 0)
+                        {
+                            labels[next] = label;
+                            queue[tail++] = next;
+                        }
+                    }
+                }
+                if (open)
+                {
+                    open_count++;
+                    open_label = label;
+                    open_size = tail;
+                }
+                else if (tail > closed_largest)
+                {
+                    closed_largest = tail;
+                }
+                if (tail > largest_size)
+                {
+                    largest = label;
+                    largest_size = tail;
+                }
+            }
+        }
+    }
+    Deallocate((void **)&queue, (size_t)cell_count * sizeof(int));
+    // Which group stays, or whether the whole grid must decide.
+    int keep = 0;
+    if (open_count == 1 && closed_largest < open_size)
+    {
+        keep = open_label;
+    }
+    else if (open_count == 0)
+    {
+        keep = largest;
+    }
+    if (keep == 0)
+    {
+        Deallocate((void **)&labels, (size_t)cell_count * sizeof(int));
+        return 0;
+    }
+    // The cut-off groups as a grid of their own, the size of the box and on the parent's lattice (so the sink places
+    // what it makes where the cells were), labelled as in the box with the kept group left out. They leave the parent.
+    const float s = grid->cell_size;
+    const Vector3d origin = {grid->origin.x + (s * (float)near->lo[0]), grid->origin.y + (s * (float)near->lo[1]),
+                             grid->origin.z + (s * (float)near->lo[2])};
+    const MatterGridId cut_id = MatterGrid_Create(near->dim[0], near->dim[1], near->dim[2], s, origin);
+    MatterGrid *cut = MatterGrid_Get(cut_id);
+    if (!cut)
+    {
+        Deallocate((void **)&labels, (size_t)cell_count * sizeof(int));
+        return -1;
+    }
+    for (int z = near->lo[2]; z <= near->hi[2]; z++)
+    {
+        for (int y = near->lo[1]; y <= near->hi[1]; y++)
+        {
+            for (int x = near->lo[0]; x <= near->hi[0]; x++)
+            {
+                int *label = &labels[BoxIndex(near, x, y, z)];
+                if (*label == keep)
+                {
+                    *label = 0;
+                }
+                else if (*label > 0)
+                {
+                    MatterGrid_SetMaterial(cut, x - near->lo[0], y - near->lo[1], z - near->lo[2],
+                                           MatterGrid_MaterialAt(grid, x, y, z));
+                    MatterGrid_Set(grid, x, y, z, false);
+                }
+            }
+        }
+    }
+    SplitRegions(cut, labels, label_count, false, 0.0f, 0, sink, NULL, NULL);
+    MatterGrid_Release(cut_id);
+    Deallocate((void **)&labels, (size_t)cell_count * sizeof(int));
+    return 1;
 }
 
 const Substance *MatterBreak_StruckSubstance(const MatterGrid *grid, const MatterPalette *palette, Vector3d point)
@@ -744,7 +893,31 @@ int MatterBreak_Apply(MatterGrid *grid, const MatterPalette *palette, Vector3d c
             MemorySet(seeds, 0, (size_t)seed_cells);
             int first = -1;
             const int seed_count = MarkSeeds(grid, &work, removed, &seed_box, seeds, &first);
-            connected = (seed_count > 1) ? SeedsConnected(grid, &seed_box, seeds, seed_count, first) : 1;
+            if (seed_count > 1)
+            {
+                // Round the hole first: seeds that meet inside a box a few cells wider than it are connected (a path
+                // there is a path in the grid), which is nearly always so and cheap. Only otherwise does the whole grid
+                // decide (a real split, or matter that joins only the long way round).
+                const CellBox near = GrowBox(&seed_box, MATTER_SEED_CHECK_MARGIN, grid);
+                connected = SeedsConnected(grid, &near, &seed_box, seeds, seed_count, first);
+                // Not joined round the hole: usually a few chips cut off, settled inside the same box.
+                if (connected == 0 && SplitNearHole(grid, &near, sink) == 1)
+                {
+                    connected = 1;
+                }
+                const bool whole = near.dim[0] == grid->dim_x && near.dim[1] == grid->dim_y && near.dim[2] == grid->dim_z;
+                if (connected == 0 && !whole)
+                {
+                    const CellBox all = {.lo = {0, 0, 0},
+                                         .hi = {grid->dim_x - 1, grid->dim_y - 1, grid->dim_z - 1},
+                                         .dim = {grid->dim_x, grid->dim_y, grid->dim_z}};
+                    connected = SeedsConnected(grid, &all, &seed_box, seeds, seed_count, first);
+                }
+            }
+            else
+            {
+                connected = 1;
+            }
             Deallocate((void **)&seeds, (size_t)seed_cells);
         }
         if (connected != 1)

@@ -370,7 +370,6 @@ typedef enum BreakStage
     STAGE_TRIM,     // MatterGrid_Trim
     STAGE_COLLIDER, // CellCollider: the hull and the changed chunks' collision boxes
     STAGE_MASS,     // Matter_MassProperties
-    STAGE_ISLANDS,  // 2D only: the island count before tracing the outline (a full MatterGrid_LabelIslands)
     STAGE_BODY,     // 3D only: Body3d_MakeInPlace from the pieces and the cells' mass
     STAGE_QUADS,    // MatterGrid_UpdateQuads (the drawing's remesh of the changed chunks)
     STAGE_COUNT
@@ -426,15 +425,6 @@ static void TimeBreakPath(const BenchCase *bench, const char *label, int breaks,
         took[STAGE_MASS] = GetTime() - start;
         if (grid->dim_z == 1)
         {
-            const size_t label_bytes = (size_t)MatterGrid_CellCount(grid) * sizeof(int);
-            start = GetTime();
-            int *labels = (int *)TryAllocateBytes(label_bytes);
-            if (labels)
-            {
-                MatterGrid_LabelIslands(grid, labels);
-                Deallocate((void **)&labels, label_bytes);
-            }
-            took[STAGE_ISLANDS] = GetTime() - start;
             start = GetTime();
             pieces = CellCollider(grid, NULL); // The collision boxes, counted as the pieces
             took[STAGE_COLLIDER] = GetTime() - start;
@@ -475,10 +465,10 @@ static void TimeBreakPath(const BenchCase *bench, const char *label, int breaks,
         stage[s] = (stage[s] * 1000.0) / breaks;
         whole += stage[s];
     }
-    BenchPrint("MATTER BENCH: %-14s %-8s break %.2f, trim %.2f, collider %.2f, mass %.2f, islands %.2f, body %.2f, "
+    BenchPrint("MATTER BENCH: %-14s %-8s break %.2f, trim %.2f, collider %.2f, mass %.2f, body %.2f, "
                "quads %.2f = %.2f ms a break (slowest %.2f; %d pieces at the end)\n",
                bench->name, label, stage[STAGE_BREAK], stage[STAGE_TRIM], stage[STAGE_COLLIDER], stage[STAGE_MASS],
-               stage[STAGE_ISLANDS], stage[STAGE_BODY], stage[STAGE_QUADS], whole, slowest * 1000.0, pieces);
+               stage[STAGE_BODY], stage[STAGE_QUADS], whole, slowest * 1000.0, pieces);
     MatterGrid_Release(id);
 }
 

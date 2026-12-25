@@ -280,9 +280,11 @@ static void ApplyCellInertia(Newtonoid2d *entity, const MatterMass *cells)
 }
 
 // Remake `entity` from its cells (see MatterEntity_Rebuild): its collider is the hull for a matter entity (it collides by
-// its cells), or, when `bake`, the pieces it keeps as an ordinary entity (SetBakedPieces). False (the entity unchanged)
-// without matter or when it cannot be reshaped.
-static bool RebuildFromCells(struct World2d *world, Newtonoid2d *entity, bool bake)
+// its cells), or, when `bake`, the pieces it keeps as an ordinary entity (SetBakedPieces). `one_group` says the cells
+// are known to be one face-connected group (after a break: the survivors were split and the largest kept; a debris
+// entity is one group), so the island count (a labelling of the whole grid) before tracing the outline is skipped.
+// False (the entity unchanged) without matter or when it cannot be reshaped.
+static bool RebuildFromCells(struct World2d *world, Newtonoid2d *entity, bool bake, bool one_group)
 {
     const MatterComponent *matter = entity ? EntityRegistry_GetMatter(entity->id) : NULL;
     MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
@@ -308,7 +310,7 @@ static bool RebuildFromCells(struct World2d *world, Newtonoid2d *entity, bool ba
                                                       VectorScale_2d(entity->local_axis_y, centre.y)));
     // The look: the traced boundary of a single group of cells, else (several groups, or too many corners) the hull.
     Vector2d outline[MAX_SHAPE_VERTICES];
-    int outline_count = (IslandCount(grid) == 1) ? TraceOutline(grid, outline, MAX_SHAPE_VERTICES) : 0;
+    int outline_count = (one_group || IslandCount(grid) == 1) ? TraceOutline(grid, outline, MAX_SHAPE_VERTICES) : 0;
     if (outline_count < 3)
     {
         outline_count = HullOfCells(grid, outline);
@@ -339,7 +341,7 @@ static bool RebuildFromCells(struct World2d *world, Newtonoid2d *entity, bool ba
 
 bool MatterEntity_Rebuild(struct World2d *world, Newtonoid2d *entity)
 {
-    return RebuildFromCells(world, entity, false);
+    return RebuildFromCells(world, entity, false, false);
 }
 
 bool MatterEntity_RefreshMass(Newtonoid2d *entity)
@@ -440,7 +442,7 @@ bool MatterEntity_BakeToPieces(EntityId id)
     }
     // A matter entity's collider is only its hull: it is first given the pieces it keeps (boxes when they fit), with
     // the cells' mass. Then the matter goes (the outline stays the entity's own); the grid had one owner.
-    if (!RebuildFromCells(world, entity, true))
+    if (!RebuildFromCells(world, entity, true, false))
     {
         return false;
     }
@@ -671,7 +673,7 @@ static EntityId EntityBreak_Spawn(void *context, MatterGridId cells, float kick)
     // Its cells (the grid is the component's from here), its look, then everything derived from the cells.
     const MatterComponent component = {.grid = cells, .palette = b->palette, .break_count = b->break_count};
     Newtonoid2d *entity = EntityRegistry_AttachMatter(id, &component) ? Universe_GetEntityByID(&G_Universe, id, NULL) : NULL;
-    if (!entity || !MatterEntity_Rebuild(b->world, entity))
+    if (!entity || !RebuildFromCells(b->world, entity, false, true)) // A debris entity's cells are one group
     {
         EntityRegistry_RemoveMatter(id); // The grid goes back to the break, which frees it
         EnqueueDeleteEntity(id);
@@ -764,7 +766,7 @@ int MatterEntity_RemoveInRadius(struct World2d *world, EntityId id, Vector2d cen
     {
         MatterGrid_Trim(grid);
         Newtonoid2d *rebuilt = MatterEntity_Get(id, NULL);
-        if (!rebuilt || !MatterEntity_Rebuild(world, rebuilt))
+        if (!rebuilt || !RebuildFromCells(world, rebuilt, false, true)) // The break kept the survivors as one group
         {
             LOG_WARN("MATTER: entity %d could not be rebuilt after a break\n", id);
         }
