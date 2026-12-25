@@ -71,6 +71,10 @@ bool MatterBody_SetCellSize(EntityId id, float cell_size);
 // changed (0: none, no such matter body, or a material past its palette).
 int MatterBody_PaintAt(EntityId id, Vector3d point, Vector3d direction, float radius_cells, float depth_cells,
                        int material, bool surface_only);
+// The surface where a contact at the world-local `point` touches `body`: the grip and bounce multipliers of the matter
+// cell nearest the point (MatterBreak_StruckSubstance), so its friction and restitution there are its own times these.
+// 1 and 1 for a body that is not matter.
+void MatterBody_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip, float *out_bounce);
 // Knock matter off the body `id` of the 3D world `world`: every cell whose centre lies within `radius` of `centre`
 // (world-local) goes, the edge roughened deterministically from the cell's index by the substance's brittleness
 // (a brittle edge is ragged, so a scene replays the same), then cells the break leaves hanging loose by the substance's

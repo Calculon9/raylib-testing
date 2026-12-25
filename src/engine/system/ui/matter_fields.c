@@ -33,7 +33,9 @@ typedef enum MatterField
     MATTER_FIELD_MATERIAL_CELLS, // Read-only: the active material's cells, "N cells"
     MATTER_FIELD_LOOK_TEXTURE,   // The active material's look: its texture path ("" for none; "@cell:edge" etc.)
     MATTER_FIELD_LOOK_COLOUR,    // Its colour (text; "" for the object's fill colour)
-    MATTER_FIELD_LOOK_VARIETY    // Its per-cell brightness variety, 0 .. MATTER_MAX_VARIETY
+    MATTER_FIELD_LOOK_VARIETY,   // Its per-cell brightness variety, 0 .. MATTER_MAX_VARIETY
+    MATTER_FIELD_GRIP,           // Substance: friction multiplier at contacts on its cells
+    MATTER_FIELD_BOUNCE          // Substance: restitution multiplier at contacts on its cells
 } MatterField;
 // The cell size the next CONVERT uses (panel state, kept across selections).
 static float s_new_cell_size = MATTER_DEFAULT_CELL_SIZE;
@@ -172,17 +174,21 @@ static BindingValue MatterFields_Query(int key)
     case MATTER_FIELD_LOOK_VARIETY:
         return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.looks[ActiveIn(&matter->palette) - 1].variety};
     case MATTER_FIELD_DENSITY:
-        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[0].density};
+        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[ActiveIn(&matter->palette) - 1].density};
     case MATTER_FIELD_HARDNESS:
-        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[0].hardness};
+        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[ActiveIn(&matter->palette) - 1].hardness};
     case MATTER_FIELD_BRITTLENESS:
-        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[0].brittleness};
+        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[ActiveIn(&matter->palette) - 1].brittleness};
     case MATTER_FIELD_COHESION:
-        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[0].cohesion};
+        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[ActiveIn(&matter->palette) - 1].cohesion};
     case MATTER_FIELD_MELTING_POINT:
-        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[0].melting_point};
+        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[ActiveIn(&matter->palette) - 1].melting_point};
     case MATTER_FIELD_VARIATION:
-        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[0].variation};
+        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[ActiveIn(&matter->palette) - 1].variation};
+    case MATTER_FIELD_GRIP:
+        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[ActiveIn(&matter->palette) - 1].grip};
+    case MATTER_FIELD_BOUNCE:
+        return (BindingValue){.type = BIND_FLOAT, .as.f = matter->palette.entries[ActiveIn(&matter->palette) - 1].bounce};
     default:
         return (BindingValue){.type = BIND_NONE};
     }
@@ -318,6 +324,12 @@ static bool MatterFields_Write(int key, BindingValue value)
     case MATTER_FIELD_VARIATION:
         substance.variation = value.as.f;
         break;
+    case MATTER_FIELD_GRIP:
+        substance.grip = value.as.f;
+        break;
+    case MATTER_FIELD_BOUNCE:
+        substance.bounce = value.as.f;
+        break;
     default:
         return false;
     }
@@ -351,6 +363,8 @@ UIBinding MatterFields_ResolveBinding(const char *binding_string)
         {"sm.matter.look_texture", MATTER_FIELD_LOOK_TEXTURE, BIND_STRING},
         {"sm.matter.look_colour", MATTER_FIELD_LOOK_COLOUR, BIND_STRING},
         {"sm.matter.look_variety", MATTER_FIELD_LOOK_VARIETY, BIND_FLOAT},
+        {"sm.matter.grip", MATTER_FIELD_GRIP, BIND_FLOAT},
+        {"sm.matter.bounce", MATTER_FIELD_BOUNCE, BIND_FLOAT},
     };
     for (size_t i = 0; binding_string && i < sizeof bindings / sizeof bindings[0]; i++)
     {

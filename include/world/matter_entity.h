@@ -63,6 +63,10 @@ bool MatterEntity_SetCellSize(EntityId id, float cell_size);
 // turning point follow the densities) when any cell changed. With `surface_only` only the cells on the outline's edge are
 // painted (MatterGrid_PaintSphere). Returns the cells changed.
 int MatterEntity_PaintAt(EntityId id, Vector2d point, float radius_cells, int material, bool surface_only);
+// The surface where a contact at the world-frame `point` touches `entity`: the grip and bounce multipliers of the matter
+// cell nearest the point (MatterBreak_StruckSubstance), as a 3D body's (MatterBody_SurfaceAt). 1 and 1 for an entity
+// that is not matter.
+void MatterEntity_SurfaceAt(const Newtonoid2d *entity, Vector2d point, float *out_grip, float *out_bounce);
 
 // The debris store of a 2D world (World2d.matter2d), made on first use when `create` (NULL when it does not exist and
 // `create` is false, or memory runs out).

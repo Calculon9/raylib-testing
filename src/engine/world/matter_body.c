@@ -171,6 +171,23 @@ int MatterBody_PaintAt(EntityId id, Vector3d point, Vector3d direction, float ra
     return changed;
 }
 
+void MatterBody_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip, float *out_bounce)
+{
+    *out_grip = 1.0f;
+    *out_bounce = 1.0f;
+    const MatterComponent *matter = (body && body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMatter(body->id) : NULL;
+    const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    if (!grid)
+    {
+        return;
+    }
+    // The point in the body's axes, where its cells are.
+    const Vector3d local = Quaternion_RotateVector(Quaternion_Conjugate(body->orientation), VectorDiff_3d(point, body->position));
+    const Substance *touched = MatterBreak_StruckSubstance(grid, &matter->palette, local);
+    *out_grip = touched->grip;
+    *out_bounce = touched->bounce;
+}
+
 bool MatterBody_BakeToPieces(EntityId id)
 {
     const MatterComponent *matter = World3d_BodyOfId(id, NULL) ? EntityRegistry_GetMatter(id) : NULL;

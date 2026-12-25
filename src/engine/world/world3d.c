@@ -18,6 +18,7 @@ events).
 #include "world/world_kind.h"
 #include "world/universe.h"           // G_Universe (World3d_BodyOfId resolves a body's world)
 #include "entities/entity_registry.h" // Body ids: allocation, location, release
+#include "world/matter_body.h"        // MatterBody_SurfaceAt (a matter body's grip and bounce per contact)
 
 // Typed views of the World3d arrays (LArray items).
 #define BODIES(w) ((Body3d *)(w)->bodies.items)
@@ -1792,9 +1793,18 @@ static void PrepareContacts(World3d *w, const StaticWorld *world)
         k->mass_t1 = InverseEffectiveMass(w, k, k->tangent1);
         k->mass_t2 = InverseEffectiveMass(w, k, k->tangent2);
 
-        // Materials combine by geometric mean, as in the 2D engine (a 0.9 body on a 0.4 wall bounces at about 0.6).
-        float restitution = sqrtf(a->restitution * (b ? b->restitution : world->restitution));
-        k->friction = sqrtf(a->friction * (b ? b->friction : world->friction));
+        // Materials combine by geometric mean, as in the 2D engine (a 0.9 body on a 0.4 wall bounces at about 0.6). A
+        // matter body's own values are first scaled by the surface of the cell the contact touches (its material's grip
+        // and bounce; 1 and 1 for any other body), so an icy patch slips and a rubber one bounces.
+        float grip_a, bounce_a, grip_b = 1.0f, bounce_b = 1.0f;
+        MatterBody_SurfaceAt(a, k->point, &grip_a, &bounce_a);
+        if (b)
+        {
+            MatterBody_SurfaceAt(b, k->point, &grip_b, &bounce_b);
+        }
+        float restitution = fminf(sqrtf((a->restitution * bounce_a) * (b ? b->restitution * bounce_b : world->restitution)),
+                                  1.0f);
+        k->friction = sqrtf((a->friction * grip_a) * (b ? b->friction * grip_b : world->friction));
         // Bounce only above the restitution threshold, so resting contacts (about g * dt of closing speed) stay still.
         // Measured here, before any contact is warm started, so the bounce answers the bodies' own approach and not
         // another contact's stored push.

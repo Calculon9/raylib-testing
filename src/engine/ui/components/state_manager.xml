@@ -516,6 +516,9 @@
                     <TextField id="sm_matter_brittleness" label="Brittleness" type="float" io="safe" binding="sm.matter.brittleness" />
                     <TextField id="sm_matter_cohesion" label="Cohesion" type="float" io="safe" binding="sm.matter.cohesion" />
                     <TextField id="sm_matter_variation" label="Variation" type="float" io="safe" binding="sm.matter.variation" />
+                    <!-- The active material's surface: its cells' friction and bounce as multiples of the object's own. -->
+                    <TextField id="sm_matter_grip" label="Grip x" type="float" io="safe" binding="sm.matter.grip" />
+                    <TextField id="sm_matter_bounce" label="Bounce x" type="float" io="safe" binding="sm.matter.bounce" />
         <TextField id="sm_matter_melting_point" label="Melt (unused)" type="float" io="safe" binding="sm.matter.melting_point" />
                     <Textbox id="comp_note_matter" io="readonly" surface="transparent" enabled="false" />
                 </Container>

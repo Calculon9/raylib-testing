@@ -264,6 +264,41 @@ static void CheckMaterials(void)
     }
     BenchPrint("MATTER BENCH: density check: %s (centre of mass %.4f, expected %.4f)\n", mass_ok ? "ok" : "FAILED",
                mass.centre.x, 0.25f);
+    // The surface a contact finds: a 20 x 4 x 4 bar whose right half is material 2 (grip 0.1, bounce 2). A point on top
+    // over each half finds that half's substance (the lookup contacts use: MatterBreak_StruckSubstance).
+    const BenchCase bar = {"surface bar", 20, 4, 4};
+    const MatterGridId bar_id = MakeSolid(&bar);
+    MatterGrid *bar_grid = MatterGrid_Get(bar_id);
+    bool surface_ok = false;
+    float left_grip = 0.0f, right_grip = 0.0f, right_bounce = 0.0f;
+    if (bar_grid)
+    {
+        for (int z = 0; z < 4; z++)
+        {
+            for (int y = 0; y < 4; y++)
+            {
+                for (int x = 10; x < 20; x++)
+                {
+                    MatterGrid_SetMaterial(bar_grid, x, y, z, 2);
+                }
+            }
+        }
+        Substance ice = Substance_Default();
+        ice.grip = 0.1f;
+        ice.bounce = 2.0f;
+        MatterPalette palette = MatterPalette_Single(Substance_Default());
+        palette.entries[1] = ice;
+        palette.count = 2;
+        const float s = bar_grid->cell_size;
+        left_grip = MatterBreak_StruckSubstance(bar_grid, &palette, (Vector3d){3.0f * s, 2.0f * s, 4.0f * s})->grip;
+        const Substance *right = MatterBreak_StruckSubstance(bar_grid, &palette, (Vector3d){16.0f * s, 2.0f * s, 4.0f * s});
+        right_grip = right->grip;
+        right_bounce = right->bounce;
+        surface_ok = left_grip == 1.0f && right_grip == 0.1f && right_bounce == 2.0f;
+        MatterGrid_Release(bar_id);
+    }
+    BenchPrint("MATTER BENCH: surface check: %s (grip %.2f on the left half, %.2f and bounce %.2f on the right)\n",
+               surface_ok ? "ok" : "FAILED", left_grip, right_grip, right_bounce);
 }
 
 // Time every operation for one case.

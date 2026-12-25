@@ -790,6 +790,26 @@ bool MatterEntity_SetCellSize(EntityId id, float cell_size)
     return true;
 }
 
+void MatterEntity_SurfaceAt(const Newtonoid2d *entity, Vector2d point, float *out_grip, float *out_bounce)
+{
+    *out_grip = 1.0f;
+    *out_bounce = 1.0f;
+    const MatterComponent *matter =
+        (entity && entity->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMatter(entity->id) : NULL;
+    const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    if (!grid || grid->dim_z != 1)
+    {
+        return;
+    }
+    // The point in the entity's own axes, at the cells' height.
+    const Vector2d offset = VectorDiff_2d(point, entity->anchor_position);
+    const Vector3d local = {VectorDot_2d(offset, entity->local_axis_x), VectorDot_2d(offset, entity->local_axis_y),
+                            grid->origin.z + (grid->cell_size * 0.5f)};
+    const Substance *touched = MatterBreak_StruckSubstance(grid, &matter->palette, local);
+    *out_grip = touched->grip;
+    *out_bounce = touched->bounce;
+}
+
 int MatterEntity_PaintAt(EntityId id, Vector2d point, float radius_cells, int material, bool surface_only)
 {
     World2d *world = NULL;

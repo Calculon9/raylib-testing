@@ -48,7 +48,7 @@ _Static_assert(sizeof(MaterialComponent) == 136, "MaterialComponent changed: upd
 _Static_assert(sizeof(AmbienceComponent) == 8, "AmbienceComponent changed: update the scene codec");
 _Static_assert(sizeof(SunComponent) == 16, "SunComponent changed: update the scene codec");
 _Static_assert(sizeof(MeshComponent) == 48, "MeshComponent changed: update the scene codec");
-_Static_assert(sizeof(MatterComponent) == 552, "MatterComponent changed: update the scene codec");
+_Static_assert(sizeof(MatterComponent) == 672, "MatterComponent changed: update the scene codec");
 
 // Outcome of parsing one component object.
 typedef enum SceneParseResult
@@ -1035,6 +1035,10 @@ static void Scene_WriteMatter(SceneWriteCtx *ctx, const void *data)
         SceneWrite_Float(ctx, substance->melting_point);
         SceneWrite_Printf(ctx, ",\"variation\":");
         SceneWrite_Float(ctx, substance->variation);
+        SceneWrite_Printf(ctx, ",\"grip\":");
+        SceneWrite_Float(ctx, substance->grip);
+        SceneWrite_Printf(ctx, ",\"bounce\":");
+        SceneWrite_Float(ctx, substance->bounce);
         SceneWrite_Printf(ctx, "}");
     }
     // The looks, one per material in the same order: the texture by its path ("" for none), the colour (alpha 0: the
@@ -1068,7 +1072,8 @@ static bool Scene_ReadSubstance(const cJSON *json, Substance *s)
            SceneJson_Float(json, "brittleness", &s->brittleness, s->brittleness) &&
            SceneJson_Float(json, "cohesion", &s->cohesion, s->cohesion) &&
            SceneJson_Float(json, "melting_point", &s->melting_point, s->melting_point) &&
-           SceneJson_Float(json, "variation", &s->variation, s->variation);
+           SceneJson_Float(json, "variation", &s->variation, s->variation) &&
+           SceneJson_Float(json, "grip", &s->grip, s->grip) && SceneJson_Float(json, "bounce", &s->bounce, s->bounce);
 }
 // Parse a matter body into its params without allocating: the cell size, origin and dimensions are checked against the
 // grid's limits, the runs must be whole numbers that add up to the dimensions' cell count with at least one matter cell,

@@ -11,6 +11,8 @@
 #include "world/container_correction.h"
 #include "world/contact_point.h"
 #include "system/entities/damage_system.h"
+#include "world/matter_entity.h" // MatterEntity_SurfaceAt (a matter entity's grip and bounce per contact)
+#include <math.h>                // sqrtf, fminf
 
 // Physics step used by the solver: the same clamped delta as PhysicsUpdateJob and the old container pass.
 float WorldPhysicsDeltaTime(void)
@@ -74,8 +76,13 @@ void EmitPairContact(World2d *world, Newtonoid2d *a, Newtonoid2d *b, const Colli
     in.rbx = point.x - b->anchor_position.x;
     in.rby = point.y - b->anchor_position.y;
     in.depth = result->penetration_depth;
-    in.restitution = CalcCollisionRestitution(a, b);
-    in.friction = CalcCollisionFriction(a, b);
+    // A matter entity's surface where the contact touches it scales its own values (its cell's grip and bounce; 1 and
+    // 1 otherwise). Under the geometric mean, scaling a side's value by s scales the pair's by sqrt(s).
+    float grip_a, bounce_a, grip_b, bounce_b;
+    MatterEntity_SurfaceAt(a, point, &grip_a, &bounce_a);
+    MatterEntity_SurfaceAt(b, point, &grip_b, &bounce_b);
+    in.restitution = fminf(CalcCollisionRestitution(a, b) * sqrtf(bounce_a * bounce_b), 1.0f);
+    in.friction = CalcCollisionFriction(a, b) * sqrtf(grip_a * grip_b);
     in.flags |= ((a->status_flags & ENTITY_STATUS_FLAG_SLEEPING) ? CONTACT_FLAG_A_SLEEPING : 0u) |
                 ((b->status_flags & ENTITY_STATUS_FLAG_SLEEPING) ? CONTACT_FLAG_B_SLEEPING : 0u);
     ContactCache_Add(&world->contact_cache, &in);
@@ -107,8 +114,11 @@ void EmitStaticContact(World2d *world, Newtonoid2d *entity, ContactKind kind, ui
     in.rax = contact_point.x - entity->anchor_position.x;
     in.ray = contact_point.y - entity->anchor_position.y;
     in.depth = depth;
-    in.restitution = CalcCollisionRestitution(entity, container);
-    in.friction = CalcCollisionFriction(entity, container);
+    // As a pair's: the entity's surface at the contact scales its side (the wall's is its own).
+    float grip, bounce;
+    MatterEntity_SurfaceAt(entity, contact_point, &grip, &bounce);
+    in.restitution = fminf(CalcCollisionRestitution(entity, container) * sqrtf(bounce), 1.0f);
+    in.friction = CalcCollisionFriction(entity, container) * sqrtf(grip);
     in.flags = (entity->status_flags & ENTITY_STATUS_FLAG_SLEEPING) ? CONTACT_FLAG_A_SLEEPING : 0u;
     ContactCache_Add(&world->contact_cache, &in);
 }

@@ -2157,7 +2157,8 @@ static void StateManager_RegisterElements(UIElement *root)
         int precision;
     } s_matter_float_ids[] = {{"sm_matter_cell_size", 3},   {"sm_matter_new_cell_size", 3}, {"sm_matter_density", 2},
                               {"sm_matter_hardness", 2},    {"sm_matter_brittleness", 2},   {"sm_matter_cohesion", 2},
-                              {"sm_matter_melting_point", 2}, {"sm_matter_variation", 2}, {"sm_matter_look_variety", 2}};
+                              {"sm_matter_melting_point", 2}, {"sm_matter_variation", 2}, {"sm_matter_look_variety", 2},
+                                                                 {"sm_matter_grip", 2}, {"sm_matter_bounce", 2}};
     for (size_t i = 0; i < ARRAY_COUNT(s_matter_float_ids); i++)
     {
         UIElement *field = StateManager_Find(root, s_matter_float_ids[i].id);
