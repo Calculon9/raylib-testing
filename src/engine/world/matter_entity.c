@@ -77,18 +77,20 @@ static int HullOfCells(const MatterGrid *grid, Vector2d out[MATTER_ENTITY_HULL_D
     bool any = false;
     for (int y = 0; y < grid->dim_y; y++)
     {
-        int first = -1, last = -1;
-        for (int x = 0; x < grid->dim_x; x++)
+        // The row's first and last matter cell: scanned in from each end, stopping at the first found.
+        int first = 0;
+        while (first < grid->dim_x && !Solid(grid, first, y))
         {
-            if (Solid(grid, x, y))
-            {
-                first = (first < 0) ? x : first;
-                last = x;
-            }
+            first++;
         }
-        if (first < 0)
+        if (first == grid->dim_x)
         {
             continue;
+        }
+        int last = grid->dim_x - 1;
+        while (!Solid(grid, last, y))
+        {
+            last--;
         }
         any = true;
         const Vector2d corners[4] = {Corner(grid, first, y), Corner(grid, first, y + 1), Corner(grid, last + 1, y),
@@ -357,11 +359,13 @@ static int ConvexPieces(const MatterGrid *grid, bool transposed, Piece2d *pieces
 
 // Box pieces from MatterGrid_FitBoxes (`resample` as it takes: NULL for the cells as they are, Resample2d to allow
 // coarser cells), each a rectangle about its centre, set on `out`. False when none fit or the limits refuse them.
-static bool SetBoxPieces(const MatterGrid *grid, MatterResampleFn resample, Collider2d *out)
+// `coarse`: only the coarse cells (MatterGrid_FitCoarseBoxes with Resample2d), the cells as they are having been tried.
+static bool SetBoxPieces(const MatterGrid *grid, bool coarse, Collider2d *out)
 {
     MatterBox boxes[MAX_COLLIDER_PIECES];
     Piece2d pieces[MAX_COLLIDER_PIECES];
-    const int piece_count = MatterGrid_FitBoxes(grid, resample, boxes, MAX_COLLIDER_PIECES);
+    const int piece_count = coarse ? MatterGrid_FitCoarseBoxes(grid, Resample2d, boxes, MAX_COLLIDER_PIECES)
+                                   : MatterGrid_FitBoxes(grid, NULL, boxes, MAX_COLLIDER_PIECES);
     // Each box (corners in the grid's frame, one cell deep in z) becomes a rectangle about its centre.
     for (int i = 0; i < piece_count; i++)
     {
@@ -380,7 +384,7 @@ static bool SetBoxPieces(const MatterGrid *grid, MatterResampleFn resample, Coll
 bool MatterEntity_BuildCollider(const MatterGrid *grid, Collider2d *out)
 {
     // Exact boxes first (any axis order).
-    if (SetBoxPieces(grid, NULL, out))
+    if (SetBoxPieces(grid, false, out))
     {
         return true;
     }
@@ -397,7 +401,7 @@ bool MatterEntity_BuildCollider(const MatterGrid *grid, Collider2d *out)
         }
     }
     // Then boxes on coarser cells, when close enough to the matter.
-    if (SetBoxPieces(grid, Resample2d, out))
+    if (SetBoxPieces(grid, true, out))
     {
         return true;
     }
@@ -632,6 +636,43 @@ static MatterGridId Resample2d(const MatterGrid *grid, float new_size)
             const float x0 = (origin.x + ((float)x * new_size) - grid->origin.x) / old_size;
             const float y0 = (origin.y + ((float)y * new_size) - grid->origin.y) / old_size;
             const float span = new_size / old_size;
+            // Fast paths from the chunks under it (as MatterGrid_Resample): all EMPTY, no matter; all UNIFORM in one
+            // material, the covered area is the product of the overlaps summed along x and along y (no cell is read).
+            const int ox0 = (int)floorf(x0) < 0 ? 0 : (int)floorf(x0);
+            const int oy0 = (int)floorf(y0) < 0 ? 0 : (int)floorf(y0);
+            const int ox1 = (int)ceilf(x0 + span) > grid->dim_x ? grid->dim_x - 1 : (int)ceilf(x0 + span) - 1;
+            const int oy1 = (int)ceilf(y0 + span) > grid->dim_y ? grid->dim_y - 1 : (int)ceilf(y0 + span) - 1;
+            int material_all = -1; // -1: no chunk seen yet; -2: the chunks differ (or any is MIXED)
+            for (int cy = oy0 >> MATTER_CHUNK_SHIFT; material_all != -2 && cy <= oy1 >> MATTER_CHUNK_SHIFT; cy++)
+            {
+                for (int cx = ox0 >> MATTER_CHUNK_SHIFT; material_all != -2 && cx <= ox1 >> MATTER_CHUNK_SHIFT; cx++)
+                {
+                    const MatterChunk *chunk = &grid->chunks[(cy * grid->chunks_x) + cx];
+                    const int material = chunk->bits ? -2 : chunk->material; // EMPTY chunks have material 0
+                    material_all = (material_all == -1 || material_all == material) ? material : -2;
+                }
+            }
+            if (material_all == MATTER_NO_MATERIAL)
+            {
+                continue; // Only EMPTY chunks: no matter here
+            }
+            if (material_all > 0)
+            {
+                float along_x = 0.0f, along_y = 0.0f;
+                for (int ox = ox0; ox <= ox1; ox++)
+                {
+                    along_x += fminf(x0 + span, (float)ox + 1.0f) - fmaxf(x0, (float)ox);
+                }
+                for (int oy = oy0; oy <= oy1; oy++)
+                {
+                    along_y += fminf(y0 + span, (float)oy + 1.0f) - fmaxf(y0, (float)oy);
+                }
+                if (along_x * along_y >= 0.5f * span * span)
+                {
+                    MatterGrid_SetMaterial(made, x, y, 0, material_all);
+                }
+                continue;
+            }
             float covered = 0.0f;
             float by_material[MATTER_MAX_MATERIALS + 1] = {0.0f}; // Area per material (majority rule, as in 3D)
             for (int oy = (int)floorf(y0); oy < (int)ceilf(y0 + span); oy++)

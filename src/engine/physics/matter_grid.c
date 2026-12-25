@@ -4,6 +4,7 @@ MATTER GRID MODULE (implementation)
 *
 **********************************************************************************************/
 #include "physics/matter_grid.h"
+#include <limits.h> // INT_MAX (the hull's tie-break)
 #include <math.h>
 #include "common/log.h"
 #include "memory/cmemory.h" // TryAllocateBytes / Deallocate / MemorySet / MemoryCopy
@@ -767,6 +768,42 @@ MatterGridId MatterGrid_Resample(const MatterGrid *grid, float new_size)
                     first[axis] = (first[axis] < 0) ? 0 : first[axis];
                     last[axis] = (last[axis] >= old_dim[axis]) ? old_dim[axis] - 1 : last[axis];
                 }
+                // Fast paths from the chunks under it: all EMPTY, it gets no matter; all UNIFORM in one material, every
+                // old cell under it holds that material, so the covered volume is the product of the overlaps summed
+                // along each axis (no cell is read).
+                int material_all = -1; // -1: no chunk seen yet; -2: the chunks differ (or any is MIXED)
+                for (int cz = first[2] >> MATTER_CHUNK_SHIFT; material_all != -2 && cz <= last[2] >> MATTER_CHUNK_SHIFT; cz++)
+                {
+                    for (int cy = first[1] >> MATTER_CHUNK_SHIFT; material_all != -2 && cy <= last[1] >> MATTER_CHUNK_SHIFT; cy++)
+                    {
+                        for (int cx = first[0] >> MATTER_CHUNK_SHIFT; material_all != -2 && cx <= last[0] >> MATTER_CHUNK_SHIFT; cx++)
+                        {
+                            const MatterChunk *chunk = &grid->chunks[((cz * grid->chunks_y) + cy) * grid->chunks_x + cx];
+                            const int material = chunk->bits ? -2 : chunk->material; // EMPTY chunks have material 0
+                            material_all = (material_all == -1 || material_all == material) ? material : -2;
+                        }
+                    }
+                }
+                if (material_all == MATTER_NO_MATERIAL)
+                {
+                    continue; // Only EMPTY chunks: no matter here
+                }
+                if (material_all > 0)
+                {
+                    float along[3] = {0.0f, 0.0f, 0.0f};
+                    for (int axis = 0; axis < 3; axis++)
+                    {
+                        for (int o = first[axis]; o <= last[axis]; o++)
+                        {
+                            along[axis] += Overlap(lo[axis], lo[axis] + new_size, o, old_size);
+                        }
+                    }
+                    if ((along[0] * along[1] * along[2]) / new_volume >= MATTER_HALF_VOLUME)
+                    {
+                        MatterGrid_SetMaterial(out, nx, ny, nz, material_all);
+                    }
+                    continue;
+                }
                 // The volume of old matter inside it (each old cell's overlap along x, y and z multiplied), in total and
                 // per material.
                 float covered = 0.0f;
@@ -946,40 +983,81 @@ static bool HullPiece(const MatterGrid *grid, Body3dPiece *out_piece)
                                             {0, 0, -1}, {1, 1, 1},   {1, 1, -1}, {1, -1, 1}, {1, -1, -1},
                                             {-1, 1, 1}, {-1, 1, -1}, {-1, -1, 1}, {-1, -1, -1}};
     float best[14];
+    int best_index[14]; // The linear index of the cell that gave best[d], for ties (see below)
     Vector3d point[14];
     for (int d = 0; d < 14; d++)
     {
         best[d] = -INFINITY;
+        best_index[d] = INT_MAX;
     }
     const float s = grid->cell_size;
-    for (int z = 0; z < grid->dim_z; z++)
+    // Cell (x, y, z) as a candidate in direction d: its furthest corner is the one on the positive side of each axis the
+    // direction points along (a direction of 0 on an axis takes the near side). The chunks are not visited in the cells'
+    // linear order, so an equal reach goes to the lower linear index: the cell a plain x, y, z scan would have kept.
+#define HULL_CONSIDER(d, x, y, z)                                                                                     \
+    do                                                                                                                \
+    {                                                                                                                 \
+        const Vector3d corner = {grid->origin.x + s * (float)((x) + (directions[d][0] > 0.0f ? 1 : 0)),               \
+                                 grid->origin.y + s * (float)((y) + (directions[d][1] > 0.0f ? 1 : 0)),               \
+                                 grid->origin.z + s * (float)((z) + (directions[d][2] > 0.0f ? 1 : 0))};              \
+        const float along = corner.x * directions[d][0] + corner.y * directions[d][1] + corner.z * directions[d][2]; \
+        const int index = MatterGrid_Index(grid, (x), (y), (z));                                                     \
+        if (along > best[d] || (along == best[d] && index < best_index[d]))                                          \
+        {                                                                                                             \
+            best[d] = along;                                                                                          \
+            best_index[d] = index;                                                                                    \
+            point[d] = corner;                                                                                        \
+        }                                                                                                             \
+    } while (0)
+    for (int cz = 0; cz < grid->chunks_z; cz++)
     {
-        for (int y = 0; y < grid->dim_y; y++)
+        for (int cy = 0; cy < grid->chunks_y; cy++)
         {
-            for (int x = 0; x < grid->dim_x; x++)
+            for (int cx = 0; cx < grid->chunks_x; cx++)
             {
-                if (!MatterGrid_CellAt(grid, x, y, z))
+                const MatterChunk *chunk = &grid->chunks[((cz * grid->chunks_y) + cy) * grid->chunks_x + cx];
+                if (chunk->count == 0)
                 {
+                    continue; // EMPTY: nothing to reach
+                }
+                int lo[3], hi[3];
+                ChunkCells(grid, cx, cy, cz, lo, hi);
+                if (!chunk->bits)
+                {
+                    // UNIFORM (every cell matter): in each direction its furthest cell is at its far side along the
+                    // axes the direction points along and its near side along the rest (the near side is also the
+                    // lowest index, the tie the scan keeps), so one cell per direction stands for the whole chunk.
+                    for (int d = 0; d < 14; d++)
+                    {
+                        const int x = (directions[d][0] > 0.0f) ? hi[0] - 1 : lo[0];
+                        const int y = (directions[d][1] > 0.0f) ? hi[1] - 1 : lo[1];
+                        const int z = (directions[d][2] > 0.0f) ? hi[2] - 1 : lo[2];
+                        HULL_CONSIDER(d, x, y, z);
+                    }
                     continue;
                 }
-                // For each direction the cell's furthest corner is the one on the positive side of each axis the
-                // direction points along (a direction of 0 on an axis takes the near side).
-                for (int d = 0; d < 14; d++)
+                // MIXED: every cell holding matter.
+                for (int z = lo[2]; z < hi[2]; z++)
                 {
-                    const Vector3d corner = {grid->origin.x + s * (float)(x + (directions[d][0] > 0.0f ? 1 : 0)),
-                                             grid->origin.y + s * (float)(y + (directions[d][1] > 0.0f ? 1 : 0)),
-                                             grid->origin.z + s * (float)(z + (directions[d][2] > 0.0f ? 1 : 0))};
-                    const float along = corner.x * directions[d][0] + corner.y * directions[d][1] +
-                                        corner.z * directions[d][2];
-                    if (along > best[d])
+                    for (int y = lo[1]; y < hi[1]; y++)
                     {
-                        best[d] = along;
-                        point[d] = corner;
+                        for (int x = lo[0]; x < hi[0]; x++)
+                        {
+                            if (!MatterGrid_CellAt(grid, x, y, z))
+                            {
+                                continue;
+                            }
+                            for (int d = 0; d < 14; d++)
+                            {
+                                HULL_CONSIDER(d, x, y, z);
+                            }
+                        }
                     }
                 }
             }
         }
     }
+#undef HULL_CONSIDER
     const Body3dConvexId solid = Body3dConvex_FromPoints(point, 14); // Duplicate corners are merged by the store
     if (solid == BODY3D_NO_CONVEX)
     {
@@ -999,24 +1077,24 @@ static const int kBoxOrders[6][3] = {{0, 1, 2}, {1, 0, 2}, {0, 2, 1}, {2, 0, 1},
 static int BoxesInAnyOrder(const MatterGrid *grid, MatterBox *out, int capacity)
 {
     const int count = MatterGrid_CellCount(grid);
-    unsigned char *remaining = (unsigned char *)TryAllocateBytes((size_t)count);
-    if (!remaining)
+    // Two byte copies of the cells: `cells` made once from the chunks, and `remaining`, which each try cuts boxes from,
+    // copied back from `cells` before every try after the first (a plain copy is cheaper than walking the chunks again).
+    unsigned char *cells = (unsigned char *)TryAllocateBytes((size_t)count * 2);
+    if (!cells)
     {
         return 0;
     }
+    unsigned char *remaining = cells + count;
+    CellsToBytes(grid, cells); // TryAllocateBytes zeroes, as CellsToBytes needs
     int found = 0;
     // Each try stops as soon as it needs more than `capacity` boxes, so a ragged grid costs little per order.
     for (int o = 0; o < 6 && found == 0; o++)
     {
-        if (o > 0)
-        {
-            MemorySet(remaining, 0, (size_t)count); // CellsToBytes needs zeroes; TryAllocateBytes gave them the first time
-        }
-        CellsToBytes(grid, remaining);
+        MemoryCopy(remaining, cells, (size_t)count);
         const int boxes = GreedyBoxes(grid, remaining, kBoxOrders[o], out, capacity);
         found = (boxes <= capacity) ? boxes : 0;
     }
-    Deallocate((void **)&remaining, (size_t)count);
+    Deallocate((void **)&cells, (size_t)count * 2);
     return found;
 }
 
@@ -1047,28 +1125,40 @@ static long long CoarseMismatch(const MatterGrid *fine, const MatterGrid *coarse
     return wrong;
 }
 
+int MatterGrid_FitCoarseBoxes(const MatterGrid *grid, MatterResampleFn resample, MatterBox *out, int capacity)
+{
+    if (!grid || !resample || grid->solid_count <= 0 || capacity < 1)
+    {
+        return 0;
+    }
+    // Coarser cells (2x, 4x; a coarse cell holds matter when at least half of it does), each kept only when it stays
+    // close to the matter: at most MATTER_COARSE_MAX_MISMATCH of the cells come out the other kind. The small coarse
+    // grid is boxed first, so the mismatch (a pass over every fine cell) is only counted for boxes that fit.
+    const float coarseness[2] = {2.0f, 4.0f};
+    int found = 0;
+    for (int i = 0; i < 2 && found == 0; i++)
+    {
+        const MatterGridId coarse_id = resample(grid, grid->cell_size * coarseness[i]);
+        const MatterGrid *coarse = MatterGrid_Get(coarse_id);
+        found = coarse ? BoxesInAnyOrder(coarse, out, capacity) : 0;
+        if (found > 0 && (float)CoarseMismatch(grid, coarse) > MATTER_COARSE_MAX_MISMATCH * (float)grid->solid_count)
+        {
+            found = 0; // Boxes that fit, but on cells too far from the matter
+        }
+        MatterGrid_Release(coarse_id);
+    }
+    return found;
+}
+
 int MatterGrid_FitBoxes(const MatterGrid *grid, MatterResampleFn resample, MatterBox *out, int capacity)
 {
     if (!grid || grid->solid_count <= 0 || capacity < 1)
     {
         return 0;
     }
-    // The cells as they are, in any axis order.
-    int found = BoxesInAnyOrder(grid, out, capacity);
-    // Then coarser cells (2x, 4x; a coarse cell holds matter when at least half of it does), each kept only when it
-    // stays close to the matter: at most MATTER_COARSE_MAX_MISMATCH of the cells come out the other kind.
-    const float coarseness[2] = {2.0f, 4.0f};
-    for (int i = 0; resample && i < 2 && found == 0; i++)
-    {
-        const MatterGridId coarse_id = resample(grid, grid->cell_size * coarseness[i]);
-        const MatterGrid *coarse = MatterGrid_Get(coarse_id);
-        if (coarse && (float)CoarseMismatch(grid, coarse) <= MATTER_COARSE_MAX_MISMATCH * (float)grid->solid_count)
-        {
-            found = BoxesInAnyOrder(coarse, out, capacity);
-        }
-        MatterGrid_Release(coarse_id);
-    }
-    return found;
+    // The cells as they are, in any axis order; then, with a resample, coarser cells.
+    const int found = BoxesInAnyOrder(grid, out, capacity);
+    return (found == 0 && resample) ? MatterGrid_FitCoarseBoxes(grid, resample, out, capacity) : found;
 }
 
 int MatterGrid_BuildPieces(const MatterGrid *grid, Body3dPiece out_pieces[BODY3D_MAX_PIECES], bool *out_is_hull)

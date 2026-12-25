@@ -17,6 +17,8 @@ MATTER BENCHMARK MODULE (implementation)
 #include "physics/matter_grid.h"
 #include "raylib.h"             // GetTime (a high-resolution clock)
 #include "world/matter_entity.h" // MatterEntity_BuildCollider
+#include "world/world.h"         // World2d (the host of the headless 3D world in the pile test)
+#include "world/world3d.h"       // World3d_AttachToWorld / World3d_Update (the pile test)
 #include "world/matter_break.h"
 
 // Runs of each timed operation (the mean is logged).
@@ -377,6 +379,171 @@ static void CheckCollider2d(void)
                diamond_pieces, collider.piece_count);
 }
 
+// Break a solid grid of the case `count` times, `radius_cells` cells at `severity` each, with the sink refusing new
+// objects (their cells become particles). The hits spread over the grid by the golden ratio (so they rarely land on
+// one another): a one-deep grid is hit inside its area (holes), a solid one on its top and +x faces in turn (craters).
+static void BreakRepeatedly(MatterGrid *grid, const MatterPalette *palette, int count, float radius_cells, float severity)
+{
+    const float size = grid->cell_size;
+    const Vector3d extent = {(float)grid->dim_x * size, (float)grid->dim_y * size, (float)grid->dim_z * size};
+    for (int k = 0; k < count; k++)
+    {
+        // Fractions 0.15 .. 0.85 of the way across, from the fractional parts of k times 0.618 and 0.382.
+        const float a = 0.15f + (0.7f * fmodf(0.618034f * (float)(k + 1), 1.0f));
+        const float b = 0.15f + (0.7f * fmodf(0.381966f * (float)(k + 1), 1.0f));
+        Vector3d centre;
+        if (grid->dim_z == 1)
+        {
+            centre = (Vector3d){a * extent.x, b * extent.y, size * 0.5f};
+        }
+        else
+        {
+            centre = (k % 2 == 0) ? (Vector3d){a * extent.x, b * extent.y, extent.z}  // Top face
+                                  : (Vector3d){extent.x, a * extent.y, b * extent.z}; // +x face
+        }
+        BenchSink counted = {0};
+        const MatterBreakSink sink = {.context = &counted, .spawn = BenchSpawn, .particle = BenchParticle};
+        EntityId debris[1];
+        int debris_count = 0;
+        MatterBreak_Apply(grid, palette, centre, radius_cells * size, severity, (unsigned int)k, 2.0f, 0, &sink, debris,
+                          &debris_count);
+    }
+}
+
+// Time the collider of a solid grid of the case after BreakRepeatedly, over MATTER_BENCH_RUNS builds: a 3D grid's pieces
+// (MatterGrid_BuildPieces), a one-deep grid's 2D collider (MatterEntity_BuildCollider). Logs the mean time, the piece
+// count and what the pieces are (boxes, convex 2D pieces, or the one hull).
+static void TimeBrokenCollider(const BenchCase *bench, const char *label, int count, float radius_cells, float severity)
+{
+    const MatterPalette palette = MatterPalette_Single(Substance_Default());
+    const MatterGridId id = MakeSolid(bench);
+    MatterGrid *grid = MatterGrid_Get(id);
+    if (!grid)
+    {
+        BenchPrint("MATTER BENCH: %s collider %s: no memory\n", bench->name, label);
+        return;
+    }
+    BreakRepeatedly(grid, &palette, count, radius_cells, severity);
+    static Collider2d collider; // Large: kept off the stack
+    Body3dPiece pieces[BODY3D_MAX_PIECES];
+    int piece_count = 0;
+    const char *kind = "none";
+    double total = 0.0;
+    for (int run = 0; run < MATTER_BENCH_RUNS; run++)
+    {
+        const double start = GetTime();
+        if (grid->dim_z == 1)
+        {
+            piece_count = MatterEntity_BuildCollider(grid, &collider) ? collider.piece_count : 0;
+        }
+        else
+        {
+            bool is_hull = false;
+            piece_count = MatterGrid_BuildPieces(grid, pieces, &is_hull);
+            kind = is_hull ? "hull" : "boxes";
+        }
+        total += GetTime() - start;
+    }
+    if (grid->dim_z == 1 && piece_count > 0)
+    {
+        kind = (collider.pieces[0].shape == PIECE2D_BOX) ? "boxes" : (piece_count == 1) ? "hull" : "convex";
+    }
+    char line[64];
+    snprintf(line, sizeof line, "collider %s", label);
+    BenchPrint("MATTER BENCH: %-14s %-22s %9.3f ms  (%d %s, %d cells left)\n", bench->name, line,
+               (total * 1000.0) / MATTER_BENCH_RUNS, piece_count, kind, grid->solid_count);
+    MatterGrid_Release(id);
+}
+
+// Time a pile of 12 bodies settling in a headless 3D world (300 steps, 5 seconds): 3 layers of 2 x 2, each layer turned
+// a little and shifted half a body so it lies across the one below. With `ragged`, each body is a 16 x 16 x 8 grid of
+// 0.1 cells with 3 craters, as its matter collider (up to BODY3D_MAX_PIECES boxes); otherwise each is one box of the
+// same size. The bodies leave the WALL role out of their mask, so only the floor and each other are collided (the host
+// world needs no space). Logs the mean and slowest step, the pieces, the contacts and sleepers at the end, and the
+// lowest body centre (a check that nothing sank through the floor).
+static void TimePile(bool ragged)
+{
+    static World2d host; // Large: kept off the stack, zeroed for each run
+    MemorySet(&host, 0, sizeof host);
+    host.height_gravity = 9.8f;
+    host.grid_space.object.friction = 0.6f; // The floor's material
+    host.grid_space.object.restitution = 0.1f;
+    if (!World3d_AttachToWorld(&host))
+    {
+        BenchPrint("MATTER BENCH: pile: no memory\n");
+        return;
+    }
+    const MatterPalette palette = MatterPalette_Single(Substance_Default());
+    const BenchCase block = {"pile block", 16, 16, 8};
+    int total_pieces = 0;
+    for (int n = 0; n < 12; n++)
+    {
+        Body3dParams params = {0};
+        params.orientation = IDENTITY_QUATERNION;
+        if (ragged)
+        {
+            const MatterGridId id = MakeSolid(&block);
+            MatterGrid *grid = MatterGrid_Get(id);
+            if (grid)
+            {
+                BreakRepeatedly(grid, &palette, 3 + (n % 3), 4.0f, 8.0f);
+                params.piece_count = MatterGrid_BuildPieces(grid, params.pieces, NULL);
+            }
+            MatterGrid_Release(id);
+        }
+        else
+        {
+            params.piece_count = 1;
+            params.pieces[0] = (Body3dPiece){.shape = BODY3D_SHAPE_BOX,
+                                             .half_extents = {0.8f, 0.8f, 0.4f},
+                                             .offset = {0.8f, 0.8f, 0.4f},
+                                             .orientation = IDENTITY_QUATERNION};
+        }
+        total_pieces += params.piece_count;
+        // Place: layer n / 4, column (n % 4) of a 2 x 2 at 1.7 apart, each layer half a body over and a turn of 0.1.
+        const int layer = n / 4;
+        const float shift = (layer % 2) * 0.85f;
+        params.position = (Vector3d){10.0f + ((float)(n % 2) * 1.7f) + shift, 10.0f + ((float)((n / 2) % 2) * 1.7f) + shift,
+                                     0.6f + ((float)layer * 1.0f)};
+        params.orientation = Quaternion_FromAxisAngle((Vector3d){0.0f, 0.0f, 1.0f}, 0.1f * (float)layer);
+        params.mass = 10.0f;
+        params.restitution = 0.1f;
+        params.friction = 0.6f;
+        params.has_flags = true;
+        params.flags = Body3d_DefaultFlags();
+        params.flags.collision_role_mask &= ~ENTITY_ROLE_WALL;
+        Body3d body;
+        if (params.piece_count > 0 && Body3d_Make(&params, &body))
+        {
+            World3d_AddBody(host.world3d, &body);
+        }
+    }
+    double total = 0.0, slowest = 0.0;
+    const int steps = 300;
+    for (int s = 0; s < steps; s++)
+    {
+        const double start = GetTime();
+        World3d_Update(&host, WORLD3D_FIXED_STEP);
+        const double took = GetTime() - start;
+        total += took;
+        slowest = (took > slowest) ? took : slowest;
+    }
+    const World3d *w = host.world3d;
+    const Body3d *bodies = (const Body3d *)w->bodies.items;
+    int asleep = 0;
+    float lowest = INFINITY;
+    for (int i = 0; i < w->bodies.count; i++)
+    {
+        asleep += bodies[i].asleep ? 1 : 0;
+        lowest = fminf(lowest, bodies[i].position.z);
+    }
+    BenchPrint("MATTER BENCH: pile of %-7s %d bodies, %d pieces: %.3f ms a step (slowest %.3f), %d contacts, %d asleep, "
+               "lowest centre %.2f\n",
+               ragged ? "matter" : "boxes", w->bodies.count, total_pieces, (total * 1000.0) / steps, slowest * 1000.0,
+               w->contacts.count, asleep, lowest);
+    World3d_Destroy(&host.world3d);
+}
+
 // Time every operation for one case.
 static void RunCase(const BenchCase *bench)
 {
@@ -466,6 +633,18 @@ bool MatterBench_RunIfRequested(void)
     CheckSplit();
     CheckMaterials();
     CheckCollider2d();
+    // Colliders of broken matter (the slow path: no axis order fits straight away).
+    static const BenchCase ragged[] = {
+        {"cube 64^3", 64, 64, 64}, {"cube 128^3", 128, 128, 128}, {"plate 512^2", 512, 512, 1}, {"plate 1000^2", 1000, 1000, 1},
+    };
+    for (size_t i = 0; i < sizeof ragged / sizeof ragged[0]; i++)
+    {
+        const float scale = (float)ragged[i].dim_x / 64.0f; // Blasts grow with the object
+        TimeBrokenCollider(&ragged[i], "after 6 blasts", 6, 10.0f * scale, 8.0f);
+        TimeBrokenCollider(&ragged[i], "after 20 dents", 20, 3.0f, 0.25f);
+    }
+    TimePile(true);
+    TimePile(false);
     BenchPrint("MATTER BENCH: done\n");
     fflush(stdout); // The lines reach a redirected log before the game is closed
     return true;

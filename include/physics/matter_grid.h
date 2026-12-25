@@ -229,6 +229,9 @@ typedef struct MatterBox
 // boxes. A NULL `resample` tries the cells as they are only. Shared by the 3D and 2D colliders.
 typedef MatterGridId (*MatterResampleFn)(const MatterGrid *grid, float new_size);
 int MatterGrid_FitBoxes(const MatterGrid *grid, MatterResampleFn resample, MatterBox *out, int capacity);
+// Only the coarse part of MatterGrid_FitBoxes (2x, then 4x cells by `resample`, each kept only within
+// MATTER_COARSE_MAX_MISMATCH), for a caller that has already tried the cells as they are. 0 when none fit.
+int MatterGrid_FitCoarseBoxes(const MatterGrid *grid, MatterResampleFn resample, MatterBox *out, int capacity);
 // The collider of the grid, as pieces in the body's axes (offsets include the origin): boxes when at most
 // BODY3D_MAX_PIECES make the matter (MatterGrid_FitBoxes: any axis order, or coarser cells close enough to the matter),
 // otherwise ONE convex piece, the hull of the matter's extreme corners in 14 directions (the six axes and the eight
