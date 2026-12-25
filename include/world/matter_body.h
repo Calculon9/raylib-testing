@@ -14,8 +14,8 @@ Terminology: a "cell" is the world's grid cell; the object's units are MATTER CE
 Every function that changes a body returns whether it did, and changes nothing when it refuses. None of them notes an
 undo step: the callers that edit on the user's behalf do (Undo_NoteEdit).
 *
-ACCEPTED APPROXIMATION. Matter too ragged for BODY3D_MAX_PIECES boxes gets ONE convex piece (the hull of its extreme
-corners). The body's mass is still exact (density times cells), but its centre of mass and inertia then come from the
+ACCEPTED APPROXIMATION. Matter too ragged for BODY3D_MAX_PIECES boxes (32, more than a hand-made body's
+BODY3D_MAX_EDIT_PIECES, so holes and dents mostly stay) gets ONE convex piece (the hull of its extreme corners). The body's mass is still exact (density times cells), but its centre of mass and inertia then come from the
 hull's volume, not the cells'.
 *
 **********************************************************************************************/

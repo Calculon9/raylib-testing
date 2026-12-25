@@ -1701,19 +1701,28 @@ bool MatterGrid_Verify(void)
     MatterGrid_Release(id_b);
     MatterGrid_Release(id_a);
 
-    // A ragged shape (a 4 x 4 x 4 checkerboard) needs more than 8 boxes, so it becomes one convex piece.
-    MatterGrid *ragged = VerifyGrid(4, 4, 4, 0.1f, FillChecker, &id_a);
+    // A ragged shape (a 6 x 6 x 6 checkerboard) needs 108 boxes, more than BODY3D_MAX_PIECES (and coarse cells get every
+    // cell wrong), so it becomes one convex piece.
+    MatterGrid *ragged = VerifyGrid(6, 6, 6, 0.1f, FillChecker, &id_a);
     failures += (!ragged || MatterGrid_BuildPieces(ragged, pieces, &is_hull) != 1 || !is_hull ||
                  pieces[0].shape != BODY3D_SHAPE_CONVEX);
     MatterGrid_Release(id_a);
 
-    // A slab with a round hole: too many boxes at its own cells, so coarser cells are boxed instead, with the hole
-    // still open (no box covers the slab's centre, 0.8, 0.8).
+    // A slab with a round hole. Within MAX_COLLIDER_PIECES (8) boxes its own cells are too many, so coarser cells are
+    // boxed instead, with the hole still open (no box covers the slab's centre, 0.8, 0.8). Within a matter body's
+    // BODY3D_MAX_PIECES its own cells fit as they are: more than 8 exact boxes, the hole open.
     MatterGrid *holed = VerifyGrid(16, 16, 2, 0.1f, FillRoundHole, &id_a);
     MatterBox holed_boxes[BODY3D_MAX_PIECES];
-    failures += (!holed || BoxesInAnyOrder(holed, holed_boxes, BODY3D_MAX_PIECES) != 0);
+    failures += (!holed || BoxesInAnyOrder(holed, holed_boxes, MAX_COLLIDER_PIECES) != 0);
+    const int coarse_count = holed ? MatterGrid_FitBoxes(holed, MatterGrid_Resample, holed_boxes, MAX_COLLIDER_PIECES) : 0;
+    failures += (coarse_count < 1);
+    for (int i = 0; i < coarse_count; i++)
+    {
+        const MatterBox *box = &holed_boxes[i];
+        failures += (box->low.x < 0.8f && box->high.x > 0.8f && box->low.y < 0.8f && box->high.y > 0.8f);
+    }
     const int holed_count = holed ? MatterGrid_BuildPieces(holed, pieces, &is_hull) : 0;
-    failures += (holed_count < 1 || is_hull);
+    failures += (holed_count <= MAX_COLLIDER_PIECES || is_hull);
     for (int i = 0; !is_hull && i < holed_count; i++)
     {
         const Vector3d near = VectorDiff_3d(pieces[i].offset, pieces[i].half_extents);

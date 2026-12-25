@@ -456,7 +456,7 @@ bool MeshFields_FitBody(void)
         used += (vertices_of[loaded.parts[p].segment] == 0) ? 1 : 0;
         vertices_of[loaded.parts[p].segment] += loaded.parts[p].vertex_count;
     }
-    const bool whole = used > BODY3D_MAX_PIECES;
+    const bool whole = used > BODY3D_MAX_EDIT_PIECES;
     Vector3d *points = (Vector3d *)AllocateBytes((size_t)loaded.vertex_count * sizeof(Vector3d));
     const size_t scratch_bytes = ((size_t)loaded.vertex_count * 3 + 1) * sizeof(Vector2d);
     Vector2d *scratch = (Vector2d *)AllocateBytes(scratch_bytes);

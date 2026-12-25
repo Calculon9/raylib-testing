@@ -35,23 +35,28 @@ enum
 };
 
 #define FEATURE_SPHERE 0xFFFFF     // A sphere's single contact (corners of a box or hull against a plane are 0 .. 31)
-#define FEATURE_MASK 0x3FFFFFFull  // The feature bits of a key (the low 26: the pieces and the shape feature)
+#define FEATURE_MASK 0x3FFFFFFFull // The feature bits of a key (the low 30: the pieces and the shape feature)
 
-// A contact key: its kind (4 bits), body A (16), the other side (18: body B, the wall or the cell) and the feature
-// (26: the two pieces, 3 bits each, then 20 for which corner, face point or edge pair). Keys depend only on indices,
-// so a contact is matched from step to step while the same feature of the same piece touches the same thing; without
-// its feature, a key names the touch of the two bodies (for events), whichever of their pieces touch.
+// The key's fields must hold every body index and piece index (see ContactKey3d).
+_Static_assert(WORLD3D_MAX_BODIES <= (1 << 12), "contact keys hold body A in 12 bits");
+_Static_assert(BODY3D_MAX_PIECES <= (1 << 5), "contact keys hold a piece index in 5 bits");
+
+// A contact key: its kind (4 bits), body A (12, as WORLD3D_MAX_BODIES allows), the other side (18: body B, the wall or
+// the cell) and the feature (30: the two pieces, 5 bits each, then 20 for which corner, face point or edge pair). Keys
+// depend only on indices, so a contact is matched from step to step while the same feature of the same piece touches
+// the same thing; without its feature, a key names the touch of the two bodies (for events), whichever of their pieces
+// touch.
 static uint64_t ContactKey3d(int kind, int body_a, int other, int feature)
 {
-    return ((uint64_t)kind << 60) | ((uint64_t)(body_a & 0xFFFF) << 44) | ((uint64_t)(other & 0x3FFFF) << 26) |
-           (uint64_t)(feature & 0x3FFFFFF);
+    return ((uint64_t)kind << 60) | ((uint64_t)(body_a & 0xFFF) << 48) | ((uint64_t)(other & 0x3FFFF) << 30) |
+           (uint64_t)(feature & 0x3FFFFFFF);
 }
 
 // The feature bits naming piece `piece_a` of body A and `piece_b` of the other side (0 for the static world), to be
 // or-ed into a key (they sit above the 20 bits of the shape feature).
 static uint64_t PieceBits(int piece_a, int piece_b)
 {
-    return ((uint64_t)(piece_a & 7) << 23) | ((uint64_t)(piece_b & 7) << 20);
+    return ((uint64_t)(piece_a & 31) << 25) | ((uint64_t)(piece_b & 31) << 20);
 }
 
 // The smallest power of two >= value (at least `minimum`), and its log2.
@@ -1491,9 +1496,9 @@ static void PushEvent(World3d *w, World3dEvent event)
 static World3dEvent EventOfTouch(uint64_t touch, bool begin)
 {
     return (World3dEvent){.begin = begin,
-                          .body = (int)((touch >> 44) & 0xFFFF),
+                          .body = (int)((touch >> 48) & 0xFFF),
                           .kind = (World3dTouchKind)(touch >> 60),
-                          .other = (int)((touch >> 26) & 0x3FFFF)};
+                          .other = (int)((touch >> 30) & 0x3FFFF)};
 }
 
 // Sort an array of keys in place (heap sort: no allocation, and no worst case).

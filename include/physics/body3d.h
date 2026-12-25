@@ -55,8 +55,13 @@ typedef struct Body3dFlags
 // roles, ALIVE, VISIBLE and SELECTABLE).
 Body3dFlags Body3d_DefaultFlags(void);
 
-// Most pieces a body's collision shape may have (the limit shared with 2D colliders).
-#define BODY3D_MAX_PIECES MAX_COLLIDER_PIECES
+// Most pieces a body's collision shape may have. Only matter bodies (world/matter_body.h) use more than
+// BODY3D_MAX_EDIT_PIECES: their boxes follow holes and dents that 8 boxes cannot. The contact keys of world3d.c hold a
+// piece index in 5 bits, so this may not pass 32.
+#define BODY3D_MAX_PIECES 32
+// Most pieces a body made or edited by hand may have (adding pieces, fitting them to a mesh): the limit shared with 2D
+// colliders.
+#define BODY3D_MAX_EDIT_PIECES MAX_COLLIDER_PIECES
 
 // Most corners of a convex piece (BODY3D_SHAPE_CONVEX), and so the most faces and edges a convex solid of that many
 // corners can have (Euler's formula: at most 2V - 4 faces and 3V - 6 edges).
