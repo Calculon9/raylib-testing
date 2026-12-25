@@ -1387,48 +1387,204 @@ static void CollidePieceWithCells(World3d *w, int other, const Body3dPiecePose *
     }
 }
 
+// SAMPLED SURFACE CELLS (two matter bodies). The body with fewer cells, the SAMPLER, is tested cell by cell against the
+// other's grid (the TARGET) with direct lookups instead of box-against-box tests: each cell on its surface (a cell of one
+// of its collision boxes on a face the box leaves open) is a ball of half a cell at the cell's centre. Its centre is put
+// in the target's cells: when that cell holds matter, the ball is in by the distance out through the cell's nearest
+// open face plus its radius, along that face's direction; otherwise each face neighbour holding matter that is nearer
+// than the radius pushes it out along the face between them. The deepest such overlap is the sample's contact, keyed
+// by the sampler's cell (so it keeps its warm start). A ragged pile so costs a few lookups per surface cell rather than
+// thousands of solid tests; the pair's contacts are then cut to the contact limit like any matter pair's.
+
+// The direction of face d (MatterFace order: +x, -x, +y, -y, +z, -z) as a unit vector of the grid's axes.
+static Vector3d FaceDirection(int d)
+{
+    static const Vector3d directions[MATTER_FACE_DIRECTIONS] = {{1.0f, 0.0f, 0.0f},  {-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+                                                                {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f},  {0.0f, 0.0f, -1.0f}};
+    return directions[d];
+}
+
+// One sample of the sampler (a ball of `radius` at world-local `centre`) against the target's cells `grid` (body
+// `target`, axes `axes`): its overlap depth (0: none) and the target's outward normal there (world-local), into *out.
+static float SampleAgainstCells(const Body3d *target, Basis3d axes, const MatterGrid *grid, Vector3d centre, float radius,
+                                Vector3d *out_normal)
+{
+    // The centre in the target's cells, in cell units from cell (0, 0, 0)'s minimum corner.
+    const Vector3d from = VectorDiff_3d(centre, target->position);
+    const float s = grid->cell_size;
+    const float q[3] = {(VectorDot_3d(from, axes.basis_u) - grid->origin.x) / s,
+                        (VectorDot_3d(from, axes.basis_v) - grid->origin.y) / s,
+                        (VectorDot_3d(from, axes.basis_w) - grid->origin.z) / s};
+    const int c[3] = {(int)floorf(q[0]), (int)floorf(q[1]), (int)floorf(q[2])};
+    const float r = radius / s; // The radius in the target's cells
+    float best = 0.0f;
+    int best_face = -1;
+    if (MatterGrid_IsSolid(grid, c[0], c[1], c[2]))
+    {
+        // Inside matter: out through the nearest face that leads to no matter.
+        float nearest = INFINITY;
+        for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)
+        {
+            const int a = d / 2, sign = (d % 2 == 0) ? 1 : -1;
+            int n[3] = {c[0], c[1], c[2]};
+            n[a] += sign;
+            if (MatterGrid_IsSolid(grid, n[0], n[1], n[2]))
+            {
+                continue;
+            }
+            const float distance = (sign > 0) ? ((float)(c[a] + 1) - q[a]) : (q[a] - (float)c[a]);
+            if (distance < nearest)
+            {
+                nearest = distance;
+                best_face = d;
+            }
+        }
+        best = (best_face >= 0) ? nearest + r : 0.0f; // A cell buried on every side: other samples meet the surface
+    }
+    else
+    {
+        // In an empty cell (or outside the grid): pushed out by each matter neighbour nearer than the radius.
+        for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)
+        {
+            const int a = d / 2, sign = (d % 2 == 0) ? 1 : -1;
+            int n[3] = {c[0], c[1], c[2]};
+            n[a] += sign;
+            if (!MatterGrid_IsSolid(grid, n[0], n[1], n[2]))
+            {
+                continue;
+            }
+            const float distance = (sign > 0) ? ((float)(c[a] + 1) - q[a]) : (q[a] - (float)c[a]);
+            const float depth = r - distance;
+            if (depth > best)
+            {
+                best = depth;
+                best_face = d ^ 1; // The neighbour's face toward the sample looks the other way
+            }
+        }
+    }
+    if (best_face < 0 || best <= 0.0f)
+    {
+        return 0.0f;
+    }
+    const Vector3d n = FaceDirection(best_face);
+    *out_normal = VectorSum_3d(VectorSum_3d(VectorScale_3d(axes.basis_u, n.x), VectorScale_3d(axes.basis_v, n.y)),
+                               VectorScale_3d(axes.basis_w, n.z));
+    return best * s;
+}
+
+// The pair a < b of matter bodies by sampled surface cells (see above): `sampler` (a or b, cells `samples`) against
+// `target` (the other, cells `cells`). Contacts keep the pair's order (A the lower index, the normal from B toward A).
+static void CollideSampledCells(World3d *w, int a, int sampler, MatterGrid *samples, int target, MatterGrid *cells,
+                                uint64_t pair)
+{
+    const Body3d *body_s = &BODIES(w)[sampler];
+    const Body3d *body_t = &BODIES(w)[target];
+    const Basis3d axes_s = Quaternion_ToBasis(body_s->orientation);
+    const Basis3d axes_t = Quaternion_ToBasis(body_t->orientation);
+    const float reach_t = BodyReach(body_t);
+    const float s = samples->cell_size;
+    const float radius = s * 0.5f;
+    const float chunk_reach = s * (float)MATTER_CHUNK_EDGE * 0.8661f; // Half the diagonal of 16 cells, a hair over
+    const int chunk_count = MatterGrid_ChunkCount(samples);
+    for (int c = 0; c < chunk_count; c++)
+    {
+        if (samples->chunks[c].count == 0)
+        {
+            continue;
+        }
+        // The whole chunk first, then each of its boxes, against the target's reach.
+        const MatterCellBox whole = {.lo = {0, 0, 0}, .hi = {MATTER_CHUNK_MASK, MATTER_CHUNK_MASK, MATTER_CHUNK_MASK}};
+        const Body3dPiecePose chunk_pose = CellBoxPose(body_s, axes_s, samples, c, &whole);
+        const Vector3d chunk_gap = VectorDiff_3d(chunk_pose.position, body_t->position);
+        if (VectorDot_3d(chunk_gap, chunk_gap) >= (chunk_reach + reach_t) * (chunk_reach + reach_t))
+        {
+            continue;
+        }
+        int count = 0;
+        const MatterCellBox *boxes = MatterGrid_ChunkBoxes(samples, c, &count);
+        int first[3];
+        MatterGrid_ChunkFirstCell(samples, c, first);
+        for (int i = 0; i < count; i++)
+        {
+            const MatterCellBox *box = &boxes[i];
+            const Body3dPiecePose pose = CellBoxPose(body_s, axes_s, samples, c, box);
+            const float box_reach = VectorMagnitude_3d(pose.half_extents) + radius;
+            const Vector3d gap = VectorDiff_3d(pose.position, body_t->position);
+            if (VectorDot_3d(gap, gap) >= (box_reach + reach_t) * (box_reach + reach_t))
+            {
+                continue;
+            }
+            // The box's cells on each open face (a cell on two open faces is taken by the first of them only).
+            for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)
+            {
+                if (box->closed & (1u << d))
+                {
+                    continue;
+                }
+                const int axis = d / 2;
+                const int u = (axis + 1) % 3, v = (axis + 2) % 3;
+                int cell[3];
+                cell[axis] = (d % 2 == 0) ? box->hi[axis] : box->lo[axis];
+                for (cell[v] = box->lo[v]; cell[v] <= box->hi[v]; cell[v]++)
+                {
+                    for (cell[u] = box->lo[u]; cell[u] <= box->hi[u]; cell[u]++)
+                    {
+                        bool earlier = false;
+                        for (int e = 0; e < d && !earlier; e++)
+                        {
+                            const int ea = e / 2;
+                            earlier = !(box->closed & (1u << e)) && ea != axis &&
+                                      cell[ea] == ((e % 2 == 0) ? box->hi[ea] : box->lo[ea]);
+                        }
+                        if (earlier)
+                        {
+                            continue;
+                        }
+                        // The sample: the cell's centre in the world.
+                        const int x = first[0] + cell[0], y = first[1] + cell[1], z = first[2] + cell[2];
+                        const Vector3d local = {samples->origin.x + (s * ((float)x + 0.5f)),
+                                                samples->origin.y + (s * ((float)y + 0.5f)),
+                                                samples->origin.z + (s * ((float)z + 0.5f))};
+                        const Vector3d centre =
+                            VectorSum_3d(body_s->position,
+                                         VectorSum_3d(VectorSum_3d(VectorScale_3d(axes_s.basis_u, local.x),
+                                                                   VectorScale_3d(axes_s.basis_v, local.y)),
+                                                      VectorScale_3d(axes_s.basis_w, local.z)));
+                        Vector3d normal; // The target's outward normal: from the target toward the sampler
+                        const float depth = SampleAgainstCells(body_t, axes_t, cells, centre, radius, &normal);
+                        if (depth <= 0.0f)
+                        {
+                            continue;
+                        }
+                        // Halfway between the ball's deepest point and the target's surface.
+                        const Vector3d point = VectorDiff_3d(centre, VectorScale_3d(normal, radius - (depth * 0.5f)));
+                        const uint64_t key = pair | CellPairBits((uint32_t)MatterGrid_Index(samples, x, y, z), 0x5A3u);
+                        // The pair's normal runs from B toward A: the target's outward normal when the sampler is A.
+                        const Vector3d pair_normal = (sampler == a) ? normal : VectorScale_3d(normal, -1.0f);
+                        EmitContact(w, a, (sampler == a) ? target : sampler, pair_normal, point, depth, key);
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Bodies a and b (a < b), at least one a matter body (`cells_a`, `cells_b`: their cells, or NULL), against each other.
-// A body of pieces: each of its pieces near the matter body against the cells. Two matter bodies: each collision box
-// of a near b, as a box piece, against b's cells (b's inner faces are closed; a's are not, which can only matter where
-// both are ragged).
+// A body of pieces: each of its pieces near the matter body against the cells. Two matter bodies: the one with fewer
+// cells samples its surface cells against the other's grid (CollideSampledCells).
 static void CollideMatterPair(World3d *w, int a, int b, MatterGrid *cells_a, MatterGrid *cells_b)
 {
     const uint64_t pair = ContactKey3d(KEY_KIND_PAIR, a, b, 0);
     if (cells_a && cells_b)
     {
-        const Body3d *body_a = &BODIES(w)[a];
-        const Body3d *body_b = &BODIES(w)[b];
-        const Basis3d axes = Quaternion_ToBasis(body_a->orientation);
-        const float reach_b = BodyReach(body_b);
-        const float s = cells_a->cell_size;
-        const int chunk_count = MatterGrid_ChunkCount(cells_a);
-        for (int c = 0; c < chunk_count; c++)
+        // Two matter bodies: the one with fewer cells samples its surface against the other's cells.
+        if (cells_a->solid_count <= cells_b->solid_count)
         {
-            if (cells_a->chunks[c].count == 0)
-            {
-                continue;
-            }
-            // The whole chunk first: its box's centre and half diagonal (a chunk is at most 16 cells a side).
-            const MatterCellBox whole = {.lo = {0, 0, 0}, .hi = {MATTER_CHUNK_MASK, MATTER_CHUNK_MASK, MATTER_CHUNK_MASK}};
-            const Body3dPiecePose chunk_pose = CellBoxPose(body_a, axes, cells_a, c, &whole);
-            const float chunk_reach = s * (float)MATTER_CHUNK_EDGE * 0.8661f; // Half the diagonal of 16 cells, a hair over
-            const Vector3d chunk_gap = VectorDiff_3d(chunk_pose.position, body_b->position);
-            if (VectorDot_3d(chunk_gap, chunk_gap) >= (chunk_reach + reach_b) * (chunk_reach + reach_b))
-            {
-                continue;
-            }
-            int count = 0;
-            const MatterCellBox *boxes = MatterGrid_ChunkBoxes(cells_a, c, &count);
-            for (int i = 0; i < count; i++)
-            {
-                const Body3dPiecePose pose = CellBoxPose(body_a, axes, cells_a, c, &boxes[i]);
-                const float reach = VectorMagnitude_3d(pose.half_extents);
-                const Vector3d gap = VectorDiff_3d(pose.position, body_b->position);
-                if (VectorDot_3d(gap, gap) < (reach + reach_b) * (reach + reach_b))
-                {
-                    CollidePieceWithCells(w, a, &pose, reach, CellBoxId(c, i), b, cells_b, pair);
-                }
-            }
+            CollideSampledCells(w, a, a, cells_a, b, cells_b, pair);
+        }
+        else
+        {
+            CollideSampledCells(w, a, b, cells_b, a, cells_a, pair);
         }
         return;
     }

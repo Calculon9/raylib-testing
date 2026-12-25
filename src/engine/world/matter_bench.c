@@ -748,6 +748,68 @@ static void CheckCellCollision(void)
     MatterGrid_Release(slab_id);
 }
 
+// Correctness check of matter against matter (sampled surface cells): the slab with two holes of CheckCellCollision, and
+// two small matter cubes (3 x 3 x 3 cells of 0.1) dropped on it for 3 seconds: the one over a hole falls through to the
+// floor (z under 0.5), the one over the solid part rests on its top (z 1.2 plus its half size, 1.35). Logs ok or FAILED.
+static void CheckMatterOnMatter(void)
+{
+    static World2d host;
+    const MatterGridId slab_id = MatterGrid_Create(30, 20, 2, 0.1f, (Vector3d){0.0f, 0.0f, 0.0f});
+    MatterGrid *slab = MatterGrid_Get(slab_id);
+    MatterGridId cube_ids[2] = {MATTER_NO_GRID, MATTER_NO_GRID};
+    for (int k = 0; k < 2; k++)
+    {
+        cube_ids[k] = MatterGrid_Create(3, 3, 3, 0.1f, (Vector3d){-0.15f, -0.15f, -0.15f});
+        MatterGrid *cube = MatterGrid_Get(cube_ids[k]);
+        for (int z = 0; cube && z < 3; z++)
+        {
+            for (int y = 0; y < 3; y++)
+            {
+                for (int x = 0; x < 3; x++)
+                {
+                    MatterGrid_Set(cube, x, y, z, true);
+                }
+            }
+        }
+    }
+    if (!slab || !MatterGrid_Get(cube_ids[0]) || !MatterGrid_Get(cube_ids[1]) || !MakeHostWorld(&host))
+    {
+        BenchPrint("MATTER BENCH: matter on matter check: no memory\n");
+        MatterGrid_Release(slab_id);
+        MatterGrid_Release(cube_ids[0]);
+        MatterGrid_Release(cube_ids[1]);
+        return;
+    }
+    for (int z = 0; z < 2; z++)
+    {
+        for (int y = 0; y < 20; y++)
+        {
+            for (int x = 0; x < 30; x++)
+            {
+                MatterGrid_Set(slab, x, y, z, FillHoledSlab(x, y));
+            }
+        }
+    }
+    const bool added = AddMatterBody(&host, slab_id, (Vector3d){9.0f, 9.0f, 1.0f}, IDENTITY_QUATERNION, 0.0f) &&
+                       AddMatterBody(&host, cube_ids[0], (Vector3d){9.6f, 10.0f, 2.0f}, IDENTITY_QUATERNION, 1.0f) &&
+                       AddMatterBody(&host, cube_ids[1], (Vector3d){10.55f, 9.7f, 2.0f}, IDENTITY_QUATERNION, 1.0f);
+    for (int s = 0; s < 180; s++)
+    {
+        World3d_Update(&host, WORLD3D_FIXED_STEP);
+    }
+    const Body3d *bodies = (const Body3d *)host.world3d->bodies.items;
+    const bool all = added && host.world3d->bodies.count == 3;
+    const float through = all ? bodies[1].position.z : -1.0f;
+    const float resting = all ? bodies[2].position.z : -1.0f;
+    const bool ok = all && through < 0.5f && fabsf(resting - 1.35f) < 0.05f;
+    BenchPrint("MATTER BENCH: matter on matter check: %s (through the hole: cube %.2f; on the slab: cube %.2f)\n",
+               ok ? "ok" : "FAILED", through, resting);
+    World3d_Destroy(&host.world3d);
+    MatterGrid_Release(slab_id);
+    MatterGrid_Release(cube_ids[0]);
+    MatterGrid_Release(cube_ids[1]);
+}
+
 // One 2D box of half size 0.12 at `at` against the matter entity `matter` through the 2D narrow phase
 // (CheckForCollision_SAT, which collides a matter entity by its cells).
 static CollisionResult_SAT TouchMatter2d(Newtonoid2d *matter, Vector2d at)
@@ -1003,6 +1065,7 @@ bool MatterBench_RunIfRequested(void)
         TimeBrokenCollider(&ragged[i], "after 20 dents", 20, 3.0f, 0.25f);
     }
     CheckCellCollision();
+    CheckMatterOnMatter();
     CheckCellCollision2d();
     TimePile(true);
     TimePile(false);
