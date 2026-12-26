@@ -31,6 +31,16 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release"
             }
+        },
+        {
+            "name": "debug-tests",
+            "displayName": "UCRT64 Ninja Debug + tests",
+            "description": "As debug, plus the headless engine tests in tests/ (BUILD_TESTS=ON). Build the engine_tests target, then run ctest.",
+            "inherits": "debug",
+            "binaryDir": "${sourceDir}/build/Tests",
+            "cacheVariables": {
+                "BUILD_TESTS": "ON"
+            }
         }
     ],
     "buildPresets": [
@@ -43,6 +53,20 @@
             "name": "release",
             "displayName": "Build (Release)",
             "configurePreset": "release"
+        },
+        {
+            "name": "tests",
+            "displayName": "Build engine tests",
+            "configurePreset": "debug-tests",
+            "targets": ["engine_tests"]
+        }
+    ],
+    "testPresets": [
+        {
+            "name": "tests",
+            "displayName": "Run engine tests",
+            "configurePreset": "debug-tests",
+            "output": { "outputOnFailure": true }
         }
     ]
 }

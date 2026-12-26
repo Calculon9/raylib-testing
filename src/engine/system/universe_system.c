@@ -86,6 +86,9 @@ typedef struct GamePress
 // already holds the target + anchor, so only the fact that a move was armed matters afterwards.
 static GamePress g_game_press = {0};
 
+// Most other selected bodies one body drag carries along with the dragged one.
+#define BODY_DRAG_MAX_MEMBERS 64
+
 // A 3D body being dragged with the mouse (world3d.h): it slides on the level plane through the point where it was
 // grabbed (world-local height grab_height), keeping the grab point under the pointer, and is held still meanwhile.
 // When the pointer leaves the body's world for another (WorldSystem_ResolveDropWorld, as an entity drag decides), the
@@ -105,6 +108,13 @@ typedef struct BodyDrag
     bool turning;
     Quaternion3d start_orientation;
     float start_angle; // Pointer's angle round the centre at the press (radians, world-local)
+    // MULTI-MOVE, as the 2D entity drag does it: the other selected bodies in the dragged body's world follow it by
+    // the same x/y offset, each from the position it had at the press (the 2D snapshot store's base_anchor). Selected
+    // objects in other worlds (every 2D entity, as no entity lives in a 3D world) stay put, as in 2D.
+    Vector3d primary_start;                           // The dragged body's position at the press
+    int member_count;                                 // Followers held below
+    EntityId member_ids[BODY_DRAG_MAX_MEMBERS];       // Followers' ids (re-resolved every frame, so a deleted one is skipped)
+    Vector3d member_start[BODY_DRAG_MAX_MEMBERS];     // Each follower's position at the press
 } BodyDrag;
 static BodyDrag g_body_drag = {0};
 
@@ -233,6 +243,43 @@ static bool BeginMatterStroke(Vector2d pixel)
     return true;
 }
 
+// Gather the followers of the armed body drag: every other selected 3D body in the dragged body's world, with the
+// position it has now. Mirrors the 2D SnapshotSelectionMotion: the dragged body must itself be in the selection, and
+// members in other worlds (every selected 2D entity among them) are skipped.
+static void CollectBodyDragFollowers(const World2d *world)
+{
+    g_body_drag.member_count = 0;
+    if (!SelectionSet_Contains((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = g_body_drag.body_id}))
+    {
+        return; // Dragging an unselected body is not a multi-move
+    }
+    const int selected = SelectionSet_Count();
+    for (int i = 0; i < selected; i++)
+    {
+        TargetRef ref;
+        World2d *member_world = NULL;
+        if (!SelectionSet_Get(i, &ref) || ref.kind != TARGET_KIND_ENTITY || ref.as.entity == g_body_drag.body_id)
+        {
+            continue;
+        }
+        // Only a 3D body of the same world follows. A 2D entity never lives in a 3D world (AddObjectToWorld refuses),
+        // so a selected entity is always in another world and, as in 2D, stays where it is.
+        const Body3d *member = World3d_BodyOfId(ref.as.entity, &member_world);
+        if (!member || member_world != world)
+        {
+            continue;
+        }
+        if (g_body_drag.member_count >= BODY_DRAG_MAX_MEMBERS)
+        {
+            LOG_WARN("Body drag: more than %d other bodies selected; the rest do not move.\n", BODY_DRAG_MAX_MEMBERS);
+            break;
+        }
+        g_body_drag.member_ids[g_body_drag.member_count] = ref.as.entity;
+        g_body_drag.member_start[g_body_drag.member_count] = member->position;
+        g_body_drag.member_count++;
+    }
+}
+
 static bool ArmBodyDrag(EntityId body_id, Vector2d pixel)
 {
     World2d *world = NULL;
@@ -247,7 +294,9 @@ static bool ArmBodyDrag(EntityId body_id, Vector2d pixel)
     Vector3d grab = Ray3d_PointAt(local, t);
     g_body_drag = (BodyDrag){.active = true, .body_id = body_id, .grab_height = grab.z,
                              .grab_offset = VectorDiff_3d(body->position, grab),
+                             .primary_start = body->position,
                              .pending_world_id = INVALID_ENTITY_ID, .refused_world_id = INVALID_ENTITY_ID};
+    CollectBodyDragFollowers(world);
     return true;
 }
 
@@ -258,11 +307,14 @@ void UniverseSystem_ContinueDragAsBody(EntityId body_id, Vector2d pixel)
         return;
     }
     // The ray misses it (it can land just beside the pointer): grab it at its centre, so it still follows the pointer.
-    const Body3d *body = World3d_BodyOfId(body_id, NULL);
+    World2d *world = NULL;
+    const Body3d *body = World3d_BodyOfId(body_id, &world);
     if (body)
     {
         g_body_drag = (BodyDrag){.active = true, .body_id = body_id, .grab_height = body->position.z,
+                                 .primary_start = body->position,
                                  .pending_world_id = INVALID_ENTITY_ID, .refused_world_id = INVALID_ENTITY_ID};
+        CollectBodyDragFollowers(world);
     }
 }
 
@@ -296,6 +348,10 @@ static void DriveBodyDrag(Vector2d pixel)
         {
             g_body_drag.refused_world_id = g_body_drag.pending_world_id;
         }
+        else
+        {
+            g_body_drag.member_count = 0; // It crossed: as in 2D, only the dragged one moves to another world
+        }
         g_body_drag.pending_world_id = INVALID_ENTITY_ID;
     }
     EntityId drop_world_id = WorldSystem_ResolveDropWorld(pixel);
@@ -324,6 +380,27 @@ static void DriveBodyDrag(Vector2d pixel)
                                            body->position.z},
                               .orientation = body->orientation};
     EnqueueMoveBody3d(&move);
+
+    // The followers move by the same x/y offset the dragged body has moved since the press, each from its own start
+    // and at its own height and orientation. The same command moves them, so each wakes (and what rested on it wakes
+    // by the solver's rules) exactly as a single body does. A follower deleted or moved to another world mid-drag no
+    // longer resolves in this world and is skipped.
+    const float shift_x = move.position.x - g_body_drag.primary_start.x;
+    const float shift_y = move.position.y - g_body_drag.primary_start.y;
+    for (int i = 0; i < g_body_drag.member_count; i++)
+    {
+        World2d *member_world = NULL;
+        const Body3d *member = World3d_BodyOfId(g_body_drag.member_ids[i], &member_world);
+        if (!member || member_world != world)
+        {
+            continue;
+        }
+        MoveBody3dCommand follow = {.body_id = g_body_drag.member_ids[i],
+                                    .position = {g_body_drag.member_start[i].x + shift_x,
+                                                 g_body_drag.member_start[i].y + shift_y, member->position.z},
+                                    .orientation = member->orientation};
+        EnqueueMoveBody3d(&follow);
+    }
 }
 
 // The angle (radians, world-local, about z) of the point where the pointer's ray at `pixel` meets the level plane

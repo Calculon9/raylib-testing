@@ -29,7 +29,7 @@ bool World3d_AttachToWorld(World2d *world)
     }
     // The 2D solver's settings (Kp, beta, slop, restitution threshold, wake depth ...), with twice its velocity
     // iterations: a face resting on a face has four contacts here where the 2D engine has one, and a stack of four
-    // cubes settles to rest at K = 8 but still rocks at K = 4 (measured, .agents/tasks/3d-engine-phase3/world3d_test.c).
+    // cubes settles to rest at K = 8 but still rocks at K = 4 (measured, tests/world3d_solver_test.c).
     world3d->config = ContactSolverConfig_Default();
     world3d->config.velocity_iterations = 8;
     // The static world's material is the world's container material (its walls and solid cells in 2D).

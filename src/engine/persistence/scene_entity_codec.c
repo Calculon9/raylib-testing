@@ -11,7 +11,7 @@
  * WakeUp, WakeUpQuiet, AddObjectToWorld, EntityFactory_*, EntityRegistry_AttachToPendingEntity or
  * MoveObjectBetweenWorlds. See the hazard list at the top of scene_load.c.
  *
- * Sleep persistence design (see .agents/tasks/save-load/plan.md): a sleeper is its SLEEPING flag
+ * Sleep persistence design: a sleeper is its SLEEPING flag
  * plus zeroed motion, but the wake rules read ContactPersist RECORDS, not entity fields. The
  * records that involve a sleeper are therefore saved as sorted [sidA, sidB, dir_x, dir_y] tuples
  * so a loader can re-seed them and a loaded stack wakes exactly as it would have in play.

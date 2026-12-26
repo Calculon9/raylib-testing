@@ -90,7 +90,7 @@ typedef struct UISpace2d
 // A bare-bones coordinate space with no associated object or physicality. Use for describing a logical child grid space.
 // bounds_origin is this child space origin in its own local frame. Parent-space placement is stored externally
 // (for example, a world center in universe space) and mapped via transform helpers.
-// THE SIMULATION DATA CONTAINER (Belongs in world.h / grid.h)
+// THE SIMULATION DATA CONTAINER (used by world.h, where each world owns one)
 // This is the domain object that represents your physical game worlds.
 typedef struct Space2d {
     Frame2d frame;       // Math representation! Brings basis, tracking, and boundaries

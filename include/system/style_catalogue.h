@@ -2,8 +2,8 @@
 *
 STYLE CATALOGUE MODULE
 *
-The world render styles and the effects presets, loaded once from resources/styles.json (see
-.agents/tasks/style-catalogue-plan.md for the file format). Both are addressed by index: 0 is OFF
+The world render styles and the effects presets, loaded once from resources/styles.json (the
+file format is described in the comments of this header). Both are addressed by index: 0 is OFF
 (built in: no post-processing, or every effect off), 1.. are the file's entries in list order, which
 is the order the chips and the ` hotkey use. Files that persist a style or a preset (scenes,
 settings.json) store its NAME, so reordering or adding entries never breaks a save.

@@ -4,8 +4,8 @@ The single reference for how every UI region looks and how to build it. Every pa
 toolbar and popup follows it. No region chooses its own colours or sizes.
 
 Companions: [`UI_MARKUP_SYNTAX.md`](UI_MARKUP_SYNTAX.md) (tags and attributes),
-[`REPOSITORY_GUIDE.md`](REPOSITORY_GUIDE.md) (sizing model, subsystems). Reference look:
-`.agents/tasks/ui-mock/final-mock-ROLES.png` (PHYS / FLAGS / COMP).
+[`REPOSITORY_GUIDE.md`](REPOSITORY_GUIDE.md) (sizing model, subsystems). The Entity Manager's PHYS / FLAGS / COMP
+tabs are the reference look.
 
 Every region (toolbar, info and detail strips, popup, State Manager, World Manager, Performance panel) follows it.
 

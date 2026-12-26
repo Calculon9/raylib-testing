@@ -83,6 +83,12 @@ endif()
 # Our Project
 add_executable(${PROJECT_NAME})
 add_subdirectory(src)
+# Headless regression tests (tests/), opt in with -DBUILD_TESTS=ON or the "debug-tests" preset. The game target is unchanged.
+option(BUILD_TESTS "Build the headless engine tests in tests/ (run with ctest)" OFF)
+if(BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
 
 set_target_properties(${PROJECT_NAME} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/${PROJECT_NAME})

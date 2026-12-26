@@ -1,5 +1,5 @@
 # Run the matter benchmark (world/matter_bench.h) in a build's exe and save its lines.
-# Usage: powershell -File tools\run_matter_bench.ps1 -Config Release -Out .agents\tasks\matter-bench\after_release.txt
+# Usage: powershell -File tools\run_matter_bench.ps1 -Config Release -Out build\matter_bench_release.txt
 param([string]$Config = "Debug", [string]$Out = "")
 # The repository root is the parent of this tools folder; build outputs stay under build\.
 $repoRoot = Split-Path $PSScriptRoot -Parent

@@ -580,9 +580,16 @@ void SceneBody3dCodec_Build(SceneLoadCtx *ctx, World2d *world, const cJSON *worl
         {
             continue; // Validated in phase A, so this is not expected
         }
+        // A saved sleeper counts in the load's sleep figures as a 2D one does (the "saved" and "sleeping" numbers of
+        // the load line and the sleeper audit, scene_io.c).
+        if (record->asleep)
+        {
+            ctx->sleeping_in_file++;
+        }
         if (BuildBody(ctx, world, record, SceneLoad_IdOfSid(ctx, record->sid), NULL))
         {
             ctx->entity_loaded++;
+            ctx->sleeping_loaded += record->asleep ? 1 : 0;
         }
         else
         {

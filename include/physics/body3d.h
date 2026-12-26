@@ -55,7 +55,7 @@ typedef struct Body3dFlags
 // roles, ALIVE, VISIBLE and SELECTABLE).
 Body3dFlags Body3d_DefaultFlags(void);
 
-// Most pieces a body's collision shape may have (the limit shared with 2D colliders). The contact keys of world3d.c
+// Most pieces a body's collision shape may have (the limit shared with 2D colliders). The contact keys of world3d_collide.c
 // hold a piece index in 5 bits, so this may not pass 32.
 #define BODY3D_MAX_PIECES MAX_COLLIDER_PIECES
 

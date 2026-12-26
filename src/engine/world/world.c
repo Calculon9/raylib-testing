@@ -3,7 +3,8 @@
  * WORLD LIFECYCLE AND SIMULATION
  *
  * World construction, destruction, and frame updates. Gameplay input lives in
- * src/engine/system/world_system.c, while collision response lives in world_physics.c.
+ * src/engine/system/world_system.c. Collision detection lives in world_physics.c and world_contacts.c, the solver
+ * in world_contact_solver.c and the sleep and wake passes in world_sleep_wake.c.
  *
  **********************************************************************************************/
 #include "common/common.h"

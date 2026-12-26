@@ -9,7 +9,7 @@ of mass and the inertia (from the cells, Matter_MassProperties). A body without 
 body.
 *
 COLLISION BY CELLS. A matter body collides with bodies, the floor and the walls by its cells (the cached collision boxes
-of its grid's chunks, MatterGrid_ChunkBoxes; see world3d.c), so its holes and dents collide as they are drawn. Its hull
+of its grid's chunks, MatterGrid_ChunkBoxes; see world3d_collide.c), so its holes and dents collide as they are drawn. Its hull
 piece serves what still needs a shape: the broad phase (widened to the cells' box), the world's blocks, shadows, ray
 casts and picking (these see the dents filled).
 *

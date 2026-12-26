@@ -782,7 +782,7 @@ static float ResolveStackedFillHeightPerChild(StackedLayoutStats stats, float co
 // in the shared fill_height_per_child; this helper does NOT rescan the sibling list, so
 // routing every child through it stays O(N) per parent (not O(N^2)).
 //
-// STRUCTURAL CONTRACT (see .agents/tasks/stackwrap-unify-design.md): equality across
+// STRUCTURAL CONTRACT: equality across
 // passes holds only if BOTH callers pass (1) the SAME parent_content_height for the
 // stacked parent — for the real chain the stacked parent is the XML <ViewHost> host,
 // whose own content height is equal across passes because its parent (panel->root,

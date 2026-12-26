@@ -577,7 +577,7 @@ void SceneIO_FreeMemorySave(SceneMemorySave *save)
 // Sleeper audit and self-check
 //----------------------------------------------------------------------------------
 
-// Count the live, alive entities that are asleep across the root and every nested world.
+// Count the live, alive entities and 3D bodies that are asleep across the root and every nested world.
 static int SceneIO_CountSleepers(void)
 {
     int count = 0;
@@ -592,6 +592,15 @@ static int SceneIO_CountSleepers(void)
                 (entity->status_flags & ENTITY_STATUS_FLAG_SLEEPING))
             {
                 count++;
+            }
+        }
+        // A 3D world's bodies sleep too (their own `asleep`, not a status flag): counted alongside its entities.
+        if (world->kind == WORLD_KIND_3D && world->world3d)
+        {
+            const Body3d *bodies = World3d_Bodies(world->world3d);
+            for (int i = 0; i < World3d_BodyCount(world->world3d); i++)
+            {
+                count += (bodies[i].flags.status_flags & ENTITY_STATUS_FLAG_ALIVE) && bodies[i].asleep ? 1 : 0;
             }
         }
     }

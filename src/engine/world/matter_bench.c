@@ -1465,9 +1465,33 @@ static bool FrameTest_SolidAt(const Body3d *body, const MatterGrid *grid, Vector
     return MatterGrid_IsSolid(grid, x, y, z);
 }
 
+// Whether matter touches the world-frame `point`: any of the 8 cells within a thousandth of a cell of it is solid. A ray
+// that stops on the face, edge or corner of a cell has that point on the cell's boundary, where FrameTest_SolidAt would
+// name whichever neighbour the rounding picks.
+static bool FrameTest_SolidNear(const Body3d *body, const MatterGrid *grid, Vector3d point)
+{
+    const Basis3d axes = Quaternion_ToBasis(body->orientation);
+    const float reach = grid->cell_size * 0.001f;
+    for (int corner = 0; corner < 8; corner++)
+    {
+        // The point moved by +- reach along each of the body's three axes (the grid's own frame).
+        const float su = (corner & 1) ? reach : -reach;
+        const float sv = (corner & 2) ? reach : -reach;
+        const float sw = (corner & 4) ? reach : -reach;
+        const Vector3d moved = VectorSum_3d(point, VectorSum_3d(VectorScale_3d(axes.basis_u, su),
+                                                                 VectorSum_3d(VectorScale_3d(axes.basis_v, sv),
+                                                                              VectorScale_3d(axes.basis_w, sw))));
+        if (FrameTest_SolidAt(body, grid, moved))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Check picking on the blasted object, straight after a blast, with the ray `down` onto the blast centre (`t_before`:
-// where it met the object before the blast, INFINITY for not at all). 3D: the ray must stop where its cells start (a
-// quarter cell further on is matter, a quarter cell short is not); a stop more than half a cell below t_before went
+// where it met the object before the blast, INFINITY for not at all). 3D: the ray must stop where its cells start (matter
+// touches the stop, a quarter cell short of it is not matter); a stop more than half a cell below t_before went
 // into the crater. 2D: the centre must no longer be on the entity (MatterEntity_HoldsPoint). Tallied for the phase's
 // log line.
 static void FrameTest_CheckPick(World2d *world, Ray3d down, float t_before)
@@ -1502,8 +1526,11 @@ static void FrameTest_CheckPick(World2d *world, Ray3d down, float t_before)
         g_frame_test.picks_ok += any ? 0 : 1;
         return;
     }
+    // The hit must sit on a cell: matter touches the hit point, and a quarter cell short of it there is none. The
+    // matter test is FrameTest_SolidNear and not a sample further along the ray, because a body tipped by the throws
+    // can have the ray clip only the corner of the first cell, whose chord is shorter than any fixed distance.
     const float quarter = grid->cell_size * 0.25f;
-    const bool on_surface = FrameTest_SolidAt(body, grid, Ray3d_PointAt(down, t + quarter)) &&
+    const bool on_surface = FrameTest_SolidNear(body, grid, Ray3d_PointAt(down, t)) &&
                             !FrameTest_SolidAt(body, grid, Ray3d_PointAt(down, t - quarter));
     g_frame_test.picks_ok += on_surface ? 1 : 0;
     g_frame_test.picks_deeper += (t > t_before + (grid->cell_size * 0.5f)) ? 1 : 0;

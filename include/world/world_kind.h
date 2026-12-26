@@ -3,7 +3,7 @@
 
 #include <stdbool.h>
 
-// Which engine simulates a world, fixed when the world is created (see .agents/tasks/3d-engine-plan.md): the 2D / 2.5D
+// Which engine simulates a world, fixed when the world is created (see docs/REPOSITORY_GUIDE.md, 3D worlds): the 2D / 2.5D
 // engine (World2d, today's worlds) or the 3D engine. A scene can mix kinds, and either kind can be seen in the 2D or
 // the 3D view; the kind decides only the simulation. Scene files store it per world as "engine": "2d" | "3d".
 typedef enum WorldKind

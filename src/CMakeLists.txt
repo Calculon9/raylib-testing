@@ -5,14 +5,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # Find active runtime source files relative to this folder
 file(GLOB_RECURSE SOURCE_FILES CONFIGURE_DEPENDS *.c)
 
-# Keep archived, deprecated, and generated trees out of the build surface.
-list(FILTER SOURCE_FILES EXCLUDE REGEX "/_archived/")
-list(FILTER SOURCE_FILES EXCLUDE REGEX "/DEPRECATED/")
+# Keep generated trees (an in-source CMake run) out of the build surface.
 list(FILTER SOURCE_FILES EXCLUDE REGEX "/CMakeFiles/")
-
-# ui_panel.c is an in-progress split of ui_system.c and currently duplicates
-# global symbols and functions that still live in ui_system.c.
-#list(REMOVE_ITEM SOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/ui/ui_panel.c")
 
 # Add the sources to the target defined in the root
 target_sources(${PROJECT_NAME} PRIVATE ${SOURCE_FILES})

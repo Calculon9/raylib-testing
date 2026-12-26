@@ -259,7 +259,7 @@ typedef struct MatterBox
 int MatterGrid_FitBoxes(const MatterGrid *grid, MatterBox *out, int capacity);
 // The grid's one convex piece, in the body's axes (offsets include the origin): the hull of the matter's extreme corners
 // in 14 directions (the six axes and the eight diagonals), written to *out_piece. A matter body carries it as its piece
-// (it collides by its cells, world3d.c; the hull serves the blocks, shadows and picking). It fills the shape's dents and
+// (it collides by its cells, world3d_collide.c; the hull serves the blocks, shadows and picking). It fills the shape's dents and
 // holes. False for an empty grid, corners that span no volume, or no memory.
 bool MatterGrid_HullPiece(const MatterGrid *grid, Body3dPiece *out_piece);
 // Whether the hull MatterGrid_HullPiece last made from this grid is still exactly its hull: no cell has gained matter
@@ -292,7 +292,7 @@ const MatterQuad *MatterGrid_ChunkQuads(const MatterGrid *grid, int chunk, int *
 // The collision boxes of chunk `chunk` (0 .. MatterGrid_ChunkCount - 1), brought up to date first when the chunk was
 // marked dirty (the cache is made on first use, every chunk dirty). The chunk's matter is covered greedily (grown along
 // x, then y, then z, inside the chunk), so a full chunk is one box and only ragged chunks need many. A 3D matter body
-// collides by these boxes (world3d.c), so holes and dents collide as they are drawn. *out_count gets their number;
+// collides by these boxes (world3d_collide.c), so holes and dents collide as they are drawn. *out_count gets their number;
 // NULL (and 0) for an EMPTY chunk, a chunk out of range or no memory.
 const MatterCellBox *MatterGrid_ChunkBoxes(MatterGrid *grid, int chunk, int *out_count);
 // The first cell of chunk `chunk` along each axis (its cells start there).

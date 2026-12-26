@@ -6,7 +6,6 @@ QUEUE MODULE
 #ifndef DYNAMIC_ARRAY_H
 #define DYNAMIC_ARRAY_H
 #include <stddef.h>
-//#include "collections/collection.h"
 
 //----------------------------------------------------------------------------------
 // Macros and Defines

@@ -320,7 +320,7 @@ static void FillCollisionResult(CollisionResult_SAT *out, Newtonoid2d *a, Newton
                                 Matrix2x2 b_world_bounds, Vector2d final_u_axis, float min_overlap_u, int normal_owner);
 
 //----------------------------------------------------------------------------------
-// Matter entities: collision by their cells (mirrors a 3D matter body's, world3d.c)
+// Matter entities: collision by their cells (mirrors a 3D matter body's, world3d_collide.c)
 //----------------------------------------------------------------------------------
 // A 2D matter entity (world/matter_entity.h) collides with other entities by its CELLS: by the collision boxes of its
 // grid's chunks (MatterGrid_ChunkBoxes), each a rectangle in the world, so its holes and dents collide as they are

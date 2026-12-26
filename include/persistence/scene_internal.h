@@ -153,10 +153,10 @@ typedef struct SceneLoadCtx
     int entity_total;                   // Entities in the file.
     int entity_loaded;                  // Entities registered.
     int entity_failed;                  // Entities that could not be registered.
-    int sleeping_loaded;                // Registered entities that are asleep.
+    int sleeping_loaded;                // Registered entities and 3D bodies that are asleep.
     int pairs_seeded;                   // sleep_pairs records re-created.
     int pairs_failed;                   // sleep_pairs records that did not resolve or did not seed.
-    int sleeping_in_file;               // Entities the file marks as sleeping (audit "saved" figure).
+    int sleeping_in_file;               // Entities ("sleeping") and 3D bodies ("asleep") the file marks asleep (audit "saved" figure).
 } SceneLoadCtx;
 
 // Figures of the most recent completed load, for the sleeper audit and the self-check.
