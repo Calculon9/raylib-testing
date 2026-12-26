@@ -1520,12 +1520,6 @@ void TogglePause(World2d *world)
     }
 }
 
-// Return the number of live entities in the context world.
-int GetNewtonoidCount(void)
-{
-    return UIState_GetContextWorld()->objects.count;
-}
-
 // Release the shared job-system resources and entity registry when the gameplay screen unloads.
 void UnloadGameplayScreen(void)
 {

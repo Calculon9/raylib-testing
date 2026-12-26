@@ -57,9 +57,6 @@ bool EntityRegistry_ClearLocation(EntityId entity_id);
 // Resolve an active ID to its current Newtonoid storage.
 Newtonoid2d *EntityRegistry_GetEntity(EntityId entity_id);
 
-// Resolve the world currently owning an active ID.
-World2d *EntityRegistry_GetEntityWorld(EntityId entity_id);
-
 // Resolve the world ID currently owning an active entity ID.
 EntityId EntityRegistry_GetEntityWorldId(EntityId entity_id);
 

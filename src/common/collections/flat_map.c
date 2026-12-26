@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <stdbool.h>
-#include "associations/flat_map.h"
+#include "collections/flat_map.h"
 #include "memory/cmemory.h"
 #include "common/common.h"
 

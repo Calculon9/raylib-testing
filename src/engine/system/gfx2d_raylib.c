@@ -137,7 +137,7 @@ void Gfx_DrawCircleOutline(Vector2d centre, float radius, ColourRgba colour)
     // (a whole number of retro pixels across in a low-res layer). raylib's DrawCircleLines ignores that rule and snaps
     // the centre to whole pixels. About one chord per two pixels of circumference keeps a small ring round (at least 12).
     const int segments = (int)fmaxf(12.0f, ceilf(radius * 3.0f));
-    const float step = (2.0f * 3.14159265f) / (float)segments;
+    const float step = (2.0f * PI) / (float)segments;
     Vector2d previous = {centre.x + radius, centre.y};
     for (int i = 1; i <= segments; i++)
     {

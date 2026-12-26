@@ -8,7 +8,7 @@
 #include "entities/health.h"
 #include "entities/damage.h"
 #include "entities/projectile_component.h"
-#include "entities/launcher.h"
+#include "entities/launcher_component.h"
 #include "entities/sprite.h"
 #include "entities/extrusion.h"
 #include "entities/light.h"

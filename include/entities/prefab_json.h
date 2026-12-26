@@ -7,7 +7,7 @@
 #include "cJSON.h"
 #include "entities/entity_flags.h"
 #include "entities/sprite.h" // SpriteComponentParams
-#include "entities/launcher.h" // LauncherAimMode
+#include "entities/launcher_component.h" // LauncherAimMode
 #include "entities/damage.h" // DamageType
 #include "entities/entity_components.h" // RelationType
 #include "math/geometry.h"   // PolygonShape

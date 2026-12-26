@@ -1204,34 +1204,6 @@ void AddElementToTree(UIElement *e, UIElement *parent)
     }
 }
 
-void RemoveElementFromTree(UIElement *e)
-{
-    if (!e)
-    {
-        return;
-    }
-    UIElement *p = e->parent;
-    UIElement *prev_sibling = GetPreviousSibling(p);
-
-    // Remove element from siblings list by pointing prev_sibling to the removed element's next_sibling
-    if (prev_sibling)
-    {
-        prev_sibling->next_sibling = e->next_sibling;
-    }
-    else
-    {
-        // The element we want to remove must've been the first_child, need to update this
-        // if (next_sibling)
-        {
-            p->first_child = e->next_sibling;
-        }
-    }
-    // Unlink the element from the tree completely
-    e->parent = NULL;
-    e->next_sibling = NULL;
-    // Dispose of the element
-}
-
 UIElement *GetLastChild(UIElement *e)
 {
     if (!e || !e->first_child)
@@ -1274,13 +1246,6 @@ UIElement *GetPreviousSibling(UIElement *e)
     }
 
     return prev_child;
-}
-
-bool ElementHasSibling(UIElement *e)
-{
-    if (!e || !e->parent)
-        return false;
-    return (e->next_sibling != NULL) || (e->parent->first_child != e);
 }
 
 // Resolve boxes and distribute children after the subtree has been measured.
@@ -1470,11 +1435,6 @@ void SetParentEnabledState(UIElement *child, bool is_enabled)
 void EnableElement(UIElement *element)
 {
     element->is_enabled = true;
-}
-
-void ToggleElementEnabled(UIElement *element)
-{
-    element->is_enabled = !element->is_enabled;
 }
 
 // Scroll a horizontally scrollable element and clamp its offset to measured content bounds.
@@ -1733,14 +1693,6 @@ void UIElement_RefreshBinding(UIElement *e, const UIPalette *palette)
     // RefreshTextboxFields path that panels call.
 }
 
-void GetUIElementVertices(UIElement *e, Vector2d out_vertices[4])
-{
-    out_vertices[0] = e->screen_box.coords;
-    out_vertices[1] = (Vector2d){e->screen_box.coords.x + e->screen_box.dimensions.x, e->screen_box.coords.y};
-    out_vertices[2] = (Vector2d){e->screen_box.coords.x + e->screen_box.dimensions.x, e->screen_box.coords.y + e->screen_box.dimensions.y};
-    out_vertices[3] = (Vector2d){e->screen_box.coords.x, e->screen_box.coords.y + e->screen_box.dimensions.y};
-}
-
 bool IsMouseOverElement(UIElement *e, Vector2d mouse_pos)
 {
     return (mouse_pos.x >= e->screen_box.coords.x &&
@@ -1858,14 +1810,6 @@ UIBox ResolveElementBox(UIElement *element, UIBox parent_box)
     }
 
     return box;
-}
-
-bool UI_AABB_Intersects(UIBox a, UIBox b)
-{
-    return (a.coords.x < b.coords.x + b.dimensions.x &&
-            a.coords.x + a.dimensions.x > b.coords.x &&
-            a.coords.y < b.coords.y + b.dimensions.y &&
-            a.coords.y + a.dimensions.y > b.coords.y);
 }
 
 // Convert a UIBox into an axis-aligned minimum/maximum clipping rectangle.

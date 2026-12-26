@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdio.h> // snprintf
 #include <ctype.h> // tolower
+#include "math/helpers.h" // RADIANS_PER_DEGREE
 #include <string.h>
 
 #include "cJSON.h"
@@ -831,7 +832,7 @@ static bool ParseLauncherComponent(const cJSON *launcher, LauncherComponentParam
 		{
 			return false;
 		}
-		result.elevation = elevation_degrees * (3.14159265358979f / 180.0f);
+		result.elevation = elevation_degrees * RADIANS_PER_DEGREE;
 	}
 
 	// target_id is a runtime entity id and cannot be authored.

@@ -2077,11 +2077,6 @@ void MatterGrid_EndCollect(void)
     s_live_after_collect = s_live;
 }
 
-int MatterGrid_Count(void)
-{
-    return s_live;
-}
-
 void MatterGrid_Shutdown(void)
 {
     for (int slot = 0; slot < s_slots; slot++)

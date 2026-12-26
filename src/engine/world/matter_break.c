@@ -403,7 +403,7 @@ static int FragmentCells(const MatterGrid *grid, Vector3d centre, float radius, 
         // The most cells its fill can take: the cell centres within `reach` (a disc or ball of radius reach / s cells,
         // plus one cell of slack for the lattice). Below MATTER_MIN_BODY_CELLS it can only become particles.
         const float r = reach / s;
-        const float most = flat ? (3.14159265f * (r + 1.0f) * (r + 1.0f))
+        const float most = flat ? (PI * (r + 1.0f) * (r + 1.0f))
                                 : (4.18879020f * (r + 1.0f) * (r + 1.0f) * (r + 1.0f));
         if (most < (float)MATTER_MIN_BODY_CELLS && particles >= MATTER_MAX_PARTICLES)
         {

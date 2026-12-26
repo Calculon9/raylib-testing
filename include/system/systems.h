@@ -117,7 +117,6 @@ void WorldSystem_ForgetDragSnapshots(void);
 // restoring any entity (never wakes). IsDragActive is true while a drag capture or snapshot exists.
 void WorldSystem_ResetTransientState(void);
 bool WorldSystem_IsDragActive(void);
-int GetNewtonoidCount(void);
 void InitWorldSystem(void);
 void InitUniverseSystem(void);
 InputRouteResult UpdateUniverseSystem(const InputFrame *input, InputRouteResult prior_result);

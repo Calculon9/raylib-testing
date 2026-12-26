@@ -173,8 +173,6 @@ EntityId Universe_GetWorldParentId(const Universe *u, EntityId world_id);
 int Universe_GetDepth(const Universe *u, EntityId world_id);
 // Copy the ids of the worlds hosted directly in `parent_id` (array = draw order) into out_ids; returns the count written.
 int Universe_GetChildIds(const Universe *u, EntityId parent_id, EntityId *out_ids, int capacity);
-// True when any world is hosted directly in `world_id`.
-bool Universe_HasChildren(const Universe *u, EntityId world_id);
 // Copy every nested world id in draw order (pre-order depth-first) into out_ids; returns the count written.
 int Universe_GetDrawOrder(const Universe *u, EntityId *out_ids, int capacity);
 // Rebind the tunnel and bounds of a world and all its descendants, parents first. The root id rebinds everything.
@@ -225,7 +223,6 @@ EntityId Universe_GetWorldIdByIndex(const Universe *u, int index);
 int Universe_GetWorldIndexById(const Universe *u, EntityId world_id);
 
 // --- Camera control ---
-Camera2d *Universe_GetCamera(Universe *u);
 // void Universe_ZoomCamera(Universe *u, float factor);
 // void Universe_PanCamera(Universe *u, Vector2d delta);
 // void Universe_RotateCamera(Universe *u, float angle_delta);

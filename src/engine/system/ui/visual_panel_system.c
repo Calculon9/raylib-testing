@@ -27,6 +27,7 @@ Like the utility panel it owns no C-built elements.
 
 #include "raylib.h" // GetMousePosition (the pointer probe)
 #include "camera/camera.h"
+#include "math/helpers.h" // DEGREES_PER_RADIAN (the camera's angles are shown in degrees)
 #include "system/post_process.h"
 #include "system/graphics_settings.h"
 #include "system/shaders.h" // Shaders_RecompileAll (RECOMPILE SHADERS)
@@ -49,8 +50,6 @@ static ViewHostSystem *visual_panel = NULL;
 // ----------------------------------------------------------------------------------------
 // CAMERA tab
 // ----------------------------------------------------------------------------------------
-
-#define VISUAL_RAD_TO_DEG (180.0f / PI)
 
 // Keys carried by the cam.* bindings. The first four are editable numbers; the rest are read-only text.
 typedef enum VisualCameraField
@@ -128,9 +127,9 @@ static BindingValue Visual_QueryCamera(int key)
     case VISUAL_CAM_ZOOM:
         return (BindingValue){ .type = BIND_FLOAT, .as.f = camera->zoom };
     case VISUAL_CAM_YAW:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = camera->rotation * VISUAL_RAD_TO_DEG };
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = camera->rotation * DEGREES_PER_RADIAN };
     case VISUAL_CAM_TILT:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = camera->tilt * VISUAL_RAD_TO_DEG };
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = camera->tilt * DEGREES_PER_RADIAN };
     case VISUAL_CAM_DISTANCE:
         return (BindingValue){ .type = BIND_FLOAT,
                                .as.f = camera->distance > 0.0f ? camera->distance : CAMERA_DEFAULT_DISTANCE };
@@ -158,10 +157,10 @@ static bool Visual_WriteCamera(int key, BindingValue value)
         Controller_SetZoom(ctrl, value.as.f);
         return true;
     case VISUAL_CAM_YAW:
-        Controller_SetRotation(ctrl, value.as.f / VISUAL_RAD_TO_DEG);
+        Controller_SetRotation(ctrl, value.as.f / DEGREES_PER_RADIAN);
         return true;
     case VISUAL_CAM_TILT:
-        Controller_SetTilt(ctrl, value.as.f / VISUAL_RAD_TO_DEG);
+        Controller_SetTilt(ctrl, value.as.f / DEGREES_PER_RADIAN);
         return true;
     case VISUAL_CAM_DISTANCE:
         Controller_SetDistance(ctrl, value.as.f);
@@ -287,11 +286,7 @@ static void Visual_RegisterCameraElements(UIElement *root)
     };
     for (size_t i = 0; i < ARRAY_COUNT(number_fields); i++)
     {
-        UIElement *field = PanelShared_Find(root, "VisualPanel", number_fields[i].id);
-        if (field && field->data.textbox.binding)
-        {
-            field->data.textbox.binding->precision = number_fields[i].precision;
-        }
+        PanelShared_SetPrecision(PanelShared_Find(root, "VisualPanel", number_fields[i].id), number_fields[i].precision);
     }
 }
 
@@ -462,26 +457,14 @@ static void Visual_RegisterGraphicsElements(UIElement *root)
             chip->interaction_user_data = (void *)&visual_window_modes[i];
         }
     }
-    UIElement *render_scale_field = PanelShared_Find(root, "VisualPanel", "gfx_render_scale");
-    if (render_scale_field && render_scale_field->data.textbox.binding)
-    {
-        render_scale_field->data.textbox.binding->precision = 2; // Show 0.75, 1.00
-    }
+    PanelShared_SetPrecision(PanelShared_Find(root, "VisualPanel", "gfx_render_scale"), 2); // Show 0.75, 1.00
     UIElement *recompile = PanelShared_Find(root, "VisualPanel", "gfx_recompile");
     if (recompile)
     {
         recompile->on_click = Visual_HandleRecompileClick;
     }
-    UIElement *min_line = PanelShared_Find(root, "VisualPanel", "gfx_min_line");
-    if (min_line && min_line->data.textbox.binding)
-    {
-        min_line->data.textbox.binding->precision = 1; // Show 1.5, not 2
-    }
-    UIElement *look_speed = PanelShared_Find(root, "VisualPanel", "gfx_look_speed");
-    if (look_speed && look_speed->data.textbox.binding)
-    {
-        look_speed->data.textbox.binding->precision = 2; // Show 0.75, not 1
-    }
+    PanelShared_SetPrecision(PanelShared_Find(root, "VisualPanel", "gfx_min_line"), 1);   // Show 1.5, not 2
+    PanelShared_SetPrecision(PanelShared_Find(root, "VisualPanel", "gfx_look_speed"), 2); // Show 0.75, not 1
     visual_gfx_restart_note = PanelShared_Find(root, "VisualPanel", "gfx_restart_note");
     if (visual_gfx_restart_note)
     {

@@ -10,6 +10,10 @@ MEMORY MANAGEMENT MODULE
 //----------------------------------------------------------------------------------
 // Macros and Defines
 //----------------------------------------------------------------------------------
+// The one pair of angle conversion factors (float, built from PI). Multiply radians by
+// DEGREES_PER_RADIAN to get degrees, and degrees by RADIANS_PER_DEGREE to get radians.
+#define DEGREES_PER_RADIAN (180.0f / PI)
+#define RADIANS_PER_DEGREE (PI / 180.0f)
 
 //----------------------------------------------------------------------------------
 // Types and Structures Definition

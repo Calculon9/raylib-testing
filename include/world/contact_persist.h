@@ -168,31 +168,6 @@ static inline int ContactPersist_Find(const ContactPersist *p, EntityId a, Entit
     return -1;
 }
 
-// Longest probe sequence needed to find any live record (a quality metric for the hash; used by tests).
-static inline int ContactPersist_MaxProbe(const ContactPersist *p)
-{
-    int worst = 0;
-    if (!p->records)
-        return 0;
-    uint32_t mask = (uint32_t)p->capacity - 1u;
-    for (int i = 0; i < p->capacity; i++)
-    {
-        const PersistRecord *r = &p->records[i];
-        if (!(r->flags & PERSIST_FLAG_USED))
-            continue;
-        uint32_t h = ContactPersist_Hash(r->id_a, r->id_b, p->log2_capacity);
-        int probes = 1;
-        while ((int)h != i)
-        {
-            h = (h + 1u) & mask;
-            probes++;
-        }
-        if (probes > worst)
-            worst = probes;
-    }
-    return worst;
-}
-
 // Place a record (known absent) in the first empty or deleted slot of its probe sequence.
 static inline void ContactPersist_PlaceRaw(PersistRecord *table, int capacity, int log2_capacity, const PersistRecord *rec,
                                            int *tombstones)

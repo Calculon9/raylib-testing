@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "common/common.h" // LOG_*
+#include "math/helpers.h"  // RADIANS_PER_DEGREE
 #include "memory/cmemory.h"
 #include "system/post_process_backend.h"
 #include "system/gfx2d.h" // Gfx_SuspendClip / Gfx_ResumeClip around the off-screen target
@@ -268,11 +269,10 @@ void PostFXBackend_EndTarget(void)
 // Send the look's settings beyond the classic three (packed four to a vec4; post_process.fs unpacks them).
 static void SetLookUniforms(const PostFxParams *p, float block)
 {
-    const float degrees_to_radians = PI / 180.0f;
     float pixel[4] = {p->pixel_aspect, block, p->chroma, p->sampling == POSTFX_SAMPLING_SOFT ? 1.0f : 0.0f};
     float tone[4] = {p->exposure, p->brightness, p->contrast, p->gamma};
     float tone2[4] = {p->toe, p->shoulder, p->saturation, p->vibrance};
-    float colour[4] = {p->hue * degrees_to_radians, p->temperature, p->tint, p->split};
+    float colour[4] = {p->hue * RADIANS_PER_DEGREE, p->temperature, p->tint, p->split};
     float shadow[4] = {p->shadow_colour[0], p->shadow_colour[1], p->shadow_colour[2], p->split_balance};
     float highlight[4] = {p->highlight_colour[0], p->highlight_colour[1], p->highlight_colour[2], p->haze};
     float haze[4] = {p->haze_colour[0], p->haze_colour[1], p->haze_colour[2], (float)p->quantise};
@@ -281,7 +281,7 @@ static void SetLookUniforms(const PostFxParams *p, float block)
     // grid size (log2 of 2, 4, 8 is 1, 2, 3), and every later pattern sits two places further on.
     float shader_dither = (p->dither_type == POSTFX_DITHER_BAYER) ? log2f(p->dither_matrix) - 1.0f
                                                                   : (float)(p->dither_type + 2);
-    float dither_set[4] = {shader_dither, p->dither_scale, p->dither_rate, p->dither_angle * degrees_to_radians};
+    float dither_set[4] = {shader_dither, p->dither_scale, p->dither_rate, p->dither_angle * RADIANS_PER_DEGREE};
     float edge[4] = {p->edge_colour[0], p->edge_colour[1], p->edge_colour[2], p->edge};
     float finish[4] = {p->edge_threshold, p->grain, p->grain_size, p->grain_rate};
     float time = (float)GetTime();
@@ -303,9 +303,8 @@ static void SetLookUniforms(const PostFxParams *p, float block)
 // Send the screen effects (packed as post_process.fs reads them).
 static void SetEffectsUniforms(const PostFxEffects *e, float window_pixels_per_texel)
 {
-    const float degrees_to_radians = PI / 180.0f;
     float pattern[4] = {(float)e->pattern, e->pattern_spacing, e->pattern_thickness, e->pattern_dark};
-    float screen[4] = {e->pattern_angle * degrees_to_radians, (float)e->mask, e->mask_width, e->mask_strength};
+    float screen[4] = {e->pattern_angle * RADIANS_PER_DEGREE, (float)e->mask, e->mask_width, e->mask_strength};
     float vignette[4] = {e->vignette, e->vignette_radius, e->vignette_falloff, e->vignette_roundness};
     float warp[2] = {e->curve, e->corner};
     SetShaderValue(backend_shader, loc_pattern, pattern, SHADER_UNIFORM_VEC4);

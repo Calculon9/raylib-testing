@@ -1,6 +1,6 @@
 #include <math.h>
 
-#include "entities/launcher.h"
+#include "entities/launcher_component.h"
 
 // Return the single source of default launcher params (LOCAL aim, no offset, automatic muzzle, bolt,
 // no cooldown, full recoil, default muzzle energy, no target). Used by COMP ADD and the prefab loader so they cannot drift.

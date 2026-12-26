@@ -9,7 +9,8 @@ COLLIDER 2D FIELDS MODULE (implementation)
 #include <stdio.h>
 #include <string.h>
 
-#include "common/common.h"                  // PI (the turn is shown in degrees)
+#include "common/common.h"
+#include "math/helpers.h"                   // DEGREES_PER_RADIAN (the turn is shown in degrees)
 #include "editor/undo.h"                    // Undo_NoteEdit (an accepted edit is an undo step)
 #include "entities/entity_registry.h"       // EntityRegistry_GetMatter (a matter entity's pieces are derived)
 #include "physics/collider2d.h"
@@ -20,8 +21,6 @@ COLLIDER 2D FIELDS MODULE (implementation)
 #include "world/universe.h"                 // G_Universe, Universe_GetEntityByID, Universe_GetWorldById
 #include "world/world_internal.h"           // RemapEntityInASpace
 
-// Degrees per radian, for the ROTATION field.
-#define COLLIDER2D_DEGREES_PER_RADIAN (180.0f / PI)
 // A new piece's half side, as a fraction of the collider's smaller extent.
 #define COLLIDER2D_NEW_PIECE_FRACTION 0.2f
 
@@ -174,7 +173,7 @@ static BindingValue Collider2dFields_Query(int key)
     case COLLIDER2D_FIELD_PIECE_OFFSET:
         return (BindingValue){.type = BIND_VECTOR2D, .as.v = piece->offset};
     case COLLIDER2D_FIELD_PIECE_ROTATION:
-        return (BindingValue){.type = BIND_FLOAT, .as.f = piece->angle * COLLIDER2D_DEGREES_PER_RADIAN};
+        return (BindingValue){.type = BIND_FLOAT, .as.f = piece->angle * DEGREES_PER_RADIAN};
     default:
         return (BindingValue){.type = BIND_NONE};
     }
@@ -223,7 +222,7 @@ static bool Collider2dFields_Write(int key, BindingValue value)
         {
             return false;
         }
-        angle = value.as.f / COLLIDER2D_DEGREES_PER_RADIAN;
+        angle = value.as.f / DEGREES_PER_RADIAN;
         break;
     default:
         return false; // Read-only

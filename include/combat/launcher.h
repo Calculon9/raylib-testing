@@ -4,14 +4,14 @@
  *
  * Firing rules for entities that hold a LauncherComponent: the aim direction, the muzzle, the
  * cooldown gate and the physics of a shot (inherited velocity and recoil). The component data lives
- * in entities/launcher.h; the cooldown tick lives in system/entities/launcher_system.h.
+ * in entities/launcher_component.h; the cooldown tick lives in system/entities/launcher_system.h.
  *
  **********************************************************************************************/
 #ifndef LAUNCHER_H
 #define LAUNCHER_H
 
 #include "combat/projectile.h"
-#include "entities/launcher.h"
+#include "entities/launcher_component.h"
 
 typedef struct World2d World2d;
 

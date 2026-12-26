@@ -15,6 +15,7 @@ pointers MeshRegistry_Get hands out stay put even when the record array itself m
 #include <stdio.h>  // fopen, snprintf
 #include <stdlib.h> // strtol, strtof
 #include <string.h> // strcmp, strncmp, strlen
+#include "math/helpers.h" // RADIANS_PER_DEGREE
 
 #include "cJSON.h"                     // The rig file (.anim.json)
 #include "collections/linear_array.h" // LArray
@@ -669,7 +670,6 @@ static void ReadRigSegments(const char *rig_path, const cJSON *json, LArray *seg
 static int ReadTrackKeys(const char *rig_path, const cJSON *array, LArray *keys)
 {
     const int first = keys->count;
-    const float radians_per_degree = PI / 180.0f;
     for (const cJSON *item = cJSON_IsArray(array) ? array->child : NULL; item; item = item->next)
     {
         const cJSON *time = cJSON_GetObjectItemCaseSensitive(item, "t");
@@ -683,7 +683,7 @@ static int ReadTrackKeys(const char *rig_path, const cJSON *array, LArray *keys)
             continue;
         }
         key.time = (float)time->valuedouble;
-        key.turn = VectorScale_3d(degrees, radians_per_degree);
+        key.turn = VectorScale_3d(degrees, RADIANS_PER_DEGREE);
         // Insertion into time order (a track has a handful of keys).
         LArray_Push(keys, &key);
         MeshKey *list = (MeshKey *)keys->items;

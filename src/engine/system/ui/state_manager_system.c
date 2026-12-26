@@ -17,6 +17,7 @@
 #include "ui/ui_input.h"                         // ResetUIInputState (drop focus when a body hides)
 #include "physics/newtonoid.h"
 #include "math/geometry.h"                       // MAX_SHAPE_VERTICES (GEOMETRY-view row-pool size)
+#include "math/helpers.h"                        // DEGREES_PER_RADIAN / RADIANS_PER_DEGREE (the launcher's elevation)
 #include "math/coordinate_space.h"
 #include "world/universe.h"
 #include "entities/entity_registry.h"
@@ -24,7 +25,7 @@
 #include "entities/health.h"
 #include "entities/damage.h"
 #include "entities/projectile_component.h"
-#include "entities/launcher.h"
+#include "entities/launcher_component.h"
 #include "system/entities/ancestry.h"          // Ancestry_WalkUp / Ancestry_GetKind
 #include "system/entities/relation_system.h"   // RelationSystem_GetRelation
 #include "entities/entity_id.h"                 // EntityId_GetSlotIndex / INVALID_ENTITY_ID
@@ -856,7 +857,7 @@ static BindingValue StateManager_QueryLauncherField(int key)
     case LAUNCHER_FIELD_TARGET:
         return (BindingValue){ .type = BIND_INT, .as.i = (int)launcher->target_id };
     case LAUNCHER_FIELD_ELEVATION:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->elevation * (180.0f / 3.14159265358979f) };
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->elevation * DEGREES_PER_RADIAN };
     default:
         return (BindingValue){ .type = BIND_NONE };
     }
@@ -940,7 +941,7 @@ static bool StateManager_WriteLauncherField(int key, BindingValue value)
         {
             return false;
         }
-        float elevation = value.as.f * (3.14159265358979f / 180.0f);
+        float elevation = value.as.f * RADIANS_PER_DEGREE;
         launcher->elevation = fminf(fmaxf(elevation, 0.0f), LAUNCHER_MAX_ELEVATION);
         return true;
     }
@@ -2121,11 +2122,7 @@ static void StateManager_RegisterElements(UIElement *root)
                                               "sm_mesh_speed",    "sm_piece2d_rotation"};
     for (size_t i = 0; i < ARRAY_COUNT(s_float_ids); i++)
     {
-        UIElement *field = StateManager_Find(root, s_float_ids[i]);
-        if (field && field->data.textbox.binding)
-        {
-            field->data.textbox.binding->precision = 2;
-        }
+        PanelShared_SetPrecision(StateManager_Find(root, s_float_ids[i]), 2);
     }
     // The MATTER card's float fields: the cell sizes need three decimals (0.01 is the smallest), the rest two.
     static const struct
@@ -2138,11 +2135,7 @@ static void StateManager_RegisterElements(UIElement *root)
                                                                  {"sm_matter_grip", 2}, {"sm_matter_bounce", 2}};
     for (size_t i = 0; i < ARRAY_COUNT(s_matter_float_ids); i++)
     {
-        UIElement *field = StateManager_Find(root, s_matter_float_ids[i].id);
-        if (field && field->data.textbox.binding)
-        {
-            field->data.textbox.binding->precision = s_matter_float_ids[i].precision;
-        }
+        PanelShared_SetPrecision(StateManager_Find(root, s_matter_float_ids[i].id), s_matter_float_ids[i].precision);
     }
     static const char *const s_body_field_ids[STATE_MANAGER_BODY3D_FIELD_COUNT] = {
         "sm_body_size", "sm_body_angvel", "sm_body_rotation", "sm_mesh_path", "sm_mesh_scale", "sm_mesh_offset",

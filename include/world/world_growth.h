@@ -249,15 +249,6 @@ static inline void WorldGrowth_RectInclude(int *x0, int *y0, int *x1, int *y1, i
     if (ly + 1 > *y1) *y1 = ly + 1;
 }
 
-// Old dense index -> new dense index after the plan (row/column re-based by shift_*). For a shrink the
-// result is only meaningful when the old cell survives (see WorldGrowth_CopyCells).
-static inline int WorldGrowth_MapIndex(const GridGrowthPlan *plan, int old_index)
-{
-    int r = old_index / plan->old_columns;
-    int c = old_index % plan->old_columns;
-    return (r + plan->shift_rows) * plan->new_columns + (c + plan->shift_cols);
-}
-
 // Added strip as a lattice rectangle [x0,x1) x [y0,y1). Single-axis growth (always, by R2) gives exactly
 // the new column/row; if both axes grew it falls back to the whole new rectangle (conservative).
 // Nothing grew -> an empty rectangle (x0 == x1).

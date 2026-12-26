@@ -346,9 +346,7 @@ typedef struct Pool Pool;
 //----------------------------------------------------------------------------------
 UIElement *CreateUIElement(UIElementType type, Size size, Offset parent_offset, Vector2d padding, ColourRgba colour_border, ColourRgba colour_fill);
 UIElement *CreateUIElementInTree(UIElementType type, Size size, UIElement *parent, Offset parent_offset, Vector2d padding, ColourRgba colour_border, ColourRgba colour_fill);
-void GetUIElementVertices(UIElement *e, Vector2d out_vertices[4]);
 bool IsMouseOverElement(UIElement *el, Vector2d mouse_pos);
-bool UI_AABB_Intersects(UIBox a, UIBox b);
 
 // Clip rectangle helpers for software clipping
 UIClipRect UIClipRect_FromBox(UIBox box);
@@ -364,9 +362,7 @@ UIBox ResolveElementBox(UIElement *element, UIBox parent_box);
 const char *GetElementTypeName(UIElementType type);
 UIElement *GetLastChild(UIElement *e);
 void AddElementToTree(UIElement *element, UIElement *parent);
-void RemoveElementFromTree(UIElement *element);
 UIElement *GetPreviousSibling(UIElement *element);
-bool ElementHasSibling(UIElement *e);
 UIElement *GetElementAt(UIElement *e, Vector2d pixel_coords);
 // Append one printf-formatted segment to a hint string, inserting a " | " separator when the
 // buffer already holds text. Output is bounded by `cap`: on overflow the tail is replaced with
@@ -386,7 +382,6 @@ void SetUIElementTextVerticalAlignment(UIElement *element, UITextVerticalAlignme
 bool IsTextbox(UIElement *e);
 bool IsEditableTextbox(const UIElement *e);
 bool IsBtn(UIElement *e);
-void ToggleElementEnabled(UIElement *element);
 
 // Refresh a single element's display from its attached binding's source (data -> UI).
 // No-op unless the element is a button with a binding that has a readable source. For a query

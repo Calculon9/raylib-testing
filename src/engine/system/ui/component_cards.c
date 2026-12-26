@@ -13,6 +13,7 @@ target id, then the component on it, so the same functions serve every panel.
 #include <stdint.h> // intptr_t (chip user data)
 #include <stdio.h>  // snprintf (element ids)
 #include <string.h> // memset
+#include "math/helpers.h"             // DEGREES_PER_RADIAN (the sun's angles are shown in degrees)
 #include "colour/colour.h"            // Colour_ParseText / Colour_FormatText
 #include "entities/entity_registry.h" // EntityRegistry_GetLight / GetSun / GetAmbience
 #include "system/systems.h"           // BindTextboxDynamic
@@ -420,8 +421,6 @@ enum
     SUN_FIELD_AMBIENT,     // 0 .. 1
 };
 
-#define SUN_RAD_TO_DEG (180.0f / PI)
-
 // The sun on the target of a key's owner (a world), or NULL.
 static SunComponent *KeySun(int key)
 {
@@ -439,8 +438,8 @@ static BindingValue QuerySunField(int key)
     }
     switch (KeyField(key))
     {
-    case SUN_FIELD_HEADING: return (BindingValue){ .type = BIND_FLOAT, .as.f = sun->heading * SUN_RAD_TO_DEG };
-    case SUN_FIELD_ELEVATION: return (BindingValue){ .type = BIND_FLOAT, .as.f = sun->elevation * SUN_RAD_TO_DEG };
+    case SUN_FIELD_HEADING: return (BindingValue){ .type = BIND_FLOAT, .as.f = sun->heading * DEGREES_PER_RADIAN };
+    case SUN_FIELD_ELEVATION: return (BindingValue){ .type = BIND_FLOAT, .as.f = sun->elevation * DEGREES_PER_RADIAN };
     case SUN_FIELD_STRENGTH: return (BindingValue){ .type = BIND_FLOAT, .as.f = sun->strength };
     case SUN_FIELD_AMBIENT: return (BindingValue){ .type = BIND_FLOAT, .as.f = sun->ambient };
     default: return (BindingValue){ .type = BIND_NONE };
@@ -459,12 +458,12 @@ static bool WriteSunField(int key, BindingValue value)
     float v = value.as.f;
     switch (KeyField(key))
     {
-    case SUN_FIELD_HEADING: sun->heading = v / SUN_RAD_TO_DEG; return true;
+    case SUN_FIELD_HEADING: sun->heading = v / DEGREES_PER_RADIAN; return true;
     case SUN_FIELD_ELEVATION:
     {
         if (v < 0.0f || v > 90.0f) return false;
         // Clamp the radians so rounding at 90 degrees cannot leave a hair over pi / 2 (which the sun's range check rejects).
-        float radians = v / SUN_RAD_TO_DEG;
+        float radians = v / DEGREES_PER_RADIAN;
         sun->elevation = radians > LIGHT_ELEVATION_MAX ? LIGHT_ELEVATION_MAX : radians;
         return true;
     }

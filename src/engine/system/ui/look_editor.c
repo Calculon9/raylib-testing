@@ -422,7 +422,7 @@ static void Values_RegisterElements(UIElement *root, ValueSetId set_id)
             if (box && box->data.textbox.binding)
             {
                 bool angle = field->maximum == 180.0f && field->minimum == -180.0f; // Degrees (hue, angles)
-                box->data.textbox.binding->precision = field->whole ? 0 : (angle ? 1 : 2);
+                PanelShared_SetPrecision(box, field->whole ? 0 : (angle ? 1 : 2));
                 float neutral = *(const float *)((const unsigned char *)set->neutral + field->offset);
                 UIElement_ConfigureSlider(box, (UISlider){.minimum = field->minimum,
                                                           .maximum = field->maximum,

@@ -1382,19 +1382,6 @@ int Universe_GetChildIds(const Universe *u, EntityId parent_id, EntityId *out_id
     return count;
 }
 
-// True when any world is hosted directly in `world_id` (a plain scan; no allocation).
-bool Universe_HasChildren(const Universe *u, EntityId world_id)
-{
-    for (int i = 0; u && world_id != INVALID_ENTITY_ID && i < u->world_count; i++)
-    {
-        if (u->worlds[i].grid_space.object.parent_id == world_id)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 // Append the subtree under `parent_id` in pre-order (each world, then its descendants). `hops` bounds the recursion.
 static int AppendDrawOrder(const Universe *u, EntityId parent_id, EntityId *out_ids, int count, int capacity, int hops)
 {
@@ -1954,8 +1941,3 @@ int Universe_GetWorldIndexById(const Universe *u, EntityId world_id)
     return -1;
 }
 
-// ---------------------------------------------------------------------------
-Camera2d *Universe_GetCamera(Universe *u)
-{
-    return &u->camera;
-}

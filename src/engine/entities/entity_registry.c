@@ -538,13 +538,6 @@ Newtonoid2d *EntityRegistry_GetEntity(EntityId entity_id)
     return (Newtonoid2d *)LArray_Get(&world->objects, array_index);
 }
 
-// Resolve the world currently owning an active ID.
-World2d *EntityRegistry_GetEntityWorld(EntityId entity_id)
-{
-    EntityId world_id = EntityRegistry_GetEntityWorldId(entity_id);
-    return Universe_GetWorldById(&G_Universe, world_id);
-}
-
 // ============================================================================
 // Entity Description
 // ============================================================================

@@ -543,6 +543,16 @@ UIElement *PanelShared_Find(UIElement *root, const char *panel_name, const char 
     return element;
 }
 
+// Set the display precision of a bound textbox (see panel_shared.h). Null-safe: a missing element
+// (already logged by PanelShared_Find) or an unbound textbox is skipped.
+void PanelShared_SetPrecision(UIElement *textbox, int precision)
+{
+    if (textbox && textbox->data.textbox.binding)
+    {
+        textbox->data.textbox.binding->precision = precision;
+    }
+}
+
 // Select `desired` on a selector without losing the remembered tab. ViewHostSystem_SelectView fires
 // the panel's selection callback, which records the forced view as the user's tab; saving and
 // restoring the remembered tab around the call keeps the user's choice.

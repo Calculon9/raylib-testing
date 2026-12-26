@@ -24,7 +24,7 @@ COMMON MODULE
 #include "collections/dynamic_array.h"
 #include "collections/linear_array.h"
 #include "collections/slot_map.h"
-#include "associations/flat_map.h"
+#include "collections/flat_map.h"
 #include <assert.h>
 #include "entities/entity_id.h"
 

@@ -10,6 +10,7 @@ UNIVERSE SYSTEM MODULE
 #include "math/cvectors.h"
 #include "math/affine_space_ops.h"
 #include "common/common.h"
+#include "math/helpers.h" // RADIANS_PER_DEGREE
 #include "system/universe_system.h"
 #include "system/viewport_system.h"
 #include "system/debug_overlay_system.h"
@@ -573,8 +574,8 @@ void UniverseSystem_SetCameraState(const Camera2d *in)
 static void AttachDefaultSun(void)
 {
     SunComponentParams params = SunComponent_DefaultParams(); // Strength 0.45, ambient 0.55
-    params.heading = DEFAULT_SUN_HEADING_DEGREES * (3.14159265358979f / 180.0f);
-    params.elevation = DEFAULT_SUN_ELEVATION_DEGREES * (3.14159265358979f / 180.0f);
+    params.heading = DEFAULT_SUN_HEADING_DEGREES * RADIANS_PER_DEGREE;
+    params.elevation = DEFAULT_SUN_ELEVATION_DEGREES * RADIANS_PER_DEGREE;
     SunComponent sun;
     if (!SunComponent_Initialise(&sun, &params) ||
         !EntityRegistry_AttachComponent(G_Universe.root_world.grid_space.object.id, ENTITY_COMPONENT_SUN, &sun))

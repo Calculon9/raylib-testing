@@ -13,14 +13,12 @@ BODY 3D FIELDS MODULE (implementation)
 #include "world/world3d.h"          // World3d_BodyOfId
 #include "colour/colour.h"          // Colour_ParseText / Colour_FormatText (the LOOK colours)
 #include "physics/newtonoid.h"     // NEWTONOID_MAX_EMISSIVE
-#include "common/common.h"        // PI (the turns are shown in degrees)
+#include "common/common.h"
+#include "math/helpers.h"             // DEGREES_PER_RADIAN (the turns are shown in degrees)
 #include "math/geometry.h"            // ConvexHull_2d (a convex piece made a prism)
 #include "entities/entity_registry.h" // EntityRegistry_GetMesh (a reshaped body's mesh is kept in place)
 #include "editor/undo.h"              // Undo_NoteEdit (a reshape is an undo step)
 #include "system/ui/state_manager_system.h" // StateManager_IsColliderViewActive (piece editing with the mouse)
-
-// Degrees per radian, for the ROTATION fields.
-#define BODY3D_DEGREES_PER_RADIAN (180.0f / PI)
 
 // The chosen corner of the chosen convex piece (the last one dragged or typed; REMOVE CORNER removes it).
 static int s_selected_corner = 0;
@@ -185,14 +183,14 @@ BindingValue Body3dFields_Query(int key)
     case BODY3D_FIELD_PIECE_ROTATION:
         return (BindingValue){.type = BIND_VECTOR3D,
                               .as.v3 = VectorScale_3d(Quaternion_ToTurns(body->pieces[Body3dFields_SelectedPiece(body)].orientation),
-                                                      BODY3D_DEGREES_PER_RADIAN)};
+                                                      DEGREES_PER_RADIAN)};
     case BODY3D_FIELD_SIZE:
         return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = BodySize(body)};
     case BODY3D_FIELD_POS:
         return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = body->position};
     case BODY3D_FIELD_ROTATION:
         return (BindingValue){.type = BIND_VECTOR3D,
-                              .as.v3 = VectorScale_3d(Quaternion_ToTurns(body->orientation), BODY3D_DEGREES_PER_RADIAN)};
+                              .as.v3 = VectorScale_3d(Quaternion_ToTurns(body->orientation), DEGREES_PER_RADIAN)};
     case BODY3D_FIELD_VEL:
         return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = body->linear_velocity};
     case BODY3D_FIELD_ANG_VEL:
@@ -760,7 +758,7 @@ bool Body3dFields_Write(int key, BindingValue value)
         }
         if (key == BODY3D_FIELD_PIECE_ROTATION)
         {
-            piece->orientation = Quaternion_FromTurns(VectorScale_3d(value.as.v3, 1.0f / BODY3D_DEGREES_PER_RADIAN));
+            piece->orientation = Quaternion_FromTurns(VectorScale_3d(value.as.v3, 1.0f / DEGREES_PER_RADIAN));
         }
         return Body3dFields_RebuildInPlace(body, &params);
     }
@@ -770,7 +768,7 @@ bool Body3dFields_Write(int key, BindingValue value)
         {
             return false;
         }
-        params.orientation = Quaternion_FromTurns(VectorScale_3d(value.as.v3, 1.0f / BODY3D_DEGREES_PER_RADIAN));
+        params.orientation = Quaternion_FromTurns(VectorScale_3d(value.as.v3, 1.0f / DEGREES_PER_RADIAN));
         return RebuildBody(body, &params);
     case BODY3D_FIELD_POS:
     case BODY3D_FIELD_VEL:

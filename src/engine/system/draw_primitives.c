@@ -11,6 +11,7 @@ DRAW PRIMITIVES MODULE
 #include "raylib.h"
 #include "camera/camera.h"
 #include "math/geometry.h"
+#include "math/helpers.h" // DEGREES_PER_RADIAN
 #include "system/texture_registry.h" // TextureRegistry_Get
 #include "system/gfx2d.h"           // Gfx_* world drawing API (no direct raylib draw calls here)
 #include "system/light_map.h"       // LightMap_AddMask: walls keep the light map's pool off themselves
@@ -523,7 +524,7 @@ void DrawTextureInWorld(TextureId texture_id, Vector2d world_centre, Vector2d wo
     // pan/zoom/rotation. The entity term, world_rotation_radians, is Newtonoid2d.rotation, with the
     // SAME CCW convention (local_axis_x = (cos, sin)), so the two angles ADD directly: a positive
     // entity rotation spins the texture the SAME way its vertices spin. DrawTexturePro wants degrees.
-    float angle_deg = (atan2f(basis_u.y, basis_u.x) + world_rotation_radians) * (180.0f / PI);
+    float angle_deg = (atan2f(basis_u.y, basis_u.x) + world_rotation_radians) * DEGREES_PER_RADIAN;
 
     // Whole texture, centred on the pixel centre and rotating about it. The gfx2d layer resolves the
     // handle and silently skips an unset/unknown texture (its load failure was logged once already).

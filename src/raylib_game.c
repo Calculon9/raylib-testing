@@ -13,7 +13,6 @@
  ********************************************************************************************/
 
 #include "raylib.h"
-#include "screens.h"       // NOTE: Declares global (extern) variables and screens functions
 #include "system/screen.h" // NOTE: Declares global (extern) variables and screens functions
 #include "system/systems.h"
 #include "system/ui_system.h"
@@ -49,8 +48,22 @@ _Static_assert(POSTFX_CUSTOM_PARAMS == CUSTOM_FILTER_PARAMS, "The custom filter'
 #endif
 
 //----------------------------------------------------------------------------------
+// Screen Types and Gameplay Screen Functions Declaration
+// NOTE: The LOGO and TITLE screens were archived and have since been deleted (see git history);
+// only the enum values the screen table still indexes remain.
+//----------------------------------------------------------------------------------
+typedef enum GameScreen { UNKNOWN = -1, LOGO = 0, TITLE, GAMEPLAY } GameScreen;
+
+// The gameplay screen's lifecycle. UnloadGameplayScreen is defined in world_system.c; the other
+// three are defined further down this file.
+void InitGameplayScreen(void);
+void UpdateGameplayScreen(void);
+void DrawGameplayScreen(void);
+void UnloadGameplayScreen(void);
+
+//----------------------------------------------------------------------------------
 // Shared Variables Definition (global)
-// NOTE: Those variables are shared between modules through screens.h
+// NOTE: `font` is declared in system/systems.h; the rest are used only in this file.
 //----------------------------------------------------------------------------------
 GameScreen currentScreen = GAMEPLAY;
 FrameCounter frame_counter = {0};
@@ -122,7 +135,7 @@ static const ScreenHandler screen_handlers[GAMEPLAY + 1] = {
     },
 };
 
-// Screen transitions removed: LOGO and TITLE screens archived (see src/_archived/)
+// Screen transitions removed: LOGO and TITLE screens removed (see git history)
 static const ScreenFinishTransitionRule screen_finish_transition_rules[] = {
 };
 

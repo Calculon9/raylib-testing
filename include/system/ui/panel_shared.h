@@ -143,6 +143,11 @@ ViewHostSystem *PanelShared_BuildFromMarkup(const PanelMarkupDesc *desc, ViewSel
 // found in markup" and returns NULL, so every caller can null-guard and degrade to an inert element.
 UIElement *PanelShared_Find(UIElement *root, const char *panel_name, const char *id);
 
+// Set the display precision (decimal places) of a bound textbox. The loader attaches bindings with
+// the default precision of 0, which would show a float as a whole number, so each panel sets the
+// precision it wants after loading. A NULL element or one without a binding is ignored.
+void PanelShared_SetPrecision(UIElement *textbox, int precision);
+
 // Select `desired` on a selector without losing the remembered tab: ViewHostSystem_SelectView fires
 // the panel's selection callback, which would overwrite `*remembered_tab` with the forced view.
 void PanelShared_SelectViewKeepingTab(ViewSelector *selector, size_t desired, int *remembered_tab);

@@ -1030,16 +1030,6 @@ static UIElement *WorldManager_Find(UIElement *root, const char *id)
     return PanelShared_Find(root, "WorldManager", id);
 }
 
-// Set the display precision of a bound textbox (the loader attaches bindings with the default
-// precision of 0, which would show a float as a whole number).
-static void WorldManager_SetPrecision(UIElement *textbox, int precision)
-{
-    if (textbox && textbox->data.textbox.binding)
-    {
-        textbox->data.textbox.binding->precision = precision;
-    }
-}
-
 // Bind a NEW-view field to one of the next-world parameters (a fixed address, source and sink).
 static void WorldManager_BindNewField(UIElement *root, const char *id, DataType type, void *address,
                                       int precision)
@@ -1118,7 +1108,7 @@ static void WorldManager_RegisterElements(UIElement *root)
         s_wm_ui.world_fields[i] = WorldManager_Find(root, world_field_ids[i]);
         if (i < 2 || i == 5) // The float fields (the two bases and the vector3 origin / gravity are vectors)
         {
-            WorldManager_SetPrecision(s_wm_ui.world_fields[i], 2);
+            PanelShared_SetPrecision(s_wm_ui.world_fields[i], 2);
         }
     }
     // --- The vector3 Origin's x, y are the placement in the parent, set by dragging, so they are drawn read-only (the
@@ -1189,8 +1179,8 @@ static void WorldManager_RegisterElements(UIElement *root)
     s_wm_ui.cell_flags_2d[0] = WorldManager_Find(root, "wm_cell_walkable");
     s_wm_ui.cell_flags_2d[1] = WorldManager_Find(root, "wm_cell_hazard");
     s_wm_ui.cell_flags_2d[2] = WorldManager_Find(root, "wm_cell_spawn");
-    WorldManager_SetPrecision(WorldManager_Find(root, "wm_cell_value"), 1);
-    WorldManager_SetPrecision(WorldManager_Find(root, "wm_cell_fill"), 1);
+    PanelShared_SetPrecision(WorldManager_Find(root, "wm_cell_value"), 1);
+    PanelShared_SetPrecision(WorldManager_Find(root, "wm_cell_fill"), 1);
 
     // --- Flag buttons: acquire + wire handler + user_data + query SOURCE per family ---
     PanelShared_WireFlags(root, s_wm_world_flags, ARRAY_COUNT(s_wm_world_flags), FLAG_FAMILY_WORLD);
@@ -1475,11 +1465,6 @@ void ResetWorldManagerSpaceBasis(void)
 UIElement *GetWorldManagerRoot(void)
 {
     return s_wm_panel ? s_wm_panel->root : NULL;
-}
-
-struct ViewHostSystem *GetWorldManagerViewHost(void)
-{
-    return s_wm_panel;
 }
 
 // Destroy the World Manager and clear its cached UI references and panel-local state.

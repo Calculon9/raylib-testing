@@ -8,15 +8,13 @@ OBJECT FIELDS MODULE (implementation)
 #include <math.h> // isfinite
 #include <string.h>
 #include "colour/colour.h"            // Colour_ParseText / Colour_FormatText (the LOOK colours)
-#include "common/common.h"            // PI (the rotation is shown in degrees)
+#include "common/common.h"
+#include "math/helpers.h"             // DEGREES_PER_RADIAN (the rotation is shown in degrees; the entity stores radians)
 #include "entities/entity_id.h"       // INVALID_ENTITY_ID
 #include "system/ui/body3d_fields.h"  // Body3dFields_SelectedBody / Query / Write (a 3D body's values)
 #include "system/ui/panel_shared.h"   // PanelShared_PrimaryOfKind / ResolveEntityRef
 #include "ui/ui.h"                    // UI_NO_VALUE_TEXT
 #include "world/target_resolver.h"    // TargetRef
-
-// Degrees per radian, for the ROTATION field (the entity stores radians).
-#define OBJECT_DEGREES_PER_RADIAN (180.0f / PI)
 
 // The fields, as binding keys. The first group exists for both kinds (OBJECT_FIELD_SHARED_COUNT of them, each with a
 // Body3dField in s_body_keys); the rest only for a 2D entity.
@@ -109,7 +107,7 @@ static BindingValue QueryEntity(const Newtonoid2d *object, ObjectField key)
     case OBJECT_FIELD_ANG_ACCEL:
         return (BindingValue){.type = BIND_FLOAT, .as.f = object->angular_acceleration};
     case OBJECT_FIELD_ROTATION:
-        return (BindingValue){.type = BIND_FLOAT, .as.f = object->rotation * OBJECT_DEGREES_PER_RADIAN};
+        return (BindingValue){.type = BIND_FLOAT, .as.f = object->rotation * DEGREES_PER_RADIAN};
     case OBJECT_FIELD_BASIS_U:
         return (BindingValue){.type = BIND_VECTOR2D, .as.v = object->local_axis_x};
     case OBJECT_FIELD_BASIS_V:
@@ -182,7 +180,7 @@ static bool WriteEntity(Newtonoid2d *object, ObjectField key, BindingValue value
         }
         else
         {
-            object->rotation = f / OBJECT_DEGREES_PER_RADIAN; // Degrees typed, radians stored
+            object->rotation = f / DEGREES_PER_RADIAN; // Degrees typed, radians stored
         }
         return true;
     }

@@ -172,10 +172,7 @@ static bool ToolOptions_EnsureHost(void)
         {
             continue; // Logged by PanelShared_Find; the rest of the card still works
         }
-        if (field->data.textbox.binding)
-        {
-            field->data.textbox.binding->precision = 2; // Two decimals: 0.35, 6.00
-        }
+        PanelShared_SetPrecision(field, 2); // Two decimals: 0.35, 6.00
         // A slider across the setting's range; no toggle (a click types a value), neutral at the low end.
         UIElement_ConfigureSlider(field, (UISlider){.minimum = info->minimum, .maximum = info->maximum,
                                                     .neutral = info->minimum});

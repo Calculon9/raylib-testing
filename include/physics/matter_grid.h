@@ -301,8 +301,6 @@ bool MatterGrid_WantsCollect(void);
 void MatterGrid_BeginCollect(void);
 void MatterGrid_Mark(MatterGridId id);
 void MatterGrid_EndCollect(void);
-// How many grids the store holds (for the stats and tests).
-int MatterGrid_Count(void);
 // The bytes the grid's cells take (its chunk records plus the bits of its MIXED chunks), for the stats and benchmark.
 size_t MatterGrid_StorageBytes(const MatterGrid *grid);
 // Free every grid (shutdown). Idempotent.
