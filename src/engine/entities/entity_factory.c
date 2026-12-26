@@ -219,8 +219,8 @@ EntityId EntityFactory_Spawn(World2d *world, const EntityCreateParams *params, E
 
     EntityId id = entity->id;
 
-    // AddObjectToWorld copies the entity into world->objects and binds location in EntityRegistry.
-    EntityId registered_id = AddObjectToWorld(world, entity, parent_id);
+    // World2d_AddBody copies the entity into world->objects and binds location in EntityRegistry.
+    EntityId registered_id = World2d_AddBody(world, entity, parent_id);
     if (registered_id == INVALID_ENTITY_ID)
     {
         // Registration failed: release the ID and clean up heap entity.
@@ -460,7 +460,7 @@ Newtonoid2d *EntityFactory_EntityOfBody3d(const Body3d *body, Vector2d anchor, E
     }
     entity->id = body->id; // Its id, and so its components, carry over
     entity->rotation = rotation;
-    SyncNewtonoidRotation(entity);
+    Newtonoid_SyncRotation(entity);
     entity->angular_velocity = body->angular_velocity.z;
     entity->fill_colour = body->fill_colour;
     entity->line_colour = body->line_colour;

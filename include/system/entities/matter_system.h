@@ -48,10 +48,10 @@ void MatterSystem_FinishBreaks(struct World2d *world);
 // and every entity in reach is thrown away from it across the plane.
 void MatterSystem_Blast(struct World2d *world, Vector3d centre, float radius, float speed);
 // The same destruction step for the 2D MATTER entities of a 2D world (world/matter_entity.h), in its own two calls:
-//   MatterSystem_ReadHits2d, inside UpdateWorld after contact detection and before the solve: every cached contact
+//   MatterSystem_ReadHits2d, inside World2d_Update after contact detection and before the solve: every cached contact
 //     touching a matter entity with a closing speed (from the bodies' velocities at the contact point, before the solve)
 //     of at least MATTER_HIT_MIN_SPEED becomes a hit on it (both sides of an entity pair), unless it is exempt.
-//   MatterSystem_UpdateWorld2d, after UpdateWorld: ages the exemptions, applies the hits as MatterSystem_UpdateWorld3d
+//   MatterSystem_UpdateWorld2d, after World2d_Update: ages the exemptions, applies the hits as MatterSystem_UpdateWorld3d
 //     does except that the removal is a disc in the plane (radius cell_size * sqrt(N / pi) * (1 + MATTER_SHATTER_GAIN
 //     * brittleness)), and moves the world's particles (they fall back to the ground under its height gravity).
 // Nothing is made until a 2D world has a matter entity that is hit.

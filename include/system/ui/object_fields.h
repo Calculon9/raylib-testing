@@ -9,7 +9,7 @@ friction, vel, gravity_scale, pos, fill, line, line_width and emissive. A 3D bod
 and Body3dFields_Write (body3d_fields.h); a 2D entity's from its Newtonoid2d.
 *
 The names only a 2D entity has (accel, momentum, ang_vel, ang_accel, rotation, basis_u, basis_v) read as no value for a
-3D body; the panel hides those rows then. The names only a 3D body has stay under "sm.body.*".
+3D body; the panel hides those rows then. The names only a 3D body has stay under "sm.body3d.*".
 *
 With nothing selected every name reads "-" (UI_NO_VALUE_TEXT), so the rows keep their place with a placeholder.
 *

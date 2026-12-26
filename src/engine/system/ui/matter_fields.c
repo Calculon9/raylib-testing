@@ -15,7 +15,7 @@ MATTER FIELDS MODULE (implementation)
 #include "system/ui/body3d_fields.h" // Body3dFields_SelectedBody
 #include "world/matter_body.h"       // MatterBody_Rebuild / Convert / BakeToPieces / SetCellSize (a 3D body)
 #include "world/matter_entity.h"     // The same for a 2D entity
-#include "world/world3d.h"           // World3d_BodyOfId
+#include "world/world3d.h"           // World3d_GetBody
 #include "system/ui/collider2d_fields.h" // Collider2dFields_SelectedEntity (a selected 2D entity)
 // The fields of the card, as binding keys.
 typedef enum MatterField
@@ -54,7 +54,7 @@ static bool CellSizeInRange(float size)
 }
 // The selection's primary object (a 3D body, else a 2D entity), as an id; INVALID_ENTITY_ID for none. `out_is_body`
 // says which kind it is.
-static EntityId SelectedObject(bool *out_is_body)
+static EntityId SelectedEntity(bool *out_is_body)
 {
     const Body3d *body = Body3dFields_SelectedBody();
     const Newtonoid2d *entity = body ? NULL : Collider2dFields_SelectedEntity();
@@ -64,7 +64,7 @@ static EntityId SelectedObject(bool *out_is_body)
 // The selected object's id when it is matter (a matter body or a 2D matter entity), else INVALID_ENTITY_ID.
 static EntityId SelectedMatterId(bool *out_is_body)
 {
-    const EntityId id = SelectedObject(out_is_body);
+    const EntityId id = SelectedEntity(out_is_body);
     return (id != INVALID_ENTITY_ID && EntityRegistry_GetMatter(id)) ? id : INVALID_ENTITY_ID;
 }
 // The active material within `palette` (the panel's choice, held to the palette's size).
@@ -108,11 +108,11 @@ static int CountMaterial(const MatterGrid *grid, int material)
     return count;
 }
 // Make the matter object `id` again from its cells (a 3D body or a 2D entity: world/matter_body.h, matter_entity.h).
-static bool RebuildObject(EntityId id, bool is_body)
+static bool RebuildEntity(EntityId id, bool is_body)
 {
     if (is_body)
     {
-        Body3d *body = World3d_BodyOfId(id, NULL);
+        Body3d *body = World3d_GetBody(id, NULL);
         return body && MatterBody_Rebuild(body);
     }
     World2d *world = NULL;
@@ -333,7 +333,7 @@ static bool MatterFields_Write(int key, BindingValue value)
     }
     Undo_NoteEdit();
     matter->palette.entries[active - 1] = substance;
-    return RebuildObject(id, is_body); // The density decides the mass; the other fields leave it as it was
+    return RebuildEntity(id, is_body); // The density decides the mass; the other fields leave it as it was
 }
 UIBinding MatterFields_ResolveBinding(const char *binding_string)
 {
@@ -387,7 +387,7 @@ bool MatterFields_SelectedIsMatter(void)
 bool MatterFields_ConvertSelected(void)
 {
     bool is_body = false;
-    const EntityId id = SelectedObject(&is_body);
+    const EntityId id = SelectedEntity(&is_body);
     if (id == INVALID_ENTITY_ID || EntityRegistry_GetMatter(id) || !CellSizeInRange(s_new_cell_size))
     {
         return false;
@@ -475,7 +475,7 @@ bool MatterFields_RemoveMaterial(void)
     }
     matter->palette.count--;
     s_active_material = (removed > matter->palette.count) ? matter->palette.count : removed;
-    return RebuildObject(id, is_body);
+    return RebuildEntity(id, is_body);
 }
 
 bool MatterFields_FillAll(void)
@@ -500,5 +500,5 @@ bool MatterFields_FillAll(void)
     {
         return true; // Already all that material
     }
-    return RebuildObject(id, is_body);
+    return RebuildEntity(id, is_body);
 }

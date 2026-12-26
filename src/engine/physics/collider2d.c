@@ -175,7 +175,7 @@ void Collider2d_Rebuild(Collider2d *collider)
     // the signed shoelace formula, so no parallel-axis step is needed even when the piece does not hold the anchor.
     // For one polygon, per unit area: I = sum(cross(p1, p2) * (p1.p1 + p1.p2 + p2.p2)) / 12. Dividing by the total area
     // gives the moment per unit mass (mass is shared out by area). For a convex outline holding the anchor this equals
-    // the old fan formula CalcMomentOfInertia.
+    // the old fan formula Newtonoid_MomentOfInertia.
     double moment_sum = 0.0;
     double area_sum = 0.0;
     bool first_point = true;

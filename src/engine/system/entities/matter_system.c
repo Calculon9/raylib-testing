@@ -14,11 +14,11 @@
 #include "world/matter_entity.h"  // 2D matter entities: their breaks and their world's debris store
 #include "world/contact_cache.h"  // A 2D world's contacts (their closing speeds are the hits)
 #include "world/universe.h"       // A 2D entity by id
-#include "physics/newtonoid.h"    // WakeUp (a blasted 2D entity)
+#include "physics/newtonoid.h"    // Newtonoid_Wake (a blasted 2D entity)
 #include "raylib.h"               // GetTime (the hits' time budget)
-static void AgeExemptions(MatterWorld3d *matter, float dt); // Defined with the 2D step below
+static void AgeExemptions(MatterDebrisStore *matter, float dt); // Defined with the 2D step below
 // Whether the body `id` is exempt from damage right now.
-static bool IsExempt(const MatterWorld3d *matter, EntityId id)
+static bool IsExempt(const MatterDebrisStore *matter, EntityId id)
 {
     for (int i = 0; i < matter->exempt_count; i++)
     {
@@ -33,7 +33,7 @@ static bool IsExempt(const MatterWorld3d *matter, EntityId id)
 // `inverse_mass_sum` is the touch's total inverse mass (the body's plus the other's, 0 for the static world), whose
 // reciprocal is the effective mass: the body's own against the static world, m_a m_b / (m_a + m_b) for two bodies, and
 // the other's mass for a static body.
-static void AddHit(MatterWorld3d *matter, const Body3d *body, const World3dEvent *event, Vector3d normal, float inverse_mass_sum)
+static void AddHit(MatterDebrisStore *matter, const Body3d *body, const World3dEvent *event, Vector3d normal, float inverse_mass_sum)
 {
     if (body->id == INVALID_ENTITY_ID || !EntityRegistry_GetMatter(body->id) || IsExempt(matter, body->id) ||
         matter->hit_count >= MATTER_MAX_HITS || !(inverse_mass_sum > 0.0f))
@@ -83,7 +83,7 @@ static void ApplyHit(World2d *world, const MatterHit *hit)
 {
     const MatterComponent *matter = EntityRegistry_GetMatter(hit->body);
     const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
-    const Body3d *body = World3d_BodyOfId(hit->body, NULL); // Gone when an earlier hit removed it
+    const Body3d *body = World3d_GetBody(hit->body, NULL); // Gone when an earlier hit removed it
     if (!grid || !body)
     {
         return;
@@ -112,7 +112,7 @@ static void ApplyHit(World2d *world, const MatterHit *hit)
 // Apply the store's hits in order with `apply` until MATTER_HIT_BUDGET_SECONDS of this update have been spent (at least
 // one, so the hits always move on). Returns how many were applied. A hit applied an update late lands where the contact
 // was then, which a frame or two of motion does not show.
-static int ApplyHitsWithinBudget(World2d *world, MatterWorld3d *store, void (*apply)(World2d *, const MatterHit *))
+static int ApplyHitsWithinBudget(World2d *world, MatterDebrisStore *store, void (*apply)(World2d *, const MatterHit *))
 {
     const double start = GetTime();
     int applied = 0;
@@ -125,7 +125,7 @@ static int ApplyHitsWithinBudget(World2d *world, MatterWorld3d *store, void (*ap
 }
 
 // Drop the first `applied` hits of the store, keeping the rest (in order) for the next update.
-static void CarryHits(MatterWorld3d *store, int applied)
+static void CarryHits(MatterDebrisStore *store, int applied)
 {
     const int left = store->hit_count - applied;
     for (int i = 0; i < left; i++)
@@ -158,7 +158,7 @@ void MatterSystem_UpdateWorld3d(World2d *world, float dt)
     {
         return;
     }
-    MatterWorld3d *matter = &w->matter;
+    MatterDebrisStore *matter = &w->matter;
     AgeExemptions(matter, dt); // Exemptions run down; the spent ones leave the list
     // The hits (each fetches its body again by id: a removal renumbers the bodies), within the frame's budget, each
     // broken body rebuilt once at the end. Applying one can push into the debris ring, which does not touch the hit list.
@@ -173,7 +173,7 @@ void MatterSystem_UpdateWorld3d(World2d *world, float dt)
 // ---- 2D matter entities (world/matter_entity.h) --------------------------------------------------------------------
 
 // Record a hit on the 2D entity `id` (when it is matter and not exempt) in `store`: at `point` with `normal` into it.
-static void AddHit2d(MatterWorld3d *store, EntityId id, Vector2d point, Vector2d normal, float closing_speed,
+static void AddHit2d(MatterDebrisStore *store, EntityId id, Vector2d point, Vector2d normal, float closing_speed,
                      float inverse_mass_sum)
 {
     if (id == INVALID_ENTITY_ID || !EntityRegistry_GetMatter(id) || IsExempt(store, id) ||
@@ -195,7 +195,7 @@ void MatterSystem_ReadHits2d(World2d *world)
         return;
     }
     // New hits go after any carried over from the last update (MatterSystem_UpdateWorld2d's budget).
-    MatterWorld3d *store = MatterEntity_Debris(world, false);
+    MatterDebrisStore *store = MatterDebris_ForWorld(world, false);
     const ContactCache *cache = &world->contact_cache;
     for (int i = 0; i < cache->count; i++)
     {
@@ -220,7 +220,7 @@ void MatterSystem_ReadHits2d(World2d *world)
         {
             continue;
         }
-        store = store ? store : MatterEntity_Debris(world, true);
+        store = store ? store : MatterDebris_ForWorld(world, true);
         if (!store)
         {
             return;
@@ -271,7 +271,7 @@ static void ApplyHit2d(World2d *world, const MatterHit *hit)
 }
 
 // Run the exemptions of `matter` down by `dt`, dropping the spent ones.
-static void AgeExemptions(MatterWorld3d *matter, float dt)
+static void AgeExemptions(MatterDebrisStore *matter, float dt)
 {
     int kept = 0;
     for (int i = 0; i < matter->exempt_count; i++)
@@ -288,7 +288,7 @@ static void AgeExemptions(MatterWorld3d *matter, float dt)
 
 void MatterSystem_UpdateWorld2d(World2d *world, float dt)
 {
-    MatterWorld3d *store = (world && world->kind == WORLD_KIND_2D) ? MatterEntity_Debris(world, false) : NULL;
+    MatterDebrisStore *store = (world && world->kind == WORLD_KIND_2D) ? MatterDebris_ForWorld(world, false) : NULL;
     if (!store)
     {
         return;
@@ -341,7 +341,7 @@ static void Blast2d(World2d *world, Vector2d centre, float radius, float speed)
         const float distance = VectorMagnitude_2d(offset);
         const float falloff = fmaxf(0.0f, 1.0f - (distance / (radius + left->radius)));
         const Vector2d away = (distance > 1e-4f) ? VectorScale_2d(offset, 1.0f / distance) : (Vector2d){0.0f, -1.0f};
-        WakeUp(left);
+        Newtonoid_Wake(left);
         left->velocity = VectorSum_2d(left->velocity, VectorScale_2d(away, speed * falloff));
     }
 }
@@ -375,7 +375,7 @@ void MatterSystem_Blast(World2d *world, Vector3d centre, float radius, float spe
     {
         // Matter in the sphere is blown off, pulverised (a blast is far more severe than an impact: mostly single cells
         // with the odd chip), each piece flying away from the centre.
-        const Body3d *body = World3d_BodyOfId(ids[i], NULL);
+        const Body3d *body = World3d_GetBody(ids[i], NULL);
         if (body && EntityRegistry_GetMatter(ids[i]))
         {
             const Vector3d away = VectorNormalize_3d(VectorDiff_3d(body->position, centre));
@@ -384,7 +384,7 @@ void MatterSystem_Blast(World2d *world, Vector3d centre, float radius, float spe
         // What is left of the body (gone if the blast took all of it) is thrown away from the centre, less the
         // further its centre is: full speed at the centre, none at the edge of its reach. Bodies held still (no
         // inverse mass) stay put.
-        Body3d *left = World3d_BodyOfId(ids[i], NULL);
+        Body3d *left = World3d_GetBody(ids[i], NULL);
         if (!left || left->inv_mass <= 0.0f)
         {
             continue;
@@ -403,7 +403,7 @@ void MatterSystem_Exempt(World2d *world, EntityId id, float seconds)
 {
     // A 3D world's store, or a 2D world's (made for the first matter entity nudged).
     World3d *w = world ? world->world3d : NULL;
-    MatterWorld3d *matter = w ? &w->matter : (world ? MatterEntity_Debris(world, true) : NULL);
+    MatterDebrisStore *matter = w ? &w->matter : (world ? MatterDebris_ForWorld(world, true) : NULL);
     if (!matter || id == INVALID_ENTITY_ID || !(seconds > 0.0f))
     {
         return;

@@ -91,7 +91,7 @@ typedef struct ExtrusionFace
     ExtrusionTextureMapping mapping;
     float tile_size; // TILE only, > 0
     ColourRgba colour; // Used when there is no texture: the face's flat colour (alpha 0 = the solid's fill colour)
-    float cell_variety; // A matter wall's per-cell brightness variety (Gfx_SetLitCellVariety; TILE in cells); 0 = none
+    float cell_variety; // A matter wall's per-cell brightness variety (Gfx2d_SetLitCellVariety; TILE in cells); 0 = none
 } ExtrusionFace;
 
 // How textures lie on an extruded solid's walls, measured once per solid and shared by the 2D and 3D views: where each
@@ -181,7 +181,7 @@ void DrawPolygonOutline(const Vector2d *vertices, int count, Matrix3x3 matrix, f
 // is behind the camera.
 void AddEmissiveMask(const Vector2d *vertices, int count, Matrix3x3 matrix, float brightness);
 
-// As DrawTransformedLineEx, with round joins (Gfx_DrawJoinedLine): for outlines whose thick edges must meet cleanly.
+// As DrawTransformedLineEx, with round joins (Gfx2d_DrawJoinedLine): for outlines whose thick edges must meet cleanly.
 void DrawTransformedJoinedLine(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, float line_width,
                                ColourRgba line_colour);
 void DrawTransformedLineEx(Vector2d start, Vector2d end, Matrix3x3 world_to_pixel_mtx, float line_width, ColourRgba line_colour);

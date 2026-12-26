@@ -52,7 +52,7 @@ static void DrawUniverseCameraMarker(const Universe *universe, Matrix3x3 camera_
     Vector2d size = {marker_pixel_size, marker_pixel_size};
 
     // Palette-owned colour (amber accent, already semi-transparent), so it follows palette switches.
-    Gfx_DrawRect(position, size, UIPalette_GetWorldColours(NULL).camera_marker);
+    Gfx2d_DrawRect(position, size, UIPalette_GetWorldColours(NULL).camera_marker);
 }
 
 // Fill the world viewport rectangle with the world background (the root world's empty space: its own
@@ -63,7 +63,7 @@ static void DrawWorldBackground(const UIWorldColours *world_colours)
     Vector2d origin = game_viewport.pixel_origin;
     Vector2d size = {game_viewport.pixel_end.x - game_viewport.pixel_origin.x,
                      game_viewport.pixel_end.y - game_viewport.pixel_origin.y};
-    Gfx_DrawRect(origin, size, world_colours->background);
+    Gfx2d_DrawRect(origin, size, world_colours->background);
 }
 
 // Draw the universe grid lines, axes and optional cell labels, all in palette world colours.
@@ -147,7 +147,7 @@ static void DrawUniverseGrid(const Universe *universe, CameraViewBox camera_view
 
             int cell_index = (iy * universe_grid_cells_x) + ix;
             const char *display_text = TextFormat("%d\n(%.0f,%.0f)", cell_index, cell_origin.x, cell_origin.y);
-            Gfx_DrawText(display_text, (Vector2d){cell_pixel.x + 2, cell_pixel.y + 2}, 18, 1, text_colour);
+            Gfx2d_DrawText(display_text, (Vector2d){cell_pixel.x + 2, cell_pixel.y + 2}, 18, 1, text_colour);
         }
     }
 }
@@ -277,13 +277,13 @@ static void DrawPointLight(Matrix3x3 world_to_pixel, Vector2d centre, float heig
     for (int i = 0; i < LIGHT_DISC_SEGMENTS; i++)
     {
         int next = (i + 1) % LIGHT_DISC_SEGMENTS;
-        Gfx_DrawTriangleColours(middle, rings[0][i], rings[0][next], full, levels[0], levels[0]); // Centre fan
+        Gfx2d_DrawTriangleColours(middle, rings[0][i], rings[0][next], full, levels[0], levels[0]); // Centre fan
         for (int r = 0; r < inner_count; r++)
         {
             // The band between ring r and the next ring (or the rim), in two triangles.
-            Gfx_DrawTriangleColours(rings[r][i], rings[r + 1][i], rings[r + 1][next], levels[r], levels[r + 1],
+            Gfx2d_DrawTriangleColours(rings[r][i], rings[r + 1][i], rings[r + 1][next], levels[r], levels[r + 1],
                                     levels[r + 1]);
-            Gfx_DrawTriangleColours(rings[r][i], rings[r + 1][next], rings[r][next], levels[r], levels[r + 1],
+            Gfx2d_DrawTriangleColours(rings[r][i], rings[r + 1][next], rings[r][next], levels[r], levels[r + 1],
                                     levels[r]);
         }
     }
@@ -309,7 +309,7 @@ static void FillShadowRegion(const Vector2d *region, int count, void *context)
     }
     for (int k = 1; k + 1 < shown; k++)
     {
-        Gfx_DrawTriangleColours(pixels[0], pixels[k], pixels[k + 1], black, black, black);
+        Gfx2d_DrawTriangleColours(pixels[0], pixels[k], pixels[k + 1], black, black, black);
     }
 }
 // The ambience of a drawn world, or NULL when it has none (or is not drawn).

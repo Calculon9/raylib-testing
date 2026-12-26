@@ -24,7 +24,7 @@ world/world3d.h and is unchanged.
 #include "physics/newtonoid.h"     // NEWTONOID_TIME_TO_SLEEP (the sleep rule shared with the 2D engine)
 #include "world/world.h"
 #include "world/world_kind.h"
-#include "world/universe.h"           // G_Universe (World3d_BodyOfId resolves a body's world)
+#include "world/universe.h"           // G_Universe (World3d_GetBody resolves a body's world)
 #include "entities/entity_registry.h" // Body ids: allocation, location, release
 #include "world/matter_body.h"        // MatterBody_SurfaceAt (a matter body's grip and bounce per contact)
 #include "entities/matter.h"          // MatterComponent (a matter body's cells, which it collides by)

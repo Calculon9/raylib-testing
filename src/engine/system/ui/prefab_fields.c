@@ -15,7 +15,7 @@ PREFAB FIELDS MODULE (implementation)
 #include "system/ui/panel_shared.h"    // PanelShared_PrimaryOfKind / ResolveEntityRef
 #include "system/ui_system.h"          // UIState_SetActivePrefab
 #include "world/universe.h"
-#include "world/world3d.h"             // World3d_BodyOfId
+#include "world/world3d.h"             // World3d_GetBody
 // Longest path kept for a pending overwrite.
 #define PREFAB_PATH_MAX 512
 // The name typed in the card (panel state, kept across selections).
@@ -65,7 +65,7 @@ static bool WritePrefab(EntityId object, const char *prefab_id, const char *path
 {
     char status[128];
     bool ok = false;
-    if (World3d_BodyOfId(object, NULL))
+    if (World3d_GetBody(object, NULL))
     {
         ok = SceneBodyPrefab_Save(object, prefab_id, path);
     }
@@ -123,7 +123,7 @@ bool PrefabFields_SaveSelected(void)
         return false;
     }
     const EntityId object = ref.as.entity;
-    const bool is_body = World3d_BodyOfId(object, NULL) != NULL;
+    const bool is_body = World3d_GetBody(object, NULL) != NULL;
     // The id (with its 2d_ / 3d_ prefix) and the file it names.
     char prefab_id[CATALOGUE_PREFAB_ID_MAX];
     if (!Catalogue_MakePrefabId(s_name, is_body, prefab_id, sizeof prefab_id))

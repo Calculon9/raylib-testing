@@ -45,7 +45,7 @@ bool EntityRegistry_SetLocation(EntityId entity_id, EntityId world_id, int array
 
 // Record or update the location of a 3D body (world/world3d.h): its world and its index in that world's bodies. A 3D
 // body's id is an entity id like any other (components attach to it), but EntityRegistry_GetEntity returns NULL for it
-// (it is not a Newtonoid2d); World3d_BodyOfId resolves it.
+// (it is not a Newtonoid2d); World3d_GetBody resolves it.
 bool EntityRegistry_SetBody3dLocation(EntityId entity_id, EntityId world_id, int body_index);
 
 // Read the location of a 3D body; false when the id is not a located 3D body.
@@ -96,7 +96,7 @@ bool EntityRegistry_AttachToPendingEntity(Newtonoid2d *entity, EntityComponentTy
 
 // Allocate an id for a pending entity and attach the default health component to it (one place for
 // the allocate/attach/unwind sequence). On failure the id is released and false is returned. After
-// a later AddObjectToWorld failure the caller releases entity->id.
+// a later World2d_AddBody failure the caller releases entity->id.
 bool EntityRegistry_AssignIdWithDefaultHealth(Newtonoid2d *entity);
 
 // ============================================================================

@@ -14,7 +14,7 @@
     <!--    A row that does not apply to the selected kind is hidden. Rows both kinds have are ONE   -->
     <!--    row bound to sm.obj.*, which reads and writes whichever kind is selected; a row whose    -->
     <!--    type differs by kind (Ang. vel., Rotation: a float in 2D, a vector3 in 3D) is a pair of  -->
-    <!--    rows with one label, bound to sm.obj.* and sm.body.*. Rotation is in degrees for both.   -->
+    <!--    rows with one label, bound to sm.obj.* and sm.body3d.*. Rotation is in degrees for both.   -->
     <!--  * FLAGS: the same chips for both kinds.                                                    -->
     <!--  * COMP: Attached / Available component cards, filtered by what applies to the kind        -->
     <!--    (ROTOR, GEAR and EXTRUSION are 2D only; MESH is 3D only; MATTER applies to both).        -->
@@ -36,7 +36,7 @@
     <!--    The primary entity is the one deleted.                                          -->
     <!--                                                                                   -->
     <!--  * binding= drives the header, the ancestry rows and the PHYS / LOOK / COLLIDER / COMP     -->
-    <!--    fields (sm.obj.*, sm.body.*, sm.piece2d.*, sm.mesh.*, sm.matter.*, ...); only the few   -->
+    <!--    fields (sm.obj.*, sm.body3d.*, sm.piece2d.*, sm.mesh.*, sm.matter.*, ...); only the few   -->
     <!--    remaining values (health, projectile, the outline readouts) come from the per-frame C   -->
     <!--    refresh (RefreshPhysView etc.).                                                          -->
     <!--                                                                                    -->
@@ -82,7 +82,7 @@
         <Container id="physics" style="card">
             <Label text="Physics" style="title" />
             <!-- Mass .. Grav. scale: one row each for both kinds (sm.obj.*). Rows marked 2D only or 3D only are hidden for -->
-            <!-- the other kind (UpdateStateManagerSelectedObject); with nothing selected the 2D rows show "-".          -->
+            <!-- the other kind (UpdateStateManagerSelectedBody2d); with nothing selected the 2D rows show "-".          -->
             <TextField id="sm_mass" label="Mass" type="float" io="safe" binding="sm.obj.mass" />
             <TextField id="sm_restitution" label="Restitution" type="float" io="safe" binding="sm.obj.restitution" />
             <TextField id="sm_friction" label="Friction" type="float" io="safe" binding="sm.obj.friction" />
@@ -93,13 +93,13 @@
             <TextField id="sm_moment" label="Momentum" type="vector2" io="safe" binding="sm.obj.momentum" />
             <!-- Ang. vel.: a float for a 2D entity, a vector3 for a 3D body (a row cannot change its width, so two rows). -->
             <TextField id="sm_angvel" label="Ang. vel." type="float" io="safe" binding="sm.obj.ang_vel" />
-            <TextField id="sm_body_angvel" label="Ang. vel." type="vector3" io="safe" binding="sm.body.ang_vel" />
+            <TextField id="sm_body_angvel" label="Ang. vel." type="vector3" io="safe" binding="sm.body3d.ang_vel" />
             <!-- 2D only: -->
             <TextField id="sm_angaccel" label="Ang. accel." type="float" io="readonly" binding="sm.obj.ang_accel" />
             <!-- Scales both gravities for this body: 1 normal, 0 none, 0.5 floaty, negative reversed. -->
             <TextField id="sm_gravity_scale" label="Grav. scale" type="float" io="safe" binding="sm.obj.gravity_scale" />
             <!-- 3D only: asleep or awake, with ", sensor" and ", static" when it is. -->
-            <TextField id="sm_body_state" label="State" io="readonly" binding="sm.body.state" />
+            <TextField id="sm_body_state" label="State" io="readonly" binding="sm.body3d.state" />
         </Container>
 
         <Container id="transform" style="card">
@@ -110,10 +110,10 @@
             <!-- Rotation is in degrees for both kinds: a float for a 2D entity (stored in radians), the turns about x, y and z -->
             <!-- for a 3D body (a row cannot change its width, so two rows). -->
             <TextField id="sm_rotation" label="Rotation" type="float" io="safe" unit="deg" binding="sm.obj.rotation" />
-            <TextField id="sm_body_rotation" label="Rotation" type="vector3" io="safe" unit="deg" binding="sm.body.rotation" />
+            <TextField id="sm_body_rotation" label="Rotation" type="vector3" io="safe" unit="deg" binding="sm.body3d.rotation" />
             <!-- 3D only: Size is the full size (a sphere's diameter in x; a hull's prism outline is scaled to the x and y given). -->
-            <TextField id="sm_body_shape" label="Shape" io="readonly" binding="sm.body.shape" />
-            <TextField id="sm_body_size" label="Size" type="vector3" io="safe" binding="sm.body.size" />
+            <TextField id="sm_body_shape" label="Shape" io="readonly" binding="sm.body3d.shape" />
+            <TextField id="sm_body_size" label="Size" type="vector3" io="safe" binding="sm.body3d.size" />
             <!-- 2D only: -->
             <TextField id="sm_basis_u" label="Basis u" type="vector2" io="safe" binding="sm.obj.basis_u" />
             <TextField id="sm_basis_v" label="Basis v" type="vector2" io="safe" binding="sm.obj.basis_v" />
@@ -722,11 +722,11 @@
                 <Button type="simple" id="sm_piece_shape_polygon" text="POLYGON" />
             </Container>
             <!-- 3D rows (vector3; Rotation the turns about x, y and z) then the 2D rows (vector2; Rotation one angle). -->
-            <TextField id="sm_body_piece_size" label="Size" type="vector3" io="safe" binding="sm.body.piece_size" />
+            <TextField id="sm_body_piece_size" label="Size" type="vector3" io="safe" binding="sm.body3d.piece_size" />
             <TextField id="sm_piece2d_size" label="Size" type="vector2" io="safe" binding="sm.piece2d.piece_size" />
-            <TextField id="sm_body_piece_offset" label="Offset" type="vector3" io="safe" binding="sm.body.piece_offset" />
+            <TextField id="sm_body_piece_offset" label="Offset" type="vector3" io="safe" binding="sm.body3d.piece_offset" />
             <TextField id="sm_piece2d_offset" label="Offset" type="vector2" io="safe" binding="sm.piece2d.piece_offset" />
-            <TextField id="sm_body_piece_rotation" label="Rotation" type="vector3" io="safe" unit="deg" binding="sm.body.piece_rotation" />
+            <TextField id="sm_body_piece_rotation" label="Rotation" type="vector3" io="safe" unit="deg" binding="sm.body3d.piece_rotation" />
             <TextField id="sm_piece2d_rotation" label="Rotation" type="float" io="safe" unit="deg" binding="sm.piece2d.piece_rotation" />
             <Button type="simple" id="sm_piece_add" text="+ ADD PIECE" surface="button" width="fill" />
             <Button type="simple" id="sm_piece_remove" text="REMOVE PIECE" surface="danger" width="fill" />
@@ -740,30 +740,30 @@
         <!-- refused (the row reverts). ADD CORNER pulls out the middle of the largest face; REMOVE the chosen corner. -->
         <Container id="sm_corners" style="card" enabled="false">
             <Label text="Corners (local)" style="title" />
-            <TextField id="sm_corner0" label="C0" type="vector3" io="safe" binding="sm.body.corner0" />
-            <TextField id="sm_corner1" label="C1" type="vector3" io="safe" binding="sm.body.corner1" />
-            <TextField id="sm_corner2" label="C2" type="vector3" io="safe" binding="sm.body.corner2" />
-            <TextField id="sm_corner3" label="C3" type="vector3" io="safe" binding="sm.body.corner3" />
-            <TextField id="sm_corner4" label="C4" type="vector3" io="safe" binding="sm.body.corner4" />
-            <TextField id="sm_corner5" label="C5" type="vector3" io="safe" binding="sm.body.corner5" />
-            <TextField id="sm_corner6" label="C6" type="vector3" io="safe" binding="sm.body.corner6" />
-            <TextField id="sm_corner7" label="C7" type="vector3" io="safe" binding="sm.body.corner7" />
-            <TextField id="sm_corner8" label="C8" type="vector3" io="safe" binding="sm.body.corner8" />
-            <TextField id="sm_corner9" label="C9" type="vector3" io="safe" binding="sm.body.corner9" />
-            <TextField id="sm_corner10" label="C10" type="vector3" io="safe" binding="sm.body.corner10" />
-            <TextField id="sm_corner11" label="C11" type="vector3" io="safe" binding="sm.body.corner11" />
-            <TextField id="sm_corner12" label="C12" type="vector3" io="safe" binding="sm.body.corner12" />
-            <TextField id="sm_corner13" label="C13" type="vector3" io="safe" binding="sm.body.corner13" />
-            <TextField id="sm_corner14" label="C14" type="vector3" io="safe" binding="sm.body.corner14" />
-            <TextField id="sm_corner15" label="C15" type="vector3" io="safe" binding="sm.body.corner15" />
-            <TextField id="sm_corner16" label="C16" type="vector3" io="safe" binding="sm.body.corner16" />
-            <TextField id="sm_corner17" label="C17" type="vector3" io="safe" binding="sm.body.corner17" />
-            <TextField id="sm_corner18" label="C18" type="vector3" io="safe" binding="sm.body.corner18" />
-            <TextField id="sm_corner19" label="C19" type="vector3" io="safe" binding="sm.body.corner19" />
-            <TextField id="sm_corner20" label="C20" type="vector3" io="safe" binding="sm.body.corner20" />
-            <TextField id="sm_corner21" label="C21" type="vector3" io="safe" binding="sm.body.corner21" />
-            <TextField id="sm_corner22" label="C22" type="vector3" io="safe" binding="sm.body.corner22" />
-            <TextField id="sm_corner23" label="C23" type="vector3" io="safe" binding="sm.body.corner23" />
+            <TextField id="sm_corner0" label="C0" type="vector3" io="safe" binding="sm.body3d.corner0" />
+            <TextField id="sm_corner1" label="C1" type="vector3" io="safe" binding="sm.body3d.corner1" />
+            <TextField id="sm_corner2" label="C2" type="vector3" io="safe" binding="sm.body3d.corner2" />
+            <TextField id="sm_corner3" label="C3" type="vector3" io="safe" binding="sm.body3d.corner3" />
+            <TextField id="sm_corner4" label="C4" type="vector3" io="safe" binding="sm.body3d.corner4" />
+            <TextField id="sm_corner5" label="C5" type="vector3" io="safe" binding="sm.body3d.corner5" />
+            <TextField id="sm_corner6" label="C6" type="vector3" io="safe" binding="sm.body3d.corner6" />
+            <TextField id="sm_corner7" label="C7" type="vector3" io="safe" binding="sm.body3d.corner7" />
+            <TextField id="sm_corner8" label="C8" type="vector3" io="safe" binding="sm.body3d.corner8" />
+            <TextField id="sm_corner9" label="C9" type="vector3" io="safe" binding="sm.body3d.corner9" />
+            <TextField id="sm_corner10" label="C10" type="vector3" io="safe" binding="sm.body3d.corner10" />
+            <TextField id="sm_corner11" label="C11" type="vector3" io="safe" binding="sm.body3d.corner11" />
+            <TextField id="sm_corner12" label="C12" type="vector3" io="safe" binding="sm.body3d.corner12" />
+            <TextField id="sm_corner13" label="C13" type="vector3" io="safe" binding="sm.body3d.corner13" />
+            <TextField id="sm_corner14" label="C14" type="vector3" io="safe" binding="sm.body3d.corner14" />
+            <TextField id="sm_corner15" label="C15" type="vector3" io="safe" binding="sm.body3d.corner15" />
+            <TextField id="sm_corner16" label="C16" type="vector3" io="safe" binding="sm.body3d.corner16" />
+            <TextField id="sm_corner17" label="C17" type="vector3" io="safe" binding="sm.body3d.corner17" />
+            <TextField id="sm_corner18" label="C18" type="vector3" io="safe" binding="sm.body3d.corner18" />
+            <TextField id="sm_corner19" label="C19" type="vector3" io="safe" binding="sm.body3d.corner19" />
+            <TextField id="sm_corner20" label="C20" type="vector3" io="safe" binding="sm.body3d.corner20" />
+            <TextField id="sm_corner21" label="C21" type="vector3" io="safe" binding="sm.body3d.corner21" />
+            <TextField id="sm_corner22" label="C22" type="vector3" io="safe" binding="sm.body3d.corner22" />
+            <TextField id="sm_corner23" label="C23" type="vector3" io="safe" binding="sm.body3d.corner23" />
             <Button type="simple" id="sm_corner_add" text="+ ADD CORNER" surface="button" width="fill" />
             <Button type="simple" id="sm_corner_remove" text="REMOVE CORNER" surface="danger" width="fill" />
         </Container>

@@ -11,7 +11,7 @@ drawn into it, a doubled multiply when it is laid over the viewport (the map is 
 #include <math.h>
 #include "raylib.h"
 #include "rlgl.h"         // rlTranslatef: window-pixel coordinates onto the image
-#include "system/gfx2d.h" // Gfx_SuspendClip / Gfx_ResumeClip around the off-screen image
+#include "system/gfx2d.h" // Gfx2d_SuspendClip / Gfx2d_ResumeClip around the off-screen image
 #include "render_image_raylib.h" // RenderImage_Ensure / Draw / Unload
 
 static RenderTexture2D s_target = {0};
@@ -95,7 +95,7 @@ bool LightMap_Begin(Vector2d origin, Vector2d size, ColourRgba ambient)
     s_height = height;
 
     // The viewport clip is in window pixels, which do not line up with the image, so it is lifted while drawing into it.
-    Gfx_SuspendClip();
+    Gfx2d_SuspendClip();
     BeginImage(s_target);
     ClearBackground((Color){ambient.r, ambient.g, ambient.b, 255}); // A clear ignores the translation
     s_adding = false;
@@ -125,11 +125,11 @@ void LightMap_End(void)
         ColourRgba colour = {level, level, level, 255};
         for (int i = 1; i + 1 < s_masks[m].count; i++) // A fan: the masks are convex
         {
-            Gfx_DrawTriangleColours(points[0], points[i], points[i + 1], colour, colour, colour);
+            Gfx2d_DrawTriangleColours(points[0], points[i], points[i + 1], colour, colour, colour);
         }
     }
     EndTextureMode(); // Resets the translation
-    Gfx_ResumeClip();
+    Gfx2d_ResumeClip();
     s_finished = true; // Ready for the post-process (LightMap_TakeImage)
 }
 

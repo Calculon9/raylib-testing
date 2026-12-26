@@ -88,16 +88,16 @@ extern const Layout ui_zero_inline_spacing;
 InputRouteResult UpdateUISystem(const InputFrame *input);
 
 // Centralised selection setters reduce cross-module direct writes to UI state.
-void UIState_SetSelectedObject(Newtonoid2d *object);
-void UIState_SetSelectedObjectById(EntityId entity_id);
+void UIState_SetSelectedBody2d(Newtonoid2d *object);
+void UIState_SetSelectedEntityById(EntityId entity_id);
 void UIState_SetSelection(Newtonoid2d *object, Cell *cell, int cell_index);
 void UIState_SetSelectionChangedCallback(UIStateSelectionChangedCallback callback, void *user_data);
-void UIState_ClearSelectedObject(void);
+void UIState_ClearSelectedEntities(void);
 void UIState_ValidateSelection(void);
 // Prune stale (deleted/out-of-range) members from the central selection set; call once per frame.
 void UIState_ValidateSelectionSet(void);
-Newtonoid2d *UIState_GetSelectedObject(void);
-EntityId UIState_GetSelectedObjectId(void);
+Newtonoid2d *UIState_GetSelectedBody2d(void);
+EntityId UIState_GetSelectedEntityId(void);
 void UIState_SetSelectedCell(Cell *cell, int cell_index);
 void UIState_ClearSelectedCell(void);
 Cell *UIState_GetSelectedCell(void);

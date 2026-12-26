@@ -141,15 +141,18 @@ EntityId World3d_SpawnBody(World2d *world, const Body3d *body)
     return id;
 }
 
-Body3d *World3d_BodyOfId(EntityId id, World2d **out_world)
+// The lookup shared by Universe_GetBody3d and World3d_GetBody: resolves the body's world through `u`, writing the
+// world's pointer to *out_world when the body is live.
+static Body3d *FindBody3d(const Universe *u, EntityId id, World2d **out_world)
 {
     EntityId world_id = INVALID_ENTITY_ID;
     int index = -1;
-    if (!EntityRegistry_GetBody3dLocation(id, &world_id, &index))
+    if (!u || !EntityRegistry_GetBody3dLocation(id, &world_id, &index))
     {
         return NULL;
     }
-    World2d *world = Universe_GetWorldById(&G_Universe, world_id);
+    // Universe_GetWorldById takes a mutable universe; reading through it here changes nothing.
+    World2d *world = Universe_GetWorldById((Universe *)u, world_id);
     if (!world || !world->world3d || index < 0 || index >= world->world3d->bodies.count ||
         BODIES(world->world3d)[index].id != id)
     {
@@ -160,6 +163,20 @@ Body3d *World3d_BodyOfId(EntityId id, World2d **out_world)
         *out_world = world;
     }
     return &BODIES(world->world3d)[index];
+}
+Body3d *Universe_GetBody3d(const Universe *u, EntityId entity_id, EntityId *world_id_out)
+{
+    World2d *world = NULL;
+    Body3d *body = FindBody3d(u, entity_id, &world);
+    if (body && world_id_out)
+    {
+        *world_id_out = world->grid_space.object.id;
+    }
+    return body;
+}
+Body3d *World3d_GetBody(EntityId id, World2d **out_world)
+{
+    return FindBody3d(&G_Universe, id, out_world);
 }
 
 // A stand-in 2D entity carrying the body's flags (and id), for the 2D component lifecycle to act on: the lifecycle only
@@ -234,7 +251,7 @@ void World3d_ApplyAttachedComponents(Body3d *body)
 bool World3d_DetachBody(EntityId id, Body3d *out_body)
 {
     World2d *world = NULL;
-    Body3d *body = World3d_BodyOfId(id, &world);
+    Body3d *body = World3d_GetBody(id, &world);
     if (!body)
     {
         return false;

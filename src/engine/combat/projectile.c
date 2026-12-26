@@ -73,7 +73,7 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
     projectile.gravity_scale = definition->gravity_scale; // A template may fly flat (0) or float (below 1)
     projectile.line_width = definition->line_width;
     projectile.rotation = VectorRadians_2d(direction);
-    SyncNewtonoidRotation(&projectile);
+    Newtonoid_SyncRotation(&projectile);
     Newtonoid_ConfigureMetadata(&projectile, ENTITY_ROLE_PROJECTILE,
                                 definition->collision_role_mask,
                                 definition->capabilities | ENTITY_CAPABILITY_VELOCITY_ALIGNED,
@@ -82,7 +82,7 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
                                 definition->line_colour, definition->fill_colour);
     projectile.status_flags &= ~definition->status_clear; // template "visible" / "selectable": false
 
-    EntityId projectile_id = AddObjectToWorld(world, &projectile, world->grid_space.object.id);
+    EntityId projectile_id = World2d_AddBody(world, &projectile, world->grid_space.object.id);
     if (projectile_id == INVALID_ENTITY_ID)
     {
         ClearLArray(&projectile.surface.surface_vectors);

@@ -8,7 +8,7 @@ A 2D entity's collision shape is a group of 1 .. MAX_COLLIDER_PIECES PIECES (a c
 *
 Following the outline: until the user edits a piece (Collider2d.custom), the pieces are fitted from the outline
 (Collider2d_FitToOutline): a convex outline is one polygon piece, a concave one is split into convex pieces, or
-replaced by its convex hull when it needs too many. RebuildNewtonoidGeometry refits while `custom` is false, so
+replaced by its convex hull when it needs too many. Newtonoid_RebuildGeometry refits while `custom` is false, so
 every outline edit, scale and load follows automatically.
 *
 The whole collider is inline (no heap), so entities that copy it by value need no allocation or free.
@@ -65,7 +65,7 @@ typedef struct Collider2d
     Piece2d pieces[MAX_COLLIDER_PIECES];
     int point_count; // Corners used in points
     Vector2d points[COLLIDER2D_MAX_POINTS];
-    // CACHED by Collider2d_Rebuild (CalcVectors needs the inertia every step):
+    // CACHED by Collider2d_Rebuild (Newtonoid_Integrate needs the inertia every step):
     float unit_inertia;              // Moment of inertia about the anchor per unit mass
     Vector2d bounds_min, bounds_max; // Local (unturned) AABB of every piece, from the anchor
 } Collider2d;

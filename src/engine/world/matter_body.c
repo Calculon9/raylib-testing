@@ -10,7 +10,7 @@ MATTER BODY MODULE (implementation)
 #include "entities/entity_registry.h" // The matter and mesh components
 #include "memory/cmemory.h"           // TryAllocateBytes / Deallocate (the removal's scratch arrays)
 #include "world/world.h"              // World2d (the world3d that holds the debris)
-#include "world/world3d.h"            // World3d_BodyOfId, World3d_ApplyAttachedComponents
+#include "world/world3d.h"            // World3d_GetBody, World3d_ApplyAttachedComponents
 #include "world/matter_break.h"       // MatterBreak_Apply: the break's rules, shared with 2D matter entities
 
 
@@ -94,7 +94,7 @@ static bool BodyContains(void *context, Vector3d centre)
 
 bool MatterBody_Convert(EntityId id, float cell_size)
 {
-    Body3d *body = World3d_BodyOfId(id, NULL);
+    Body3d *body = World3d_GetBody(id, NULL);
     if (!body || EntityRegistry_GetMatter(id) || !isfinite(cell_size) || cell_size < MATTER_MIN_CELL_SIZE ||
         cell_size > MATTER_MAX_CELL_SIZE)
     {
@@ -143,7 +143,7 @@ bool MatterBody_Convert(EntityId id, float cell_size)
 int MatterBody_PaintAt(EntityId id, Vector3d point, Vector3d direction, float radius_cells, float depth_cells,
                        int material, bool surface_only)
 {
-    Body3d *body = World3d_BodyOfId(id, NULL);
+    Body3d *body = World3d_GetBody(id, NULL);
     const MatterComponent *matter = body ? EntityRegistry_GetMatter(id) : NULL;
     MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
     if (!grid || material < 1 || material > matter->palette.count || !isfinite(point.x) || !isfinite(point.y) ||
@@ -184,7 +184,7 @@ void MatterBody_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip, f
 
 bool MatterBody_BakeToPieces(EntityId id)
 {
-    Body3d *body = World3d_BodyOfId(id, NULL);
+    Body3d *body = World3d_GetBody(id, NULL);
     const MatterComponent *matter = body ? EntityRegistry_GetMatter(id) : NULL;
     if (!matter)
     {
@@ -205,7 +205,7 @@ bool MatterBody_BakeToPieces(EntityId id)
 
 bool MatterBody_SetCellSize(EntityId id, float cell_size)
 {
-    Body3d *body = World3d_BodyOfId(id, NULL);
+    Body3d *body = World3d_GetBody(id, NULL);
     MatterComponent *matter = body ? EntityRegistry_GetMatter(id) : NULL;
     const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
     if (!grid)
@@ -247,7 +247,7 @@ static Vector3d BodyToWorld(const Body3d *body, Vector3d local)
 // Make one cell of the parent body (grid cell `index` at (x, y, z)) a particle of `colour`: at the cell's world position,
 // moving with the body there, plus a push along `outward` and a deterministic scatter, both scaled by `kick` (no push
 // for 0).
-static void EmitParticle(MatterWorld3d *matter, const Body3d *parent, const MatterGrid *grid, int x, int y, int z,
+static void EmitParticle(MatterDebrisStore *matter, const Body3d *parent, const MatterGrid *grid, int x, int y, int z,
                          ColourRgba colour, Vector3d outward, float kick)
 {
     const int index = MatterGrid_Index(grid, x, y, z);
@@ -307,7 +307,7 @@ static EntityId SpawnFromCells(struct World2d *world, const Body3d *parent, cons
         return INVALID_ENTITY_ID;
     }
     const MatterComponent component = {.grid = grid_id, .palette = *palette, .break_count = break_count};
-    Body3d *body = World3d_BodyOfId(id, NULL);
+    Body3d *body = World3d_GetBody(id, NULL);
     if (!body || !EntityRegistry_AttachMatter(id, &component) || !MatterBody_Rebuild(body))
     {
         World3d_RemoveBody(id);
@@ -386,7 +386,7 @@ static bool BodyBreak_Defer(void *context, MatterGridId taken, const MatterFragm
 
 void MatterBody_FinishPending(struct World2d *world)
 {
-    MatterWorld3d *matter = (world && world->world3d) ? &world->world3d->matter : NULL;
+    MatterDebrisStore *matter = (world && world->world3d) ? &world->world3d->matter : NULL;
     MatterPendingFragments pending;
     while (matter && MatterDebris_TakeReadyFragments(matter, &pending))
     {
@@ -405,7 +405,7 @@ static bool FetchMatter(struct World2d *world, EntityId id, Body3d **out_body, M
                         MatterPalette *out_palette)
 {
     struct World2d *owner = NULL;
-    Body3d *body = World3d_BodyOfId(id, &owner);
+    Body3d *body = World3d_GetBody(id, &owner);
     const MatterComponent *matter = (body && owner == world) ? EntityRegistry_GetMatter(id) : NULL;
     MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
     if (!grid)
@@ -423,7 +423,7 @@ static void SettleAfterBreak(EntityId id)
 {
     const MatterComponent *matter = EntityRegistry_GetMatter(id);
     MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
-    Body3d *body = World3d_BodyOfId(id, NULL);
+    Body3d *body = World3d_GetBody(id, NULL);
     if (!grid || !body || grid->solid_count <= 0)
     {
         return; // Gone since (removed, or broken to nothing)
@@ -437,7 +437,7 @@ static void SettleAfterBreak(EntityId id)
 
 void MatterBody_RebuildPending(struct World2d *world)
 {
-    MatterWorld3d *matter = (world && world->world3d) ? &world->world3d->matter : NULL;
+    MatterDebrisStore *matter = (world && world->world3d) ? &world->world3d->matter : NULL;
     if (!matter)
     {
         return;

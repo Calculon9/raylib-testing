@@ -13,7 +13,7 @@
 #include <math.h>   // fmaxf
 #include <stddef.h> // offsetof
 #include "math/line_raster.h" // LineRasterWidth: the one rule for how wide a line is drawn in a low-res layer
-#include "system/gfx2d.h" // Gfx_GetLineSampling (the layer's sample spacing)
+#include "system/gfx2d.h" // Gfx2d_GetLineSampling (the layer's sample spacing)
 #include "system/gfx3d.h"
 #include "raymath.h" // MatrixMultiply (the frame's 2D transform); after the engine headers, whose EPSILON it then keeps
 #include "common/log.h"
@@ -646,7 +646,7 @@ void Gfx3d_DrawLine(Vector3d start, Vector3d end, float width, ColourRgba colour
     const Vector3d pixel_start = Matrix4x4_TransformPoint(lit3d_transform, start, NULL);
     const Vector3d pixel_end = Matrix4x4_TransformPoint(lit3d_transform, end, NULL);
     width = LineRasterWidth(width, (Vector2d){pixel_end.x - pixel_start.x, pixel_end.y - pixel_start.y},
-                            Gfx_GetLineSampling());
+                            Gfx2d_GetLineSampling());
     if (line3d_count + 6 > LINE3D_MAX_VERTICES)
     {
         Line3d_Flush();

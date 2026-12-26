@@ -4,7 +4,7 @@ TARGET RESOLVER MODULE (implementation)
 *
 Resolves a universe-space point to a tagged TargetRef and synthesises display text for it.
 The point picking reuses the engine's existing pickers so there is no parallel hit-test:
-  - entities (and the cell they sit in) via ResolveClosestEntityAt (world_internal.h)
+  - entities (and the cell they sit in) via World2d_PickBody (world_internal.h)
   - nested worlds via Universe_FindWorldAt (universe.h)
 Root-vs-empty is normalised here: Universe_FindWorldAt returns INVALID_ENTITY_ID for "no nested
 world" (i.e. the point sits in the universe's own root world / empty space). A resolved root/empty
@@ -23,7 +23,7 @@ point is represented as TARGET_KIND_WORLD with world_id == the root world's id, 
 #include "entities/entity_registry.h"
 #include "math/affine_space_ops.h"
 #include "world/world.h"
-#include "world/world_internal.h" // ResolveClosestEntityAt, ResolvePixelToWorldFrame
+#include "world/world_internal.h" // World2d_PickBody, ResolvePixelToWorldFrame
 #include "world/world_growth.h"
 #include "world/universe.h"
 #include "entities/sprite.h"        // SpriteComponent.upright / texture_id
@@ -147,7 +147,7 @@ static void Target_DescribeEntity(TargetRef ref, char *out, size_t out_bytes)
         return; // Buffer already full; snprintf NUL-terminated.
     }
 
-    if (!entity && Universe_FindObject(&G_Universe, id, NULL))
+    if (!entity && Universe_FindEntity(&G_Universe, id, NULL))
     {
         // A 3D body (no Newtonoid2d, so no 2D roles): named as one, with its components, which are keyed by id.
         char body_components[96];
@@ -523,7 +523,7 @@ TargetRef Target_ResolveAtPick(const Universe *u, Vector2d pixel_coords, const P
 #endif
     // Entity-at-point wins. Capture the cell as a fallback for when no entity is hit.
     int cell_index = -1;
-    Newtonoid2d *entity = ResolveClosestEntityAt(pick_world, pick->local_point, NULL, &cell_index, NULL, 0, NULL);
+    Newtonoid2d *entity = World2d_PickBody(pick_world, pick->local_point, NULL, &cell_index, NULL, 0, NULL);
     if (entity)
     {
         ref.kind = TARGET_KIND_ENTITY;

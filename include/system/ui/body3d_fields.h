@@ -7,7 +7,7 @@ Body3dField, so each frame shows the body's live values and an edit is applied t
 selection's primary entity when that is a 3D body. Editing the size, mass or a material works the mass properties out
 again (Body3d_Make on Body3d_ParamsOf); editing the position or a velocity sets it directly. Every edit wakes the body.
 The fields a 2D entity also has (mass, velocity, look, ...) are reached through the shared "sm.obj.*" names
-(object_fields.h), which call Query / Write here for a body; the rest are bound by name ("sm.body.<field>").
+(object_fields.h), which call Query / Write here for a body; the rest are bound by name ("sm.body3d.<field>").
 *
 **********************************************************************************************/
 #ifndef BODY3D_FIELDS_H
@@ -51,7 +51,7 @@ Body3d *Body3dFields_SelectedBody(void);
 BindingValue Body3dFields_Query(int key);
 bool Body3dFields_Write(int key, BindingValue value);
 
-// Resolve a "sm.body.*" binding name (the fields only a 3D body has): shape, size, rotation, ang_vel, state, and the
+// Resolve a "sm.body3d.*" binding name (the fields only a 3D body has): shape, size, rotation, ang_vel, state, and the
 // COLLIDER tab's chosen piece: piece (read-only), piece_size, piece_offset, piece_rotation, and corner0 .. corner23 (a
 // convex chosen piece's corners). Any other name is UI_BIND_SRC_NONE.
 UIBinding Body3dFields_ResolveBinding(const char *binding_string);

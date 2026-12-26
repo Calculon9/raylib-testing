@@ -162,7 +162,7 @@ static void DragMotion_PushEntity(Newtonoid2d *entity)
     entity->collision_role_mask = ENTITY_ROLE_NONE;
     // Static sleepers: a held body stops colliding, so sleepers resting on it must fall (loud wake: the
     // WOKEN flag lets the wake reach what rests on them). Its pairs also stop being carried and expire.
-    WakeUp(entity);
+    Newtonoid_Wake(entity);
     LArray_Push(&g_drag_motion_snapshots, &snapshot);
 }
 
@@ -206,7 +206,7 @@ static void RestoreDraggedEntitiesMotion(void)
         entity->collision_role_mask = snapshot->collision_role_mask;
         // A body that fell asleep while held must be awake when its mask returns, or it would be released
         // into a sleeping pile without ever being detected against it. Quiet: it is new to the pile.
-        WakeUpQuiet(entity);
+        Newtonoid_WakeQuiet(entity);
     }
 
     g_drag_motion_snapshots.count = 0;
@@ -329,8 +329,8 @@ static bool TryGetClickedSpaceCell(Space2d *space, Vector2d click_local_coords, 
 // Select the nearest entity whose polygon contains the click point. The cell is
 // only a broad-phase candidate list; the polygon test provides the confirmation.
 // `occupants` is the cell's list from the occupancy store; it is copied locally first (snapshot rule:
-// GetEntityByID and logging run below, and no store pointer is held across calls).
-static Newtonoid2d *FindClosestObjectInCell(World2d *world, OccupancyList occupants, Vector2d click_local_coords, Vector2d max_distance, char *log,
+// World2d_GetBody and logging run below, and no store pointer is held across calls).
+static Newtonoid2d *FindClosestBodyInCell(World2d *world, OccupancyList occupants, Vector2d click_local_coords, Vector2d max_distance, char *log,
                                             size_t log_size, int *log_offset)
 {
     if (!occupants.ids || occupants.count < 1)
@@ -360,7 +360,7 @@ static Newtonoid2d *FindClosestObjectInCell(World2d *world, OccupancyList occupa
             continue;
         }
 
-        Newtonoid2d *obj = GetEntityByID(world, cell_id);
+        Newtonoid2d *obj = World2d_GetBody(world, cell_id);
         if (!obj)
         {
             continue;
@@ -402,7 +402,7 @@ static Newtonoid2d *FindClosestObjectInCell(World2d *world, OccupancyList occupa
 }
 
 // Resolve a click to the closest entity in the click's world-local grid cell.
-Newtonoid2d *ResolveClosestEntityAt(World2d *active_world, Vector2d click_local_coords,
+Newtonoid2d *World2d_PickBody(World2d *active_world, Vector2d click_local_coords,
                                     Cell **out_cell, int *out_cell_index,
                                     char *log, size_t log_size, int *log_offset)
 {
@@ -442,7 +442,7 @@ Newtonoid2d *ResolveClosestEntityAt(World2d *active_world, Vector2d click_local_
 
     Vector2d max_click_distance = {(float)active_world->grid_space.space.columns,
                                    (float)active_world->grid_space.space.rows};
-    Newtonoid2d *picked = FindClosestObjectInCell(active_world, occupants, click_local_coords,
+    Newtonoid2d *picked = FindClosestBodyInCell(active_world, occupants, click_local_coords,
                                                   max_click_distance, log,
                                                   log_size, log_offset);
 
@@ -588,7 +588,7 @@ static void UpdateWorldSimulation(bool step_requested)
             }
             // Clamp the step so a slow frame cannot launch entities through one-cell walls.
             const float step = fminf(frame_counter.delta_time, MAX_PHYSICS_DELTA_TIME);
-            UpdateWorld(world, step);
+            World2d_Update(world, step);
             MatterSystem_UpdateWorld2d(world, step); // Matter entities break by the hits read in the update; debris moves on
         }
         else if (world->kind == WORLD_KIND_3D)
@@ -641,7 +641,7 @@ static void HandleWorldDebugHotkeys(World2d *active_world, Vector2d click_world_
         CreateAddNewtonoid(vertice_count, radius, SHAPE_BUILD_IRREGULAR,
                            mass, colour, click_world_coords,
                            velocity, acceleration);
-        UpdateWorld(active_world, frame_counter.delta_time);
+        World2d_Update(active_world, frame_counter.delta_time);
     }
 }
 
@@ -694,7 +694,7 @@ static InputRouteResult TryHandleFireProjectile(const InputFrame *input, InputRo
         // shot in this loop may have changed the world (reallocation, or a deletion).
         // A 3D body fires 3D shots (Launcher_FireBody3d), aimed with the pointer where it meets its world's floor.
         World2d *body_world = NULL;
-        if (World3d_BodyOfId(shooter_ids[index], &body_world))
+        if (World3d_GetBody(shooter_ids[index], &body_world))
         {
             if (!EntityRegistry_GetLauncher(shooter_ids[index]))
             {
@@ -1418,7 +1418,7 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
     {
         Vector2d click_universe_coords = ResolvePixelToWorldFrame(&G_Universe.root_world,
                                                                   click_pixel_coords);
-        bool root_entity_hit = ResolveClosestEntityAt(&G_Universe.root_world,
+        bool root_entity_hit = World2d_PickBody(&G_Universe.root_world,
                                                        click_universe_coords,
                                                        NULL, NULL, NULL, 0, NULL) != NULL;
         // The shared pick names the world under the click (a raised 3D world where it is drawn); the root world or no
@@ -1504,7 +1504,7 @@ void CreateAddNewtonoid(int vertice_count, float radius, ShapeBuildType build_ty
 
         // Allocate the id and attach default health in one step; unwind if the add fails.
         if (EntityRegistry_AssignIdWithDefaultHealth(&new_newtonoid) &&
-            AddObjectToWorld(active_world, &new_newtonoid, active_world->grid_space.object.id) == INVALID_ENTITY_ID)
+            World2d_AddBody(active_world, &new_newtonoid, active_world->grid_space.object.id) == INVALID_ENTITY_ID)
         {
             EntityRegistry_ReleaseId(new_newtonoid.id);
         }

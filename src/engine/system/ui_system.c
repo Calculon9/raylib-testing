@@ -269,23 +269,23 @@ TargetRef SelectionSet_Primary(void)
     return primary ? *primary : (TargetRef){ .kind = TARGET_KIND_NONE };
 }
 
-void UIState_SetSelectedObject(Newtonoid2d *object)
+void UIState_SetSelectedBody2d(Newtonoid2d *object)
 {
     // Centralise object selection writes so other systems stop mutating the UI state directly.
     UIState_SetSelection(object, G_UIState.selected_cell, G_UIState.selected_cell_index);
 }
 
-void UIState_SetSelectedObjectById(EntityId entity_id)
+void UIState_SetSelectedEntityById(EntityId entity_id)
 {
     // Resolve by stable ID at write time to avoid leaking cross-module pointer lookup details.
     if (entity_id == INVALID_ENTITY_ID)
     {
-        UIState_SetSelectedObject(NULL);
+        UIState_SetSelectedBody2d(NULL);
         return;
     }
 
     Newtonoid2d *selected_object = Universe_GetEntityByID(&G_Universe, entity_id, NULL);
-    if (!selected_object && Universe_FindObject(&G_Universe, entity_id, NULL))
+    if (!selected_object && Universe_FindEntity(&G_Universe, entity_id, NULL))
     {
         // A 3D body has no Newtonoid2d to hand to UIState_SetSelection: replace the set with its id directly (the
         // same single-select result) and derive the primary fields from it.
@@ -294,7 +294,7 @@ void UIState_SetSelectedObjectById(EntityId entity_id)
         UIState_SyncPrimaryFieldsFromSet();
         return;
     }
-    UIState_SetSelectedObject(selected_object);
+    UIState_SetSelectedBody2d(selected_object);
 }
 
 void UIState_SetSelection(Newtonoid2d *object, Cell *cell, int cell_index)
@@ -374,7 +374,7 @@ EntityId UIState_GetContextWorldId(void)
             break;
         case TARGET_KIND_ENTITY:
             // The world holding the entity or 3D body; left INVALID when unresolved.
-            Universe_FindObject(&G_Universe, primary.as.entity, &world_id);
+            Universe_FindEntity(&G_Universe, primary.as.entity, &world_id);
             break;
         case TARGET_KIND_CELL:
             world_id = primary.as.cell.world_id;
@@ -442,14 +442,14 @@ void UIState_SetSelectionChangedCallback(UIStateSelectionChangedCallback callbac
     ui_selection_changed_user_data = user_data;
 }
 
-void UIState_ClearSelectedObject(void)
+void UIState_ClearSelectedEntities(void)
 {
-    UIState_SetSelectedObject(NULL);
+    UIState_SetSelectedBody2d(NULL);
 }
 
 // Point the cached primary pointer at `object` (the live entity for the unchanged primary id)
 // and fire the change callback if the pointer moved. This deliberately does NOT go through
-// UIState_SetSelection / UIState_SetSelectedObject: those are the single-select WRITE path and
+// UIState_SetSelection / UIState_SetSelectedBody2d: those are the single-select WRITE path and
 // replace the whole selection set. A pointer re-sync happens whenever the world's object array is
 // reallocated or swap-popped (any spawn, deletion or move, e.g. a Launcher firing bolts), so
 // routing it through the write path would silently collapse a multi-selection at random moments.
@@ -483,7 +483,7 @@ void UIState_ValidateSelection(void)
     }
 
     Newtonoid2d *selected_object = Universe_GetEntityByID(&G_Universe, G_UIState.selected_object_id, NULL);
-    if (!selected_object && Universe_FindObject(&G_Universe, G_UIState.selected_object_id, NULL))
+    if (!selected_object && Universe_FindEntity(&G_Universe, G_UIState.selected_object_id, NULL))
     {
         // A live 3D body: it has no Newtonoid2d pointer (panels resolve it by id), so there is nothing to re-sync.
         UIState_ResyncPrimaryPointer(NULL);
@@ -491,7 +491,7 @@ void UIState_ValidateSelection(void)
     }
     if (!selected_object)
     {
-        // The primary died (e.g. destroyed by damage). Do NOT clear through UIState_SetSelectedObject:
+        // The primary died (e.g. destroyed by damage). Do NOT clear through UIState_SetSelectedBody2d:
         // that is the single-select write path and empties the whole set, deselecting every other
         // member. Instead prune dead members from the set and promote the surviving primary; the
         // selection only becomes empty when no member is left. The sync also covers a dead id that
@@ -526,7 +526,7 @@ void UIState_ValidateSelectionSet(void)
                 case TARGET_KIND_ENTITY:
                     // Drop entities (2D entities or 3D bodies) whose id is no longer live.
                     stale = !EntityRegistry_IsIdActive(member->as.entity) ||
-                            !Universe_FindObject(&G_Universe, member->as.entity, NULL);
+                            !Universe_FindEntity(&G_Universe, member->as.entity, NULL);
                     break;
                 case TARGET_KIND_WORLD:
                     // Drop worlds whose id no longer resolves (the root world is always live).
@@ -571,14 +571,14 @@ void UIState_ValidateSelectionSet(void)
     }
 }
 
-Newtonoid2d *UIState_GetSelectedObject(void)
+Newtonoid2d *UIState_GetSelectedBody2d(void)
 {
     // Always validate before exposing the pointer to callers.
     UIState_ValidateSelection();
     return G_UIState.selected_object;
 }
 
-EntityId UIState_GetSelectedObjectId(void)
+EntityId UIState_GetSelectedEntityId(void)
 {
     return G_UIState.selected_object_id;
 }

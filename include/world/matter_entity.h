@@ -32,7 +32,7 @@ Every function returns whether it changed the entity and changes nothing when it
 #include "math/cvectors.h" // Vector2d
 
 struct World2d;
-struct MatterWorld3d;
+struct MatterDebrisStore;
 typedef struct Newtonoid2d Newtonoid2d;
 typedef struct MatterGrid MatterGrid; // Same typedefs as physics/matter_grid.h and physics/collider2d.h (allowed in C11)
 typedef struct Collider2d Collider2d;
@@ -83,7 +83,7 @@ bool MatterEntity_HoldsPoint(const Newtonoid2d *entity, Vector2d point);
 
 // The debris store of a 2D world (World2d.matter2d), made on first use when `create` (NULL when it does not exist and
 // `create` is false, or memory runs out).
-struct MatterWorld3d *MatterEntity_Debris(struct World2d *world, bool create);
+struct MatterDebrisStore *MatterDebris_ForWorld(struct World2d *world, bool create);
 
 // Knock matter off the 2D matter entity `id` of `world`: the break of world/matter_break.h with the disc of `radius`
 // round `centre` (the world's plane), in the entity's frame. The largest group of what is left stays the entity (same

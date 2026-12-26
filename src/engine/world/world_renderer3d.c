@@ -21,7 +21,7 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "system/gfx3d.h"
 #include "colour/colour.h"             // game_default_palette (the gizmos' colours)
 #include "world/object_gizmos.h"       // IsGizmoEnabled, the 3D collision markers
-#include "system/gfx2d.h"              // Gfx_DrawText (the grid labels)
+#include "system/gfx2d.h"              // Gfx2d_DrawText (the grid labels)
 #include "system/debug_overlay_system.h" // IsDebugEnabled (the universe grid labels toggle)
 #include "system/post_process.h"      // PostFX_ActiveCelBands (cel shading)
 #include "system/light_map.h"         // LightMap_AddMask (bodies kept out of the 2D view's light map)
@@ -1238,7 +1238,7 @@ static float BodyReach3d(const Body3d *body); // Defined with the sun's map code
 // The debris particles of a 3D world (matter knocked off destructible bodies): each a small axis-aligned cube in the body's
 // fill colour, lit by `light`, fading out over the last part of its life (MatterDebris_Alpha). Particles cast no shadow, so
 // a shadow pass draws none.
-static void DrawMatterParticles3d(const MatterWorld3d *matter, const SceneLight *light)
+static void DrawMatterParticles3d(const MatterDebrisStore *matter, const SceneLight *light)
 {
     if (!matter || matter->particle_count == 0 || Gfx3d_InShadowPass())
     {
@@ -2484,7 +2484,7 @@ static void DrawWorldGridLabels3d(const Universe *universe, World2d *world)
             {
                 continue; // Carved out, off the screen, behind the camera or too small to read
             }
-            Gfx_DrawText(TextFormat("%d(%d,%d)\nL(%d,%d)\n(%.0f,%.0f)\n", index, row, col, col + (int)gox,
+            Gfx2d_DrawText(TextFormat("%d(%d,%d)\nL(%d,%d)\n(%.0f,%.0f)\n", index, row, col, col + (int)gox,
                                     row + (int)goy, pixel.x, pixel.y),
                          (Vector2d){pixel.x + 2, pixel.y + 2}, 16, 1, text_colour);
         }
@@ -2519,7 +2519,7 @@ static void DrawUniverseGridLabels3d(const Universe *universe, CameraViewBox vie
                 continue;
             }
             const int index = ((int)floorf((y + half_h) / cell_size) * cells_x) + (int)floorf((x + half_w) / cell_size);
-            Gfx_DrawText(TextFormat("%d\n(%.0f,%.0f)", index, x, y), (Vector2d){pixel.x + 2, pixel.y + 2}, 18, 1,
+            Gfx2d_DrawText(TextFormat("%d\n(%.0f,%.0f)", index, x, y), (Vector2d){pixel.x + 2, pixel.y + 2}, 18, 1,
                          text_colour);
         }
     }

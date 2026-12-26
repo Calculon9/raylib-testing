@@ -55,7 +55,7 @@ contact's key names both pieces, so warm starting follows each piece while a tou
 #include "math/coordinate_space.h" // Space2d (the grid the static world is built from)
 #include "collections/linear_array.h" // LArray (bodies, contacts, touches, events)
 #include "entities/entity_components.h" // EntityComponentType (the body side of component lifecycles)
-#include "world/matter_debris.h" // MatterWorld3d (the destructible matter bodies' particles, debris and hits)
+#include "world/matter_debris.h" // MatterDebrisStore (the destructible matter bodies' particles, debris and hits)
 
 struct World2d;
 struct Universe;
@@ -175,7 +175,7 @@ typedef struct World3d
     float origin_z;            // Root height of local z = 0 (negative: sunken below the root floor); default 0
     float scale_z;             // Multiplier on |basis u| for heights (effective z scale = |u| * scale_z); default 1
     float gravity_x;           // The x component of this world's gravity (the 2D world has none); default 0. Set only through World3d_SetGravityX
-    MatterWorld3d matter;      // Debris particles, debris bodies and the destruction step's hits (world/matter_debris.h)
+    MatterDebrisStore matter;      // Debris particles, debris bodies and the destruction step's hits (world/matter_debris.h)
 } World3d;
 // The limits World3d_SetScaleZ clamps to (a z scale outside them is not a sensible placement).
 #define WORLD3D_SCALE_Z_MIN 0.01f
@@ -202,7 +202,7 @@ static inline int World3d_BodyCount(const World3d *world3d)
 // runs out.
 bool World3d_AttachToWorld(struct World2d *world);
 
-// Release a world's World3d (safe when it has none). Called by DestroyWorld.
+// Release a world's World3d (safe when it has none). Called by World2d_Destroy.
 void World3d_Destroy(struct World3d **world3d);
 
 // Whether cell (col, row) of a 3D world's grid stands as a block (see the module comment): absent, solid, or outside
@@ -223,8 +223,13 @@ EntityId World3d_AddBodyWithId(struct World2d *world, const Body3d *body, Entity
 EntityId World3d_SpawnBody(struct World2d *world, const Body3d *body);
 
 // The body named by entity id `id`, or NULL when it is not a live 3D body. `out_world` (may be NULL) receives its world.
-// The pointer is valid until a body is added to or removed from that world.
-Body3d *World3d_BodyOfId(EntityId id, struct World2d **out_world);
+// The pointer is valid until a body is added to or removed from that world. The shorthand for Universe_GetBody3d on
+// G_Universe (there is only the one universe) for code that wants the world's pointer rather than its id.
+Body3d *World3d_GetBody(EntityId id, struct World2d **out_world);
+// The 3D body named by entity id `entity_id` in universe `u`, or NULL when it is not a live 3D body; the 3D twin of
+// Universe_GetEntityByID (same argument order). `world_id_out` (may be NULL) receives the id of its world. The pointer is
+// valid until a body is added to or removed from that world.
+Body3d *Universe_GetBody3d(const struct Universe *u, EntityId entity_id, EntityId *world_id_out);
 
 // Remove a body and release its id (and so its components). The last body takes its place (its registry location is
 // updated), and the warm starts and touch records are cleared, as their keys name body indices. False when `id` is not

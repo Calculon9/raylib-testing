@@ -1,6 +1,6 @@
 #version 330
 //
-// Lit solids (gfx2d_raylib.c, Gfx_BeginLitSolid): the walls and outline edges of an extruded solid, lit per pixel.
+// Lit solids (gfx2d_raylib.c, Gfx2d_BeginLitSolid): the walls and outline edges of an extruded solid, lit per pixel.
 // Each vertex carries its window pixel, the projective w of the point (the camera's perspective divide), the point's
 // world-local position and its surface's outward normal, so the fragment shader knows where on the wall each pixel is
 // and which way it faces.

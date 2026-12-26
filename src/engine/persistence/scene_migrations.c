@@ -267,6 +267,38 @@ static bool SceneMigrate_2To3(SceneLoadCtx *ctx, cJSON *root)
     return true;
 }
 
+// Schema 3 -> 4: a 3D body's sleep flag is "sleeping" (the key a 2D entity uses) instead of "asleep". Per world body, the
+// "asleep" member is renamed in place; a record that somehow has both keeps its "sleeping" and loses "asleep". False when
+// memory for a key cannot be allocated.
+static bool SceneMigrate_3To4(cJSON *root)
+{
+    cJSON *world = NULL;
+    cJSON_ArrayForEach(world, cJSON_GetObjectItemCaseSensitive(root, "worlds"))
+    {
+        cJSON *body = NULL;
+        cJSON_ArrayForEach(body, cJSON_GetObjectItemCaseSensitive(world, "bodies"))
+        {
+            cJSON *asleep = cJSON_DetachItemFromObjectCaseSensitive(body, "asleep");
+            if (!asleep)
+            {
+                continue;
+            }
+            if (cJSON_GetObjectItemCaseSensitive(body, "sleeping"))
+            {
+                cJSON_Delete(asleep);
+                continue;
+            }
+            // AddItemToObject copies the new key and frees the item's old one, so this is a rename.
+            if (!cJSON_AddItemToObject(body, "sleeping", asleep))
+            {
+                cJSON_Delete(asleep);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 // Upgrade a parsed document of schema `from_version` to SCENE_SCHEMA_CURRENT in place: each step rewrites layout N to
 // N + 1 and falls through to the next. Returns false (with ctx->error set) when a step cannot be applied.
 bool SceneMigrate(SceneLoadCtx *ctx, cJSON *root, int from_version)
@@ -283,6 +315,12 @@ bool SceneMigrate(SceneLoadCtx *ctx, cJSON *root, int from_version)
         if (!SceneMigrate_2To3(ctx, root))
         {
             return SceneLoad_Fail(ctx, "Cannot upgrade the scene from schema 2");
+        }
+        // fall through
+    case 3:
+        if (!SceneMigrate_3To4(root))
+        {
+            return SceneLoad_Fail(ctx, "Cannot upgrade the scene from schema 3");
         }
         // fall through
     default:

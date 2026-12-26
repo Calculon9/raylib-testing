@@ -18,7 +18,7 @@ Newtonoid2d *PortalEntity_Create(const Newtonoid2dParams *params)
     // Create the base entity with portal-specific geometry.
     Surface2d surface = {0};
     surface.surface_vectors = CreateVertices_Portal((Vector2d){params->width, params->height});
-    Newtonoid2d *entity = CreateNewtonoid2d_Allocated(params->mass, params->anchor_position, params->velocity,
+    Newtonoid2d *entity = Newtonoid_Create(params->mass, params->anchor_position, params->velocity,
         params->acceleration, surface);
     if (!entity)
     {

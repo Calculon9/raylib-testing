@@ -623,7 +623,7 @@ void UIIcon_DrawUIBorders(UIElement *e)
 // Object Axes (gizmo.object-axes): two perpendicular arrows from a common origin at the glyph's
 // lower-left - a horizontal (X) and a vertical (Y) shaft, each capped with two short diagonal
 // arrowhead strokes (reusing the Nudge arrowhead construction). Reads as a coordinate gizmo.
-void UIIcon_DrawObjectAxes(UIElement *e)
+void UIIcon_DrawBodyAxes(UIElement *e)
 {
     UIIconFit f;
     if (!UIIcon_Fit(e, &f))
@@ -653,7 +653,7 @@ void UIIcon_DrawObjectAxes(UIElement *e)
 // Object Hull (gizmo.object-hull): a convex polygon outline (a hexagon). The vertices are computed
 // inline around the glyph centre (no heap allocation, so CreateVertices_* is intentionally not
 // used) and drawn as a closed DrawLineEx loop so the outline respects the stroke width.
-void UIIcon_DrawObjectHull(UIElement *e)
+void UIIcon_DrawBodyHull(UIElement *e)
 {
     UIIconFit f;
     if (!UIIcon_Fit(e, &f))
@@ -680,7 +680,7 @@ void UIIcon_DrawObjectHull(UIElement *e)
 
 // Object AABB (gizmo.object-aabb): an axis-aligned rect outline (base stroke) with a small filled
 // dot centred inside it. The inner dot distinguishes it from UI Borders (thick/concentric frame).
-void UIIcon_DrawObjectAABB(UIElement *e)
+void UIIcon_DrawBodyAABB(UIElement *e)
 {
     UIIconFit f;
     if (!UIIcon_Fit(e, &f))
@@ -698,7 +698,7 @@ void UIIcon_DrawObjectAABB(UIElement *e)
 
 // Object cells (gizmo.object-cells): a 3 x 3 grid of small square outlines, reading as an object made of cells. The
 // gaps between them tell it from the Cell paint glyph's 2 x 2 grid with one filled cell.
-void UIIcon_DrawObjectCells(UIElement *e)
+void UIIcon_DrawBodyCells(UIElement *e)
 {
     UIIconFit f;
     if (!UIIcon_Fit(e, &f))

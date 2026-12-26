@@ -5,7 +5,7 @@ SCENE BODY 3D CODEC
 The bodies of a 3D world (world/world3d.h) in a scene file: a "bodies" array beside the world's "entities", one
 object per line, in body order:
   {"sid":12,"shape":"box","half":[x,y,z],"hull":[[x,y],...],"pos":[x,y,z],"rot":[x,y,z,w],"vel":[x,y,z],
-   "spin":[x,y,z],"mass":1,"restitution":0.3,"friction":0.5,"sensor":true,"asleep":true,"sleep_timer":0.3,
+   "spin":[x,y,z],"mass":1,"restitution":0.3,"friction":0.5,"sensor":true,"sleeping":true,"sleep_timer":0.3,
    "fill":[r,g,b,a],"line":[r,g,b,a],"emissive":1,"components":{...}}  ("emissive" only when above 0)
   - "shape" is "sphere" (half [r, r, r]), "box" (half extents) or "hull" (half [x, y] the footprint's reach, which is
     worked out again on load, and z half the height; "hull" lists the footprint, centred on its centroid);
@@ -15,7 +15,8 @@ object per line, in body order:
     body whose first piece is convex, or follows a segment, always has the list), its pieces with their rest offsets from the
     centre of mass and their turns in the body; a reader takes it over the single shape keys, which then describe the
     first piece (so an older reader still loads a body, as its first piece);
-  - "mass" 0 is a static body; "sensor" and "asleep" are written only when true;
+  - "mass" 0 is a static body; "sensor" and "sleeping" are written only when true ("sleeping" is the 2D entity key too; files up to schema 3 called
+    it "asleep", renamed on load by scene_migrations.c);
   - a MATTER body (a "matter" component, entities/matter.h) is the exception: its cells are the single source of truth,
     so its record has no "shape", "half", "hull", "pieces" or "mass" (the collider and mass are derived from the cells on
     load, MatterBody_Rebuild), except that "mass":0 is written for a static one (a matter body's mass is otherwise
@@ -189,7 +190,7 @@ static void WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
                       (body->flags.status_flags & ENTITY_STATUS_FLAG_SELECTABLE) ? "true" : "false");
     if (body->asleep)
     {
-        SceneWrite_Printf(ctx, ",\"asleep\":true");
+        SceneWrite_Printf(ctx, ",\"sleeping\":true");
     }
     SceneWrite_Printf(ctx, ",\"sleep_timer\":");
     SceneWrite_Float(ctx, body->sleep_timer);
@@ -376,7 +377,7 @@ static bool ParseBody(SceneLoadCtx *ctx, const cJSON *json, SceneBody3dRecord *o
         !SceneJson_Vec3(json, "spin", &p->angular_velocity, ZERO_VECTOR_3D) || (rot_item && !ReadFloats(rot_item, rot, 4)) ||
         !SceneJson_Float(json, "mass", &p->mass, 1.0f) || !SceneJson_Float(json, "restitution", &p->restitution, 0.3f) ||
         !SceneJson_Float(json, "friction", &p->friction, 0.5f) || !SceneJson_Bool(json, "sensor", &sensor, false) ||
-        !SceneJson_Bool(json, "asleep", &out->asleep, false) ||
+        !SceneJson_Bool(json, "sleeping", &out->asleep, false) ||
         !SceneJson_Float(json, "sleep_timer", &out->sleep_timer, 0.0f) ||
         !SceneJson_Float(json, "emissive", &p->emissive, 0.0f) ||
         !SceneJson_Float(json, "gravity_scale", &p->gravity_scale, 1.0f) ||
@@ -647,7 +648,7 @@ EntityId SceneBodyPrefab_Spawn(World2d *world, const cJSON *body, Vector2d floor
 // holds exactly the record a scene does) and written in one go.
 bool SceneBodyPrefab_Save(EntityId body_id, const char *prefab_id, const char *path)
 {
-    const Body3d *live = World3d_BodyOfId(body_id, NULL);
+    const Body3d *live = World3d_GetBody(body_id, NULL);
     if (!live || !prefab_id || !path)
     {
         return false;

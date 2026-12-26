@@ -568,7 +568,7 @@ Newtonoid2d *EntityRegistry_GetEntity(EntityId entity_id)
     if (!EntityRegistry_GetLocation(entity_id, &world_id, &array_index) ||
         EntityRegistry_GetBody3dLocation(entity_id, NULL, NULL))
     {
-        return NULL; // Unplaced, or a 3D body (world3d.h: World3d_BodyOfId), which is not a Newtonoid2d
+        return NULL; // Unplaced, or a 3D body (world3d.h: World3d_GetBody), which is not a Newtonoid2d
     }
 
     World2d *world = Universe_GetWorldById(&G_Universe, world_id);
@@ -648,7 +648,7 @@ static bool Component_Attach(EntityComponentType type, EntityId entity_id, const
         }
         else if (info->lifecycle & LIFECYCLE_BODY3D)
         {
-            World3d_ApplyAttachedComponent(World3d_BodyOfId(entity_id, NULL), type, component);
+            World3d_ApplyAttachedComponent(World3d_GetBody(entity_id, NULL), type, component);
         }
     }
     return true;
@@ -674,7 +674,7 @@ static bool Component_Remove(EntityComponentType type, EntityId entity_id)
         }
         else if (info->lifecycle & LIFECYCLE_BODY3D)
         {
-            World3d_ApplyDetachedComponent(World3d_BodyOfId(entity_id, NULL), type);
+            World3d_ApplyDetachedComponent(World3d_GetBody(entity_id, NULL), type);
         }
     }
     if (info->before_remove)

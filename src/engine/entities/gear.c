@@ -35,7 +35,7 @@ Newtonoid2d *GearEntity_Create(const Newtonoid2dParams *params)
     Surface2d surface = {0};
     surface.surface_vectors = CreateVertices_Gear(
         params->vertice_count, params->width * 0.5f, params->height * 0.5f);
-    Newtonoid2d *entity = CreateNewtonoid2d_Allocated(
+    Newtonoid2d *entity = Newtonoid_Create(
         params->mass, params->anchor_position, params->velocity,
         params->acceleration, surface);
     if (!entity)

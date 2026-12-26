@@ -30,7 +30,7 @@
 #include "system/log_bridge.h"     // LogBridge_Install
 #include "system/frame_profiler.h" // PROFILER
 #include "system/post_process.h"   // PostFX_* world-layer render styles
-#include "system/gfx2d.h"          // Gfx_BeginClip / Gfx_EndClip around the world layer
+#include "system/gfx2d.h"          // Gfx2d_BeginClip / Gfx2d_EndClip around the world layer
 #include "system/gfx3d.h"          // Gfx3d_Shutdown (the 3D view's shader)
 #include "system/graphics_settings.h" // GraphicsSettings_* (settings.json: MSAA, VSync, FPS cap)
 #include "persistence/scene_io.h"     // SceneIO_RequestLoadLatest (reopen the last save at start-up)
@@ -325,7 +325,7 @@ int main(void)
     LightMap_Shutdown();
     Bloom_Shutdown();
     CustomFilter_Shutdown();
-    Gfx_ShutdownLitSolids();
+    Gfx2d_ShutdownLitSolids();
     Gfx3d_Shutdown();
     UnloadFont(font);
     UnloadMusicStream(music);
@@ -478,7 +478,7 @@ void DrawGameplayScreen(void)
     // The 3D view's sun shadow map goes first: it renders into its own framebuffer, which cannot happen while the
     // clip or the post-process layer's target is open (3D view only; the 2D view draws nothing here).
     DrawUniverseShadows();
-    Gfx_BeginClip(game_viewport.pixel_origin, viewport_size);
+    Gfx2d_BeginClip(game_viewport.pixel_origin, viewport_size);
     // A lit frame (the 2D view's ambience or point lights) holds its layers until the light map is built, then the
     // post-process multiplies the light in before its levels and dither, so lit colours are reduced like the rest.
     PostFX_BeginScene(game_viewport.pixel_origin, game_viewport.pixel_end, UniverseLightingActive());
@@ -495,7 +495,7 @@ void DrawGameplayScreen(void)
     // Bloom on the finished, lit world layer (nothing while it is off), before the overlays so they stay crisp.
     Bloom_Apply(game_viewport.pixel_origin, viewport_size, effects.bloom, (int)effects.bloom_size, effects.bloom_threshold);
     DrawUniverseOverlays(); // Editor overlays at native resolution, still clipped to the viewport
-    Gfx_EndClip();
+    Gfx2d_EndClip();
     DrawUI();
     DrawGlobalDebugOverlays();
 }

@@ -32,7 +32,7 @@ Newtonoid2d *RotorEntity_Create(const Newtonoid2dParams *params)
     Surface2d surface = {0};
     surface.surface_vectors = CreateVertices_Rotor(
         params->vertice_count, params->width * 0.5f, params->height * 0.5f);
-    Newtonoid2d *entity = CreateNewtonoid2d_Allocated(
+    Newtonoid2d *entity = Newtonoid_Create(
         params->mass, params->anchor_position, params->velocity,
         params->acceleration, surface);
     if (!entity)
@@ -43,7 +43,7 @@ Newtonoid2d *RotorEntity_Create(const Newtonoid2dParams *params)
     entity->shape_type = SHAPE_ROTOR;
     // The generic fit ran before the shape type was known: refit now so each blade is its own collider piece
     // (a rotor's outline is concave, and bodies can enter the gaps between blades).
-    RebuildNewtonoidGeometry(entity);
+    Newtonoid_RebuildGeometry(entity);
     Newtonoid_ConfigureRestitution(entity, params->restitution);
     Newtonoid_ConfigureFriction(entity, params->friction);
     return entity;

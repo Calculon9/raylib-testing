@@ -16,7 +16,7 @@ PLAYER SYSTEM MODULE (implementation)
 #include "system/ui/body3d_fields.h" // Body3dFields_SelectedBody
 #include "system/universe_system.h"  // UniverseSystem_GetCameraState / SetCameraState
 #include "world/universe.h"          // G_Universe
-#include "world/world3d.h"           // World3d_BodyOfId, World3d_RayToLocal, World3d_RayCast, World3d_LocalToRootMatrix
+#include "world/world3d.h"           // World3d_GetBody, World3d_RayToLocal, World3d_RayCast, World3d_LocalToRootMatrix
 
 // Feel of the controls.
 #define PLAYER_LOOK_SENSITIVITY 0.0025f // Radians per pixel of mouse movement at Look speed 1
@@ -141,7 +141,7 @@ void PlayerSystem_UpdateInput(const InputFrame *input)
         return;
     }
     World2d *world = NULL;
-    Body3d *body = World3d_BodyOfId(s_body_id, &world);
+    Body3d *body = World3d_GetBody(s_body_id, &world);
     if (!body || !world)
     {
         SceneIO_SetStatus("The played body is gone");
@@ -207,7 +207,7 @@ void PlayerSystem_PlaceCamera(void)
         return;
     }
     World2d *world = NULL;
-    const Body3d *body = World3d_BodyOfId(s_body_id, &world);
+    const Body3d *body = World3d_GetBody(s_body_id, &world);
     if (!body || !world)
     {
         return; // The next input frame leaves play mode

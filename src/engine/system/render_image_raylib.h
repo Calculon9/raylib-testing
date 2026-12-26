@@ -81,7 +81,7 @@ static inline void RenderImage_DiscardShader(Shader shader)
 
 // Copy what has been drawn so far into the window-pixel region at `origin`, `size` across, into `image` (made or remade
 // at that region's size in the screen's own pixels). The batch is drawn first, so the copy is complete. The caller lifts
-// the clip around it (Gfx_SuspendClip): the blit obeys it too, and it is in window pixels, not the image's. A
+// the clip around it (Gfx2d_SuspendClip): the blit obeys it too, and it is in window pixels, not the image's. A
 // multisampled screen is resolved by the blit, which is why the copy is the same size (a resolve cannot scale).
 // False when the region is empty or the image cannot be made.
 static inline bool RenderImage_CopyScreen(RenderTexture2D *image, Vector2d origin, Vector2d size)

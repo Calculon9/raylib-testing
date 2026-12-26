@@ -15,7 +15,7 @@
 #include "world/cell_walls.h"
 #include "world/contact_point.h"
 #include "world/world3d.h" // World3d_Destroy (a 3D world's bodies)
-#include "world/matter_debris.h" // MatterWorld3d (a 2D world's matter debris, freed with it)
+#include "world/matter_debris.h" // MatterDebrisStore (a 2D world's matter debris, freed with it)
 #include "system/entities/matter_system.h" // MatterSystem_ReadHits2d (2D matter entities' impacts, before the solve)
 #include "memory/cmemory.h" // Deallocate
 #include "physics/physics.h"
@@ -78,9 +78,9 @@ bool WorldMode_FromName(const char *lower_name, WorldMode *out_mode)
 }
 
 // Number of delayed world commands initially reserved for a new world.
-static int initObjectCount = 4;
+static int initWorldCommandCapacity = 4;
 
-// Default restitution of a world's container (its walls and solid cells). See CreateWorld.
+// Default restitution of a world's container (its walls and solid cells). See World2d_Create.
 #define WORLD_CONTAINER_DEFAULT_RESTITUTION 0.4f
 
 // True when the cell at (col, row) is BLOCKED: outside the grid, absent (given back to the
@@ -154,7 +154,7 @@ static void DetectSolidCellContacts(World2d *world, const CellOccupancy *occupan
             if (obj_id < 1)
                 continue;
 
-            Newtonoid2d *entity = (Newtonoid2d *)GetEntityByID(world, obj_id);
+            Newtonoid2d *entity = (Newtonoid2d *)World2d_GetBody(world, obj_id);
             if (!entity || !EntityIsEligbleForSpatialMap(entity))
                 continue;
 
@@ -241,7 +241,7 @@ static void DetectSolidCellContacts(World2d *world, const CellOccupancy *occupan
             // Contact is the vertex deepest into the cell; the normal points from the entity towards the cell.
             Vector2d contact_point = StaticContactPoint(entity, verts, (size_t)count, push_normal, depth);
             Vector2d normal_to_cell = VectorScale_2d(push_normal, -1.0f);
-            EmitStaticContact(world, entity, CONTACT_KIND_SOLID_CELL, (uint32_t)cell_i, normal_to_cell,
+            World2d_EmitStaticContact(world, entity, CONTACT_KIND_SOLID_CELL, (uint32_t)cell_i, normal_to_cell,
                               contact_point, depth);
         }
     }
@@ -285,7 +285,7 @@ static void RecoverEntitiesFromAbsentCells(World2d *world, CellOccupancy *occupa
 
         // A relocated body leaves its neighbours: wake it (loud, so what rested on it is released) and note it
         // gone so their persistence records are delivered by the next wake pass.
-        WakeUp(entity);
+        Newtonoid_Wake(entity);
         ContactPersist_NoteGone(&world->contact_persist, entity->id);
 
         // Relocate to the target cell's centre and refresh the bounds from the new pose.
@@ -293,7 +293,7 @@ static void RecoverEntitiesFromAbsentCells(World2d *world, CellOccupancy *occupa
         entity->anchor_position = (Vector2d){space->grid_origin.x + (float)to_col + 0.5f,
                                              space->grid_origin.y + (float)to_row + 0.5f};
         Vector2d new_vertices[MAX_SHAPE_VERTICES] = {0};
-        UpdateEntityBounds(entity, new_vertices);
+        Newtonoid_UpdateBounds(entity, new_vertices);
 
         // Remove only the velocity component heading back towards the wall it came from.
         Vector2d to_wall = VectorDiff_2d(old_centre, entity->anchor_position);
@@ -366,7 +366,7 @@ Matrix3x3 ResolvePixelToWorldMatrix(const World2d *world, const Camera2d *univer
 }
 
 // Initialise a world and allocate its entity, collision, spatial, and command storage.
-bool CreateWorld(GridSpace2d space_obj, float gravity, struct Universe *universe, EntityId parent_world_id, World2d *out_world)
+bool World2d_Create(GridSpace2d space_obj, float gravity, struct Universe *universe, EntityId parent_world_id, World2d *out_world)
 {
     if (!out_world || !universe)
     {
@@ -458,20 +458,20 @@ bool CreateWorld(GridSpace2d space_obj, float gravity, struct Universe *universe
     CellOccupancy_Reset(&out_world->cell_occupancy, (int)space_obj.space.cells.count);
     // The old expression 1 + entity_space_map.count / 2 always evaluated to capacity 1 (count starts at 0).
     out_world->resolved_collisions = MakeFlatMapInt(1);
-    out_world->scheduled_world_cmds = MakeLArray(initObjectCount, sizeof(WorldCommand));
+    out_world->scheduled_world_cmds = MakeLArray(initWorldCommandCapacity, sizeof(WorldCommand));
     InitJobSystem(256);
     return true;
 }
 
 // Release all allocations owned by a world and clear its state.
-void DestroyWorld(World2d *world)
+void World2d_Destroy(World2d *world)
 {
     if (!world)
     {
         return;
     }
 
-    DestroyWorldEntityStorage(world);
+    World2d_FreeBodies(world);
     ClearLArray(&world->collisions);
     ClearLArray(&world->hit_events);
     ClearLArray(&world->scheduled_world_cmds);
@@ -485,14 +485,14 @@ void DestroyWorld(World2d *world)
     if (world->matter2d)
     {
         MatterDebris_ClearPending(world->matter2d); // Breaks still waiting to be cut into debris
-        Deallocate((void **)&world->matter2d, sizeof(MatterWorld3d)); // Its 2D matter debris
+        Deallocate((void **)&world->matter2d, sizeof(MatterDebrisStore)); // Its 2D matter debris
     }
     MemorySet(world, 0, sizeof(*world));
 }
 
 // Advance one world through scheduled commands, physics integration, attachment
 // updates, spatial remapping, and broad-phase collision-pair processing.
-void UpdateWorld(World2d *world, float delta_time)
+void World2d_Update(World2d *world, float delta_time)
 {
     LArray *objects = &world->objects;
     GridSpace2d *space_entity = &world->grid_space;
@@ -534,7 +534,7 @@ void UpdateWorld(World2d *world, float delta_time)
     if (!CellOccupancy_Reserve(occupancy, reserve_blocks) && CellOccupancy_TakeAllocFailureReport(occupancy))
         LOG_ERROR("Cell occupancy store allocation failed. Some entities are not tracked spatially this tick.\n");
     // Contact cache: O(used) reset for this tick's detect phase (stores the step, gravity and restitution threshold).
-    float physics_dt = WorldPhysicsDeltaTime();
+    float physics_dt = World2d_PhysicsDeltaTime();
     ContactCache_BeginFrame(&world->contact_cache, obj_count, physics_dt, world->gravity);
     world->contact_persist.grace = world->contact_cache.config.persist_grace;
     ContactPersist_BeginFrame(&world->contact_persist, physics_dt);
@@ -547,12 +547,12 @@ void UpdateWorld(World2d *world, float delta_time)
     }
     ClearJobs();
     PROFILE_BEGIN(PROF_PHYSICS); // PROFILER
-    SubmitJob(PhysicsUpdateJob, world, obj_count, 8);
+    SubmitJob(World2d_PhysicsJob, world, obj_count, 8);
     ExecuteJobs();
     PROFILE_END(PROF_PHYSICS); // PROFILER
     ClearJobs();
 
-    // Pass 1 is performed by PhysicsUpdateJob: integrate positions and
+    // Pass 1 is performed by World2d_PhysicsJob: integrate positions and
     // velocities, refresh AABBs, and insert each entity into the spatial grid.
 
     // Pass 2 resolves attachment hierarchies after parent simulation and before
@@ -568,7 +568,7 @@ void UpdateWorld(World2d *world, float delta_time)
         }
 
         // Resolve the parent through the generation-checked global slot map.
-        Newtonoid2d *parent = (Newtonoid2d *)GetEntityByID(world, child->parent_id);
+        Newtonoid2d *parent = (Newtonoid2d *)World2d_GetBody(world, child->parent_id);
         if (!parent)
         {
             child->parent_id = INVALID_ENTITY_ID;
@@ -598,7 +598,7 @@ void UpdateWorld(World2d *world, float delta_time)
     // index range. This runs for a single entity too, so a lone entity still bounces off a wall or solid
     // cell. Nothing is pushed or bounced here: the solver applies the response after detection.
     PROFILE_BEGIN(PROF_SOLID); // PROFILER
-    DetectContainerContacts(world);
+    World2d_DetectContainerContacts(world);
     DetectSolidCellContacts(world, occupancy, cells, space);
     PROFILE_END(PROF_SOLID); // PROFILER
 
@@ -606,8 +606,8 @@ void UpdateWorld(World2d *world, float delta_time)
     // the block count is forced to 0 so the solve below still runs for a lone entity).
     PROFILE_BEGIN(PROF_PAIRS); // PROFILER
     // SNAPSHOT RULE: no pointer into the store is held across a call. The block count is read once and
-    // each block's count and ids are copied into locals before the pair loops. DetectCollisionPair
-    // can call AddObjectToWorld for collision markers; those are ROLE_EFFECT so they never enter the
+    // each block's count and ids are copied into locals before the pair loops. World2d_DetectPair
+    // can call World2d_AddBody for collision markers; those are ROLE_EFFECT so they never enter the
     // store today, but the snapshot makes correctness independent of that (pool growth would
     // otherwise invalidate block pointers).
     int n_blocks = (obj_count >= 2) ? CellOccupancy_BlockCount(occupancy) : 0;
@@ -629,7 +629,7 @@ void UpdateWorld(World2d *world, float delta_time)
                 // module deduplicates pairs found in multiple cells.
                 for (int n = m + 1; n < cell_occ; n++)
                 {
-                    DetectCollisionPair(world, ids[m], ids[n], cell_i,
+                    World2d_DetectPair(world, ids[m], ids[n], cell_i,
                                         resolved_collisions, scheduled_world_cmds);
                 }
             }
@@ -641,11 +641,11 @@ void UpdateWorld(World2d *world, float delta_time)
     // SOLVE: iterate every cached contact (pairs, container, solid cells) and write the results back. The
     // centre clamp afterwards is the safety net for an axis with no detected wall contact.
     PROFILE_BEGIN(PROF_SOLVE); // PROFILER
-    ResolveSleepWakes(world);
+    World2d_ResolveSleepWakes(world);
     DamageSystem_Update(world);
     MatterSystem_ReadHits2d(world); // Matter entities' impacts, from the contacts' closing speeds before the solve
-    SolveWorldContacts(world, physics_dt);
-    ClampEntitiesToContainer(world);
+    World2d_SolveContacts(world, physics_dt);
+    World2d_ClampBodiesToContainer(world);
     PROFILE_END(PROF_SOLVE); // PROFILER
 
     // Recovery runs LAST: it teleports entities by whole cells, which would invalidate contacts already
@@ -666,7 +666,7 @@ void UpdateWorld(World2d *world, float delta_time)
         //     Vector2d top_middle_world = (Vector2d){world.grid_space.object.bounds_size.x * 0.5, 0.3};
         //     // Vector2d top_middle_world_pixel = TransformCoordinates(camera_world.source_to_dest_mtx, top_middle_world);
         //     CreateAddNewtonoid(vertice_count, radius, SHAPE_MATH_POLY_HULL, mass, colour, top_middle_world, velocity, acceleration);
-        //     UpdateWorld(&G_WorldState, frame_counter.delta_time);
+        //     World2d_Update(&G_WorldState, frame_counter.delta_time);
         // }
 
         // // DEBUGGING - Collisions
@@ -676,7 +676,7 @@ void UpdateWorld(World2d *world, float delta_time)
         //     mass = radius * polygonoid_mass_default;
         //     velocity = (Vector2d){-3, 3};
         //     CreateAddNewtonoid(3, radius, SHAPE_MATH_EQUIDISTANT, mass, colour, click_world_coords, velocity, acceleration); // triangle
-        //     UpdateWorld(&G_WorldState, frame_counter.delta_time);
+        //     World2d_Update(&G_WorldState, frame_counter.delta_time);
         // }
         // if (IsKeyPressed(KEY_FOUR))
         // {
@@ -684,7 +684,7 @@ void UpdateWorld(World2d *world, float delta_time)
         //     mass = radius * polygonoid_mass_default;
         //     velocity = (Vector2d){-3, 3};
         //     CreateAddNewtonoid(4, radius, SHAPE_MATH_EQUIDISTANT, mass, colour, click_world_coords, velocity, acceleration); // rectangle
-        //     UpdateWorld(&G_WorldState, frame_counter.delta_time);
+        //     World2d_Update(&G_WorldState, frame_counter.delta_time);
         // }
         // Handle UP click: check if clicking different world or spawning in current world
         // if (IsKeyPressed(KEY_UP) && cursor_in_region)

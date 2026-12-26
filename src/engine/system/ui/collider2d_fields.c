@@ -129,9 +129,9 @@ static bool CommitCollider(Newtonoid2d *entity, const Collider2d *edited, bool h
     const Matrix2x2 previous_box = Newtonoid_SnappedWorldExtent(entity); // Taken before the bounds change
     Undo_NoteEdit();
     entity->collider = *edited;
-    RebuildNewtonoidGeometry(entity);
+    Newtonoid_RebuildGeometry(entity);
     RemapEntityInASpace(&world->grid_space.space, entity, previous_box, &world->cell_occupancy);
-    WakeUp(entity);
+    Newtonoid_Wake(entity);
     if (hold_still)
     {
         entity->velocity = ZERO_VECTOR_2D;

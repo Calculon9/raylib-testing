@@ -11,7 +11,7 @@ if the new one fails), copies the lit viewport from the screen and draws it back
 #include <stdbool.h>
 #include "raylib.h"
 #include "common/log.h"            // LOG_INFO / LOG_WARN
-#include "system/gfx2d.h"          // Gfx_SuspendClip / Gfx_ResumeClip around the screen copy
+#include "system/gfx2d.h"          // Gfx2d_SuspendClip / Gfx2d_ResumeClip around the screen copy
 #include "system/shaders.h"        // SHADER_PATH (the source tree's file in a debug build)
 #include "render_image_raylib.h"   // RenderImage_CopyScreen / Draw / Unload / ShaderLoaded / DiscardShader
 
@@ -68,9 +68,9 @@ void CustomFilter_Apply(Vector2d origin, Vector2d size, const float *params)
 
     // Copy the lit viewport (with the clip lifted: see RenderImage_CopyScreen), then draw it back through the shader,
     // over itself, inside the clip. Uniforms the shader does not declare are skipped (their location is -1).
-    Gfx_SuspendClip();
+    Gfx2d_SuspendClip();
     bool copied = RenderImage_CopyScreen(&s_scene, origin, size);
-    Gfx_ResumeClip();
+    Gfx2d_ResumeClip();
     if (!copied)
     {
         return;

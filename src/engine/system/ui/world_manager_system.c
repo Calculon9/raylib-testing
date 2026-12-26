@@ -341,7 +341,7 @@ static BindingValue WorldManager_QueryHeader(const WMTargets *targets, bool want
         }
         else if (root)
         {
-            snprintf(out, out_bytes, "objects %d", World_ObjectCount(world));
+            snprintf(out, out_bytes, "objects %d", World_BodyCount(world));
         }
         else
         {
@@ -349,7 +349,7 @@ static BindingValue WorldManager_QueryHeader(const WMTargets *targets, bool want
             snprintf(out, out_bytes, "%d/%d  res %dx%d  objects %d%s",
                      Universe_GetWorldIndexById(&G_Universe, world_id) + 1, GetWorldCount(),
                      (int)world->grid_space.space.columns, (int)world->grid_space.space.rows,
-                     World_ObjectCount(world), world->kind == WORLD_KIND_3D ? "  3D" : "");
+                     World_BodyCount(world), world->kind == WORLD_KIND_3D ? "  3D" : "");
         }
     }
     else
@@ -396,7 +396,7 @@ static BindingValue WorldManager_QueryWorldField(const WMTargets *targets, WMFie
     }
     if (field == WM_FIELD_OBJECTS)
     {
-        return (BindingValue){ .type = BIND_INT, .as.i = World_ObjectCount(world) };
+        return (BindingValue){ .type = BIND_INT, .as.i = World_BodyCount(world) };
     }
     // The root world has no placement in a parent and no body of its own (restitution, friction), so those read
     // "N/A". Its resolution, basis and gravities are real and show read-only (the fields are locked for the root).
@@ -1211,7 +1211,7 @@ static void WorldManager_RegisterElements(UIElement *root)
     // --- NEW view: bind the next-world parameters once (fixed addresses; the 3D Spawn is bound from the markup) ---
     WorldManager_BindNewField(root, "wm_new_spawn", VECTOR2D, GetNextWorldSpawnOriginPtr(), 0);
     WorldManager_BindNewField(root, "wm_new_res", VECTOR2D, GetNextWorldResolutionPtr(), 0);
-    WorldManager_BindNewField(root, "wm_new_objects", INT, GetNextWorldObjectCountPtr(), 0);
+    WorldManager_BindNewField(root, "wm_new_objects", INT, GetNextWorldBodyCountPtr(), 0);
 
     WorldManager_BindNewField(root, "wm_new_basis_u", VECTOR2D, GetNextWorldBasisUPtr(), 0);
     WorldManager_BindNewField(root, "wm_new_basis_v", VECTOR2D, GetNextWorldBasisVPtr(), 0);

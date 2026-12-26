@@ -64,7 +64,7 @@ Newtonoid2d *StandardEntity_Create(const Newtonoid2dParams *params)
     }
 
     // Authored polygon hit-box: build from the local vertices instead of a box/ellipse. Inertia, bounds and the other
-    // derived fields come from the same BuildNewtonoid2d path (inertia is the polygon's own, see CalcMomentOfInertia).
+    // derived fields come from the same BuildNewtonoid2d path (inertia is the polygon's own, see Newtonoid_MomentOfInertia).
     const bool has_hitbox = params->hitbox.count >= 3;
     ShapeType shape_type = SHAPE_AUTO;
     int vertex_count = 0;
@@ -90,7 +90,7 @@ Newtonoid2d *StandardEntity_Create(const Newtonoid2dParams *params)
             vertex_count, params->width * 0.5f, params->height * 0.5f);
     }
 
-    Newtonoid2d *entity = CreateNewtonoid2d_Allocated(
+    Newtonoid2d *entity = Newtonoid_Create(
         params->mass, params->anchor_position, params->velocity,
         params->acceleration, surface);
     if (!entity)
@@ -103,7 +103,7 @@ Newtonoid2d *StandardEntity_Create(const Newtonoid2dParams *params)
     if (params->has_collider)
     {
         entity->collider = params->collider;
-        RebuildNewtonoidGeometry(entity);
+        Newtonoid_RebuildGeometry(entity);
     }
     Newtonoid_ConfigureRestitution(entity, params->restitution);
     Newtonoid_ConfigureFriction(entity, params->friction);

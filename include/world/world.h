@@ -75,9 +75,9 @@ typedef struct World2d
     WorldKind kind;
     struct World3d *world3d; // WORLD_KIND_3D only (heap, so it survives the world array's compaction); else NULL
     // The debris of its 2D matter entities (world/matter_debris.h: particles, debris entities, this update's hits),
-    // made on first use by MatterEntity_Debris (heap, as world3d) and freed with the world; NULL until then. A 3D
+    // made on first use by MatterDebris_ForWorld (heap, as world3d) and freed with the world; NULL until then. A 3D
     // world's is in its world3d.
-    struct MatterWorld3d *matter2d;
+    struct MatterDebrisStore *matter2d;
 } World2d;
 
 // Shared tile palette accessors, backed by the data-driven tile catalogue (tile_catalogue.c).
@@ -146,15 +146,15 @@ extern World2d world_1;
 //----------------------------------------------------------------------------------
 // Module Functions Declaration
 //----------------------------------------------------------------------------------
-void UpdateWorld(World2d *world, float delta_time);
-EntityId AddObjectToWorld(World2d *world, Newtonoid2d *object, EntityId parent_id);
+void World2d_Update(World2d *world, float delta_time);
+EntityId World2d_AddBody(World2d *world, Newtonoid2d *object, EntityId parent_id);
 // How many objects a world holds: its 2D entities plus, for a 3D world, its 3D bodies (the World Manager's count).
-int World_ObjectCount(const World2d *world);
+int World_BodyCount(const World2d *world);
 // Move an entity or a 3D body to destination_coords (world-local) in destination_world, keeping its id and
 // components. Across kinds it changes form: a 2D entity moving into a 3D world becomes a 3D body standing there
 // (EntityFactory_Body3dParamsOf), and a 3D body moving into a 2D world becomes an entity (EntityFactory_EntityOfBody3d).
 // Returns the id, or INVALID_ENTITY_ID (it is left where it was) when refused.
-EntityId MoveObjectBetweenWorlds(World2d *source_world, World2d *destination_world,
+EntityId World2d_MoveBody(World2d *source_world, World2d *destination_world,
                                  EntityId object_id, EntityId destination_parent_id,
                                  Vector2d destination_coords);
 // Vector2d GetCellIndicesFromCoordinates(Vector2d origin_coordinates, Vector2d input_coordinates, Basis2d basis);

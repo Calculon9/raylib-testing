@@ -30,33 +30,33 @@ static Vector2 ToVector2(Vector2d v)
     return (Vector2){(float)v.x, (float)v.y};
 }
 
-// Window pixels between the sample points of the layer being drawn (see Gfx_SetLineSampling); 0 = not a low-res layer.
+// Window pixels between the sample points of the layer being drawn (see Gfx2d_SetLineSampling); 0 = not a low-res layer.
 static Vector2d line_sample_px = {0.0f, 0.0f};
 
-void Gfx_SetLineSampling(Vector2d sample_px)
+void Gfx2d_SetLineSampling(Vector2d sample_px)
 {
     // Either spacing missing means "not a low-res layer" for both.
     line_sample_px = (sample_px.x > 0.0f && sample_px.y > 0.0f) ? sample_px : (Vector2d){0.0f, 0.0f};
 }
 
-Vector2d Gfx_GetLineSampling(void)
+Vector2d Gfx2d_GetLineSampling(void)
 {
     return line_sample_px;
 }
-float Gfx_LineWidthFor(float requested, Vector2d start, Vector2d end)
+float Gfx2d_LineWidthFor(float requested, Vector2d start, Vector2d end)
 {
     return LineRasterWidth(requested, (Vector2d){end.x - start.x, end.y - start.y}, line_sample_px);
 }
 
-void Gfx_DrawLine(Vector2d start, Vector2d end, float width, ColourRgba colour)
+void Gfx2d_DrawLine(Vector2d start, Vector2d end, float width, ColourRgba colour)
 {
-    DrawLineEx(ToVector2(start), ToVector2(end), Gfx_LineWidthFor(width, start, end), ToColor(colour));
+    DrawLineEx(ToVector2(start), ToVector2(end), Gfx2d_LineWidthFor(width, start, end), ToColor(colour));
 }
 
 #define JOIN_SEGMENTS 8 // Triangles in a round join (a plain joined line's and a lit line's)
-void Gfx_DrawJoinedLine(Vector2d start, Vector2d end, float width, ColourRgba colour)
+void Gfx2d_DrawJoinedLine(Vector2d start, Vector2d end, float width, ColourRgba colour)
 {
-    float drawn_width = Gfx_LineWidthFor(width, start, end); // The same width the line itself is drawn at
+    float drawn_width = Gfx2d_LineWidthFor(width, start, end); // The same width the line itself is drawn at
     Color drawn_colour = ToColor(colour);
     DrawLineEx(ToVector2(start), ToVector2(end), drawn_width, drawn_colour);
     if (drawn_width >= GFX_ROUND_JOIN_MIN_WIDTH)
@@ -69,12 +69,12 @@ void Gfx_DrawJoinedLine(Vector2d start, Vector2d end, float width, ColourRgba co
     }
 }
 
-void Gfx_DrawTriangle(Vector2d a, Vector2d b, Vector2d c, ColourRgba colour)
+void Gfx2d_DrawTriangle(Vector2d a, Vector2d b, Vector2d c, ColourRgba colour)
 {
     DrawTriangle(ToVector2(a), ToVector2(b), ToVector2(c), ToColor(colour));
 }
 
-void Gfx_DrawTriangleColours(Vector2d a, Vector2d b, Vector2d c, ColourRgba colour_a, ColourRgba colour_b,
+void Gfx2d_DrawTriangleColours(Vector2d a, Vector2d b, Vector2d c, ColourRgba colour_a, ColourRgba colour_b,
                              ColourRgba colour_c)
 {
     // Counter-clockwise on screen (y down) has a negative cross product; turn a clockwise triangle round so the
@@ -103,18 +103,18 @@ void Gfx_DrawTriangleColours(Vector2d a, Vector2d b, Vector2d c, ColourRgba colo
     rlEnd();
 }
 
-void Gfx_DrawRect(Vector2d origin, Vector2d size, ColourRgba colour)
+void Gfx2d_DrawRect(Vector2d origin, Vector2d size, ColourRgba colour)
 {
     DrawRectangleV(ToVector2(origin), ToVector2(size), ToColor(colour));
 }
 
-void Gfx_DrawRectOutline(Vector2d origin, Vector2d size, float thickness, ColourRgba colour)
+void Gfx2d_DrawRectOutline(Vector2d origin, Vector2d size, float thickness, ColourRgba colour)
 {
     // Its four edges run along the axes, so each is the axis-aligned case of the line rule: the horizontal edges are a
     // whole number of retro pixels tall, the vertical ones a whole number wide (the two differ at a pixel aspect other
     // than 1, which raylib's single-thickness DrawRectangleLinesEx cannot draw). The strips lie inside the rectangle.
-    const float across_y = Gfx_LineWidthFor(thickness, (Vector2d){0.0f, 0.0f}, (Vector2d){1.0f, 0.0f}); // Edge height
-    const float across_x = Gfx_LineWidthFor(thickness, (Vector2d){0.0f, 0.0f}, (Vector2d){0.0f, 1.0f}); // Edge width
+    const float across_y = Gfx2d_LineWidthFor(thickness, (Vector2d){0.0f, 0.0f}, (Vector2d){1.0f, 0.0f}); // Edge height
+    const float across_x = Gfx2d_LineWidthFor(thickness, (Vector2d){0.0f, 0.0f}, (Vector2d){0.0f, 1.0f}); // Edge width
     const Color drawn = ToColor(colour);
     const float x = (float)origin.x;
     const float y = (float)origin.y;
@@ -126,14 +126,14 @@ void Gfx_DrawRectOutline(Vector2d origin, Vector2d size, float thickness, Colour
     DrawRectangleV((Vector2){x + w - across_x, y + across_y}, (Vector2){across_x, h - (2.0f * across_y)}, drawn); // Right
 }
 
-void Gfx_DrawCircle(Vector2d centre, float radius, ColourRgba colour)
+void Gfx2d_DrawCircle(Vector2d centre, float radius, ColourRgba colour)
 {
     DrawCircleV(ToVector2(centre), radius, ToColor(colour));
 }
 
-void Gfx_DrawCircleOutline(Vector2d centre, float radius, ColourRgba colour)
+void Gfx2d_DrawCircleOutline(Vector2d centre, float radius, ColourRgba colour)
 {
-    // A ring of short chords, each drawn through Gfx_DrawLine so the outline obeys the same line rule as every other line
+    // A ring of short chords, each drawn through Gfx2d_DrawLine so the outline obeys the same line rule as every other line
     // (a whole number of retro pixels across in a low-res layer). raylib's DrawCircleLines ignores that rule and snaps
     // the centre to whole pixels. About one chord per two pixels of circumference keeps a small ring round (at least 12).
     const int segments = (int)fmaxf(12.0f, ceilf(radius * 3.0f));
@@ -142,12 +142,12 @@ void Gfx_DrawCircleOutline(Vector2d centre, float radius, ColourRgba colour)
     for (int i = 1; i <= segments; i++)
     {
         const Vector2d next = {centre.x + (cosf(step * (float)i) * radius), centre.y + (sinf(step * (float)i) * radius)};
-        Gfx_DrawLine(previous, next, 1.0f, colour);
+        Gfx2d_DrawLine(previous, next, 1.0f, colour);
         previous = next;
     }
 }
 
-void Gfx_DrawTexture(TextureId texture_id, Vector2d centre, Vector2d size, float rotation_degrees, ColourRgba tint)
+void Gfx2d_DrawTexture(TextureId texture_id, Vector2d centre, Vector2d size, float rotation_degrees, ColourRgba tint)
 {
     // Resolve the borrowed texture; skip silently if the handle is unset/unknown (a load failure was
     // already logged once at LoadOrGet time, so the draw stays quiet to avoid per-frame log spam).
@@ -165,14 +165,14 @@ void Gfx_DrawTexture(TextureId texture_id, Vector2d centre, Vector2d size, float
     DrawTexturePro(*texture, source, dest, origin, rotation_degrees, ToColor(tint));
 }
 
-void Gfx_DrawTexturedQuad(TextureId texture_id, Vector2d top_left, Vector2d bottom_left,
+void Gfx2d_DrawTexturedQuad(TextureId texture_id, Vector2d top_left, Vector2d bottom_left,
                           Vector2d bottom_right, Vector2d top_right,
                           float u0, float v0, float u1, float v1, ColourRgba tint)
 {
     const Texture2D *texture = TextureRegistry_Get(texture_id);
     if (texture == NULL)
     {
-        return; // Unset/unknown texture: silent, as in Gfx_DrawTexture.
+        return; // Unset/unknown texture: silent, as in Gfx2d_DrawTexture.
     }
 
     // The same vertex order and state DrawTexturePro uses (top-left, bottom-left, bottom-right,
@@ -193,13 +193,13 @@ void Gfx_DrawTexturedQuad(TextureId texture_id, Vector2d top_left, Vector2d bott
     rlSetTexture(0);
 }
 
-void Gfx_DrawTexturedTriangle(TextureId texture_id, Vector2d a, Vector2d b, Vector2d c,
+void Gfx2d_DrawTexturedTriangle(TextureId texture_id, Vector2d a, Vector2d b, Vector2d c,
                               Vector2d uv_a, Vector2d uv_b, Vector2d uv_c, ColourRgba tint)
 {
     const Texture2D *texture = TextureRegistry_Get(texture_id);
     if (texture == NULL)
     {
-        return; // Unset/unknown texture: silent, as in Gfx_DrawTexture.
+        return; // Unset/unknown texture: silent, as in Gfx2d_DrawTexture.
     }
 
     // Submitted as a QUAD whose last corner repeats the third, the trick raylib's own textured triangles use. A
@@ -221,7 +221,7 @@ void Gfx_DrawTexturedTriangle(TextureId texture_id, Vector2d a, Vector2d b, Vect
     rlSetTexture(0);
 }
 
-void Gfx_DrawText(const char *text, Vector2d position, float size, float spacing, ColourRgba colour)
+void Gfx2d_DrawText(const char *text, Vector2d position, float size, float spacing, ColourRgba colour)
 {
     DrawTextEx(font, text, ToVector2(position), size, spacing, ToColor(colour));
 }
@@ -240,7 +240,7 @@ static void ApplyClip(void)
     BeginScissorMode(clip_x, clip_y, clip_width, clip_height);
 }
 
-void Gfx_BeginClip(Vector2d origin, Vector2d size)
+void Gfx2d_BeginClip(Vector2d origin, Vector2d size)
 {
     clip_x = (int)origin.x;
     clip_y = (int)origin.y;
@@ -250,7 +250,7 @@ void Gfx_BeginClip(Vector2d origin, Vector2d size)
     ApplyClip();
 }
 
-void Gfx_EndClip(void)
+void Gfx2d_EndClip(void)
 {
     if (!clip_active)
     {
@@ -260,7 +260,7 @@ void Gfx_EndClip(void)
     EndScissorMode();
 }
 
-void Gfx_SuspendClip(void)
+void Gfx2d_SuspendClip(void)
 {
     if (clip_active)
     {
@@ -268,7 +268,7 @@ void Gfx_SuspendClip(void)
     }
 }
 
-void Gfx_ResumeClip(void)
+void Gfx2d_ResumeClip(void)
 {
     if (clip_active)
     {
@@ -323,7 +323,7 @@ enum
     LIT_U_COUNT
 };
 static int lit_uniforms[LIT_U_COUNT];
-static float lit_cell_variety = 0.0f; // The buffered triangles' matter-cell variety (Gfx_SetLitCellVariety)
+static float lit_cell_variety = 0.0f; // The buffered triangles' matter-cell variety (Gfx2d_SetLitCellVariety)
 
 // Compile the shader files and build the vertex array for them. A version that compiles replaces the running one (its
 // vertex array too: the attribute locations come from the shader, so they can move when it changes); one that does not,
@@ -391,7 +391,7 @@ static bool LitSolids_Ready(void)
     return lit_ready;
 }
 
-bool Gfx_ReloadLitSolids(void)
+bool Gfx2d_ReloadLitSolids(void)
 {
     return LitSolids_Load();
 }
@@ -473,7 +473,7 @@ static void LitSolids_Reserve(unsigned int texture, int count)
     lit_texture = texture;
 }
 
-bool Gfx_BeginLitSolid(const SceneLight *light)
+bool Gfx2d_BeginLitSolid(const SceneLight *light)
 {
     if (!light || !LitSolids_Ready())
     {
@@ -487,7 +487,7 @@ bool Gfx_BeginLitSolid(const SceneLight *light)
     return true;
 }
 
-void Gfx_SetLitCellVariety(float amount)
+void Gfx2d_SetLitCellVariety(float amount)
 {
     const float value = (isfinite(amount) && amount > 0.0f) ? amount : 0.0f;
     if (value != lit_cell_variety)
@@ -497,7 +497,7 @@ void Gfx_SetLitCellVariety(float amount)
     }
 }
 
-void Gfx_DrawLitTriangle(TextureId texture_id, const GfxLitVertex *a, const GfxLitVertex *b, const GfxLitVertex *c)
+void Gfx2d_DrawLitTriangle(TextureId texture_id, const GfxLitVertex *a, const GfxLitVertex *b, const GfxLitVertex *c)
 {
     const Texture2D *texture = (texture_id != INVALID_TEXTURE_ID) ? TextureRegistry_Get(texture_id) : NULL;
     LitSolids_Reserve(texture ? texture->id : rlGetTextureIdDefault(), 3);
@@ -506,15 +506,15 @@ void Gfx_DrawLitTriangle(TextureId texture_id, const GfxLitVertex *a, const GfxL
     LitSolids_Append(c);
 }
 
-void Gfx_BeginLitOutline(void)
+void Gfx2d_BeginLitOutline(void)
 {
     LitSolids_Flush(); // The walls go with the wall mode, the edges after them with the outline mode
     lit_mode = 1;
 }
 
-void Gfx_DrawLitLine(const GfxLitVertex *start, const GfxLitVertex *end, float width)
+void Gfx2d_DrawLitLine(const GfxLitVertex *start, const GfxLitVertex *end, float width)
 {
-    float half = 0.5f * Gfx_LineWidthFor(width, start->pixel, end->pixel);
+    float half = 0.5f * Gfx2d_LineWidthFor(width, start->pixel, end->pixel);
     float dx = (float)(end->pixel.x - start->pixel.x);
     float dy = (float)(end->pixel.y - start->pixel.y);
     float length = sqrtf((dx * dx) + (dy * dy));
@@ -561,13 +561,13 @@ void Gfx_DrawLitLine(const GfxLitVertex *start, const GfxLitVertex *end, float w
     }
 }
 
-void Gfx_EndLitSolid(void)
+void Gfx2d_EndLitSolid(void)
 {
     LitSolids_Flush();
     lit_mode = 0;
 }
 
-void Gfx_ShutdownLitSolids(void)
+void Gfx2d_ShutdownLitSolids(void)
 {
     if (lit_ready)
     {

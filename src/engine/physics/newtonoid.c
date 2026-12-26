@@ -75,7 +75,7 @@ static void ConfigureNewtonoidBase(Newtonoid2d *object)
 }
 
 // Put an entity to sleep and clear residual motion so the state is stable.
-void ApplySleep(Newtonoid2d *entity)
+void Newtonoid_Sleep(Newtonoid2d *entity)
 {
    if (!entity)
    {
@@ -92,7 +92,7 @@ void ApplySleep(Newtonoid2d *entity)
 }
 
 // Wake an entity and restart the quiet-period timer used by automatic sleeping.
-void WakeUp(Newtonoid2d *entity)
+void Newtonoid_Wake(Newtonoid2d *entity)
 {
    if (!entity)
    {
@@ -105,7 +105,7 @@ void WakeUp(Newtonoid2d *entity)
 }
 
 // Wake an entity without the WOKEN transition flag, so nothing resting on it is released.
-void WakeUpQuiet(Newtonoid2d *entity)
+void Newtonoid_WakeQuiet(Newtonoid2d *entity)
 {
    if (!entity)
    {
@@ -117,7 +117,7 @@ void WakeUpQuiet(Newtonoid2d *entity)
 }
 
 // Sleep-onset hold: keep an awake body's accrued quiet time but stop it falling asleep next step. The timer
-// is clamped to TIME_TO_SLEEP - 1.5 dt: the next CalcVectors adds dt (still short of sleeping), and once the
+// is clamped to TIME_TO_SLEEP - 1.5 dt: the next Newtonoid_Integrate adds dt (still short of sleeping), and once the
 // hold is released the step after that adds another dt and crosses the threshold (no float edge case).
 void Newtonoid_HoldSleep(Newtonoid2d *entity, float dt)
 {
@@ -143,7 +143,7 @@ void Newtonoid_SyncOrientationToVelocity(Newtonoid2d *object)
    }
 
    object->rotation = VectorRadians_2d(object->velocity);
-   SyncNewtonoidRotation(object);
+   Newtonoid_SyncRotation(object);
 }
 
 // Configure the normal collision response coefficient while preventing invalid
@@ -241,13 +241,13 @@ static float CollisionInertia(const Newtonoid2d *object)
    }
    if (object->collider.piece_count <= 0)
    {
-      return CalcMomentOfInertia(object->mass, (LArray *)&object->surface.surface_vectors);
+      return Newtonoid_MomentOfInertia(object->mass, (LArray *)&object->surface.surface_vectors);
    }
    return object->mass * object->collider.unit_inertia;
 }
 
 // Rebuild the cached bounds, centre, edge count, and inertia after local geometry changes.
-void RebuildNewtonoidGeometry(Newtonoid2d *object)
+void Newtonoid_RebuildGeometry(Newtonoid2d *object)
 {
    if (!object || object->surface.surface_vectors.count == 0)
    {
@@ -281,7 +281,7 @@ void RebuildNewtonoidGeometry(Newtonoid2d *object)
 }
 
 // Refresh the cached local coordinate basis after an object's rotation changes.
-void SyncNewtonoidRotation(Newtonoid2d *object)
+void Newtonoid_SyncRotation(Newtonoid2d *object)
 {
    if (!object)
    {
@@ -342,10 +342,10 @@ static bool BuildNewtonoid2d(Newtonoid2d *out_object, ShapeType shape_type,
    out_object->capabilities = ENTITY_CAPABILITY_NONE;
    out_object->constraints = ENTITY_CONSTRAINT_NONE;
    out_object->surface = surface;
-   RebuildNewtonoidGeometry(out_object);
+   Newtonoid_RebuildGeometry(out_object);
    out_object->momentum.x = out_object->mass * out_object->velocity.x;
    out_object->momentum.y = out_object->mass * out_object->velocity.y;
-   SyncNewtonoidRotation(out_object);
+   Newtonoid_SyncRotation(out_object);
    out_object->shape_type = shape_type;
    ConfigureNewtonoidBase(out_object);
 
@@ -483,7 +483,7 @@ static Newtonoid2d CreateNewtonoid2d_FromShape(ShapeBuildType build_type, int ve
 // Newtonoid Creation
 //----------------------------------------------------------------------------------
 
-Newtonoid2d CreateNewtonoid2d(float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration, Surface2d surface)
+Newtonoid2d Newtonoid_Make(float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration, Surface2d surface)
 {
    Newtonoid2d newtonoid = {0};
    BuildNewtonoid2d(&newtonoid, SHAPE_AUTO, mass, anchor_position, velocity,
@@ -492,7 +492,7 @@ Newtonoid2d CreateNewtonoid2d(float mass, Vector2d anchor_position, Vector2d vel
 }
 
 // Create a heap-owned Newtonoid directly so entity constructors avoid a struct copy.
-Newtonoid2d *CreateNewtonoid2d_Allocated(float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration, Surface2d surface)
+Newtonoid2d *Newtonoid_Create(float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration, Surface2d surface)
 {
    Newtonoid2d *newtonoid = AllocateBytes(sizeof(*newtonoid));
    if (!newtonoid)
@@ -557,7 +557,7 @@ Newtonoid2d CreateNewtonoid2d_Primitive(ShapeType shape_type,
 //----------------------------------------------------------------------------------
 
 // Recompute inverse_mass, inertia and inverse_inertia from mass, constraints and geometry. Touches no
-// velocity, momentum or sleep state, so it is safe for the scene loader to call on a sleeper (CalcVectors
+// velocity, momentum or sleep state, so it is safe for the scene loader to call on a sleeper (Newtonoid_Integrate
 // never recomputes these for a sleeping body).
 void Newtonoid_RefreshMassProperties(Newtonoid2d *obj)
 {
@@ -621,7 +621,7 @@ static void IntegrateHeight(Newtonoid2d *obj, float delta_time, float height_gra
 }
 
 // Advance an object's linear and angular state for one simulation step.
-void CalcVectors(Newtonoid2d *obj, float delta_time, float height_gravity)
+void Newtonoid_Integrate(Newtonoid2d *obj, float delta_time, float height_gravity)
 {
    if (!obj)
    {
@@ -663,7 +663,7 @@ void CalcVectors(Newtonoid2d *obj, float delta_time, float height_gravity)
          return;
       }
 
-      WakeUp(obj);
+      Newtonoid_Wake(obj);
    }
 
    // Check if under tolerances
@@ -674,7 +674,7 @@ void CalcVectors(Newtonoid2d *obj, float delta_time, float height_gravity)
       if (obj->sleep_timer >= TIME_TO_SLEEP)
       {
          // Put the object to sleep and zero out micro-movements
-         ApplySleep(obj);
+         Newtonoid_Sleep(obj);
          LOG_INFO("----APPLYING SLEEP----");
          return;
       }
@@ -733,7 +733,7 @@ void CalcVectors(Newtonoid2d *obj, float delta_time, float height_gravity)
    obj->angular_velocity += obj->angular_acceleration * delta_time;
 
    // Matrix Sync Pass: Re-bake local coordinate framework
-   SyncNewtonoidRotation(obj);
+   Newtonoid_SyncRotation(obj);
 
    // Reset accumulation registers for forces/forces of rotation
    obj->torque = 0.0f;
@@ -745,7 +745,7 @@ void CalcVectors(Newtonoid2d *obj, float delta_time, float height_gravity)
 
 // Computes the scalar 2D mass moment of inertia about the local origin, corresponding to the axis perpendicular to the polygon
 // I=∫r^2dm
-float CalcMomentOfInertia(float mass, LArray *surface_vectors)
+float Newtonoid_MomentOfInertia(float mass, LArray *surface_vectors)
 {
    if (mass <= 0.0f || surface_vectors->count < 3)
       return 0.0f;
@@ -786,7 +786,7 @@ float CalcMomentOfInertia(float mass, LArray *surface_vectors)
 }
 
 // A rotating body does not have the same velocity at every point. The velocity at a certain point (or radius) is calculated.
-Vector2d CalcVelocityAtPoint(const Newtonoid2d *body, Vector2d radius)
+Vector2d Newtonoid_VelocityAtPoint(const Newtonoid2d *body, Vector2d radius)
 {
    Vector2d rotational_velocity = {
        -body->angular_velocity * radius.y,
@@ -826,10 +826,10 @@ void Newtonoid_TransformVertices(const Newtonoid2d *object, Vector2d *out_world_
 
 // Assemble a derived coordinate frame for an object from its existing pose fields.
 // The returned Frame2d is a read-only VIEW -- nothing is cached on the object. Its basis is the
-// object's local axes (local_axis_x/y, kept in step with rotation by SyncNewtonoidRotation), its
+// object's local axes (local_axis_x/y, kept in step with rotation by Newtonoid_SyncRotation), its
 // origin_in_parent is the anchor position (the object's origin in its owning world's local space),
 // and its local_min/local_max are the cached tight local AABB reconstructed from
-// local_geometry_center +/- half of bounds_size -- the same local bounds RebuildNewtonoidGeometry
+// local_geometry_center +/- half of bounds_size -- the same local bounds Newtonoid_RebuildGeometry
 // caches. A NULL object yields a zeroed frame with an identity basis so transform helpers stay
 // well-defined.
 Frame2d Newtonoid_GetFrame(const Newtonoid2d *object)
@@ -852,13 +852,13 @@ Frame2d Newtonoid_GetFrame(const Newtonoid2d *object)
        // Origin = the object's position in its owning world's local frame.
        .origin_in_parent = object->anchor_position,
        // Local bounds reconstructed as centre +/- half-extent; identical to the tight local
-       // AABB that RebuildNewtonoidGeometry derived from surface.surface_vectors.
+       // AABB that Newtonoid_RebuildGeometry derived from surface.surface_vectors.
        .local_min = VectorDiff_2d(object->local_geometry_center, half_extent),
        .local_max = VectorSum_2d(object->local_geometry_center, half_extent)};
 }
 
 // Transform an object's surface, refresh its world-space AABB, and return it.
-Matrix2x2 UpdateEntityBounds(Newtonoid2d *object, Vector2d out_world_vertices[MAX_SHAPE_VERTICES])
+Matrix2x2 Newtonoid_UpdateBounds(Newtonoid2d *object, Vector2d out_world_vertices[MAX_SHAPE_VERTICES])
 {
    if (!object || !out_world_vertices)
       return (Matrix2x2){0};

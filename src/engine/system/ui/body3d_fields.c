@@ -10,7 +10,7 @@ BODY 3D FIELDS MODULE (implementation)
 #include <string.h>
 #include "system/ui/panel_shared.h" // PanelShared_PrimaryOfKind
 #include "world/target_resolver.h"  // TargetRef
-#include "world/world3d.h"          // World3d_BodyOfId
+#include "world/world3d.h"          // World3d_GetBody
 #include "colour/colour.h"          // Colour_ParseText / Colour_FormatText (the LOOK colours)
 #include "physics/newtonoid.h"     // NEWTONOID_MAX_EMISSIVE
 #include "common/common.h"
@@ -37,7 +37,7 @@ static char s_line_text[16];
 Body3d *Body3dFields_SelectedBody(void)
 {
     TargetRef ref;
-    return PanelShared_PrimaryOfKind(TARGET_KIND_ENTITY, &ref) ? World3d_BodyOfId(ref.as.entity, NULL) : NULL;
+    return PanelShared_PrimaryOfKind(TARGET_KIND_ENTITY, &ref) ? World3d_GetBody(ref.as.entity, NULL) : NULL;
 }
 
 // A convex piece's shared solid (NULL for any other shape), and its corner count (0 when it has none).
@@ -860,19 +860,19 @@ UIBinding Body3dFields_ResolveBinding(const char *binding_string)
         BindingValueType type;
         bool writable;
     } bindings[] = {
-        {"sm.body.shape", BODY3D_FIELD_SHAPE, BIND_STRING, false},
-        {"sm.body.size", BODY3D_FIELD_SIZE, BIND_VECTOR3D, true},
-        {"sm.body.rotation", BODY3D_FIELD_ROTATION, BIND_VECTOR3D, true},
-        {"sm.body.ang_vel", BODY3D_FIELD_ANG_VEL, BIND_VECTOR3D, true},
-        {"sm.body.state", BODY3D_FIELD_STATE, BIND_STRING, false},
-        {"sm.body.piece", BODY3D_FIELD_PIECE, BIND_STRING, false},
-        {"sm.body.piece_size", BODY3D_FIELD_PIECE_SIZE, BIND_VECTOR3D, true},
-        {"sm.body.piece_offset", BODY3D_FIELD_PIECE_OFFSET, BIND_VECTOR3D, true},
-        {"sm.body.piece_rotation", BODY3D_FIELD_PIECE_ROTATION, BIND_VECTOR3D, true},
+        {"sm.body3d.shape", BODY3D_FIELD_SHAPE, BIND_STRING, false},
+        {"sm.body3d.size", BODY3D_FIELD_SIZE, BIND_VECTOR3D, true},
+        {"sm.body3d.rotation", BODY3D_FIELD_ROTATION, BIND_VECTOR3D, true},
+        {"sm.body3d.ang_vel", BODY3D_FIELD_ANG_VEL, BIND_VECTOR3D, true},
+        {"sm.body3d.state", BODY3D_FIELD_STATE, BIND_STRING, false},
+        {"sm.body3d.piece", BODY3D_FIELD_PIECE, BIND_STRING, false},
+        {"sm.body3d.piece_size", BODY3D_FIELD_PIECE_SIZE, BIND_VECTOR3D, true},
+        {"sm.body3d.piece_offset", BODY3D_FIELD_PIECE_OFFSET, BIND_VECTOR3D, true},
+        {"sm.body3d.piece_rotation", BODY3D_FIELD_PIECE_ROTATION, BIND_VECTOR3D, true},
     };
-    // The convex corner rows: "sm.body.corner<i>", i = 0 .. BODY3D_MAX_CONVEX_POINTS - 1.
+    // The convex corner rows: "sm.body3d.corner<i>", i = 0 .. BODY3D_MAX_CONVEX_POINTS - 1.
     int corner = -1;
-    if (binding_string && sscanf(binding_string, "sm.body.corner%d", &corner) == 1 && corner >= 0 &&
+    if (binding_string && sscanf(binding_string, "sm.body3d.corner%d", &corner) == 1 && corner >= 0 &&
         corner < BODY3D_MAX_CONVEX_POINTS)
     {
         return (UIBinding){

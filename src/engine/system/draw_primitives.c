@@ -14,7 +14,7 @@ DRAW PRIMITIVES MODULE
 #include "math/geometry.h"
 #include "math/helpers.h" // DEGREES_PER_RADIAN
 #include "system/texture_registry.h" // TextureRegistry_Get
-#include "system/gfx2d.h"           // Gfx_* world drawing API (no direct raylib draw calls here)
+#include "system/gfx2d.h"           // Gfx2d_* world drawing API (no direct raylib draw calls here)
 #include "system/light_map.h"       // LightMap_AddMask: walls keep the light map's pool off themselves
 
 Color ToRaylibColor(ColourRgba colour)
@@ -133,11 +133,11 @@ static void FillTransformedPolygon(const Vector2d *points, int count, Matrix3x3 
     {
         if (reversed)
         {
-            Gfx_DrawTriangle(pixels[i + 1], pixels[i], pixels[0], colour);
+            Gfx2d_DrawTriangle(pixels[i + 1], pixels[i], pixels[0], colour);
         }
         else
         {
-            Gfx_DrawTriangle(pixels[0], pixels[i], pixels[i + 1], colour);
+            Gfx2d_DrawTriangle(pixels[0], pixels[i], pixels[i + 1], colour);
         }
     }
 }
@@ -155,7 +155,7 @@ void DrawTransformedQuadFill(Vector2d c0, Vector2d c1, Vector2d c2, Vector2d c3,
     FillTransformedPolygon(points, 4, tfrm_mtx, colour, true);
 }
 
-// Project a world segment (clipped to the near plane) and draw it, with round joins when `joined` (Gfx_DrawJoinedLine).
+// Project a world segment (clipped to the near plane) and draw it, with round joins when `joined` (Gfx2d_DrawJoinedLine).
 static void DrawTransformedSegment(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, float line_width,
                                    ColourRgba line_colour, bool joined)
 {
@@ -168,11 +168,11 @@ static void DrawTransformedSegment(Vector2d start, Vector2d end, Matrix3x3 tfrm_
 
     if (joined)
     {
-        Gfx_DrawJoinedLine(line_pixel_origin, line_pixel_end, line_width, line_colour);
+        Gfx2d_DrawJoinedLine(line_pixel_origin, line_pixel_end, line_width, line_colour);
     }
     else
     {
-        Gfx_DrawLine(line_pixel_origin, line_pixel_end, line_width, line_colour);
+        Gfx2d_DrawLine(line_pixel_origin, line_pixel_end, line_width, line_colour);
     }
 }
 
@@ -215,7 +215,7 @@ void DrawTransformedLineClippedEx(Vector2d start, Vector2d end, Matrix3x3 tfrm_m
         return; // Segment lies entirely outside the viewport; nothing to draw.
     }
 
-    Gfx_DrawLine(line_pixel_origin, line_pixel_end, line_width, line_colour);
+    Gfx2d_DrawLine(line_pixel_origin, line_pixel_end, line_width, line_colour);
 }
 
 // Thin wrapper over DrawTransformedLineClippedEx with a 1.0f line width, mirroring
@@ -242,7 +242,7 @@ void DrawTransformedArrowV(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, Col
     float delta_length = VectorMagnitude_2d(delta);
     if (delta_length < 0.0001f)
     {
-        Gfx_DrawLine(line_pixel_origin, line_pixel_end, 1.0f, line_colour);
+        Gfx2d_DrawLine(line_pixel_origin, line_pixel_end, 1.0f, line_colour);
         return;
     }
 
@@ -267,9 +267,9 @@ void DrawTransformedArrowV(Vector2d start, Vector2d end, Matrix3x3 tfrm_mtx, Col
 
     // Shaft and the two head strokes, each 2 px (gfx2d widens them to one retro pixel in a low-res layer).
     float stroke_width = 2.0f;
-    Gfx_DrawLine(line_pixel_origin, arrow_base_pixel, stroke_width, line_colour);
-    Gfx_DrawLine(line_pixel_end, arrow_left_pixel, stroke_width, line_colour);
-    Gfx_DrawLine(line_pixel_end, arrow_right_pixel, stroke_width, line_colour);
+    Gfx2d_DrawLine(line_pixel_origin, arrow_base_pixel, stroke_width, line_colour);
+    Gfx2d_DrawLine(line_pixel_end, arrow_left_pixel, stroke_width, line_colour);
+    Gfx2d_DrawLine(line_pixel_end, arrow_right_pixel, stroke_width, line_colour);
 }
 
 // Draw a texture lying on the ground under a PROJECTIVE (tilted camera) matrix. `top_left`,
@@ -342,7 +342,7 @@ static void DrawTexturedGroundQuad(TextureId texture_id, Vector2d top_left, Vect
             float u1 = uv_min.x + (span_u * (float)(col + 1) / (float)cells);
             float v0 = uv_min.y + (span_v * (float)row / (float)cells);
             float v1 = uv_min.y + (span_v * (float)(row + 1) / (float)cells);
-            Gfx_DrawTexturedQuad(texture_id,
+            Gfx2d_DrawTexturedQuad(texture_id,
                                  TransformCoordinates(tfrm_mtx, tl), TransformCoordinates(tfrm_mtx, bl),
                                  TransformCoordinates(tfrm_mtx, br), TransformCoordinates(tfrm_mtx, tr),
                                  u0, v0, u1, v1, tint);
@@ -358,11 +358,11 @@ void SubmitPixelTexturedTriangle(TextureId texture_id, Vector2d a, Vector2d b, V
     float cross = ((b.x - a.x) * (c.y - a.y)) - ((b.y - a.y) * (c.x - a.x));
     if (cross < 0.0f)
     {
-        Gfx_DrawTexturedTriangle(texture_id, a, b, c, uv_a, uv_b, uv_c, tint);
+        Gfx2d_DrawTexturedTriangle(texture_id, a, b, c, uv_a, uv_b, uv_c, tint);
     }
     else if (cross > 0.0f)
     {
-        Gfx_DrawTexturedTriangle(texture_id, a, c, b, uv_a, uv_c, uv_b, tint);
+        Gfx2d_DrawTexturedTriangle(texture_id, a, c, b, uv_a, uv_c, uv_b, tint);
     }
 }
 
@@ -377,11 +377,11 @@ static void SubmitTexturedTriangle(TextureId texture_id, const Vector2d world[3]
     float cross = ((b.x - a.x) * (c.y - a.y)) - ((b.y - a.y) * (c.x - a.x));
     if (cross < 0.0f)
     {
-        Gfx_DrawTexturedTriangle(texture_id, a, b, c, uv[0], uv[1], uv[2], tint);
+        Gfx2d_DrawTexturedTriangle(texture_id, a, b, c, uv[0], uv[1], uv[2], tint);
     }
     else if (cross > 0.0f)
     {
-        Gfx_DrawTexturedTriangle(texture_id, a, c, b, uv[0], uv[2], uv[1], tint);
+        Gfx2d_DrawTexturedTriangle(texture_id, a, c, b, uv[0], uv[2], uv[1], tint);
     }
 }
 
@@ -484,10 +484,10 @@ void DrawTiledQuadInWorld(TextureId texture_id, Vector2d top_left, Vector2d top_
 
 // Draw a whole texture as a world-space quad (see the A3-limitation note on the declaration in
 // draw_primitives.h). Under an affine matrix it decomposes the world->pixel matrix into the position +
-// per-axis size + single-rotation model Gfx_DrawTexture understands, then issues one Gfx_DrawTexture
+// per-axis size + single-rotation model Gfx2d_DrawTexture understands, then issues one Gfx2d_DrawTexture
 // call. Under a projective (tilted camera) matrix it instead lays the texture flat on the ground and
 // projects it as a perspective quad (DrawTexturedGroundQuad). The gfx2d layer is the floor here,
-// exactly as Gfx_DrawLine is for the vector primitives above.
+// exactly as Gfx2d_DrawLine is for the vector primitives above.
 void DrawTextureInWorld(TextureId texture_id, Vector2d world_centre, Vector2d world_size,
                         Matrix3x3 space_to_pixel_mtx, ColourRgba tint, float world_rotation_radians)
 {
@@ -529,7 +529,7 @@ void DrawTextureInWorld(TextureId texture_id, Vector2d world_centre, Vector2d wo
 
     // Whole texture, centred on the pixel centre and rotating about it. The gfx2d layer resolves the
     // handle and silently skips an unset/unknown texture (its load failure was logged once already).
-    Gfx_DrawTexture(texture_id, pixel_centre, (Vector2d){pixel_w, pixel_h}, angle_deg, tint);
+    Gfx2d_DrawTexture(texture_id, pixel_centre, (Vector2d){pixel_w, pixel_h}, angle_deg, tint);
 }
 
 // Pixels per world unit at a point. Along an ISO-DEPTH ground direction (one perpendicular to the gradient of w, which
@@ -606,7 +606,7 @@ void DrawUprightSpriteInWorld(TextureId texture_id, Vector2d ground_position, Ve
     }
 
     // Bottom edge on the feet, so the sprite's centre sits half its height above them on screen.
-    Gfx_DrawTexture(texture_id, (Vector2d){feet.x, feet.y - (pixel_size.y * 0.5f)}, pixel_size, 0.0f, tint);
+    Gfx2d_DrawTexture(texture_id, (Vector2d){feet.x, feet.y - (pixel_size.y * 0.5f)}, pixel_size, 0.0f, tint);
 }
 
 bool GetUprightSpriteScreenRect(Vector2d ground_position, Vector2d world_size, Matrix3x3 space_to_pixel_mtx,

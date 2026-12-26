@@ -25,7 +25,7 @@ static Vector2d Launcher_RotateVector(Vector2d base, float radians)
 }
 
 // The shooter's own forward direction: its local x axis. The basis is rebuilt from `rotation` by
-// SyncNewtonoidRotation, so it is unit length; a body whose basis was never synced (zero axis) falls
+// Newtonoid_SyncRotation, so it is unit length; a body whose basis was never synced (zero axis) falls
 // back to the direction of its rotation angle instead.
 static Vector2d Launcher_LocalForward(const Newtonoid2d *shooter)
 {
@@ -150,7 +150,7 @@ static void Launcher_ApplyRecoil(EntityId shooter_id, float recoil_factor, float
         return;
     }
 
-    WakeUp(shooter);
+    Newtonoid_Wake(shooter);
     Vector2d velocity_change = VectorScale_2d(launch_velocity, -recoil_factor * projectile_mass / shooter->mass);
     shooter->velocity = VectorSum_2d(shooter->velocity, velocity_change);
     shooter->momentum = VectorScale_2d(shooter->velocity, shooter->mass);
@@ -208,10 +208,10 @@ EntityId Launcher_Fire(World2d *world, Newtonoid2d *shooter, bool cursor_valid, 
 
     // Real-world launch velocity: the shooter's velocity at the muzzle point plus the launch velocity
     // (direction * launch_speed). v_point = v_shooter + omega x r, with r the muzzle offset from the anchor (the
-    // centre the physics rotates about); CalcVelocityAtPoint evaluates (-omega * r.y, omega * r.x).
+    // centre the physics rotates about); Newtonoid_VelocityAtPoint evaluates (-omega * r.y, omega * r.x).
     float muzzle_distance = Launcher_MuzzleDistance(shooter, launcher);
     Vector2d muzzle_offset = VectorScale_2d(direction, muzzle_distance);
-    Vector2d inherited_velocity = CalcVelocityAtPoint(shooter, muzzle_offset);
+    Vector2d inherited_velocity = Newtonoid_VelocityAtPoint(shooter, muzzle_offset);
     // Elevation splits the launch speed into a part along the ground and a part straight up (vz), so the same energy
     // gives a flat shot at 0 and an arc at 45 degrees. Recoil follows the ground part: the shooter cannot move up.
     const float ground_speed = launch_speed * cosf(launcher->elevation);
@@ -261,7 +261,7 @@ static bool Launcher_Body3dBaseDirection(const Body3d *shooter, const LauncherCo
     {
         // The target: a 3D body of the same world, by its generation-checked id.
         World2d *target_world = NULL;
-        const Body3d *target = World3d_BodyOfId(launcher->target_id, &target_world);
+        const Body3d *target = World3d_GetBody(launcher->target_id, &target_world);
         if (target)
         {
             aim_point = (Vector2d){target->position.x, target->position.y};
@@ -284,7 +284,7 @@ static bool Launcher_Body3dBaseDirection(const Body3d *shooter, const LauncherCo
 EntityId Launcher_FireBody3d(World2d *world, EntityId shooter_id, bool cursor_valid, Vector2d cursor_local)
 {
     World2d *shooter_world = NULL;
-    const Body3d *shooter = World3d_BodyOfId(shooter_id, &shooter_world);
+    const Body3d *shooter = World3d_GetBody(shooter_id, &shooter_world);
     LauncherComponent *launcher = EntityRegistry_GetLauncher(shooter_id);
     // Each refusal names its reason in the log, as a shot that never appears is otherwise silent.
     if (!shooter || shooter_world != world || !launcher)
@@ -386,7 +386,7 @@ EntityId Launcher_FireBody3d(World2d *world, EntityId shooter_id, bool cursor_va
     }
 
     // Recoil (the shooter may have moved in the bodies array: re-resolve) and the cooldown.
-    Body3d *recoiling = World3d_BodyOfId(shooter_id, NULL);
+    Body3d *recoiling = World3d_GetBody(shooter_id, NULL);
     if (recoiling && recoiling->inv_mass > 0.0f && launcher->recoil_factor != 0.0f)
     {
         Vector3d kick = VectorScale_3d(direction, -launcher->recoil_factor * definition->mass * launch_speed * recoiling->inv_mass);

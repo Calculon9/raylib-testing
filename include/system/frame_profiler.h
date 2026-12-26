@@ -17,7 +17,7 @@ typedef enum
     PROF_ENDDRAW,   // EndDrawing() itself (buffer swap, vsync/driver wait, target-FPS sleep)
     PROF_CMDS,      // ProcessCommandQueue()
     PROF_RESET,     // collisions + resolved_collisions reset, CellOccupancy_Reset/Reserve
-    PROF_PHYSICS,   // PhysicsUpdateJob via ExecuteJobs
+    PROF_PHYSICS,   // World2d_PhysicsJob via ExecuteJobs
     PROF_REMAP,     // Attachment/container remap loop
     PROF_SOLID,     // ResolveSolidCellCollisions
     PROF_PAIRS,     // Entity-pair broadphase loop (detection: SAT, gates, callbacks, contact emit)

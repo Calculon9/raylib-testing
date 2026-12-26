@@ -30,10 +30,10 @@ input.
 #include "ui/binding.h"
 #include "entities/entity_registry.h"    // EntityRegistry_GetEntity / EntityRegistry_IsIdActive
 #include "entities/entity_flags.h"       // ENTITY_CONSTRAINT_PINNED
-#include "physics/newtonoid.h"           // Newtonoid2d / WakeUp
+#include "physics/newtonoid.h"           // Newtonoid2d / Newtonoid_Wake
 #include "math/helpers.h"                // GetRandomFloat
 #include "physics/body3d.h"              // Body3d / Body3d_Wake (nudging a 3D body)
-#include "world/world3d.h"               // World3d_BodyOfId
+#include "world/world3d.h"               // World3d_GetBody
 #include "world/matter_body.h"           // MATTER_NUDGE_GRACE
 #include "system/entities/matter_system.h" // MatterSystem_Exempt (a nudged body is not damaged)
 #include "system/graphics_settings.h"    // GraphicsSettings_Get (the Nudge strength)
@@ -62,7 +62,7 @@ static ViewHostSystem *toolbar = NULL;
 static bool NudgeBody3d(EntityId id, float strength)
 {
     World2d *world = NULL;
-    Body3d *body = World3d_BodyOfId(id, &world);
+    Body3d *body = World3d_GetBody(id, &world);
     if (!body || body->inv_mass <= 0.0f)
     {
         return false;
@@ -82,7 +82,7 @@ static bool NudgeBody3d(EntityId id, float strength)
 // Apply one random-direction linear impulse to the entity, additively. Wakes a sleeping body
 // first (a sleeping body ignores small velocity changes), skips position-locked bodies (their
 // velocity/momentum are zeroed each physics step anyway), and keeps momentum consistent with the
-// new velocity for any same-frame reader (CalcVectors recomputes momentum = mass * velocity next
+// new velocity for any same-frame reader (Newtonoid_Integrate recomputes momentum = mass * velocity next
 // step regardless). Linear only, no torque.
 void Toolbar_ApplyNudgeToEntity(EntityId id)
 {
@@ -111,14 +111,14 @@ void Toolbar_ApplyNudgeToEntity(EntityId id)
     Undo_NoteEdit(); // A nudge is undoable (the click's press snapshot)
 
     // Wake first so the impulse is not swallowed by the sleep threshold.
-    WakeUp(obj);
+    Newtonoid_Wake(obj);
 
     // Random unit direction scaled by the Nudge strength, added on top of current velocity.
     float angle = GetRandomFloat(0.0f, 2.0f * PI);
     obj->velocity.x += cosf(angle) * strength;
     obj->velocity.y += sinf(angle) * strength;
 
-    // Keep momentum in step with the new velocity (mirrors CalcVectors' momentum = mass * velocity
+    // Keep momentum in step with the new velocity (mirrors Newtonoid_Integrate' momentum = mass * velocity
     // and the drag path's same-frame consistency).
     obj->momentum.x = obj->mass * obj->velocity.x;
     obj->momentum.y = obj->mass * obj->velocity.y;
@@ -609,10 +609,10 @@ void InitToolbar(void)
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_world_grid_labels")))    b->on_draw = UIIcon_DrawWorldGridLabels;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_universe_grid_labels"))) b->on_draw = UIIcon_DrawUniverseGridLabels;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_ui_borders")))           b->on_draw = UIIcon_DrawUIBorders;
-    if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_axes")))          b->on_draw = UIIcon_DrawObjectAxes;
-    if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_hull")))          b->on_draw = UIIcon_DrawObjectHull;
-    if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_aabb")))          b->on_draw = UIIcon_DrawObjectAABB;
-    if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_cells")))         b->on_draw = UIIcon_DrawObjectCells;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_axes")))          b->on_draw = UIIcon_DrawBodyAxes;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_hull")))          b->on_draw = UIIcon_DrawBodyHull;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_aabb")))          b->on_draw = UIIcon_DrawBodyAABB;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_cells")))         b->on_draw = UIIcon_DrawBodyCells;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_collisions")))           b->on_draw = UIIcon_DrawCollisions;
 
     // Independent geometry-edit toggle: bound to the geometry-edit flag like the others.

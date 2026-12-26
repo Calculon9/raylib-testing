@@ -41,7 +41,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport);
 // Draw the universe and its worlds (inside the post-process scene, so render styles apply).
 void DrawUniverse(void);
 // Render the 3D view's sun shadow map (UniverseRenderer3d_RenderSunShadow). Called once per frame BEFORE the world layer
-// begins (Gfx_BeginClip and PostFX_BeginScene), as it draws into its own framebuffer. Nothing in the 2D view.
+// begins (Gfx2d_BeginClip and PostFX_BeginScene), as it draws into its own framebuffer. Nothing in the 2D view.
 void DrawUniverseShadows(void);
 // Light the drawn universe with the worlds' AMBIENCE and the point lights while a drawn world is dark (UniverseRenderer_DrawLighting).
 // Called between PostFX_EndDrawing and PostFX_EndScene, before the editor overlays, which stay unlit.
@@ -71,6 +71,6 @@ float *GetNextWorldGravityPtr(void);
 float *GetNextWorldOriginZPtr(void); // A new 3D world's origin z (root height of its local z = 0)
 float *GetNextWorldScaleZPtr(void);  // A new 3D world's z scale multiplier (clamped when the world is made)
 Vector3d *GetNextWorldGravity3Ptr(void); // A new 3D world's gravity vector (x, y, z); z is signed (down is negative)
-int *GetNextWorldObjectCountPtr(void);
+int *GetNextWorldBodyCountPtr(void);
 
 #endif

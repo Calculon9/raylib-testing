@@ -7,7 +7,7 @@
 #include "entities/entity_registry.h"
 #include "physics/newtonoid.h"
 #include "world/world.h"   // World2d (a 3D body's owning world and its id)
-#include "world/world3d.h" // World3d_BodyOfId (a 3D body's owning world)
+#include "world/world3d.h" // World3d_GetBody (a 3D body's owning world)
 
 // Absolute safety cap on any upward walk, independent of the caller's max_generations. The
 // frame tree is shallow (entity -> parents -> world -> root), so this comfortably exceeds any
@@ -25,7 +25,7 @@ AncestryNodeKind Ancestry_GetKind(EntityId id)
     }
 
     // A 3D body is not a Newtonoid2d, so it is recognised by its world's body lookup first.
-    if (World3d_BodyOfId(id, NULL))
+    if (World3d_GetBody(id, NULL))
     {
         return ANCESTRY_KIND_BODY3D;
     }
@@ -48,7 +48,7 @@ EntityId Ancestry_GetParent(EntityId id)
         return INVALID_ENTITY_ID;
     }
     World2d *owner_world = NULL;
-    if (World3d_BodyOfId(id, &owner_world))
+    if (World3d_GetBody(id, &owner_world))
     {
         return owner_world->grid_space.object.id;
     }

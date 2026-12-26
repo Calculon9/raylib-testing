@@ -16,9 +16,9 @@ MATTER ENTITY MODULE (implementation)
 #include "physics/collider2d.h"
 #include "physics/newtonoid.h"
 #include "world/universe.h"           // G_Universe: an entity by id and its world
-#include "world/world.h"              // AddObjectToWorld, World2d.matter2d
+#include "world/world.h"              // World2d_AddBody, World2d.matter2d
 #include "world/matter_break.h"       // MatterBreak_Apply: the break's rules, shared with 3D matter bodies
-#include "world/matter_debris.h"      // MatterWorld3d: the world's particles and debris entities
+#include "world/matter_debris.h"      // MatterDebrisStore: the world's particles and debris entities
 #include "system/command_system.h"    // EnqueueDeleteEntity (an entity broken to nothing)
 #include "common/common.h"            // PI
 
@@ -551,7 +551,7 @@ static MatterGridId Resample2d(const MatterGrid *grid, float new_size)
 
 // ---- Breaking ------------------------------------------------------------------------------------------------------
 
-struct MatterWorld3d *MatterEntity_Debris(struct World2d *world, bool create)
+struct MatterDebrisStore *MatterDebris_ForWorld(struct World2d *world, bool create)
 {
     if (!world)
     {
@@ -559,10 +559,10 @@ struct MatterWorld3d *MatterEntity_Debris(struct World2d *world, bool create)
     }
     if (!world->matter2d && create)
     {
-        world->matter2d = (MatterWorld3d *)TryAllocateBytes(sizeof(MatterWorld3d));
+        world->matter2d = (MatterDebrisStore *)TryAllocateBytes(sizeof(MatterDebrisStore));
         if (world->matter2d)
         {
-            *world->matter2d = (MatterWorld3d){0};
+            *world->matter2d = (MatterDebrisStore){0};
         }
     }
     return world->matter2d;
@@ -604,7 +604,7 @@ typedef struct EntityBreak
     bool has_material;
     MaterialComponent material;
     Vector2d centre, outward;
-    MatterWorld3d *debris;
+    MatterDebrisStore *debris;
 } EntityBreak;
 
 // Sink: a group of cells (in the parent's frame) becomes a new matter entity with the parent's pose, look and flags
@@ -646,13 +646,13 @@ static EntityId EntityBreak_Spawn(void *context, MatterGridId cells, float kick)
     {
         LArray_Push(&surface.surface_vectors, (void *)&square[i]);
     }
-    Newtonoid2d made = CreateNewtonoid2d((parent->mass > 0.0f) ? parent->mass : 1.0f, at, velocity, ZERO_VECTOR_2D, surface);
+    Newtonoid2d made = Newtonoid_Make((parent->mass > 0.0f) ? parent->mass : 1.0f, at, velocity, ZERO_VECTOR_2D, surface);
     if (made.surface.surface_vectors.count < 3)
     {
         return INVALID_ENTITY_ID;
     }
     made.rotation = parent->rotation;
-    SyncNewtonoidRotation(&made);
+    Newtonoid_SyncRotation(&made);
     made.angular_velocity = parent->angular_velocity;
     made.z = parent->z;
     // Thrown up as well as out (as the particles are), so a piece cut from inside the matter rises out of its crater
@@ -671,7 +671,7 @@ static EntityId EntityBreak_Spawn(void *context, MatterGridId cells, float kick)
     made.capabilities = parent->capabilities;
     made.constraints = parent->constraints & ~(ENTITY_CONSTRAINT_STATIC | ENTITY_CONSTRAINT_PINNED);
     made.status_flags |= parent->status_flags & (ENTITY_STATUS_FLAG_VISIBLE | ENTITY_STATUS_FLAG_SELECTABLE);
-    const EntityId id = AddObjectToWorld(b->world, &made, parent->parent_id);
+    const EntityId id = World2d_AddBody(b->world, &made, parent->parent_id);
     if (id == INVALID_ENTITY_ID)
     {
         ClearLArray(&made.surface.surface_vectors); // Refused (a wall or out of bounds): the cells become particles
@@ -730,7 +730,7 @@ static bool EntityBreak_Defer(void *context, MatterGridId taken, const MatterFra
 
 void MatterEntity_FinishPending(struct World2d *world)
 {
-    MatterWorld3d *debris = world ? MatterEntity_Debris(world, false) : NULL;
+    MatterDebrisStore *debris = world ? MatterDebris_ForWorld(world, false) : NULL;
     MatterPendingFragments pending;
     while (debris && MatterDebris_TakeReadyFragments(debris, &pending))
     {
@@ -764,7 +764,7 @@ static void SettleAfterBreak(struct World2d *world, EntityId id)
 
 void MatterEntity_RebuildPending(struct World2d *world)
 {
-    MatterWorld3d *store = MatterEntity_Debris(world, false);
+    MatterDebrisStore *store = MatterDebris_ForWorld(world, false);
     if (!store)
     {
         return;
@@ -783,7 +783,7 @@ int MatterEntity_RemoveInRadius(struct World2d *world, EntityId id, Vector2d cen
     Newtonoid2d *entity = MatterEntity_Get(id, &owner);
     MatterComponent *matter = entity ? EntityRegistry_GetMatter(id) : NULL;
     MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
-    MatterWorld3d *debris = (grid && owner == world) ? MatterEntity_Debris(world, true) : NULL;
+    MatterDebrisStore *debris = (grid && owner == world) ? MatterDebris_ForWorld(world, true) : NULL;
     if (!debris || grid->dim_z != 1 || !(radius > 0.0f) || !isfinite(radius) || !isfinite(centre.x) || !isfinite(centre.y))
     {
         return 0;

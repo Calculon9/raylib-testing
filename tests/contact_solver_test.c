@@ -385,7 +385,7 @@ int main(void)
         for (int frame = 0; frame < 60; frame++)
         {
             ContactCache_BeginFrame(&c, 4, dt, g);
-            // Sleeper: no gravity step (CalcVectors returns early). Awake body: gravity step applied.
+            // Sleeper: no gravity step (Newtonoid_Integrate returns early). Awake body: gravity step applied.
             int low = ContactCache_AcquireBody(&c, 0, 0, 0, 0, 1, 0);
             int up = ContactCache_AcquireBody(&c, 1, 0, g * dt, 0, 1, 0);
             ContactInput f = {0};
@@ -396,7 +396,7 @@ int main(void)
             p.id_a = Id(2); p.id_b = Id(1); p.body_a = up; p.body_b = low; p.ny = 1; p.depth = 0.02f; p.friction = 0.8f;
             p.restitution = 0.9f; p.kind = CONTACT_KIND_PAIR; p.py = -0.3f;
             ContactCache_Add(&c, &p);
-            // Static treatment, exactly as SolveWorldContacts does it.
+            // Static treatment, exactly as World2d_SolveContacts does it.
             c.body_stats[low].flags |= BODY_STAT_STATIC;
             ContactCache_MakeSleepersStatic(&c);
             ContactCache_RefreshEffectiveMass(&c);

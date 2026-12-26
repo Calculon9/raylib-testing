@@ -531,16 +531,16 @@ int main(void)
             ids[i] = World3d_SpawnBody(&world, &body);
         }
         printf("  spawned ids %d %d %d; body of id %d is at x %.1f\n", ids[0], ids[1], ids[2], ids[2],
-               World3d_BodyOfId(ids[2], NULL) ? World3d_BodyOfId(ids[2], NULL)->position.x : -1.0f);
+               World3d_GetBody(ids[2], NULL) ? World3d_GetBody(ids[2], NULL)->position.x : -1.0f);
         int released_before = s_released;
         bool removed = World3d_RemoveBody(ids[0]);
-        Body3d *moved = World3d_BodyOfId(ids[2], NULL);
+        Body3d *moved = World3d_GetBody(ids[2], NULL);
         printf("  removed %d, %d left, id %d released %d, still found %d; id %d now at index %d (x %.1f)\n", removed,
-               World3d_BodyCount(world.world3d), ids[0], s_released - released_before, World3d_BodyOfId(ids[0], NULL) != NULL,
+               World3d_BodyCount(world.world3d), ids[0], s_released - released_before, World3d_GetBody(ids[0], NULL) != NULL,
                ids[2], moved ? (int)(moved - World3d_Bodies(world.world3d)) : -1, moved ? moved->position.x : -1.0f);
         Run(&world, 1.0f);
         printf("  after a second: %d bodies, ids %d and %d found %d %d\n", World3d_BodyCount(world.world3d), ids[1], ids[2],
-               World3d_BodyOfId(ids[1], NULL) != NULL, World3d_BodyOfId(ids[2], NULL) != NULL);
+               World3d_GetBody(ids[1], NULL) != NULL, World3d_GetBody(ids[2], NULL) != NULL);
         int released_before_destroy = s_released;
         World3d_Destroy(&world.world3d);
         printf("  destroy released %d ids\n", s_released - released_before_destroy);
@@ -773,7 +773,7 @@ int main(void)
     }
 
     // 15. The sleep round trip (a hard check: the test fails when it does not hold). The scene codec
-    // (scene_body3d_codec.c) saves a body's params, exact orientation, velocities, "asleep" and "sleep_timer", and
+    // (scene_body3d_codec.c) saves a body's params, exact orientation, velocities, "sleeping" and "sleep_timer", and
     // rebuilds it with Body3d_Make plus those fields; the rest (contacts, warm starts, touches) is rebuilt by the first
     // step. A world rebuilt that way from a settled stack must keep it asleep and wake it on the same frames as the
     // world it was copied from when a sphere lands on it; a world rebuilt without the sleep fields (an old scene) has
@@ -811,7 +811,7 @@ int main(void)
             body.asleep = saved->asleep;
             body.sleep_timer = saved->sleep_timer;
             World3d_AddBody(restored.world3d, &body);
-            body.asleep = false; // An old scene: no "asleep" key, so the loader's default
+            body.asleep = false; // An old scene: no "sleeping" key, so the loader's default
             body.sleep_timer = 0.0f;
             World3d_AddBody(old_scene.world3d, &body);
             asleep_before += saved->asleep;

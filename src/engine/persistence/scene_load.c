@@ -20,13 +20,13 @@
  * SLEEPING ENTITIES MUST STAY ASLEEP. The wake rules read ContactPersist records, and several
  * engine paths wake bodies, so NONE of the following may be reachable from this file or from the
  * codecs it calls:
- *     WakeUp, WakeUpQuiet, Newtonoid_HoldSleep, AddObjectToWorld, MoveObjectBetweenWorlds,
+ *     Newtonoid_Wake, Newtonoid_WakeQuiet, Newtonoid_HoldSleep, World2d_AddBody, World2d_MoveBody,
  *     EntityFactory_*, EntityRegistry_AttachToPendingEntity, Newtonoid_ConfigureMetadata,
  *     Universe_GrowWorldToInclude, Universe_TrimWorldToPresentCells,
  *     Universe_ValidateHostedPlacement (with check_entities), RestoreDraggedEntitiesMotion,
  *     PanelShared_ApplyFlagToTarget, and ContactPersist_NoteGone (except the replay of the saved
  *     noted_gone list in SceneEntityCodec_SeedSleepState).
- * Registration uses AddObjectToWorld_Restore (no quiet wake) and the sleep records are re-created
+ * Registration uses World2d_AddBodyRestore (no quiet wake) and the sleep records are re-created
  * from the saved sleep_pairs. The loader never relocates, clamps or re-seeds anything.
  *
  **********************************************************************************************/
@@ -49,7 +49,7 @@
 #include "system/universe_system.h"
 #include "world/universe.h"
 #include "world/world_internal.h"
-#include "world/world3d.h" // World3d_BodyOfId (a built 3D body)
+#include "world/world3d.h" // World3d_GetBody (a built 3D body)
 
 //----------------------------------------------------------------------------------
 // Context helpers
@@ -309,7 +309,7 @@ static void SceneLoad_ReleaseUnbuiltIds(SceneLoadCtx *ctx)
     for (int i = 0; i < ctx->world_total; i++)
     {
         const cJSON *entry = NULL;
-        // Entities and (a 3D world) bodies; a built body is found by World3d_BodyOfId, not EntityRegistry_GetEntity.
+        // Entities and (a 3D world) bodies; a built body is found by World3d_GetBody, not EntityRegistry_GetEntity.
         for (int list = 0; list < 2; list++)
         {
             cJSON_ArrayForEach(entry, SceneJson_Item(ctx->world_json[i], list == 0 ? "entities" : "bodies"))
@@ -318,7 +318,7 @@ static void SceneLoad_ReleaseUnbuiltIds(SceneLoadCtx *ctx)
                 SceneJson_Int(entry, "sid", &sid, 0, 1, SCENE_MAX_SID);
                 EntityId id = SceneLoad_IdOfSid(ctx, sid);
                 if (id != INVALID_ENTITY_ID && EntityRegistry_IsIdActive(id) && !EntityRegistry_GetEntity(id) &&
-                    !World3d_BodyOfId(id, NULL))
+                    !World3d_GetBody(id, NULL))
                 {
                     EntityRegistry_ReleaseId(id);
                     ctx->new_id_of_sid[sid] = INVALID_ENTITY_ID;

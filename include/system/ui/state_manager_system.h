@@ -11,7 +11,7 @@ void DestroyStateManagerSystem(void);
 void DrawStateManagerSystem(void);
 UIElement *GetStateManagerRoot(void);
 void MarkStateManagerRefreshDirty(void);
-void UpdateStateManagerSelectedObject(void);
+void UpdateStateManagerSelectedBody2d(void);
 // True while the Entity Manager shows its COLLIDER tab (the pieces an entity or body collides as): the transform tool
 // and the geometry editor then work on the chosen piece instead of the whole object or its outline.
 bool StateManager_IsColliderViewActive(void);

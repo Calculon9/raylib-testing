@@ -95,7 +95,7 @@ void MatterBody_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip, f
 // reached nothing).
 int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centre, float radius, Vector3d outward,
                               float kick, float severity);
-// Rebuild every body of `world` whose rebuild waited for the end of the matter system's hit loop (MatterWorld3d's
+// Rebuild every body of `world` whose rebuild waited for the end of the matter system's hit loop (MatterDebrisStore's
 // defer_rebuilds), each once, and empty the list. Bodies gone since are skipped.
 void MatterBody_RebuildPending(struct World2d *world);
 // Make the debris bodies and particles of the breaks of `world` deferred in earlier frames (a break leaves its removed

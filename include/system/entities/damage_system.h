@@ -68,8 +68,8 @@ bool DamageSystem_ResolveEnvironmentHit(World2d *world, Newtonoid2d *entity);
 // DamageSystem_Update does that. Returns what the detector should do with the pair's contact.
 DamageHitResult DamageSystem_QueuePair(World2d *world, const Newtonoid2d *first, const Newtonoid2d *second);
 
-// Apply and clear the queued hits. Runs after ResolveSleepWakes (so late-detected pairs are queued)
-// and immediately before SolveWorldContacts. Events whose source was already consumed are skipped.
+// Apply and clear the queued hits. Runs after World2d_ResolveSleepWakes (so late-detected pairs are queued)
+// and immediately before World2d_SolveContacts. Events whose source was already consumed are skipped.
 void DamageSystem_Update(World2d *world);
 
 #endif

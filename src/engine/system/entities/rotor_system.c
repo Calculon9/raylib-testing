@@ -28,7 +28,7 @@ void RotorSystem_Update(World2d *world)
         }
 
         // Rotor-specific behaviour can be added here.
-        // Currently, rotation is handled by generic physics updates in PhysicsUpdateJob.
+        // Currently, rotation is handled by generic physics updates in World2d_PhysicsJob.
         // Future: add constraints, synchronisation points, or behaviour flags.
     }
 }

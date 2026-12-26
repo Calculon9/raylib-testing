@@ -1,6 +1,6 @@
 #version 330
 //
-// Lit solids (gfx2d_raylib.c, Gfx_BeginLitSolid): per-pixel lighting of an extruded solid's walls and outline edges,
+// Lit solids (gfx2d_raylib.c, Gfx2d_BeginLitSolid): per-pixel lighting of an extruded solid's walls and outline edges,
 // from the world's sun, its ambient light (darkness) and its point lights. The light map leaves walls alone, so this is
 // all the light a wall gets. A point light shines from its height (Lighting_PointLightHeight), as for its shadows. In the 3D
 // view a point light may also have a shadow map (PointVisibility), which cuts its share where something blocks it.

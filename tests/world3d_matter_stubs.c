@@ -59,7 +59,7 @@ void MatterBody_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip, f
 }
 
 // Nothing is pending.
-void MatterDebris_ClearPending(MatterWorld3d *matter)
+void MatterDebris_ClearPending(MatterDebrisStore *matter)
 {
     (void)matter;
 }

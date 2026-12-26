@@ -11,7 +11,7 @@
 #include "system/viewport_system.h"
 #include "world/universe.h"
 #include "world/world_internal.h"
-#include "world/world3d.h"            // World3d_BodyOfId, World3d_RayToLocal, World3d_LocalToRootMatrix
+#include "world/world3d.h"            // World3d_GetBody, World3d_RayToLocal, World3d_LocalToRootMatrix
 #include "physics/body3d.h"           // Body3d_Footprint, Body3d_Make
 #include "system/ui/body3d_fields.h"  // Body3dFields_SelectedBody
 #include "system/ui/collider2d_fields.h" // Collider2dFields_* (a POLYGON collider piece's corner edits)
@@ -57,17 +57,17 @@ static bool GeometryEditor_IsEnabled(const Newtonoid2d *selected_object)
     // Geometry editing is gated on the independent UIState flag (driven by the toolbar toggle)
     // AND a live selection: the editor only ever operates on the selected object, so a NULL
     // selection can never be edited. selected_object is already existence-validated by
-    // UIState_GetSelectedObject at the call sites, so a NULL check here is equivalent to (and far
+    // UIState_GetSelectedBody2d at the call sites, so a NULL check here is equivalent to (and far
     // cheaper than) a universe-wide entity scan.
     // A 2D matter entity's outline and pieces are derived from its cells (world/matter_entity.h), so it has no handles.
     return UIState_IsGeometryEditActive() && (selected_object != NULL) &&
            !EntityRegistry_GetMatter(selected_object->id);
 }
 
-static void RefreshObjectGeometry(World2d *world, Newtonoid2d *object,
+static void RefreshBodyGeometry(World2d *world, Newtonoid2d *object,
                                   Matrix2x2 previous_box)
 {
-    RebuildNewtonoidGeometry(object);
+    Newtonoid_RebuildGeometry(object);
 
     RemapEntityInASpace(&world->grid_space.space, object, previous_box,
                         &world->cell_occupancy);
@@ -127,7 +127,7 @@ bool GeometryEditor_ReshapeEntityAt(World2d *world, Newtonoid2d *object, Vector2
     {
         local_vertices[index] = vertices[index];
     }
-    RefreshObjectGeometry(world, object, previous_box);
+    RefreshBodyGeometry(world, object, previous_box);
     return true;
 }
 
@@ -338,7 +338,7 @@ static bool GeometryEditor_UpdateDrag(World2d *world, Vector2d pixel_coords, New
     *vertex = VectorDiff_2d(local_coords, object->anchor_position);
 
     // Keep the local geometry centered on the anchor while preserving world-space vertex positions.
-    RebuildNewtonoidGeometry(object);
+    Newtonoid_RebuildGeometry(object);
     Vector2d center_delta = VectorSum_2d(
         object->local_geometry_center,
         (Vector2d){-previous_geometry_center.x, -previous_geometry_center.y});
@@ -353,7 +353,7 @@ static bool GeometryEditor_UpdateDrag(World2d *world, Vector2d pixel_coords, New
     // Edited collider pieces stay where they are in the world: they move by the same delta the outline did (the
     // outline's own handles take no account of the entity's turn, so neither does this shift).
     Collider2dFields_KeepPiecesInPlace(object, (Vector2d){-center_delta.x, -center_delta.y});
-    RefreshObjectGeometry(world, object, previous_box);
+    RefreshBodyGeometry(world, object, previous_box);
     object->velocity = ZERO_VECTOR_2D;
     object->acceleration = ZERO_VECTOR_2D;
     object->momentum = ZERO_VECTOR_2D;
@@ -545,7 +545,7 @@ static Body3d *GeometryEditor_SelectedFootprintBody(World2d **out_world, int *ou
     {
         *out_piece = piece;
     }
-    return World3d_BodyOfId(selected->id, out_world);
+    return World3d_GetBody(selected->id, out_world);
 }
 
 // Footprint corner `point` (the piece's own x, y) on the placed piece's bottom or top face, world-local.
@@ -908,8 +908,8 @@ static void GeometryEditor_DrawCornerHandles(const World2d *world, const Body3d 
         }
         const bool chosen = (i == Body3dFields_SelectedCorner());
         // A collider handle: the collider colour (an outline handle is white), the chosen corner yellow.
-        Gfx_DrawCircle(handle, 5.0f, chosen ? (ColourRgba){253, 249, 0, 255} : COLLIDER_COLOUR);
-        Gfx_DrawCircleOutline(handle, 5.0f, (ColourRgba){0, 0, 0, 255});
+        Gfx2d_DrawCircle(handle, 5.0f, chosen ? (ColourRgba){253, 249, 0, 255} : COLLIDER_COLOUR);
+        Gfx2d_DrawCircleOutline(handle, 5.0f, (ColourRgba){0, 0, 0, 255});
     }
 }
 
@@ -1089,8 +1089,8 @@ void GeometryEditor_DrawBodyHandles(void)
             bool grabbed = footprint_handle_target.body_id == body->id && footprint_handle_target.piece == piece &&
                            footprint_handle_target.corner == i && footprint_handle_target.top == (face == 1);
             ColourRgba colour = grabbed ? (ColourRgba){253, 249, 0, 255} : COLLIDER_COLOUR;
-            Gfx_DrawCircle(handle, 5.0f, colour);
-            Gfx_DrawCircleOutline(handle, 5.0f, (ColourRgba){0, 0, 0, 255});
+            Gfx2d_DrawCircle(handle, 5.0f, colour);
+            Gfx2d_DrawCircleOutline(handle, 5.0f, (ColourRgba){0, 0, 0, 255});
         }
     }
 }
@@ -1103,13 +1103,13 @@ InputRouteResult UpdateGeometryEditor(World2d *world, const InputFrame *input)
     }
 
     // A selected 3D body (no 2D entity is selected then) edits its footprint instead.
-    if (!UIState_GetSelectedObject() && GeometryEditor_SelectedFootprintBody(NULL, NULL))
+    if (!UIState_GetSelectedBody2d() && GeometryEditor_SelectedFootprintBody(NULL, NULL))
     {
         return UpdateBodyFootprintEditor(input);
     }
 
     // Resolve the selection once per frame; every helper below reuses this instead of re-querying.
-    Newtonoid2d *selected_object = UIState_GetSelectedObject();
+    Newtonoid2d *selected_object = UIState_GetSelectedBody2d();
     DragInteractionState *drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
     Vector2d pixel_coords = input->pointer_position;
     bool log_input = (frame_counter.total_frames % 300u) == 0;
@@ -1236,12 +1236,12 @@ bool GeometryEditor_ShowsWireframe(const Newtonoid2d *entity)
 {
     // Same gate as the vertex handles: editing on and this is the selection (the gate rejects a NULL entity).
     return GeometryEditor_IsEnabled(entity) &&
-           UIState_GetSelectedObject() == entity;
+           UIState_GetSelectedBody2d() == entity;
 }
 
 void GeometryEditor_DrawHandles(const World2d *world, Camera2d *universe_camera)
 {
-    Newtonoid2d *object = UIState_GetSelectedObject();
+    Newtonoid2d *object = UIState_GetSelectedBody2d();
     if (!GeometryEditor_IsEnabled(object) ||
         object->surface.surface_vectors.count == 0)
     {
@@ -1261,8 +1261,8 @@ void GeometryEditor_DrawHandles(const World2d *world, Camera2d *universe_camera)
                                  piece_handle_target.piece == polygon_piece && piece_handle_target.corner == i;
             const Vector2d pixel_corner = TransformCoordinates(world_to_pixel, corners[i]);
             // A collider handle is in the collider colour (an outline handle is white), the grabbed one yellow.
-            Gfx_DrawCircle(pixel_corner, 5.0f, grabbed ? (ColourRgba){253, 249, 0, 255} : COLLIDER_COLOUR);
-            Gfx_DrawCircleOutline(pixel_corner, 5.0f, (ColourRgba){0, 0, 0, 255});
+            Gfx2d_DrawCircle(pixel_corner, 5.0f, grabbed ? (ColourRgba){253, 249, 0, 255} : COLLIDER_COLOUR);
+            Gfx2d_DrawCircleOutline(pixel_corner, 5.0f, (ColourRgba){0, 0, 0, 255});
         }
         return;
     }
@@ -1281,7 +1281,7 @@ void GeometryEditor_DrawHandles(const World2d *world, Camera2d *universe_camera)
                              vertex_handle_target.object == object)
                                 ? (ColourRgba){253, 249, 0, 255}
                                 : (ColourRgba){255, 255, 255, 255};
-        Gfx_DrawCircle(pixel_vertex, 5.0f, colour);
-        Gfx_DrawCircleOutline(pixel_vertex, 5.0f, (ColourRgba){0, 0, 0, 255});
+        Gfx2d_DrawCircle(pixel_vertex, 5.0f, colour);
+        Gfx2d_DrawCircleOutline(pixel_vertex, 5.0f, (ColourRgba){0, 0, 0, 255});
     }
 }

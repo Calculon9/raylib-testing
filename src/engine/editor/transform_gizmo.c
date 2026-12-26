@@ -10,9 +10,9 @@ TRANSFORM GIZMO MODULE (implementation)
 #include "camera/camera.h"            // Camera_ProjectPoint3d, Camera_ScreenRay
 #include "input/drag_interaction.h"   // The game drag context (capture of a handle)
 #include "math/cvectors3d.h"
-#include "physics/newtonoid.h"        // SyncNewtonoidRotation
+#include "physics/newtonoid.h"        // Newtonoid_SyncRotation
 #include "system/command_system.h"    // EnqueueMoveBody3d
-#include "system/gfx2d.h"             // Gfx_DrawLine / Gfx_DrawCircle
+#include "system/gfx2d.h"             // Gfx2d_DrawLine / Gfx2d_DrawCircle
 #include "editor/undo.h"              // Undo_NoteEdit (a handle drag is an undo step)
 #include "editor/geometry_editor.h"   // GeometryEditor_ReshapeEntity (a 2D entity's scaled outline)
 #include "entities/entity_registry.h" // EntityRegistry_GetExtrusion (a 2D entity's height to scale)
@@ -22,10 +22,10 @@ TRANSFORM GIZMO MODULE (implementation)
 #include "system/ui/body3d_fields.h"  // Body3dFields_SelectedBody
 #include "system/ui/collider2d_fields.h" // Collider2dFields_ActivePiece (a 2D entity's piece, edited on its own)
 #include "world/world_internal.h"     // ResolvePixelToWorldFrame (click-to-choose a 2D piece)
-#include "system/ui_system.h"         // UIState_GetSelectedObject
+#include "system/ui_system.h"         // UIState_GetSelectedBody2d
 #include "system/viewport_system.h"   // game_viewport
 #include "world/universe.h"           // G_Universe, Universe_GetEntityByID, Universe_GetWorldById
-#include "world/world3d.h"            // World3d_BodyOfId, World3d_RayToLocal, World3d_LocalToRootMatrix
+#include "world/world3d.h"            // World3d_GetBody, World3d_RayToLocal, World3d_LocalToRootMatrix
 
 // Handle size on screen and how near the pointer must be to grab one (window pixels).
 #define GIZMO_SCREEN_LENGTH 80.0f
@@ -172,7 +172,7 @@ static bool ResolveTarget(GizmoTarget *out)
     Body3d *body = Body3dFields_SelectedBody();
     if (body)
     {
-        out->body = World3d_BodyOfId(body->id, &out->world);
+        out->body = World3d_GetBody(body->id, &out->world);
         out->is_body = out->body != NULL;
         out->id = body->id;
         out->centre = body->position;
@@ -189,7 +189,7 @@ static bool ResolveTarget(GizmoTarget *out)
     }
     else
     {
-        Newtonoid2d *selected = UIState_GetSelectedObject();
+        Newtonoid2d *selected = UIState_GetSelectedBody2d();
         EntityId world_id = INVALID_ENTITY_ID;
         out->entity = selected ? Universe_GetEntityByID(&G_Universe, selected->id, &world_id) : NULL;
         out->world = out->entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
@@ -482,7 +482,7 @@ static void PlaceMember(const GizmoMember *member, Vector3d centre, Quaternion3d
     if (member->is_body)
     {
         World2d *world = NULL;
-        if (World3d_BodyOfId(member->id, &world) && world == s_drag.world)
+        if (World3d_GetBody(member->id, &world) && world == s_drag.world)
         {
             MoveBody3dCommand move = {.body_id = member->id, .position = centre, .orientation = orientation};
             EnqueueMoveBody3d(&move);
@@ -497,7 +497,7 @@ static void PlaceMember(const GizmoMember *member, Vector3d centre, Quaternion3d
         return;
     }
     entity->rotation = rotation;
-    SyncNewtonoidRotation(entity);
+    Newtonoid_SyncRotation(entity);
     entity->angular_velocity = 0.0f;
     entity->z = fmaxf(centre.z, 0.0f);
     entity->vz = 0.0f;
@@ -522,7 +522,7 @@ static void GatherMembers(const GizmoTarget *target)
             continue;
         }
         World2d *world = NULL;
-        const Body3d *body = World3d_BodyOfId(ref.as.entity, &world);
+        const Body3d *body = World3d_GetBody(ref.as.entity, &world);
         if (body && world == target->world)
         {
             s_drag.members[s_drag.member_count++] = (GizmoMember){.id = body->id, .is_body = true,
@@ -545,7 +545,7 @@ static void GatherMembers(const GizmoTarget *target)
         GizmoMember *member = &s_drag.members[i];
         if (member->is_body)
         {
-            const Body3d *body = World3d_BodyOfId(member->id, NULL);
+            const Body3d *body = World3d_GetBody(member->id, NULL);
             member->start_size = body ? Body3dFields_BodySize(body) : ZERO_VECTOR_3D;
             continue;
         }
@@ -687,7 +687,7 @@ static bool ScaleEntityMember(int slot, Vector3d r)
     {
         const Matrix2x2 previous_box = Newtonoid_SnappedWorldExtent(entity);
         entity->collider = Collider2d_Scaled(&s_member_colliders[slot], (Vector2d){r.x, r.y});
-        RebuildNewtonoidGeometry(entity);
+        Newtonoid_RebuildGeometry(entity);
         RemapEntityInASpace(&world->grid_space.space, entity, previous_box, &world->cell_occupancy);
     }
     ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(member->id);
@@ -724,7 +724,7 @@ static void ScaleMembers(const GizmoTarget *target, float ratio)
         bool scaled = false;
         if (member->is_body)
         {
-            Body3d *body = World3d_BodyOfId(member->id, NULL);
+            Body3d *body = World3d_GetBody(member->id, NULL);
             const Vector3d r = body ? ScaleRatios(ratio, IsBall(body)) : spread;
             const Vector3d size = {member->start_size.x * r.x, member->start_size.y * r.y, member->start_size.z * r.z};
             scaled = body && Body3dFields_Resize(body, size);
@@ -987,26 +987,26 @@ void TransformGizmo_Draw(void)
         const int segments = closed ? count : count - 1;
         for (int i = 0; i < segments; i++)
         {
-            Gfx_DrawLine(outline[i], outline[(i + 1) % count], (handle == hovered) ? 4.0f : 3.0f, colour);
+            Gfx2d_DrawLine(outline[i], outline[(i + 1) % count], (handle == hovered) ? 4.0f : 3.0f, colour);
         }
         if (s_mode == TRANSFORM_GIZMO_MOVE && handle < 3)
         {
-            Gfx_DrawCircle(outline[1], 6.0f, colour); // The arrow's head
-            Gfx_DrawCircleOutline(outline[1], 6.0f, (ColourRgba){0, 0, 0, 255});
+            Gfx2d_DrawCircle(outline[1], 6.0f, colour); // The arrow's head
+            Gfx2d_DrawCircleOutline(outline[1], 6.0f, (ColourRgba){0, 0, 0, 255});
         }
         else if (s_mode == TRANSFORM_GIZMO_SCALE && handle < 3)
         {
             // The axis end's square (a scale handle, told apart from a move arrow's round head).
             const float h = GIZMO_SCALE_BOX_HALF;
             const Vector2d origin = {outline[1].x - h, outline[1].y - h};
-            Gfx_DrawRect(origin, (Vector2d){2.0f * h, 2.0f * h}, colour);
-            Gfx_DrawRectOutline(origin, (Vector2d){2.0f * h, 2.0f * h}, 1.0f, (ColourRgba){0, 0, 0, 255});
+            Gfx2d_DrawRect(origin, (Vector2d){2.0f * h, 2.0f * h}, colour);
+            Gfx2d_DrawRectOutline(origin, (Vector2d){2.0f * h, 2.0f * h}, 1.0f, (ColourRgba){0, 0, 0, 255});
         }
     }
     // The centre, so the pivot of a turn is plain to see.
     Vector2d centre;
     if (ProjectPoint(target.world, target.centre, &centre))
     {
-        Gfx_DrawCircle(centre, 3.0f, plane_colour);
+        Gfx2d_DrawCircle(centre, 3.0f, plane_colour);
     }
 }

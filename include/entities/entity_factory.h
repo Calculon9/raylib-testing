@@ -76,7 +76,7 @@ EntityId EntityFactory_Spawn(World2d *world, const EntityCreateParams *params, E
 // otherwise its footprint as a hull at its extrusion height, or as tall as the footprint's smaller extent without
 // one); its rotation is a turn about z, its velocity and spin carry over in the floor plane, and its mass, materials,
 // colours and flags (all five sets, less the transient sleep and landing state) are kept. False when its outline is unusable. Used when an entity is moved into a 3D
-// world (MoveObjectBetweenWorlds), the one way an entity becomes a body.
+// world (World2d_MoveBody), the one way an entity becomes a body.
 bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, Vector2d ground_point, struct Body3dParams *out);
 
 // The 3D-to-2D mapping (the reverse of EntityFactory_Body3dParamsOf): an allocated entity with the body's id, at the
@@ -84,7 +84,7 @@ bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, Vector2d ground_poi
 // upright (a ball: a 32-sided circle), else the body's outline seen from above; its velocity and spin in the floor
 // plane, mass (a static body: a STATIC entity), restitution, friction, colours, glow and SENSOR carry over.
 // *out_extrusion receives the solid it was (its height; a ball: a SPHERE profile), for the caller to give the entity's
-// extrusion (a body takes no EXTRUSION of its own: its shape is its solid). Nothing is registered: the caller adds the entity to a world (AddObjectToWorld) or
+// extrusion (a body takes no EXTRUSION of its own: its shape is its solid). Nothing is registered: the caller adds the entity to a world (World2d_AddBody) or
 // frees it. NULL when the outline is unusable.
 Newtonoid2d *EntityFactory_EntityOfBody3d(const struct Body3d *body, Vector2d anchor,
                                           ExtrusionComponentParams *out_extrusion);

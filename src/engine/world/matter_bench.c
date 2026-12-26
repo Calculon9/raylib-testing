@@ -19,8 +19,8 @@ MATTER BENCHMARK MODULE (implementation)
 #include "raylib.h"             // GetTime (a high-resolution clock)
 #include "world/matter_body.h"   // MATTER_MAX_RADIUS_CELLS / MATTER_BLAST_SEVERITY (the break-path timing)
 #include "world/matter_entity.h" // MatterEntity_HullCollider (a 2D matter entity's hull)
-#include "world/world_internal.h" // CheckForCollision_SAT (the 2D cell collision check)
-#include "world/world.h"         // World2d (the host of the headless 3D world in the pile test), AddObjectToWorld
+#include "world/world_internal.h" // World2d_CheckCollisionSat (the 2D cell collision check)
+#include "world/world.h"         // World2d (the host of the headless 3D world in the pile test), World2d_AddBody
 #include "world/universe.h"      // G_Universe (the frame test's worlds, and the owner of the 2D pile's world)
 #include "system/systems.h"      // frame_counter (the 2D step's time, set for the 2D pile)
 #include "editor/undo.h"         // Undo_NoteEdit (the frame test blasts as the Blast tool does)
@@ -812,7 +812,7 @@ static void CheckMatterOnMatter(void)
 }
 
 // One 2D box of half size 0.12 at `at` against the matter entity `matter` through the 2D narrow phase
-// (CheckForCollision_SAT, which collides a matter entity by its cells).
+// (World2d_CheckCollisionSat, which collides a matter entity by its cells).
 static CollisionResult_SAT TouchMatter2d(Newtonoid2d *matter, Vector2d at)
 {
     static Newtonoid2d box; // Large: kept off the stack
@@ -823,7 +823,7 @@ static CollisionResult_SAT TouchMatter2d(Newtonoid2d *matter, Vector2d at)
     box.local_axis_y = (Vector2d){0.0f, 1.0f};
     const Piece2d piece = {.shape = PIECE2D_BOX, .half_extents = {0.12f, 0.12f}};
     Collider2d_SetPieces(&box.collider, &piece, 1, NULL, 0);
-    return CheckForCollision_SAT(matter, &box);
+    return World2d_CheckCollisionSat(matter, &box);
 }
 
 // Correctness check of 2D collision by cells: a one-deep matter slab (the 30 x 20 slab with two holes of
@@ -988,7 +988,7 @@ static void TimePile(bool ragged)
     }
 }
 
-// Time the same pile in a 2D world, stepped through the normal 2D world step (UpdateWorld: the container and pair
+// Time the same pile in a 2D world, stepped through the normal 2D world step (World2d_Update: the container and pair
 // detection, then the contact solver and sleep rules of world_contact_solver.c and world_sleep_wake.c): 12 boxes of
 // 0.8 x 0.8 in 3 layers of 4, each layer half a body over, dropped 0.2 above the bottom wall of a 12 x 8 world with
 // gravity 9.8 toward +y. The 2D step reads the frame's time, so it is set to the fixed step (and restored) to make the
@@ -1031,7 +1031,7 @@ static void TimePile2d(bool matter)
         Newtonoid_ConfigureMetadata(&box, ENTITY_ROLE_NEWTONOID, ENTITY_DEFAULT_COLLISION_ROLE_MASK, ENTITY_CAPABILITY_NONE,
                                     ENTITY_CONSTRAINT_NONE, ENTITY_STATUS_FLAG_ALIVE, (ColourRgba){{30, 30, 40, 255}},
                                     (ColourRgba){{200, 90, 60, 255}});
-        const EntityId id = AddObjectToWorld(world, &box, world_id);
+        const EntityId id = World2d_AddBody(world, &box, world_id);
         if (matter && id != INVALID_ENTITY_ID && MatterEntity_Convert(id, 0.1f))
         {
             // Count the collision boxes of its cells, as the 3D matter pile does.
@@ -1050,13 +1050,13 @@ static void TimePile2d(bool matter)
         }
     }
     const float saved_delta = frame_counter.delta_time;
-    frame_counter.delta_time = WORLD3D_FIXED_STEP; // What WorldPhysicsDeltaTime reads
+    frame_counter.delta_time = WORLD3D_FIXED_STEP; // What World2d_PhysicsDeltaTime reads
     PileTiming timing = {0};
     int peak_contacts = 0; // The 2D solver keeps no contacts of sleepers, so the last step's count would be 0
     for (int s = 0; s < PILE_STEPS; s++)
     {
         const double start = GetTime();
-        UpdateWorld(world, WORLD3D_FIXED_STEP);
+        World2d_Update(world, WORLD3D_FIXED_STEP);
         PileTiming_Note(&timing, GetTime() - start);
         peak_contacts = (world->contact_cache.stats.contacts > peak_contacts) ? world->contact_cache.stats.contacts : peak_contacts;
     }
@@ -1249,6 +1249,8 @@ static struct
     char name[48];     // Its description in the log
     FrameStats stats;
     int picks, picks_ok, picks_deeper; // The blast phase's pick checks (FrameTest_CheckPick)
+    int blasts;                        // Blasts the phase tried, so a phase that picked nothing can say why
+    const char *pick_skip_reason;      // Why the latest blast could not be pick-checked (NULL when it was)
     double undo_slowest, blast_slowest; // The blast phase's slowest undo step and blast call, in seconds
     int snapshot_count; // Ids in the world before the case (what is not among them is removed afterwards)
     EntityId snapshot[FRAME_TEST_MAX_IDS];
@@ -1267,6 +1269,12 @@ static void FrameTest_EndPhase(const char *phase)
     BenchPrint("MATTER FRAME: %-24s %-8s mean %6.2f ms, slowest %6.2f ms, %3d of %3d frames over 20 ms, %3d over 33 ms\n",
                g_frame_test.name, phase, s->frames ? (s->total * 1000.0) / s->frames : 0.0, s->slowest * 1000.0,
                s->over_20ms, s->frames, s->over_33ms);
+    if (g_frame_test.blasts > 0 && g_frame_test.picks == 0)
+    {
+        // The check could not run (not "passed"): say so, with why, so a missing line is never read as a pass.
+        BenchPrint("MATTER FRAME: %-24s pick     skipped: %s\n", g_frame_test.name,
+                   g_frame_test.pick_skip_reason ? g_frame_test.pick_skip_reason : "no blast could be checked");
+    }
     if (g_frame_test.picks > 0)
     {
         BenchPrint("MATTER FRAME: %-24s pick     %s: %d of %d rays met the cells right, %d into the crater\n",
@@ -1278,6 +1286,8 @@ static void FrameTest_EndPhase(const char *phase)
     g_frame_test.undo_slowest = g_frame_test.blast_slowest = 0.0;
     g_frame_test.stats = (FrameStats){0};
     g_frame_test.picks = g_frame_test.picks_ok = g_frame_test.picks_deeper = 0;
+    g_frame_test.blasts = 0;
+    g_frame_test.pick_skip_reason = NULL;
 }
 
 // Pick the scene's 3D world (the one with the largest floor) and 2D world (the non-root one with the most entities).
@@ -1380,7 +1390,7 @@ static bool FrameTest_StartCase(int index)
         Newtonoid_ConfigureMetadata(&plate, ENTITY_ROLE_NEWTONOID, ENTITY_DEFAULT_COLLISION_ROLE_MASK, ENTITY_CAPABILITY_NONE,
                                     ENTITY_CONSTRAINT_NONE, ENTITY_STATUS_FLAG_ALIVE | ENTITY_STATUS_DEFAULT_PRESENTATION,
                                     (ColourRgba){{40, 20, 10, 255}}, (ColourRgba){{200, 90, 60, 255}});
-        g_frame_test.target = AddObjectToWorld(world, &plate, world->grid_space.object.id);
+        g_frame_test.target = World2d_AddBody(world, &plate, world->grid_space.object.id);
         made = g_frame_test.target != INVALID_ENTITY_ID && MatterEntity_Convert(g_frame_test.target, c->cell);
         snprintf(g_frame_test.name, sizeof g_frame_test.name, "2D plate %dx%d", (int)ceilf(c->size / c->cell - 1e-3f),
                  (int)ceilf(c->size / c->cell - 1e-3f));
@@ -1395,7 +1405,7 @@ static bool FrameTest_TargetAt(World2d *world, Vector3d *out)
 {
     if (world->kind == WORLD_KIND_3D)
     {
-        const Body3d *body = World3d_BodyOfId(g_frame_test.target, NULL);
+        const Body3d *body = World3d_GetBody(g_frame_test.target, NULL);
         if (body)
         {
             *out = body->position;
@@ -1450,7 +1460,7 @@ static void FrameTest_Throw(World2d *world, int k)
     Newtonoid_ConfigureMetadata(&box, ENTITY_ROLE_NEWTONOID, ENTITY_DEFAULT_COLLISION_ROLE_MASK, ENTITY_CAPABILITY_NONE,
                                 ENTITY_CONSTRAINT_NONE, ENTITY_STATUS_FLAG_ALIVE | ENTITY_STATUS_DEFAULT_PRESENTATION,
                                 (ColourRgba){{30, 30, 40, 255}}, (ColourRgba){{220, 220, 230, 255}});
-    AddObjectToWorld(world, &box, world->grid_space.object.id);
+    World2d_AddBody(world, &box, world->grid_space.object.id);
 }
 
 // Whether the world-frame `point` lies in a cell of `grid` holding matter, the cells of the matter body `body`.
@@ -1504,14 +1514,19 @@ static void FrameTest_CheckPick(World2d *world, Ray3d down, float t_before)
             g_frame_test.picks++;
             g_frame_test.picks_ok += !MatterEntity_HoldsPoint(entity, (Vector2d){down.origin.x, down.origin.y}) ? 1 : 0;
         }
+        else
+        {
+            g_frame_test.pick_skip_reason = "the 2D matter entity was gone after the blast";
+        }
         return;
     }
-    const Body3d *body = World3d_BodyOfId(g_frame_test.target, NULL);
+    const Body3d *body = World3d_GetBody(g_frame_test.target, NULL);
     const MatterComponent *matter = body ? EntityRegistry_GetMatter(g_frame_test.target) : NULL;
     const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
     if (!grid)
     {
-        return; // Blown away entirely
+        g_frame_test.pick_skip_reason = "the 3D matter body was blown away entirely by the blast";
+        return;
     }
     float t = 0.0f;
     g_frame_test.picks++;
@@ -1541,8 +1556,10 @@ static void FrameTest_CheckPick(World2d *world, Ray3d down, float t_before)
 static void FrameTest_Blast(World2d *world, int k)
 {
     Vector3d at;
+    g_frame_test.blasts++;
     if (!FrameTest_TargetAt(world, &at))
     {
+        g_frame_test.pick_skip_reason = "the blast target was destroyed before the blast phase";
         return;
     }
     const float offsets[4][2] = {{0.4f, 0.0f}, {-0.4f, 0.3f}, {0.0f, -0.4f}, {0.3f, 0.3f}};
@@ -1551,7 +1568,7 @@ static void FrameTest_Blast(World2d *world, int k)
     // Picking through the crater: a ray straight down onto the blast centre, before and after (FrameTest_CheckPick).
     const Ray3d down = {{centre.x, centre.y, centre.z + 3.0f}, {0.0f, 0.0f, -1.0f}};
     float t_before = INFINITY;
-    const Body3d *before = (world->kind == WORLD_KIND_3D) ? World3d_BodyOfId(g_frame_test.target, NULL) : NULL;
+    const Body3d *before = (world->kind == WORLD_KIND_3D) ? World3d_GetBody(g_frame_test.target, NULL) : NULL;
     if (!before || World3d_RayCastPieces(before, down, &t_before) < 0)
     {
         t_before = INFINITY;

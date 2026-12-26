@@ -14,7 +14,7 @@
 #include "filesystem/filesystem.h" // FS_ReadFileText / FS_FreeFileText
 #include "system/post_process.h"
 #include "system/post_process_backend.h"
-#include "system/gfx2d.h" // Gfx_SetLineSampling (the layer's sample spacing, for the line rule in math/line_raster.h)
+#include "system/gfx2d.h" // Gfx2d_SetLineSampling (the layer's sample spacing, for the line rule in math/line_raster.h)
 #include "system/style_catalogue.h" // The style presets and names
 #include "system/shaders.h" // SHADER_PATH (the source tree's file in a debug build)
 #include "system/light_map.h" // LightMap_TakeImage (a lit scene's light map, applied in the shader)
@@ -700,7 +700,7 @@ static void OpenLayer(void)
     const float aspect = fmaxf(layer_style.params.pixel_aspect, 0.01f);
     const float block_x = layer_retro ? layer_block * fmaxf(aspect, 1.0f) : 1.0f;
     const float block_y = layer_retro ? layer_block * fmaxf(1.0f / aspect, 1.0f) : 1.0f;
-    Gfx_SetLineSampling((layer_retro || scale > 1.0f) ? (Vector2d){scale * block_x, scale * block_y}
+    Gfx2d_SetLineSampling((layer_retro || scale > 1.0f) ? (Vector2d){scale * block_x, scale * block_y}
                                                       : (Vector2d){0.0f, 0.0f});
 }
 // Finish the open layer: resize its target into the region (a retro layer through the shader, a supersampled one as a plain smooth copy). A no-op for a layer drawn straight to the
@@ -712,7 +712,7 @@ static void CloseLayer(void)
         return;
     }
     layer_active = false;
-    Gfx_SetLineSampling((Vector2d){0.0f, 0.0f}); // Draws after this point are no longer low-res: lines keep their own width.
+    Gfx2d_SetLineSampling((Vector2d){0.0f, 0.0f}); // Draws after this point are no longer low-res: lines keep their own width.
     PostFXBackend_EndTarget();
     const PendingLayer layer = {.slot = layer_slot, .scale = layer_scale, .block = layer_retro ? layer_block : 0.0f,
                                 .retro = layer_retro, .screen = layer_screen, .style = layer_style};

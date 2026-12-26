@@ -74,7 +74,6 @@ extern int screenHeight;
 FrameCounter InitFrameCounter();
 void UpdateFrameCounter(FrameCounter *fc);
 size_t GetCurrentMemoryAllocated();
-void *GetEntityByID(World2d *world, EntityId entity_id);
 //----------------------------------------------------------------------------------
 // UI Functions Declaration
 //----------------------------------------------------------------------------------

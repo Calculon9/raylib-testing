@@ -37,7 +37,7 @@ static bool PortalSystem_Locate(const Universe *universe, EntityId id, PortalPla
         return true;
     }
     World2d *body_world = NULL;
-    const Body3d *body = World3d_BodyOfId(id, &body_world);
+    const Body3d *body = World3d_GetBody(id, &body_world);
     if (!body)
     {
         return false;
@@ -56,7 +56,7 @@ static bool PortalSystem_Locate(const Universe *universe, EntityId id, PortalPla
 static PortalComponent *PortalSystem_LivePortal(EntityId portal_id)
 {
     PortalComponent *portal = EntityRegistry_GetPortal(portal_id);
-    return (portal && PortalComponent_IsValid(portal) && Universe_FindObject(&G_Universe, portal_id, NULL)) ? portal
+    return (portal && PortalComponent_IsValid(portal) && Universe_FindEntity(&G_Universe, portal_id, NULL)) ? portal
                                                                                                           : NULL;
 }
 

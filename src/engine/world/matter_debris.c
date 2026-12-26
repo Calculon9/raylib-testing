@@ -4,7 +4,7 @@ MATTER DEBRIS MODULE (implementation)
 *
 **********************************************************************************************/
 #include "world/matter_debris.h"
-#include "world/world3d.h" // World3d_BodyOfId, World3d_RemoveBody
+#include "world/world3d.h" // World3d_GetBody, World3d_RemoveBody
 #include "world/universe.h"        // A 2D debris entity by id (World2d.matter2d's ring)
 #include "system/command_system.h" // EnqueueDeleteEntity (a 2D debris entity is removed by the command queue)
 #include "system/systems.h"        // frame_counter (the frame a deferred break was made in)
@@ -13,13 +13,13 @@ MATTER DEBRIS MODULE (implementation)
 // Whether debris object `id` (a 3D body, or a 2D matter entity) still exists.
 static bool DebrisAlive(EntityId id)
 {
-    return World3d_BodyOfId(id, NULL) != NULL || Universe_GetEntityByID(&G_Universe, id, NULL) != NULL;
+    return World3d_GetBody(id, NULL) != NULL || Universe_GetEntityByID(&G_Universe, id, NULL) != NULL;
 }
 
 // Remove debris object `id`: a 3D body at once, a 2D entity through the command queue (its world may be updating).
 static void RemoveDebris(EntityId id)
 {
-    if (World3d_BodyOfId(id, NULL))
+    if (World3d_GetBody(id, NULL))
     {
         World3d_RemoveBody(id);
     }
@@ -31,7 +31,7 @@ static void RemoveDebris(EntityId id)
 // What a particle keeps of its speed when it bounces on the floor: the vertical (reversed) and the horizontal.
 #define PARTICLE_BOUNCE_VERTICAL 0.4f
 #define PARTICLE_BOUNCE_HORIZONTAL 0.7f
-void MatterDebris_PushParticle(MatterWorld3d *matter, const MatterParticle *particle)
+void MatterDebris_PushParticle(MatterDebrisStore *matter, const MatterParticle *particle)
 {
     // Ring write: the slot after the newest; a full ring reuses the oldest slot and the ring's start moves on.
     const int slot = (matter->particle_first + matter->particle_count) % MATTER_MAX_PARTICLES;
@@ -45,7 +45,7 @@ void MatterDebris_PushParticle(MatterWorld3d *matter, const MatterParticle *part
         matter->particle_count++;
     }
 }
-void MatterDebris_PushBody(MatterWorld3d *matter, EntityId id)
+void MatterDebris_PushBody(MatterDebrisStore *matter, EntityId id)
 {
     // Drop ids of bodies deleted another way, keeping the order of the rest.
     int kept = 0;
@@ -71,7 +71,7 @@ void MatterDebris_PushBody(MatterWorld3d *matter, EntityId id)
     matter->debris_count++;
 }
 
-bool MatterDebris_DeferRebuild(MatterWorld3d *matter, EntityId id)
+bool MatterDebris_DeferRebuild(MatterDebrisStore *matter, EntityId id)
 {
     if (!matter || !matter->defer_rebuilds)
     {
@@ -92,7 +92,7 @@ bool MatterDebris_DeferRebuild(MatterWorld3d *matter, EntityId id)
     matter->pending_rebuilds[matter->pending_rebuild_count++] = id;
     return true;
 }
-bool MatterDebris_DeferFragments(MatterWorld3d *matter, MatterGridId taken, const MatterFragmentJob *job,
+bool MatterDebris_DeferFragments(MatterDebrisStore *matter, MatterGridId taken, const MatterFragmentJob *job,
                                  const void *context, size_t context_bytes)
 {
     if (!matter || !job || matter->pending_count >= MATTER_MAX_PENDING_FRAGMENTS || context_bytes == 0)
@@ -109,7 +109,7 @@ bool MatterDebris_DeferFragments(MatterWorld3d *matter, MatterGridId taken, cons
         .taken = taken, .job = *job, .context = copy, .context_bytes = context_bytes, .frame = frame_counter.total_frames};
     return true;
 }
-bool MatterDebris_TakeReadyFragments(MatterWorld3d *matter, MatterPendingFragments *out)
+bool MatterDebris_TakeReadyFragments(MatterDebrisStore *matter, MatterPendingFragments *out)
 {
     // Oldest first, so the list is in deferring order and only its front can be ready.
     if (!matter || matter->pending_count == 0 || matter->pending[0].frame == frame_counter.total_frames)
@@ -130,7 +130,7 @@ void MatterDebris_FreePending(MatterPendingFragments *pending)
     MatterGrid_Release(pending->taken);
     pending->taken = MATTER_NO_GRID;
 }
-void MatterDebris_FinishFragments(MatterWorld3d *matter, MatterPendingFragments *pending, const MatterBreakSink *sink)
+void MatterDebris_FinishFragments(MatterDebrisStore *matter, MatterPendingFragments *pending, const MatterBreakSink *sink)
 {
     EntityId debris_ids[MATTER_MAX_DEBRIS_PER_BREAK];
     int debris_count = 0;
@@ -143,7 +143,7 @@ void MatterDebris_FinishFragments(MatterWorld3d *matter, MatterPendingFragments 
         MatterDebris_PushBody(matter, debris_ids[i]);
     }
 }
-void MatterDebris_ClearPending(MatterWorld3d *matter)
+void MatterDebris_ClearPending(MatterDebrisStore *matter)
 {
     for (int i = 0; matter && i < matter->pending_count; i++)
     {
@@ -154,14 +154,14 @@ void MatterDebris_ClearPending(MatterWorld3d *matter)
         matter->pending_count = 0;
     }
 }
-void MatterDebris_MarkPending(const MatterWorld3d *matter)
+void MatterDebris_MarkPending(const MatterDebrisStore *matter)
 {
     for (int i = 0; matter && i < matter->pending_count; i++)
     {
         MatterGrid_Mark(matter->pending[i].taken);
     }
 }
-void MatterDebris_Step(MatterWorld3d *matter, Vector3d gravity, float dt)
+void MatterDebris_Step(MatterDebrisStore *matter, Vector3d gravity, float dt)
 {
     int kept = 0;
     for (int i = 0; i < matter->particle_count; i++)

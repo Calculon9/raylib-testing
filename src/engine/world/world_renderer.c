@@ -38,7 +38,7 @@
 #include "system/ui_system.h" // UIState_GetContextWorld (the sun arrow)
 #include "input/drag_interaction.h"
 #include "system/frame_profiler.h" // PROFILER
-#include "system/gfx2d.h"          // Gfx_* world drawing API
+#include "system/gfx2d.h"          // Gfx2d_* world drawing API
 #include "system/graphics_settings.h" // Min line (the zoomed-out outline floor)
 #include "system/post_process.h"      // PostFX_ActiveCelBands (the cel shading effect)
 #include "ui/text_region.h"           // DrawTextCustom (wall-number labels in the UI's bitmap font)
@@ -47,10 +47,10 @@
 // Module Variables Definition (local)
 //----------------------------------------------------------------------------------
 void DrawCollisions(LArray *collisions, Matrix3x3 space_to_pixel_mtx); // Debug: unused unless re-enabled in DrawWorldEntities
-static void DrawObjectVertices(Vector2d *vertices, int vertices_count, Matrix3x3 space_to_pixel_mtx,
+static void DrawBodyVertices(Vector2d *vertices, int vertices_count, Matrix3x3 space_to_pixel_mtx,
                                ColourRgba line_colour, ColourRgba fill_colour, float line_width,
                                const SceneLight *light, float height);
-static void DrawRotatedObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
+static void DrawRotatedBodyVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
                                       Vector2d axis_x, Vector2d axis_y,
                                       Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
                                       ColourRgba fill_colour, float line_width, const SceneLight *light, float height);
@@ -272,7 +272,7 @@ static void DrawMaterialWallNumbers(const Newtonoid2d *entity, const World2d *ow
                            ((float)label_font.scale * label_font.spacing);
         float text_height = (float)BitmapFont_GetRowHeight(&label_font);
         Vector2d text_origin = {floorf(pixel.x - (text_width * 0.5f)), floorf(pixel.y - (text_height * 0.5f))};
-        Gfx_DrawRect((Vector2d){text_origin.x - WALL_NUMBER_PLATE_MARGIN_PX, text_origin.y - WALL_NUMBER_PLATE_MARGIN_PX},
+        Gfx2d_DrawRect((Vector2d){text_origin.x - WALL_NUMBER_PLATE_MARGIN_PX, text_origin.y - WALL_NUMBER_PLATE_MARGIN_PX},
                      (Vector2d){text_width + (2.0f * WALL_NUMBER_PLATE_MARGIN_PX), text_height + (2.0f * WALL_NUMBER_PLATE_MARGIN_PX)},
                      wall_number_plate_colour);
         DrawTextCustom(text, text_origin, label_font.scale, label_font, selection_highlight_colour);
@@ -435,14 +435,14 @@ static void DrawSunGizmo(const Universe *universe)
     const Vector2d tip = {base_pixel.x + (direction_pixel.x / direction_length * length_px),
                           base_pixel.y + (direction_pixel.y / direction_length * length_px)};
     // The line with a dot where it stands on the floor, then the sun at its end: a disc ringed by short rays.
-    Gfx_DrawLine(base_pixel, tip, 2.0f, sun_gizmo_colour);
-    Gfx_DrawCircle(base_pixel, 3.0f, sun_gizmo_colour);
-    Gfx_DrawCircle(tip, SUN_GIZMO_DISC_PX, sun_gizmo_colour);
+    Gfx2d_DrawLine(base_pixel, tip, 2.0f, sun_gizmo_colour);
+    Gfx2d_DrawCircle(base_pixel, 3.0f, sun_gizmo_colour);
+    Gfx2d_DrawCircle(tip, SUN_GIZMO_DISC_PX, sun_gizmo_colour);
     for (int i = 0; i < SUN_GIZMO_RAYS; i++)
     {
         const float angle = (2.0f * PI) * (float)i / (float)SUN_GIZMO_RAYS;
         const Vector2d ray = {cosf(angle), sinf(angle)};
-        Gfx_DrawLine((Vector2d){tip.x + (ray.x * SUN_GIZMO_RAY_INNER_PX), tip.y + (ray.y * SUN_GIZMO_RAY_INNER_PX)},
+        Gfx2d_DrawLine((Vector2d){tip.x + (ray.x * SUN_GIZMO_RAY_INNER_PX), tip.y + (ray.y * SUN_GIZMO_RAY_INNER_PX)},
                      (Vector2d){tip.x + (ray.x * SUN_GIZMO_RAY_OUTER_PX), tip.y + (ray.y * SUN_GIZMO_RAY_OUTER_PX)}, 2.0f,
                      sun_gizmo_colour);
     }
@@ -628,8 +628,8 @@ void WorldRenderer_DrawMarquee(void)
     float w = fabsf(a.x - b.x);
     float h = fabsf(a.y - b.y);
 
-    Gfx_DrawRect((Vector2d){x, y}, (Vector2d){w, h}, marquee_fill_colour);
-    Gfx_DrawRectOutline((Vector2d){x, y}, (Vector2d){w, h}, 1.0f, marquee_line_colour);
+    Gfx2d_DrawRect((Vector2d){x, y}, (Vector2d){w, h}, marquee_fill_colour);
+    Gfx2d_DrawRectOutline((Vector2d){x, y}, (Vector2d){w, h}, 1.0f, marquee_line_colour);
 }
 
 // Fill a simple polygon with ear-clipped triangles (Polygon_Triangulate) so concave outlines remain inside their
@@ -660,7 +660,7 @@ static void DrawPolygonFill(Vector2d *vertices, int vertices_count, Matrix3x3 sp
 // Draw a polygon (world-local vertices): the ear-clipped fill, then the closed outline (line_width pixels) over it,
 // rim-lit by `light`'s point lights when given (`height` is the polygon's height above the ground; see
 // DrawPolygonOutline).
-static void DrawObjectVertices(Vector2d *vertices, int vertices_count, Matrix3x3 space_to_pixel_mtx,
+static void DrawBodyVertices(Vector2d *vertices, int vertices_count, Matrix3x3 space_to_pixel_mtx,
                                ColourRgba line_colour, ColourRgba fill_colour, float line_width,
                                const SceneLight *light, float height)
 {
@@ -672,8 +672,8 @@ static void DrawObjectVertices(Vector2d *vertices, int vertices_count, Matrix3x3
     DrawPolygonOutline(vertices, vertices_count, space_to_pixel_mtx, height, light, line_colour, line_width);
 }
 // Draw a polygon given in an object's local basis (axis_x, axis_y) about `offset`: filled, outlined line_width pixels
-// (rim-lit by `light` when given, as DrawObjectVertices).
-static void DrawRotatedObjectVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
+// (rim-lit by `light` when given, as DrawBodyVertices).
+static void DrawRotatedBodyVertices(Vector2d *local_vertices, int vertices_count, Vector2d offset,
                                Vector2d axis_x, Vector2d axis_y,
                                Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
                                ColourRgba fill_colour, float line_width, const SceneLight *light, float height)
@@ -698,7 +698,7 @@ static void DrawRotatedObjectVertices(Vector2d *local_vertices, int vertices_cou
         world_vertices[i].y = (local_vertex.x * axis_x.y) + (local_vertex.y * axis_y.y) + offset.y;
     }
 
-    DrawObjectVertices(world_vertices, vertices_count, space_to_pixel_mtx, line_colour, fill_colour, line_width, light,
+    DrawBodyVertices(world_vertices, vertices_count, space_to_pixel_mtx, line_colour, fill_colour, line_width, light,
                        height);
 }
 
@@ -948,7 +948,7 @@ static bool MatterWallFaces(const Newtonoid2d *entity, int count, ExtrusionFace 
 // entity's fill colour, raised to its height (under a tilted camera), fading out at the end of its life.
 static void DrawMatterParticles2d(const World2d *world, Matrix3x3 space_to_pixel, Vector3d height_column)
 {
-    const MatterWorld3d *matter = world->matter2d;
+    const MatterDebrisStore *matter = world->matter2d;
     if (!matter || matter->particle_count == 0 || PlayerSystem_IsActive())
     {
         return;
@@ -1417,7 +1417,7 @@ static void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
         const char *displayText = TextFormat("%d(%d,%d)\nL(%d,%d)\n(%.0f,%.0f)\n", k, i, j,
                                              j + (int)gox, i + (int)goy, cell_pixel_coords.x, cell_pixel_coords.y);
 
-        Gfx_DrawText(displayText, (Vector2d){cell_pixel_coords.x + 2, cell_pixel_coords.y + 2}, 16, 1, text_colour);
+        Gfx2d_DrawText(displayText, (Vector2d){cell_pixel_coords.x + 2, cell_pixel_coords.y + 2}, 16, 1, text_colour);
     }
     PROFILE_END(PROF_GRIDLABELS); // PROFILER
 }
@@ -1581,7 +1581,7 @@ static void DrawEntityTop(const Newtonoid2d *entity, const MaterialSlot *slot, M
     if (!slot || slot->texture_id == INVALID_TEXTURE_ID || vertices_count < 3)
     {
         ColourRgba fill = (slot && slot->colour.a > 0) ? slot->colour : entity->fill_colour;
-        DrawRotatedObjectVertices(entity->surface.surface_vectors.items, entity->surface.surface_vectors.count,
+        DrawRotatedBodyVertices(entity->surface.surface_vectors.items, entity->surface.surface_vectors.count,
                                   entity->anchor_position, entity->local_axis_x, entity->local_axis_y, mtx,
                                   entity->line_colour, fill, line_width, light, height);
         return;
@@ -1625,7 +1625,7 @@ static void DrawEntityRoof(const Newtonoid2d *entity, const MaterialSlot *slot, 
     if (!slot || slot->texture_id == INVALID_TEXTURE_ID)
     {
         ColourRgba fill = (slot && slot->colour.a > 0) ? slot->colour : entity->fill_colour;
-        DrawObjectVertices(roof_vertices, vertices_count, roof_mtx, entity->line_colour, fill, line_width, light,
+        DrawBodyVertices(roof_vertices, vertices_count, roof_mtx, entity->line_colour, fill, line_width, light,
                            height);
         return;
     }
@@ -1863,7 +1863,7 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
 // Draw the shadow an airborne body casts: its footprint on the ground, under the raised body.
 static void DrawEntityShadow(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx)
 {
-    DrawRotatedObjectVertices(newtonoid->surface.surface_vectors.items, newtonoid->surface.surface_vectors.count,
+    DrawRotatedBodyVertices(newtonoid->surface.surface_vectors.items, newtonoid->surface.surface_vectors.count,
                               newtonoid->anchor_position, newtonoid->local_axis_x, newtonoid->local_axis_y,
                               space_to_pixel_mtx, entity_shadow_colour, entity_shadow_colour, 1.0f, NULL, 0.0f);
 }
@@ -1900,8 +1900,8 @@ static void DrawEntityGizmos(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pi
             MatrixW_3x3_Vector2d(space_to_pixel_mtx, newtonoid->anchor_position) >= CAMERA_NEAR_DEPTH_RATIO)
         {
             Vector2d top = TransformCoordinates(raised, newtonoid->anchor_position);
-            Gfx_DrawLine(TransformCoordinates(space_to_pixel_mtx, newtonoid->anchor_position), top, 1.0f, reach_colour);
-            Gfx_DrawCircle(top, 3.0f, reach_colour);
+            Gfx2d_DrawLine(TransformCoordinates(space_to_pixel_mtx, newtonoid->anchor_position), top, 1.0f, reach_colour);
+            Gfx2d_DrawCircle(top, 3.0f, reach_colour);
         }
     }
 
@@ -2025,7 +2025,7 @@ void DrawCollisions(LArray *collisions, Matrix3x3 space_to_pixel_mtx)
         Vector2d dimensions = {collision_box->col2.x - collision_box->col1.x, collision_box->col2.y - collision_box->col1.y};
         Vector2d anchor_position = CalcGeometricCentre_FromBox(*collision_box);
         CalcBoxVertices(dimensions, anchor_position, collision_vertices);
-        DrawObjectVertices(collision_vertices, 4, space_to_pixel_mtx, COLOUR_GAME_INK_RGBA, COLOUR_GAME_OLIVE_RGBA, 1.0f,
+        DrawBodyVertices(collision_vertices, 4, space_to_pixel_mtx, COLOUR_GAME_INK_RGBA, COLOUR_GAME_OLIVE_RGBA, 1.0f,
                            NULL, 0.0f);
     }
 }

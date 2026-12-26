@@ -54,15 +54,15 @@ void UIIcon_DrawUniverseGridLabels(UIElement *e);
 void UIIcon_DrawUIBorders(UIElement *e);
 
 // Object Axes toggle (gizmo.object-axes): two perpendicular arrows from a common origin.
-void UIIcon_DrawObjectAxes(UIElement *e);
+void UIIcon_DrawBodyAxes(UIElement *e);
 
 // Object Hull toggle (gizmo.object-hull): a convex polygon (hexagon) outline.
-void UIIcon_DrawObjectHull(UIElement *e);
+void UIIcon_DrawBodyHull(UIElement *e);
 
 // Object AABB toggle (gizmo.object-aabb): a rect outline with a small centred dot inside.
-void UIIcon_DrawObjectAABB(UIElement *e);
+void UIIcon_DrawBodyAABB(UIElement *e);
 // Object cells toggle (gizmo.object-cells): a 3 x 3 grid of small square outlines.
-void UIIcon_DrawObjectCells(UIElement *e);
+void UIIcon_DrawBodyCells(UIElement *e);
 
 // Collision-marker toggle (gizmo.collisions): a filled contact dot with short radial ticks around
 // it (an "impact burst"). Uses UIIcon_Ink, so ON/OFF follows the button's own binding.

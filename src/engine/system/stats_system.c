@@ -10,7 +10,7 @@ STATS SYSTEM MODULE (implementation)
 
 #include "physics/body3d.h"   // Body3d: a 3D body's velocity, mass and shape
 #include "physics/newtonoid.h"
-#include "world/world3d.h"    // World3d_Bodies / World3d_BodyOfId
+#include "world/world3d.h"    // World3d_Bodies / World3d_GetBody
 #include "system/ui_system.h"
 #include "world/universe.h"
 #include "world/world.h"
@@ -133,7 +133,7 @@ void Stats_Compute(StatsScope scope, StatsResult *out)
             else
             {
                 // Not a 2D entity: a 3D body, when the id names one.
-                const Body3d *body = World3d_BodyOfId(ref.as.entity, NULL);
+                const Body3d *body = World3d_GetBody(ref.as.entity, NULL);
                 if (body) Stats_AccumulateBody(body, out, &speed_sum, &angular_sum);
             }
         }

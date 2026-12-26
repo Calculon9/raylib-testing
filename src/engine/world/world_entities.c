@@ -43,7 +43,7 @@ static void FreeWorldEntityArray(LArray *entities)
 }
 
 // Release entity-owned nested surface data and the entity array for a world.
-void DestroyWorldEntityStorage(World2d *world)
+void World2d_FreeBodies(World2d *world)
 {
     if (!world)
     {
@@ -62,7 +62,7 @@ void DestroyWorldEntityStorage(World2d *world)
 // transfer rollback passes false, so a restore to the entity's original position can never
 // be refused (and the entity lost) because that position has since become absent.
 // `preserve_state` skips the quiet wake, so a scene restore keeps sleepers asleep.
-static EntityId AddObjectToWorldChecked(World2d *world, Newtonoid2d *object, EntityId parent_id,
+static EntityId World2d_AddBodyChecked(World2d *world, Newtonoid2d *object, EntityId parent_id,
                                         bool require_present_cell, bool preserve_state)
 {
     // Object placement is centre-based; grid occupancy still snaps that centre into a cell index.
@@ -109,13 +109,13 @@ static EntityId AddObjectToWorldChecked(World2d *world, Newtonoid2d *object, Ent
 
     // Static sleepers: an entity entering a world (spawn, prefab copy, portal transfer, rollback) starts awake,
     // so it is detected against the sleeping pile. Quiet: nothing rests on a new body, so no wave is needed.
-    // This runs BEFORE RegisterEntity copies *object, so the stored copy carries the cleared flag.
+    // This runs BEFORE World2d_RegisterBody copies *object, so the stored copy carries the cleared flag.
     if (!preserve_state)
     {
-        WakeUpQuiet(object);
+        Newtonoid_WakeQuiet(object);
     }
 
-    EntityId assigned_id = RegisterEntity(world, object);
+    EntityId assigned_id = World2d_RegisterBody(world, object);
     if (assigned_id == INVALID_ENTITY_ID)
     {
         return INVALID_ENTITY_ID;
@@ -132,7 +132,7 @@ static EntityId AddObjectToWorldChecked(World2d *world, Newtonoid2d *object, Ent
 }
 
 // Public entry point: add an entity, rejecting spawn points in absent cells.
-EntityId AddObjectToWorld(World2d *world, Newtonoid2d *object, EntityId parent_id)
+EntityId World2d_AddBody(World2d *world, Newtonoid2d *object, EntityId parent_id)
 {
     // A 3D world simulates 3D bodies only (world3d.h): a 2D entity would sit there unsimulated.
     if (world && world->kind != WORLD_KIND_2D)
@@ -140,14 +140,14 @@ EntityId AddObjectToWorld(World2d *world, Newtonoid2d *object, EntityId parent_i
         LOG_WARN("Cannot add a 2D entity to a 3D world.\n");
         return INVALID_ENTITY_ID;
     }
-    return AddObjectToWorldChecked(world, object, parent_id, true, false);
+    return World2d_AddBodyChecked(world, object, parent_id, true, false);
 }
 
 // Scene-restore entry point: registers the entity exactly as given. No quiet wake (a saved sleeper stays
 // asleep) and no absent-cell refusal (the saved state is restored as it was).
-EntityId AddObjectToWorld_Restore(World2d *world, Newtonoid2d *object, EntityId parent_id)
+EntityId World2d_AddBodyRestore(World2d *world, Newtonoid2d *object, EntityId parent_id)
 {
-    return AddObjectToWorldChecked(world, object, parent_id, false, true);
+    return World2d_AddBodyChecked(world, object, parent_id, false, true);
 }
 
 static void EnqueueWorldCommand(LArray *scheduled_events, WorldCmdType type, EntityId object_id, int payload_value,
@@ -170,18 +170,18 @@ static void EnqueueWorldCommand(LArray *scheduled_events, WorldCmdType type, Ent
     LArray_Push(scheduled_events, &cmd);
 }
 
-void SetObjectFlag(World2d *world, EntityId object_id, int flag_to_update)
+void World2d_SetBodyFlag(World2d *world, EntityId object_id, int flag_to_update)
 {
-    Newtonoid2d *object = GetEntityByID(world, object_id);
+    Newtonoid2d *object = World2d_GetBody(world, object_id);
     if (!object)
         return;
 
     object->status_flags = (object->status_flags | flag_to_update);
 }
 
-void ClearObjectFlag(World2d *world, EntityId object_id, int flag_to_update)
+void World2d_ClearBodyFlag(World2d *world, EntityId object_id, int flag_to_update)
 {
-    Newtonoid2d *object = GetEntityByID(world, object_id);
+    Newtonoid2d *object = World2d_GetBody(world, object_id);
     if (!object)
         return;
 
@@ -189,7 +189,7 @@ void ClearObjectFlag(World2d *world, EntityId object_id, int flag_to_update)
     object->status_flags = object->status_flags & inverse_flag;
 }
 
-EntityId RegisterEntity(World2d *world, Newtonoid2d *entity)
+EntityId World2d_RegisterBody(World2d *world, Newtonoid2d *entity)
 {
     if (!world)
     {
@@ -280,7 +280,7 @@ static bool RemoveRegisteredEntity(World2d *world, EntityId entity_id, bool rele
         }
         else
         {
-            LOG_WARN("DeregisterEntity: last entity lookup failed (last_idx=%zu, count=%d).\n", last_idx, world_objects->count);
+            LOG_WARN("World2d_DeregisterBody: last entity lookup failed (last_idx=%zu, count=%d).\n", last_idx, world_objects->count);
         }
     }
 
@@ -296,11 +296,11 @@ static bool RemoveRegisteredEntity(World2d *world, EntityId entity_id, bool rele
 // Move the 2D entity object_id of source_world into the 3D world destination_world as a 3D body standing at the
 // world-local floor point destination_coords (EntityFactory_Body3dParamsOf): it keeps its id and components; its 2D
 // state is gone. Returns the id, or INVALID_ENTITY_ID (the entity left where it was) when refused. The 3D branch of
-// MoveObjectBetweenWorlds, which has already checked the bounds and walls.
-static EntityId MoveObjectIntoWorld3d(World2d *source_world, World2d *destination_world, EntityId object_id,
+// World2d_MoveBody, which has already checked the bounds and walls.
+static EntityId World2d_MoveBodyIntoWorld3d(World2d *source_world, World2d *destination_world, EntityId object_id,
                                       Vector2d destination_coords)
 {
-    const Newtonoid2d *entity = (const Newtonoid2d *)GetEntityByID(source_world, object_id);
+    const Newtonoid2d *entity = (const Newtonoid2d *)World2d_GetBody(source_world, object_id);
     Body3dParams params;
     Body3d body;
     // The body it becomes (standing at the drop point), made before anything changes, so a refusal leaves the entity
@@ -321,7 +321,7 @@ static EntityId MoveObjectIntoWorld3d(World2d *source_world, World2d *destinatio
     if (World3d_AddBodyWithId(destination_world, &body, object_id) == INVALID_ENTITY_ID)
     {
         // Put it back as it was (no presence check: its cell may have become absent meanwhile).
-        if (AddObjectToWorldChecked(source_world, &detached, detached.parent_id, false, false) == INVALID_ENTITY_ID)
+        if (World2d_AddBodyChecked(source_world, &detached, detached.parent_id, false, false) == INVALID_ENTITY_ID)
         {
             LOG_ERROR("Failed to restore entity %d after a refused move into a 3D world.\n", object_id);
         }
@@ -351,13 +351,13 @@ static void ReapplyComponentLifecycles(Newtonoid2d *entity)
 // destination_world, keeping its id and components. Into a 3D world it stays a body (at its height, its motion kept;
 // moved in place when it is the same world, as a portal does); into a 2D world it becomes the entity
 // EntityFactory_EntityOfBody3d maps it to (given an extrusion of the solid it was when the id has none). Returns the
-// id, or INVALID_ENTITY_ID (the body left where it was) when refused. The 3D-source branch of MoveObjectBetweenWorlds,
+// id, or INVALID_ENTITY_ID (the body left where it was) when refused. The 3D-source branch of World2d_MoveBody,
 // which has already checked the destination's bounds and walls.
 static EntityId MoveBodyOutOfWorld3d(World2d *source_world, World2d *destination_world, EntityId object_id,
                                      EntityId destination_parent_id, Vector2d destination_coords)
 {
     World2d *body_world = NULL;
-    Body3d *body = World3d_BodyOfId(object_id, &body_world);
+    Body3d *body = World3d_GetBody(object_id, &body_world);
     if (!body || body_world != source_world)
     {
         LOG_WARN("Cannot move missing 3D body %d between worlds.\n", object_id);
@@ -409,7 +409,7 @@ static EntityId MoveBodyOutOfWorld3d(World2d *source_world, World2d *destination
         Deallocate((void **)&entity, sizeof(Newtonoid2d));
         return INVALID_ENTITY_ID;
     }
-    if (AddObjectToWorld(destination_world, entity, destination_parent_id) == INVALID_ENTITY_ID)
+    if (World2d_AddBody(destination_world, entity, destination_parent_id) == INVALID_ENTITY_ID)
     {
         if (World3d_AddBodyWithId(source_world, &detached, object_id) == INVALID_ENTITY_ID)
         {
@@ -440,7 +440,7 @@ static EntityId MoveBodyOutOfWorld3d(World2d *source_world, World2d *destination
     {
         EntityRegistry_AttachExtrusion(object_id, &extrusion);
     }
-    Newtonoid2d *placed = (Newtonoid2d *)GetEntityByID(destination_world, object_id);
+    Newtonoid2d *placed = (Newtonoid2d *)World2d_GetBody(destination_world, object_id);
     if (placed)
     {
         ReapplyComponentLifecycles(placed);
@@ -450,7 +450,7 @@ static EntityId MoveBodyOutOfWorld3d(World2d *source_world, World2d *destination
     return object_id;
 }
 
-int World_ObjectCount(const World2d *world)
+int World_BodyCount(const World2d *world)
 {
     if (!world)
     {
@@ -460,7 +460,7 @@ int World_ObjectCount(const World2d *world)
     return (int)world->objects.count + (world->world3d ? World3d_BodyCount(world->world3d) : 0);
 }
 
-EntityId MoveObjectBetweenWorlds(World2d *source_world, World2d *destination_world, EntityId object_id,
+EntityId World2d_MoveBody(World2d *source_world, World2d *destination_world, EntityId object_id,
                                  EntityId destination_parent_id, Vector2d destination_coords)
 {
     if (!source_world || !destination_world)// || source_world == destination_world)
@@ -493,10 +493,10 @@ EntityId MoveObjectBetweenWorlds(World2d *source_world, World2d *destination_wor
     }
     if (destination_world->kind == WORLD_KIND_3D)
     {
-        return MoveObjectIntoWorld3d(source_world, destination_world, object_id, destination_coords);
+        return World2d_MoveBodyIntoWorld3d(source_world, destination_world, object_id, destination_coords);
     }
 
-    Newtonoid2d *source_entity = (Newtonoid2d *)GetEntityByID(source_world, object_id);
+    Newtonoid2d *source_entity = (Newtonoid2d *)World2d_GetBody(source_world, object_id);
     if (!source_entity)
     {
         LOG_WARN("Cannot move missing entity %d between worlds.\n", object_id);
@@ -508,12 +508,12 @@ EntityId MoveObjectBetweenWorlds(World2d *source_world, World2d *destination_wor
         // Same-world portal transfers keep the existing registry identity and
         // component, so only the entity location and spatial map need work.
         // A teleported body leaves its old neighbours: release whatever rested on it (loud wake) and note it gone.
-        WakeUp(source_entity);
+        Newtonoid_Wake(source_entity);
         ContactPersist_NoteGone(&source_world->contact_persist, source_entity->id);
         source_entity->parent_id = destination_parent_id;
         source_entity->anchor_position = destination_coords;
         Vector2d world_vertices[MAX_SHAPE_VERTICES] = {0};
-        UpdateEntityBounds(source_entity, world_vertices);
+        Newtonoid_UpdateBounds(source_entity, world_vertices);
         RefreshWorldSpatialMap(source_world);
         return source_entity->id;
     }
@@ -531,7 +531,7 @@ EntityId MoveObjectBetweenWorlds(World2d *source_world, World2d *destination_wor
         return INVALID_ENTITY_ID;
     }
 
-    EntityId destination_id = AddObjectToWorld(destination_world, &moved_entity, destination_parent_id);
+    EntityId destination_id = World2d_AddBody(destination_world, &moved_entity, destination_parent_id);
     if (destination_id == INVALID_ENTITY_ID)
     {
         // The source was detached first to prevent both worlds from owning the same entity.
@@ -540,7 +540,7 @@ EntityId MoveObjectBetweenWorlds(World2d *source_world, World2d *destination_wor
         moved_entity.bounds_origin = original_coords_origin;
         // Restore without the presence check: the original position may sit in a cell that
         // has since become absent, and refusing here would drop the entity.
-        if (AddObjectToWorldChecked(source_world, &moved_entity, original_parent_id, false, false) == INVALID_ENTITY_ID)
+        if (World2d_AddBodyChecked(source_world, &moved_entity, original_parent_id, false, false) == INVALID_ENTITY_ID)
         {
             LOG_ERROR("Failed to restore entity %d after a rejected world transfer.\n", object_id);
         }
@@ -554,7 +554,7 @@ EntityId MoveObjectBetweenWorlds(World2d *source_world, World2d *destination_wor
     return destination_id;
 }
 
-void DeregisterEntity(World2d *world, EntityId entity_id)
+void World2d_DeregisterBody(World2d *world, EntityId entity_id)
 {
     if (RemoveRegisteredEntity(world, entity_id, true))
     {
@@ -563,7 +563,7 @@ void DeregisterEntity(World2d *world, EntityId entity_id)
     }
 }
 
-void StickEntity(World2d *world, Newtonoid2d *child, Newtonoid2d *parent)
+void World2d_StickBody(World2d *world, Newtonoid2d *child, Newtonoid2d *parent)
 {
     if (!child || !parent)
         return;
@@ -575,7 +575,8 @@ void StickEntity(World2d *world, Newtonoid2d *child, Newtonoid2d *parent)
     child->velocity.y = 0;
 }
 
-void *GetEntityByID(World2d *world, EntityId entity_id)
+// The 2D body `entity_id` of `world`, or NULL when the id is invalid or the body belongs to another world.
+Newtonoid2d *World2d_GetBody(World2d *world, EntityId entity_id)
 {
     if (!world || entity_id == INVALID_ENTITY_ID)
     {
@@ -647,13 +648,13 @@ void RunScheduledWorldCmds(LArray *scheduled_cmds, World2d *world)
         switch (cmds[i].type)
         {
         case CMD_SET_OBJECT_FLAG:
-            SetObjectFlag(world, cmds[i].target_id, cmds[i].payload_value);
+            World2d_SetBodyFlag(world, cmds[i].target_id, cmds[i].payload_value);
             break;
         case CMD_CLEAR_OBJECT_FLAG:
-            ClearObjectFlag(world, cmds[i].target_id, cmds[i].payload_value);
+            World2d_ClearBodyFlag(world, cmds[i].target_id, cmds[i].payload_value);
             break;
         case CMD_DELETE_OBJECT:
-            DeregisterEntity(world, cmds[i].target_id);
+            World2d_DeregisterBody(world, cmds[i].target_id);
             break;
         default:
             LOG_ERROR("Unknown command type %d\n", cmds[i].type);

@@ -19,7 +19,7 @@ DRAW EXTRUSION MODULE
 #include "camera/camera.h"
 #include "math/geometry.h"
 #include "system/texture_registry.h" // TextureRegistry_Get
-#include "system/gfx2d.h"           // Gfx_* world drawing API (no direct raylib draw calls here)
+#include "system/gfx2d.h"           // Gfx2d_* world drawing API (no direct raylib draw calls here)
 #include "system/light_map.h"       // LightMap_AddMask: walls keep the light map's pool off themselves
 
 // ----------------------------------------------------------------------------------------
@@ -74,11 +74,11 @@ static void FillScreenPolygon(const Vector2d *points, int count, ColourRgba colo
         float cross = ((b.x - a.x) * (c.y - a.y)) - ((b.y - a.y) * (c.x - a.x));
         if (cross < 0.0f) // Counter-clockwise on screen (y down): already front-facing.
         {
-            Gfx_DrawTriangle(a, b, c, colour);
+            Gfx2d_DrawTriangle(a, b, c, colour);
         }
         else if (cross > 0.0f)
         {
-            Gfx_DrawTriangle(a, c, b, colour);
+            Gfx2d_DrawTriangle(a, c, b, colour);
         }
     }
 }
@@ -355,7 +355,7 @@ static Vector3d ProfileEdgeNormal(const ProfileMesh *mesh, int r_a, int i_a, int
     return length > 0.000001f ? (Vector3d){sum.x / length, sum.y / length, sum.z / length} : a;
 }
 
-// Draw face (r, i) lit per pixel (Gfx_BeginLitSolid is active). Positions and texture coordinates interpolate
+// Draw face (r, i) lit per pixel (Gfx2d_BeginLitSolid is active). Positions and texture coordinates interpolate
 // perspective-correctly, so a face is two triangles, except a textured face whose rings differ in size (a taper): its
 // texture is laid bilinearly over the trapezoid, so it is cut into a grid to follow that. `uv` is in A, B, C, D order
 // (unused without a texture).
@@ -378,8 +378,8 @@ static void DrawLitProfileFace(const ProfileMesh *mesh, int r, int i, TextureId 
                                    ProfileLitVertex(mesh, r, next, normal, uv[1], colour),
                                    ProfileLitVertex(mesh, r + 1, next, normal, uv[2], colour),
                                    ProfileLitVertex(mesh, r + 1, i, normal, uv[3], colour)};
-        Gfx_DrawLitTriangle(texture, &corners[0], &corners[1], &corners[2]);
-        Gfx_DrawLitTriangle(texture, &corners[0], &corners[2], &corners[3]);
+        Gfx2d_DrawLitTriangle(texture, &corners[0], &corners[1], &corners[2]);
+        Gfx2d_DrawLitTriangle(texture, &corners[0], &corners[2], &corners[3]);
         return;
     }
 
@@ -414,8 +414,8 @@ static void DrawLitProfileFace(const ProfileMesh *mesh, int r, int i, TextureId 
     {
         for (int col = 0; col < n; col++)
         {
-            Gfx_DrawLitTriangle(texture, &grid[row][col], &grid[row][col + 1], &grid[row + 1][col + 1]);
-            Gfx_DrawLitTriangle(texture, &grid[row][col], &grid[row + 1][col + 1], &grid[row + 1][col]);
+            Gfx2d_DrawLitTriangle(texture, &grid[row][col], &grid[row][col + 1], &grid[row + 1][col + 1]);
+            Gfx2d_DrawLitTriangle(texture, &grid[row][col], &grid[row + 1][col + 1], &grid[row + 1][col]);
         }
     }
 }
@@ -486,7 +486,7 @@ void DrawPolygonOutline(const Vector2d *vertices, int count, Matrix3x3 matrix, f
     {
         lit = MatrixW_3x3_Vector2d(matrix, vertices[i]) >= CAMERA_NEAR_DEPTH_RATIO;
     }
-    lit = lit && Gfx_BeginLitSolid(light);
+    lit = lit && Gfx2d_BeginLitSolid(light);
     if (!lit)
     {
         for (int i = 0; i < count; i++)
@@ -497,7 +497,7 @@ void DrawPolygonOutline(const Vector2d *vertices, int count, Matrix3x3 matrix, f
     }
 
     // Each edge faces straight out from the polygon: at right angles to it, on the side away from the centroid.
-    Gfx_BeginLitOutline();
+    Gfx2d_BeginLitOutline();
     for (int i = 0; i < count; i++)
     {
         Vector2d a = vertices[i];
@@ -522,9 +522,9 @@ void DrawPolygonOutline(const Vector2d *vertices, int count, Matrix3x3 matrix, f
         end.pixel = TransformCoordinates(matrix, b);
         end.w = MatrixW_3x3_Vector2d(matrix, b);
         end.world = (Vector3d){b.x, b.y, height};
-        Gfx_DrawLitLine(&start, &end, line_width);
+        Gfx2d_DrawLitLine(&start, &end, line_width);
     }
-    Gfx_EndLitSolid();
+    Gfx2d_EndLitSolid();
 }
 
 // One outline edge from mesh corner (r0, i0) to (r1, i1): a lit line (rim-lit where `normal`, the edge's facing, turns
@@ -534,12 +534,12 @@ static void DrawProfileEdge(const ProfileMesh *mesh, bool lit, int r0, int i0, i
 {
     if (!lit)
     {
-        Gfx_DrawJoinedLine(mesh->pixel[r0][i0], mesh->pixel[r1][i1], line_width, colour);
+        Gfx2d_DrawJoinedLine(mesh->pixel[r0][i0], mesh->pixel[r1][i1], line_width, colour);
         return;
     }
     GfxLitVertex start = ProfileLitVertex(mesh, r0, i0, normal, ZERO_VECTOR_2D, colour);
     GfxLitVertex end = ProfileLitVertex(mesh, r1, i1, normal, ZERO_VECTOR_2D, colour);
-    Gfx_DrawLitLine(&start, &end, line_width);
+    Gfx2d_DrawLitLine(&start, &end, line_width);
 }
 
 void ExtrudedProfileRing(const Vector2d *vertices, int count, float scale, Vector2d *out)
@@ -733,7 +733,7 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
 
     // Lit per pixel by the shader when it is available (the sun, the world's darkness and its point lights); otherwise
     // each face is flat-shaded by the sun and the darkness only.
-    const bool lit = Gfx_BeginLitSolid(look->light);
+    const bool lit = Gfx2d_BeginLitSolid(look->light);
     for (int k = 0; k < face_count; k++)
     {
         int r = s_profile_faces[k].ring;
@@ -757,7 +757,7 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
 
         if (lit)
         {
-            Gfx_SetLitCellVariety(texture ? texture->cell_variety : 0.0f); // A matter wall's cells differ in brightness
+            Gfx2d_SetLitCellVariety(texture ? texture->cell_variety : 0.0f); // A matter wall's cells differ in brightness
             DrawLitProfileFace(mesh, r, i, textured ? texture->texture_id : INVALID_TEXTURE_ID, uv, base, matrix,
                                up_column);
         }
@@ -788,14 +788,14 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
     }
     if (lit)
     {
-        Gfx_SetLitCellVariety(0.0f); // The outline edges are not cells
-        Gfx_BeginLitOutline();       // The edges below are rim-lit by the same lights
+        Gfx2d_SetLitCellVariety(0.0f); // The outline edges are not cells
+        Gfx2d_BeginLitOutline();       // The edges below are rim-lit by the same lights
     }
 
     DrawProfileEdges(mesh, false, lit, look->line, look->line_width);
     if (lit)
     {
-        Gfx_EndLitSolid();
+        Gfx2d_EndLitSolid();
     }
 }
 

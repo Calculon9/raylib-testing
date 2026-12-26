@@ -602,7 +602,7 @@ void HandleBtnSubmitClick(UIElement *btn)
     } else if (action == BUTTON_ACTION_DELETE_ENTITY)
     {
         // Enqueue a delete-entity command instead of deleting immediately
-        EntityId selected_object_id = UIState_GetSelectedObjectId();
+        EntityId selected_object_id = UIState_GetSelectedEntityId();
         if (selected_object_id != INVALID_ENTITY_ID)
         {
             EnqueueDeleteEntity(selected_object_id);

@@ -62,7 +62,7 @@ bool PanelShared_ReadFlags(TargetRef ref, FlagFamily family, uint32_t *out)
         if (!o)
         {
             // A 3D body carries the same five sets (body3d.h: Body3dFlags); its SLEEPING is its own sleep.
-            const Body3d *body = (ref.kind == TARGET_KIND_ENTITY) ? World3d_BodyOfId(ref.as.entity, NULL) : NULL;
+            const Body3d *body = (ref.kind == TARGET_KIND_ENTITY) ? World3d_GetBody(ref.as.entity, NULL) : NULL;
             if (!body) return false;
             switch (family)
             {
@@ -119,7 +119,7 @@ bool PanelShared_WriteFlags(TargetRef ref, FlagFamily family, uint32_t value)
         {
             // A 3D body: store the set, then bring its native state in line (a sensor, held still or let go) and wake it
             // so the change acts at once. SLEEPING is not stored (it is the body's own sleep; see ApplyFlagToTarget).
-            Body3d *body = (ref.kind == TARGET_KIND_ENTITY) ? World3d_BodyOfId(ref.as.entity, NULL) : NULL;
+            Body3d *body = (ref.kind == TARGET_KIND_ENTITY) ? World3d_GetBody(ref.as.entity, NULL) : NULL;
             if (!body) return false;
             switch (family)
             {
@@ -187,7 +187,7 @@ static void PanelShared_ApplyFlagToTarget(TargetRef ref, FlagFamily family, uint
     {
         // A status read succeeded, so the entity (or 3D body) resolves.
         Newtonoid2d *object = PanelShared_ResolveEntityRef(ref);
-        Body3d *body = object ? NULL : World3d_BodyOfId(ref.as.entity, NULL);
+        Body3d *body = object ? NULL : World3d_GetBody(ref.as.entity, NULL);
         if (body)
         {
             // A body's sleep is the solver's: put to sleep still (it wakes as a sleeping 3D body does), or woken.
@@ -204,11 +204,11 @@ static void PanelShared_ApplyFlagToTarget(TargetRef ref, FlagFamily family, uint
         }
         else if (value)
         {
-            ApplySleep(object);
+            Newtonoid_Sleep(object);
         }
         else
         {
-            WakeUp(object);
+            Newtonoid_Wake(object);
         }
     }
     else

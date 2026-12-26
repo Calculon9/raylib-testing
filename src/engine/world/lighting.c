@@ -111,7 +111,7 @@ static void CollectWorldPointLights(EntityId world_id, SceneLight *scene)
         // A 3D body's light shines from its centre, raised or lowered by its anchor (BASE: the bottom of its height,
         // MIDDLE: its centre, TOP: its top) and the height offset, as a 2D entity's does up its extrusion.
         World2d *body_world = NULL;
-        const Body3d *body = World3d_BodyOfId(light_entities[i], &body_world);
+        const Body3d *body = World3d_GetBody(light_entities[i], &body_world);
         if (body)
         {
             light = EntityRegistry_GetLight(light_entities[i]);

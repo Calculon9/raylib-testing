@@ -28,7 +28,7 @@ void GearSystem_Update(World2d *world)
         }
 
         // Gear-specific behaviour can be added here.
-        // Currently, rotation is handled by generic physics updates in PhysicsUpdateJob.
+        // Currently, rotation is handled by generic physics updates in World2d_PhysicsJob.
         // Future: add meshing detection, gear ratio synchronisation, or constraint coupling.
     }
 }

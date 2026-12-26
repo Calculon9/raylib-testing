@@ -56,7 +56,7 @@ static World2d *ParentIfNested(const World2d *world)
 // Bind a world's tunnel to its persistent frame. source_to_dest_mtx is the LOCAL-TO-ROOT matrix: the parent's
 // local-to-root composed with this world's own local-to-parent (the parent must already be bound). A root-level
 // world has no nested parent, so its matrix is its own local-to-parent exactly as before nesting existed.
-void BindWorldTunnel(World2d *world, Camera2d *camera)
+void World2d_BindTunnel(World2d *world, Camera2d *camera)
 {
     world->tunnel.source_frame = &world->grid_space.space.frame;
     world->tunnel.destination_frame = &camera->frame;
@@ -68,7 +68,7 @@ void BindWorldTunnel(World2d *world, Camera2d *camera)
     world->tunnel.dest_to_source_mtx = MatrixInvert_3x3(world->tunnel.source_to_dest_mtx);
 }
 
-// Shared by Universe_Init/Universe_CreateWorld: bind temp tunnel pointers so CreateWorld can copy
+// Shared by Universe_Init/Universe_CreateWorld: bind temp tunnel pointers so World2d_Create can copy
 // GridSpace2d, then rebind the tunnel to the world's persistent storage once it's copied in.
 static bool CreateAndBindWorld(Universe *u, GridSpace2d space_g, float gravity, EntityId parent_world_id,
                                Frame2d *initial_destination_frame, World2d *out_world)
@@ -76,18 +76,18 @@ static bool CreateAndBindWorld(Universe *u, GridSpace2d space_g, float gravity, 
     out_world->tunnel.source_frame = &space_g.space.frame;
     out_world->tunnel.destination_frame = initial_destination_frame;
 
-    if (!CreateWorld(space_g, gravity, u, parent_world_id, out_world))
+    if (!World2d_Create(space_g, gravity, u, parent_world_id, out_world))
     {
         return false;
     }
 
-    BindWorldTunnel(out_world, &u->camera);
+    World2d_BindTunnel(out_world, &u->camera);
     return true;
 }
 
 // Place `requested_count` starter objects (small six-sided bodies with default health, thrown in random directions) at
 // random free spots of a new world: 2D entities in a 2D world, the 3D bodies they map to in a 3D world.
-static void PopulateStarterObjects(World2d *world, int requested_count)
+static void PopulateStarterBodies(World2d *world, int requested_count)
 {
     int object_count = requested_count;
     if (object_count < 0)
@@ -131,7 +131,7 @@ static void PopulateStarterObjects(World2d *world, int requested_count)
             {
                 Newtonoid2d *existing = &existing_objects[existing_index];
                 if ((existing->roles & ENTITY_ROLE_EFFECT) == 0 &&
-                    CheckForCollision_AABB(object, *existing))
+                    World2d_CheckCollisionAabb(object, *existing))
                 {
                     overlaps_existing = true;
                     break;
@@ -177,7 +177,7 @@ static void PopulateStarterObjects(World2d *world, int requested_count)
                 // Allocate the id and attach default health in one step; unwind if the add fails.
                 if (EntityRegistry_AssignIdWithDefaultHealth(&object))
                 {
-                    if (AddObjectToWorld(world, &object, world->grid_space.object.id) != INVALID_ENTITY_ID)
+                    if (World2d_AddBody(world, &object, world->grid_space.object.id) != INVALID_ENTITY_ID)
                     {
                         placed = true;
                     }
@@ -246,9 +246,9 @@ void Universe_Init(Universe *u, Vector2d default_spawn, Vector2d default_new_wor
 // ---------------------------------------------------------------------------
 // Destroy every nested world and the root world, then rebuild an empty root through Universe_Init. The
 // creation defaults (next_*, spawn_step) are saved and restored because Universe_Init would overwrite them.
-// The camera, camera controller and resolution are untouched. EntityRegistry_Init is NOT called: DestroyWorld
+// The camera, camera controller and resolution are untouched. EntityRegistry_Init is NOT called: World2d_Destroy
 // only releases storage (and each world's own id), so ids held by other systems stay valid. Deliberately avoids
-// Universe_DeleteWorld (no footprint promotion) and MoveObjectBetweenWorlds (it wakes entities).
+// Universe_DeleteWorld (no footprint promotion) and World2d_MoveBody (it wakes entities).
 void Universe_Reset(Universe *u)
 {
     if (!u)
@@ -272,9 +272,9 @@ void Universe_Reset(Universe *u)
 
     for (int world_index = 0; world_index < u->world_count; world_index++)
     {
-        DestroyWorld(&u->worlds[world_index]);
+        World2d_Destroy(&u->worlds[world_index]);
     }
-    DestroyWorld(&u->root_world);
+    World2d_Destroy(&u->root_world);
 
     Universe_Init(u, saved_spawn, saved_resolution, saved_gravity);
 
@@ -780,7 +780,7 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
     }
 
     // The engine of the world, fixed now: a 3D world simulates 3D bodies (and so takes no camera marker, which
-    // AddObjectToWorld refuses for it; its starter objects are made bodies).
+    // World2d_AddBody refuses for it; its starter objects are made bodies).
     if (u->next_kind == WORLD_KIND_3D && !World3d_AttachToWorld(new_world))
     {
         LOG_WARN("Universe_CreateWorld: the world could not be made 3D; it is a 2D world.\n");
@@ -825,10 +825,10 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
                                     ENTITY_CAPABILITY_NONE, ENTITY_CONSTRAINT_NONE,
                                     ENTITY_STATUS_FLAG_ALIVE, camera_marker_colour,
                                     camera_marker_colour);
-        new_world->camera_marker_id = AddObjectToWorld(new_world, &cam, new_world->grid_space.object.id);
+        new_world->camera_marker_id = World2d_AddBody(new_world, &cam, new_world->grid_space.object.id);
     }
     // Populate the new world with randomly placed starter objects (bodies in a 3D world).
-    PopulateStarterObjects(new_world, u->next_object_count);
+    PopulateStarterBodies(new_world, u->next_object_count);
 
     u->world_count++;
 
@@ -975,7 +975,7 @@ bool Universe_DeleteWorld(Universe *u, EntityId world_id)
     PromoteChildrenOfWorld(u, world_id);
 
     // Promotion rewrites frames and parent links but never reorders worlds[], so `index` is still the world's slot.
-    DestroyWorld(&u->worlds[index]);
+    World2d_Destroy(&u->worlds[index]);
 
     // Compact the world array by shifting all worlds after the deleted one down by one slot.
     int last_world_index = u->world_count - 1;
@@ -1416,7 +1416,7 @@ int Universe_GetDrawOrder(const Universe *u, EntityId *out_ids, int capacity)
 // the recursion so a corrupt chain cannot recurse forever.
 static void RebindSubtreeRecursive(Universe *u, World2d *world, bool is_root, int hops)
 {
-    BindWorldTunnel(world, &u->camera);
+    World2d_BindTunnel(world, &u->camera);
     if (!is_root)
     {
         World_RefreshBoundsFromFrame(world);
@@ -1825,9 +1825,8 @@ Newtonoid2d *Universe_GetEntityByID(const Universe *u, EntityId entity_id, Entit
     return entity;
 }
 
-// A live 2D entity (Universe_GetEntityByID), else a live 3D body (World3d_BodyOfId, which resolves through G_Universe;
-// there is only the one universe).
-bool Universe_FindObject(const Universe *u, EntityId entity_id, EntityId *world_id_out)
+// A live 2D entity (Universe_GetEntityByID), else a live 3D body (Universe_GetBody3d).
+bool Universe_FindEntity(const Universe *u, EntityId entity_id, EntityId *world_id_out)
 {
     if (!u)
     {
@@ -1837,16 +1836,7 @@ bool Universe_FindObject(const Universe *u, EntityId entity_id, EntityId *world_
     {
         return true;
     }
-    World2d *body_world = NULL;
-    if (!World3d_BodyOfId(entity_id, &body_world))
-    {
-        return false;
-    }
-    if (world_id_out)
-    {
-        *world_id_out = body_world->grid_space.object.id;
-    }
-    return true;
+    return Universe_GetBody3d(u, entity_id, world_id_out) != NULL;
 }
 
 // Confirm both entity identity and the world that currently owns the entity.

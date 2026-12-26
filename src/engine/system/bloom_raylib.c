@@ -13,7 +13,7 @@ viewport.
 #include <math.h>
 #include "raylib.h"
 #include "common/log.h"           // LOG_WARN
-#include "system/gfx2d.h"         // Gfx_SuspendClip / Gfx_ResumeClip around the off-screen images
+#include "system/gfx2d.h"         // Gfx2d_SuspendClip / Gfx2d_ResumeClip around the off-screen images
 #include "system/shaders.h"       // SHADER_PATH (the source tree's file in a debug build)
 #include "render_image_raylib.h"  // RenderImage_CopyScreen / Ensure / Draw / Unload / ShaderLoaded / DiscardShader
 
@@ -97,14 +97,14 @@ void Bloom_Apply(Vector2d origin, Vector2d size, float strength, int blur_passes
 
     // 1. Copy the lit viewport into the scene image (with the clip lifted: see RenderImage_CopyScreen), then make the
     // two quarter-size images.
-    Gfx_SuspendClip();
+    Gfx2d_SuspendClip();
     bool copied = RenderImage_CopyScreen(&s_scene, origin, size);
     int small_width = s_scene.texture.width / BLOOM_DOWNSAMPLE > 0 ? s_scene.texture.width / BLOOM_DOWNSAMPLE : 1;
     int small_height = s_scene.texture.height / BLOOM_DOWNSAMPLE > 0 ? s_scene.texture.height / BLOOM_DOWNSAMPLE : 1;
     if (!copied || !RenderImage_Ensure(&s_glow[0], small_width, small_height) ||
         !RenderImage_Ensure(&s_glow[1], small_width, small_height))
     {
-        Gfx_ResumeClip();
+        Gfx2d_ResumeClip();
         return;
     }
     // 2. Bright pass into a quarter-size image, then blur it across and down, `blur_passes` times (at least once).
@@ -117,7 +117,7 @@ void Bloom_Apply(Vector2d origin, Vector2d size, float strength, int blur_passes
     }
 
     // 3. Add the glow over the viewport (smoothly filtered back up to full size), scaled by the strength.
-    Gfx_ResumeClip();
+    Gfx2d_ResumeClip();
     float level = fminf(strength, 1.0f) * 255.0f;
     unsigned char grey = (unsigned char)(level + 0.5f);
     BeginBlendMode(BLEND_ADDITIVE);

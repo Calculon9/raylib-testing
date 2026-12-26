@@ -273,7 +273,7 @@ void InitGameplayScreen(void) {
 InitSystemManager();
 RegisterSystem(SYSTEM_VIEWPORT, "Viewport", InitViewport, NULL, NULL, NULL);
 RegisterSystem(SYSTEM_UNIVERSE, "Universe", InitUniverse, UpdateUniverse, DrawUniverse, NULL);
-RegisterSystem(SYSTEM_WORLD, "World", InitWorld, UpdateWorld, NULL, NULL);
+RegisterSystem(SYSTEM_WORLD, "World", InitWorld, World2d_Update, NULL, NULL);
 RegisterSystem(SYSTEM_UI, "UI", InitUI, UpdateUI, DrawUI, NULL);
 InitAllSystems();  // Enforces order
 ```

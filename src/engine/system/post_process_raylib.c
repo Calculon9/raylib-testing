@@ -14,7 +14,7 @@
 #include "math/helpers.h"  // RADIANS_PER_DEGREE
 #include "memory/cmemory.h"
 #include "system/post_process_backend.h"
-#include "system/gfx2d.h" // Gfx_SuspendClip / Gfx_ResumeClip around the off-screen target
+#include "system/gfx2d.h" // Gfx2d_SuspendClip / Gfx2d_ResumeClip around the off-screen target
 #include "render_image_raylib.h" // RenderImage_ShaderLoaded / DiscardShader (a failed compile is not used)
 
 // A few render targets are kept, one per distinct size, because a scene can present several layers a frame at different
@@ -252,7 +252,7 @@ int PostFXBackend_BeginTarget(int width, int height, float scale, Vector2d regio
     // The scissor stays on across a render-target switch, and the viewport clip is in window pixels,
     // which do not line up with the smaller target. So lift it while drawing into the target (the target
     // is sized to the region, which bounds the drawing anyway); Present puts it back.
-    Gfx_SuspendClip();
+    Gfx2d_SuspendClip();
     BeginTextureMode(backend_targets[backend_current_slot]);
     ClearBackground(BLANK); // Transparent: only the presented region is ever shown
 
@@ -388,5 +388,5 @@ void PostFXBackend_Present(int slot, Vector2d region_origin, Vector2d region_siz
         DrawTexturePro(*target_texture, source, dest, (Vector2){0.0f, 0.0f}, 0.0f, WHITE);
     }
     EndScissorMode();
-    Gfx_ResumeClip(); // Restore the viewport clip lifted in BeginTarget (or replaced by the crop above).
+    Gfx2d_ResumeClip(); // Restore the viewport clip lifted in BeginTarget (or replaced by the crop above).
 }

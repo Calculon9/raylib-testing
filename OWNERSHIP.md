@@ -63,7 +63,7 @@ typedef struct {
     Surface2d surface;  // Contains LArray internally
 } Newtonoid2d;
 
-Newtonoid2d obj = CreateNewtonoid2d(...);  // Allocates surface.surface_vectors.items on heap
+Newtonoid2d obj = Newtonoid_Make(...);  // Allocates surface.surface_vectors.items on heap
 ```
 
 **Ownership**: Parent struct owns the embedded collection. Parent's cleanup is responsible for child disposal.
@@ -95,7 +95,7 @@ void FreeNewtonoid2d(Newtonoid2d *obj) {
 **Example Leak Scenario**:
 ```c
 LArray entities = MakeLArray(10, sizeof(Newtonoid2d));
-Newtonoid2d obj = CreateNewtonoid2d(...);  // obj.surface.surface_vectors.items = heap
+Newtonoid2d obj = Newtonoid_Make(...);  // obj.surface.surface_vectors.items = heap
 LArray_Push(&entities, &obj);
 
 DisposeLArray(&entities);  // ❌ Frees entities.items, but NOT obj.surface.surface_vectors.items
@@ -179,7 +179,7 @@ if (G_UIState.selected_object == entity_to_delete) {
 |---------|---------|-------------------|
 | `Make*()` | `MakeLArray()` | Returns struct (caller owns) |
 | `Alloc*()` | `AllocLArray()` | Returns pointer (caller owns) |
-| `Create*()` | `CreateNewtonoid2d()` | Returns struct (caller owns) |
+| `Create*()` | `Newtonoid_Make()` | Returns struct (caller owns) |
 | `Create*_Reference()` | `CreateNewtonoid2d_Reference()` | Returns pointer (caller owns) |
 | `Dispose*()` | `DisposeLArray()` | Frees memory (ownership transferred to allocator) |
 

@@ -514,7 +514,7 @@ static void Exec_CreateEntity(const Command *c)
                                               G_Universe.root_world.grid_space.object.id);
     if (spawned_id != INVALID_ENTITY_ID)
     {
-        UIState_SetSelectedObjectById(spawned_id);
+        UIState_SetSelectedEntityById(spawned_id);
         LOG_INFO("Processed CMD_CREATE_ENTITY -> spawned id=%d\n", spawned_id);
     }
 }
@@ -541,7 +541,7 @@ static void Exec_CreateBody3d(const Command *c)
 static void Exec_MoveBody3d(const Command *c)
 {
     const MoveBody3dCommand *move = &c->data.move_body3d;
-    Body3d *body = World3d_BodyOfId(move->body_id, NULL);
+    Body3d *body = World3d_GetBody(move->body_id, NULL);
     if (!body)
     {
         LOG_WARN("CMD_MOVE_BODY3D dropped: id=%d is not a 3D body.\n", move->body_id);
@@ -574,14 +574,14 @@ static void Exec_SpawnBodyPrefab(const Command *c)
                  spawn->world_id);
         return;
     }
-    UIState_SetSelectedObjectById(id);
+    UIState_SetSelectedEntityById(id);
 }
 // Delete an entity from whichever world owns it, dropping it from the selection.
 static void Exec_DeleteEntity(const Command *c)
 {
     EntityId entity_id = c->data.delete_entity;
     // World ids and entity ids share one id space. A world id reaching this path would let
-    // DeregisterEntity wipe the world's location record, so refuse it outright.
+    // World2d_DeregisterBody wipe the world's location record, so refuse it outright.
     if (Universe_GetWorldById(&G_Universe, entity_id) != NULL)
     {
         LOG_WARN("CMD_DELETE_ENTITY dropped: id=%d names a world, not an entity.\n", entity_id);
@@ -603,11 +603,11 @@ static void Exec_DeleteEntity(const Command *c)
     if (!entity || !owner_world)
         return;
 
-    DeregisterEntity(owner_world, entity_id);
+    World2d_DeregisterBody(owner_world, entity_id);
     // Drop only the deleted entity from the selection (survivors stay selected and the next
-    // member becomes primary). UIState_ClearSelectedObject would empty the whole set.
+    // member becomes primary). UIState_ClearSelectedEntities would empty the whole set.
     if (SelectionSet_Remove((TargetRef){ .kind = TARGET_KIND_ENTITY, .as.entity = entity_id }) ||
-        UIState_GetSelectedObjectId() == entity_id)
+        UIState_GetSelectedEntityId() == entity_id)
     {
         UIState_SyncPrimaryFieldsFromSet();
     }
@@ -622,7 +622,7 @@ static bool CellDeleteAllowed(World2d *world, int cell_index, int lattice_x, int
     Space2d *space = &world->grid_space.space;
 
     // The cell's occupancy list holds every entity overlapping it; only those whose anchor is inside
-    // this cell block the delete. Snapshot the list first (GetEntityByID runs below and no store
+    // this cell block the delete. Snapshot the list first (World2d_GetBody runs below and no store
     // pointer is held across calls).
     if (cell_index < (int)space->cells.count)
     {
@@ -635,7 +635,7 @@ static bool CellDeleteAllowed(World2d *world, int cell_index, int lattice_x, int
         {
             if (occupant_ids[k] < 1)
                 continue;
-            Newtonoid2d *occupant = (Newtonoid2d *)GetEntityByID(world, occupant_ids[k]);
+            Newtonoid2d *occupant = (Newtonoid2d *)World2d_GetBody(world, occupant_ids[k]);
             if (occupant && GetIndexFromCoords(space, occupant->anchor_position) == cell_index)
             {
                 LOG_INFO("Refused CMD_DELETE_CELL: world #%u lattice=(%d,%d) contains entity id=%d.\n",
@@ -801,7 +801,7 @@ static void Exec_ReparentWorld(const Command *c)
 }
 
 // Move an entity between worlds. Both world ids are resolved at drain time; a NULL world makes
-// MoveObjectBetweenWorlds fail, and the failure path still restores the entity's collision role mask.
+// World2d_MoveBody fail, and the failure path still restores the entity's collision role mask.
 static void Exec_MoveEntity(const Command *c)
 {
     const MoveEntityCommand *move = &c->data.move_entity;
@@ -827,9 +827,9 @@ static void Exec_MoveEntity(const Command *c)
         moving_entity->collision_role_mask = move->original_collision_role_mask;
     }
 
-    // One path for both world kinds: MoveObjectBetweenWorlds changes the form across kinds (an entity into a 3D world
+    // One path for both world kinds: World2d_MoveBody changes the form across kinds (an entity into a 3D world
     // becomes a body, a body into a 2D world an entity), keeping the id and components.
-    EntityId moved_id = MoveObjectBetweenWorlds(source_world, destination_world, move->entity_id,
+    EntityId moved_id = World2d_MoveBody(source_world, destination_world, move->entity_id,
                                                 move->destination_parent_id, move->destination_coords);
     if (moved_id == INVALID_ENTITY_ID)
     {
@@ -845,7 +845,7 @@ static void Exec_MoveEntity(const Command *c)
     // the selection alone, or a teleported projectile would replace the shooter.
     if (move->follow_selection)
     {
-        UIState_SetSelectedObjectById(moved_id); // Also selects a 3D body
+        UIState_SetSelectedEntityById(moved_id); // Also selects a 3D body
     }
 
     // Resolve the moved entity by id so this never depends on the selection.
@@ -860,7 +860,7 @@ static void Exec_MoveEntity(const Command *c)
             const Vector2d pointer = drag->pointer_state.current_pos;
             DragInteraction_ClearCapture(drag);
             WorldSystem_ForgetDragSnapshots();
-            if (World3d_BodyOfId(moved_id, NULL))
+            if (World3d_GetBody(moved_id, NULL))
             {
                 UniverseSystem_ContinueDragAsBody(moved_id, pointer);
             }

@@ -62,14 +62,14 @@ static void MarkForRemoval(EntityId *list, int *count, int capacity, EntityId id
 static void Resolve3dHit(EntityId source, EntityId target, EntityId *removals, int *removal_count, int capacity)
 {
     // The shot's AFFECT_OWNER capability lets it hit its own shooter, as a 2D shot's does (DamageRules_CanHit).
-    const Body3d *source_body = World3d_BodyOfId(source, NULL);
+    const Body3d *source_body = World3d_GetBody(source, NULL);
     const bool affect_owner = source_body && (source_body->flags.capabilities & ENTITY_CAPABILITY_AFFECT_OWNER);
     if (!EntityRegistry_GetProjectile(source) || !DamageRules_OwnerAllows(source, target, affect_owner))
     {
         return;
     }
     // Only a DAMAGEABLE, ALIVE target loses health (IsDamageable's rule for a 2D entity); the shot is spent either way.
-    const Body3d *target_body = World3d_BodyOfId(target, NULL);
+    const Body3d *target_body = World3d_GetBody(target, NULL);
     const bool damageable = target_body && (target_body->flags.capabilities & ENTITY_CAPABILITY_DAMAGEABLE) &&
                             (target_body->flags.status_flags & ENTITY_STATUS_FLAG_ALIVE);
     const DamageComponent *damage = EntityRegistry_GetDamage(source);
@@ -209,8 +209,8 @@ void DamageSystem_Update(World2d *world)
     for (int i = 0; i < world->hit_events.count; i++)
     {
         const HitEvent *event = (const HitEvent *)LArray_Get(&world->hit_events, i);
-        Newtonoid2d *source = GetEntityByID(world, event->source_id);
-        Newtonoid2d *target = GetEntityByID(world, event->target_id);
+        Newtonoid2d *source = World2d_GetBody(world, event->source_id);
+        Newtonoid2d *target = World2d_GetBody(world, event->target_id);
 
         // A source consumed by an earlier event this frame must not hit a second target. The target
         // is re-validated inside ApplyEntityDamage (damageable, alive, health left).

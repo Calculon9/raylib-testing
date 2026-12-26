@@ -132,7 +132,7 @@ void UniverseSystem_BlastAtPixel(Vector2d pixel)
     Ray3d local;
     const float *tools = GraphicsSettings_Get()->tools; // The tool's radius and speed (its right-click card)
     const EntityId id = World3d_PickBody(&G_Universe, ray, &t);
-    if (id != INVALID_ENTITY_ID && World3d_BodyOfId(id, &world) && World3d_RayToLocal(world, ray, &local))
+    if (id != INVALID_ENTITY_ID && World3d_GetBody(id, &world) && World3d_RayToLocal(world, ray, &local))
     {
         Undo_NoteEdit();
         MatterSystem_Blast(world, Ray3d_PointAt(local, t), tools[GRAPHICS_TOOL_BLAST_RADIUS],
@@ -173,7 +173,7 @@ static MatterStroke g_matter_stroke = {0};
 
 // The object under `pixel`: a 3D body when the pointer's ray hits one (*out_is_body true), else a 2D entity resolved at
 // the pointer, as the Blast tool picks. False when there is neither.
-static bool ObjectUnderPixel(Vector2d pixel, EntityId *out_id, bool *out_is_body)
+static bool EntityUnderPixel(Vector2d pixel, EntityId *out_id, bool *out_is_body)
 {
     float t = 0.0f;
     const EntityId body_id = World3d_PickBody(&G_Universe, PointerRay(pixel), &t);
@@ -195,7 +195,7 @@ static void PaintStrokeAt(Vector2d pixel)
 {
     EntityId id = INVALID_ENTITY_ID;
     bool is_body = false;
-    if (!ObjectUnderPixel(pixel, &id, &is_body) || id != g_matter_stroke.id)
+    if (!EntityUnderPixel(pixel, &id, &is_body) || id != g_matter_stroke.id)
     {
         return;
     }
@@ -209,7 +209,7 @@ static void PaintStrokeAt(Vector2d pixel)
         World2d *world = NULL;
         Ray3d local;
         float t = 0.0f;
-        if (World3d_PickBody(&G_Universe, ray, &t) == id && World3d_BodyOfId(id, &world) &&
+        if (World3d_PickBody(&G_Universe, ray, &t) == id && World3d_GetBody(id, &world) &&
             World3d_RayToLocal(world, ray, &local))
         {
             MatterBody_PaintAt(id, Ray3d_PointAt(local, t), local.direction, tools[GRAPHICS_TOOL_PAINT_RADIUS],
@@ -232,7 +232,7 @@ static bool BeginMatterStroke(Vector2d pixel)
 {
     EntityId id = INVALID_ENTITY_ID;
     bool is_body = false;
-    if (!ObjectUnderPixel(pixel, &id, &is_body) || !EntityRegistry_GetMatter(id) ||
+    if (!EntityUnderPixel(pixel, &id, &is_body) || !EntityRegistry_GetMatter(id) ||
         !SelectionSet_Contains((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = id}))
     {
         return false;
@@ -262,9 +262,9 @@ static void CollectBodyDragFollowers(const World2d *world)
         {
             continue;
         }
-        // Only a 3D body of the same world follows. A 2D entity never lives in a 3D world (AddObjectToWorld refuses),
+        // Only a 3D body of the same world follows. A 2D entity never lives in a 3D world (World2d_AddBody refuses),
         // so a selected entity is always in another world and, as in 2D, stays where it is.
-        const Body3d *member = World3d_BodyOfId(ref.as.entity, &member_world);
+        const Body3d *member = World3d_GetBody(ref.as.entity, &member_world);
         if (!member || member_world != world)
         {
             continue;
@@ -283,7 +283,7 @@ static void CollectBodyDragFollowers(const World2d *world)
 static bool ArmBodyDrag(EntityId body_id, Vector2d pixel)
 {
     World2d *world = NULL;
-    Body3d *body = World3d_BodyOfId(body_id, &world);
+    Body3d *body = World3d_GetBody(body_id, &world);
     Ray3d local;
     float t = 0.0f;
     if (!body || !World3d_RayToLocal(world, PointerRay(pixel), &local) ||
@@ -308,7 +308,7 @@ void UniverseSystem_ContinueDragAsBody(EntityId body_id, Vector2d pixel)
     }
     // The ray misses it (it can land just beside the pointer): grab it at its centre, so it still follows the pointer.
     World2d *world = NULL;
-    const Body3d *body = World3d_BodyOfId(body_id, &world);
+    const Body3d *body = World3d_GetBody(body_id, &world);
     if (body)
     {
         g_body_drag = (BodyDrag){.active = true, .body_id = body_id, .grab_height = body->position.z,
@@ -324,7 +324,7 @@ void UniverseSystem_ContinueDragAsBody(EntityId body_id, Vector2d pixel)
 static void DriveBodyDrag(Vector2d pixel)
 {
     World2d *world = NULL;
-    Body3d *body = World3d_BodyOfId(g_body_drag.body_id, &world);
+    Body3d *body = World3d_GetBody(g_body_drag.body_id, &world);
     if (!body)
     {
         g_body_drag.active = false;
@@ -390,7 +390,7 @@ static void DriveBodyDrag(Vector2d pixel)
     for (int i = 0; i < g_body_drag.member_count; i++)
     {
         World2d *member_world = NULL;
-        const Body3d *member = World3d_BodyOfId(g_body_drag.member_ids[i], &member_world);
+        const Body3d *member = World3d_GetBody(g_body_drag.member_ids[i], &member_world);
         if (!member || member_world != world)
         {
             continue;
@@ -424,7 +424,7 @@ static bool PointerAngleRoundBody(const World2d *world, const Body3d *body, Vect
 static bool ArmBodyTurn(EntityId body_id, Vector2d pixel)
 {
     World2d *world = NULL;
-    Body3d *body = World3d_BodyOfId(body_id, &world);
+    Body3d *body = World3d_GetBody(body_id, &world);
     float angle = 0.0f;
     if (!body || !PointerAngleRoundBody(world, body, pixel, &angle))
     {
@@ -442,7 +442,7 @@ static bool ArmBodyTurn(EntityId body_id, Vector2d pixel)
 static void DriveBodyTurn(Vector2d pixel)
 {
     World2d *world = NULL;
-    Body3d *body = World3d_BodyOfId(g_body_drag.body_id, &world);
+    Body3d *body = World3d_GetBody(g_body_drag.body_id, &world);
     float angle = 0.0f;
     if (!body)
     {
@@ -699,7 +699,7 @@ void InitUniverseSystem(void)
 
     int initial_world_columns = (int)fmaxf(1.0f, ceilf(G_Universe.next_resolution.x));
     int initial_world_rows = (int)fmaxf(1.0f, ceilf(G_Universe.next_resolution.y));
-    *GetNextWorldObjectCountPtr() = 1; // (initial_world_columns * initial_world_rows) / 3 + 1;
+    *GetNextWorldBodyCountPtr() = 1; // (initial_world_columns * initial_world_rows) / 3 + 1;
     CreateNewWorld(false); // starter world stays unselected so launch shows the ROOT context
     AttachDefaultSun();    // a new scene starts with an editable sun on the root world
 }
@@ -908,14 +908,14 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
         if (g_game_press.modified && input->shift_down && !input->ctrl_down &&
             g_game_press.select_ref.kind == TARGET_KIND_ENTITY &&
             SelectionSet_Contains(g_game_press.select_ref) &&
-            World3d_BodyOfId(g_game_press.select_ref.as.entity, NULL))
+            World3d_GetBody(g_game_press.select_ref.as.entity, NULL))
         {
             g_game_press.armed_move = ArmBodyTurn(g_game_press.select_ref.as.entity, mouse_pixel_coords);
         }
         else if (!g_game_press.modified)
         {
             TargetRef drag_target = EscalateDragTarget(g_game_press.select_ref, mouse_universe_coords, mouse_pixel_coords);
-            if (drag_target.kind == TARGET_KIND_ENTITY && World3d_BodyOfId(drag_target.as.entity, NULL))
+            if (drag_target.kind == TARGET_KIND_ENTITY && World3d_GetBody(drag_target.as.entity, NULL))
             {
                 // A selected 3D body: dragged here, on its grab plane (no DragInteraction capture; see BodyDrag).
                 g_game_press.armed_move = ArmBodyDrag(drag_target.as.entity, mouse_pixel_coords);
@@ -1259,5 +1259,5 @@ float *GetNextWorldGravityPtr(void) { return &G_Universe.next_gravity; }
 float *GetNextWorldOriginZPtr(void) { return &G_Universe.next_origin_z; }
 float *GetNextWorldScaleZPtr(void) { return &G_Universe.next_scale_z; }
 Vector3d *GetNextWorldGravity3Ptr(void) { return &G_Universe.next_gravity3; }
-int *GetNextWorldObjectCountPtr(void) { return &G_Universe.next_object_count; }
+int *GetNextWorldBodyCountPtr(void) { return &G_Universe.next_object_count; }
 

@@ -49,7 +49,7 @@ typedef struct Newtonoid2d
     float friction;         // Tangential contact coefficient, zero or greater
     float sleep_timer;      // Tracks consecutive frames where kinetic energy is below a threshold
     // Height above the ground (2.5D). Collision stays 2D on the footprint; z and the entity's visual height only decide
-    // whether two overlapping footprints are at the same height (see DetectCollisionPair). 0 = on the ground, as before.
+    // whether two overlapping footprints are at the same height (see World2d_DetectPair). 0 = on the ground, as before.
     float z;                // Height of the body's base above the ground (world units, >= 0)
     float vz;               // Vertical speed (units/sec, + = up). Airborne bodies fall at their world's height_gravity
     // Multiplies both gravities this body feels (the world's plane gravity and its height gravity): 1 = normal, 0 = none
@@ -158,16 +158,16 @@ void Newtonoid_SyncOrientationToVelocity(Newtonoid2d *object);
 void Newtonoid_ConfigureRestitution(Newtonoid2d *object, float restitution);
 // Configure an entity's tangential collision friction coefficient, clamped to zero or greater.
 void Newtonoid_ConfigureFriction(Newtonoid2d *object, float friction);
-Newtonoid2d CreateNewtonoid2d(float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration, Surface2d surface);
+Newtonoid2d Newtonoid_Make(float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration, Surface2d surface);
 // Create an allocated Newtonoid directly, transferring surface ownership on success.
-Newtonoid2d *CreateNewtonoid2d_Allocated(float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration, Surface2d surface);
+Newtonoid2d *Newtonoid_Create(float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration, Surface2d surface);
 Newtonoid2d CreateNewtonoid2d_Symmetric(int vertice_count, float radius, ColourRgba colour, float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration);
 Newtonoid2d CreateNewtonoid2d_Irregular(int vertice_count, float min_radius, float max_radius, ColourRgba colour, float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration);
 // Create a coloured Newtonoid from one of the reusable primitive entity shapes.
 Newtonoid2d CreateNewtonoid2d_Primitive(ShapeType shape_type, NewtonoidPrimitiveParams primitive_params,
                                          float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration);
-void RebuildNewtonoidGeometry(Newtonoid2d *object);
-void SyncNewtonoidRotation(Newtonoid2d *object);
+void Newtonoid_RebuildGeometry(Newtonoid2d *object);
+void Newtonoid_SyncRotation(Newtonoid2d *object);
 
 // Outline width (Newtonoid2d.line_width), in screen pixels: the default hairline and the widest allowed.
 #define NEWTONOID_DEFAULT_LINE_WIDTH 2.0f
@@ -178,20 +178,20 @@ float Newtonoid_ClampLineWidth(float line_width);
 #define NEWTONOID_MAX_EMISSIVE 2.0f
 // Clamp an emissive brightness into [0, NEWTONOID_MAX_EMISSIVE]; a non-finite value gives 0 (off).
 float Newtonoid_ClampEmissive(float emissive);
-Vector2d CalcVelocityAtPoint(const Newtonoid2d *body, Vector2d radius);
+Vector2d Newtonoid_VelocityAtPoint(const Newtonoid2d *body, Vector2d radius);
 // Advance one step. height_gravity is the body's world's height gravity (before the body's own gravity_scale).
-void CalcVectors(Newtonoid2d *object, float deltaTime, float height_gravity);
+void Newtonoid_Integrate(Newtonoid2d *object, float deltaTime, float height_gravity);
 void Newtonoid_RefreshMassProperties(Newtonoid2d *object);
-float CalcMomentOfInertia(float mass, LArray *surface_vectors);
+float Newtonoid_MomentOfInertia(float mass, LArray *surface_vectors);
 void Newtonoid_TransformVertices(const Newtonoid2d *object, Vector2d *out_world_vertices, int max_vertices);
 // Refreshes bounds_origin/size and returns that box: the union of the outline and the collider pieces, at the pose.
-Matrix2x2 UpdateEntityBounds(Newtonoid2d *object, Vector2d out_world_vertices[MAX_SHAPE_VERTICES]);
+Matrix2x2 Newtonoid_UpdateBounds(Newtonoid2d *object, Vector2d out_world_vertices[MAX_SHAPE_VERTICES]);
 // World AABB (min in col1, max in col2) of the outline and every collider piece at the entity's current pose,
-// anchor and rotation (the same box UpdateEntityBounds stores). Pieces within rounding of the outline add nothing.
+// anchor and rotation (the same box Newtonoid_UpdateBounds stores). Pieces within rounding of the outline add nothing.
 Matrix2x2 Newtonoid_WorldExtent(const Newtonoid2d *object);
 // The integer-cell box (CalcSnappedAABB_Vertices) covering Newtonoid_WorldExtent: what the spatial map registers.
 Matrix2x2 Newtonoid_SnappedWorldExtent(const Newtonoid2d *object);
-// Round an already computed world box outward to whole cells (for callers that hold the extent from UpdateEntityBounds).
+// Round an already computed world box outward to whole cells (for callers that hold the extent from Newtonoid_UpdateBounds).
 Matrix2x2 Newtonoid_SnapExtent(Matrix2x2 world_extent);
 // Assemble a derived coordinate frame for an object from its existing pose fields, so a
 // Newtonoid2d can be viewed as a first-class Frame2d uniformly with a Space2d. The frame is a
@@ -199,11 +199,11 @@ Matrix2x2 Newtonoid_SnapExtent(Matrix2x2 world_extent);
 // source of truth and the frame is recomputed on each call. A NULL object yields a zeroed frame
 // with an identity basis so transform helpers stay well-defined.
 Frame2d Newtonoid_GetFrame(const Newtonoid2d *object);
-void ApplySleep(Newtonoid2d *entity);
+void Newtonoid_Sleep(Newtonoid2d *entity);
 // Loud wake: clears SLEEPING and flags the body as woken so the wake can propagate to what rests on it.
-void WakeUp(Newtonoid2d *entity);
+void Newtonoid_Wake(Newtonoid2d *entity);
 // Quiet wake: clears SLEEPING only. For bodies that need to become dynamic but release nothing above them.
-void WakeUpQuiet(Newtonoid2d *entity);
+void Newtonoid_WakeQuiet(Newtonoid2d *entity);
 // Sleep-onset hold: clamp an awake body's sleep timer just short of sleeping (one step of slack at dt).
 void Newtonoid_HoldSleep(Newtonoid2d *entity, float dt);
 // Matrix2x2 FindBoxedCoords(DArray vertices);

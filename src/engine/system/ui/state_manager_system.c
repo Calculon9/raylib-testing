@@ -32,15 +32,15 @@
 #include "world/target_resolver.h"              // TargetRef (primary selection payload)
 #include "ui/binding.h"                          // BindingValue / BIND_STRING
 #include <stdio.h>                               // snprintf for the read-only label text
-#include "system/ui/body3d_fields.h"           // A 3D body's own fields (sm.body.*)
+#include "system/ui/body3d_fields.h"           // A 3D body's own fields (sm.body3d.*)
 #include "system/ui/object_fields.h"           // The PHYS / LOOK fields both kinds have (sm.obj.*)
 #include "system/ui/collider2d_fields.h"       // The COLLIDER card's 2D rows and edits (sm.piece2d.*)
 #include "system/ui/mesh_fields.h"             // The COMP MESH card (sm.mesh.*)
 #include "system/ui/matter_fields.h"           // The COMP MATTER card (sm.matter.*), CONVERT / BAKE
 #include "system/ui/prefab_fields.h"           // The Prefab card (sm.prefab.*), SAVE AS PREFAB
-#include "world/world3d.h"                      // World3d_BodyOfId (the header of a 3D body)
+#include "world/world3d.h"                      // World3d_GetBody (the header of a 3D body)
 
-// Writable fields only a 3D body has (state_manager.xml, sm.body.*): size, rotation and angular velocity; then the COMP
+// Writable fields only a 3D body has (state_manager.xml, sm.body3d.*): size, rotation and angular velocity; then the COMP
 // MESH card's path, scale, offset, tint, clip and speed (a body-only component, sm.mesh.*), and the COLLIDER view's
 // piece size, offset and rotation, locked with them. The fields both kinds have (sm.obj.*) are the s_sm_ui members.
 #define STATE_MANAGER_BODY3D_FIELD_COUNT 12
@@ -175,7 +175,7 @@ typedef struct StateManagerUI
     UIElement *rotation_tbox;           // In degrees
     UIElement *basis_u_tbox;
     UIElement *basis_v_tbox;
-    // 3D body only (sm.body.*): hidden for a 2D entity. Its angular velocity, rotation and size are in body_fields.
+    // 3D body only (sm.body3d.*): hidden for a 2D entity. Its angular velocity, rotation and size are in body_fields.
     UIElement *body_state_tbox;
     UIElement *body_shape_tbox;
 
@@ -231,7 +231,7 @@ typedef struct StateManagerUI
     // Light fields (LIGHT body of the COMP view); binding-owned (dynamic query/write)
     UIElement *light_fields[COMPONENT_CARD_LIGHT_FIELDS]; // The shared LIGHT card's fields (ComponentCards_BindLight)
 
-    // The 3D-only writable fields (binding-owned: sm.body.*, sm.mesh.*), kept to lock them with the other value fields:
+    // The 3D-only writable fields (binding-owned: sm.body3d.*, sm.mesh.*), kept to lock them with the other value fields:
     // size, angular velocity, rotation, then the MESH card's six fields, then the chosen piece's size, offset, rotation
     UIElement *body_fields[STATE_MANAGER_BODY3D_FIELD_COUNT];
 
@@ -563,7 +563,7 @@ static BindingValue StateManager_QueryColliderPiece(int unused_key)
 }
 
 // Resolve data bindings for the state-manager fields: the ancestry lines, header, LOOK / COLLIDER source and chosen-piece
-// lines and the field modules' names (sm.obj.*, sm.body.*, sm.piece2d.*, sm.mesh.*, sm.matter.*, sm.prefab.*). Returns
+// lines and the field modules' names (sm.obj.*, sm.body3d.*, sm.piece2d.*, sm.mesh.*, sm.matter.*, sm.prefab.*). Returns
 // UI_BIND_SRC_NONE for any other name.
 static UIBinding StateManager_ResolveBinding(const char *binding_string, UILoaderContext *ctx)
 {
@@ -655,14 +655,14 @@ static UIBinding StateManager_ResolveBinding(const char *binding_string, UILoade
     {
         return ObjectFields_ResolveBinding(binding_string);
     }
-    // The fields only a 3D body has (sm.body.*): its shape, size, rotation, angular velocity, state and collider pieces
+    // The fields only a 3D body has (sm.body3d.*): its shape, size, rotation, angular velocity, state and collider pieces
     // (body3d_fields.c).
-    if (!strncmp(binding_string, "sm.body.", 8))
+    if (!strncmp(binding_string, "sm.body3d.", 8))
     {
         return Body3dFields_ResolveBinding(binding_string);
     }
     // The 2D rows of the COLLIDER card (sm.piece2d.*): the selected entity's chosen piece's size, offset and rotation
-    // (collider2d_fields.c); a 3D body's rows are sm.body.piece_*.
+    // (collider2d_fields.c); a 3D body's rows are sm.body3d.piece_*.
     if (!strncmp(binding_string, "sm.piece2d.", 11))
     {
         return Collider2dFields_ResolveBinding(binding_string);
@@ -727,16 +727,16 @@ static void HandleSelectionChanged(EntityId selected_object_id,
 
 // The primary selected entity (the last ENTITY member of the SelectionSet), or NULL when no valid
 // entity is selected. Re-resolved on every call so a stale ref is never dereferenced.
-static Newtonoid2d *StateManager_SelectedObject(void)
+static Newtonoid2d *StateManager_SelectedBody2d(void)
 {
     return ObjectFields_SelectedEntity();
 }
 
-// The id of an ENTITY ref when it names a live 2D entity or a live 3D body (Universe_FindObject), else
+// The id of an ENTITY ref when it names a live 2D entity or a live 3D body (Universe_FindEntity), else
 // INVALID_ENTITY_ID. The COMP view works on ids (components are keyed by id), so it serves both kinds.
 static EntityId StateManager_LiveEntityId(TargetRef ref)
 {
-    return (ref.kind == TARGET_KIND_ENTITY && Universe_FindObject(&G_Universe, ref.as.entity, NULL)) ? ref.as.entity
+    return (ref.kind == TARGET_KIND_ENTITY && Universe_FindEntity(&G_Universe, ref.as.entity, NULL)) ? ref.as.entity
                                                                                                     : INVALID_ENTITY_ID;
 }
 
@@ -1831,7 +1831,7 @@ static BindingValue StateManager_QueryHeader(int key)
 
     // A lone 3D body: named as such, with its slot and world.
     World2d *body_world = NULL;
-    if (entity_count == 1 && PanelShared_PrimaryOfKind(TARGET_KIND_ENTITY, &ref) && World3d_BodyOfId(ref.as.entity, &body_world))
+    if (entity_count == 1 && PanelShared_PrimaryOfKind(TARGET_KIND_ENTITY, &ref) && World3d_GetBody(ref.as.entity, &body_world))
     {
         if (want_sub)
         {
@@ -1848,7 +1848,7 @@ static BindingValue StateManager_QueryHeader(int key)
 
     // A lone stale ref (entity deleted or destroyed) counts as no selection, like the field refresh.
     if (entity_count <= 0 || !PanelShared_PrimaryOfKind(TARGET_KIND_ENTITY, &ref) ||
-        (entity_count == 1 && !StateManager_SelectedObject()))
+        (entity_count == 1 && !StateManager_SelectedBody2d()))
     {
         snprintf(out, out_bytes, "%s", want_sub ? "click an entity" : "NO ENTITY SELECTED");
     }
@@ -2139,7 +2139,7 @@ static void StateManager_RegisterElements(UIElement *root)
     {
         s_sm_ui.body_fields[i] = StateManager_Find(root, s_body_field_ids[i]);
     }
-    // --- PHYS view fields (all bound in the markup: sm.obj.*, sm.body.*) ---
+    // --- PHYS view fields (all bound in the markup: sm.obj.*, sm.body3d.*) ---
     s_sm_ui.mass_tbox                 = StateManager_Find(root, "sm_mass");
     s_sm_ui.restitution_tbox          = StateManager_Find(root, "sm_restitution");
     s_sm_ui.friction_tbox             = StateManager_Find(root, "sm_friction");
@@ -2373,7 +2373,7 @@ static void StateManager_RegisterElements(UIElement *root)
             chip->data.button.binding = Binding_Create(binding);
         }
     }
-    // The Corners card: its rows (bound by name, sm.body.cornerN, with a vector's usual two decimals) and buttons.
+    // The Corners card: its rows (bound by name, sm.body3d.cornerN, with a vector's usual two decimals) and buttons.
     s_sm_corners_card = StateManager_Find(root, "sm_corners");
     s_sm_vertices_card = StateManager_Find(root, "col_corners");
     s_sm_geo_summary_card = StateManager_Find(root, "geo_summary");
@@ -2618,7 +2618,7 @@ static void RefreshComponentsSection(const Newtonoid2d *object)
 }
 
 // Refresh the value fields not driven by a binding: the outline's bounds readout, gameplay and component data. The PHYS
-// and LOOK fields are bound (sm.obj.*, sm.body.*) and refresh themselves. (Header identity is bound separately.)
+// and LOOK fields are bound (sm.obj.*, sm.body3d.*) and refresh themselves. (Header identity is bound separately.)
 static void RefreshPhysView(Newtonoid2d *object)
 {
     // (Identity now lives in the header, resolved by StateManager_QueryHeader.)
@@ -2645,7 +2645,7 @@ static void RefreshPhysView(Newtonoid2d *object)
     // and Basis v rows (bound) show it. With no object the field gets a NULL source and shows the "-" placeholder.
     if (object)
     {
-        SyncNewtonoidRotation(object);
+        Newtonoid_SyncRotation(object);
     }
     TextboxField geometry_fields[] = {
         {s_sm_ui.geometry_center_tbox, VECTOR2D, object ? (void *)&object->local_geometry_center : NULL, 0, UI_NO_VALUE_TEXT},
@@ -3131,11 +3131,11 @@ static void StateManager_ShowKindRows(bool body)
 }
 
 // Push the primary selected entity and its capability state into the UI views.
-void UpdateStateManagerSelectedObject(void)
+void UpdateStateManagerSelectedBody2d(void)
 {
     StateManager_ApplyLayout();
 
-    Newtonoid2d *object = StateManager_SelectedObject();
+    Newtonoid2d *object = StateManager_SelectedBody2d();
 
     // The PHYS cards are the same for both kinds; a row that exists for one kind only is hidden for the other (and with
     // nothing selected the 2D rows show their "-" placeholders). The fields refresh through their bindings.
@@ -3217,7 +3217,7 @@ void DrawStateManagerSystem(void)
         // Dynamic entities update continuously; otherwise update when state is marked dirty.
         if (primary_entity != INVALID_ENTITY_ID || state_manager_refresh_dirty)
         {
-            UpdateStateManagerSelectedObject();
+            UpdateStateManagerSelectedBody2d();
             state_manager_refresh_dirty = false;
         }
         ViewHostSystem_Draw(state_manager_panel);
