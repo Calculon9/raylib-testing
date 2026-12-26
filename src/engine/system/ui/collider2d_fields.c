@@ -180,6 +180,13 @@ static BindingValue Collider2dFields_Query(int key)
     }
 }
 
+// The "Piece 2 of 3: box" line (or the "-" placeholder with nothing selected) for the shared COLLIDER card's Chosen row,
+// which the Entity Manager binds as "sm.collider.piece" and fills from here or Body3dFields_Query by the selected kind.
+BindingValue Collider2dFields_QueryPiece(void)
+{
+    return Collider2dFields_Query(COLLIDER2D_FIELD_PIECE);
+}
+
 // Apply an edit to the chosen piece of the selected entity; false (the field reverts) for a wrong type, an invalid
 // value or no entity.
 static bool Collider2dFields_Write(int key, BindingValue value)
@@ -234,7 +241,6 @@ UIBinding Collider2dFields_ResolveBinding(const char *binding_string)
         BindingValueType type;
         bool writable;
     } bindings[] = {
-        {"sm.piece2d.piece", COLLIDER2D_FIELD_PIECE, BIND_STRING, false},
         {"sm.piece2d.piece_size", COLLIDER2D_FIELD_PIECE_SIZE, BIND_VECTOR2D, true},
         {"sm.piece2d.piece_offset", COLLIDER2D_FIELD_PIECE_OFFSET, BIND_VECTOR2D, true},
         {"sm.piece2d.piece_rotation", COLLIDER2D_FIELD_PIECE_ROTATION, BIND_FLOAT, true},

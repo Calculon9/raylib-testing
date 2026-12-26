@@ -2,9 +2,10 @@
 *
 COLLIDER 2D FIELDS MODULE
 *
-The COLLIDER tab's Pieces card for a 2D entity (state_manager.xml, card "sm_pieces2d"), mirroring body3d_fields: the
-chosen piece of the selected entity's collider (physics/collider2d.h), bound by name ("sm.piece2d.<field>") as query
-sources and write callbacks, plus the edits the chips, buttons and the in-world tools make (ADD / REMOVE PIECE, the
+The 2D half of the COLLIDER tab's shared Collider pieces card (state_manager.xml, card "sm_pieces", one card for both
+kinds), mirroring body3d_fields: the chosen piece of the selected entity's collider (physics/collider2d.h), bound by name
+("sm.piece2d.<field>": size, offset, rotation) as query sources and write callbacks, plus the edits the chips, buttons
+and the in-world tools make (ADD / REMOVE PIECE, the
 shape chips, FIT PIECES TO OUTLINE, the transform tool's placing, the geometry editor's corner edits).
 *
 Every edit is made on a copy of the collider and applied only when it is accepted, so a refused edit changes nothing and
@@ -19,9 +20,12 @@ the world's space map and wakes it. The entity's drawn look (its outline) is nev
 #include "system/ui/ui_loader.h" // UIBinding
 // The selection's primary 2D entity, or NULL when the primary is not one (or nothing is selected).
 Newtonoid2d *Collider2dFields_SelectedEntity(void);
-// Resolve a "sm.piece2d.*" binding name: piece (read-only), piece_size, piece_offset and piece_rotation (degrees, relative
-// to the entity). Any other name is UI_BIND_SRC_NONE.
+// Resolve a "sm.piece2d.*" binding name: piece_size, piece_offset and piece_rotation (degrees, relative to the entity).
+// Any other name is UI_BIND_SRC_NONE.
 UIBinding Collider2dFields_ResolveBinding(const char *binding_string);
+// The Chosen row's text for the selected entity ("Piece 2 of 3: box"; "-" with nothing selected; no value for an entity
+// without pieces). The shared card's "sm.collider.piece" binding uses it for a 2D entity (Body3dFields_Query for a body).
+BindingValue Collider2dFields_QueryPiece(void);
 // The chosen piece of the selected entity on the COLLIDER tab (0 .. piece_count - 1), and choosing one (kept for
 // whichever entity is selected, clamped to its pieces when read).
 int Collider2dFields_SelectedPiece(const Newtonoid2d *entity);
