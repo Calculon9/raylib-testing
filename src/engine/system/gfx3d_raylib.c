@@ -18,7 +18,7 @@
 #include "raymath.h" // MatrixMultiply (the frame's 2D transform); after the engine headers, whose EPSILON it then keeps
 #include "common/log.h"
 #include "system/shaders.h"      // SHADER_PATH (the source tree's files in a debug build)
-#include "render_image_raylib.h" // RenderImage_ShaderLoaded / DiscardShader
+#include "render_batch_raylib.h" // RenderBatch_*: the shader and vertex-array loader and the SceneLight upload, shared with 2D
 #include "world/sun_shadow.h"    // SUN_SHADOW_MAP_SIZE, SUN_SHADOW_SLOPE_CLAMP (the map's size and bias, one source for C and the shader)
 #include "world/point_shadow.h"  // The point-light atlas's size, bias and face table (one source for C and the shader)
 
@@ -150,18 +150,12 @@ static int line3d_u_frame = -1;
 static bool Lit3d_Load(void)
 {
     lit3d_tried = true;
-    Shader fresh = LoadShader(LIT3D_VS_PATH, LIT3D_FS_PATH);
-    if (!RenderImage_ShaderLoaded(fresh) || GetShaderLocation(fresh, "uTransform") < 0)
+    Shader fresh;
+    if (!RenderBatch_Compile(LIT3D_VS_PATH, LIT3D_FS_PATH, "uTransform", false, &fresh))
     {
-        RenderImage_DiscardShader(fresh);
         return false;
     }
-    if (lit3d_ready)
-    {
-        rlUnloadVertexArray(lit3d_vao);
-        rlUnloadVertexBuffer(lit3d_vbo);
-        UnloadShader(lit3d_shader);
-    }
+    RenderBatch_Unload(lit3d_ready, lit3d_shader, lit3d_vao, lit3d_vbo);
     lit3d_shader = fresh;
     static const char *const names[LIT3D_U_COUNT] = {"uTransform", "uMode",       "uTowardSun", "uSunStrength",
                                                      "uSunAmbient", "uBands",     "uAmbient",   "uLightCount",
@@ -178,28 +172,15 @@ static bool Lit3d_Load(void)
     point_warned = false; // A fresh shader may be usable for the atlas where the last one was not
 
     // One interleaved buffer, its four attributes at the shader's locations.
-    lit3d_vao = rlLoadVertexArray();
-    rlEnableVertexArray(lit3d_vao);
-    lit3d_vbo = rlLoadVertexBuffer(NULL, (int)sizeof(lit3d_vertices), true);
-    const int stride = (int)sizeof(Lit3dVertex);
-    const int attributes[4][4] = {
+    const RenderBatchAttribute attributes[] = {
         // location, components, type, byte offset
         {lit3d_shader.locs[SHADER_LOC_VERTEX_POSITION], 3, RL_FLOAT, (int)offsetof(Lit3dVertex, x)},
         {lit3d_shader.locs[SHADER_LOC_VERTEX_TEXCOORD01], 2, RL_FLOAT, (int)offsetof(Lit3dVertex, u)},
         {lit3d_shader.locs[SHADER_LOC_VERTEX_COLOR], 4, RL_UNSIGNED_BYTE, (int)offsetof(Lit3dVertex, r)},
         {lit3d_shader.locs[SHADER_LOC_VERTEX_NORMAL], 3, RL_FLOAT, (int)offsetof(Lit3dVertex, normal_x)},
     };
-    for (int i = 0; i < 4; i++)
-    {
-        if (attributes[i][0] >= 0)
-        {
-            // Colours are bytes read as 0..1 (normalised); the rest are plain floats.
-            rlSetVertexAttribute((unsigned int)attributes[i][0], attributes[i][1], attributes[i][2],
-                                 attributes[i][2] == RL_UNSIGNED_BYTE, stride, attributes[i][3]);
-            rlEnableVertexAttribute((unsigned int)attributes[i][0]);
-        }
-    }
-    rlDisableVertexArray();
+    RenderBatch_BuildVertexArray(&lit3d_vao, &lit3d_vbo, (int)sizeof(lit3d_vertices), (int)sizeof(Lit3dVertex),
+                                 attributes, (int)(sizeof attributes / sizeof attributes[0]));
     lit3d_ready = true;
     return true;
 }
@@ -208,42 +189,24 @@ static bool Lit3d_Load(void)
 static bool Line3d_Load(void)
 {
     line3d_tried = true;
-    Shader fresh = LoadShader(LINE3D_VS_PATH, LINE3D_FS_PATH);
-    if (!RenderImage_ShaderLoaded(fresh) || GetShaderLocation(fresh, "uPixel") < 0)
+    Shader fresh;
+    if (!RenderBatch_Compile(LINE3D_VS_PATH, LINE3D_FS_PATH, "uPixel", false, &fresh))
     {
-        RenderImage_DiscardShader(fresh);
         return false;
     }
-    if (line3d_ready)
-    {
-        rlUnloadVertexArray(line3d_vao);
-        rlUnloadVertexBuffer(line3d_vbo);
-        UnloadShader(line3d_shader);
-    }
+    RenderBatch_Unload(line3d_ready, line3d_shader, line3d_vao, line3d_vbo);
     line3d_shader = fresh;
     line3d_u_pixel = GetShaderLocation(line3d_shader, "uPixel");
     line3d_u_frame = GetShaderLocation(line3d_shader, "uFrame");
 
-    line3d_vao = rlLoadVertexArray();
-    rlEnableVertexArray(line3d_vao);
-    line3d_vbo = rlLoadVertexBuffer(NULL, (int)sizeof(line3d_vertices), true);
-    const int stride = (int)sizeof(Line3dVertex);
-    const int attributes[4][4] = {
+    const RenderBatchAttribute attributes[] = {
         {line3d_shader.locs[SHADER_LOC_VERTEX_POSITION], 3, RL_FLOAT, (int)offsetof(Line3dVertex, x)},
         {line3d_shader.locs[SHADER_LOC_VERTEX_NORMAL], 3, RL_FLOAT, (int)offsetof(Line3dVertex, other_x)},
         {line3d_shader.locs[SHADER_LOC_VERTEX_TEXCOORD01], 2, RL_FLOAT, (int)offsetof(Line3dVertex, side)},
         {line3d_shader.locs[SHADER_LOC_VERTEX_COLOR], 4, RL_UNSIGNED_BYTE, (int)offsetof(Line3dVertex, r)},
     };
-    for (int i = 0; i < 4; i++)
-    {
-        if (attributes[i][0] >= 0)
-        {
-            rlSetVertexAttribute((unsigned int)attributes[i][0], attributes[i][1], attributes[i][2],
-                                 attributes[i][2] == RL_UNSIGNED_BYTE, stride, attributes[i][3]);
-            rlEnableVertexAttribute((unsigned int)attributes[i][0]);
-        }
-    }
-    rlDisableVertexArray();
+    RenderBatch_BuildVertexArray(&line3d_vao, &line3d_vbo, (int)sizeof(line3d_vertices), (int)sizeof(Line3dVertex),
+                                 attributes, (int)(sizeof attributes / sizeof attributes[0]));
     line3d_ready = true;
     return true;
 }
@@ -472,33 +435,13 @@ static void Lit3d_Flush(void)
     rlSetUniform(lit3d_shader.locs[SHADER_LOC_MAP_DIFFUSE], &texture_unit, RL_SHADER_UNIFORM_INT, 1);
 
     // The lighting, packed as the shader's arrays (as the 2D view's lit solids do).
-    float lights[SCENE_MAX_POINT_LIGHTS][4] = {0};
-    float colours[SCENE_MAX_POINT_LIGHTS][4] = {0}; // rgb = colour x intensity, w = the light's falloff
-    int light_count = lit3d_light.point_count < SCENE_MAX_POINT_LIGHTS ? lit3d_light.point_count : SCENE_MAX_POINT_LIGHTS;
-    for (int i = 0; i < light_count; i++)
-    {
-        const ScenePointLight *point = &lit3d_light.points[i];
-        lights[i][0] = point->position.x;
-        lights[i][1] = point->position.y;
-        lights[i][2] = point->radius;
-        lights[i][3] = point->height;
-        colours[i][0] = point->red;
-        colours[i][1] = point->green;
-        colours[i][2] = point->blue;
-        colours[i][3] = point->falloff;
-    }
+    const RenderBatchLightUniforms light_uniforms = {
+        lit3d_uniforms[LIT3D_U_TOWARD_SUN], lit3d_uniforms[LIT3D_U_SUN_STRENGTH], lit3d_uniforms[LIT3D_U_SUN_AMBIENT],
+        lit3d_uniforms[LIT3D_U_BANDS],      lit3d_uniforms[LIT3D_U_AMBIENT],      lit3d_uniforms[LIT3D_U_LIGHT_COUNT],
+        lit3d_uniforms[LIT3D_U_LIGHTS],     lit3d_uniforms[LIT3D_U_LIGHT_COLOURS]};
     int mode = 0; // Surfaces (the shader's wall mode)
-    float toward_sun[2] = {lit3d_light.toward_sun.x, lit3d_light.toward_sun.y};
-    float ambient[3] = {lit3d_light.ambient_red, lit3d_light.ambient_green, lit3d_light.ambient_blue};
     rlSetUniform(lit3d_uniforms[LIT3D_U_MODE], &mode, RL_SHADER_UNIFORM_INT, 1);
-    rlSetUniform(lit3d_uniforms[LIT3D_U_TOWARD_SUN], toward_sun, RL_SHADER_UNIFORM_VEC2, 1);
-    rlSetUniform(lit3d_uniforms[LIT3D_U_SUN_STRENGTH], &lit3d_light.strength, RL_SHADER_UNIFORM_FLOAT, 1);
-    rlSetUniform(lit3d_uniforms[LIT3D_U_SUN_AMBIENT], &lit3d_light.ambient, RL_SHADER_UNIFORM_FLOAT, 1);
-    rlSetUniform(lit3d_uniforms[LIT3D_U_BANDS], &lit3d_light.shade_bands, RL_SHADER_UNIFORM_INT, 1);
-    rlSetUniform(lit3d_uniforms[LIT3D_U_AMBIENT], ambient, RL_SHADER_UNIFORM_VEC3, 1);
-    rlSetUniform(lit3d_uniforms[LIT3D_U_LIGHT_COUNT], &light_count, RL_SHADER_UNIFORM_INT, 1);
-    rlSetUniform(lit3d_uniforms[LIT3D_U_LIGHTS], lights, RL_SHADER_UNIFORM_VEC4, SCENE_MAX_POINT_LIGHTS);
-    rlSetUniform(lit3d_uniforms[LIT3D_U_LIGHT_COLOURS], colours, RL_SHADER_UNIFORM_VEC4, SCENE_MAX_POINT_LIGHTS);
+    RenderBatch_UploadSceneLight(&lit3d_light, &light_uniforms);
     const bool marking = lit3d_blend == GFX3D_BLEND_MARK_SHADOW || lit3d_blend == GFX3D_BLEND_CLEAR_SHADOW;
     float depth_pull = marking ? SHADOW_MARK_DEPTH_PULL : 0.0f;
     rlSetUniform(lit3d_uniforms[LIT3D_U_DEPTH_PULL], &depth_pull, RL_SHADER_UNIFORM_FLOAT, 1);
@@ -528,6 +471,7 @@ static void Lit3d_Flush(void)
     // It is keyed by the light's entity id (not its index), because a carrier's draw has its own light removed
     // (SceneLight_WithoutPointLight) and that shifts the indices. Every flush writes the whole array: a program keeps its
     // uniform values between draws, and the 2D view (which never sets these) leaves them 0.
+    const int light_count = lit3d_light.point_count < SCENE_MAX_POINT_LIGHTS ? lit3d_light.point_count : SCENE_MAX_POINT_LIGHTS;
     int point_slots[SCENE_MAX_POINT_LIGHTS] = {0};
     bool point_lookup = false;
     for (int i = 0; i < light_count; i++)

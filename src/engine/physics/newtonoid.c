@@ -330,7 +330,7 @@ static bool BuildNewtonoid2d(Newtonoid2d *out_object, ShapeType shape_type,
    out_object->restitution = default_restitution;
    out_object->friction = default_friction;
    out_object->gravity_scale = 1.0f; // Every creation path builds through here, so every body starts with full gravity
-   out_object->line_width = NEWTONOID_DEFAULT_LINE_WIDTH; // ... and with the standard hairline outline
+   out_object->line_width = OUTLINE_DEFAULT_LINE_WIDTH; // ... and with the standard hairline outline
    out_object->emissive = 0.0f;                           // ... lit as usual (not glowing)
    // Inverse mass is used by collision response to distribute movement and
    // impulses. Zero mass represents an immovable body, so its inverse is zero
@@ -930,11 +930,6 @@ Matrix2x2 Newtonoid_SnappedWorldExtent(const Newtonoid2d *object)
 //    return rotated;
 // }
 
-// Vector2d CalculateCenterRelativeToOrigin_Fast(NewtonObject2d *object)
-// {
-//    // Update velocity based on acceleration and time
-//    Collection *points = &object->surface.surface_vectors;
-// }
 
 // Returns the boxed coords from a collection of vertice vectors (must all be relative to the associated object's coords)
 // Matrix2x2 FindBoxedCoords(DArray vertices)
@@ -983,14 +978,14 @@ Matrix2x2 Newtonoid_SnappedWorldExtent(const Newtonoid2d *object)
 //    return box_coords;
 // }
 
-// Clamp an outline width into [0, NEWTONOID_MAX_LINE_WIDTH]; a non-finite value (a bad file or field) gives the default.
+// Clamp an outline width into [0, OUTLINE_MAX_LINE_WIDTH]; a non-finite value (a bad file or field) gives the default.
 float Newtonoid_ClampLineWidth(float line_width)
 {
    if (!isfinite(line_width))
    {
-      return NEWTONOID_DEFAULT_LINE_WIDTH;
+      return OUTLINE_DEFAULT_LINE_WIDTH;
    }
-   return fminf(fmaxf(line_width, 0.0f), NEWTONOID_MAX_LINE_WIDTH);
+   return fminf(fmaxf(line_width, 0.0f), OUTLINE_MAX_LINE_WIDTH);
 }
 
 // Clamp an emissive brightness into [0, NEWTONOID_MAX_EMISSIVE]; a non-finite value (a bad file or field) gives 0 (off).

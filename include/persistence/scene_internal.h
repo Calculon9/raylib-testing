@@ -232,7 +232,7 @@ typedef struct SceneEntityRecord
     float z, vz; // Height above the ground and vertical speed (2.5D)
     float gravity_scale; // How strongly both gravities pull the body (1 when absent)
     ColourRgba line_colour, fill_colour;
-    float line_width; // Outline width in pixels (NEWTONOID_DEFAULT_LINE_WIDTH when absent)
+    float line_width; // Outline width in pixels (OUTLINE_DEFAULT_LINE_WIDTH when absent)
     float emissive;   // Emissive brightness (0, off, when absent)
     EntityRoleFlags roles, collides_with;
     EntityCapabilityFlags capabilities;

@@ -33,9 +33,7 @@ typedef enum Collider2dField
     COLLIDER2D_FIELD_PIECE_ROTATION // Its rotation relative to the entity, in degrees
 } Collider2dField;
 
-// The chosen piece of the selected entity (the COLLIDER tab's piece chips). Clamped to the entity's pieces wherever it is
-// read.
-static int s_selected_piece = 0;
+
 static char s_piece_text[48]; // "Piece 2 of 8: polygon"
 
 Newtonoid2d *Collider2dFields_SelectedEntity(void)
@@ -47,17 +45,12 @@ Newtonoid2d *Collider2dFields_SelectedEntity(void)
 
 int Collider2dFields_SelectedPiece(const Newtonoid2d *entity)
 {
-    if (!entity || entity->collider.piece_count <= 0)
-    {
-        return 0;
-    }
-    const int count = entity->collider.piece_count;
-    return (s_selected_piece < count) ? (s_selected_piece < 0 ? 0 : s_selected_piece) : count - 1;
+    return PanelShared_ChosenPiece(entity ? entity->collider.piece_count : 0);
 }
 
 void Collider2dFields_SelectPiece(int index)
 {
-    s_selected_piece = (index < 0) ? 0 : (index >= MAX_COLLIDER_PIECES ? MAX_COLLIDER_PIECES - 1 : index);
+    PanelShared_ChoosePiece(index);
 }
 
 int Collider2dFields_ActivePiece(const Newtonoid2d *entity)
@@ -164,8 +157,7 @@ static BindingValue Collider2dFields_Query(int key)
     case COLLIDER2D_FIELD_PIECE:
     {
         static const char *const names[PIECE2D_SHAPE_COUNT] = {"box", "circle", "polygon"};
-        snprintf(s_piece_text, sizeof s_piece_text, "Piece %d of %d: %s", index + 1, entity->collider.piece_count,
-                 names[piece->shape]);
+        PanelShared_PieceText(s_piece_text, sizeof s_piece_text, index, entity->collider.piece_count, names[piece->shape]);
         return (BindingValue){.type = BIND_STRING, .as.s = s_piece_text};
     }
     case COLLIDER2D_FIELD_PIECE_SIZE:
@@ -324,7 +316,7 @@ bool Collider2dFields_RemovePiece(void)
     {
         return false;
     }
-    Collider2dFields_SelectPiece(index > 0 ? index - 1 : 0);
+    PanelShared_ChoosePieceAfterRemove(index);
     return true;
 }
 

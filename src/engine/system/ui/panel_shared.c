@@ -506,6 +506,33 @@ bool PanelShared_PrimaryOfKind(TargetKind kind, TargetRef *out)
 }
 
 // Count the SelectionSet members of `kind` in one pass (no allocation).
+// The chosen piece of whichever collider the card shows (0-based; not clamped here, see PanelShared_ChosenPiece).
+static int s_chosen_piece = 0;
+
+int PanelShared_ChosenPiece(int piece_count)
+{
+    if (piece_count <= 0)
+    {
+        return 0;
+    }
+    return (s_chosen_piece < piece_count) ? (s_chosen_piece < 0 ? 0 : s_chosen_piece) : piece_count - 1;
+}
+
+void PanelShared_ChoosePiece(int index)
+{
+    s_chosen_piece = (index < 0) ? 0 : (index >= MAX_COLLIDER_PIECES ? MAX_COLLIDER_PIECES - 1 : index);
+}
+
+void PanelShared_ChoosePieceAfterRemove(int removed)
+{
+    PanelShared_ChoosePiece(removed > 0 ? removed - 1 : 0);
+}
+
+int PanelShared_PieceText(char *buffer, size_t size, int index, int count, const char *shape)
+{
+    return snprintf(buffer, size, "Piece %d of %d: %s", index + 1, count, shape);
+}
+
 int PanelShared_CountKind(TargetKind kind)
 {
     int total = 0;

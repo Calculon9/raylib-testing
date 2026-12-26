@@ -92,6 +92,16 @@ bool MatterDebris_DeferRebuild(MatterDebrisStore *matter, EntityId id)
     matter->pending_rebuilds[matter->pending_rebuild_count++] = id;
     return true;
 }
+// Settle every object noted by MatterDebris_DeferRebuild, then clear the list. The list is read afresh each pass, as
+// `settle` may rebuild objects that note more.
+void MatterDebris_SettlePending(MatterDebrisStore *matter, void (*settle)(void *context, EntityId id), void *context)
+{
+    for (int i = 0; i < matter->pending_rebuild_count; i++)
+    {
+        settle(context, matter->pending_rebuilds[i]);
+    }
+    matter->pending_rebuild_count = 0;
+}
 bool MatterDebris_DeferFragments(MatterDebrisStore *matter, MatterGridId taken, const MatterFragmentJob *job,
                                  const void *context, size_t context_bytes)
 {

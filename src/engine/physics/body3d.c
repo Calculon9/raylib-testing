@@ -8,7 +8,7 @@ BODY 3D MODULE (implementation)
 #include <math.h>
 #include <string.h>            // memcmp (the convex store's lookups)
 #include "memory/cmemory.h"    // TryAllocateBytes / Deallocate / MemorySet (the convex store)
-#include "physics/newtonoid.h" // NEWTONOID_DEFAULT_LINE_WIDTH / NEWTONOID_MAX_LINE_WIDTH (a 2D entity's outline rules)
+#include "math/geometry.h"     // ConvexHull_2dWith / Polygon_Moments (the shared 2D polygon maths)
 
 // Whether every component of v is finite.
 static bool Vector3dIsFinite(Vector3d v)
@@ -22,87 +22,16 @@ static Basis3d DiagonalBasis(Vector3d d)
     return (Basis3d){{d.x, 0.0f, 0.0f}, {0.0f, d.y, 0.0f}, {0.0f, 0.0f, d.z}};
 }
 
-// The z of the cross product (b - a) x (c - a): > 0 when a, b, c turn counter-clockwise.
-static float Turn(Vector2d a, Vector2d b, Vector2d c)
-{
-    return ((b.x - a.x) * (c.y - a.y)) - ((b.y - a.y) * (c.x - a.x));
-}
-
 // Most points ConvexHull2d takes: every piece's outline seen from above (the whole body's outline wraps them all).
 #define HULL2D_MAX_POINTS (BODY3D_MAX_PIECES * BODY3D_MAX_OUTLINE_POINTS)
+_Static_assert(HULL2D_MAX_POINTS <= CONVEX_HULL_MAX_POINTS, "geometry.c's hull must take every body outline");
 
-// The convex hull of `count` points into `out` (counter-clockwise, no collinear corners), by the monotone chain:
-// sort the points by x (then y), build the lower hull left to right and the upper hull right to left, each time
-// dropping the last corner while it does not turn left. Returns the hull's corner count (0 for invalid input).
+// The convex hull of `count` points into `out` (counter-clockwise, no collinear corners), 0 for invalid input.
+// geometry.c's monotone chain, with the tolerances this module has always used: turns at or below 1e-9 are collinear
+// and only exact duplicates merge.
 static int ConvexHull2d(const Vector2d *points, int count, Vector2d *out)
 {
-    if (count < 3 || count > HULL2D_MAX_POINTS)
-    {
-        return 0;
-    }
-    Vector2d sorted[HULL2D_MAX_POINTS];
-    for (int i = 0; i < count; i++)
-    {
-        // Insertion sort: a few dozen points at most in practice.
-        Vector2d p = points[i];
-        int j = i;
-        while (j > 0 && (sorted[j - 1].x > p.x || (sorted[j - 1].x == p.x && sorted[j - 1].y > p.y)))
-        {
-            sorted[j] = sorted[j - 1];
-            j--;
-        }
-        sorted[j] = p;
-    }
-    Vector2d hull[2 * HULL2D_MAX_POINTS];
-    int k = 0;
-    for (int i = 0; i < count; i++) // Lower hull
-    {
-        while (k >= 2 && Turn(hull[k - 2], hull[k - 1], sorted[i]) <= 1e-9f)
-        {
-            k--;
-        }
-        hull[k++] = sorted[i];
-    }
-    for (int i = count - 2, lower = k + 1; i >= 0; i--) // Upper hull
-    {
-        while (k >= lower && Turn(hull[k - 2], hull[k - 1], sorted[i]) <= 1e-9f)
-        {
-            k--;
-        }
-        hull[k++] = sorted[i];
-    }
-    k--; // The last point repeats the first
-    for (int i = 0; i < k; i++)
-    {
-        out[i] = hull[i];
-    }
-    return (k >= 3) ? k : 0;
-}
-
-// The area integrals of a counter-clockwise polygon about the origin, summed over its edges (each edge with the origin
-// is a triangle of signed area cross / 2): the area, the first moments (for the centroid) and the second moments
-// sum_x2 = integral of x^2, sum_y2 = of y^2, sum_xy = of x y over the area.
-typedef struct PolygonMoments
-{
-    float area, first_x, first_y, sum_x2, sum_y2, sum_xy;
-} PolygonMoments;
-
-static PolygonMoments PolygonMomentsOf(const Vector2d *p, int count)
-{
-    PolygonMoments m = {0};
-    for (int i = 0; i < count; i++)
-    {
-        Vector2d a = p[i];
-        Vector2d b = p[(i + 1) % count];
-        float cross = (a.x * b.y) - (b.x * a.y);
-        m.area += cross * 0.5f;
-        m.first_x += (a.x + b.x) * cross / 6.0f;
-        m.first_y += (a.y + b.y) * cross / 6.0f;
-        m.sum_x2 += ((a.x * a.x) + (a.x * b.x) + (b.x * b.x)) * cross / 12.0f;
-        m.sum_y2 += ((a.y * a.y) + (a.y * b.y) + (b.y * b.y)) * cross / 12.0f;
-        m.sum_xy += ((a.x * b.y) + (2.0f * a.x * a.y) + (2.0f * b.x * b.y) + (b.x * a.y)) * cross / 24.0f;
-    }
-    return m;
+    return ConvexHull_2dWith(points, count, 1e-9f, 0.0f, out);
 }
 
 // The sum of two 3x3 matrices.
@@ -838,7 +767,7 @@ static bool PreparePiece(const Body3dPiece *in, Body3dPiece *out, float *out_vol
         }
         // The footprint's convex hull, moved so its area centroid is at 0, 0 (the piece's centre).
         out->hull_count = ConvexHull2d(in->hull_points, in->hull_count, out->hull_points);
-        PolygonMoments raw = PolygonMomentsOf(out->hull_points, out->hull_count);
+        PolygonMoments raw = Polygon_Moments(out->hull_points, out->hull_count);
         if (out->hull_count < 3 || !(raw.area > 1e-6f))
         {
             return false;
@@ -865,7 +794,7 @@ static bool PreparePiece(const Body3dPiece *in, Body3dPiece *out, float *out_vol
         // second moments Sxx = integral x^2, Syy = y^2, Sxy = x y (about its centroid) and integral z^2 over the
         // height = H^3 / 12: Ixx = Syy / A + H^2 / 12, Iyy = Sxx / A + H^2 / 12, Izz = (Sxx + Syy) / A, and the product
         // of inertia -Sxy / A between x and y (none with z: the prism is symmetric in z).
-        PolygonMoments c = PolygonMomentsOf(out->hull_points, out->hull_count);
+        PolygonMoments c = Polygon_Moments(out->hull_points, out->hull_count);
         const float height = 2.0f * h.z;
         const float cap = height * height / 12.0f;
         const float ixx = (c.sum_y2 / c.area) + cap;
@@ -981,8 +910,8 @@ static bool MakeBody(const Body3dParams *params, Body3d *out, Vector3d *out_cent
     // A 2D entity's defaults when not given: full gravity, the default outline (a non-finite value also gives them).
     body.gravity_scale = (params->has_gravity_scale && isfinite(params->gravity_scale)) ? params->gravity_scale : 1.0f;
     body.line_width = (params->has_line_width && isfinite(params->line_width))
-                          ? fminf(fmaxf(params->line_width, 0.0f), NEWTONOID_MAX_LINE_WIDTH)
-                          : NEWTONOID_DEFAULT_LINE_WIDTH;
+                          ? fminf(fmaxf(params->line_width, 0.0f), OUTLINE_MAX_LINE_WIDTH)
+                          : OUTLINE_DEFAULT_LINE_WIDTH;
     body.mass = m;
 
     // Mass properties: zero mass is a static body (zero inverses).

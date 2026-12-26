@@ -283,7 +283,7 @@ static int WakeHost_SleeperKind(void *user, EntityId id)
 // was not asleep or no longer resolves.
 static bool WakeHost_Wake(void *user, EntityId id, bool loud)
 {
-    Newtonoid2d *entity = (Newtonoid2d *)World2d_GetBody((World2d *)user, id);
+    Newtonoid2d *entity = World2d_GetBody((World2d *)user, id);
     if (!entity || !(entity->status_flags & ENTITY_STATUS_FLAG_SLEEPING))
         return false;
     if (loud)
@@ -297,7 +297,7 @@ static bool WakeHost_Wake(void *user, EntityId id, bool loud)
 static void WakeHost_HoldSleep(void *user, EntityId id)
 {
     World2d *world = (World2d *)user;
-    Newtonoid_HoldSleep((Newtonoid2d *)World2d_GetBody(world, id), world->contact_persist.dt);
+    Newtonoid_HoldSleep(World2d_GetBody(world, id), world->contact_persist.dt);
 }
 
 // Wake-pass host callback: are the two bodies still touching, or within the sleep-inhibit depth (0.05) of it?
@@ -306,7 +306,7 @@ static void WakeHost_HoldSleep(void *user, EntityId id)
 static bool WakeHost_StillAdjacent(void *user, EntityId a, EntityId b)
 {
     World2d *world = (World2d *)user;
-    return World2d_CheckAdjacencySat((Newtonoid2d *)World2d_GetBody(world, a), (Newtonoid2d *)World2d_GetBody(world, b),
+    return World2d_CheckAdjacencySat(World2d_GetBody(world, a), World2d_GetBody(world, b),
                                  world->contact_cache.config.sleep_inhibit_depth);
 }
 

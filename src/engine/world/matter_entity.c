@@ -439,10 +439,7 @@ bool MatterEntity_BakeToPieces(EntityId id)
     {
         return false;
     }
-    matter = EntityRegistry_GetMatter(id); // Fetched again: reshaping may have moved the component store
-    const MatterGridId grid = matter->grid;
-    EntityRegistry_RemoveMatter(id);
-    MatterGrid_Release(grid);
+    MatterBreak_DropMatter(id);
     return true;
 }
 
@@ -748,10 +745,9 @@ void MatterEntity_FinishPending(struct World2d *world)
 // kept the survivors as one group).
 static void SettleAfterBreak(struct World2d *world, EntityId id)
 {
-    const MatterComponent *matter = EntityRegistry_GetMatter(id);
-    MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    MatterGrid *grid = MatterBreak_GridToSettle(id);
     Newtonoid2d *entity = grid ? MatterEntity_Get(id, NULL) : NULL;
-    if (!entity || grid->solid_count <= 0)
+    if (!entity)
     {
         return; // Gone since (deleted, or broken to nothing and waiting for its deletion)
     }
@@ -762,18 +758,19 @@ static void SettleAfterBreak(struct World2d *world, EntityId id)
     }
 }
 
+// MatterDebris_SettlePending's step for 2D: settle one entity of the world passed as the context.
+static void SettleEntity(void *context, EntityId id)
+{
+    SettleAfterBreak((struct World2d *)context, id);
+}
+
 void MatterEntity_RebuildPending(struct World2d *world)
 {
     MatterDebrisStore *store = MatterDebris_ForWorld(world, false);
-    if (!store)
+    if (store)
     {
-        return;
+        MatterDebris_SettlePending(store, SettleEntity, world);
     }
-    for (int i = 0; i < store->pending_rebuild_count; i++)
-    {
-        SettleAfterBreak(world, store->pending_rebuilds[i]);
-    }
-    store->pending_rebuild_count = 0;
 }
 
 int MatterEntity_RemoveInRadius(struct World2d *world, EntityId id, Vector2d centre, float radius, Vector2d outward,
@@ -868,16 +865,8 @@ bool MatterEntity_SetCellSize(EntityId id, float cell_size)
         return false;
     }
     // The new grid replaces the old in the component and the entity is rebuilt; a refused rebuild puts the old back.
-    const MatterGridId previous = matter->grid;
-    matter->grid = resampled;
-    if (!MatterEntity_Rebuild(world, entity))
-    {
-        matter->grid = previous;
-        MatterGrid_Release(resampled);
-        return false;
-    }
-    MatterGrid_Release(previous);
-    return true;
+    const MatterGridId previous = MatterBreak_SwapGrid(matter, resampled);
+    return MatterBreak_FinishSwap(matter, previous, resampled, MatterEntity_Rebuild(world, entity));
 }
 
 void MatterEntity_SurfaceAt(const Newtonoid2d *entity, Vector2d point, float *out_grip, float *out_bounce)

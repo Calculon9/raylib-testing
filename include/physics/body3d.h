@@ -190,7 +190,7 @@ typedef struct Body3d
     ColourRgba line_colour;
     float emissive;             // Glow (0 .. NEWTONOID_MAX_EMISSIVE): above 0 it is drawn unlit, in its own colours
     float gravity_scale;        // How strongly its world's gravity pulls it (1 normal, 0 none, negative reversed), as a 2D entity's
-    float line_width;           // Its outline width in window pixels (0 .. NEWTONOID_MAX_LINE_WIDTH), as a 2D entity's
+    float line_width;           // Its outline width in window pixels (0 .. OUTLINE_MAX_LINE_WIDTH), as a 2D entity's
     // While `placed`, its pieces collide and draw at `placements` (set each frame by the mesh animation system for a body
     // whose pieces follow its mesh's segments) instead of their rest offsets and orientations. Its mass properties stay
     // those of the rest pose. A new or remade body is not placed until the next frame places it.

@@ -80,7 +80,7 @@ typedef struct Newtonoid2d
     Vector2d parent_offset;   // Relative to parent (only used for child entities)
     ColourRgba line_colour;  // Outline color
     ColourRgba fill_colour;  // Fill color
-    float line_width;        // Outline width in screen pixels (NEWTONOID_DEFAULT_LINE_WIDTH; 0 = no outline)
+    float line_width;        // Outline width in screen pixels (OUTLINE_DEFAULT_LINE_WIDTH; 0 = no outline)
     float emissive;          // Brightness the body gives off whatever the light (0 = lit as usual; 1 = its own colours;
                              // up to NEWTONOID_MAX_EMISSIVE, brighter, which bloom spreads). See DrawEntityBody.
     ShapeType shape_type;    // Shape classification for collision algorithms
@@ -169,10 +169,7 @@ Newtonoid2d CreateNewtonoid2d_Primitive(ShapeType shape_type, NewtonoidPrimitive
 void Newtonoid_RebuildGeometry(Newtonoid2d *object);
 void Newtonoid_SyncRotation(Newtonoid2d *object);
 
-// Outline width (Newtonoid2d.line_width), in screen pixels: the default hairline and the widest allowed.
-#define NEWTONOID_DEFAULT_LINE_WIDTH 2.0f
-#define NEWTONOID_MAX_LINE_WIDTH 32.0f
-// Clamp an outline width into [0, NEWTONOID_MAX_LINE_WIDTH]; a non-finite value gives the default.
+// Clamp an outline width into [0, OUTLINE_MAX_LINE_WIDTH]; a non-finite value gives the default.
 float Newtonoid_ClampLineWidth(float line_width);
 // Emissive brightness (Newtonoid2d.emissive): 0 (off, the default) up to this (twice its own colours).
 #define NEWTONOID_MAX_EMISSIVE 2.0f
@@ -206,7 +203,6 @@ void Newtonoid_Wake(Newtonoid2d *entity);
 void Newtonoid_WakeQuiet(Newtonoid2d *entity);
 // Sleep-onset hold: clamp an awake body's sleep timer just short of sleeping (one step of slack at dt).
 void Newtonoid_HoldSleep(Newtonoid2d *entity, float dt);
-// Matrix2x2 FindBoxedCoords(DArray vertices);
-// Vector2d GetObjectCentre(Surface2d object_surface);
+
 
 #endif

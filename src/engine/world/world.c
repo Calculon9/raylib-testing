@@ -154,7 +154,7 @@ static void DetectSolidCellContacts(World2d *world, const CellOccupancy *occupan
             if (obj_id < 1)
                 continue;
 
-            Newtonoid2d *entity = (Newtonoid2d *)World2d_GetBody(world, obj_id);
+            Newtonoid2d *entity = World2d_GetBody(world, obj_id);
             if (!entity || !EntityIsEligbleForSpatialMap(entity))
                 continue;
 
@@ -568,7 +568,7 @@ void World2d_Update(World2d *world, float delta_time)
         }
 
         // Resolve the parent through the generation-checked global slot map.
-        Newtonoid2d *parent = (Newtonoid2d *)World2d_GetBody(world, child->parent_id);
+        Newtonoid2d *parent = World2d_GetBody(world, child->parent_id);
         if (!parent)
         {
             child->parent_id = INVALID_ENTITY_ID;
@@ -788,19 +788,6 @@ void World2d_Update(World2d *world, float delta_time)
 // otherwise we won't detect collisions until the objects are already overlapping significantly, which can cause tunneling issues where fast moving objects pass through each other without detecting a collision.
 // Surface2d snapped_aabb = CalculateSnappedAABB(space->basis, object->surface, object->anchor_position);
 
-// void UpdateObjectsAndGrid(Collection *polygonoids, float delta_time)
-// {
-//    Polygonoid *pts = (Polygonoid *)polygonoids->items;
-
-//    if (polygonoids->count < 1)
-//       return;
-
-//    for (size_t i = 0; i < polygonoids->count; i++)
-//    {
-//       // NO COPYING. Point directly to the source in the heap.
-//       CalculateVectors(&pts[i].newtonian_properties, delta_time);
-//    }
-// }
 
 // World CalculateFieldLines(Field field);
 // World InitialiseFieldCells(Field field);

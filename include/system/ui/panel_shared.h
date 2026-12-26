@@ -119,6 +119,17 @@ bool PanelShared_PrimaryOfKind(TargetKind kind, TargetRef *out);
 
 // Number of SelectionSet members of `kind`.
 int PanelShared_CountKind(TargetKind kind);
+// ---- The COLLIDER card's chosen piece, shared by the 2D and 3D field modules (one card, one chosen piece) ----------
+// The chosen piece clamped to a collider of `piece_count` pieces (0 when it has none). Clamped wherever it is read, as
+// the stored index outlives the selection it was chosen on.
+int PanelShared_ChosenPiece(int piece_count);
+// Choose piece `index` (clamped into [0, MAX_COLLIDER_PIECES - 1]); the reader clamps it again to the pieces it has.
+void PanelShared_ChoosePiece(int index);
+// After piece `removed` was taken out: choose the piece before it (or the first when it was the first).
+void PanelShared_ChoosePieceAfterRemove(int removed);
+// Write the chip text "Piece <index + 1> of <count>: <shape>" to `buffer` (snprintf contract: returns the length it
+// wanted, so the caller can append to it while it fits).
+int PanelShared_PieceText(char *buffer, size_t size, int index, int count, const char *shape);
 
 // Everything a markup-driven panel needs to go from a markup file to a mounted view host.
 typedef struct PanelMarkupDesc

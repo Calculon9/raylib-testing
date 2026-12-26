@@ -116,6 +116,20 @@ Vector2d Polygon_AreaCentroid(const Vector2d *vertices, int vertex_count);
 // Convex hull of a point set (Andrew's monotone chain). Writes counter-clockwise vertices with duplicate and
 // collinear points removed to out_hull (capacity >= point_count) and returns the count. Returns 0 on invalid input.
 int ConvexHull_2d(const Vector2d *points, int point_count, Vector2d *out_hull);
+// Most points ConvexHull_2dWith takes (the 3D body's outlines seen from above exceed MAX_SHAPE_VERTICES).
+#define CONVEX_HULL_MAX_POINTS 256
+// The same hull with caller-chosen tolerances: a turn whose cross product is <= cross_epsilon is dropped as
+// collinear, and points within duplicate_epsilon of the previous sorted point on both axes are merged. Takes 3 to
+// CONVEX_HULL_MAX_POINTS points; returns 0 (not 1 or 2) when the input is invalid or the hull has fewer than 3 corners.
+int ConvexHull_2dWith(const Vector2d *points, int point_count, float cross_epsilon, float duplicate_epsilon,
+                      Vector2d *out_hull);
+// The area integrals of a counter-clockwise polygon about the origin (not its centroid): the area, the first moments
+// (centroid = first / area) and the second moments sum_x2 = integral of x^2, sum_y2 = of y^2, sum_xy = of x y.
+typedef struct PolygonMoments
+{
+    float area, first_x, first_y, sum_x2, sum_y2, sum_xy;
+} PolygonMoments;
+PolygonMoments Polygon_Moments(const Vector2d *vertices, int vertex_count);
 // Clean an authored polygon into a hit-box: validates it, replaces a concave outline with its convex hull
 // (*out_was_concave reports this), winds it counter-clockwise, removes duplicate and collinear points and
 // re-centres it on its area centroid. Returns false (out untouched) for non-finite values, fewer than 3 distinct

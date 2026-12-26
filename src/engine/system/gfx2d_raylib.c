@@ -17,7 +17,7 @@
 #include "system/systems.h" // font (the default debug font)
 #include "common/log.h"     // LOG_WARN
 #include "system/shaders.h" // SHADER_PATH (the source tree's files in a debug build)
-#include "render_image_raylib.h" // RenderImage_ShaderLoaded / DiscardShader
+#include "render_batch_raylib.h" // RenderBatch_*: the shader and vertex-array loader and the SceneLight upload, shared with 3D
 
 // Convert engine types to raylib's. Kept local: nothing outside this file should need them.
 static Color ToColor(ColourRgba colour)
@@ -331,20 +331,14 @@ static float lit_cell_variety = 0.0f; // The buffered triangles' matter-cell var
 static bool LitSolids_Load(void)
 {
     lit_tried = true;
-    Shader fresh = LoadShader(LIT_SOLID_VS_PATH, LIT_SOLID_FS_PATH);
-    int world_location = RenderImage_ShaderLoaded(fresh) ? GetShaderLocationAttrib(fresh, "vertexWorld") : -1;
-    if (world_location < 0)
+    Shader fresh;
+    if (!RenderBatch_Compile(LIT_SOLID_VS_PATH, LIT_SOLID_FS_PATH, "vertexWorld", true, &fresh))
     {
-        RenderImage_DiscardShader(fresh);
         return false;
     }
-    if (lit_ready)
-    {
-        rlUnloadVertexArray(lit_vao);
-        rlUnloadVertexBuffer(lit_vbo);
-        UnloadShader(lit_shader);
-    }
+    RenderBatch_Unload(lit_ready, lit_shader, lit_vao, lit_vbo);
     lit_shader = fresh;
+    const int world_location = GetShaderLocationAttrib(lit_shader, "vertexWorld");
     static const char *const names[LIT_U_COUNT] = {"uMode", "uTowardSun", "uSunStrength", "uSunAmbient",
                                                    "uBands", "uAmbient", "uLightCount", "uLights", "uLightColours",
                                                    "uCellVariety"};
@@ -354,11 +348,7 @@ static bool LitSolids_Load(void)
     }
 
     // The vertex array: one interleaved buffer, its five attributes at the shader's locations.
-    lit_vao = rlLoadVertexArray();
-    rlEnableVertexArray(lit_vao);
-    lit_vbo = rlLoadVertexBuffer(NULL, (int)sizeof(lit_vertices), true);
-    const int stride = (int)sizeof(LitVertex);
-    const int attributes[5][4] = {
+    const RenderBatchAttribute attributes[] = {
         // location, components, type, byte offset
         {lit_shader.locs[SHADER_LOC_VERTEX_POSITION], 3, RL_FLOAT, (int)offsetof(LitVertex, x)},
         {lit_shader.locs[SHADER_LOC_VERTEX_TEXCOORD01], 2, RL_FLOAT, (int)offsetof(LitVertex, u)},
@@ -366,17 +356,8 @@ static bool LitSolids_Load(void)
         {world_location, 3, RL_FLOAT, (int)offsetof(LitVertex, world_x)},
         {lit_shader.locs[SHADER_LOC_VERTEX_NORMAL], 3, RL_FLOAT, (int)offsetof(LitVertex, normal_x)},
     };
-    for (int i = 0; i < 5; i++)
-    {
-        if (attributes[i][0] >= 0)
-        {
-            // Colours are bytes read as 0..1 (normalised); the rest are plain floats.
-            rlSetVertexAttribute((unsigned int)attributes[i][0], attributes[i][1], attributes[i][2],
-                                 attributes[i][2] == RL_UNSIGNED_BYTE, stride, attributes[i][3]);
-            rlEnableVertexAttribute((unsigned int)attributes[i][0]);
-        }
-    }
-    rlDisableVertexArray();
+    RenderBatch_BuildVertexArray(&lit_vao, &lit_vbo, (int)sizeof(lit_vertices), (int)sizeof(LitVertex), attributes,
+                                 (int)(sizeof attributes / sizeof attributes[0]));
     lit_ready = true;
     return true;
 }
@@ -412,32 +393,12 @@ static void LitSolids_Flush(void)
     rlSetUniform(lit_shader.locs[SHADER_LOC_MAP_DIFFUSE], &texture_unit, RL_SHADER_UNIFORM_INT, 1);
 
     // The lighting (light positions and colours are packed as the shader's arrays).
-    float lights[SCENE_MAX_POINT_LIGHTS][4] = {0};
-    float colours[SCENE_MAX_POINT_LIGHTS][4] = {0}; // rgb = colour x intensity, w = the light's falloff
-    int light_count = lit_light.point_count < SCENE_MAX_POINT_LIGHTS ? lit_light.point_count : SCENE_MAX_POINT_LIGHTS;
-    for (int i = 0; i < light_count; i++)
-    {
-        const ScenePointLight *point = &lit_light.points[i];
-        lights[i][0] = point->position.x;
-        lights[i][1] = point->position.y;
-        lights[i][2] = point->radius;
-        lights[i][3] = point->height;
-        colours[i][0] = point->red;
-        colours[i][1] = point->green;
-        colours[i][2] = point->blue;
-        colours[i][3] = point->falloff;
-    }
-    float toward_sun[2] = {lit_light.toward_sun.x, lit_light.toward_sun.y};
-    float ambient[3] = {lit_light.ambient_red, lit_light.ambient_green, lit_light.ambient_blue};
+    const RenderBatchLightUniforms light_uniforms = {
+        lit_uniforms[LIT_U_TOWARD_SUN], lit_uniforms[LIT_U_SUN_STRENGTH], lit_uniforms[LIT_U_SUN_AMBIENT],
+        lit_uniforms[LIT_U_BANDS],      lit_uniforms[LIT_U_AMBIENT],      lit_uniforms[LIT_U_LIGHT_COUNT],
+        lit_uniforms[LIT_U_LIGHTS],     lit_uniforms[LIT_U_LIGHT_COLOURS]};
     rlSetUniform(lit_uniforms[LIT_U_MODE], &lit_mode, RL_SHADER_UNIFORM_INT, 1);
-    rlSetUniform(lit_uniforms[LIT_U_TOWARD_SUN], toward_sun, RL_SHADER_UNIFORM_VEC2, 1);
-    rlSetUniform(lit_uniforms[LIT_U_SUN_STRENGTH], &lit_light.strength, RL_SHADER_UNIFORM_FLOAT, 1);
-    rlSetUniform(lit_uniforms[LIT_U_SUN_AMBIENT], &lit_light.ambient, RL_SHADER_UNIFORM_FLOAT, 1);
-    rlSetUniform(lit_uniforms[LIT_U_BANDS], &lit_light.shade_bands, RL_SHADER_UNIFORM_INT, 1);
-    rlSetUniform(lit_uniforms[LIT_U_AMBIENT], ambient, RL_SHADER_UNIFORM_VEC3, 1);
-    rlSetUniform(lit_uniforms[LIT_U_LIGHT_COUNT], &light_count, RL_SHADER_UNIFORM_INT, 1);
-    rlSetUniform(lit_uniforms[LIT_U_LIGHTS], lights, RL_SHADER_UNIFORM_VEC4, SCENE_MAX_POINT_LIGHTS);
-    rlSetUniform(lit_uniforms[LIT_U_LIGHT_COLOURS], colours, RL_SHADER_UNIFORM_VEC4, SCENE_MAX_POINT_LIGHTS);
+    RenderBatch_UploadSceneLight(&lit_light, &light_uniforms);
     rlSetUniform(lit_uniforms[LIT_U_CELL_VARIETY], &lit_cell_variety, RL_SHADER_UNIFORM_FLOAT, 1);
 
     // Triangles of either winding are submitted, so face culling is off for the draw.

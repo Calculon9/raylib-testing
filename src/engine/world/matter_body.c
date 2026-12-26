@@ -196,10 +196,7 @@ bool MatterBody_BakeToPieces(EntityId id)
     {
         return false;
     }
-    matter = EntityRegistry_GetMatter(id); // Fetched again: remaking may have moved the component store
-    const MatterGridId grid = matter->grid;
-    EntityRegistry_RemoveMatter(id);
-    MatterGrid_Release(grid);
+    MatterBreak_DropMatter(id);
     return true;
 }
 
@@ -222,16 +219,8 @@ bool MatterBody_SetCellSize(EntityId id, float cell_size)
         return false;
     }
     // The new grid replaces the old in the component and the body is rebuilt; a refused rebuild puts the old one back.
-    const MatterGridId previous = matter->grid;
-    matter->grid = resampled;
-    if (!MatterBody_Rebuild(body))
-    {
-        matter->grid = previous;
-        MatterGrid_Release(resampled);
-        return false;
-    }
-    MatterGrid_Release(previous);
-    return true;
+    const MatterGridId previous = MatterBreak_SwapGrid(matter, resampled);
+    return MatterBreak_FinishSwap(matter, previous, resampled, MatterBody_Rebuild(body));
 }
 
 // ---- Destruction (the rules are world/matter_break.h's; this places the pieces as bodies and particles) ------------
@@ -421,10 +410,9 @@ static bool FetchMatter(struct World2d *world, EntityId id, Body3d **out_body, M
 // After a break that left the body `id` cells: shrink its grid to them and rebuild it from them.
 static void SettleAfterBreak(EntityId id)
 {
-    const MatterComponent *matter = EntityRegistry_GetMatter(id);
-    MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
-    Body3d *body = World3d_GetBody(id, NULL);
-    if (!grid || !body || grid->solid_count <= 0)
+    MatterGrid *grid = MatterBreak_GridToSettle(id);
+    Body3d *body = grid ? World3d_GetBody(id, NULL) : NULL;
+    if (!body)
     {
         return; // Gone since (removed, or broken to nothing)
     }
@@ -435,18 +423,20 @@ static void SettleAfterBreak(EntityId id)
     }
 }
 
+// MatterDebris_SettlePending's step for 3D: settle one body (the context is unused).
+static void SettleBody(void *context, EntityId id)
+{
+    (void)context;
+    SettleAfterBreak(id);
+}
+
 void MatterBody_RebuildPending(struct World2d *world)
 {
-    MatterDebrisStore *matter = (world && world->world3d) ? &world->world3d->matter : NULL;
-    if (!matter)
+    MatterDebrisStore *store = (world && world->world3d) ? &world->world3d->matter : NULL;
+    if (store)
     {
-        return;
+        MatterDebris_SettlePending(store, SettleBody, NULL);
     }
-    for (int i = 0; i < matter->pending_rebuild_count; i++)
-    {
-        SettleAfterBreak(matter->pending_rebuilds[i]);
-    }
-    matter->pending_rebuild_count = 0;
 }
 
 int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centre, float radius, Vector3d outward, float kick,

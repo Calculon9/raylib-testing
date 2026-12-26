@@ -48,7 +48,7 @@
         .capabilities = ENTITY_CAPABILITY_NONE,                                                   \
         .constraints = ENTITY_CONSTRAINT_NONE,                                                    \
         .gravity_scale = 1.0f,                                                                    \
-        .line_width = NEWTONOID_DEFAULT_LINE_WIDTH,                                               \
+        .line_width = OUTLINE_DEFAULT_LINE_WIDTH,                                               \
         .line_colour = COLOUR_GAME_INK_RGBA,                                                      \
         .fill_colour = COLOUR_GAME_TERRACOTTA_RGBA                                                \
     }
@@ -404,11 +404,11 @@ static bool DecodeTemplate(const cJSON *root, const char *file_path, ProjectileD
     }
     // Optional "line_width" (default 1, 0 = no outline). Invalid warns and keeps the default.
     if (cJSON_GetObjectItemCaseSensitive(root, "line_width") &&
-        !ReadPrefabFloatMember(root, "line_width", 0.0, NEWTONOID_MAX_LINE_WIDTH, &result.line_width))
+        !ReadPrefabFloatMember(root, "line_width", 0.0, OUTLINE_MAX_LINE_WIDTH, &result.line_width))
     {
         LOG_WARN("Projectile template '%s': line_width must be a number from 0 to %.0f; using 1.\n", file_path,
-                 (double)NEWTONOID_MAX_LINE_WIDTH);
-        result.line_width = NEWTONOID_DEFAULT_LINE_WIDTH;
+                 (double)OUTLINE_MAX_LINE_WIDTH);
+        result.line_width = OUTLINE_DEFAULT_LINE_WIDTH;
     }
     ReadTemplateColour(root, "line_colour", file_path, &result.line_colour);
     ReadTemplateColour(root, "fill_colour", file_path, &result.fill_colour);

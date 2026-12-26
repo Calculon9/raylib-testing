@@ -810,7 +810,6 @@ void UpdateTextIO()
     {
         HandleTextCommit(G_UIState.focused_element, &tbox_io_buffers);
         ClearTextFocus(&tbox_io_buffers);
-        // Trigger physics update here! (e.g., UpdateObjectMass())
     }
 }
 

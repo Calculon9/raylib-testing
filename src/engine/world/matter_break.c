@@ -12,6 +12,7 @@ The rules moved here from the 3D matter body module unchanged, so a 3D body brea
 #include <stdint.h> // uint16_t / INT32_MAX (the floods' owners and boxes)
 
 #include "common/log.h"
+#include "entities/entity_registry.h" // The matter component (the steps both kinds share)
 #include "memory/cmemory.h"       // TryAllocateBytes / Deallocate (the break's scratch arrays)
 #include "world/matter_body.h"    // The tuning (jaggedness, looseness, fragment sizes)
 #include "world/matter_debris.h"  // MATTER_MAX_PARTICLES
@@ -1043,4 +1044,46 @@ void MatterBreak_Fragment(MatterGridId taken_id, const MatterFragmentJob *job, c
         LOG_WARN("MATTER: out of memory splitting an object; the removed matter vanishes\n");
     }
     MatterGrid_Release(taken_id);
+}
+
+// The cells of the matter object `id` that a break left it, to be trimmed and rebuilt from; NULL when it is gone since.
+MatterGrid *MatterBreak_GridToSettle(EntityId id)
+{
+    const MatterComponent *matter = EntityRegistry_GetMatter(id);
+    MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    return (grid && grid->solid_count > 0) ? grid : NULL; // Broken to nothing: it waits for its deletion instead
+}
+
+// Take the matter off object `id` once it is baked to pieces: remove its component and release its grid.
+void MatterBreak_DropMatter(EntityId id)
+{
+    const MatterComponent *matter = EntityRegistry_GetMatter(id); // Read before the removal moves the component store
+    if (!matter)
+    {
+        return;
+    }
+    const MatterGridId grid = matter->grid;
+    EntityRegistry_RemoveMatter(id);
+    MatterGrid_Release(grid);
+}
+
+// First step of a cell-size change: `replacement` becomes the component's grid; the grid it replaced is returned.
+MatterGridId MatterBreak_SwapGrid(MatterComponent *matter, MatterGridId replacement)
+{
+    const MatterGridId previous = matter->grid;
+    matter->grid = replacement;
+    return previous;
+}
+
+// Last step of a cell-size change: keep the replacement when the object rebuilt from it, else put the previous grid back.
+bool MatterBreak_FinishSwap(MatterComponent *matter, MatterGridId previous, MatterGridId replacement, bool rebuilt)
+{
+    if (!rebuilt)
+    {
+        matter->grid = previous;
+        MatterGrid_Release(replacement);
+        return false;
+    }
+    MatterGrid_Release(previous);
+    return true;
 }

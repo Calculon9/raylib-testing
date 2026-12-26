@@ -34,7 +34,7 @@ typedef enum Body3dField
     BODY3D_FIELD_LINE,     // LOOK: the edge colour
     BODY3D_FIELD_EMISSIVE, // LOOK: the glow, 0 .. NEWTONOID_MAX_EMISSIVE
     BODY3D_FIELD_GRAVITY_SCALE, // How strongly gravity pulls it (as a 2D entity's Grav. scale)
-    BODY3D_FIELD_LINE_WIDTH,    // LOOK: its outline width in pixels, 0 .. NEWTONOID_MAX_LINE_WIDTH
+    BODY3D_FIELD_LINE_WIDTH,    // LOOK: its outline width in pixels, 0 .. OUTLINE_MAX_LINE_WIDTH
     BODY3D_FIELD_PIECE,         // COLLIDER tab: which piece is chosen, and its shape ("Piece 2 of 3: box")
     BODY3D_FIELD_PIECE_SIZE,    // The chosen piece's size (as the body's Size for a single shape)
     BODY3D_FIELD_PIECE_OFFSET,  // Its centre in the body's axes, from the centre of mass

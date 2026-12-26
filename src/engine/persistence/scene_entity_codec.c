@@ -104,7 +104,7 @@ void SceneEntityCodec_Write(SceneWriteCtx *ctx, const Newtonoid2d *entity, int s
     SceneWrite_Printf(ctx, ",\"fill\":");
     SceneWrite_Colour(ctx, entity->fill_colour);
     // Line width: written only when it differs from the default, so ordinary scenes are unchanged.
-    if (entity->line_width != NEWTONOID_DEFAULT_LINE_WIDTH)
+    if (entity->line_width != OUTLINE_DEFAULT_LINE_WIDTH)
     {
         SceneWrite_Printf(ctx, ",\"line_width\":");
         SceneWrite_Float(ctx, entity->line_width);
@@ -359,7 +359,7 @@ bool SceneEntityCodec_Parse(SceneLoadCtx *ctx, const cJSON *json, SceneEntityRec
     ok = ok && SceneJson_Float(json, "sleep_timer", &out->sleep_timer, 0.0f);
     ok = ok && SceneJson_Colour(json, "line", &out->line_colour, COLOUR_LINE_DEFAULT);
     ok = ok && SceneJson_Colour(json, "fill", &out->fill_colour, COLOUR_FILL_DEFAULT);
-    ok = ok && SceneJson_Float(json, "line_width", &out->line_width, NEWTONOID_DEFAULT_LINE_WIDTH); // absent = hairline
+    ok = ok && SceneJson_Float(json, "line_width", &out->line_width, OUTLINE_DEFAULT_LINE_WIDTH); // absent = hairline
     ok = ok && SceneJson_Float(json, "emissive", &out->emissive, 0.0f); // absent = lit as usual
     ok = ok && SceneJson_Flags(json, "roles", SceneFlag_Role, ENTITY_ROLE_NEWTONOID, &roles, &unknown);
     ok = ok && SceneJson_Flags(json, "collides_with", SceneFlag_Role, ENTITY_DEFAULT_COLLISION_ROLE_MASK,

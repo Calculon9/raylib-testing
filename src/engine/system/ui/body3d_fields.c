@@ -23,9 +23,7 @@ BODY 3D FIELDS MODULE (implementation)
 // The chosen corner of the chosen convex piece (the last one dragged or typed; REMOVE CORNER removes it).
 static int s_selected_corner = 0;
 
-// The chosen piece of the selected body (the COLLIDER tab's piece chips; the footprint editor edits it). Clamped to the
-// body's pieces wherever it is read.
-static int s_selected_piece = 0;
+
 static char s_piece_text[80]; // "Piece 2 of 8: convex, follows <segment name>"
 
 // Text of the read-only fields (the query hands out a pointer into these).
@@ -87,16 +85,12 @@ static Vector3d BodySize(const Body3d *body)
 
 int Body3dFields_SelectedPiece(const Body3d *body)
 {
-    if (!body || body->piece_count <= 0)
-    {
-        return 0;
-    }
-    return (s_selected_piece < body->piece_count) ? (s_selected_piece < 0 ? 0 : s_selected_piece) : body->piece_count - 1;
+    return PanelShared_ChosenPiece(body ? body->piece_count : 0);
 }
 
 void Body3dFields_SelectPiece(int index)
 {
-    s_selected_piece = (index < 0) ? 0 : (index >= BODY3D_MAX_PIECES ? BODY3D_MAX_PIECES - 1 : index);
+    PanelShared_ChoosePiece(index);
 }
 
 BindingValue Body3dFields_Query(int key)
@@ -155,8 +149,8 @@ BindingValue Body3dFields_Query(int key)
     {
         static const char *const names[BODY3D_SHAPE_COUNT] = {"sphere", "box", "hull", "convex"};
         const int piece = Body3dFields_SelectedPiece(body);
-        const int written = snprintf(s_piece_text, sizeof s_piece_text, "Piece %d of %d: %s", piece + 1,
-                                     body->piece_count, names[body->pieces[piece].shape]);
+        const int written = PanelShared_PieceText(s_piece_text, sizeof s_piece_text, piece, body->piece_count,
+                                                  names[body->pieces[piece].shape]);
         // A piece that moves with a mesh segment names it (by its name in the mesh, or its number when unnamed).
         const MeshComponent *mesh = EntityRegistry_GetMesh(body->id);
         RenderMesh loaded;
@@ -704,7 +698,7 @@ bool Body3dFields_RemovePiece(void)
     {
         return false;
     }
-    Body3dFields_SelectPiece(index > 0 ? index - 1 : 0);
+    PanelShared_ChoosePieceAfterRemove(index);
     return true;
 }
 
@@ -840,7 +834,7 @@ bool Body3dFields_Write(int key, BindingValue value)
         return true;
     case BODY3D_FIELD_LINE_WIDTH:
         // The look only: set in place (0 hides the outline).
-        if (value.type != BIND_FLOAT || !(value.as.f >= 0.0f) || value.as.f > NEWTONOID_MAX_LINE_WIDTH)
+        if (value.type != BIND_FLOAT || !(value.as.f >= 0.0f) || value.as.f > OUTLINE_MAX_LINE_WIDTH)
         {
             return false;
         }

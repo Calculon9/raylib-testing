@@ -601,7 +601,7 @@ Vector2d CalcGeometricCentre_FromBox(Matrix2x2 box_coords)
 #define POLYGON_DUPLICATE_EPSILON 1e-5f      // Points closer than this on both axes are the same point
 #define POLYGON_MIN_AREA 1e-6f               // Smaller areas are treated as zero (degenerate polygon)
 #define POLYGON_CONCAVE_AREA_TOLERANCE 1e-4f // Relative input/hull area gap above which the input is not convex
-#define POLYGON_HULL_CHAIN_CAPACITY (2 * MAX_SHAPE_VERTICES) // Monotone chain builds lower + upper halves in one array
+
 
 // Cross product of (b - a) x (c - a): positive when a -> b -> c turns left (counter-clockwise).
 static float CrossOfThree(Vector2d a, Vector2d b, Vector2d c)
@@ -905,13 +905,12 @@ Vector2d Polygon_AreaCentroid(const Vector2d *vertices, int vertex_count)
 // Convex hull by Andrew's monotone chain: sort the points by x then y, sweep left to right building the lower
 // hull and right to left building the upper hull, popping the last point whenever it would make a clockwise
 // or collinear turn. The result winds counter-clockwise and contains no duplicate or collinear points.
-int ConvexHull_2d(const Vector2d *points, int point_count, Vector2d *out_hull)
+// ConvexHull_2d and ConvexHull_2dWith share this one implementation; they differ only in the point limit and the
+// two tolerances (see geometry.h). Input is already validated by the callers.
+static int ConvexHullChain(const Vector2d *points, int point_count, float cross_epsilon, float duplicate_epsilon,
+                           Vector2d *out_hull)
 {
-    if (!points || !out_hull || point_count < 1 || point_count > MAX_SHAPE_VERTICES)
-    {
-        return 0;
-    }
-    Vector2d sorted[MAX_SHAPE_VERTICES];
+    Vector2d sorted[CONVEX_HULL_MAX_POINTS];
     memcpy(sorted, points, (size_t)point_count * sizeof(Vector2d));
     qsort(sorted, (size_t)point_count, sizeof(Vector2d), CompareLexicographic);
     // Drop duplicates (equal points are adjacent after sorting). Compacts in place.
@@ -919,8 +918,8 @@ int ConvexHull_2d(const Vector2d *points, int point_count, Vector2d *out_hull)
     for (int i = 0; i < point_count; i++)
     {
         if (unique_count == 0 ||
-            fabsf(sorted[i].x - sorted[unique_count - 1].x) > POLYGON_DUPLICATE_EPSILON ||
-            fabsf(sorted[i].y - sorted[unique_count - 1].y) > POLYGON_DUPLICATE_EPSILON)
+            fabsf(sorted[i].x - sorted[unique_count - 1].x) > duplicate_epsilon ||
+            fabsf(sorted[i].y - sorted[unique_count - 1].y) > duplicate_epsilon)
         {
             sorted[unique_count++] = sorted[i];
         }
@@ -931,13 +930,13 @@ int ConvexHull_2d(const Vector2d *points, int point_count, Vector2d *out_hull)
         memcpy(out_hull, sorted, (size_t)unique_count * sizeof(Vector2d));
         return unique_count;
     }
-    Vector2d chain[POLYGON_HULL_CHAIN_CAPACITY];
+    Vector2d chain[2 * CONVEX_HULL_MAX_POINTS]; // Lower + upper halves share one array
     int chain_count = 0;
     // Lower hull, left to right.
     for (int i = 0; i < unique_count; i++)
     {
         while (chain_count >= 2 &&
-               CrossOfThree(chain[chain_count - 2], chain[chain_count - 1], sorted[i]) <= POLYGON_CROSS_EPSILON)
+               CrossOfThree(chain[chain_count - 2], chain[chain_count - 1], sorted[i]) <= cross_epsilon)
         {
             chain_count--;
         }
@@ -948,7 +947,7 @@ int ConvexHull_2d(const Vector2d *points, int point_count, Vector2d *out_hull)
     for (int i = unique_count - 2; i >= 0; i--)
     {
         while (chain_count >= lower_count &&
-               CrossOfThree(chain[chain_count - 2], chain[chain_count - 1], sorted[i]) <= POLYGON_CROSS_EPSILON)
+               CrossOfThree(chain[chain_count - 2], chain[chain_count - 1], sorted[i]) <= cross_epsilon)
         {
             chain_count--;
         }
@@ -957,6 +956,48 @@ int ConvexHull_2d(const Vector2d *points, int point_count, Vector2d *out_hull)
     chain_count--; // The last point repeats the first
     memcpy(out_hull, chain, (size_t)chain_count * sizeof(Vector2d));
     return chain_count;
+}
+
+// The hit-box hull: up to MAX_SHAPE_VERTICES points, the polygon tolerances, 1 or 2 points returned for degenerate input.
+int ConvexHull_2d(const Vector2d *points, int point_count, Vector2d *out_hull)
+{
+    if (!points || !out_hull || point_count < 1 || point_count > MAX_SHAPE_VERTICES)
+    {
+        return 0;
+    }
+    return ConvexHullChain(points, point_count, POLYGON_CROSS_EPSILON, POLYGON_DUPLICATE_EPSILON, out_hull);
+}
+
+// The caller-tuned hull: up to CONVEX_HULL_MAX_POINTS points, returns 0 unless the hull has at least 3 corners.
+int ConvexHull_2dWith(const Vector2d *points, int point_count, float cross_epsilon, float duplicate_epsilon,
+                      Vector2d *out_hull)
+{
+    if (!points || !out_hull || point_count < 3 || point_count > CONVEX_HULL_MAX_POINTS)
+    {
+        return 0;
+    }
+    const int corners = ConvexHullChain(points, point_count, cross_epsilon, duplicate_epsilon, out_hull);
+    return (corners >= 3) ? corners : 0;
+}
+
+// Area integrals of a counter-clockwise polygon about the origin: each edge forms a triangle with the origin of signed
+// area cross / 2, and the closed forms below integrate 1, x, y, x^2, y^2 and x y over it (exact for any simple polygon).
+PolygonMoments Polygon_Moments(const Vector2d *vertices, int vertex_count)
+{
+    PolygonMoments m = {0};
+    for (int i = 0; i < vertex_count; i++)
+    {
+        const Vector2d a = vertices[i];
+        const Vector2d b = vertices[(i + 1) % vertex_count]; // Wraps to close the polygon
+        const float cross = (a.x * b.y) - (b.x * a.y);
+        m.area += cross * 0.5f;
+        m.first_x += (a.x + b.x) * cross / 6.0f;
+        m.first_y += (a.y + b.y) * cross / 6.0f;
+        m.sum_x2 += ((a.x * a.x) + (a.x * b.x) + (b.x * b.x)) * cross / 12.0f;
+        m.sum_y2 += ((a.y * a.y) + (a.y * b.y) + (b.y * b.y)) * cross / 12.0f;
+        m.sum_xy += ((a.x * b.y) + (2.0f * a.x * a.y) + (2.0f * b.x * b.y) + (b.x * a.y)) * cross / 24.0f;
+    }
+    return m;
 }
 
 // Build a clean, centred, convex, counter-clockwise hit-box from authored points (see geometry.h).

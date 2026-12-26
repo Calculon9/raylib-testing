@@ -440,7 +440,7 @@ static EntityId MoveBodyOutOfWorld3d(World2d *source_world, World2d *destination
     {
         EntityRegistry_AttachExtrusion(object_id, &extrusion);
     }
-    Newtonoid2d *placed = (Newtonoid2d *)World2d_GetBody(destination_world, object_id);
+    Newtonoid2d *placed = World2d_GetBody(destination_world, object_id);
     if (placed)
     {
         ReapplyComponentLifecycles(placed);
@@ -496,7 +496,7 @@ EntityId World2d_MoveBody(World2d *source_world, World2d *destination_world, Ent
         return World2d_MoveBodyIntoWorld3d(source_world, destination_world, object_id, destination_coords);
     }
 
-    Newtonoid2d *source_entity = (Newtonoid2d *)World2d_GetBody(source_world, object_id);
+    Newtonoid2d *source_entity = World2d_GetBody(source_world, object_id);
     if (!source_entity)
     {
         LOG_WARN("Cannot move missing entity %d between worlds.\n", object_id);

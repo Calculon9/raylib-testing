@@ -84,6 +84,19 @@ Vector3d MatterBreak_AwayFrom(Vector3d point, Vector3d centre, Vector3d outward)
 // nearest it, searched within two cells; material 1 when none is that close. Decides a hit's removal radius (hardness,
 // brittleness) and the fragments' sizes and variation.
 const Substance *MatterBreak_StruckSubstance(const MatterGrid *grid, const MatterPalette *palette, Vector3d point);
+// ---- Steps both kinds' matter edits share (matter_entity.c and matter_body.c call them in the same order) ------------
+// The cells of the matter object `id` that a break left it, to be trimmed and rebuilt from; NULL when it is gone since
+// (no matter component, or broken to nothing).
+MatterGrid *MatterBreak_GridToSettle(EntityId id);
+// Take the matter off object `id` once it is baked to pieces: remove its component and release its grid (the grid had
+// one owner). Does nothing when `id` holds no matter.
+void MatterBreak_DropMatter(EntityId id);
+// First step of a cell-size change: `replacement` (a freshly resampled grid) becomes the component's grid. Returns the
+// grid it replaced, which the caller passes to MatterBreak_FinishSwap once the object has been rebuilt from it.
+MatterGridId MatterBreak_SwapGrid(MatterComponent *matter, MatterGridId replacement);
+// Last step: when `rebuilt` the previous grid is released and true returned; otherwise the previous grid is put back,
+// the replacement released and false returned (the object keeps its old cells).
+bool MatterBreak_FinishSwap(MatterComponent *matter, MatterGridId previous, MatterGridId replacement, bool rebuilt);
 
 // Apply a break to `grid` (see the module comment): centre `centre` and `radius` in the grid's frame, by the materials'
 // substances in `palette`, `severity` (>= 0) and `seed`. `radius` is the reach in the struck substance

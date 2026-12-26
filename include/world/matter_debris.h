@@ -109,6 +109,9 @@ void MatterDebris_PushBody(MatterDebrisStore *matter, EntityId id);
 // it is noted (the caller then leaves the rebuild for later); false when rebuilds are not deferred or the list is full
 // (the caller rebuilds it now).
 bool MatterDebris_DeferRebuild(MatterDebrisStore *matter, EntityId id);
+// The deferred rebuilds' turn: calls `settle(context, id)` for each noted object in the order noted, then clears the list
+// (MatterEntity_RebuildPending and MatterBody_RebuildPending each pass their own settle step).
+void MatterDebris_SettlePending(MatterDebrisStore *matter, void (*settle)(void *context, EntityId id), void *context);
 // Move the particles on by `dt` seconds under `gravity` (world-local units per second squared): they fall, bounce on the
 // floor (z = half their size) keeping 0.4 of their vertical and 0.7 of their horizontal speed, age, and are dropped at the
 // end of their life. They collide with nothing else, by design.

@@ -635,7 +635,7 @@ static bool CellDeleteAllowed(World2d *world, int cell_index, int lattice_x, int
         {
             if (occupant_ids[k] < 1)
                 continue;
-            Newtonoid2d *occupant = (Newtonoid2d *)World2d_GetBody(world, occupant_ids[k]);
+            Newtonoid2d *occupant = World2d_GetBody(world, occupant_ids[k]);
             if (occupant && GetIndexFromCoords(space, occupant->anchor_position) == cell_index)
             {
                 LOG_INFO("Refused CMD_DELETE_CELL: world #%u lattice=(%d,%d) contains entity id=%d.\n",
