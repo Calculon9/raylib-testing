@@ -7,7 +7,7 @@
  * runs the solver over them and is the ONLY place that writes the results back to entities.
  *
  **********************************************************************************************/
-#include "world/world_internal.h"
+#include "world/world2d_internal.h"
 #include "world/container_correction.h"
 #include "world/contact_point.h"
 #include "system/entities/damage_system.h"
@@ -99,7 +99,7 @@ void World2d_EmitStaticContact(World2d *world, Newtonoid2d *entity, ContactKind 
         world->contact_cache.stats.dropped++;
         return;
     }
-    const Newtonoid2d *container = &world->grid_space.object;
+    const Newtonoid2d *container = &world->base.grid_space.object;
     ContactInput in = {0};
     in.id_a = entity->id;
     in.id_b = INVALID_ENTITY_ID;
@@ -135,7 +135,7 @@ Vector2d StaticContactPoint(const Newtonoid2d *entity, const Vector2d *vertices,
 static bool IsContainerBody(const World2d *world, const Newtonoid2d *entity)
 {
     return (entity->status_flags & ENTITY_STATUS_FLAG_ALIVE) && !(entity->roles & ENTITY_ROLE_EFFECT) &&
-           entity->parent_id == world->grid_space.object.id;
+           entity->parent_id == world->base.grid_space.object.id;
 }
 
 // DETECT the container walls. The legal region is the grid rectangle in space-local units; each penetrated
@@ -144,8 +144,8 @@ static bool IsContainerBody(const World2d *world, const Newtonoid2d *entity)
 // entities actually penetrating a wall.
 void World2d_DetectContainerContacts(World2d *world)
 {
-    const Newtonoid2d *container = &world->grid_space.object;
-    const Space2d *space = &world->grid_space.space;
+    const Newtonoid2d *container = &world->base.grid_space.object;
+    const Space2d *space = &world->base.grid_space.space;
     Vector2d grid_min = space->grid_origin;
     Vector2d grid_max = {space->grid_origin.x + (float)space->columns, space->grid_origin.y + (float)space->rows};
 
@@ -192,8 +192,8 @@ void World2d_DetectContainerContacts(World2d *world)
 // only covers an axis with no detected contact and oversized bodies. No impulse is applied.
 void World2d_ClampBodiesToContainer(World2d *world)
 {
-    const Newtonoid2d *container = &world->grid_space.object;
-    const Space2d *space = &world->grid_space.space;
+    const Newtonoid2d *container = &world->base.grid_space.object;
+    const Space2d *space = &world->base.grid_space.space;
     Vector2d grid_min = space->grid_origin;
     Vector2d grid_max = {space->grid_origin.x + (float)space->columns, space->grid_origin.y + (float)space->rows};
 
@@ -387,7 +387,7 @@ void World2d_SolveContacts(World2d *world, float dt)
         ContactCache_MakeSleepersStatic(cache);
         ContactCache_RefreshEffectiveMass(cache);
 
-        const Space2d *space = &world->grid_space.space;
+        const Space2d *space = &world->base.grid_space.space;
         ContactCache_Sort(cache, space->grid_origin.y, space->grid_origin.y + (float)space->rows);
         ContactSolver_WarmStart(cache);
         ContactSolver_VelocityIterations(cache);

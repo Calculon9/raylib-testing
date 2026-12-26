@@ -11,7 +11,7 @@
 #include "system/ui_system.h"
 #include "system/draw_primitives.h"
 #include "world/world.h"
-#include "world/world_internal.h"
+#include "world/world2d_internal.h"
 #include "world/universe.h"
 #include "world/target_resolver.h" // Target_PickWorldAtPixel
 #include "entities/entity_registry.h"
@@ -583,7 +583,7 @@ void Diagnostics_UpdateSnapshot(void)
     bool cursor_in_game_viewport = ViewportRegion_ContainsPixel(&game_viewport, pixel);
 
     // What is under the pointer: the shared pick (a raised 3D world where it is drawn), so the dashboard agrees with hover.
-    Vector2d ground_point = ResolvePixelToWorldFrame(&G_Universe.root_world, pixel);
+    Vector2d ground_point = ResolvePixelToWorldFrame(&G_Universe.root_world.base, pixel);
     PointerPick pick;
     Target_PickWorldAtPixel(&G_Universe, ground_point, pixel, &pick);
     Vector2d parent_local = pick.root_point;
@@ -602,7 +602,7 @@ void Diagnostics_UpdateSnapshot(void)
     Vector2d child_local = ZERO_VECTOR_2D;
     int world_cell_index = -1;
 
-    World2d *world = (target_world_id != INVALID_ENTITY_ID) ? Universe_GetWorldById(&G_Universe, target_world_id) : NULL;
+    World *world = (target_world_id != INVALID_ENTITY_ID) ? Universe_GetWorldById(&G_Universe, target_world_id) : NULL;
     if (world)
     {
         has_child_local = true;

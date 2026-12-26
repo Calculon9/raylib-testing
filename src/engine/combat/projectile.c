@@ -8,8 +8,10 @@
 #include "combat/projectile.h"
 #include "common/common.h"
 #include "entities/entity_registry.h"
+#include "world/world2d.h"
+#include "world/world3d.h"
 #include "world/world.h"
-#include "world/world_internal.h"
+#include "world/world2d_internal.h"
 
 #define PROJECTILE_MUZZLE_GAP 0.15f
 
@@ -82,7 +84,7 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
                                 definition->line_colour, definition->fill_colour);
     projectile.status_flags &= ~definition->status_clear; // template "visible" / "selectable": false
 
-    EntityId projectile_id = World2d_AddBody(world, &projectile, world->grid_space.object.id);
+    EntityId projectile_id = World2d_AddBody(world, &projectile, world->base.grid_space.object.id);
     if (projectile_id == INVALID_ENTITY_ID)
     {
         ClearLArray(&projectile.surface.surface_vectors);

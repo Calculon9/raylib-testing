@@ -663,7 +663,7 @@ static inline bool ContactCache_Add(ContactCache *c, const ContactInput *in)
 }
 
 // Closing speed along n and sliding speed along t of A relative to B at the contact point. Inline because both
-// the solver (world_contact_solver.c) and the wake pass (world_sleep_wake.c) use it per contact.
+// the solver (world2d_contact_solver.c) and the wake pass (world2d_sleep_wake.c) use it per contact.
 static inline void ContactSolver_RelativeSpeeds(const SolverBody *a, const SolverBody *b, const SolverContact *k,
                                                 float *closing, float *sliding)
 {
@@ -674,7 +674,7 @@ static inline void ContactSolver_RelativeSpeeds(const SolverBody *a, const Solve
 }
 
 //----------------------------------------------------------------------------------
-// Solve (world/world_contact_solver.c): once per frame over the whole cache, so these are plain functions
+// Solve (world/world2d_contact_solver.c): once per frame over the whole cache, so these are plain functions
 //----------------------------------------------------------------------------------
 
 // Fill order[] with the bottom-up solve order (radix sort on contact height; see the definition).

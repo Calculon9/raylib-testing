@@ -14,7 +14,7 @@ UNIVERSE RENDERER MODULE
 #include "ui/cfont.h"
 #include "world/universe_renderer.h"
 #include "world/world_renderer3d.h"   // The 3D view (UniverseRenderer3d_DrawWorlds)
-#include "world/world_internal.h"     // ResolveWorldToPixelMatrix, ResolveWorldHeightColumn
+#include "world/world2d_internal.h"     // ResolveWorldToPixelMatrix, ResolveWorldHeightColumn
 #include "world/lighting.h"           // Lighting_ResolveForWorld
 #include "editor/geometry_editor.h"   // GeometryEditor_DrawHandles
 #include "editor/transform_gizmo.h"  // TransformGizmo_Draw
@@ -163,11 +163,11 @@ static void DrawUniverseWorlds(Universe *u)
     // and its nested worlds are left out.
     EntityId draw_order[UNIVERSE_MAX_WORLDS];
     int draw_count = Universe_GetDrawOrder(u, draw_order, UNIVERSE_MAX_WORLDS);
-    World2d *worlds[UNIVERSE_MAX_WORLDS];
+    World *worlds[UNIVERSE_MAX_WORLDS];
     int world_count = 0;
     for (int i = 0; i < draw_count; i++)
     {
-        World2d *w = Universe_GetWorldById(u, draw_order[i]);
+        World *w = Universe_GetWorldById(u, draw_order[i]);
         if (w && Universe_IsWorldVisible(u, w))
         {
             worlds[world_count++] = w;
@@ -183,11 +183,11 @@ static void DrawUniverseWorlds(Universe *u)
 
     // Pass 2: the entities, the root world's (in the global style; its local space is universe space) first.
     PostFX_SelectWorldStyle(WORLD_STYLE_INHERIT);
-    Matrix3x3 universe_to_pixel_mtx = ResolveWorldToPixelMatrix(&u->root_world, &u->camera);
-    SceneLight root_light = Lighting_ResolveForWorld(u, &u->root_world);
+    Matrix3x3 universe_to_pixel_mtx = ResolveWorldToPixelMatrix(&u->root_world.base, &u->camera);
+    SceneLight root_light = Lighting_ResolveForWorld(u, &u->root_world.base);
     root_light.shade_bands = PostFX_ActiveCelBands(); // Cel shading effect (0 = smooth)
-    DrawNewtonoids(&u->root_world.objects, universe_to_pixel_mtx, ResolveWorldHeightColumn(&u->root_world, &u->camera), &root_light);
-    GeometryEditor_DrawHandles(&u->root_world, &u->camera);
+    DrawNewtonoids(&u->root_world.objects, universe_to_pixel_mtx, ResolveWorldHeightColumn(&u->root_world.base, &u->camera), &root_light);
+    GeometryEditor_DrawHandles(&u->root_world.base, &u->camera);
     for (int i = 0; i < world_count; i++)
     {
         PostFX_SelectWorldStyle(Universe_ResolveWorldStyle(u, worlds[i]));
@@ -313,9 +313,9 @@ static void FillShadowRegion(const Vector2d *region, int count, void *context)
     }
 }
 // The ambience of a drawn world, or NULL when it has none (or is not drawn).
-static const AmbienceComponent *DrawnWorldAmbience(Universe *u, World2d *world)
+static const AmbienceComponent *DrawnWorldAmbience(Universe *u, World *world)
 {
-    if (!world || (world != &u->root_world && !Universe_IsWorldVisible(u, world)))
+    if (!world || (world != &u->root_world.base && !Universe_IsWorldVisible(u, world)))
     {
         return NULL;
     }
@@ -325,7 +325,7 @@ static const AmbienceComponent *DrawnWorldAmbience(Universe *u, World2d *world)
 // Lay a world's ambient light over its grid area in the light map (it replaces what is below: the light map is not yet
 // in its additive phase). The area is the world's grid extent, drawn through its own matrix, so it follows the world's
 // placement, rotation, shear and the tilted camera.
-static void DrawWorldAmbience(Universe *u, World2d *world, const AmbienceComponent *ambience)
+static void DrawWorldAmbience(Universe *u, World *world, const AmbienceComponent *ambience)
 {
     Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(world, &u->camera);
     Vector2d low = world->grid_space.space.frame.local_min;
@@ -354,7 +354,7 @@ static bool ScanLighting(Universe *u, EntityId draw_order[UNIVERSE_MAX_WORLDS], 
     const int draw_count = Universe_GetDrawOrder(u, draw_order, UNIVERSE_MAX_WORLDS);
     *out_draw_count = draw_count;
 
-    const AmbienceComponent *root_ambience = DrawnWorldAmbience(u, &u->root_world);
+    const AmbienceComponent *root_ambience = DrawnWorldAmbience(u, &u->root_world.base);
     *out_root_ambience = root_ambience;
     bool any_dark = root_ambience && root_ambience->darkness > 0.0f;
     for (int i = 0; !any_dark && i < draw_count; i++)
@@ -372,8 +372,8 @@ static bool ScanLighting(Universe *u, EntityId draw_order[UNIVERSE_MAX_WORLDS], 
         {
             continue;
         }
-        World2d *world = Universe_GetWorldById(u, EntityRegistry_GetEntityWorldId(light_ids[i]));
-        if (!world || (world != &u->root_world && !Universe_IsWorldVisible(u, world)))
+        World *world = Universe_GetWorldById(u, EntityRegistry_GetEntityWorldId(light_ids[i]));
+        if (!world || (world != &u->root_world.base && !Universe_IsWorldVisible(u, world)))
         {
             continue;
         }
@@ -417,7 +417,7 @@ void UniverseRenderer_DrawLighting(Universe *u)
     // Each nested world's own ambience over its area, in draw order (parents before children).
     for (int i = 0; i < draw_count; i++)
     {
-        World2d *world = Universe_GetWorldById(u, draw_order[i]);
+        World *world = Universe_GetWorldById(u, draw_order[i]);
         const AmbienceComponent *ambience = DrawnWorldAmbience(u, world);
         if (ambience)
         {
@@ -430,7 +430,7 @@ void UniverseRenderer_DrawLighting(Universe *u)
     LightMap_BeginLights();
     for (int i = 0; i < drawn_lights; i++)
     {
-        World2d *world = Universe_GetWorldById(u, EntityRegistry_GetEntityWorldId(light_ids[i]));
+        World *world = Universe_GetWorldById(u, EntityRegistry_GetEntityWorldId(light_ids[i]));
         Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(world, &u->camera);
         Vector2d centre = EntityRegistry_GetEntity(light_ids[i])->anchor_position;
         const LightComponent *light = EntityRegistry_GetLight(light_ids[i]);
@@ -468,7 +468,7 @@ void UniverseRenderer_Draw(Universe *universe, CameraViewBox camera_view, Matrix
     // carry its own; unset (the default, and every older scene) they follow the UI palette.
     LightMap_ClearMasks(); // The walls drawn below add this frame's masks (UniverseRenderer_DrawLighting uses them)
     UIWorldColours world_colours = UIPalette_GetWorldColours(NULL);
-    const GridSpace2d *root_grid = &universe->root_world.grid_space;
+    const GridSpace2d *root_grid = &universe->root_world.base.grid_space;
     if (root_grid->colour_fill.a > 0)
     {
         world_colours.background = root_grid->colour_fill;

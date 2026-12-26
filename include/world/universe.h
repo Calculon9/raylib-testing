@@ -2,7 +2,7 @@
 *
 UNIVERSE MODULE
 *
-A Universe is the top-level container for all World2d instances, analogous to a root
+A Universe is the top-level container for all worlds (2D and 3D), analogous to a root
 UIElement in the UI system. It owns the world array, the universe-space camera offset,
 and all creation parameters for new worlds.
 *
@@ -16,6 +16,8 @@ and all creation parameters for new worlds.
 #include "math/cvectors.h"
 #include "camera/camera.h"
 #include "world/world.h"
+#include "world/world2d.h"
+#include "world/world3d.h"
 
 //----------------------------------------------------------------------------------
 // Macros and Defines
@@ -34,12 +36,23 @@ extern bool universe_grid_labels_enabled;
 //----------------------------------------------------------------------------------
 // Types and Structures Definition
 //----------------------------------------------------------------------------------
+// One nested world's storage: a 2D or a 3D container, whichever its `base.kind` says. Design: every container has the
+// kind-neutral World as its first member, so the slot is read as a World through `base` (the union's common initial
+// member) and as the typed container once the kind is known (World_As2d / World_As3d). The universe keeps ONE array
+// of slots because the array order is the draw order and the ids resolve by scanning it.
+typedef union WorldSlot
+{
+    World base;
+    World2d world_2d;
+    World3d world_3d;
+} WorldSlot;
+
 typedef struct Universe
 {
     // World container
-    World2d worlds[UNIVERSE_MAX_WORLDS];
+    WorldSlot worlds[UNIVERSE_MAX_WORLDS]; // Nested worlds in draw order; each slot holds a 2D or a 3D container
     int world_count;
-    World2d root_world; // Spans the whole universe; holds objects not owned by any nested world.
+    World2d root_world; // Spans the whole universe; holds objects not owned by any nested world. Always a 2D world.
 
     // Universe-space camera (operates in world-local units)
     CameraController camera_ctrl;
@@ -77,12 +90,12 @@ void Universe_Init(Universe *u, Vector2d default_spawn, Vector2d default_new_wor
 // Scene restore support. Universe_Reset destroys every world (storage only; no EntityRegistry_Init, no wakes) and
 // rebuilds an empty root while preserving the next_* creation defaults and spawn_step.
 void Universe_Reset(Universe *u);
-// Create a nested world from a ready-made GridSpace2d: no camera marker, no starter objects, creation defaults
+// Create a nested world of `kind` from a ready-made GridSpace2d: no camera marker, no starter objects, creation defaults
 // untouched. Returns the world id (or INVALID_ENTITY_ID) and optionally the world pointer.
-EntityId Universe_CreateWorldRaw(Universe *u, const GridSpace2d *space_g, float gravity, EntityId parent_id,
-                                 World2d **out_world);
+EntityId Universe_CreateWorldRaw(Universe *u, WorldKind kind, const GridSpace2d *space_g, float gravity,
+                                 EntityId parent_id, World **out_world);
 // Override a world's grid origin and frame local_min/local_max (the loader uses it for the root world).
-void Universe_SetWorldExtents(World2d *world, Vector2d grid_origin, Vector2d local_min, Vector2d local_max);
+void Universe_SetWorldExtents(World *world, Vector2d grid_origin, Vector2d local_min, Vector2d local_max);
 
 // Why a hosted placement was refused (rules A1-A4 against every non-root ancestor, F5-F8 against the direct parent).
 typedef enum FootprintFault
@@ -118,7 +131,7 @@ bool Universe_ValidateHostedPlacement(const Universe *u, const HostedProposal *p
 bool Universe_CellIsHosted(const Universe *u, EntityId world_id, int lx, int ly);
 
 // Create a new ROOT-LEVEL world using the universe creation params at `origin_in_parent` (universe units); returns its
-// id or INVALID_ENTITY_ID on failure. With next_kind WORLD_KIND_3D the world is a 3D world (World3d_AttachToWorld),
+// id or INVALID_ENTITY_ID on failure. With next_kind WORLD_KIND_3D the world is a 3D world (World3d_Create),
 // made before its starter objects, so it gets none (they are 2D entities). Worlds are nested afterwards by dragging (Universe_ReparentWorld).
 EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba line_colour,
                             ColourRgba camera_marker_colour, Vector2d origin_in_parent);
@@ -164,7 +177,7 @@ EntityId Universe_FindWorldAt(const Universe *u, Vector2d universe_point);
 // True when the root-space point lies inside the world's grid rectangle. The point is carried into the world's own
 // local space with the true inverse of its composed local-to-root matrix, then tested half-open against the grid.
 // Optionally returns the world-local point.
-bool Universe_WorldContainsRootPoint(const World2d *world, Vector2d root_point, Vector2d *out_local);
+bool Universe_WorldContainsRootPoint(const World *world, Vector2d root_point, Vector2d *out_local);
 
 // --- World hierarchy (the parent link is the world body's parent_id; the root is depth 0) ---
 // Parent of a nested world (the root id for a root-level world); INVALID_ENTITY_ID for the root or an unknown id.
@@ -178,15 +191,15 @@ int Universe_GetDrawOrder(const Universe *u, EntityId *out_ids, int capacity);
 // Rebind the tunnel and bounds of a world and all its descendants, parents first. The root id rebinds everything.
 void Universe_RebindSubtree(Universe *u, EntityId world_id);
 // True when the world or any non-root ancestor is paused (the root's own mode is ignored).
-bool Universe_IsWorldPaused(const Universe *u, const World2d *world);
+bool Universe_IsWorldPaused(const Universe *u, const World *world);
 
 // True when world and every ancestor it is nested in have WORLD_FLAG_VISIBLE, i.e. the world is drawn. Hiding a world
 // hides everything nested inside it. The root world (no flags) is never asked: it is drawn through its entities only.
-bool Universe_IsWorldVisible(const Universe *u, const World2d *world);
+bool Universe_IsWorldVisible(const Universe *u, const World *world);
 
 // The render style a world is drawn with: its own style id, else the nearest ancestor's, else WORLD_STYLE_INHERIT (0), which
 // means the global style. See post_process.h.
-int Universe_ResolveWorldStyle(const Universe *u, const World2d *world);
+int Universe_ResolveWorldStyle(const Universe *u, const World *world);
 // Set a ROOT-LEVEL world's origin in universe space (live drag entry point); false for the root, a hosted world (moved
 // only by Universe_ReparentWorld) or a non-finite origin.
 bool Universe_SetWorldOrigin(Universe *u, EntityId world_id, Vector2d origin_in_parent);
@@ -210,9 +223,13 @@ Newtonoid2d *Universe_GetEntityByID(const Universe *u, EntityId entity_id, Entit
 // components); Universe_GetEntityByID and World3d_GetBody give the object's data.
 bool Universe_FindEntity(const Universe *u, EntityId entity_id, EntityId *world_id_out);
 // Check whether an entity pointer resolves to and is owned by the supplied world.
-bool Universe_IsEntityOwnedByWorld(const Universe *u, const World2d *world,
+bool Universe_IsEntityOwnedByWorld(const Universe *u, const World *world,
                                    const Newtonoid2d *entity);
-World2d *Universe_GetWorldById(Universe *u, EntityId world_id);
+World *Universe_GetWorldById(Universe *u, EntityId world_id);
+// The typed container of world `world_id`: the 2D container (the root world included) or the 3D container, or NULL
+// when the id is unknown or names a world of the other kind.
+World2d *Universe_GetWorld2dById(Universe *u, EntityId world_id);
+World3d *Universe_GetWorld3dById(Universe *u, EntityId world_id);
 // Id of the universe's root world (INVALID_ENTITY_ID only for a NULL universe or before Universe_Init).
 EntityId Universe_GetRootWorldId(const Universe *u);
 // True only when `id` is valid and names the root world; INVALID_ENTITY_ID is never root.
@@ -231,6 +248,6 @@ int Universe_GetWorldIndexById(const Universe *u, EntityId world_id);
 int Universe_GetWorldCount(const Universe *u);
 // Resolves a nested world loop index (0..world_count-1), else NULL. Use only for loops inside one function;
 // never store or pass the result across a deferral (compaction on delete invalidates it). Use ids otherwise.
-World2d *Universe_GetWorld(Universe *u, int index);
+World *Universe_GetWorld(Universe *u, int index);
 
 #endif

@@ -10,7 +10,7 @@ cube of matter (so a 2D and a 3D body of the same substance and cell size weigh 
 The cells are the single source of truth: MatterEntity_Rebuild derives from them, in one place,
 - the COLLIDER PIECES (custom, so they never refit to the outline): ONE convex POLYGON piece, the hull of the matter's
   extreme corners in 16 directions. Against other entities the matter collides by its CELLS (the cached collision
-  boxes of its grid's chunks, MatterGrid_ChunkBoxes, as rectangles; see world_physics.c), so its holes and dents collide
+  boxes of its grid's chunks, MatterGrid_ChunkBoxes, as rectangles; see world2d_physics.c), so its holes and dents collide
   as they are drawn. The hull serves the container walls, the world's solid cells and the broad phase;
 - the OUTLINE (the look: drawing, picking, lighting and the light map): the traced outer boundary of the cells, its
   straight runs merged, or the same 16-direction hull when the boundary needs more than MAX_SHAPE_VERTICES corners;
@@ -31,6 +31,7 @@ Every function returns whether it changed the entity and changes nothing when it
 #include "entities/entity_id.h"
 #include "math/cvectors.h" // Vector2d
 
+struct World;
 struct World2d;
 struct MatterDebrisStore;
 typedef struct Newtonoid2d Newtonoid2d;
@@ -81,9 +82,9 @@ void MatterEntity_SurfaceAt(const Newtonoid2d *entity, Vector2d point, float *ou
 // picking can test the outline first and then this.
 bool MatterEntity_HoldsPoint(const Newtonoid2d *entity, Vector2d point);
 
-// The debris store of a 2D world (World2d.matter2d), made on first use when `create` (NULL when it does not exist and
-// `create` is false, or memory runs out).
-struct MatterDebrisStore *MatterDebris_ForWorld(struct World2d *world, bool create);
+// The debris store of a world: a 3D world's (World3d.matter, made with the world), or a 2D world's (World2d.matter2d), made
+// on first use when `create` (NULL when it does not exist and `create` is false, or memory runs out).
+struct MatterDebrisStore *MatterDebris_ForWorld(struct World *world, bool create);
 
 // Knock matter off the 2D matter entity `id` of `world`: the break of world/matter_break.h with the disc of `radius`
 // round `centre` (the world's plane), in the entity's frame. The largest group of what is left stays the entity (same

@@ -4,7 +4,7 @@ TARGET RESOLVER MODULE
 *
 A small, reusable engine-level facility that answers "what is at this point?" and "describe
 this thing" for the three pickable kinds in the simulation: an entity, a world, or a cell.
-It unifies the existing entity picker (World2d_PickBody) and world picker
+It unifies the existing entity picker (World_PickBody) and world picker
 (Universe_FindWorldAt) behind one tagged value (TargetRef) so both UI and non-UI callers can
 share a single notion of a resolved target. Payloads are id/index based (not raw pointers)
 so a stored TargetRef stays stale-safe across frames.
@@ -90,7 +90,7 @@ TargetRef Target_ResolveAtPick(const Universe *u, Vector2d pixel_coords, const P
 
 // Resolve a universe-space point to whatever is under it. Entity-at-point outranks
 // world-at-point; a cell is surfaced only when the pick yields one and no entity won.
-// Reuses World2d_PickBody (entity/cell pick) and Universe_FindWorldAt (world pick).
+// Reuses World_PickBody (entity/cell pick) and Universe_FindWorldAt (world pick).
 // Returns a TARGET_KIND_NONE ref when nothing is found or `u` is NULL.
 // `universe_point` drives the universe-level "which world" pick (Universe_FindWorldAt);
 // `pixel_coords` is the raw screen pixel used to compute the per-world local point via the

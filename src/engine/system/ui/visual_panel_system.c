@@ -216,7 +216,7 @@ static void Visual_RefreshCamera(void)
     }
 
     // Visible ground box: the box the culling uses, in universe units.
-    Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(&G_Universe.root_world, &G_Universe.camera);
+    Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(&G_Universe.root_world.base, &G_Universe.camera);
     CameraViewBox box = GetViewportBoundsInSpace(&game_viewport, world_to_pixel);
     snprintf(t[VISUAL_CAM_VISIBLE_MIN], 48, "%.1f, %.1f", (double)box.origin.x, (double)box.origin.y);
     snprintf(t[VISUAL_CAM_VISIBLE_MAX], 48, "%.1f, %.1f", (double)(box.origin.x + box.dimensions.x),

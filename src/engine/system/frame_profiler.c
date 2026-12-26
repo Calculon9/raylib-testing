@@ -86,7 +86,7 @@ void FrameProfiler_FrameEnd(void)
     long present_cells = 0;
     for (int w = 0; w < G_Universe.world_count; w++)
     {
-        const DArray *cells = &G_Universe.worlds[w].grid_space.space.cells;
+        const DArray *cells = &G_Universe.worlds[w].base.grid_space.space.cells;
         const Cell *items = (const Cell *)cells->items;
         total_cells += (long)cells->count;
         for (size_t c = 0; c < cells->count; c++)

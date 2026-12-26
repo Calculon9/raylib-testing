@@ -132,7 +132,7 @@ EntityId UIState_GetContextWorldId(void);
 // whether anything at all is focused, so a clicked button does not block them.
 bool UIState_TextFieldHasFocus(void);
 // The context world itself; never NULL (the root world when the context id is the root's).
-World2d *UIState_GetContextWorld(void);
+World *UIState_GetContextWorld(void);
 
 // Active-tool state for the tool toolbar (radio-exclusive). The toolbar buttons query the active
 // tool for their pressed/unpressed visual, and setting a tool replaces the active tool.

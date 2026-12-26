@@ -1,4 +1,4 @@
-// Headless check of the 3D solver (world3d.c): builds a World2d grid by hand, adds bodies, steps and reports.
+// Headless check of the 3D solver (world3d.c): builds a World3d grid by hand, adds bodies, steps and reports.
 // Built and run by CMake/CTest (tests/CMakeLists.txt, target test_world3d_solver; see tools/run_tests.ps1). It links
 // only the 3D physics files (world3d.c, world3d_collide.c, world3d_solver.c, world3d_raycast.c, body3d.c) and their
 // small dependencies; the registry, universe and matter calls are stubbed (here and in world3d_matter_stubs.c).
@@ -10,6 +10,16 @@
 #include "physics/body3d.h"
 #include "world/world.h"
 #include "world/world3d.h"
+#include "world/universe.h" // Universe (G_Universe is stubbed here)
+
+// World3d_Destroy frees the world's grid cells, but these tests point the grid at a static array: detach it first.
+static void TestDestroyWorld(World3d *world)
+{
+    world->base.grid_space.space.cells.items = NULL;
+    world->base.grid_space.space.cells.count = 0;
+    World3d_Destroy(world);
+}
+#define World3d_Destroy TestDestroyWorld
 
 // The one grid function world3d.c uses (the real one lives in coordinate_space.c with its many dependencies).
 bool Cell_IsPresent(const Space2d *space, int cell_index)
@@ -29,7 +39,7 @@ static struct
 } s_ids[64];
 static int s_released = 0;
 Universe G_Universe;
-static World2d *s_world_for_lookup = NULL;
+static World3d *s_world_for_lookup = NULL;
 
 EntityId EntityRegistry_AllocateId(void)
 {
@@ -111,13 +121,13 @@ bool EntityRegistry_GetBody3dLocation(EntityId id, EntityId *world, int *index)
     }
     return true;
 }
-World2d *Universe_GetWorldById(Universe *u, EntityId id)
+World3d *Universe_GetWorld3dById(Universe *u, EntityId id)
 {
     (void)u;
-    return (s_world_for_lookup && s_world_for_lookup->grid_space.object.id == id) ? s_world_for_lookup : NULL;
+    return (s_world_for_lookup && s_world_for_lookup->base.grid_space.object.id == id) ? s_world_for_lookup : NULL;
 }
 
-bool Universe_IsWorldVisible(const Universe *u, const World2d *w)
+bool Universe_IsWorldVisible(const Universe *u, const World *w)
 {
     (void)u;
     (void)w;
@@ -127,7 +137,7 @@ bool Universe_IsWorldVisible(const Universe *u, const World2d *w)
 static Cell s_cells[12 * 12];
 
 // A 12 x 12 world, all cells present, with solid cells down column 8 (rows 2..9 except 6).
-static void MakeWorld(World2d *world)
+static void MakeWorld(World3d *world)
 {
     memset(world, 0, sizeof *world);
     memset(s_cells, 0, sizeof s_cells);
@@ -142,20 +152,20 @@ static void MakeWorld(World2d *world)
             s_cells[(row * 12) + 8].flags |= CELL_FLAG_SOLID;
         }
     }
-    Space2d *space = &world->grid_space.space;
+    Space2d *space = &world->base.grid_space.space;
     space->columns = 12;
     space->rows = 12;
     space->cells.items = s_cells;
     space->cells.elem_bytes = sizeof(Cell);
     space->cells.count = 144;
-    world->grid_space.object.restitution = 0.4f;
-    world->grid_space.object.friction = 0.5f;
-    world->height_gravity = 9.8f;
-    World3d_AttachToWorld(world);
+    world->base.grid_space.object.restitution = 0.4f;
+    world->base.grid_space.object.friction = 0.5f;
+    world->base.height_gravity = 9.8f;
+    World3d_InitEngine(world);
 }
 
 // Add a body (a sphere when half.y is 0).
-static int Add(World2d *world, Vector3d position, Vector3d half, Quaternion3d q, Vector3d velocity, Vector3d spin)
+static int Add(World3d *world, Vector3d position, Vector3d half, Quaternion3d q, Vector3d velocity, Vector3d spin)
 {
     Body3dParams p = {.shape = half.y > 0.0f ? BODY3D_SHAPE_BOX : BODY3D_SHAPE_SPHERE, .half_extents = half,
                       .position = position, .orientation = q, .linear_velocity = velocity, .angular_velocity = spin,
@@ -166,12 +176,12 @@ static int Add(World2d *world, Vector3d position, Vector3d half, Quaternion3d q,
         printf("  Body3d_Make refused a body\n");
         return -1;
     }
-    return World3d_AddBody(world->world3d, &body);
+    return World3d_AddBody(world, &body);
 }
 
 // Add a compound body of `count` box pieces (half extents and offsets) at `position` (Body3d_MakeInPlace: the pieces
 // land where the offsets put them), of mass `mass` (0 = static).
-static int AddBoxes(World2d *world, Vector3d position, const Vector3d *halves, const Vector3d *offsets, int count, float mass)
+static int AddBoxes(World3d *world, Vector3d position, const Vector3d *halves, const Vector3d *offsets, int count, float mass)
 {
     Body3dParams p = {.piece_count = count, .position = position, .orientation = IDENTITY_QUATERNION, .mass = mass,
                       .restitution = 0.3f, .friction = 0.5f};
@@ -186,7 +196,7 @@ static int AddBoxes(World2d *world, Vector3d position, const Vector3d *halves, c
         printf("  Body3d_MakeInPlace refused a compound\n");
         return -1;
     }
-    return World3d_AddBody(world->world3d, &body);
+    return World3d_AddBody(world, &body);
 }
 
 // The shared solid id with corner i moved to p (a new solid from the edited corners, as the editor makes one).
@@ -214,7 +224,7 @@ static Body3dParams ConvexParams(Vector3d position, const Vector3d *corners, int
 }
 
 // Run `seconds` of simulation in 60 Hz frames.
-static void Run(World2d *world, float seconds)
+static void Run(World3d *world, float seconds)
 {
     for (int f = 0; f < (int)(seconds * 60.0f); f++)
     {
@@ -239,7 +249,7 @@ static void Report(const char *label, const Body3d *b)
 
 int main(void)
 {
-    World2d world;
+    World3d world;
     const Vector3d still = {0, 0, 0};
     const Vector3d cube = {0.4f, 0.4f, 0.4f};
 
@@ -247,14 +257,14 @@ int main(void)
     MakeWorld(&world);
     Add(&world, (Vector3d){2, 2, 2}, (Vector3d){0.3f, 0, 0}, IDENTITY_QUATERNION, still, still);
     Run(&world, 4.0f);
-    Report("sphere", &World3d_Bodies(world.world3d)[0]);
-    World3d_Destroy(&world.world3d);
+    Report("sphere", &World3d_Bodies(&world)[0]);
+    World3d_Destroy(&world);
 
     printf("2. Stack of 4 cubes (half 0.4), 6 s (expect z ~0.4, 1.2, 2.0, 2.8, x y ~3):\n");
     MakeWorld(&world);
     if (getenv("K"))
     {
-        world.world3d->config.velocity_iterations = atoi(getenv("K"));
+        world.config.velocity_iterations = atoi(getenv("K"));
     }
     for (int k = 0; k < 4; k++)
     {
@@ -265,15 +275,15 @@ int main(void)
         World3d_Update(&world, 1.0f / 60.0f + 1e-6f);
         if (f % 60 == 59)
         {
-            printf("  t %.0f s: contacts %d, warm hits %d, top speed %.4f\n", (f + 1) / 60.0f, world.world3d->contacts.count,
-                   world.world3d->warm_hits, VectorMagnitude_3d(World3d_Bodies(world.world3d)[3].linear_velocity));
+            printf("  t %.0f s: contacts %d, warm hits %d, top speed %.4f\n", (f + 1) / 60.0f, world.contacts.count,
+                   world.warm_hits, VectorMagnitude_3d(World3d_Bodies(&world)[3].linear_velocity));
         }
     }
     for (int k = 0; k < 4; k++)
     {
-        Report("cube", &World3d_Bodies(world.world3d)[k]);
+        Report("cube", &World3d_Bodies(&world)[k]);
     }
-    World3d_Destroy(&world.world3d);
+    World3d_Destroy(&world);
 
     printf("2b. Two cubes, frame by frame:\n");
     MakeWorld(&world);
@@ -282,13 +292,13 @@ int main(void)
     for (int f = 0; f < 40; f++)
     {
         World3d_Update(&world, 1.0f / 60.0f + 1e-6f);
-        const World3d *w3 = world.world3d;
+        const World3d *w3 = &world;
         printf("  f %2d: contacts %2d warm %2d | low z %.4f vz %+.4f w %.4f | top z %.4f vz %+.4f w %.4f\n", f,
                w3->contacts.count, w3->warm_hits, World3d_Bodies(w3)[0].position.z, World3d_Bodies(w3)[0].linear_velocity.z,
                VectorMagnitude_3d(World3d_Bodies(w3)[0].angular_velocity), World3d_Bodies(w3)[1].position.z,
                World3d_Bodies(w3)[1].linear_velocity.z, VectorMagnitude_3d(World3d_Bodies(w3)[1].angular_velocity));
     }
-    World3d_Destroy(&world.world3d);
+    World3d_Destroy(&world);
 
     printf("2c. Pyramid of 10 cubes (4-3-2-1, half 0.4, 0.82 apart), 8 s (expect every speed ~0):\n");
     MakeWorld(&world);
@@ -302,13 +312,13 @@ int main(void)
     }
     Run(&world, 8.0f);
     float worst = 0.0f;
-    for (int i = 0; i < World3d_BodyCount(world.world3d); i++)
+    for (int i = 0; i < World3d_BodyCount(&world); i++)
     {
-        worst = fmaxf(worst, VectorMagnitude_3d(World3d_Bodies(world.world3d)[i].linear_velocity));
+        worst = fmaxf(worst, VectorMagnitude_3d(World3d_Bodies(&world)[i].linear_velocity));
     }
-    printf("  contacts %d, fastest body %.4f\n", world.world3d->contacts.count, worst);
-    Report("top cube", &World3d_Bodies(world.world3d)[9]);
-    World3d_Destroy(&world.world3d);
+    printf("  contacts %d, fastest body %.4f\n", world.contacts.count, worst);
+    Report("top cube", &World3d_Bodies(&world)[9]);
+    World3d_Destroy(&world);
 
     printf("2d. The demo world's bodies (world_system.c CreateDemoWorld3d), 8 s, timed:\n");
     MakeWorld(&world);
@@ -327,44 +337,44 @@ int main(void)
     Run(&world, 8.0f);
     double ms = 1000.0 * (double)(clock() - start) / CLOCKS_PER_SEC;
     worst = 0.0f;
-    for (int i = 0; i < World3d_BodyCount(world.world3d); i++)
+    for (int i = 0; i < World3d_BodyCount(&world); i++)
     {
-        worst = fmaxf(worst, VectorMagnitude_3d(World3d_Bodies(world.world3d)[i].linear_velocity));
-        if (World3d_Bodies(world.world3d)[i].position.z < 0.0f || World3d_Bodies(world.world3d)[i].position.x < 0.0f ||
-            World3d_Bodies(world.world3d)[i].position.x > 12.0f || World3d_Bodies(world.world3d)[i].position.y < 0.0f ||
-            World3d_Bodies(world.world3d)[i].position.y > 12.0f)
+        worst = fmaxf(worst, VectorMagnitude_3d(World3d_Bodies(&world)[i].linear_velocity));
+        if (World3d_Bodies(&world)[i].position.z < 0.0f || World3d_Bodies(&world)[i].position.x < 0.0f ||
+            World3d_Bodies(&world)[i].position.x > 12.0f || World3d_Bodies(&world)[i].position.y < 0.0f ||
+            World3d_Bodies(&world)[i].position.y > 12.0f)
         {
-            Report("ESCAPED", &World3d_Bodies(world.world3d)[i]);
+            Report("ESCAPED", &World3d_Bodies(&world)[i]);
         }
     }
     printf("  480 steps in %.1f ms; fastest body at the end %.4f\n", ms, worst);
     for (int k = 0; k < 4; k++)
     {
-        Report("stack cube", &World3d_Bodies(world.world3d)[k]);
+        Report("stack cube", &World3d_Bodies(&world)[k]);
     }
-    World3d_Destroy(&world.world3d);
+    World3d_Destroy(&world);
 
     printf("3. Tumbling plank (half 0.6 0.3 0.2) dropped spinning from z 4, 6 s (expect flat, z 0.2/0.3/0.6):\n");
     MakeWorld(&world);
     Add(&world, (Vector3d){5, 7, 4}, (Vector3d){0.6f, 0.3f, 0.2f},
         Quaternion_FromAxisAngle(VectorNormalize_3d((Vector3d){1, 1, 0}), 0.7f), (Vector3d){1, 0, 0}, (Vector3d){2, 1, 3});
     Run(&world, 6.0f);
-    Report("plank", &World3d_Bodies(world.world3d)[0]);
-    World3d_Destroy(&world.world3d);
+    Report("plank", &World3d_Bodies(&world)[0]);
+    World3d_Destroy(&world);
 
     printf("4. Sphere rolled fast at the block wall (x 8..9) along +x, 4 s (expect x < 8 - 0.3):\n");
     MakeWorld(&world);
     Add(&world, (Vector3d){4, 3.5f, 0.3f}, (Vector3d){0.3f, 0, 0}, IDENTITY_QUATERNION, (Vector3d){8, 0, 0}, still);
     Run(&world, 4.0f);
-    Report("sphere", &World3d_Bodies(world.world3d)[0]);
-    World3d_Destroy(&world.world3d);
+    Report("sphere", &World3d_Bodies(&world)[0]);
+    World3d_Destroy(&world);
 
     printf("5. Cube dropped onto the block wall top (x 8.5, z 2), 4 s (expect z ~1.4 on top):\n");
     MakeWorld(&world);
     Add(&world, (Vector3d){8.5f, 4.0f, 2.0f}, cube, IDENTITY_QUATERNION, still, still);
     Run(&world, 4.0f);
-    Report("cube", &World3d_Bodies(world.world3d)[0]);
-    World3d_Destroy(&world.world3d);
+    Report("cube", &World3d_Bodies(&world)[0]);
+    World3d_Destroy(&world);
 
     printf("7. Hull mass properties: a square hull (half 0.4 0.3, h 0.2) against the box of the same size:\n");
     {
@@ -398,25 +408,25 @@ int main(void)
         p.orientation = Quaternion_FromAxisAngle((Vector3d){1, 0, 0}, 0.9f);
         p.angular_velocity = (Vector3d){0, 2, 1};
         Body3d_Make(&p, &body);
-        World3d_AddBody(world.world3d, &body);
+        World3d_AddBody(&world, &body);
         p.orientation = IDENTITY_QUATERNION;
         p.angular_velocity = still;
         for (int k = 0; k < 3; k++)
         {
             p.position = (Vector3d){5, 5, 0.27f + 0.52f * k};
             Body3d_Make(&p, &body);
-            World3d_AddBody(world.world3d, &body);
+            World3d_AddBody(&world, &body);
         }
     }
     clock_t hull_start = clock();
     Run(&world, 6.0f);
     printf("  360 steps in %.1f ms\n", 1000.0 * (double)(clock() - hull_start) / CLOCKS_PER_SEC);
-    Report("dropped", &World3d_Bodies(world.world3d)[0]);
+    Report("dropped", &World3d_Bodies(&world)[0]);
     for (int k = 1; k < 4; k++)
     {
-        Report("stacked", &World3d_Bodies(world.world3d)[k]);
+        Report("stacked", &World3d_Bodies(&world)[k]);
     }
-    World3d_Destroy(&world.world3d);
+    World3d_Destroy(&world);
 
     printf("9. Sleeping: the 4-cube stack, then a sphere dropped on it at 4 s (expect all asleep, woken, asleep again):\n");
     MakeWorld(&world);
@@ -431,10 +441,10 @@ int main(void)
     int asleep = 0;
     for (int k = 0; k < 4; k++)
     {
-        asleep += World3d_Bodies(world.world3d)[k].asleep;
+        asleep += World3d_Bodies(&world)[k].asleep;
     }
-    printf("  at 4 s: %d of 4 asleep, contacts %d solved %d\n", asleep, world.world3d->contacts.count,
-           world.world3d->active_count);
+    printf("  at 4 s: %d of 4 asleep, contacts %d solved %d\n", asleep, world.contacts.count,
+           world.active_count);
     Add(&world, (Vector3d){3.1f, 3.0f, 5.0f}, (Vector3d){0.3f, 0, 0}, IDENTITY_QUATERNION, still, still);
     int woken_max = 0;
     for (int f = 0; f < 20 * 60; f++)
@@ -443,26 +453,26 @@ int main(void)
         int awake = 0;
         for (int k = 0; k < 4; k++)
         {
-            awake += !World3d_Bodies(world.world3d)[k].asleep;
+            awake += !World3d_Bodies(&world)[k].asleep;
         }
         woken_max = awake > woken_max ? awake : woken_max;
         if (getenv("TRACE") && f % 10 == 0)
         {
-            const Body3d *s = &World3d_Bodies(world.world3d)[4];
+            const Body3d *s = &World3d_Bodies(&world)[4];
             printf("    f %3d sphere (%.3f %.3f %.3f) v (%.3f %.3f %.3f) contacts %d\n", f, s->position.x, s->position.y,
                    s->position.z, s->linear_velocity.x, s->linear_velocity.y, s->linear_velocity.z,
-                   world.world3d->contacts.count);
+                   world.contacts.count);
         }
     }
     asleep = 0;
     for (int k = 0; k < 5; k++)
     {
-        asleep += World3d_Bodies(world.world3d)[k].asleep;
+        asleep += World3d_Bodies(&world)[k].asleep;
     }
     printf("  most cubes awake after the hit: %d; at 24 s: %d of 5 asleep\n", woken_max, asleep);
-    Report("top cube", &World3d_Bodies(world.world3d)[3]);
-    Report("sphere", &World3d_Bodies(world.world3d)[4]);
-    World3d_Destroy(&world.world3d);
+    Report("top cube", &World3d_Bodies(&world)[3]);
+    Report("sphere", &World3d_Bodies(&world)[4]);
+    World3d_Destroy(&world);
 
     printf("10. Events: a sphere dropped from z 2.3 (expect a floor begin at ~6.3 u/s), a sensor box it rolls through:\n");
     MakeWorld(&world);
@@ -471,14 +481,14 @@ int main(void)
     {
         World3d_Update(&world, 1.0f / 60.0f + 1e-6f);
         int n = 0;
-        const World3dEvent *e = World3d_Events(world.world3d, &n);
+        const World3dEvent *e = World3d_Events(&world, &n);
         for (int i = 0; i < n; i++)
         {
             printf("  f %2d: %s body %d kind %d other %d speed %.2f\n", f, e[i].begin ? "begin" : "end  ", e[i].body,
                    e[i].kind, e[i].other, e[i].impact_speed);
         }
     }
-    World3d_Destroy(&world.world3d);
+    World3d_Destroy(&world);
     MakeWorld(&world);
     Add(&world, (Vector3d){1, 1, 0.3f}, (Vector3d){0.3f, 0, 0}, IDENTITY_QUATERNION, (Vector3d){3, 0, 0}, still);
     {
@@ -486,13 +496,13 @@ int main(void)
                           .orientation = IDENTITY_QUATERNION, .mass = 0.0f, .sensor = true};
         Body3d sensor;
         Body3d_Make(&p, &sensor);
-        World3d_AddBody(world.world3d, &sensor);
+        World3d_AddBody(&world, &sensor);
     }
     for (int f = 0; f < 120; f++)
     {
         World3d_Update(&world, 1.0f / 60.0f + 1e-6f);
         int n = 0;
-        const World3dEvent *e = World3d_Events(world.world3d, &n);
+        const World3dEvent *e = World3d_Events(&world, &n);
         for (int i = 0; i < n; i++)
         {
             if (e[i].kind == WORLD3D_TOUCH_BODY)
@@ -502,22 +512,22 @@ int main(void)
             }
         }
     }
-    Report("sphere", &World3d_Bodies(world.world3d)[0]);
-    World3d_Destroy(&world.world3d);
+    Report("sphere", &World3d_Bodies(&world)[0]);
+    World3d_Destroy(&world);
 
     printf("11. Support lost: a cube asleep on a block, then the block's cell made plain (expect it wakes and falls):\n");
     MakeWorld(&world);
     Add(&world, (Vector3d){8.5f, 3.5f, 1.45f}, cube, IDENTITY_QUATERNION, still, still);
     Run(&world, 2.0f);
-    printf("  asleep %d at z %.3f\n", World3d_Bodies(world.world3d)[0].asleep, World3d_Bodies(world.world3d)[0].position.z);
+    printf("  asleep %d at z %.3f\n", World3d_Bodies(&world)[0].asleep, World3d_Bodies(&world)[0].position.z);
     s_cells[(3 * 12) + 8].flags &= ~CELL_FLAG_SOLID;
     Run(&world, 2.0f);
-    Report("cube", &World3d_Bodies(world.world3d)[0]);
-    World3d_Destroy(&world.world3d);
+    Report("cube", &World3d_Bodies(&world)[0]);
+    World3d_Destroy(&world);
 
     printf("12. Body ids: spawn three, remove the first (expect the last moved into its slot and relocated):\n");
     MakeWorld(&world);
-    world.grid_space.object.id = 50; // The world's own id, for the location records
+    world.base.grid_space.object.id = 50; // The world's own id, for the location records
     s_world_for_lookup = &world;
     {
         Body3dParams p = {.shape = BODY3D_SHAPE_SPHERE, .half_extents = {0.3f, 0, 0}, .orientation = IDENTITY_QUATERNION,
@@ -536,13 +546,13 @@ int main(void)
         bool removed = World3d_RemoveBody(ids[0]);
         Body3d *moved = World3d_GetBody(ids[2], NULL);
         printf("  removed %d, %d left, id %d released %d, still found %d; id %d now at index %d (x %.1f)\n", removed,
-               World3d_BodyCount(world.world3d), ids[0], s_released - released_before, World3d_GetBody(ids[0], NULL) != NULL,
-               ids[2], moved ? (int)(moved - World3d_Bodies(world.world3d)) : -1, moved ? moved->position.x : -1.0f);
+               World3d_BodyCount(&world), ids[0], s_released - released_before, World3d_GetBody(ids[0], NULL) != NULL,
+               ids[2], moved ? (int)(moved - World3d_Bodies(&world)) : -1, moved ? moved->position.x : -1.0f);
         Run(&world, 1.0f);
-        printf("  after a second: %d bodies, ids %d and %d found %d %d\n", World3d_BodyCount(world.world3d), ids[1], ids[2],
+        printf("  after a second: %d bodies, ids %d and %d found %d %d\n", World3d_BodyCount(&world), ids[1], ids[2],
                World3d_GetBody(ids[1], NULL) != NULL, World3d_GetBody(ids[2], NULL) != NULL);
         int released_before_destroy = s_released;
-        World3d_Destroy(&world.world3d);
+        World3d_Destroy(&world);
         printf("  destroy released %d ids\n", s_released - released_before_destroy);
     }
     s_world_for_lookup = NULL;
@@ -552,25 +562,25 @@ int main(void)
     Add(&world, (Vector3d){2, 11, 0.3f}, (Vector3d){0.3f, 0, 0}, IDENTITY_QUATERNION, (Vector3d){4, 0, 0}, still);
     Add(&world, (Vector3d){6, 11, 0.3f}, (Vector3d){0.3f, 0, 0}, IDENTITY_QUATERNION, (Vector3d){-4, 0, 0}, still);
     Run(&world, 3.0f);
-    Report("sphere a", &World3d_Bodies(world.world3d)[0]);
-    Report("sphere b", &World3d_Bodies(world.world3d)[1]);
-    World3d_Destroy(&world.world3d);
+    Report("sphere a", &World3d_Bodies(&world)[0]);
+    Report("sphere b", &World3d_Bodies(&world)[1]);
+    World3d_Destroy(&world);
 
     printf("13. Flags: masks, PINNED, SENSOR (body3d.h Body3dFlags):\n");
     // (a) Two spheres head on, but b's mask leaves out NEWTONOID: they pass through (expect a at x > 6, b at x < 2).
     MakeWorld(&world);
     Add(&world, (Vector3d){2, 11, 0.3f}, (Vector3d){0.3f, 0, 0}, IDENTITY_QUATERNION, (Vector3d){4, 0, 0}, still);
     Add(&world, (Vector3d){6, 11, 0.3f}, (Vector3d){0.3f, 0, 0}, IDENTITY_QUATERNION, (Vector3d){-4, 0, 0}, still);
-    World3d_Bodies(world.world3d)[1].flags.collision_role_mask = ENTITY_ROLE_WALL | ENTITY_ROLE_PROJECTILE;
+    World3d_Bodies(&world)[1].flags.collision_role_mask = ENTITY_ROLE_WALL | ENTITY_ROLE_PROJECTILE;
     Run(&world, 1.5f);
-    printf("  masked pair: a x %.2f, b x %.2f (passed through %d)\n", World3d_Bodies(world.world3d)[0].position.x,
-           World3d_Bodies(world.world3d)[1].position.x,
-           World3d_Bodies(world.world3d)[0].position.x > World3d_Bodies(world.world3d)[1].position.x);
-    World3d_Destroy(&world.world3d);
+    printf("  masked pair: a x %.2f, b x %.2f (passed through %d)\n", World3d_Bodies(&world)[0].position.x,
+           World3d_Bodies(&world)[1].position.x,
+           World3d_Bodies(&world)[0].position.x > World3d_Bodies(&world)[1].position.x);
+    World3d_Destroy(&world);
     // (b) A cube PINNED at z 3 stays there; let go, it falls to the floor (expect z 3.000, then ~0.4).
     MakeWorld(&world);
     Add(&world, (Vector3d){3, 3, 3.0f}, cube, IDENTITY_QUATERNION, still, still);
-    Body3d *pinned = &World3d_Bodies(world.world3d)[0];
+    Body3d *pinned = &World3d_Bodies(&world)[0];
     pinned->flags.constraints |= ENTITY_CONSTRAINT_PINNED;
     Body3d_ApplyFlags(pinned);
     Run(&world, 2.0f);
@@ -589,8 +599,8 @@ int main(void)
     Body3d remade;
     Body3d_Make(&again, &remade);
     printf("  sensor: flag gives %d, remade %d, default body %d\n", pinned->sensor, remade.sensor,
-           World3d_BodyCount(world.world3d) > 0 && Body3d_DefaultFlags().capabilities == 0);
-    World3d_Destroy(&world.world3d);
+           World3d_BodyCount(&world) > 0 && Body3d_DefaultFlags().capabilities == 0);
+    World3d_Destroy(&world);
 
     printf("14. Compound bodies (pieces):\n");
     {
@@ -619,13 +629,13 @@ int main(void)
     }
     Run(&world, 5.0f);
     {
-        const Body3d *l = &World3d_Bodies(world.world3d)[0];
+        const Body3d *l = &World3d_Bodies(&world)[0];
         Vector3d low, high;
         Body3d_LocalBounds(l, &low, &high);
         printf("  (b) L: z %.3f, lowest point %.3f, speed %.4f, asleep %d, tilt %.2f\n", l->position.z,
                l->position.z + low.z, VectorMagnitude_3d(l->linear_velocity), l->asleep, TiltDegrees(l));
     }
-    World3d_Destroy(&world.world3d);
+    World3d_Destroy(&world);
     // (c) A cube dropped on the L's slab end: it rests on the slab (top at z 0.3), the L stays down.
     MakeWorld(&world);
     {
@@ -636,9 +646,9 @@ int main(void)
     Add(&world, (Vector3d){2.7f, 3, 1.5f}, (Vector3d){0.2f, 0.2f, 0.2f}, IDENTITY_QUATERNION, still, still);
     Run(&world, 5.0f);
     printf("  (c) cube on the slab: cube z %.3f (expect ~0.5), L z %.3f, both asleep %d\n",
-           World3d_Bodies(world.world3d)[1].position.z, World3d_Bodies(world.world3d)[0].position.z,
-           World3d_Bodies(world.world3d)[0].asleep && World3d_Bodies(world.world3d)[1].asleep);
-    World3d_Destroy(&world.world3d);
+           World3d_Bodies(&world)[1].position.z, World3d_Bodies(&world)[0].position.z,
+           World3d_Bodies(&world)[0].asleep && World3d_Bodies(&world)[1].asleep);
+    World3d_Destroy(&world);
     // (d) A static U (a base and two walls) with a ball rolled at its inner wall: the ball stays inside the U.
     MakeWorld(&world);
     {
@@ -649,11 +659,11 @@ int main(void)
     Add(&world, (Vector3d){4.0f, 10, 0.5f}, (Vector3d){0.25f, 0, 0}, IDENTITY_QUATERNION, (Vector3d){3, 0, 0}, still);
     Run(&world, 4.0f);
     {
-        const Body3d *ball = &World3d_Bodies(world.world3d)[1];
+        const Body3d *ball = &World3d_Bodies(&world)[1];
         printf("  (d) ball in the U: x %.3f (inside %d: 3.30 .. 4.70), z %.3f (expect ~0.35 on the base)\n", ball->position.x,
                ball->position.x > 3.3f && ball->position.x < 4.7f, ball->position.z);
     }
-    World3d_Destroy(&world.world3d);
+    World3d_Destroy(&world);
 
     printf("15. Convex pieces:\n");
     {
@@ -685,24 +695,24 @@ int main(void)
         const bool made = Body3d_MakeInPlace(&pp, &body);
         printf("  (b) pyramid made %d, faces %d (expect 5), start z %.3f (expect 0.170)\n", made,
                Body3dConvex_Get(body.pieces[0].convex)->face_count, body.position.z);
-        World3d_AddBody(world.world3d, &body);
+        World3d_AddBody(&world, &body);
     }
     Run(&world, 3.0f);
-    printf("      resting: z %.3f (expect ~0.15), asleep %d, tilt %.2f\n", World3d_Bodies(world.world3d)[0].position.z,
-           World3d_Bodies(world.world3d)[0].asleep, TiltDegrees(&World3d_Bodies(world.world3d)[0]));
-    World3d_Destroy(&world.world3d);
+    printf("      resting: z %.3f (expect ~0.15), asleep %d, tilt %.2f\n", World3d_Bodies(&world)[0].position.z,
+           World3d_Bodies(&world)[0].asleep, TiltDegrees(&World3d_Bodies(&world)[0]));
+    World3d_Destroy(&world);
     // (c) A ball dropped on a static pyramid's sloped face: it slides off onto the floor beside it.
     MakeWorld(&world);
     {
         Body3dParams pp = ConvexParams((Vector3d){5, 5, 0.0f}, pyramid, 5, 0.0f);
         Body3d body;
         Body3d_MakeInPlace(&pp, &body);
-        World3d_AddBody(world.world3d, &body);
+        World3d_AddBody(&world, &body);
     }
     Add(&world, (Vector3d){5.25f, 5.0f, 1.2f}, (Vector3d){0.15f, 0, 0}, IDENTITY_QUATERNION, still, still);
     Run(&world, 4.0f);
     {
-        const Body3d *ball = &World3d_Bodies(world.world3d)[1];
+        const Body3d *ball = &World3d_Bodies(&world)[1];
         printf("  (c) ball off the pyramid: x %.3f (expect > 5.5), z %.3f (expect ~0.15)\n", ball->position.x,
                ball->position.z);
     }
@@ -710,10 +720,10 @@ int main(void)
     {
         Ray3d ray = {{5.0f, 5.0f, 3.0f}, {0.0f, 0.0f, -1.0f}};
         float t = 0.0f;
-        int hit = World3d_RayCast(world.world3d, ray, 0, &t);
+        int hit = World3d_RayCast(&world, ray, 0, &t);
         printf("  (d) ray hit body %d at z %.3f (expect 0, 0.600)\n", hit, 3.0f - t);
     }
-    World3d_Destroy(&world.world3d);
+    World3d_Destroy(&world);
     // (e) A convex cube dropped tilted onto the floor: it settles on a face and sleeps (as a box does).
     MakeWorld(&world);
     {
@@ -726,20 +736,20 @@ int main(void)
         cp.orientation = Quaternion_FromAxisAngle(VectorNormalize_3d((Vector3d){1, 1, 0}), 0.6f);
         Body3d body;
         Body3d_MakeInPlace(&cp, &body);
-        World3d_AddBody(world.world3d, &body);
+        World3d_AddBody(&world, &body);
         // And a convex cube stacked on a box: it rests on top.
         Add(&world, (Vector3d){7, 4, 0.4f}, cube, IDENTITY_QUATERNION, still, still);
         Body3dParams top = ConvexParams((Vector3d){7, 4, 1.25f}, cube_corners, 8, 1.0f);
         Body3d_MakeInPlace(&top, &body);
-        World3d_AddBody(world.world3d, &body);
+        World3d_AddBody(&world, &body);
     }
     Run(&world, 6.0f);
     printf("  (e) tilted convex cube: z %.3f (expect ~0.4), tilt %.2f, asleep %d; stacked on a box: z %.3f (expect ~1.2), "
            "asleep %d\n",
-           World3d_Bodies(world.world3d)[0].position.z, TiltDegrees(&World3d_Bodies(world.world3d)[0]),
-           World3d_Bodies(world.world3d)[0].asleep, World3d_Bodies(world.world3d)[2].position.z,
-           World3d_Bodies(world.world3d)[2].asleep);
-    World3d_Destroy(&world.world3d);
+           World3d_Bodies(&world)[0].position.z, TiltDegrees(&World3d_Bodies(&world)[0]),
+           World3d_Bodies(&world)[0].asleep, World3d_Bodies(&world)[2].position.z,
+           World3d_Bodies(&world)[2].asleep);
+    World3d_Destroy(&world);
 
     printf("16. Convex corner edits (the rules Body3dFields_SetCorner relies on):\n");
     {
@@ -781,7 +791,7 @@ int main(void)
     int sleep_failures = 0;
     printf("15. Sleep round trip: a settled 4-cube stack copied as the scene codec saves it, then hit by a sphere:\n");
     {
-        static World2d original, restored, old_scene;
+        static World3d original, restored, old_scene;
         MakeWorld(&original);
         for (int k = 0; k < 4; k++)
         {
@@ -790,16 +800,16 @@ int main(void)
         Run(&original, 4.0f);
         // The copies: what BuildBody does with a saved record, with and without the sleep fields.
         // Same grid (the shared cells) and gravity as the original, set before the 3D state is attached, as MakeWorld does.
-        restored.grid_space = original.grid_space;
-        restored.height_gravity = original.height_gravity;
-        old_scene.grid_space = original.grid_space;
-        old_scene.height_gravity = original.height_gravity;
-        World3d_AttachToWorld(&restored);
-        World3d_AttachToWorld(&old_scene);
+        restored.base.grid_space = original.base.grid_space;
+        restored.base.height_gravity = original.base.height_gravity;
+        old_scene.base.grid_space = original.base.grid_space;
+        old_scene.base.height_gravity = original.base.height_gravity;
+        World3d_InitEngine(&restored);
+        World3d_InitEngine(&old_scene);
         int asleep_before = 0;
         for (int k = 0; k < 4; k++)
         {
-            const Body3d *saved = &World3d_Bodies(original.world3d)[k];
+            const Body3d *saved = &World3d_Bodies(&original)[k];
             Body3dParams params = Body3d_ParamsOf(saved);
             Body3d body;
             if (!Body3d_Make(&params, &body))
@@ -810,16 +820,16 @@ int main(void)
             body.orientation = saved->orientation;
             body.asleep = saved->asleep;
             body.sleep_timer = saved->sleep_timer;
-            World3d_AddBody(restored.world3d, &body);
+            World3d_AddBody(&restored, &body);
             body.asleep = false; // An old scene: no "sleeping" key, so the loader's default
             body.sleep_timer = 0.0f;
-            World3d_AddBody(old_scene.world3d, &body);
+            World3d_AddBody(&old_scene, &body);
             asleep_before += saved->asleep;
         }
         int old_awake = 0;
         for (int k = 0; k < 4; k++)
         {
-            old_awake += !World3d_Bodies(old_scene.world3d)[k].asleep;
+            old_awake += !World3d_Bodies(&old_scene)[k].asleep;
         }
         // A second of quiet: the restored sleepers must stay asleep and exactly where they were.
         Run(&original, 1.0f);
@@ -828,8 +838,8 @@ int main(void)
         float drift = 0.0f;
         for (int k = 0; k < 4; k++)
         {
-            const Body3d *a = &World3d_Bodies(original.world3d)[k];
-            const Body3d *b = &World3d_Bodies(restored.world3d)[k];
+            const Body3d *a = &World3d_Bodies(&original)[k];
+            const Body3d *b = &World3d_Bodies(&restored)[k];
             still_asleep += b->asleep;
             drift = fmaxf(drift, VectorMagnitude_3d(VectorDiff_3d(a->position, b->position)));
         }
@@ -843,11 +853,11 @@ int main(void)
             World3d_Update(&restored, 1.0f / 60.0f + 1e-6f);
             for (int k = 0; k < 4; k++)
             {
-                if (woke_original[k] < 0 && !World3d_Bodies(original.world3d)[k].asleep)
+                if (woke_original[k] < 0 && !World3d_Bodies(&original)[k].asleep)
                 {
                     woke_original[k] = f;
                 }
-                if (woke_restored[k] < 0 && !World3d_Bodies(restored.world3d)[k].asleep)
+                if (woke_restored[k] < 0 && !World3d_Bodies(&restored)[k].asleep)
                 {
                     woke_restored[k] = f;
                 }
@@ -863,9 +873,9 @@ int main(void)
                asleep_before, still_asleep, drift, woke_original[0], woke_original[1], woke_original[2],
                woke_original[3], woke_restored[0], woke_restored[1], woke_restored[2], woke_restored[3], old_awake);
         sleep_failures += (asleep_before != 4) + (still_asleep != 4) + (drift > 0.0f) + !same_wake + (old_awake != 4);
-        World3d_Destroy(&original.world3d);
-        World3d_Destroy(&restored.world3d);
-        World3d_Destroy(&old_scene.world3d);
+        World3d_Destroy(&original);
+        World3d_Destroy(&restored);
+        World3d_Destroy(&old_scene);
     }
     printf(sleep_failures ? "SLEEP ROUND TRIP FAILED\n" : "sleep round trip ok\n");
     return sleep_failures ? 1 : 0;

@@ -181,7 +181,7 @@ static void WorldManager_ResolveTargets(WMTargets *out)
     out->is_root = out->kind == TARGET_KIND_WORLD && out->count == 1 &&
                    Universe_IsRootWorldId(&G_Universe, out->primary.as.world_id);
     // The primary world's engine decides whether the 3D-only fields show.
-    const World2d *primary_world =
+    const World *primary_world =
         (out->kind == TARGET_KIND_WORLD) ? Universe_GetWorldById(&G_Universe, out->primary.as.world_id) : NULL;
     out->is_3d = primary_world && primary_world->kind == WORLD_KIND_3D;
 
@@ -198,7 +198,7 @@ static void WorldManager_ResolveTargets(WMTargets *out)
             {
                 continue;
             }
-            const World2d *cell_world = Universe_GetWorldById(&G_Universe, ref.as.cell.world_id);
+            const World *cell_world = Universe_GetWorldById(&G_Universe, ref.as.cell.world_id);
             all_3d = cell_world && cell_world->kind == WORLD_KIND_3D;
         }
         out->cells_3d = all_3d;
@@ -206,7 +206,7 @@ static void WorldManager_ResolveTargets(WMTargets *out)
 }
 
 // The primary shown world, or NULL when the panel shows cells or the ref is stale.
-static World2d *WorldManager_PrimaryWorld(const WMTargets *targets)
+static World *WorldManager_PrimaryWorld(const WMTargets *targets)
 {
     if (targets->kind != TARGET_KIND_WORLD)
     {
@@ -322,7 +322,7 @@ static BindingValue WorldManager_QueryHeader(const WMTargets *targets, bool want
         // Worlds are labelled by their registry slot (the TREE view's number); the i/N ordinal in the
         // sub-line is display-only and comes from the world's current array position.
         EntityId world_id = targets->primary.as.world_id;
-        World2d *world = WorldManager_PrimaryWorld(targets);
+        World *world = WorldManager_PrimaryWorld(targets);
         bool root = Universe_IsRootWorldId(&G_Universe, world_id);
         if (!want_sub)
         {
@@ -389,7 +389,7 @@ static BindingValue WorldManager_QueryHeader(const WMTargets *targets, bool want
 // friction read "N/A"; its object count, resolution, basis and gravities are real.
 static BindingValue WorldManager_QueryWorldField(const WMTargets *targets, WMField field)
 {
-    World2d *world = WorldManager_PrimaryWorld(targets);
+    World *world = WorldManager_PrimaryWorld(targets);
     if (!world)
     {
         return WorldManager_Text("-");
@@ -436,7 +436,7 @@ static BindingValue WorldManager_QueryWorldField(const WMTargets *targets, WMFie
         // The real signed vector (as the Velocity / Position rows): the stored height gravity is positive for down,
         // so z shows its negation (ordinary down gravity reads z = -9.8). A 2D world has no x gravity, so x is 0.
         return (BindingValue){ .type = BIND_VECTOR3D,
-                               .as.v3 = { (world->kind == WORLD_KIND_3D && world->world3d) ? world->world3d->gravity_x : 0.0f,
+                               .as.v3 = { World_As3d(world) ? World_As3d(world)->gravity_x : 0.0f,
                                           world->gravity, -world->height_gravity } };
     case WM_FIELD_RESTITUTION:
         return (BindingValue){ .type = BIND_FLOAT, .as.f = world->grid_space.object.restitution };
@@ -449,7 +449,7 @@ static BindingValue WorldManager_QueryWorldField(const WMTargets *targets, WMFie
     case WM_FIELD_ORIGIN3:
     case WM_FIELD_SCALE_Z:
         // Only a 3D world has a vertical placement; the rows are hidden otherwise, so "-" is a stale-frame guard.
-        if (world->kind != WORLD_KIND_3D || !world->world3d)
+        if (!World_As3d(world))
         {
             return WorldManager_Text("-");
         }
@@ -458,9 +458,9 @@ static BindingValue WorldManager_QueryWorldField(const WMTargets *targets, WMFie
             // One vector: the parent-local placement (as the 2D Origin row) with the height of local z = 0 as z.
             return (BindingValue){ .type = BIND_VECTOR3D,
                                    .as.v3 = { world->uni_coords_center.x, world->uni_coords_center.y,
-                                              world->world3d->origin_z } };
+                                              World_As3d(world)->origin_z } };
         }
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = world->world3d->scale_z };
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = World_As3d(world)->scale_z };
     default:
         return WorldManager_Text("-");
     }
@@ -542,7 +542,7 @@ static BindingValue WorldManager_Query(int key)
     {
         // The world's own colours, the root's included; "-" with no world shown. The root's colours are the scene
         // background and universe grid line, and an unset one (alpha 0) follows the UI palette: it reads "auto".
-        World2d *world = WorldManager_PrimaryWorld(targets);
+        World *world = WorldManager_PrimaryWorld(targets);
         if (!world)
         {
             return WorldManager_Text("-");
@@ -630,7 +630,7 @@ static bool WorldManager_Write(int key, BindingValue value)
     // LOOK: the world's colours (#RRGGBB, #RRGGBBAA or a palette name), the root world's included.
     if (field == WM_FIELD_LOOK_FILL || field == WM_FIELD_LOOK_LINE)
     {
-        World2d *look_world = (targets.kind == TARGET_KIND_WORLD) ? WorldManager_PrimaryWorld(&targets) : NULL;
+        World *look_world = (targets.kind == TARGET_KIND_WORLD) ? WorldManager_PrimaryWorld(&targets) : NULL;
         if (!look_world || value.type != BIND_STRING)
         {
             return false;
@@ -659,7 +659,7 @@ static bool WorldManager_Write(int key, BindingValue value)
 
     // World fields: nested worlds only (root is read-only).
     EntityId world_id = targets.primary.as.world_id;
-    World2d *world = (targets.kind == TARGET_KIND_WORLD && !Universe_IsRootWorldId(&G_Universe, world_id))
+    World *world = (targets.kind == TARGET_KIND_WORLD && !Universe_IsRootWorldId(&G_Universe, world_id))
                          ? Universe_GetWorldById(&G_Universe, world_id)
                          : NULL;
     if (!world)
@@ -709,7 +709,7 @@ static bool WorldManager_Write(int key, BindingValue value)
         {
             return false;
         }
-        return World3d_SetOriginZ(world, value.as.v3.z);
+        return World3d_SetOriginZ(World_As3d(world), value.as.v3.z);
 
     case WM_FIELD_GRAVITY3:
         // All three components are validated before any is stored, so a bad one leaves the world untouched and the
@@ -721,7 +721,7 @@ static bool WorldManager_Write(int key, BindingValue value)
         {
             return false;
         }
-        if (world->kind == WORLD_KIND_3D && world->world3d && !World3d_SetGravityX(world, value.as.v3.x))
+        if (World_As3d(world) && !World3d_SetGravityX(World_As3d(world), value.as.v3.x))
         {
             return false;
         }
@@ -735,7 +735,7 @@ static bool WorldManager_Write(int key, BindingValue value)
         {
             return false;
         }
-        return World3d_SetScaleZ(world, value.as.f);
+        return World3d_SetScaleZ(World_As3d(world), value.as.f);
 
     default:
         return false;
@@ -946,7 +946,7 @@ static void HandleStyleChipClick(UIElement *chip)
     int count = WorldManager_CollectDeletableWorlds(&s_wm_targets, world_ids, UNIVERSE_MAX_WORLDS);
     for (int i = 0; i < count; i++)
     {
-        World2d *world = Universe_GetWorldById(&G_Universe, world_ids[i]);
+        World *world = Universe_GetWorldById(&G_Universe, world_ids[i]);
         if (world)
         {
             world->style_id = style_id;
@@ -958,7 +958,7 @@ static void HandleStyleChipClick(UIElement *chip)
 // the binding refresh shows as ACTIVE, else 0 (also with no world shown).
 static BindingValue WorldManager_QueryStyleChip(int key)
 {
-    World2d *world = WorldManager_PrimaryWorld(&s_wm_targets);
+    World *world = WorldManager_PrimaryWorld(&s_wm_targets);
     return (BindingValue){ .type = BIND_INT, .as.i = (world && world->style_id == key) ? 1 : 0 };
 }
 // DELETE WORLD: enqueue deletes for the shown worlds by id (shared with the DELETE key). The selection is left alone; the delete command clears it as the DELETE key's does.

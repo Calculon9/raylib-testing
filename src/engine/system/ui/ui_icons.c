@@ -19,6 +19,7 @@ and sets the button's font colour to that role's text (ink or cream), so a glyph
 #include "raylib.h"                 // DrawLineEx / DrawRectangleLinesEx / DrawCircleV, Vector2 / Color
 #include "system/draw_primitives.h" // ToRaylibColor (ColourRgba -> raylib Color)
 #include "system/ui_system.h"       // UIState_GetActiveTileType (cell-paint swatch)
+#include "system/world_system.h" // WorldGridMode, world_grid_mode (the grid display setting)
 #include "world/world.h"            // TilePalette_TypeCount / TilePalette_ColourForType (active-type tint)
 #include "common/common.h"          // PI (float)
 #include "ui/ui.h"                  // UIElement / UIBox

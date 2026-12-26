@@ -5,6 +5,8 @@
  **********************************************************************************************/
 #include "system/entities/rotor_system.h"
 #include "entities/entity_registry.h"
+#include "world/world2d.h"
+#include "world/world3d.h"
 #include "world/world.h"
 
 // Update all rotor entities in a world each frame. Currently handles rotation via

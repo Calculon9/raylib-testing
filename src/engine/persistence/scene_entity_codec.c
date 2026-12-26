@@ -9,7 +9,7 @@
  *
  * LOAD RULE: SLEEPING ENTITIES MUST STAY ASLEEP. The build and seed code below must never call
  * Newtonoid_Wake, Newtonoid_WakeQuiet, World2d_AddBody, EntityFactory_*, EntityRegistry_AttachToPendingEntity or
- * World2d_MoveBody. See the hazard list at the top of scene_load.c.
+ * World_MoveBody. See the hazard list at the top of scene_load.c.
  *
  * Sleep persistence design: a sleeper is its SLEEPING flag
  * plus zeroed motion, but the wake rules read ContactPersist RECORDS, not entity fields. The
@@ -33,7 +33,7 @@
 #include "persistence/scene_internal.h"
 #include "world/contact_persist.h"
 #include "world/matter_entity.h"  // MatterEntity_RefreshMass (a loaded matter entity's inertia)
-#include "world/world_internal.h" // World2d_AddBodyRestore
+#include "world/world2d_internal.h" // World2d_AddBodyRestore
 
 //----------------------------------------------------------------------------------
 // Entity
@@ -218,9 +218,13 @@ static bool SceneSleep_IsSleeping(const SceneWriteCtx *ctx, EntityId id)
 // [min sid, max sid, dir_x, dir_y] and sorted, because the hash table's iteration order is not deterministic and
 // two saves of the same scene must be byte-identical. noted_gone: the pending NoteGone ids (a deliberate loss such
 // as a drag that has not been swept yet), filtered to saved entities of this world, sorted and de-duplicated.
-void SceneEntityCodec_WriteSleepState(SceneWriteCtx *ctx, World2d *world, int world_sid)
+void SceneEntityCodec_WriteSleepState(SceneWriteCtx *ctx, World *world, int world_sid)
 {
-    ContactPersist *persist = &world->contact_persist;
+    // A 3D world has no contact persistence (its sleep is the bodies' own), so it writes the same empty lists a world
+    // with no sleepers does: the file shape is the same for every world.
+    World2d *world_2d = World_As2d(world);
+    ContactPersist no_persist = {0};
+    ContactPersist *persist = world_2d ? &world_2d->contact_persist : &no_persist;
 
     // ---- sleep_pairs ----
     SceneSleepPair *pairs = NULL;

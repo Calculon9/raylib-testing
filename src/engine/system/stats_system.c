@@ -14,6 +14,7 @@ STATS SYSTEM MODULE (implementation)
 #include "system/ui_system.h"
 #include "world/universe.h"
 #include "world/world.h"
+#include "world/world2d.h"
 
 // Fold one entity into the running totals. `speed_sum` and `angular_sum` are divided into the
 // averages once the whole scope has been visited.
@@ -140,18 +141,23 @@ void Stats_Compute(StatsScope scope, StatsResult *out)
     }
     else
     {
-        // The context world's own objects only (nested worlds are separate World2d instances).
-        const World2d *world = UIState_GetContextWorld();
+        // The context world's own objects only (nested worlds are separate worlds): a 2D world's entities, or a 3D
+        // world's bodies.
+        const World *context_world = UIState_GetContextWorld();
+        const World2d *world = World_AsConst2d(context_world);
+        const World3d *world_3d = World_AsConst3d(context_world);
         const Newtonoid2d *entity = NULL;
-        LArray_ForEach((LArray *)&world->objects, Newtonoid2d *, entity)
+        if (world)
         {
-            Stats_Accumulate(entity, out, &speed_sum, &angular_sum);
+            LArray_ForEach((LArray *)&world->objects, Newtonoid2d *, entity)
+            {
+                Stats_Accumulate(entity, out, &speed_sum, &angular_sum);
+            }
         }
-        // A 3D world's bodies too.
-        if (world->world3d)
+        if (world_3d)
         {
-            const Body3d *bodies = World3d_Bodies(world->world3d);
-            for (int i = 0; i < World3d_BodyCount(world->world3d); i++)
+            const Body3d *bodies = World3d_Bodies(world_3d);
+            for (int i = 0; i < World3d_BodyCount(world_3d); i++)
             {
                 Stats_AccumulateBody(&bodies[i], out, &speed_sum, &angular_sum);
             }

@@ -4,8 +4,8 @@
 #include "input/pointer_input.h"
 #include "world/world.h"
 
-InputRouteResult UpdateGeometryEditor(World2d *world, const InputFrame *input);
-void GeometryEditor_DrawHandles(const World2d *world, Camera2d *universe_camera);
+InputRouteResult UpdateGeometryEditor(World *world, const InputFrame *input);
+void GeometryEditor_DrawHandles(const World *world, Camera2d *universe_camera);
 
 // The colour the geometry editor draws the selected solid's wireframe in (separate from the entity's own line colour).
 #define GEOMETRY_EDITOR_WIREFRAME_COLOUR ((ColourRgba){0, 228, 255, 255})

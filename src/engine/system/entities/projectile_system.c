@@ -1,5 +1,6 @@
 #include "system/entities/projectile_system.h"
 #include "entities/entity_registry.h"
+#include "world/world2d.h"
 #include "system/entities/damage_system.h"
 #include "world/world.h"
 #include "world/world3d.h" // A 3D world's shots
@@ -45,18 +46,18 @@ void ProjectileSystem_Update(World2d *world, float delta_time)
     }
 }
 
-void ProjectileSystem_UpdateWorld3d(World2d *world, float delta_time)
+void ProjectileSystem_UpdateWorld3d(World3d *world, float delta_time)
 {
-    if (!world || !world->world3d || delta_time <= 0.0f)
+    if (!world || delta_time <= 0.0f)
     {
         return;
     }
     // The expired shots are gathered first: removing a body renumbers the others.
     EntityId expired[64];
     int expired_count = 0;
-    for (int i = 0; i < World3d_BodyCount(world->world3d); i++)
+    for (int i = 0; i < World3d_BodyCount(world); i++)
     {
-        EntityId id = World3d_Bodies(world->world3d)[i].id;
+        EntityId id = World3d_Bodies(world)[i].id;
         ProjectileComponent *projectile = EntityRegistry_GetProjectile(id);
         if (!projectile || projectile->lifetime_remaining <= 0.0f)
         {

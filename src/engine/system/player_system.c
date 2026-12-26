@@ -12,7 +12,7 @@ PLAYER SYSTEM MODULE (implementation)
 #include "persistence/scene_io.h"    // SceneIO_SetStatus (the info strip's status line)
 #include "system/graphics_settings.h" // The Look speed option
 #include "system/systems.h"          // frame_counter, TogglePause
-#include "world/world.h"             // World2d (its mode: RUNNING / PAUSED)
+#include "world/world.h"             // World (its mode: RUNNING / PAUSED)
 #include "system/ui/body3d_fields.h" // Body3dFields_SelectedBody
 #include "system/universe_system.h"  // UniverseSystem_GetCameraState / SetCameraState
 #include "world/universe.h"          // G_Universe
@@ -116,7 +116,7 @@ void PlayerSystem_Toggle(void)
 
 // A root-space (camera-space) direction across the ground in `world`'s local space, level and unit length; zero when it
 // has no level part there.
-static Vector3d LevelInWorld(const World2d *world, Vector2d root_direction)
+static Vector3d LevelInWorld(const World3d *world, Vector2d root_direction)
 {
     Ray3d local;
     if (!World3d_RayToLocal(world, (Ray3d){ZERO_VECTOR_3D, (Vector3d){root_direction.x, root_direction.y, 0.0f}}, &local))
@@ -140,7 +140,7 @@ void PlayerSystem_UpdateInput(const InputFrame *input)
         PlayerSystem_Exit();
         return;
     }
-    World2d *world = NULL;
+    World3d *world = NULL;
     Body3d *body = World3d_GetBody(s_body_id, &world);
     if (!body || !world)
     {
@@ -151,8 +151,8 @@ void PlayerSystem_UpdateInput(const InputFrame *input)
     // P (without Ctrl) runs or pauses the played body's world, as Space does a world in the editor.
     if (!ctrl && IsKeyPressed(KEY_P))
     {
-        TogglePause(world);
-        SceneIO_SetStatus(world->mode == RUNNING ? "World running" : "World paused");
+        TogglePause(&world->base);
+        SceneIO_SetStatus(world->base.mode == RUNNING ? "World running" : "World paused");
     }
 
     // Mouse look. Screen right is the heading turned clockwise on screen, which is a smaller rotation (see
@@ -206,7 +206,7 @@ void PlayerSystem_PlaceCamera(void)
     {
         return;
     }
-    World2d *world = NULL;
+    World3d *world = NULL;
     const Body3d *body = World3d_GetBody(s_body_id, &world);
     if (!body || !world)
     {
@@ -233,7 +233,7 @@ void PlayerSystem_PlaceCamera(void)
         const float start = (scale > 1e-6f) ? (Body3d_BoundingRadius(body) + PLAYER_CAMERA_MARGIN) / scale : 0.0f;
         Ray3d outside = {VectorSum_3d(back.origin, VectorScale_3d(back.direction, start)), back.direction};
         float t = 0.0f;
-        if (World3d_RayCast(world->world3d, outside, 0, &t) >= 0)
+        if (World3d_RayCast(world, outside, 0, &t) >= 0)
         {
             allowed = fminf(allowed, start + t - PLAYER_CAMERA_MARGIN);
         }

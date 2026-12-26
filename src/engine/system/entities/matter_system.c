@@ -46,9 +46,9 @@ static void AddHit(MatterDebrisStore *matter, const Body3d *body, const World3dE
                                                      .impact_speed = event->impact_speed,
                                                      .effective_mass = 1.0f / inverse_mass_sum};
 }
-void MatterSystem_ReadHits(World2d *world)
+void MatterSystem_ReadHits(World3d *world)
 {
-    World3d *w = world ? world->world3d : NULL;
+    World3d *w = world;
     if (!w)
     {
         return;
@@ -69,18 +69,23 @@ void MatterSystem_ReadHits(World2d *world)
             // Both bodies take their own damage (the normal points into `body` and out of `other`).
             const Body3d *other = &World3d_Bodies(w)[event->other];
             const float inverse_mass_sum = body->inv_mass + other->inv_mass;
-            AddHit(&w->matter, body, event, event->normal, inverse_mass_sum);
-            AddHit(&w->matter, other, event, VectorScale_3d(event->normal, -1.0f), inverse_mass_sum);
+            AddHit(w->matter, body, event, event->normal, inverse_mass_sum);
+            AddHit(w->matter, other, event, VectorScale_3d(event->normal, -1.0f), inverse_mass_sum);
         }
         else
         {
-            AddHit(&w->matter, body, event, event->normal, body->inv_mass);
+            AddHit(w->matter, body, event, event->normal, body->inv_mass);
         }
     }
 }
 // Apply one hit: the energy of the touch to a removal radius (see the header), then the removal.
-static void ApplyHit(World2d *world, const MatterHit *hit)
+static void ApplyHit(World *world_base, const MatterHit *hit)
 {
+    World3d *world = World_As3d(world_base);
+    if (!world)
+    {
+        return;
+    }
     const MatterComponent *matter = EntityRegistry_GetMatter(hit->body);
     const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
     const Body3d *body = World3d_GetBody(hit->body, NULL); // Gone when an earlier hit removed it
@@ -112,7 +117,7 @@ static void ApplyHit(World2d *world, const MatterHit *hit)
 // Apply the store's hits in order with `apply` until MATTER_HIT_BUDGET_SECONDS of this update have been spent (at least
 // one, so the hits always move on). Returns how many were applied. A hit applied an update late lands where the contact
 // was then, which a frame or two of motion does not show.
-static int ApplyHitsWithinBudget(World2d *world, MatterDebrisStore *store, void (*apply)(World2d *, const MatterHit *))
+static int ApplyHitsWithinBudget(World *world, MatterDebrisStore *store, void (*apply)(World *, const MatterHit *))
 {
     const double start = GetTime();
     int applied = 0;
@@ -135,7 +140,7 @@ static void CarryHits(MatterDebrisStore *store, int applied)
     store->hit_count = (left > 0) ? left : 0;
 }
 
-void MatterSystem_FinishBreaks(World2d *world)
+void MatterSystem_FinishBreaks(World *world)
 {
     if (!world)
     {
@@ -143,32 +148,32 @@ void MatterSystem_FinishBreaks(World2d *world)
     }
     if (world->kind == WORLD_KIND_3D)
     {
-        MatterBody_FinishPending(world);
+        MatterBody_FinishPending((World3d *)world);
     }
     else
     {
-        MatterEntity_FinishPending(world);
+        MatterEntity_FinishPending((World2d *)world);
     }
 }
 
-void MatterSystem_UpdateWorld3d(World2d *world, float dt)
+void MatterSystem_UpdateWorld3d(World3d *world, float dt)
 {
-    World3d *w = world ? world->world3d : NULL;
+    World3d *w = world;
     if (!w)
     {
         return;
     }
-    MatterDebrisStore *matter = &w->matter;
+    MatterDebrisStore *matter = w->matter;
     AgeExemptions(matter, dt); // Exemptions run down; the spent ones leave the list
     // The hits (each fetches its body again by id: a removal renumbers the bodies), within the frame's budget, each
     // broken body rebuilt once at the end. Applying one can push into the debris ring, which does not touch the hit list.
     matter->defer_rebuilds = true;
-    const int applied = ApplyHitsWithinBudget(world, matter, ApplyHit);
+    const int applied = ApplyHitsWithinBudget(&world->base, matter, ApplyHit);
     matter->defer_rebuilds = false;
     MatterBody_RebuildPending(world);
     CarryHits(matter, applied);
     // The particles fall under the world's gravity (the 3D world's pull: x, in-plane y, and height down).
-    MatterDebris_Step(matter, (Vector3d){w->gravity_x, world->gravity, -world->height_gravity}, dt);
+    MatterDebris_Step(matter, (Vector3d){w->gravity_x, world->base.gravity, -world->base.height_gravity}, dt);
 }
 // ---- 2D matter entities (world/matter_entity.h) --------------------------------------------------------------------
 
@@ -190,12 +195,12 @@ static void AddHit2d(MatterDebrisStore *store, EntityId id, Vector2d point, Vect
 
 void MatterSystem_ReadHits2d(World2d *world)
 {
-    if (!world || world->kind != WORLD_KIND_2D)
+    if (!world)
     {
         return;
     }
     // New hits go after any carried over from the last update (MatterSystem_UpdateWorld2d's budget).
-    MatterDebrisStore *store = MatterDebris_ForWorld(world, false);
+    MatterDebrisStore *store = MatterDebris_ForWorld(&world->base, false);
     const ContactCache *cache = &world->contact_cache;
     for (int i = 0; i < cache->count; i++)
     {
@@ -220,7 +225,7 @@ void MatterSystem_ReadHits2d(World2d *world)
         {
             continue;
         }
-        store = store ? store : MatterDebris_ForWorld(world, true);
+        store = store ? store : MatterDebris_ForWorld(&world->base, true);
         if (!store)
         {
             return;
@@ -240,8 +245,13 @@ void MatterSystem_ReadHits2d(World2d *world)
 
 // Apply one hit on a 2D matter entity: the energy of the touch to a removal radius (a disc of that many cells), then the
 // removal (MatterEntity_RemoveInRadius).
-static void ApplyHit2d(World2d *world, const MatterHit *hit)
+static void ApplyHit2d(World *world_base, const MatterHit *hit)
 {
+    World2d *world = World_As2d(world_base);
+    if (!world)
+    {
+        return;
+    }
     const MatterComponent *matter = EntityRegistry_GetMatter(hit->body);
     const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
     const Newtonoid2d *entity = grid ? MatterEntity_Get(hit->body, NULL) : NULL;
@@ -288,7 +298,7 @@ static void AgeExemptions(MatterDebrisStore *matter, float dt)
 
 void MatterSystem_UpdateWorld2d(World2d *world, float dt)
 {
-    MatterDebrisStore *store = (world && world->kind == WORLD_KIND_2D) ? MatterDebris_ForWorld(world, false) : NULL;
+    MatterDebrisStore *store = world ? MatterDebris_ForWorld(&world->base, false) : NULL;
     if (!store)
     {
         return;
@@ -297,12 +307,12 @@ void MatterSystem_UpdateWorld2d(World2d *world, float dt)
     // The hits (each fetches its entity again by id: a break adds entities and may delete one), within the frame's
     // budget, each broken entity rebuilt once at the end.
     store->defer_rebuilds = true;
-    const int applied = ApplyHitsWithinBudget(world, store, ApplyHit2d);
+    const int applied = ApplyHitsWithinBudget(&world->base, store, ApplyHit2d);
     store->defer_rebuilds = false;
     MatterEntity_RebuildPending(world);
     CarryHits(store, applied);
     // The particles: across the plane under its gravity (a side view's), and down to the ground under its height's.
-    MatterDebris_Step(store, (Vector3d){0.0f, world->gravity, -world->height_gravity}, dt);
+    MatterDebris_Step(store, (Vector3d){0.0f, world->base.gravity, -world->base.height_gravity}, dt);
 }
 
 // The Blast tool in a 2D world (MatterSystem_Blast): its matter entities in reach lose the cells in the disc, and every
@@ -346,14 +356,16 @@ static void Blast2d(World2d *world, Vector2d centre, float radius, float speed)
     }
 }
 
-void MatterSystem_Blast(World2d *world, Vector3d centre, float radius, float speed)
+void MatterSystem_Blast(World *world_base, Vector3d centre, float radius, float speed)
 {
-    if (world && world->kind == WORLD_KIND_2D && radius > 0.0f && speed >= 0.0f)
+    World2d *world_2d = World_As2d(world_base);
+    if (world_2d && radius > 0.0f && speed >= 0.0f)
     {
-        Blast2d(world, (Vector2d){centre.x, centre.y}, radius, speed);
+        Blast2d(world_2d, (Vector2d){centre.x, centre.y}, radius, speed);
         return;
     }
-    World3d *w = world ? world->world3d : NULL;
+    World3d *world = World_As3d(world_base);
+    World3d *w = world;
     if (!w || !(radius > 0.0f) || !(speed >= 0.0f))
     {
         return;
@@ -399,11 +411,10 @@ void MatterSystem_Blast(World2d *world, Vector3d centre, float radius, float spe
         left->linear_velocity = VectorSum_3d(left->linear_velocity, VectorScale_3d(away, speed * falloff));
     }
 }
-void MatterSystem_Exempt(World2d *world, EntityId id, float seconds)
+void MatterSystem_Exempt(World *world, EntityId id, float seconds)
 {
     // A 3D world's store, or a 2D world's (made for the first matter entity nudged).
-    World3d *w = world ? world->world3d : NULL;
-    MatterDebrisStore *matter = w ? &w->matter : (world ? MatterDebris_ForWorld(world, true) : NULL);
+    MatterDebrisStore *matter = world ? MatterDebris_ForWorld(world, true) : NULL;
     if (!matter || id == INVALID_ENTITY_ID || !(seconds > 0.0f))
     {
         return;

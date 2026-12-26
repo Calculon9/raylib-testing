@@ -7,7 +7,7 @@
  *
  * Both kinds of object take part: a portal or an entrant may be a 2D entity or a 3D body (world3d.h), as both are
  * entity ids with components. A teleport is a CMD_MOVE_ENTITY, which changes the entrant's form when the destination
- * portal is in a world of the other kind. 2D worlds trigger portals from sensor contacts (world_physics.c); 3D worlds
+ * portal is in a world of the other kind. 2D worlds trigger portals from sensor contacts (world2d_physics.c); 3D worlds
  * from their touch events (PortalSystem_UpdateWorld3d).
  *
  **********************************************************************************************/
@@ -18,7 +18,9 @@
 #include "entities/entity_id.h"
 #include "entities/portal.h"
 
+typedef struct World World;
 typedef struct World2d World2d;
+typedef struct World3d World3d;
 typedef struct Universe Universe;
 
 // Portal teleportation result codes for RequestTeleport operations.
@@ -43,7 +45,7 @@ void PortalSystem_Update(World2d *world);
 // The portal work of a 3D world for the frame, after World3d_Update and before anything removes bodies (event indices
 // name body indices): tick its body portals' cooldowns, and request a teleport for every touch that began between a
 // body portal and another body.
-void PortalSystem_UpdateWorld3d(World2d *world);
+void PortalSystem_UpdateWorld3d(World3d *world);
 
 // Validate a portal entry and defer the same-world or cross-world transfer until the command phase.
 PortalTeleportResult PortalSystem_RequestTeleport(Universe *universe, EntityId portal_id, EntityId entity_id);

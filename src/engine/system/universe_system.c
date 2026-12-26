@@ -21,7 +21,7 @@ UNIVERSE SYSTEM MODULE
 #include "system/ui/popup_menu.h"
 #include "system/ui/toolbar_system.h"
 #include "system/command_system.h"
-#include "world/world_internal.h"
+#include "world/world2d_internal.h"
 #include "world/target_resolver.h"
 #include "entities/entity_registry.h"
 #include "system/texture_registry.h"
@@ -47,7 +47,7 @@ ColourRgba camera_marker_colour = {86, 139, 127, 230};
 static CameraController cam_ctrl = {0};
 
 // World id captured by a world-container drag. DragInteraction_BeginCapture needs a non-NULL target token, so the
-// capture points at this id rather than at a World2d (pointers into G_Universe.worlds[] are invalidated by delete
+// capture points at this id rather than at a World (pointers into G_Universe.worlds[] are invalidated by delete
 // compaction). The drag update re-resolves it every frame. INVALID_ENTITY_ID whenever no world drag is armed.
 static EntityId g_world_drag_id = INVALID_ENTITY_ID;
 
@@ -65,7 +65,7 @@ int EnqueueDeleteWorlds(const EntityId *world_ids, int count)
     }
     return enqueued;
 }
-static bool World_IsDraggable(const World2d *world)
+static bool World_IsDraggable(const World *world)
 {
     return world && (world->flags & WORLD_FLAG_DRAGGABLE) != 0;
 }
@@ -128,32 +128,32 @@ void UniverseSystem_BlastAtPixel(Vector2d pixel)
 {
     const Ray3d ray = PointerRay(pixel);
     float t = 0.0f;
-    World2d *world = NULL;
+    World3d *world = NULL;
     Ray3d local;
     const float *tools = GraphicsSettings_Get()->tools; // The tool's radius and speed (its right-click card)
     const EntityId id = World3d_PickBody(&G_Universe, ray, &t);
     if (id != INVALID_ENTITY_ID && World3d_GetBody(id, &world) && World3d_RayToLocal(world, ray, &local))
     {
         Undo_NoteEdit();
-        MatterSystem_Blast(world, Ray3d_PointAt(local, t), tools[GRAPHICS_TOOL_BLAST_RADIUS],
+        MatterSystem_Blast(&world->base, Ray3d_PointAt(local, t), tools[GRAPHICS_TOOL_BLAST_RADIUS],
                            tools[GRAPHICS_TOOL_BLAST_SPEED]);
         return;
     }
     // No body: a 2D entity under the pointer, blasted at the point of its world's ground under the pointer (at the
     // entity's height), in its world (only 2D matter entities lose matter there; the rest are thrown).
-    const TargetRef ref = Target_ResolveAtPoint(&G_Universe, ResolvePixelToWorldFrame(&G_Universe.root_world, pixel), pixel);
+    const TargetRef ref = Target_ResolveAtPoint(&G_Universe, ResolvePixelToWorldFrame(&G_Universe.root_world.base, pixel), pixel);
     EntityId world_id = INVALID_ENTITY_ID;
     const Newtonoid2d *entity = (ref.kind == TARGET_KIND_ENTITY)
                                     ? Universe_GetEntityByID(&G_Universe, ref.as.entity, &world_id)
                                     : NULL;
-    world = entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
-    if (!world || world->kind != WORLD_KIND_2D)
+    World *entity_world = entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
+    if (!entity_world || entity_world->kind != WORLD_KIND_2D)
     {
         return;
     }
-    const Vector2d point = ResolvePixelToWorldFrame(world, pixel);
+    const Vector2d point = ResolvePixelToWorldFrame(entity_world, pixel);
     Undo_NoteEdit();
-    MatterSystem_Blast(world, (Vector3d){point.x, point.y, entity->z}, tools[GRAPHICS_TOOL_BLAST_RADIUS],
+    MatterSystem_Blast(entity_world, (Vector3d){point.x, point.y, entity->z}, tools[GRAPHICS_TOOL_BLAST_RADIUS],
                        tools[GRAPHICS_TOOL_BLAST_SPEED]);
 }
 
@@ -183,7 +183,7 @@ static bool EntityUnderPixel(Vector2d pixel, EntityId *out_id, bool *out_is_body
         *out_is_body = true;
         return true;
     }
-    const TargetRef ref = Target_ResolveAtPoint(&G_Universe, ResolvePixelToWorldFrame(&G_Universe.root_world, pixel), pixel);
+    const TargetRef ref = Target_ResolveAtPoint(&G_Universe, ResolvePixelToWorldFrame(&G_Universe.root_world.base, pixel), pixel);
     *out_id = (ref.kind == TARGET_KIND_ENTITY) ? ref.as.entity : INVALID_ENTITY_ID;
     *out_is_body = false;
     return *out_id != INVALID_ENTITY_ID;
@@ -206,7 +206,7 @@ static void PaintStrokeAt(Vector2d pixel)
     {
         // The touched point and the ray's direction in the body's world (the depth reaches in along the ray).
         const Ray3d ray = PointerRay(pixel);
-        World2d *world = NULL;
+        World3d *world = NULL;
         Ray3d local;
         float t = 0.0f;
         if (World3d_PickBody(&G_Universe, ray, &t) == id && World3d_GetBody(id, &world) &&
@@ -218,7 +218,7 @@ static void PaintStrokeAt(Vector2d pixel)
         return;
     }
     EntityId world_id = INVALID_ENTITY_ID;
-    World2d *world = Universe_GetEntityByID(&G_Universe, id, &world_id) ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
+    World *world = Universe_GetEntityByID(&G_Universe, id, &world_id) ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
     if (world)
     {
         MatterEntity_PaintAt(id, ResolvePixelToWorldFrame(world, pixel), tools[GRAPHICS_TOOL_PAINT_RADIUS], material,
@@ -246,7 +246,7 @@ static bool BeginMatterStroke(Vector2d pixel)
 // Gather the followers of the armed body drag: every other selected 3D body in the dragged body's world, with the
 // position it has now. Mirrors the 2D SnapshotSelectionMotion: the dragged body must itself be in the selection, and
 // members in other worlds (every selected 2D entity among them) are skipped.
-static void CollectBodyDragFollowers(const World2d *world)
+static void CollectBodyDragFollowers(const World3d *world)
 {
     g_body_drag.member_count = 0;
     if (!SelectionSet_Contains((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = g_body_drag.body_id}))
@@ -257,7 +257,7 @@ static void CollectBodyDragFollowers(const World2d *world)
     for (int i = 0; i < selected; i++)
     {
         TargetRef ref;
-        World2d *member_world = NULL;
+        World3d *member_world = NULL;
         if (!SelectionSet_Get(i, &ref) || ref.kind != TARGET_KIND_ENTITY || ref.as.entity == g_body_drag.body_id)
         {
             continue;
@@ -282,12 +282,12 @@ static void CollectBodyDragFollowers(const World2d *world)
 
 static bool ArmBodyDrag(EntityId body_id, Vector2d pixel)
 {
-    World2d *world = NULL;
+    World3d *world = NULL;
     Body3d *body = World3d_GetBody(body_id, &world);
     Ray3d local;
     float t = 0.0f;
     if (!body || !World3d_RayToLocal(world, PointerRay(pixel), &local) ||
-        World3d_RayCast(world->world3d, local, 0, &t) < 0)
+        World3d_RayCast(world, local, 0, &t) < 0)
     {
         return false;
     }
@@ -307,7 +307,7 @@ void UniverseSystem_ContinueDragAsBody(EntityId body_id, Vector2d pixel)
         return;
     }
     // The ray misses it (it can land just beside the pointer): grab it at its centre, so it still follows the pointer.
-    World2d *world = NULL;
+    World3d *world = NULL;
     const Body3d *body = World3d_GetBody(body_id, &world);
     if (body)
     {
@@ -323,7 +323,7 @@ void UniverseSystem_ContinueDragAsBody(EntityId body_id, Vector2d pixel)
 // when the body is gone; when it has become an entity, that entity's drag is armed in its place.
 static void DriveBodyDrag(Vector2d pixel)
 {
-    World2d *world = NULL;
+    World3d *world = NULL;
     Body3d *body = World3d_GetBody(g_body_drag.body_id, &world);
     if (!body)
     {
@@ -344,7 +344,7 @@ static void DriveBodyDrag(Vector2d pixel)
     // another 3D world or was refused, and a refused world is not asked again.
     if (g_body_drag.pending_world_id != INVALID_ENTITY_ID)
     {
-        if (world->grid_space.object.id != g_body_drag.pending_world_id)
+        if (world->base.grid_space.object.id != g_body_drag.pending_world_id)
         {
             g_body_drag.refused_world_id = g_body_drag.pending_world_id;
         }
@@ -355,10 +355,10 @@ static void DriveBodyDrag(Vector2d pixel)
         g_body_drag.pending_world_id = INVALID_ENTITY_ID;
     }
     EntityId drop_world_id = WorldSystem_ResolveDropWorld(pixel);
-    World2d *drop_world = Universe_GetWorldById(&G_Universe, drop_world_id);
-    if (drop_world && drop_world != world && drop_world_id != g_body_drag.refused_world_id)
+    World *drop_world = Universe_GetWorldById(&G_Universe, drop_world_id);
+    if (drop_world && drop_world != &world->base && drop_world_id != g_body_drag.refused_world_id)
     {
-        if (EnqueueMoveEntity(g_body_drag.body_id, world->grid_space.object.id, drop_world_id, drop_world_id,
+        if (EnqueueMoveEntity(g_body_drag.body_id, world->base.grid_space.object.id, drop_world_id, drop_world_id,
                               ResolvePixelToWorldFrame(drop_world, pixel), ENTITY_ROLE_NONE,
                               true)) // User drag: it stays selected (the role mask is unused for a body)
         {
@@ -389,7 +389,7 @@ static void DriveBodyDrag(Vector2d pixel)
     const float shift_y = move.position.y - g_body_drag.primary_start.y;
     for (int i = 0; i < g_body_drag.member_count; i++)
     {
-        World2d *member_world = NULL;
+        World3d *member_world = NULL;
         const Body3d *member = World3d_GetBody(g_body_drag.member_ids[i], &member_world);
         if (!member || member_world != world)
         {
@@ -405,7 +405,7 @@ static void DriveBodyDrag(Vector2d pixel)
 
 // The angle (radians, world-local, about z) of the point where the pointer's ray at `pixel` meets the level plane
 // through the body's centre, measured round that centre. False when the plane is behind the camera from there.
-static bool PointerAngleRoundBody(const World2d *world, const Body3d *body, Vector2d pixel, float *out_angle)
+static bool PointerAngleRoundBody(const World3d *world, const Body3d *body, Vector2d pixel, float *out_angle)
 {
     Ray3d local;
     float t = 0.0f;
@@ -423,7 +423,7 @@ static bool PointerAngleRoundBody(const World2d *world, const Body3d *body, Vect
 // body or the pointer's angle round it cannot be found.
 static bool ArmBodyTurn(EntityId body_id, Vector2d pixel)
 {
-    World2d *world = NULL;
+    World3d *world = NULL;
     Body3d *body = World3d_GetBody(body_id, &world);
     float angle = 0.0f;
     if (!body || !PointerAngleRoundBody(world, body, pixel, &angle))
@@ -441,7 +441,7 @@ static bool ArmBodyTurn(EntityId body_id, Vector2d pixel)
 // when the body is gone.
 static void DriveBodyTurn(Vector2d pixel)
 {
-    World2d *world = NULL;
+    World3d *world = NULL;
     Body3d *body = World3d_GetBody(g_body_drag.body_id, &world);
     float angle = 0.0f;
     if (!body)
@@ -474,8 +474,8 @@ static bool RefIsMovable(TargetRef ref)
             return true;
         case TARGET_KIND_WORLD:
         {
-            World2d *world = Universe_GetWorldById(&G_Universe, ref.as.world_id);
-            return world && world != &G_Universe.root_world && World_IsDraggable(world);
+            World *world = Universe_GetWorldById(&G_Universe, ref.as.world_id);
+            return world && world != &G_Universe.root_world.base && World_IsDraggable(world);
         }
         case TARGET_KIND_CELL:
         case TARGET_KIND_NONE:
@@ -655,7 +655,7 @@ static void AttachDefaultSun(void)
     params.elevation = DEFAULT_SUN_ELEVATION_DEGREES * RADIANS_PER_DEGREE;
     SunComponent sun;
     if (!SunComponent_Initialise(&sun, &params) ||
-        !EntityRegistry_AttachComponent(G_Universe.root_world.grid_space.object.id, ENTITY_COMPONENT_SUN, &sun))
+        !EntityRegistry_AttachComponent(G_Universe.root_world.base.grid_space.object.id, ENTITY_COMPONENT_SUN, &sun))
     {
         LOG_WARN("Could not attach the default sun; the scene is unlit.\n");
     }
@@ -711,7 +711,7 @@ InputRouteResult UpdateUniverseSystem(const InputFrame *input, InputRouteResult 
         return prior_result;
     }
 
-    Matrix3x3 root_world_to_pixel = ResolveWorldToPixelMatrix(&G_Universe.root_world, &G_Universe.camera);
+    Matrix3x3 root_world_to_pixel = ResolveWorldToPixelMatrix(&G_Universe.root_world.base, &G_Universe.camera);
     bool cursor_in_game_viewport = ViewportRegion_ContainsPixel(&game_viewport, input->pointer_position);
 
     if (!camera_diagnostic_printed)
@@ -803,7 +803,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
         return;
     }
 
-    Matrix3x3 pixel_to_universe = ResolvePixelToWorldMatrix(&G_Universe.root_world, &G_Universe.camera);
+    Matrix3x3 pixel_to_universe = ResolvePixelToWorldMatrix(&G_Universe.root_world.base, &G_Universe.camera);
     DragInteractionState *game_drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
     Vector2d mouse_pixel_coords = input->pointer_position;
     Vector2d mouse_universe_coords = TransformCoordinates(pixel_to_universe, mouse_pixel_coords);
@@ -941,9 +941,9 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
                 // selected world. Leaving the press unarmed keeps it on the no-capture click path so
                 // the tool commit fires.
                 //
-                // The capture's target token is &g_world_drag_id (an id, never a World2d *), so a
+                // The capture's target token is &g_world_drag_id (an id, never a World *), so a
                 // world deleted or compacted mid-drag is simply not found on the next frame.
-                World2d *world = Universe_GetWorldById(&G_Universe, drag_target.as.world_id);
+                World *world = Universe_GetWorldById(&G_Universe, drag_target.as.world_id);
                 if (world)
                 {
                     g_world_drag_id = drag_target.as.world_id;
@@ -980,8 +980,8 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             {
                 // Re-resolve the dragged world from its id every frame; a deleted world, the root or a
                 // world that stopped being draggable ends the drag.
-                World2d *world = Universe_GetWorldById(&G_Universe, *(const EntityId *)game_drag_ctx->target);
-                if (!world || world == &G_Universe.root_world || !World_IsDraggable(world))
+                World *world = Universe_GetWorldById(&G_Universe, *(const EntityId *)game_drag_ctx->target);
+                if (!world || world == &G_Universe.root_world.base || !World_IsDraggable(world))
                 {
                     DragInteraction_ClearCapture(game_drag_ctx);
                     g_world_drag_id = INVALID_ENTITY_ID;
@@ -1052,7 +1052,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             EntityId old_parent_id = Universe_GetWorldParentId(&G_Universe, world_id);
             bool root_level = Universe_IsRootWorldId(&G_Universe, old_parent_id);
             // The same plane points the live move and the ghost use (the dragged world's own floor plane).
-            const World2d *dragged_world = Universe_GetWorldById(&G_Universe, world_id);
+            const World *dragged_world = Universe_GetWorldById(&G_Universe, world_id);
             Vector2d initial_root = ResolvePixelToRootOnWorldPlane(dragged_world, game_drag_ctx->pointer_state.initial_pos);
             Vector2d current_root = ResolvePixelToRootOnWorldPlane(dragged_world, game_drag_ctx->pointer_state.current_pos);
             EntityId new_parent_id;
@@ -1140,7 +1140,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
                 // refuses it (turning it into a 2D entity would drop its pieces, matter and mesh).
                 PointerPick body_pick;
                 Target_PickWorldAtPixel(&G_Universe, mouse_universe_coords, mouse_pixel_coords, &body_pick);
-                const World2d *pick_world = Universe_GetWorldById(&G_Universe, body_pick.world_id);
+                const World *pick_world = Universe_GetWorldById(&G_Universe, body_pick.world_id);
                 if (pick_world && pick_world->kind == WORLD_KIND_3D)
                 {
                     EnqueueSpawnBodyPrefab(body_pick.world_id, Catalogue_GetId(active_prefab), body_pick.local_point);
@@ -1174,7 +1174,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
 
 void DrawUniverse(void)
 {
-    Matrix3x3 camera_to_pixel = ResolveWorldToPixelMatrix(&G_Universe.root_world, &G_Universe.camera);
+    Matrix3x3 camera_to_pixel = ResolveWorldToPixelMatrix(&G_Universe.root_world.base, &G_Universe.camera);
     CameraViewBox camera_view = GetCameraView(&G_Universe.camera, game_viewport, camera_to_pixel);
     UniverseRenderer_Draw(&G_Universe, camera_view, camera_to_pixel);
 }
@@ -1182,7 +1182,7 @@ void DrawUniverse(void)
 void DrawUniverseShadows(void)
 {
     // The view box is worked out as DrawUniverse does, so the shadow map covers what the world layer will show.
-    Matrix3x3 camera_to_pixel = ResolveWorldToPixelMatrix(&G_Universe.root_world, &G_Universe.camera);
+    Matrix3x3 camera_to_pixel = ResolveWorldToPixelMatrix(&G_Universe.root_world.base, &G_Universe.camera);
     CameraViewBox camera_view = GetCameraView(&G_Universe.camera, game_viewport, camera_to_pixel);
     UniverseRenderer3d_RenderSunShadow(&G_Universe, camera_view);
     UniverseRenderer3d_RenderPointShadows(&G_Universe, camera_view); // After the sun's pass has closed its own target

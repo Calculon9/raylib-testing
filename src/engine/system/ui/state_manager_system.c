@@ -1830,14 +1830,14 @@ static BindingValue StateManager_QueryHeader(int key)
     TargetRef ref = { .kind = TARGET_KIND_NONE };
 
     // A lone 3D body: named as such, with its slot and world.
-    World2d *body_world = NULL;
+    World3d *body_world = NULL;
     if (entity_count == 1 && PanelShared_PrimaryOfKind(TARGET_KIND_ENTITY, &ref) && World3d_GetBody(ref.as.entity, &body_world))
     {
         if (want_sub)
         {
             snprintf(out, out_bytes, "SLOT %u GEN %u WORLD %u", (unsigned)EntityId_GetSlotIndex(ref.as.entity),
                      (unsigned)EntityId_GetGeneration(ref.as.entity),
-                     (unsigned)EntityId_GetSlotIndex(body_world->grid_space.object.id));
+                     (unsigned)EntityId_GetSlotIndex(body_world->base.grid_space.object.id));
         }
         else
         {

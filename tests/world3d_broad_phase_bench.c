@@ -10,22 +10,22 @@ static Cell s_big_cells[64 * 64];
 int main(int argc, char **argv)
 {
     const int n = (argc > 1) ? atoi(argv[1]) : 1000;
-    static World2d world;
+    static World3d world;
     memset(&world, 0, sizeof world);
     for (int i = 0; i < 64 * 64; i++)
     {
         s_big_cells[i].flags = CELL_FLAG_PRESENT;
     }
-    Space2d *space = &world.grid_space.space;
+    Space2d *space = &world.base.grid_space.space;
     space->columns = 64;
     space->rows = 64;
     space->cells.items = s_big_cells;
     space->cells.elem_bytes = sizeof(Cell);
     space->cells.count = 64 * 64;
-    world.grid_space.object.restitution = 0.2f;
-    world.grid_space.object.friction = 0.5f;
-    world.height_gravity = 9.8f;
-    World3d_AttachToWorld(&world);
+    world.base.grid_space.object.restitution = 0.2f;
+    world.base.grid_space.object.friction = 0.5f;
+    world.base.height_gravity = 9.8f;
+    World3d_InitEngine(&world);
     srand(7);
     for (int i = 0; i < n; i++)
     {
@@ -41,7 +41,7 @@ int main(int argc, char **argv)
         Body3d body;
         if (Body3d_Make(&p, &body))
         {
-            World3d_AddBody(world.world3d, &body);
+            World3d_AddBody(&world, &body);
         }
     }
     clock_t start = clock();
@@ -52,9 +52,9 @@ int main(int argc, char **argv)
     double ms = 1000.0 * (double)(clock() - start) / CLOCKS_PER_SEC;
     // A checksum of where the bodies ended up, so both builds can be compared for identical results.
     double sum = 0.0;
-    for (int i = 0; i < World3d_BodyCount(world.world3d); i++)
+    for (int i = 0; i < World3d_BodyCount(&world); i++)
     {
-        const Body3d *b = &World3d_Bodies(world.world3d)[i];
+        const Body3d *b = &World3d_Bodies(&world)[i];
         sum += b->position.x * 1.0 + b->position.y * 3.0 + b->position.z * 7.0;
     }
     printf("%d bodies: 120 frames in %.0f ms (%.2f ms per frame), checksum %.6f\n", n, ms, ms / 120.0, sum);

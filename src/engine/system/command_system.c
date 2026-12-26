@@ -8,7 +8,7 @@
 #include "entities/entity_registry.h"
 #include "system/systems.h"
 #include "system/universe_system.h"
-#include "world/world_internal.h"
+#include "world/world2d_internal.h"
 #include "world/world_growth.h"
 #include "input/drag_interaction.h"
 #include "persistence/scene_io.h"
@@ -511,7 +511,7 @@ static void Exec_CreateEntity(const Command *c)
 {
     EntityId spawned_id = EntityFactory_Spawn(&G_Universe.root_world,
                                               &c->data.create_entity,
-                                              G_Universe.root_world.grid_space.object.id);
+                                              G_Universe.root_world.base.grid_space.object.id);
     if (spawned_id != INVALID_ENTITY_ID)
     {
         UIState_SetSelectedEntityById(spawned_id);
@@ -523,9 +523,9 @@ static void Exec_CreateEntity(const Command *c)
 static void Exec_CreateBody3d(const Command *c)
 {
     const CreateBody3dCommand *create = &c->data.create_body3d;
-    World2d *world = Universe_GetWorldById(&G_Universe, create->world_id);
+    World3d *world = Universe_GetWorld3dById(&G_Universe, create->world_id);
     Body3d body;
-    if (!world || world->kind != WORLD_KIND_3D || !Body3d_Make(&create->params, &body))
+    if (!world || !Body3d_Make(&create->params, &body))
     {
         LOG_WARN("CMD_CREATE_BODY3D dropped: world %d is not a 3D world, or the body is invalid.\n", create->world_id);
         return;
@@ -559,9 +559,9 @@ static void Exec_MoveBody3d(const Command *c)
 static void Exec_SpawnBodyPrefab(const Command *c)
 {
     const SpawnBodyPrefabCommand *spawn = &c->data.spawn_body_prefab;
-    World2d *world = Universe_GetWorldById(&G_Universe, spawn->world_id);
+    World3d *world = Universe_GetWorld3dById(&G_Universe, spawn->world_id);
     const cJSON *record = Catalogue_GetBody(Catalogue_FindId(spawn->prefab_id));
-    if (!world || world->kind != WORLD_KIND_3D || !record)
+    if (!world || !record)
     {
         LOG_WARN("CMD_SPAWN_BODY_PREFAB dropped: world %d is not a 3D world, or '%s' is not a body prefab.\n",
                  spawn->world_id, spawn->prefab_id);
@@ -599,7 +599,7 @@ static void Exec_DeleteEntity(const Command *c)
     }
     EntityId owner_world_id = INVALID_ENTITY_ID;
     Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, entity_id, &owner_world_id);
-    World2d *owner_world = Universe_GetWorldById(&G_Universe, owner_world_id);
+    World2d *owner_world = Universe_GetWorld2dById(&G_Universe, owner_world_id); // The entity is a 2D one: its world is 2D
     if (!entity || !owner_world)
         return;
 
@@ -617,14 +617,16 @@ static void Exec_DeleteEntity(const Command *c)
 // True when deleting the cell is allowed: no entity centre lies inside it (policy B) and it is not
 // the last present cell of its world (a world with no cells could never be re-grown). Logs the reason
 // when refusing.
-static bool CellDeleteAllowed(World2d *world, int cell_index, int lattice_x, int lattice_y, unsigned world_slot)
+static bool CellDeleteAllowed(World *world_base, int cell_index, int lattice_x, int lattice_y, unsigned world_slot)
 {
-    Space2d *space = &world->grid_space.space;
+    Space2d *space = &world_base->grid_space.space;
+    // Only a 2D world tracks entities by cell; a 3D world has none to block the delete.
+    World2d *world = World_As2d(world_base);
 
     // The cell's occupancy list holds every entity overlapping it; only those whose anchor is inside
     // this cell block the delete. Snapshot the list first (World2d_GetBody runs below and no store
     // pointer is held across calls).
-    if (cell_index < (int)space->cells.count)
+    if (world && cell_index < (int)space->cells.count)
     {
         OccupancyList occupants = CellOccupancy_Get(&world->cell_occupancy, cell_index);
         EntityId occupant_ids[MAX_CELL_OCCUPANCY];
@@ -673,14 +675,14 @@ static void Exec_CellPresence(const Command *c)
     int lattice_x = cmd->lattice_x;
     int lattice_y = cmd->lattice_y;
 
-    World2d *world = Universe_GetWorldById(&G_Universe, cmd->world_id);
+    World *world = Universe_GetWorldById(&G_Universe, cmd->world_id);
     if (!world)
     {
         LOG_WARN("%s dropped: world #%u no longer exists (lattice=%d,%d).\n", name, world_slot, lattice_x, lattice_y);
         return;
     }
     // The root world's cells are not modifiable, whatever tool enqueued the command.
-    if (world == &G_Universe.root_world)
+    if (world == &G_Universe.root_world.base)
     {
         LOG_WARN("Refused %s: root world cells cannot be modified (lattice=%d,%d).\n", name, lattice_x, lattice_y);
         return;
@@ -801,12 +803,12 @@ static void Exec_ReparentWorld(const Command *c)
 }
 
 // Move an entity between worlds. Both world ids are resolved at drain time; a NULL world makes
-// World2d_MoveBody fail, and the failure path still restores the entity's collision role mask.
+// World_MoveBody fail, and the failure path still restores the entity's collision role mask.
 static void Exec_MoveEntity(const Command *c)
 {
     const MoveEntityCommand *move = &c->data.move_entity;
-    World2d *source_world = Universe_GetWorldById(&G_Universe, move->source_world_id);
-    World2d *destination_world = Universe_GetWorldById(&G_Universe, move->destination_world_id);
+    World *source_world = Universe_GetWorldById(&G_Universe, move->source_world_id);
+    World *destination_world = Universe_GetWorldById(&G_Universe, move->destination_world_id);
     if (!source_world || !destination_world)
     {
         LOG_WARN("CMD_MOVE_ENTITY dropped for id=%d: a world no longer exists.\n", move->entity_id);
@@ -827,9 +829,9 @@ static void Exec_MoveEntity(const Command *c)
         moving_entity->collision_role_mask = move->original_collision_role_mask;
     }
 
-    // One path for both world kinds: World2d_MoveBody changes the form across kinds (an entity into a 3D world
+    // One path for both world kinds: World_MoveBody changes the form across kinds (an entity into a 3D world
     // becomes a body, a body into a 2D world an entity), keeping the id and components.
-    EntityId moved_id = World2d_MoveBody(source_world, destination_world, move->entity_id,
+    EntityId moved_id = World_MoveBody(source_world, destination_world, move->entity_id,
                                                 move->destination_parent_id, move->destination_coords);
     if (moved_id == INVALID_ENTITY_ID)
     {

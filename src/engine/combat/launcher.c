@@ -9,9 +9,10 @@
 #include "common/common.h"
 #include "entities/entity_registry.h"
 #include "system/viewport_system.h"
+#include "world/world2d.h"
 #include "world/universe.h"
 #include "world/world.h"
-#include "world/world_internal.h"
+#include "world/world2d_internal.h"
 #include "world/world3d.h" // Launcher_FireBody3d: 3D bodies
 
 #define LAUNCHER_DIRECTION_EPSILON 0.0001f // Smallest vector length treated as a direction
@@ -38,7 +39,7 @@ static Vector2d Launcher_LocalForward(const Newtonoid2d *shooter)
 }
 
 // Resolve the pointer into the shooter's world for CURSOR aiming (see launcher.h).
-void Launcher_ResolveCursor(const World2d *world, Vector2d pointer_pixel, bool *out_valid, Vector2d *out_world)
+void Launcher_ResolveCursor(const World *world, Vector2d pointer_pixel, bool *out_valid, Vector2d *out_world)
 {
     // Only a pointer inside the game viewport counts: outside it the pointer is over UI chrome.
     bool valid = world && ViewportRegion_ContainsPixel(&game_viewport, pointer_pixel);
@@ -47,7 +48,7 @@ void Launcher_ResolveCursor(const World2d *world, Vector2d pointer_pixel, bool *
 }
 
 // Return the launcher's target when it is a valid aim point (see launcher.h), else NULL.
-static const Newtonoid2d *Launcher_ResolveTarget(const World2d *world, const Newtonoid2d *shooter,
+static const Newtonoid2d *Launcher_ResolveTarget(const World *world, const Newtonoid2d *shooter,
                                                   const LauncherComponent *launcher)
 {
     if (!world || !world->universe || launcher->target_id == INVALID_ENTITY_ID ||
@@ -68,7 +69,7 @@ static const Newtonoid2d *Launcher_ResolveTarget(const World2d *world, const New
 }
 
 // Resolve the unit direction of the shooter's next shot (see launcher.h for the rules).
-bool Launcher_ResolveFireDirection(const World2d *world, const Newtonoid2d *shooter,
+bool Launcher_ResolveFireDirection(const World *world, const Newtonoid2d *shooter,
                                    const LauncherComponent *launcher,
                                    bool cursor_valid, Vector2d cursor_world, Vector2d *out_dir)
 {
@@ -180,7 +181,7 @@ EntityId Launcher_Fire(World2d *world, Newtonoid2d *shooter, bool cursor_valid, 
     }
 
     Vector2d direction;
-    if (!Launcher_ResolveFireDirection(world, shooter, launcher, cursor_valid, cursor_world, &direction))
+    if (!Launcher_ResolveFireDirection(&world->base, shooter, launcher, cursor_valid, cursor_world, &direction))
     {
         LOG_WARN("Cannot fire from entity %d without an aim direction.\n", shooter_id);
         return INVALID_ENTITY_ID;
@@ -260,7 +261,7 @@ static bool Launcher_Body3dBaseDirection(const Body3d *shooter, const LauncherCo
     else if (launcher->aim_mode == LAUNCHER_AIM_TARGET && launcher->target_id != shooter->id)
     {
         // The target: a 3D body of the same world, by its generation-checked id.
-        World2d *target_world = NULL;
+        World3d *target_world = NULL;
         const Body3d *target = World3d_GetBody(launcher->target_id, &target_world);
         if (target)
         {
@@ -281,9 +282,9 @@ static bool Launcher_Body3dBaseDirection(const Body3d *shooter, const LauncherCo
     return have;
 }
 
-EntityId Launcher_FireBody3d(World2d *world, EntityId shooter_id, bool cursor_valid, Vector2d cursor_local)
+EntityId Launcher_FireBody3d(World3d *world, EntityId shooter_id, bool cursor_valid, Vector2d cursor_local)
 {
-    World2d *shooter_world = NULL;
+    World3d *shooter_world = NULL;
     const Body3d *shooter = World3d_GetBody(shooter_id, &shooter_world);
     LauncherComponent *launcher = EntityRegistry_GetLauncher(shooter_id);
     // Each refusal names its reason in the log, as a shot that never appears is otherwise silent.

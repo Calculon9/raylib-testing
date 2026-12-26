@@ -4,7 +4,7 @@
  *
  **********************************************************************************************/
 
-#include "world/world_internal.h"
+#include "world/world2d_internal.h"
 #include "world/universe.h"
 #include "entities/entity_registry.h"
 #include "entities/entity_factory.h" // EntityFactory_Body3dParamsOf (an entity moving into a 3D world)
@@ -50,9 +50,9 @@ void World2d_FreeBodies(World2d *world)
         return;
     }
 
-    FreeEntitySurfaceVectors(&world->grid_space.object);
+    FreeEntitySurfaceVectors(&world->base.grid_space.object);
     FreeWorldEntityArray(&world->objects);
-    EntityRegistry_ReleaseId(world->grid_space.object.id);
+    EntityRegistry_ReleaseId(world->base.grid_space.object.id);
 }
 
 // Add an entity after validating its world position and initial spatial cell.
@@ -67,7 +67,7 @@ static EntityId World2d_AddBodyChecked(World2d *world, Newtonoid2d *object, Enti
 {
     // Object placement is centre-based; grid occupancy still snaps that centre into a cell index.
     Vector2d local_coords = object->anchor_position;
-    Space2d *space = &world->grid_space.space;
+    Space2d *space = &world->base.grid_space.space;
     int grid_cell_index = GetIndexFromCoords(space, local_coords);
     if (grid_cell_index < 0)
     {
@@ -134,12 +134,6 @@ static EntityId World2d_AddBodyChecked(World2d *world, Newtonoid2d *object, Enti
 // Public entry point: add an entity, rejecting spawn points in absent cells.
 EntityId World2d_AddBody(World2d *world, Newtonoid2d *object, EntityId parent_id)
 {
-    // A 3D world simulates 3D bodies only (world3d.h): a 2D entity would sit there unsimulated.
-    if (world && world->kind != WORLD_KIND_2D)
-    {
-        LOG_WARN("Cannot add a 2D entity to a 3D world.\n");
-        return INVALID_ENTITY_ID;
-    }
     return World2d_AddBodyChecked(world, object, parent_id, true, false);
 }
 
@@ -228,7 +222,7 @@ EntityId World2d_RegisterBody(World2d *world, Newtonoid2d *entity)
     }
 
     int assigned_index = world_objects->count - 1;
-    if (!EntityRegistry_SetLocation(entity->id, world->grid_space.object.id, assigned_index))
+    if (!EntityRegistry_SetLocation(entity->id, world->base.grid_space.object.id, assigned_index))
     {
         LArray_SwapPopAt(world_objects, assigned_index);
         if (allocated_id)
@@ -238,7 +232,7 @@ EntityId World2d_RegisterBody(World2d *world, Newtonoid2d *entity)
         return INVALID_ENTITY_ID;
     }
 
-    LOG_INFO("Registered entity %d at index %d in world %d", entity->id, assigned_index, world->grid_space.object.id);
+    LOG_INFO("Registered entity %d at index %d in world %d", entity->id, assigned_index, world->base.grid_space.object.id);
     return entity->id;
 }
 
@@ -247,7 +241,7 @@ static bool RemoveRegisteredEntity(World2d *world, EntityId entity_id, bool rele
     EntityId registered_world_id = INVALID_ENTITY_ID;
     int deleted_idx = -1;
     if (!world || !EntityRegistry_GetLocation(entity_id, &registered_world_id, &deleted_idx) ||
-        registered_world_id != world->grid_space.object.id)
+        registered_world_id != world->base.grid_space.object.id)
     {
         return false;
     }
@@ -276,7 +270,7 @@ static bool RemoveRegisteredEntity(World2d *world, EntityId entity_id, bool rele
         Newtonoid2d *last_entity = (Newtonoid2d *)LArray_Get(world_objects, last_idx);
         if (last_entity)
         {
-            EntityRegistry_SetLocation(last_entity->id, world->grid_space.object.id, deleted_idx);
+            EntityRegistry_SetLocation(last_entity->id, world->base.grid_space.object.id, deleted_idx);
         }
         else
         {
@@ -296,8 +290,8 @@ static bool RemoveRegisteredEntity(World2d *world, EntityId entity_id, bool rele
 // Move the 2D entity object_id of source_world into the 3D world destination_world as a 3D body standing at the
 // world-local floor point destination_coords (EntityFactory_Body3dParamsOf): it keeps its id and components; its 2D
 // state is gone. Returns the id, or INVALID_ENTITY_ID (the entity left where it was) when refused. The 3D branch of
-// World2d_MoveBody, which has already checked the bounds and walls.
-static EntityId World2d_MoveBodyIntoWorld3d(World2d *source_world, World2d *destination_world, EntityId object_id,
+// World_MoveBody, which has already checked the bounds and walls.
+static EntityId World_MoveBodyIntoWorld3d(World2d *source_world, World3d *destination_world, EntityId object_id,
                                       Vector2d destination_coords)
 {
     const Newtonoid2d *entity = (const Newtonoid2d *)World2d_GetBody(source_world, object_id);
@@ -329,7 +323,7 @@ static EntityId World2d_MoveBodyIntoWorld3d(World2d *source_world, World2d *dest
     }
     FreeEntitySurfaceVectors(&detached);
     RefreshWorldSpatialMap(source_world);
-    LOG_INFO("Moved entity %d into 3D world %d as a body.\n", object_id, destination_world->grid_space.object.id);
+    LOG_INFO("Moved entity %d into 3D world %d as a body.\n", object_id, destination_world->base.grid_space.object.id);
     return object_id;
 }
 
@@ -351,12 +345,12 @@ static void ReapplyComponentLifecycles(Newtonoid2d *entity)
 // destination_world, keeping its id and components. Into a 3D world it stays a body (at its height, its motion kept;
 // moved in place when it is the same world, as a portal does); into a 2D world it becomes the entity
 // EntityFactory_EntityOfBody3d maps it to (given an extrusion of the solid it was when the id has none). Returns the
-// id, or INVALID_ENTITY_ID (the body left where it was) when refused. The 3D-source branch of World2d_MoveBody,
+// id, or INVALID_ENTITY_ID (the body left where it was) when refused. The 3D-source branch of World_MoveBody,
 // which has already checked the destination's bounds and walls.
-static EntityId MoveBodyOutOfWorld3d(World2d *source_world, World2d *destination_world, EntityId object_id,
+static EntityId MoveBodyOutOfWorld3d(World3d *source_world, World *destination, EntityId object_id,
                                      EntityId destination_parent_id, Vector2d destination_coords)
 {
-    World2d *body_world = NULL;
+    World3d *body_world = NULL;
     Body3d *body = World3d_GetBody(object_id, &body_world);
     if (!body || body_world != source_world)
     {
@@ -364,7 +358,8 @@ static EntityId MoveBodyOutOfWorld3d(World2d *source_world, World2d *destination
         return INVALID_ENTITY_ID;
     }
 
-    if (destination_world->kind == WORLD_KIND_3D)
+    World3d *destination_world = World_As3d(destination);
+    if (destination_world)
     {
         if (destination_world == source_world)
         {
@@ -409,7 +404,8 @@ static EntityId MoveBodyOutOfWorld3d(World2d *source_world, World2d *destination
         Deallocate((void **)&entity, sizeof(Newtonoid2d));
         return INVALID_ENTITY_ID;
     }
-    if (World2d_AddBody(destination_world, entity, destination_parent_id) == INVALID_ENTITY_ID)
+    World2d *destination_world_2d = World_As2d(destination);
+    if (!destination_world_2d || World2d_AddBody(destination_world_2d, entity, destination_parent_id) == INVALID_ENTITY_ID)
     {
         if (World3d_AddBodyWithId(source_world, &detached, object_id) == INVALID_ENTITY_ID)
         {
@@ -440,62 +436,36 @@ static EntityId MoveBodyOutOfWorld3d(World2d *source_world, World2d *destination
     {
         EntityRegistry_AttachExtrusion(object_id, &extrusion);
     }
-    Newtonoid2d *placed = World2d_GetBody(destination_world, object_id);
+    Newtonoid2d *placed = World2d_GetBody(destination_world_2d, object_id);
     if (placed)
     {
         ReapplyComponentLifecycles(placed);
     }
-    RefreshWorldSpatialMap(destination_world);
-    LOG_INFO("Moved 3D body %d into world %d as an entity.\n", object_id, destination_world->grid_space.object.id);
+    RefreshWorldSpatialMap(destination_world_2d);
+    LOG_INFO("Moved 3D body %d into world %d as an entity.\n", object_id, destination->grid_space.object.id);
     return object_id;
 }
 
-int World_BodyCount(const World2d *world)
+// How many objects a world holds: a 2D world's entities or a 3D world's bodies (a 3D world holds no 2D entities, only bodies).
+int World_BodyCount(const World *world)
 {
     if (!world)
     {
         return 0;
     }
-    // A 3D world holds no 2D entities, only bodies; a 2D world has no World3d.
-    return (int)world->objects.count + (world->world3d ? World3d_BodyCount(world->world3d) : 0);
+    const World3d *world3d = World_AsConst3d(world);
+    if (world3d)
+    {
+        return World3d_BodyCount(world3d);
+    }
+    return (int)((const World2d *)world)->objects.count;
 }
 
-EntityId World2d_MoveBody(World2d *source_world, World2d *destination_world, EntityId object_id,
-                                 EntityId destination_parent_id, Vector2d destination_coords)
+// The 2D-to-2D half of World_MoveBody: the entity leaves source_world for destination_world (the same world, for a portal),
+// bounds and walls already checked.
+static EntityId MoveBodyBetween2dWorlds(World2d *source_world, World2d *destination_world, EntityId object_id,
+                                        EntityId destination_parent_id, Vector2d destination_coords)
 {
-    if (!source_world || !destination_world)// || source_world == destination_world)
-    {
-        return INVALID_ENTITY_ID;
-    }
-
-    if (GetIndexFromCoords(&destination_world->grid_space.space, destination_coords) < 0)
-    {
-        LOG_WARN("Cannot move entity %d: position (%0.2f,%0.2f) is outside the destination world's internal bounds.\n",
-                 object_id, destination_coords.x, destination_coords.y);
-        return INVALID_ENTITY_ID;
-    }
-
-    // Absent cells are walls: reject BEFORE the source is detached so a refused move
-    // cannot lose the entity. This also covers the same-world portal branch below.
-    if (!Space_IsPointInPresentCell(&destination_world->grid_space.space, destination_coords))
-    {
-        LOG_WARN("Cannot move entity %d: position (%0.2f,%0.2f) is in an absent cell of the destination world.\n",
-                 object_id, destination_coords.x, destination_coords.y);
-        return INVALID_ENTITY_ID;
-    }
-
-    // Across kinds, after the same bounds and wall checks as a 2D move: a 3D body moves out (MoveBodyOutOfWorld3d), and
-    // an entity moving into a 3D world becomes a body there.
-    if (source_world->kind == WORLD_KIND_3D)
-    {
-        return MoveBodyOutOfWorld3d(source_world, destination_world, object_id, destination_parent_id,
-                                    destination_coords);
-    }
-    if (destination_world->kind == WORLD_KIND_3D)
-    {
-        return World2d_MoveBodyIntoWorld3d(source_world, destination_world, object_id, destination_coords);
-    }
-
     Newtonoid2d *source_entity = World2d_GetBody(source_world, object_id);
     if (!source_entity)
     {
@@ -554,6 +524,48 @@ EntityId World2d_MoveBody(World2d *source_world, World2d *destination_world, Ent
     return destination_id;
 }
 
+// Move an entity or a 3D body between worlds of either kind (see world.h). It checks the destination's bounds and walls
+// first, then hands over to the half that knows the two kinds.
+EntityId World_MoveBody(World *source_world, World *destination_world, EntityId object_id,
+                        EntityId destination_parent_id, Vector2d destination_coords)
+{
+    if (!source_world || !destination_world)
+    {
+        return INVALID_ENTITY_ID;
+    }
+
+    if (GetIndexFromCoords(&destination_world->grid_space.space, destination_coords) < 0)
+    {
+        LOG_WARN("Cannot move entity %d: position (%0.2f,%0.2f) is outside the destination world's internal bounds.\n",
+                 object_id, destination_coords.x, destination_coords.y);
+        return INVALID_ENTITY_ID;
+    }
+
+    // Absent cells are walls: reject BEFORE the source is detached so a refused move
+    // cannot lose the entity. This also covers the same-world portal branch below.
+    if (!Space_IsPointInPresentCell(&destination_world->grid_space.space, destination_coords))
+    {
+        LOG_WARN("Cannot move entity %d: position (%0.2f,%0.2f) is in an absent cell of the destination world.\n",
+                 object_id, destination_coords.x, destination_coords.y);
+        return INVALID_ENTITY_ID;
+    }
+
+    // Across kinds, after the same bounds and wall checks as a 2D move: a 3D body moves out (MoveBodyOutOfWorld3d), and
+    // an entity moving into a 3D world becomes a body there.
+    World3d *source_3d = World_As3d(source_world);
+    if (source_3d)
+    {
+        return MoveBodyOutOfWorld3d(source_3d, destination_world, object_id, destination_parent_id, destination_coords);
+    }
+    World3d *destination_3d = World_As3d(destination_world);
+    if (destination_3d)
+    {
+        return World_MoveBodyIntoWorld3d((World2d *)source_world, destination_3d, object_id, destination_coords);
+    }
+    return MoveBodyBetween2dWorlds((World2d *)source_world, (World2d *)destination_world, object_id,
+                                   destination_parent_id, destination_coords);
+}
+
 void World2d_DeregisterBody(World2d *world, EntityId entity_id)
 {
     if (RemoveRegisteredEntity(world, entity_id, true))
@@ -583,7 +595,7 @@ Newtonoid2d *World2d_GetBody(World2d *world, EntityId entity_id)
         return NULL;
     }
 
-    if (EntityRegistry_GetEntityWorldId(entity_id) != world->grid_space.object.id)
+    if (EntityRegistry_GetEntityWorldId(entity_id) != world->base.grid_space.object.id)
     {
         return NULL;
     }

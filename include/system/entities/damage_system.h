@@ -12,7 +12,9 @@
 #include <stdbool.h>
 #include "physics/newtonoid.h"
 
+typedef struct World World;
 typedef struct World2d World2d;
+typedef struct World3d World3d;
 
 // Outcome of a damage-relevant pair, reported to the contact detector.
 typedef enum DamageHitResult
@@ -46,7 +48,7 @@ bool DamageRules_ApplyToHealth(EntityId target_id, float amount);
 // body it touches by its DamageComponent amount (none: 0) unless that is its owner, a defeated body (health 0) is
 // removed, and the dealer is consumed (removed), as a 2D projectile is. A dealer touching a wall or block is consumed;
 // the floor does not consume it (it is the ground a lobbed shot lands on, as in 2D).
-void DamageSystem_UpdateWorld3d(World2d *world);
+void DamageSystem_UpdateWorld3d(World3d *world);
 
 // Remove `amount` health from a damageable target. A defeated target is scheduled for deletion
 // (delay 0, so it is removed at the start of the next update). Returns true when it was defeated.

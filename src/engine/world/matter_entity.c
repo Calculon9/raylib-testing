@@ -16,7 +16,8 @@ MATTER ENTITY MODULE (implementation)
 #include "physics/collider2d.h"
 #include "physics/newtonoid.h"
 #include "world/universe.h"           // G_Universe: an entity by id and its world
-#include "world/world.h"              // World2d_AddBody, World2d.matter2d
+#include "world/world2d.h"            // World2d_AddBody, World2d.matter2d
+#include "world/world3d.h"            // World3d.matter (MatterDebris_ForWorld)
 #include "world/matter_break.h"       // MatterBreak_Apply: the break's rules, shared with 3D matter bodies
 #include "world/matter_debris.h"      // MatterDebrisStore: the world's particles and debris entities
 #include "system/command_system.h"    // EnqueueDeleteEntity (an entity broken to nothing)
@@ -32,7 +33,7 @@ Newtonoid2d *MatterEntity_Get(EntityId id, struct World2d **out_world)
 {
     EntityId world_id = INVALID_ENTITY_ID;
     Newtonoid2d *entity = (id != INVALID_ENTITY_ID) ? Universe_GetEntityByID(&G_Universe, id, &world_id) : NULL;
-    World2d *world = entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
+    World2d *world = entity ? Universe_GetWorld2dById(&G_Universe, world_id) : NULL;
     if (!world || !EntityRegistry_GetMatter(id))
     {
         return NULL;
@@ -387,7 +388,7 @@ bool MatterEntity_Convert(EntityId id, float cell_size)
 {
     EntityId world_id = INVALID_ENTITY_ID;
     Newtonoid2d *entity = (id != INVALID_ENTITY_ID) ? Universe_GetEntityByID(&G_Universe, id, &world_id) : NULL;
-    World2d *world = entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
+    World2d *world = entity ? Universe_GetWorld2dById(&G_Universe, world_id) : NULL;
     if (!world || EntityRegistry_GetMatter(id) || entity->collider.piece_count <= 0 || !isfinite(cell_size) ||
         cell_size < MATTER_MIN_CELL_SIZE || cell_size > MATTER_MAX_CELL_SIZE)
     {
@@ -548,12 +549,20 @@ static MatterGridId Resample2d(const MatterGrid *grid, float new_size)
 
 // ---- Breaking ------------------------------------------------------------------------------------------------------
 
-struct MatterDebrisStore *MatterDebris_ForWorld(struct World2d *world, bool create)
+// The debris store of a world: a 3D world's is made with the world (World3d_Create); a 2D world's is made here on first
+// use when `create`.
+struct MatterDebrisStore *MatterDebris_ForWorld(struct World *world_base, bool create)
 {
-    if (!world)
+    if (!world_base)
     {
         return NULL;
     }
+    World3d *world_3d = World_As3d(world_base);
+    if (world_3d)
+    {
+        return world_3d->matter;
+    }
+    World2d *world = (World2d *)world_base;
     if (!world->matter2d && create)
     {
         world->matter2d = (MatterDebrisStore *)TryAllocateBytes(sizeof(MatterDebrisStore));
@@ -621,7 +630,7 @@ static EntityId EntityBreak_Spawn(void *context, MatterGridId cells, float kick)
     // The piece goes in at its own place, so a break's pieces spread over the world cells they are in rather than all
     // landing in the parent's. A world cell that is a wall or already holds as many entities as it can refuses it
     // quietly (its cells go as particles): a refusal is expected here, not a fault worth a warning.
-    const Space2d *space = &b->world->grid_space.space;
+    const Space2d *space = &b->world->base.grid_space.space;
     const int world_cell = GetIndexFromCoords((Space2d *)space, at);
     if (world_cell < 0 || !Cell_IsPresent(space, world_cell) ||
         CellOccupancy_Count(&b->world->cell_occupancy, world_cell) >= MAX_CELL_OCCUPANCY)
@@ -727,7 +736,7 @@ static bool EntityBreak_Defer(void *context, MatterGridId taken, const MatterFra
 
 void MatterEntity_FinishPending(struct World2d *world)
 {
-    MatterDebrisStore *debris = world ? MatterDebris_ForWorld(world, false) : NULL;
+    MatterDebrisStore *debris = world ? MatterDebris_ForWorld(&world->base, false) : NULL;
     MatterPendingFragments pending;
     while (debris && MatterDebris_TakeReadyFragments(debris, &pending))
     {
@@ -766,7 +775,7 @@ static void SettleEntity(void *context, EntityId id)
 
 void MatterEntity_RebuildPending(struct World2d *world)
 {
-    MatterDebrisStore *store = MatterDebris_ForWorld(world, false);
+    MatterDebrisStore *store = MatterDebris_ForWorld(&world->base, false);
     if (store)
     {
         MatterDebris_SettlePending(store, SettleEntity, world);
@@ -780,7 +789,7 @@ int MatterEntity_RemoveInRadius(struct World2d *world, EntityId id, Vector2d cen
     Newtonoid2d *entity = MatterEntity_Get(id, &owner);
     MatterComponent *matter = entity ? EntityRegistry_GetMatter(id) : NULL;
     MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
-    MatterDebrisStore *debris = (grid && owner == world) ? MatterDebris_ForWorld(world, true) : NULL;
+    MatterDebrisStore *debris = (grid && owner == world) ? MatterDebris_ForWorld(&world->base, true) : NULL;
     if (!debris || grid->dim_z != 1 || !(radius > 0.0f) || !isfinite(radius) || !isfinite(centre.x) || !isfinite(centre.y))
     {
         return 0;

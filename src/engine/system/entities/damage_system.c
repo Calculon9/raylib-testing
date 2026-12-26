@@ -6,9 +6,10 @@
 #include "system/entities/damage_system.h"
 #include "combat/projectile.h"
 #include "entities/entity_registry.h"
+#include "world/world2d.h"
 #include "entities/health.h"
 #include "world/world.h"
-#include "world/world_internal.h"
+#include "world/world2d_internal.h"
 #include "world/world3d.h" // 3D worlds' touch events and bodies
 
 bool DamageRules_OwnerAllows(EntityId source_id, EntityId target_id, bool affects_owner)
@@ -80,9 +81,9 @@ static void Resolve3dHit(EntityId source, EntityId target, EntityId *removals, i
     MarkForRemoval(removals, removal_count, capacity, source);
 }
 
-void DamageSystem_UpdateWorld3d(World2d *world)
+void DamageSystem_UpdateWorld3d(World3d *world)
 {
-    World3d *w = world ? world->world3d : NULL;
+    World3d *w = world;
     int event_count = 0;
     const World3dEvent *events = World3d_Events(w, &event_count);
     if (!w || event_count == 0)

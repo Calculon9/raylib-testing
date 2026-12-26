@@ -21,7 +21,7 @@ TRANSFORM GIZMO MODULE (implementation)
 #include "system/systems.h"           // WorldSystem_PlaceEntity
 #include "system/ui/body3d_fields.h"  // Body3dFields_SelectedBody
 #include "system/ui/collider2d_fields.h" // Collider2dFields_ActivePiece (a 2D entity's piece, edited on its own)
-#include "world/world_internal.h"     // ResolvePixelToWorldFrame (click-to-choose a 2D piece)
+#include "world/world2d_internal.h"     // ResolvePixelToWorldFrame (click-to-choose a 2D piece)
 #include "system/ui_system.h"         // UIState_GetSelectedBody2d
 #include "system/viewport_system.h"   // game_viewport
 #include "world/universe.h"           // G_Universe, Universe_GetEntityByID, Universe_GetWorldById
@@ -53,7 +53,7 @@ typedef struct GizmoTarget
 {
     bool is_body;
     EntityId id;
-    World2d *world;
+    World *world;
     Body3d *body;          // A 3D body (is_body)
     Newtonoid2d *entity;   // A 2D entity (!is_body)
     int piece;             // The piece edited on its own (Body3dFields_ / Collider2dFields_ActivePiece), or -1 for the whole object
@@ -103,7 +103,7 @@ typedef struct GizmoDrag
     float last_angle;               // ROTATE: the pointer's angle round the ring last frame
     float swept;                    // ROTATE: the angle swept since the grab (unwrapped, so it can pass a half turn)
     Vector3d axes[3];               // The handles' axes at the grab (the drag measures along these)
-    World2d *world;                 // The primary's world (only members in it are carried along)
+    World *world;                 // The primary's world (only members in it are carried along)
     GizmoMember members[GIZMO_MAX_MEMBERS]; // The primary first, then the rest of the selection in that world
     int member_count;
 } GizmoDrag;
@@ -148,9 +148,9 @@ void TransformGizmo_ToggleSpace(void)
 // ---- Placement ------------------------------------------------------------------------------------------------------
 
 // The window pixel of world-local point `point` of `world`; false when it is on or behind the camera.
-static bool ProjectPoint(const World2d *world, Vector3d point, Vector2d *out_pixel)
+static bool ProjectPoint(const World *world, Vector3d point, Vector2d *out_pixel)
 {
-    Vector4d root = Matrix4x4_MultiplyVector(World3d_LocalToRootMatrix(world), (Vector4d){point.x, point.y, point.z, 1.0f});
+    Vector4d root = Matrix4x4_MultiplyVector(World_LocalToRootMatrix(world), (Vector4d){point.x, point.y, point.z, 1.0f});
     bool in_front = false;
     *out_pixel = Camera_ProjectPoint3d(&G_Universe.camera, (Vector3d){root.x, root.y, root.z},
                                        game_viewport.tunnel.source_to_dest_mtx, &in_front);
@@ -158,9 +158,9 @@ static bool ProjectPoint(const World2d *world, Vector3d point, Vector2d *out_pix
 }
 
 // The pointer's ray at `pixel` in `world`'s local space; false when the world cannot be placed.
-static bool PointerRay(const World2d *world, Vector2d pixel, Ray3d *out)
+static bool PointerRay(const World *world, Vector2d pixel, Ray3d *out)
 {
-    return World3d_RayToLocal(world, Camera_ScreenRay(&G_Universe.camera, pixel, game_viewport.tunnel.dest_to_source_mtx),
+    return World_RayToLocal(world, Camera_ScreenRay(&G_Universe.camera, pixel, game_viewport.tunnel.dest_to_source_mtx),
                               out);
 }
 
@@ -172,7 +172,9 @@ static bool ResolveTarget(GizmoTarget *out)
     Body3d *body = Body3dFields_SelectedBody();
     if (body)
     {
-        out->body = World3d_GetBody(body->id, &out->world);
+        World3d *body_world = NULL;
+    out->body = World3d_GetBody(body->id, &body_world);
+    out->world = body_world ? &body_world->base : NULL;
         out->is_body = out->body != NULL;
         out->id = body->id;
         out->centre = body->position;
@@ -409,7 +411,7 @@ static int PickHandle(const GizmoTarget *target, Vector2d pixel)
 
 // Where the pointer's ray at `pixel` meets the plane through `point` with normal `normal` (either side); false when it
 // runs along it or meets it behind the camera.
-static bool RayOnPlane(const World2d *world, Vector2d pixel, Vector3d point, Vector3d normal, Vector3d *out)
+static bool RayOnPlane(const World *world, Vector2d pixel, Vector3d point, Vector3d normal, Vector3d *out)
 {
     Ray3d ray;
     float t = 0.0f;
@@ -423,7 +425,7 @@ static bool RayOnPlane(const World2d *world, Vector2d pixel, Vector3d point, Vec
 
 // The plane an arrow along `axis` is dragged on: the one holding the axis that faces the camera most (its normal is
 // the view direction with its part along the axis taken out). False when the camera looks straight along the axis.
-static bool ArrowPlane(const World2d *world, Vector2d pixel, Vector3d axis, Vector3d *out_normal)
+static bool ArrowPlane(const World *world, Vector2d pixel, Vector3d axis, Vector3d *out_normal)
 {
     Ray3d ray;
     if (!PointerRay(world, pixel, &ray))
@@ -441,7 +443,7 @@ static bool ArrowPlane(const World2d *world, Vector2d pixel, Vector3d axis, Vect
 }
 
 // The pointer's distance along arrow `axis` from `origin` (where its ray meets the arrow's plane); false as ArrowPlane.
-static bool AlongArrow(const World2d *world, Vector2d pixel, Vector3d origin, Vector3d axis, float *out)
+static bool AlongArrow(const World *world, Vector2d pixel, Vector3d origin, Vector3d axis, float *out)
 {
     Vector3d normal, hit;
     if (!ArrowPlane(world, pixel, axis, &normal) || !RayOnPlane(world, pixel, origin, normal, &hit))
@@ -454,7 +456,7 @@ static bool AlongArrow(const World2d *world, Vector2d pixel, Vector3d origin, Ve
 
 // The pointer's angle round ring `axis` about `centre` (radians, from u toward v); false when its ray misses the ring's
 // plane (the ring seen edge-on).
-static bool AngleRoundRing(const World2d *world, Vector2d pixel, Vector3d centre, const Vector3d axes[3], int axis,
+static bool AngleRoundRing(const World *world, Vector2d pixel, Vector3d centre, const Vector3d axes[3], int axis,
                            float *out)
 {
     Vector3d hit, u, v;
@@ -481,8 +483,8 @@ static void PlaceMember(const GizmoMember *member, Vector3d centre, Quaternion3d
 {
     if (member->is_body)
     {
-        World2d *world = NULL;
-        if (World3d_GetBody(member->id, &world) && world == s_drag.world)
+        World3d *world = NULL;
+        if (World3d_GetBody(member->id, &world) && &world->base == s_drag.world)
         {
             MoveBody3dCommand move = {.body_id = member->id, .position = centre, .orientation = orientation};
             EnqueueMoveBody3d(&move);
@@ -491,7 +493,7 @@ static void PlaceMember(const GizmoMember *member, Vector3d centre, Quaternion3d
     }
     EntityId world_id = INVALID_ENTITY_ID;
     Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, member->id, &world_id);
-    World2d *world = entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
+    World *world = entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
     if (!entity || world != s_drag.world)
     {
         return;
@@ -501,7 +503,7 @@ static void PlaceMember(const GizmoMember *member, Vector3d centre, Quaternion3d
     entity->angular_velocity = 0.0f;
     entity->z = fmaxf(centre.z, 0.0f);
     entity->vz = 0.0f;
-    WorldSystem_PlaceEntity(entity, world, (Vector2d){centre.x, centre.y});
+    WorldSystem_PlaceEntity(entity, World_As2d(world), (Vector2d){centre.x, centre.y});
 }
 
 // The drag's members: the primary `target` first, then every other selected entity or body in the same world (up to
@@ -521,9 +523,9 @@ static void GatherMembers(const GizmoTarget *target)
         {
             continue;
         }
-        World2d *world = NULL;
+        World3d *world = NULL;
         const Body3d *body = World3d_GetBody(ref.as.entity, &world);
-        if (body && world == target->world)
+        if (body && &world->base == target->world)
         {
             s_drag.members[s_drag.member_count++] = (GizmoMember){.id = body->id, .is_body = true,
                                                                   .start_centre = body->position,
@@ -664,7 +666,7 @@ static bool ScaleEntityMember(int slot, Vector3d r)
     const GizmoMember *member = &s_drag.members[slot];
     EntityId world_id = INVALID_ENTITY_ID;
     Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, member->id, &world_id);
-    World2d *world = entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
+    World *world = entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
     // A 2D matter entity's outline is derived from its cells (world/matter_entity.h): it is not scaled.
     if (!entity || world != s_drag.world || member->vertex_count == 0 || EntityRegistry_GetMatter(member->id))
     {
@@ -677,7 +679,7 @@ static bool ScaleEntityMember(int slot, Vector3d r)
     {
         scaled[v] = (Vector2d){s_member_vertices[slot][v].x * r.x, s_member_vertices[slot][v].y * r.y};
     }
-    if (!GeometryEditor_ReshapeEntity(world, entity, scaled, (size_t)member->vertex_count))
+    if (!GeometryEditor_ReshapeEntity(World_As2d(world), entity, scaled, (size_t)member->vertex_count))
     {
         return false;
     }
@@ -688,7 +690,7 @@ static bool ScaleEntityMember(int slot, Vector3d r)
         const Matrix2x2 previous_box = Newtonoid_SnappedWorldExtent(entity);
         entity->collider = Collider2d_Scaled(&s_member_colliders[slot], (Vector2d){r.x, r.y});
         Newtonoid_RebuildGeometry(entity);
-        RemapEntityInASpace(&world->grid_space.space, entity, previous_box, &world->cell_occupancy);
+        RemapEntityInASpace(&world->grid_space.space, entity, previous_box, &World_As2d(world)->cell_occupancy);
     }
     ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(member->id);
     if (extrusion && member->start_size.z > 0.0f)

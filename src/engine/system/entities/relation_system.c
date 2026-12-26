@@ -5,6 +5,8 @@
  **********************************************************************************************/
 #include "system/entities/relation_system.h"
 #include "entities/entity_registry.h"
+#include "world/world2d.h"
+#include "world/world3d.h"
 #include "world/world.h"
 
 // Create or update a relation between two entities. Returns false if either entity is invalid

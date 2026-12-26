@@ -218,13 +218,13 @@ static void WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
     SceneWrite_Printf(ctx, "}");
 }
 
-void SceneBody3dCodec_Write(SceneWriteCtx *ctx, World2d *world)
+void SceneBody3dCodec_Write(SceneWriteCtx *ctx, World3d *world)
 {
-    if (!world || world->kind != WORLD_KIND_3D || !world->world3d)
+    if (!world)
     {
         return;
     }
-    const World3d *w = world->world3d;
+    const World3d *w = world;
     SceneWrite_Printf(ctx, ",\n\"bodies\":[");
     bool first = true;
     for (int i = 0; i < World3d_BodyCount(w) && !ctx->failed; i++)
@@ -506,7 +506,7 @@ bool SceneBody3dCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, int w
 // Make one parsed body, attach its components and add it to `world` under the pre-allocated id. With `stand_at` set
 // (a prefab spawn) the body is first stood on the floor at that point: x and y from it, z so that the lowest corner of
 // the body's bounds sits just above the floor. The id is released when the body could not be placed. False on failure.
-static bool BuildBody(SceneLoadCtx *ctx, World2d *world, SceneBody3dRecord *record, EntityId id,
+static bool BuildBody(SceneLoadCtx *ctx, World3d *world, SceneBody3dRecord *record, EntityId id,
                       const Vector2d *stand_at)
 {
     Body3d body;
@@ -561,10 +561,10 @@ static bool BuildBody(SceneLoadCtx *ctx, World2d *world, SceneBody3dRecord *reco
     EntityRegistry_ReleaseId(id);
     return false;
 }
-void SceneBody3dCodec_Build(SceneLoadCtx *ctx, World2d *world, const cJSON *world_json)
+void SceneBody3dCodec_Build(SceneLoadCtx *ctx, World3d *world, const cJSON *world_json)
 {
     const cJSON *bodies = SceneJson_Item(world_json, "bodies");
-    if (!cJSON_IsArray(bodies) || !world || world->kind != WORLD_KIND_3D)
+    if (!cJSON_IsArray(bodies) || !world)
     {
         return;
     }
@@ -620,9 +620,9 @@ bool SceneBodyPrefab_Validate(const cJSON *body)
     Deallocate((void **)&record, sizeof(SceneBody3dRecord));
     return ok;
 }
-EntityId SceneBodyPrefab_Spawn(World2d *world, const cJSON *body, Vector2d floor_point)
+EntityId SceneBodyPrefab_Spawn(World3d *world, const cJSON *body, Vector2d floor_point)
 {
-    if (!world || world->kind != WORLD_KIND_3D)
+    if (!world)
     {
         return INVALID_ENTITY_ID;
     }

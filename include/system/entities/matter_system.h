@@ -15,12 +15,14 @@
 #define MATTER_SYSTEM_H
 #include "entities/entity_id.h"
 #include "math/cvectors.h" // Vector3d
+struct World;
 struct World2d;
+struct World3d;
 // Read the touch events of the 3D world's last update into its list of hits (a begin touch with a closing speed of at
 // least MATTER_HIT_MIN_SPEED on a matter body that is not exempt, one hit per damaged body; a body-body touch can damage
 // both). They join the hits still waiting from the last update (see MATTER_HIT_BUDGET_SECONDS); hits beyond
 // MATTER_MAX_HITS are dropped.
-void MatterSystem_ReadHits(struct World2d *world);
+void MatterSystem_ReadHits(struct World3d *world);
 // Time one update may spend applying hits (MatterSystem_UpdateWorld3d / _UpdateWorld2d). The hits are applied in order
 // until it is spent (always at least one); the rest wait for the next update, so a burst of impacts is spread over a
 // few frames instead of stalling one. Each object broken in the update is rebuilt once, after its hits.
@@ -31,11 +33,11 @@ void MatterSystem_ReadHits(struct World2d *world);
 // cell's volume is the number of cells' worth of matter N (below 1 removes nothing), and the radius is
 // cell_size * cbrt(3N / 4pi) * (1 + MATTER_SHATTER_GAIN * brittleness), at most MATTER_MAX_RADIUS_CELLS cells; the centre is
 // the contact point moved half a cell into the body.
-void MatterSystem_UpdateWorld3d(struct World2d *world, float dt);
+void MatterSystem_UpdateWorld3d(struct World3d *world, float dt);
 // Make the debris and particles of the earlier frames' breaks in `world` (3D or 2D): a break leaves its removed matter
 // for the next frame (world/matter_debris.h, DEFERRED FRAGMENTS). Called once a frame for every world, paused or not, so
 // a blast in a paused world still shows its debris a frame later.
-void MatterSystem_FinishBreaks(struct World2d *world);
+void MatterSystem_FinishBreaks(struct World *world);
 // Most bodies one blast reaches (the first in body order; the rest are left alone). The Blast tool's radius and speed
 // are tool settings (GRAPHICS_TOOL_BLAST_RADIUS / _SPEED in system/graphics_settings.h), set from its right-click card.
 #define MATTER_BLAST_MAX_BODIES 64
@@ -46,7 +48,7 @@ void MatterSystem_FinishBreaks(struct World2d *world);
 // reach. Bodies held still (static, pinned) only lose matter. The caller notes the undo step. In a 2D world the same
 // for its 2D entities: matter entities lose the cells in the disc round the centre's x and y (MatterEntity_RemoveInRadius)
 // and every entity in reach is thrown away from it across the plane.
-void MatterSystem_Blast(struct World2d *world, Vector3d centre, float radius, float speed);
+void MatterSystem_Blast(struct World *world, Vector3d centre, float radius, float speed);
 // The same destruction step for the 2D MATTER entities of a 2D world (world/matter_entity.h), in its own two calls:
 //   MatterSystem_ReadHits2d, inside World2d_Update after contact detection and before the solve: every cached contact
 //     touching a matter entity with a closing speed (from the bodies' velocities at the contact point, before the solve)
@@ -59,5 +61,5 @@ void MatterSystem_ReadHits2d(struct World2d *world);
 void MatterSystem_UpdateWorld2d(struct World2d *world, float dt);
 // Make the body `id` of `world` undamageable for `seconds` seconds (a nudge: it should hop, not break). Asking again
 // restarts the time; with the list full the exemption nearest to ending is replaced.
-void MatterSystem_Exempt(struct World2d *world, EntityId id, float seconds);
+void MatterSystem_Exempt(struct World *world, EntityId id, float seconds);
 #endif // MATTER_SYSTEM_H

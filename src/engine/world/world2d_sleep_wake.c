@@ -5,7 +5,7 @@
  * The per-frame decision code of world/sleep_wake.h (which documents the wake events A to F and the loud
  * versus quiet rule): evaluating the wake events, holding sleep onset while a support record ages, clearing
  * the warm impulses of woken bodies, and making sleepers immovable before the solve. These run once per frame
- * over the contacts or records and are called only from world_contacts.c, so they live here rather than as
+ * over the contacts or records and are called only from world2d_contacts.c, so they live here rather than as
  * header-only code. The small list, support-side and query helpers stay inline in the header.
  *
  **********************************************************************************************/

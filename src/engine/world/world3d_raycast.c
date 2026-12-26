@@ -82,7 +82,7 @@ void World3d_CollectConvexSolids(const struct Universe *u)
     Body3dConvex_BeginCollect();
     for (int w = 0; w < u->world_count; w++)
     {
-        const World3d *world3d = u->worlds[w].world3d;
+        const World3d *world3d = World_AsConst3d(&u->worlds[w].base);
         for (int i = 0; world3d && i < world3d->bodies.count; i++)
         {
             const Body3d *body = &BODIES(world3d)[i];
@@ -98,13 +98,13 @@ void World3d_CollectConvexSolids(const struct Universe *u)
     Body3dConvex_EndCollect();
 }
 
-bool World3d_RayCastStatic(const struct World2d *world, Ray3d ray, float max_t, float *out_t)
+bool World3d_RayCastStatic(const World3d *world, Ray3d ray, float max_t, float *out_t)
 {
     if (!world || !(max_t >= 0.0f))
     {
         return false;
     }
-    const Space2d *space = &world->grid_space.space;
+    const Space2d *space = &world->base.grid_space.space;
     const float x0 = space->grid_origin.x;
     const float y0 = space->grid_origin.y;
     const float x1 = x0 + (float)space->columns;
@@ -280,16 +280,16 @@ int World3d_RayCast(const World3d *world3d, Ray3d ray, EntityStatusFlags require
     return best;
 }
 
-EntityId World3d_PickBodyInWorld(const World2d *world, Ray3d local_ray, float *out_t)
+EntityId World3d_PickBodyInWorld(const World3d *world, Ray3d local_ray, float *out_t)
 {
-    if (!world || !world->world3d)
+    if (!world)
     {
         return INVALID_ENTITY_ID;
     }
     float t = 0.0f;
     // Only bodies that can be picked, as 2D picking takes only ALIVE and SELECTABLE entities.
-    int index = World3d_RayCast(world->world3d, local_ray, ENTITY_STATUS_FLAG_ALIVE | ENTITY_STATUS_FLAG_SELECTABLE, &t);
-    if (index < 0 || BODIES(world->world3d)[index].id == INVALID_ENTITY_ID)
+    int index = World3d_RayCast(world, local_ray, ENTITY_STATUS_FLAG_ALIVE | ENTITY_STATUS_FLAG_SELECTABLE, &t);
+    if (index < 0 || BODIES(world)[index].id == INVALID_ENTITY_ID)
     {
         return INVALID_ENTITY_ID;
     }
@@ -297,7 +297,7 @@ EntityId World3d_PickBodyInWorld(const World2d *world, Ray3d local_ray, float *o
     {
         *out_t = t;
     }
-    return BODIES(world->world3d)[index].id;
+    return BODIES(world)[index].id;
 }
 EntityId World3d_PickBody(const Universe *u, Ray3d source_ray, float *out_t)
 {
@@ -305,8 +305,8 @@ EntityId World3d_PickBody(const Universe *u, Ray3d source_ray, float *out_t)
     float best_t = INFINITY;
     for (int i = 0; u && i < u->world_count; i++)
     {
-        const World2d *world = &u->worlds[i];
-        if (world->kind != WORLD_KIND_3D || !world->world3d || !Universe_IsWorldVisible(u, world))
+        const World3d *world = World_AsConst3d(&u->worlds[i].base);
+        if (!world || !Universe_IsWorldVisible(u, &world->base))
         {
             continue;
         }
@@ -488,11 +488,15 @@ bool World3d_GroundBlocksHit(bool ground_valid, float t_ground, float t_hit, boo
     return ground_valid && t_ground >= 0.0f && t_ground < t_hit - eps && !ground_xy_in_footprint;
 }
 
-bool World3d_RayToLocal(const World2d *world, Ray3d source_ray, Ray3d *out_local)
+bool World3d_RayToLocal(const World3d *world, Ray3d source_ray, Ray3d *out_local)
+{
+    return world && World_RayToLocal(&world->base, source_ray, out_local);
+}
+bool World_RayToLocal(const World *world, Ray3d source_ray, Ray3d *out_local)
 {
     // The origin is a point (w = 1); the direction a vector (w = 0), not renormalised, so t is kept.
     Matrix4x4 to_local;
-    if (!world || !out_local || !Matrix4x4_Invert(World3d_LocalToRootMatrix(world), &to_local))
+    if (!world || !out_local || !Matrix4x4_Invert(World_LocalToRootMatrix(world), &to_local))
     {
         return false;
     }

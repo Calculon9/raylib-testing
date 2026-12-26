@@ -1,19 +1,20 @@
 #include "system/entities/mesh_animation_system.h"
 #include <math.h> // fabsf
 #include "entities/entity_registry.h"
+#include "world/world2d.h"
 #include "world/world.h"
 #include "world/world3d.h" // A 3D world's bodies
 
-void MeshAnimationSystem_UpdateWorld3d(World2d *world, float delta_time)
+void MeshAnimationSystem_UpdateWorld3d(World3d *world, float delta_time)
 {
-    if (!world || !world->world3d || delta_time <= 0.0f)
+    if (!world || delta_time <= 0.0f)
     {
         return;
     }
     // Each body's mesh (when it has one) by its id, as the launcher system walks a world's bodies.
-    for (int i = 0; i < World3d_BodyCount(world->world3d); i++)
+    for (int i = 0; i < World3d_BodyCount(world); i++)
     {
-        MeshComponent_Advance(EntityRegistry_GetMesh(World3d_Bodies(world->world3d)[i].id), delta_time);
+        MeshComponent_Advance(EntityRegistry_GetMesh(World3d_Bodies(world)[i].id), delta_time);
     }
 }
 
@@ -72,14 +73,14 @@ static void PlaceBodyPieces(Body3d *body)
     }
 }
 
-void MeshAnimationSystem_PlaceWorld3d(World2d *world)
+void MeshAnimationSystem_PlaceWorld3d(World3d *world)
 {
-    if (!world || !world->world3d)
+    if (!world || !world)
     {
         return;
     }
-    for (int i = 0; i < World3d_BodyCount(world->world3d); i++)
+    for (int i = 0; i < World3d_BodyCount(world); i++)
     {
-        PlaceBodyPieces(&World3d_Bodies(world->world3d)[i]);
+        PlaceBodyPieces(&World3d_Bodies(world)[i]);
     }
 }

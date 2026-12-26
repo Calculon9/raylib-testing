@@ -10,12 +10,12 @@
 // the world's ancestors with one registry lookup per hop. A NULL world resolves against the root world. The result also
 // lists the live point lights in the world itself (up to SCENE_MAX_POINT_LIGHTS), which shade and rim-light its walls;
 // lights in other worlds do not.
-SceneLight Lighting_ResolveForWorld(const Universe *universe, const World2d *world);
+SceneLight Lighting_ResolveForWorld(const Universe *universe, const World *world);
 
 // The id of the world whose Sun Lighting_ResolveForWorld would use for `world` (itself or the nearest ancestor), or
 // INVALID_ENTITY_ID when the scene is unlit. A NULL world means the root. This id is the sun's identity: worlds that
 // return the same id share one sun (and one sun-shadow map).
-EntityId Lighting_FindSunWorldId(const Universe *universe, const World2d *world);
+EntityId Lighting_FindSunWorldId(const Universe *universe, const World *world);
 
 // The height above the ground of a point light carried by `entity`: the entity's height off the ground (z), plus its
 // anchor's height up the entity's extrusion (BASE 0, MIDDLE half, TOP all of it; 0 without an extrusion), plus the
@@ -47,10 +47,10 @@ typedef void (*LightShadowRegionFn)(const Vector2d *region, int count, void *con
 
 // True when some solid in `world` casts a shadow on the ground from a point light at `centre` (world-local), `height`
 // above the ground, reaching `radius`.
-bool Lighting_LightCastsShadows(const World2d *world, Vector2d centre, float height, float radius);
+bool Lighting_LightCastsShadows(const World *world, Vector2d centre, float height, float radius);
 
 // Hand every shadow region of the solids in `world` for that light to `region_fn`.
-void Lighting_ForEachShadowRegion(const World2d *world, Vector2d centre, float height, float radius,
+void Lighting_ForEachShadowRegion(const World *world, Vector2d centre, float height, float radius,
                                   LightShadowRegionFn region_fn, void *context);
 
 #endif

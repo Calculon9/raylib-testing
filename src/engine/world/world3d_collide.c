@@ -6,7 +6,7 @@ The narrow phase of the 3D world: turns the bodies' poses into contacts. It hold
 the border walls and the blocks), sphere tests, convex polyhedra by separating axes with face clipping, the matter
 bodies' cell collision (boxes of cells, and sampled surface cells for two matter bodies) and the per-pair dispatch.
 The step (world3d.c) calls CollideStatic and CollidePair; everything else here is private to this file apart from what
-world3d_internal.h shares (PolyhedronOfPose, CellsOf, BodyReach). It mirrors world_contacts.c for the 2D world.
+world3d_internal.h shares (PolyhedronOfPose, CellsOf, BodyReach). It mirrors world2d_contacts.c for the 2D world.
 *
 **********************************************************************************************/
 #include "world/world3d_internal.h" // The shared includes, key helpers and types (also used by world3d.c, world3d_solver.c, world3d_raycast.c)
@@ -1319,7 +1319,7 @@ void CollideStatic(World3d *w, const StaticWorld *world, int index)
     MatterGrid *cells = CellsOf(body);
 
     CollidePlaneOf(w, index, cells, (Vector3d){0.0f, 0.0f, 1.0f}, 0.0f, KEY_KIND_FLOOR, 0);
-    // The walls and blocks are the world's container, a WALL with the default mask, as in 2D (world_contacts.c): a body
+    // The walls and blocks are the world's container, a WALL with the default mask, as in 2D (world2d_contacts.c): a body
     // meets them only when its mask holds WALL and its roles are in the container's mask. The floor is the ground, which
     // every body stands on.
     if (!(body->flags.collision_role_mask & ENTITY_ROLE_WALL) || !(ENTITY_DEFAULT_COLLISION_ROLE_MASK & body->flags.roles))

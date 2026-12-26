@@ -28,6 +28,8 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "system/viewport_system.h"   // game_viewport
 #include "world/lighting.h"
 #include "world/world.h"
+#include "world/world2d.h"
+#include "system/world_system.h"  // WorldGridMode, world_grid_mode, the grid labels setting
 #include "world/world_renderer.h" // WorldRenderer_LookSlotForSurface / TopTextureCoords / FaceFromSlot (materials)
 #include "world/world3d.h"        // 3D worlds: their bodies and blocks
 #include "world/sun_shadow.h"     // The sun's shadow map: fitting its view and who shares it
@@ -131,7 +133,7 @@ static void DrawFlatPolygon(const Vector2d *points, int count, float z, ColourRg
 // A nested world's ground: its present cells as flat tiles in their tile colours (the world's fill colour for plain
 // cells), each row's runs of equal colour merged into one quad, as the 2D view's ground fill does; a cell whose tile type
 // has a texture is its own quad with the texture, untinted, and breaks the run.
-static void DrawWorldGround3d(World2d *world)
+static void DrawWorldGround3d(World *world)
 {
     const GridSpace2d *grid = &world->grid_space;
     const Space2d *space = &grid->space;
@@ -194,10 +196,10 @@ static void DrawWorldGround3d(World2d *world)
 // Draws one floor (a world's ground) from `context`, for DrawLitGround3d, which draws it once per lighting pass.
 typedef void (*GroundDrawFn)(const void *context);
 
-// DrawWorldGround3d as a GroundDrawFn (`context` is the World2d).
+// DrawWorldGround3d as a GroundDrawFn (`context` is the World).
 static void DrawWorldGroundFn(const void *context)
 {
-    DrawWorldGround3d((World2d *)context);
+    DrawWorldGround3d((World *)context);
 }
 
 // The root world's floor: one plain quad over part of the universe, for DrawRootFloorFn.
@@ -238,7 +240,7 @@ static void DrawShadowRegionFn(const Vector2d *region, int count, void *context)
 // regions are marked, the floor is drawn again lit by that light alone (no sun or ambience) and added outside the
 // marks, and the marks are cleared (see Gfx3dBlend). So a shadow takes away exactly that light's share of the floor,
 // however many solids' shadows overlap there, and leaves the world's ambience and other lights alone.
-static void DrawLitGround3d(const World2d *world, const SceneLight *light, GroundDrawFn draw_ground,
+static void DrawLitGround3d(const World *world, const SceneLight *light, GroundDrawFn draw_ground,
                             const void *ground)
 {
     // The lighting of the first pass: the point lights that cast no shadow, and those with a shadow map (the shader shadows
@@ -292,12 +294,12 @@ static const ColourRgba drop_shadow_colour = {0, 0, 0, 70};
 // The shadows airborne bodies of a world cast straight down: each visible body above the ground (z > 0) drawn as its
 // footprint on the ground in the shadow colour, unlit, as in the 2D view. A hair above the ground (half a flat body's
 // lift), so the depth test keeps it over the floor and under a flat body.
-static void DrawDropShadows3d(World2d *world)
+static void DrawDropShadows3d(World *world)
 {
     SceneLight unlit = SceneLight_Unlit();
     bool lit = false; // The unlit lighting is set before the first shadow only
     Newtonoid2d *entity;
-    LArray_ForEach(&world->objects, Newtonoid2d *, entity)
+    LArray_ForEach((LArray *)World_Entities2d(world), Newtonoid2d *, entity)
     {
         int count = (int)entity->surface.surface_vectors.count;
         if (!(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE) || entity->z <= 0.0f || count < 3)
@@ -360,7 +362,7 @@ static void DrawGridRun(GridEdge edge, Vector2d from, Vector2d to, ColourRgba co
 
 // A nested world's grid lines on its ground, in its line colour: a thin line between present cells and the bold border
 // round the present cells (carved shapes included), each line's runs of equal edges merged into one line.
-static void DrawWorldGridLines3d(World2d *world)
+static void DrawWorldGridLines3d(World *world)
 {
     const Space2d *space = &world->grid_space.space;
     const ColourRgba colour = world->grid_space.colour_line;
@@ -642,7 +644,7 @@ static void DrawSolid(const Newtonoid2d *entity, const Vector2d *footprint, int 
 
 // Every visible entity of a world, in its own lighting: an entity carrying a point light is not lit by it (it sits in
 // or on the body), and an emissive one is unlit (drawn in its own colours), as in the 2D view.
-static void DrawWorldEntities3d(World2d *world, const SceneLight *world_light, Vector2d camera_right)
+static void DrawWorldEntities3d(World *world, const SceneLight *world_light, Vector2d camera_right)
 {
     const SceneLight *current = NULL; // The lighting last handed to gfx3d (it flushes on a change)
     SceneLight own = {0};
@@ -650,7 +652,7 @@ static void DrawWorldEntities3d(World2d *world, const SceneLight *world_light, V
     // Rendering a shadow map (the sun's, or a face of a point light's): only what casts a shadow is drawn
     const bool sun_pass = Gfx3d_InShadowPass();
     Newtonoid2d *entity;
-    LArray_ForEach(&world->objects, Newtonoid2d *, entity)
+    LArray_ForEach((LArray *)World_Entities2d(world), Newtonoid2d *, entity)
     {
         if (!(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE) || CasterSkipped(entity->id))
         {
@@ -726,7 +728,7 @@ static void DrawWorldEntities3d(World2d *world, const SceneLight *world_light, V
 
 // The screen's rightward direction in a world's local space (unit length), for upright sprites: the camera's view x axis
 // in source space (the first row of its rotation), taken through the inverse of the world's local-to-root 2D matrix.
-static Vector2d CameraRightInWorld(const Camera2d *camera, const World2d *world)
+static Vector2d CameraRightInWorld(const Camera2d *camera, const World *world)
 {
     Basis2d basis = Basis_BuildFromRotationScale(camera->rotation, (Vector2d){1.0f, 1.0f});
     Vector2d right = {basis.u.x, basis.v.x};
@@ -764,7 +766,7 @@ static void DrawQuad3d(const Vector3d corners[4], Vector3d normal, ColourRgba co
 
 // A 3D world's blocks (world3d.h): each present solid cell as a block WORLD3D_BLOCK_HEIGHT tall in its tile's colour
 // or texture, its top and the sides that do not meet another drawn block, with its top edges in the grid line colour.
-static void DrawWorldBlocks3d(World2d *world)
+static void DrawWorldBlocks3d(World *world)
 {
     const GridSpace2d *grid = &world->grid_space;
     const Space2d *space = &grid->space;
@@ -1404,7 +1406,7 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
             }
         }
     }
-    DrawMatterParticles3d(&world3d->matter, light); // After the bodies, in the world's own lighting
+    DrawMatterParticles3d(world3d->matter, light); // After the bodies, in the world's own lighting
 }
 
 // ---- Object gizmos (the toolbar's axes, hull, AABB and collision toggles, object_gizmos.h) ---------------------------
@@ -1599,7 +1601,7 @@ static void DrawMatterCellsGizmo3d(const Body3d *body)
 // the game does). The cells gizmo outlines the cells of the SELECTED matter bodies only, so a scene of debris stays
 // readable. Also the world's collision markers: a small cross and the contact normal at each recent touch, fading
 // as the marker ages (object_gizmos.h).
-static void DrawWorldGizmos3d(World2d *world)
+static void DrawWorldGizmos3d(World *world)
 {
     if (PlayerSystem_IsActive() || (!IsGizmoEnabled(GIZMO_AXES) && !IsGizmoEnabled(GIZMO_HULL) &&
                                     !IsGizmoEnabled(GIZMO_AABB) && !IsGizmoEnabled(GIZMO_COLLISIONS) &&
@@ -1608,20 +1610,20 @@ static void DrawWorldGizmos3d(World2d *world)
         return;
     }
     Newtonoid2d *entity;
-    LArray_ForEach(&world->objects, Newtonoid2d *, entity)
+    LArray_ForEach((LArray *)World_Entities2d(world), Newtonoid2d *, entity)
     {
         if (entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE)
         {
             DrawEntityGizmos3d(entity);
         }
     }
-    if (world->kind != WORLD_KIND_3D || !world->world3d)
+    if (!World_As3d(world))
     {
         return;
     }
-    for (int i = 0; i < World3d_BodyCount(world->world3d); i++)
+    for (int i = 0; i < World3d_BodyCount(World_As3d(world)); i++)
     {
-        const Body3d *body = &World3d_Bodies(world->world3d)[i];
+        const Body3d *body = &World3d_Bodies(World_As3d(world))[i];
         DrawBodyGizmos3d(body);
         if (IsGizmoEnabled(GIZMO_CELLS) && body->id != INVALID_ENTITY_ID &&
             SelectionSet_Contains((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = body->id}))
@@ -1635,7 +1637,7 @@ static void DrawWorldGizmos3d(World2d *world)
         const CollisionMarker3d *markers = Gizmo_CollisionMarkers3d(&marker_count);
         for (int i = 0; i < marker_count; i++)
         {
-            if (markers[i].world3d != world->world3d)
+            if (markers[i].world_id != world->grid_space.object.id)
             {
                 continue;
             }
@@ -1655,7 +1657,7 @@ static void DrawWorldGizmos3d(World2d *world)
 }
 
 // The lighting of a world in the 3D view: Lighting_ResolveForWorld with the cel shading effect's bands.
-static SceneLight ResolveWorldLight3d(const Universe *universe, const World2d *world)
+static SceneLight ResolveWorldLight3d(const Universe *universe, const World *world)
 {
     SceneLight light = Lighting_ResolveForWorld(universe, world);
     light.shade_bands = PostFX_ActiveCelBands(); // Cel shading effect (0 = smooth)
@@ -1678,19 +1680,19 @@ static SunShadowFrame s_sun;
 // Whether `world` takes part in the sun's map: it is lit by the sun `sun_id` and is placed by translation plus a uniform
 // scale (a rotated, mirrored or stretched world sees the sun in a different local direction, so it cannot share the
 // map). Writes the scale. One test for casting and receiving, so a world never does one without the other.
-static bool WorldSharesSunShadow(const Universe *universe, const World2d *world, EntityId sun_id, float *out_scale)
+static bool WorldSharesSunShadow(const Universe *universe, const World *world, EntityId sun_id, float *out_scale)
 {
     if (Lighting_FindSunWorldId(universe, world) != sun_id)
     {
         return false;
     }
-    const Matrix4x4 to_root = World3d_LocalToRootMatrix(world);
+    const Matrix4x4 to_root = World_LocalToRootMatrix(world);
     return SunShadow_PlacementShares(&to_root, out_scale);
 }
 
 // Fills the colour pass's receiver for a world drawn with `local_to_root` (World3d_LocalToRootMatrix). False (no lookup)
 // when no map was rendered or the world does not share it.
-static bool ReceiverFor(const Universe *universe, const World2d *world, const Matrix4x4 *local_to_root,
+static bool ReceiverFor(const Universe *universe, const World *world, const Matrix4x4 *local_to_root,
                         Gfx3dSunShadow *out)
 {
     float scale = 1.0f;
@@ -1707,9 +1709,9 @@ static bool ReceiverFor(const Universe *universe, const World2d *world, const Ma
 
 // One world: its placement, its lighting, then its ground with its shadows and grid lines (nested worlds; the root
 // world's floor is drawn first, under everything), the shadows its airborne bodies drop, and its entities.
-static void DrawWorld3d(Universe *universe, World2d *world, Matrix4x4 pixel_projection, bool draw_ground)
+static void DrawWorld3d(Universe *universe, World *world, Matrix4x4 pixel_projection, bool draw_ground)
 {
-    const Matrix4x4 local_to_root = World3d_LocalToRootMatrix(world);
+    const Matrix4x4 local_to_root = World_LocalToRootMatrix(world);
     Gfx3d_SetTransform(Matrix4x4_Multiply(pixel_projection, local_to_root));
     // The sun's shadow map falls on this world when it shares the map (it replaces the drop shadows below).
     Gfx3dSunShadow receiver;
@@ -1728,16 +1730,17 @@ static void DrawWorld3d(Universe *universe, World2d *world, Matrix4x4 pixel_proj
         DrawDropShadows3d(world); // The sun's own shadow is on the ground instead where the map reaches
     }
     DrawWorldEntities3d(world, &light, CameraRightInWorld(&universe->camera, world));
-    if (world->matter2d)
+    const World2d *world_2d = World_AsConst2d(world);
+    if (world_2d && world_2d->matter2d)
     {
-        DrawMatterParticles3d(world->matter2d, &light); // The debris of its 2D matter entities
+        DrawMatterParticles3d(world_2d->matter2d, &light); // The debris of its 2D matter entities
     }
-    if (world->kind == WORLD_KIND_3D && world->world3d)
+    if (World_As3d(world))
     {
         // A 3D world's blocks and bodies (its ground is drawn above like any world's).
         Gfx3d_SetLight(&light);
         DrawWorldBlocks3d(world);
-        DrawWorldBodies3d(world->world3d, &light, CameraRightInWorld(&universe->camera, world));
+        DrawWorldBodies3d(World_As3d(world), &light, CameraRightInWorld(&universe->camera, world));
     }
     DrawWorldGizmos3d(world); // The toolbar's axes, hull, AABB and collision markers, over everything of the world
 }
@@ -1766,12 +1769,12 @@ static void SelectWorldStyle3d(int *current, int style_id)
 
 // How far a world is from the camera, for drawing far to near: the clip-space w (the depth along the view) of the centre
 // of its grid on its floor, through the camera's view-projection.
-static float WorldViewDepth(const Universe *universe, const World2d *world)
+static float WorldViewDepth(const Universe *universe, const World *world)
 {
     const Space2d *space = &world->grid_space.space;
     const Vector4d centre = {space->grid_origin.x + (0.5f * (float)space->columns),
                              space->grid_origin.y + (0.5f * (float)space->rows), 0.0f, 1.0f};
-    const Matrix4x4 to_clip = Matrix4x4_Multiply(Camera_ViewProjection(&universe->camera), World3d_LocalToRootMatrix(world));
+    const Matrix4x4 to_clip = Matrix4x4_Multiply(Camera_ViewProjection(&universe->camera), World_LocalToRootMatrix(world));
     return Matrix4x4_MultiplyVector(to_clip, centre).w;
 }
 
@@ -1791,7 +1794,7 @@ static void SortWorldsFarToNear(const Universe *universe, EntityId *order, int c
             top = parent;
             parent = Universe_GetWorldParentId(universe, top);
         }
-        const World2d *ancestor = Universe_GetWorldById((Universe *)universe, top);
+        const World *ancestor = Universe_GetWorldById((Universe *)universe, top);
         depth[i] = ancestor ? WorldViewDepth(universe, ancestor) : 0.0f;
     }
     for (int i = 1; i < count; i++)
@@ -1816,7 +1819,7 @@ static void SortWorldsFarToNear(const Universe *universe, EntityId *order, int c
 // front of a darker world). Its outline on screen, the convex hull of its projected corners (a ball: three circles round
 // it), is masked at brightness 1, or at its glow when it is emissive (as an emissive wall). Nothing when any point is
 // behind the camera. One piece `pose` of `body` at a time, so a concave group of pieces masks its own shape.
-static void MaskBodyFromLightMap(const Universe *universe, const World2d *world, const Body3d *body,
+static void MaskBodyFromLightMap(const Universe *universe, const World *world, const Body3d *body,
                                  const Body3dPiecePose *pose)
 {
     // The piece's points, world-local: a box's or hull's corners, or three circles round a ball.
@@ -1844,7 +1847,7 @@ static void MaskBodyFromLightMap(const Universe *universe, const World2d *world,
         return;
     }
     // Onto the window: world-local to root, then the camera's projection.
-    const Matrix4x4 to_root = World3d_LocalToRootMatrix(world);
+    const Matrix4x4 to_root = World_LocalToRootMatrix(world);
     Vector2d pixels[MAX_SHAPE_VERTICES];
     for (int i = 0; i < count; i++)
     {
@@ -1885,7 +1888,7 @@ void UniverseRenderer3d_DrawBodies(Universe *universe)
     bool any = false;
     for (int i = 0; i < universe->world_count && !any; i++)
     {
-        any = universe->worlds[i].kind == WORLD_KIND_3D && Universe_IsWorldVisible(universe, &universe->worlds[i]);
+        any = universe->worlds[i].base.kind == WORLD_KIND_3D && Universe_IsWorldVisible(universe, &universe->worlds[i].base);
     }
     if (!any || !Gfx3d_Begin())
     {
@@ -1896,23 +1899,23 @@ void UniverseRenderer3d_DrawBodies(Universe *universe)
     int style = WORLD_STYLE_INHERIT;
     for (int i = 0; i < universe->world_count; i++)
     {
-        World2d *world = &universe->worlds[i];
-        if (world->kind != WORLD_KIND_3D || !world->world3d || !Universe_IsWorldVisible(universe, world))
+        World *world = &universe->worlds[i].base;
+        if (!World_As3d(world) || !Universe_IsWorldVisible(universe, world))
         {
             continue;
         }
         SelectWorldStyle3d(&style, Universe_ResolveWorldStyle(universe, world));
-        Gfx3d_SetTransform(Matrix4x4_Multiply(pixel_projection, World3d_LocalToRootMatrix(world)));
+        Gfx3d_SetTransform(Matrix4x4_Multiply(pixel_projection, World_LocalToRootMatrix(world)));
         SceneLight light = ResolveWorldLight3d(universe, world);
         light.sun_elevation = SCENE_SUN_OVERHEAD; // The 2D view has the flat sun and no sun shadows (never set here)
         Gfx3d_SetLight(&light);
         DrawWorldBlocks3d(world);
-        DrawWorldBodies3d(world->world3d, &light, CameraRightInWorld(&universe->camera, world));
+        DrawWorldBodies3d(World_As3d(world), &light, CameraRightInWorld(&universe->camera, world));
         // Lit by the shader already, so each drawn body is kept out of the light map (a sprite in its place is a flat
         // picture, lit by the light map as a 2D entity's sprite is).
-        for (int b = 0; b < World3d_BodyCount(world->world3d); b++)
+        for (int b = 0; b < World3d_BodyCount(World_As3d(world)); b++)
         {
-            const Body3d *body = &World3d_Bodies(world->world3d)[b];
+            const Body3d *body = &World3d_Bodies(World_As3d(world))[b];
             const SpriteComponent *sprite = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(body->id) : NULL;
             if ((body->flags.status_flags & ENTITY_STATUS_FLAG_VISIBLE) && !SpriteComponent_HasTexture(sprite))
             {
@@ -1941,21 +1944,21 @@ static bool VisibleUniverseRect(const Universe *universe, CameraViewBox view, Ve
 
 // The worlds that share the sun's map (WorldSharesSunShadow) among the root world and the visible nested ones, root first,
 // with each one's uniform scale. Returns how many were written (capacity UNIVERSE_MAX_WORLDS + 1).
-static int CollectSunShadowWorlds(Universe *universe, EntityId sun_id, World2d *out_worlds[UNIVERSE_MAX_WORLDS + 1],
+static int CollectSunShadowWorlds(Universe *universe, EntityId sun_id, World *out_worlds[UNIVERSE_MAX_WORLDS + 1],
                                   float out_scales[UNIVERSE_MAX_WORLDS + 1])
 {
     int count = 0;
     float scale = 1.0f;
-    if (WorldSharesSunShadow(universe, &universe->root_world, sun_id, &scale))
+    if (WorldSharesSunShadow(universe, &universe->root_world.base, sun_id, &scale))
     {
-        out_worlds[count] = &universe->root_world;
+        out_worlds[count] = &universe->root_world.base;
         out_scales[count++] = scale;
     }
     EntityId order[UNIVERSE_MAX_WORLDS];
     const int order_count = Universe_GetDrawOrder(universe, order, UNIVERSE_MAX_WORLDS);
     for (int i = 0; i < order_count; i++)
     {
-        World2d *world = Universe_GetWorldById(universe, order[i]);
+        World *world = Universe_GetWorldById(universe, order[i]);
         if (world && Universe_IsWorldVisible(universe, world) && WorldSharesSunShadow(universe, world, sun_id, &scale))
         {
             out_worlds[count] = world;
@@ -2000,18 +2003,18 @@ static float BodyReach3d(const Body3d *body)
 // SUN_SHADOW_MIN_HEIGHT) shades what lies under it, so the ground beneath a raised floor is dark and a body standing on
 // it no longer throws a second shadow through it. A floor at or below the ground shades nothing (it would only fight the
 // root floor that receives), as before.
-static bool WorldFloorCastsSun(const World2d *world, float origin_z)
+static bool WorldFloorCastsSun(const World *world, float origin_z)
 {
-    return world->kind == WORLD_KIND_3D && world->world3d && origin_z > SUN_SHADOW_MIN_HEIGHT;
+    return World_AsConst3d(world) && origin_z > SUN_SHADOW_MIN_HEIGHT;
 }
 
 // The tallest thing that casts a sun shadow in `world` (its own units): extruded entities at their tallest ring, airborne
 // flat or sprite entities at their height, blocks and bodies as the caster pass draws them. 0 when nothing stands up.
-static float WorldShadowHeight(World2d *world)
+static float WorldShadowHeight(World *world)
 {
     float tallest = 0.0f;
     Newtonoid2d *entity;
-    LArray_ForEach(&world->objects, Newtonoid2d *, entity)
+    LArray_ForEach((LArray *)World_Entities2d(world), Newtonoid2d *, entity)
     {
         if (!(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE) || entity->surface.surface_vectors.count < 3)
         {
@@ -2032,7 +2035,7 @@ static float WorldShadowHeight(World2d *world)
             tallest = fmaxf(tallest, entity->z + FLAT_BODY_LIFT);
         }
     }
-    if (world->kind == WORLD_KIND_3D && world->world3d)
+    if (World_As3d(world))
     {
         const Space2d *space = &world->grid_space.space;
         bool any_block = false;
@@ -2047,9 +2050,9 @@ static float WorldShadowHeight(World2d *world)
         {
             tallest = fmaxf(tallest, WORLD3D_BLOCK_HEIGHT);
         }
-        for (int i = 0; i < World3d_BodyCount(world->world3d); i++)
+        for (int i = 0; i < World3d_BodyCount(World_As3d(world)); i++)
         {
-            const Body3d *body = &World3d_Bodies(world->world3d)[i];
+            const Body3d *body = &World3d_Bodies(World_As3d(world))[i];
             const SpriteComponent *sprite = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(body->id) : NULL;
             if (!(body->flags.status_flags & ENTITY_STATUS_FLAG_VISIBLE) || PlayerSystem_HidesBody(body->id) ||
                 SpriteComponent_HasTexture(sprite))
@@ -2078,10 +2081,10 @@ void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view)
     // world keeps its shadows while that world is in view. It needs a height above the limit and a heading to cast a
     // shadow. (The resolve without the cel bands: this runs before the post-process scene begins.)
     const EntityId focus_world_id = Universe_FindWorldAt(universe, universe->camera.source_focus_coords);
-    World2d *focus_world = (focus_world_id != INVALID_ENTITY_ID) ? Universe_GetWorldById(universe, focus_world_id) : NULL;
+    World *focus_world = (focus_world_id != INVALID_ENTITY_ID) ? Universe_GetWorldById(universe, focus_world_id) : NULL;
     if (!focus_world)
     {
-        focus_world = &universe->root_world;
+        focus_world = &universe->root_world.base;
     }
     const EntityId sun_id = Lighting_FindSunWorldId(universe, focus_world);
     if (sun_id == INVALID_ENTITY_ID)
@@ -2095,7 +2098,7 @@ void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view)
         return;
     }
     // The root floor is drawn in root space as it stands, so the root world must sit at the origin unscaled.
-    const Matrix4x4 root_placement = World3d_LocalToRootMatrix(&universe->root_world);
+    const Matrix4x4 root_placement = World_LocalToRootMatrix(&universe->root_world.base);
     float root_scale = 0.0f;
     if (!SunShadow_PlacementShares(&root_placement, &root_scale) || fabsf(root_scale - 1.0f) > 1e-4f ||
         fabsf(root_placement.col4.x) > 1e-4f || fabsf(root_placement.col4.y) > 1e-4f)
@@ -2114,7 +2117,7 @@ void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view)
     max = (Vector2d){fminf(max.x, focus.x + SUN_SHADOW_MAX_HALF_RANGE), fminf(max.y, focus.y + SUN_SHADOW_MAX_HALF_RANGE)};
     // The worlds that take part, the tallest solid among them in root units (a world's origin z plus its height times its
     // scale; a sunken world's tops may lie below the ground) and the lowest floor that receives shadows (a world's origin z).
-    World2d *worlds[UNIVERSE_MAX_WORLDS + 1];
+    World *worlds[UNIVERSE_MAX_WORLDS + 1];
     float scales[UNIVERSE_MAX_WORLDS + 1];
     const int world_count = CollectSunShadowWorlds(universe, sun_id, worlds, scales);
     float tallest = -INFINITY;
@@ -2122,7 +2125,7 @@ void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view)
     for (int i = 0; i < world_count; i++)
     {
         const float standing = WorldShadowHeight(worlds[i]) * scales[i];
-        const float origin_z = World3d_LocalToRootMatrix(worlds[i]).col4.z;
+        const float origin_z = World_LocalToRootMatrix(worlds[i]).col4.z;
         if (standing >= SUN_SHADOW_MIN_HEIGHT)
         {
             tallest = fmaxf(tallest, origin_z + standing);
@@ -2150,18 +2153,18 @@ void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view)
     const Vector2d no_camera_right = {1.0f, 0.0f};
     for (int i = 0; i < world_count; i++)
     {
-        World2d *world = worlds[i];
-        const Matrix4x4 local_to_root = World3d_LocalToRootMatrix(world);
+        World *world = worlds[i];
+        const Matrix4x4 local_to_root = World_LocalToRootMatrix(world);
         Gfx3d_SetTransform(Matrix4x4_Multiply(fit.root_to_clip, local_to_root));
         if (WorldFloorCastsSun(world, local_to_root.col4.z))
         {
             DrawWorldGround3d(world); // A raised floor shades the ground and worlds beneath it
         }
         DrawWorldEntities3d(world, &sun, no_camera_right);
-        if (world->kind == WORLD_KIND_3D && world->world3d)
+        if (World_As3d(world))
         {
             DrawWorldBlocks3d(world);
-            DrawWorldBodies3d(world->world3d, &sun, no_camera_right);
+            DrawWorldBodies3d(World_As3d(world), &sun, no_camera_right);
         }
     }
     Gfx3d_EndSunShadow();
@@ -2176,7 +2179,7 @@ void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view)
 // pass lights with), and its rank (smaller is chosen first).
 typedef struct PointShadowCandidate
 {
-    World2d *world;
+    World *world;
     ScenePointLight light;
     float rank; // Distance from the camera focus in root units, times POINT_SHADOW_KEEP_FACTOR when it had a map last frame
 } PointShadowCandidate;
@@ -2214,11 +2217,11 @@ static float LargestAxisScale(const Matrix4x4 *m)
 // Add the point lights of `world` that can be mapped to `out` (at `*count`): finite, with a reach above the near plane, and
 // reaching the visible ground rectangle min..max (root space). Each is ranked by its distance in root units from `eye`
 // (the camera focus and its height), scaled by POINT_SHADOW_KEEP_FACTOR when it had a map last frame.
-static void AddPointShadowCandidates(Universe *universe, World2d *world, Vector2d min, Vector2d max, Vector3d eye,
+static void AddPointShadowCandidates(Universe *universe, World *world, Vector2d min, Vector2d max, Vector3d eye,
                                      PointShadowCandidate *out, int *count)
 {
     const SceneLight lighting = Lighting_ResolveForWorld(universe, world);
-    const Matrix4x4 to_root = World3d_LocalToRootMatrix(world);
+    const Matrix4x4 to_root = World_LocalToRootMatrix(world);
     const float scale = LargestAxisScale(&to_root);
     for (int i = 0; i < lighting.point_count && i < SCENE_MAX_POINT_LIGHTS && *count < POINT_SHADOW_MAX_CANDIDATES; i++)
     {
@@ -2272,12 +2275,12 @@ void UniverseRenderer3d_RenderPointShadows(Universe *universe, CameraViewBox vie
     const Vector3d eye = {focus.x, focus.y, universe->camera.focus_height};
     PointShadowCandidate candidates[POINT_SHADOW_MAX_CANDIDATES];
     int candidate_count = 0;
-    AddPointShadowCandidates(universe, &universe->root_world, min, max, eye, candidates, &candidate_count);
+    AddPointShadowCandidates(universe, &universe->root_world.base, min, max, eye, candidates, &candidate_count);
     EntityId order[UNIVERSE_MAX_WORLDS];
     const int order_count = Universe_GetDrawOrder(universe, order, UNIVERSE_MAX_WORLDS);
     for (int i = 0; i < order_count; i++)
     {
-        World2d *world = Universe_GetWorldById(universe, order[i]);
+        World *world = Universe_GetWorldById(universe, order[i]);
         if (world && Universe_IsWorldVisible(universe, world))
         {
             AddPointShadowCandidates(universe, world, min, max, eye, candidates, &candidate_count);
@@ -2321,7 +2324,7 @@ void UniverseRenderer3d_RenderPointShadows(Universe *universe, CameraViewBox vie
     for (int s = 0; s < chosen_count; s++)
     {
         const PointShadowCandidate *chosen = &candidates[s];
-        World2d *world = chosen->world;
+        World *world = chosen->world;
         const Vector3d light_position = {chosen->light.position.x, chosen->light.position.y, chosen->light.height};
         int triangles = 0;
         for (int face = 0; face < POINT_SHADOW_FACES; face++)
@@ -2334,10 +2337,10 @@ void UniverseRenderer3d_RenderPointShadows(Universe *universe, CameraViewBox vie
             }
             s_filter = (PointCasterFilter){true, light_position, chosen->light.radius, face, chosen->light.entity_id};
             DrawWorldEntities3d(world, &unlit, no_camera_right);
-            if (world->kind == WORLD_KIND_3D && world->world3d)
+            if (World_As3d(world))
             {
                 DrawWorldBlocks3d(world);
-                DrawWorldBodies3d(world->world3d, &unlit, no_camera_right);
+                DrawWorldBodies3d(World_As3d(world), &unlit, no_camera_right);
             }
             s_filter.active = false;
             triangles += Gfx3d_EndPointShadowFace();
@@ -2395,9 +2398,9 @@ void UniverseRenderer3d_DrawWorlds(Universe *universe, CameraViewBox view, const
                                          SUN_SHADOW_NORMAL_TEXELS * s_sun.fit.texel_world};
         Gfx3d_SetSunShadow(s_sun.valid ? &floor_receiver : NULL);
         Gfx3d_UsePointShadows(true); // The root floor looks the lights' maps up like every other surface
-        SceneLight root_light = ResolveWorldLight3d(universe, &universe->root_world);
+        SceneLight root_light = ResolveWorldLight3d(universe, &universe->root_world.base);
         RootFloor floor = {min, max, colours->background};
-        DrawLitGround3d(&universe->root_world, &root_light, DrawRootFloorFn, &floor);
+        DrawLitGround3d(&universe->root_world.base, &root_light, DrawRootFloorFn, &floor);
         DrawUniverseGrid3d(min, max, colours, grid_cell_size);
         Gfx3d_SetDepthWrite(true);
     }
@@ -2410,7 +2413,7 @@ void UniverseRenderer3d_DrawWorlds(Universe *universe, CameraViewBox view, const
     int style = WORLD_STYLE_INHERIT; // The scene's layer is the global style's here
     for (int i = 0; i < order_count; i++)
     {
-        World2d *world = Universe_GetWorldById(universe, order[i]);
+        World *world = Universe_GetWorldById(universe, order[i]);
         if (world && Universe_IsWorldVisible(universe, world))
         {
             SelectWorldStyle3d(&style, Universe_ResolveWorldStyle(universe, world));
@@ -2418,7 +2421,7 @@ void UniverseRenderer3d_DrawWorlds(Universe *universe, CameraViewBox view, const
         }
     }
     SelectWorldStyle3d(&style, WORLD_STYLE_INHERIT);
-    DrawWorld3d(universe, &universe->root_world, pixel_projection, false);
+    DrawWorld3d(universe, &universe->root_world.base, pixel_projection, false);
     Gfx3d_End();
 }
 
@@ -2462,10 +2465,10 @@ static float ProjectedCellSizePx(const Universe *universe, Matrix4x4 local_to_ro
 
 // One nested world's cell labels on its ground (the world grid labels toggle, FULL grid mode only, as in the 2D view):
 // the cell's index and lattice coordinates, anchored at the cell's top-left corner.
-static void DrawWorldGridLabels3d(const Universe *universe, World2d *world)
+static void DrawWorldGridLabels3d(const Universe *universe, World *world)
 {
     const Space2d *space = &world->grid_space.space;
-    const Matrix4x4 local_to_root = World3d_LocalToRootMatrix(world);
+    const Matrix4x4 local_to_root = World_LocalToRootMatrix(world);
     const float gox = space->grid_origin.x;
     const float goy = space->grid_origin.y;
     const ColourRgba text_colour = UIPalette_GetWorldColours(NULL).cell_fill;
@@ -2542,7 +2545,7 @@ void UniverseRenderer3d_DrawGridLabels(Universe *universe, CameraViewBox view, c
         const int order_count = Universe_GetDrawOrder(universe, order, UNIVERSE_MAX_WORLDS);
         for (int i = 0; i < order_count; i++)
         {
-            World2d *world = Universe_GetWorldById(universe, order[i]);
+            World *world = Universe_GetWorldById(universe, order[i]);
             if (world && Universe_IsWorldVisible(universe, world))
             {
                 DrawWorldGridLabels3d(universe, world);

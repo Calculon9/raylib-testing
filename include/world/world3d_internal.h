@@ -4,7 +4,7 @@ WORLD 3D (PRIVATE)
 *
 What the 3D world's implementation files share and nothing else may use: src/engine/world/world3d.c (life cycle,
 body management, broad phase and the step), world3d_collide.c (collision detection), world3d_solver.c (wake rules,
-touch events, the solve and sleep islands) and world3d_raycast.c (ray casts and picking). It mirrors world_internal.h for the 2D world. The public API is in
+touch events, the solve and sleep islands) and world3d_raycast.c (ray casts and picking). It mirrors world2d_internal.h for the 2D world. The public API is in
 world/world3d.h and is unchanged.
 *
 * The small helpers are static inline here (rather than one copy per file) so the compiler can still inline them into
@@ -23,6 +23,7 @@ world/world3d.h and is unchanged.
 #include "memory/cmemory.h"
 #include "physics/newtonoid.h"     // NEWTONOID_TIME_TO_SLEEP (the sleep rule shared with the 2D engine)
 #include "world/world.h"
+#include "world/world_internal.h"     // World_InitCommon (World3d_Create)
 #include "world/world_kind.h"
 #include "world/universe.h"           // G_Universe (World3d_GetBody resolves a body's world)
 #include "entities/entity_registry.h" // Body ids: allocation, location, release

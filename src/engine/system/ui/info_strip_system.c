@@ -20,7 +20,7 @@ which is strictly read-only with respect to input routing.
 #include "ui/ui.h"
 #include "ui/binding.h"
 #include "world/universe.h"
-#include "world/world_internal.h" // ResolvePixelToWorldFrame
+#include "world/world2d_internal.h" // ResolvePixelToWorldFrame
 #include "world/target_resolver.h"
 #include "entities/entity_registry.h" // EntityRegistry_IsIdActive
 #include "system/ui/ui_state.h"       // G_UIState.selection_set (set tally)
@@ -168,7 +168,7 @@ static BindingValue InfoStrip_QueryRootCoords(int key)
     // where it is drawn. Before the first hover update, the plain ground conversion.
     Vector2d uni = (info_strip_hover_pick.world_id != INVALID_ENTITY_ID)
                        ? info_strip_hover_pick.root_point
-                       : ResolvePixelToWorldFrame(&G_Universe.root_world, info_strip_pointer_pixel);
+                       : ResolvePixelToWorldFrame(&G_Universe.root_world.base, info_strip_pointer_pixel);
     snprintf(info_strip_rootcoords_text, sizeof(info_strip_rootcoords_text),
              "Root: (%.1f, %.1f)", (double)uni.x, (double)uni.y);
     return (BindingValue){ .type = BIND_STRING, .as.s = info_strip_rootcoords_text };
@@ -196,7 +196,7 @@ static BindingValue InfoStrip_QueryChildCoords(int key)
     // The world under the pointer is the one the hover field uses: the shared hover pick (a raised 3D world where it is
     // drawn, else the nested world under the ground point).
     EntityId child_world_id = info_strip_hover_pick.world_id;
-    World2d *child_world = Universe_IsRootWorldId(&G_Universe, child_world_id)
+    World *child_world = Universe_IsRootWorldId(&G_Universe, child_world_id)
                                ? NULL
                                : Universe_GetWorldById(&G_Universe, child_world_id);
 
@@ -412,7 +412,7 @@ void InfoStrip_UpdateHover(const InputFrame *input)
     }
 
     // Pixel -> universe (root-world-local) point, matching the existing hover/pick convention.
-    Vector2d universe_point = ResolvePixelToWorldFrame(&G_Universe.root_world, input->pointer_position);
+    Vector2d universe_point = ResolvePixelToWorldFrame(&G_Universe.root_world.base, input->pointer_position);
     // Pass the raw pixel too: the resolver uses it for the basis-correct per-world local point,
     // so hover highlighting is now correct under a non-orthonormal basis (same fix as selection).
     // One pick per frame, shared by the hover ref and the two coord labels.

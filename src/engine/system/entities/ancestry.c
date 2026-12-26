@@ -6,7 +6,7 @@
 #include "system/entities/ancestry.h"
 #include "entities/entity_registry.h"
 #include "physics/newtonoid.h"
-#include "world/world.h"   // World2d (a 3D body's owning world and its id)
+#include "world/world.h"   // World (a 3D body's owning world and its id)
 #include "world/world3d.h" // World3d_GetBody (a 3D body's owning world)
 
 // Absolute safety cap on any upward walk, independent of the caller's max_generations. The
@@ -47,10 +47,10 @@ EntityId Ancestry_GetParent(EntityId id)
     {
         return INVALID_ENTITY_ID;
     }
-    World2d *owner_world = NULL;
+    World3d *owner_world = NULL;
     if (World3d_GetBody(id, &owner_world))
     {
-        return owner_world->grid_space.object.id;
+        return owner_world->base.grid_space.object.id;
     }
 
     Newtonoid2d *body = EntityRegistry_GetEntity(id);

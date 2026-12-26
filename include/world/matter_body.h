@@ -25,7 +25,7 @@ undo step: the callers that edit on the user's behalf do (Undo_NoteEdit).
 #include <stdbool.h>
 #include "entities/entity_id.h"
 #include "physics/body3d.h"
-struct World2d;
+struct World3d;
 // Tuning of how impacts remove matter (the destruction step reads these; kept here so they are tuned in one place).
 #define MATTER_HIT_MIN_SPEED 3.0f       // Closing speed (units per second) below which a touch is harmless
 #define MATTER_SHATTER_GAIN 1.5f        // How much brittleness widens the damaged radius
@@ -93,13 +93,13 @@ void MatterBody_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip, f
 // cells is removed. Bodies of the world are added and removed here, so a Body3d pointer held by the caller is stale
 // afterwards (fetch it again by id). Returns the number of cells removed (0 for a body that is not matter or a break that
 // reached nothing).
-int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centre, float radius, Vector3d outward,
+int MatterBody_RemoveInRadius(struct World3d *world, EntityId id, Vector3d centre, float radius, Vector3d outward,
                               float kick, float severity);
 // Rebuild every body of `world` whose rebuild waited for the end of the matter system's hit loop (MatterDebrisStore's
 // defer_rebuilds), each once, and empty the list. Bodies gone since are skipped.
-void MatterBody_RebuildPending(struct World2d *world);
+void MatterBody_RebuildPending(struct World3d *world);
 // Make the debris bodies and particles of the breaks of `world` deferred in earlier frames (a break leaves its removed
 // matter for the next frame: matter_debris.h, DEFERRED FRAGMENTS), from copies of each parent as it stood at its break.
 // Called by the matter system at the start of the world's update.
-void MatterBody_FinishPending(struct World2d *world);
+void MatterBody_FinishPending(struct World3d *world);
 #endif // MATTER_BODY_H

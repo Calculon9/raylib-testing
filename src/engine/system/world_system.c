@@ -13,7 +13,8 @@
 #include "raylib.h"
 #include "common/common.h"
 #include "world/world.h"
-#include "world/world_internal.h"
+#include "system/world_system.h" // Display settings of the world views, ProcessCommandQueue
+#include "world/world2d_internal.h"
 #include "world/universe.h"
 #include "world/target_resolver.h" // Target_PickWorldAtPixel (the world under the pointer)
 #include "physics/physics.h"
@@ -170,7 +171,7 @@ static void DragMotion_PushEntity(Newtonoid2d *entity)
 void CreateAddNewtonoid(int vertice_count, float radius, ShapeBuildType build_type,
                         float mass, ColourRgba colour, Vector2d anchor_position,
                         Vector2d velocity, Vector2d acceleration);
-void TogglePause(World2d *world);
+void TogglePause(World *world);
 
 // Save motion state for a single dragged entity so manual positioning does not permanently erase
 // the simulation state that existed before the drag. Clears the store first, so a single-entity
@@ -270,7 +271,7 @@ static void AppendLogLine(char *buffer, size_t buffer_size, int *offset,
 }
 
 // Convert a screen pixel into the supplied world's local coordinates.
-Vector2d ResolvePixelToWorldFrame(const World2d *active_world, Vector2d pixel_coords)
+Vector2d ResolvePixelToWorldFrame(const World *active_world, Vector2d pixel_coords)
 {
     if (!active_world)
     {
@@ -289,7 +290,7 @@ Vector2d ResolvePixelToWorldFrame(const World2d *active_world, Vector2d pixel_co
     return TransformCoordinates(ResolvePixelToWorldMatrix(active_world, &G_Universe.camera), pixel_coords);
 }
 // The root point under a pixel on the world's own floor plane (see world_internal.h).
-Vector2d ResolvePixelToRootOnWorldPlane(const World2d *world, Vector2d pixel_coords)
+Vector2d ResolvePixelToRootOnWorldPlane(const World *world, Vector2d pixel_coords)
 {
     const float floor_z = ResolveWorldFloorHeight(world, &G_Universe.camera);
     Vector2d root_point;
@@ -298,7 +299,7 @@ Vector2d ResolvePixelToRootOnWorldPlane(const World2d *world, Vector2d pixel_coo
     {
         return root_point;
     }
-    return ResolvePixelToWorldFrame(&G_Universe.root_world, pixel_coords);
+    return ResolvePixelToWorldFrame(&G_Universe.root_world.base, pixel_coords);
 }
 
 // Resolve a local point to its containing grid cell before inspecting entities.
@@ -402,7 +403,7 @@ static Newtonoid2d *FindClosestBodyInCell(World2d *world, OccupancyList occupant
 }
 
 // Resolve a click to the closest entity in the click's world-local grid cell.
-Newtonoid2d *World2d_PickBody(World2d *active_world, Vector2d click_local_coords,
+Newtonoid2d *World_PickBody(World *active_world, Vector2d click_local_coords,
                                     Cell **out_cell, int *out_cell_index,
                                     char *log, size_t log_size, int *log_offset)
 {
@@ -430,7 +431,9 @@ Newtonoid2d *World2d_PickBody(World2d *active_world, Vector2d click_local_coords
 
     // Copy the cell's authored value; the entity list comes from the occupancy store (one lookup).
     Cell cell = *cell_ptr;
-    OccupancyList occupants = CellOccupancy_Get(&active_world->cell_occupancy, cell_index);
+    // Only a 2D world tracks entities by cell; a 3D world answers the cell alone (no entities).
+    World2d *active_world_2d = World_As2d(active_world);
+    OccupancyList occupants = active_world_2d ? CellOccupancy_Get(&active_world_2d->cell_occupancy, cell_index) : (OccupancyList){0};
     Vector2d cell_origin = Space_CellLocalOrigin(&active_world->grid_space.space, cell_index); // Derived: Cell no longer stores it.
     if (log && log_offset)
     {
@@ -442,9 +445,9 @@ Newtonoid2d *World2d_PickBody(World2d *active_world, Vector2d click_local_coords
 
     Vector2d max_click_distance = {(float)active_world->grid_space.space.columns,
                                    (float)active_world->grid_space.space.rows};
-    Newtonoid2d *picked = FindClosestBodyInCell(active_world, occupants, click_local_coords,
-                                                  max_click_distance, log,
-                                                  log_size, log_offset);
+    Newtonoid2d *picked = active_world_2d ? FindClosestBodyInCell(active_world_2d, occupants, click_local_coords,
+                                                                max_click_distance, log, log_size, log_offset)
+                                       : NULL;
 
 #if UNIFY_CELL_DEBUG
     // TEMPORARY: prove the registration span and the click lookup now agree on the
@@ -551,9 +554,8 @@ static void UpdateWorldSimulation(bool step_requested)
             // The removed matter of breaks waiting to be cut into debris (no component holds those grids).
             for (int i = 0; i < G_Universe.world_count; i++)
             {
-                const World2d *each = &G_Universe.worlds[i];
-                MatterDebris_MarkPending(each->world3d ? &each->world3d->matter : NULL);
-                MatterDebris_MarkPending(each->matter2d);
+                const World *each = &G_Universe.worlds[i].base;
+                MatterDebris_MarkPending(MatterDebris_ForWorld((World *)each, false)); // A 3D world's store, or a 2D world's
             }
             MatterGrid_EndCollect();
         }
@@ -561,7 +563,8 @@ static void UpdateWorldSimulation(bool step_requested)
 
     for (int world_index = 0; world_index < G_Universe.world_count; world_index++)
     {
-        World2d *world = &G_Universe.worlds[world_index];
+        World *world = &G_Universe.worlds[world_index].base;
+        World3d *world_3d = World_As3d(world);
         // Earlier frames' breaks get their debris and particles first, paused or not (a break leaves them for the next
         // frame, which would otherwise be whenever the world runs again).
         MatterSystem_FinishBreaks(world);
@@ -569,32 +572,33 @@ static void UpdateWorldSimulation(bool step_requested)
         bool paused = Universe_IsWorldPaused(&G_Universe, world);
         if (!paused || step_requested)
         {
-            if (world->kind == WORLD_KIND_3D)
+            if (world_3d)
             {
                 // The 3D engine runs fixed steps from the frame's time (it keeps what is left over); a debug step
                 // of a paused world advances it by exactly one.
                 float world_dt = paused ? WORLD3D_FIXED_STEP : frame_counter.delta_time;
-                World3d_Update(world, world_dt);
-                Gizmo_UpdateCollisionMarkers3d(world); // The collision markers' touches of this update (a toolbar toggle)
-                MatterSystem_ReadHits(world); // Matter bodies' impacts, read while the event indices are valid (before removals)
-                PortalSystem_UpdateWorld3d(world); // Before damage: its removals renumber the event indices
-                DamageSystem_UpdateWorld3d(world); // Its touches through the shared damage rules
-                LauncherSystem_UpdateWorld3d(world, world_dt);   // Launcher cooldowns of its bodies
-                ProjectileSystem_UpdateWorld3d(world, world_dt); // Its shots' lifetimes
-                MatterSystem_UpdateWorld3d(world, world_dt);     // Matter bodies break by the stored impacts; debris moves on
-                MeshAnimationSystem_UpdateWorld3d(world, world_dt); // Its bodies' playing mesh clips
-                MeshAnimationSystem_PlaceWorld3d(world);            // Their segment-following pieces at the new pose
+                World3d_Update(world_3d, world_dt);
+                Gizmo_UpdateCollisionMarkers3d(world_3d); // The collision markers' touches of this update (a toolbar toggle)
+                MatterSystem_ReadHits(world_3d); // Matter bodies' impacts, read while the event indices are valid (before removals)
+                PortalSystem_UpdateWorld3d(world_3d); // Before damage: its removals renumber the event indices
+                DamageSystem_UpdateWorld3d(world_3d); // Its touches through the shared damage rules
+                LauncherSystem_UpdateWorld3d(world_3d, world_dt);   // Launcher cooldowns of its bodies
+                ProjectileSystem_UpdateWorld3d(world_3d, world_dt); // Its shots' lifetimes
+                MatterSystem_UpdateWorld3d(world_3d, world_dt);     // Matter bodies break by the stored impacts; debris moves on
+                MeshAnimationSystem_UpdateWorld3d(world_3d, world_dt); // Its bodies' playing mesh clips
+                MeshAnimationSystem_PlaceWorld3d(world_3d);            // Their segment-following pieces at the new pose
                 continue;
             }
             // Clamp the step so a slow frame cannot launch entities through one-cell walls.
+            World2d *world_2d = World_As2d(world);
             const float step = fminf(frame_counter.delta_time, MAX_PHYSICS_DELTA_TIME);
-            World2d_Update(world, step);
-            MatterSystem_UpdateWorld2d(world, step); // Matter entities break by the hits read in the update; debris moves on
+            World2d_Update(world_2d, step);
+            MatterSystem_UpdateWorld2d(world_2d, step); // Matter entities break by the hits read in the update; debris moves on
         }
-        else if (world->kind == WORLD_KIND_3D)
+        else if (world_3d)
         {
             // Paused: nothing moves on, but a clip chosen or a time typed in still moves the pieces that follow it.
-            MeshAnimationSystem_PlaceWorld3d(world);
+            MeshAnimationSystem_PlaceWorld3d(world_3d);
         }
     }
 
@@ -613,7 +617,7 @@ void WorldSystem_TickSimulation(void)
 }
 
 // Apply debug keyboard actions that directly manipulate the context world.
-static void HandleWorldDebugHotkeys(World2d *active_world, Vector2d click_world_coords)
+static void HandleWorldDebugHotkeys(World *active_world, Vector2d click_world_coords)
 {
     if (!active_world)
     {
@@ -641,7 +645,11 @@ static void HandleWorldDebugHotkeys(World2d *active_world, Vector2d click_world_
         CreateAddNewtonoid(vertice_count, radius, SHAPE_BUILD_IRREGULAR,
                            mass, colour, click_world_coords,
                            velocity, acceleration);
-        World2d_Update(active_world, frame_counter.delta_time);
+        World2d *active_world_2d = World_As2d(active_world); // A 3D world has no 2D step to run here
+        if (active_world_2d)
+        {
+            World2d_Update(active_world_2d, frame_counter.delta_time);
+        }
     }
 }
 
@@ -693,7 +701,7 @@ static InputRouteResult TryHandleFireProjectile(const InputFrame *input, InputRo
         // Re-resolve through the generation-checked registry immediately before firing: an earlier
         // shot in this loop may have changed the world (reallocation, or a deletion).
         // A 3D body fires 3D shots (Launcher_FireBody3d), aimed with the pointer where it meets its world's floor.
-        World2d *body_world = NULL;
+        World3d *body_world = NULL;
         if (World3d_GetBody(shooter_ids[index], &body_world))
         {
             if (!EntityRegistry_GetLauncher(shooter_ids[index]))
@@ -722,7 +730,7 @@ static InputRouteResult TryHandleFireProjectile(const InputFrame *input, InputRo
         {
             continue;
         }
-        World2d *shooter_world = Universe_GetWorldById(&G_Universe, shooter_world_id);
+        World *shooter_world = Universe_GetWorldById(&G_Universe, shooter_world_id);
         if (!shooter_world || !EntityRegistry_GetLauncher(shooter->id))
         {
             continue;
@@ -736,7 +744,7 @@ static InputRouteResult TryHandleFireProjectile(const InputFrame *input, InputRo
         Launcher_ResolveCursor(shooter_world, input->pointer_position, &cursor_valid, &cursor_world);
 
         // Launcher_Fire refuses during cooldown; `shooter` is stale after it returns.
-        if (Launcher_Fire(shooter_world, shooter, cursor_valid, cursor_world) != INVALID_ENTITY_ID)
+        if (Launcher_Fire(World_As2d(shooter_world), shooter, cursor_valid, cursor_world) != INVALID_ENTITY_ID)
         {
             any_fired = true;
         }
@@ -839,7 +847,7 @@ static void MoveEntityByDragDelta(Newtonoid2d *entity,
 
     Vector2d new_center = VectorSum_2d(base_anchor, drag_delta_world);
 
-    Space2d *space = &world->grid_space.space;
+    Space2d *space = &world->base.grid_space.space;
     Vector2d min_bound = space->grid_origin;
     Vector2d max_bound = {
         min_bound.x + (float)space->columns - 0.001f,
@@ -856,7 +864,7 @@ static void MoveEntityByDragDelta(Newtonoid2d *entity,
     entity->acceleration = ZERO_VECTOR_2D;
     entity->momentum = ZERO_VECTOR_2D;
 
-    RemapEntityInASpace(&world->grid_space.space,
+    RemapEntityInASpace(&world->base.grid_space.space,
                         entity,
                         previous_snapped_aabb_box,
                         &world->cell_occupancy);
@@ -872,7 +880,7 @@ void WorldSystem_PlaceEntity(Newtonoid2d *entity, World2d *world, Vector2d ancho
 
 // Compute the world-space drag delta for an intra-world entity drag from the pointer's start/now
 // positions resolved into the given world's frame.
-static Vector2d ComputeIntraWorldDragDelta(World2d *source_world,
+static Vector2d ComputeIntraWorldDragDelta(World *source_world,
                                            DragInteractionState *game_drag_ctx)
 {
     Vector2d initial_world_coords = ResolvePixelToWorldFrame(
@@ -886,11 +894,11 @@ static Vector2d ComputeIntraWorldDragDelta(World2d *source_world,
 // wrapper over MoveEntityByDragDelta using the captured target anchor as the base; behaviour is
 // identical to the former inline implementation.
 static void HandleIntraWorldEntityDrag(Newtonoid2d *dragged,
-                                       World2d *source_world,
+                                       World *source_world,
                                        DragInteractionState *game_drag_ctx)
 {
     Vector2d drag_delta_world = ComputeIntraWorldDragDelta(source_world, game_drag_ctx);
-    MoveEntityByDragDelta(dragged, source_world, game_drag_ctx->target_anchor,
+    MoveEntityByDragDelta(dragged, World_As2d(source_world), game_drag_ctx->target_anchor,
                           drag_delta_world);
 }
 
@@ -902,7 +910,7 @@ static void HandleIntraWorldEntityDrag(Newtonoid2d *dragged,
 // exactly once here; the single-entity HandleIntraWorldEntityDrag is NOT also called, which is the
 // double-move guard.
 static void HandleIntraWorldMultiEntityDrag(DragInteractionState *game_drag_ctx,
-                                            World2d *source_world,
+                                            World *source_world,
                                             EntityId source_world_id)
 {
     Vector2d drag_delta_world = ComputeIntraWorldDragDelta(source_world, game_drag_ctx);
@@ -919,13 +927,13 @@ static void HandleIntraWorldMultiEntityDrag(DragInteractionState *game_drag_ctx,
             continue;
         }
 
-        MoveEntityByDragDelta(entity, source_world, snapshot->base_anchor, drag_delta_world);
+        MoveEntityByDragDelta(entity, World_As2d(source_world), snapshot->base_anchor, drag_delta_world);
     }
 }
 
 // Queue transfer when a dragged entity crosses into a different world.
 static void HandleInterWorldEntityDrag(Newtonoid2d *dragged,
-                                       World2d *destination_world,
+                                       World *destination_world,
                                        EntityId source_world_id,
                                        EntityId destination_world_id,
                                        Vector2d uni_coords,
@@ -972,7 +980,7 @@ static void HandleInterWorldEntityDrag(Newtonoid2d *dragged,
 // root world.
 EntityId WorldSystem_ResolveDropWorld(Vector2d pixel)
 {
-    Vector2d uni_coords = ResolvePixelToWorldFrame(&G_Universe.root_world, pixel);
+    Vector2d uni_coords = ResolvePixelToWorldFrame(&G_Universe.root_world.base, pixel);
 
     // The shared pick names the world under the pointer (a raised 3D world where it is drawn); the root world means
     // the destination is the root world.
@@ -992,7 +1000,7 @@ EntityId WorldSystem_ResolveDropWorld(Vector2d pixel)
     // its parent, and so on until a world with a present cell under the pointer (or the root) is found.
     while (!Universe_IsRootWorldId(&G_Universe, destination_world_id))
     {
-        World2d *candidate_world = Universe_GetWorldById(&G_Universe, destination_world_id);
+        World *candidate_world = Universe_GetWorldById(&G_Universe, destination_world_id);
         if (!candidate_world)
         {
             return Universe_GetRootWorldId(&G_Universe);
@@ -1031,12 +1039,12 @@ static void HandleCapturedEntityDrag(DragInteractionState *game_drag_ctx)
         Universe_GetEntityByID(&G_Universe, dragged->id, &source_world_id);
     }
 
-    World2d *source_world = Universe_GetWorldById(&G_Universe, source_world_id);
-    Vector2d uni_coords = ResolvePixelToWorldFrame(&G_Universe.root_world,
+    World *source_world = Universe_GetWorldById(&G_Universe, source_world_id);
+    Vector2d uni_coords = ResolvePixelToWorldFrame(&G_Universe.root_world.base,
                                                     game_drag_ctx->pointer_state.current_pos);
     EntityId destination_world_id = WorldSystem_ResolveDropWorld(game_drag_ctx->pointer_state.current_pos);
 
-    World2d *destination_world = Universe_GetWorldById(&G_Universe, destination_world_id);
+    World *destination_world = Universe_GetWorldById(&G_Universe, destination_world_id);
     if (!dragged || !source_world || !destination_world)
     {
         return;
@@ -1122,7 +1130,7 @@ static InputRouteResult TryHandleEntityDragRelease(const InputFrame *input,
 // The screen quadrilateral a world's universe-space bounds (its footprint, as the selection outline draws it) project to
 // when the world is drawn at root height `floor_z`: the four bounds corners through the camera, in order round the box.
 // False when a corner is on or behind the camera, so the world has no usable outline this frame.
-static bool WorldFootprintPixels(const World2d *world, float floor_z, Vector2d out[4])
+static bool WorldFootprintPixels(const World *world, float floor_z, Vector2d out[4])
 {
     const Vector2d low = world->bounds.col1;
     const Vector2d high = world->bounds.col2;
@@ -1212,8 +1220,8 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
     // camera matrix bakes in rotation/zoom, so AABB2d_FromPoints (min/max over the transformed
     // corners) is used rather than assuming axis-alignment survives the transform.
     Vector2d uni_corners[2] = {
-        ResolvePixelToWorldFrame(&G_Universe.root_world, ctx->pointer_state.initial_pos),
-        ResolvePixelToWorldFrame(&G_Universe.root_world, ctx->pointer_state.current_pos)};
+        ResolvePixelToWorldFrame(&G_Universe.root_world.base, ctx->pointer_state.initial_pos),
+        ResolvePixelToWorldFrame(&G_Universe.root_world.base, ctx->pointer_state.current_pos)};
     Matrix2x2 uni_rect = AABB2d_FromPoints(uni_corners, 2);
 
     // Root-owned entities are placed in universe space: test them against the universe rect.
@@ -1250,7 +1258,7 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
     int inner_depth = 1; // Nested worlds are depth 1 or more; a broken chain (-1) never wins.
     for (int i = 0; i < world_count; i++)
     {
-        World2d *w = Universe_GetWorld(&G_Universe, i);
+        World *w = Universe_GetWorld(&G_Universe, i);
         bool contains_all = w != NULL;
         const float floor_z = w ? ResolveWorldFloorHeight(w, &G_Universe.camera) : 0.0f;
         if (contains_all && floor_z != 0.0f)
@@ -1280,7 +1288,7 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
 
     for (int i = 0; i < world_count; i++)
     {
-        World2d *w = Universe_GetWorld(&G_Universe, i);
+        World *w = Universe_GetWorld(&G_Universe, i);
         if (!w || !w->bounds_valid)
         {
             continue;
@@ -1315,7 +1323,7 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
         Matrix2x2 loc_rect = AABB2d_FromPoints(loc_corners, 2);
 
         Newtonoid2d *e = NULL;
-        LArray_ForEach(&w->objects, Newtonoid2d*, e)
+        LArray_ForEach((LArray *)World_Entities2d(w), Newtonoid2d*, e)
         {
             if ((e->status_flags & ENTITY_STATUS_FLAG_SELECTABLE) &&
                 AABB2d_Overlaps(loc_rect, AABB2d_FromOriginDimensions(e->bounds_origin, e->bounds_size)))
@@ -1409,29 +1417,29 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
 
     // The context world is derived from the selection and is the root world when nothing resolves,
     // so unworlded entities remain selectable.
-    World2d *active_world = UIState_GetContextWorld();
+    World *active_world = UIState_GetContextWorld();
     Vector2d click_pixel_coords = input->pointer_position;
     Vector2d click_world_coords = ResolvePixelToWorldFrame(active_world, click_pixel_coords);
 
     // Pick root-owned entities in universe coordinates when the pointer is outside nested worlds.
     if (prior_result == INPUT_ROUTE_IGNORED && cursor_in_game_viewport && input->left_down)
     {
-        Vector2d click_universe_coords = ResolvePixelToWorldFrame(&G_Universe.root_world,
+        Vector2d click_universe_coords = ResolvePixelToWorldFrame(&G_Universe.root_world.base,
                                                                   click_pixel_coords);
-        bool root_entity_hit = World2d_PickBody(&G_Universe.root_world,
+        bool root_entity_hit = World_PickBody(&G_Universe.root_world.base,
                                                        click_universe_coords,
                                                        NULL, NULL, NULL, 0, NULL) != NULL;
         // The shared pick names the world under the click (a raised 3D world where it is drawn); the root world or no
         // nested world means the root world is active.
         PointerPick pick;
         Target_PickWorldAtPixel(&G_Universe, click_universe_coords, click_pixel_coords, &pick);
-        World2d *clicked_world = Universe_IsRootWorldId(&G_Universe, pick.world_id)
+        World *clicked_world = Universe_IsRootWorldId(&G_Universe, pick.world_id)
                                      ? NULL
                                      : Universe_GetWorldById(&G_Universe, pick.world_id);
         // A root entity wins over the ground path only: a raised world the ray hit is in front of the ground.
         if ((root_entity_hit && !pick.from_ray) || !clicked_world)
         {
-            active_world = &G_Universe.root_world;
+            active_world = &G_Universe.root_world.base;
             click_world_coords = click_universe_coords;
         }
         else
@@ -1479,7 +1487,7 @@ void CreateAddNewtonoid(int vertice_count, float radius, ShapeBuildType build_ty
                         Vector2d velocity, Vector2d acceleration)
 {
     // Spawn into the context world (the root world when nothing is selected).
-    World2d *active_world = UIState_GetContextWorld();
+    World *active_world = UIState_GetContextWorld();
 
     Newtonoid2d new_newtonoid = {0};
 
@@ -1503,8 +1511,15 @@ void CreateAddNewtonoid(int vertice_count, float radius, ShapeBuildType build_ty
                          ENTITY_STATUS_FLAG_ALIVE, COLOUR_GAME_INK_RGBA, colour);
 
         // Allocate the id and attach default health in one step; unwind if the add fails.
+        // A 3D world simulates 3D bodies only: a 2D entity would sit there unsimulated, so the add is refused.
+        World2d *active_world_2d = World_As2d(active_world);
+        if (!active_world_2d)
+        {
+            LOG_WARN("Cannot add a 2D entity to a 3D world.\n");
+        }
         if (EntityRegistry_AssignIdWithDefaultHealth(&new_newtonoid) &&
-            World2d_AddBody(active_world, &new_newtonoid, active_world->grid_space.object.id) == INVALID_ENTITY_ID)
+            (!active_world_2d ||
+             World2d_AddBody(active_world_2d, &new_newtonoid, active_world->grid_space.object.id) == INVALID_ENTITY_ID))
         {
             EntityRegistry_ReleaseId(new_newtonoid.id);
         }
@@ -1512,7 +1527,7 @@ void CreateAddNewtonoid(int vertice_count, float radius, ShapeBuildType build_ty
 }
 
 // Toggle the simulation state of a world without changing editing state.
-void TogglePause(World2d *world)
+void TogglePause(World *world)
 {
     if (world->mode == RUNNING || world->mode == PAUSED)
     {

@@ -12,6 +12,7 @@
 #ifndef OBJECT_GIZMOS_H
 #define OBJECT_GIZMOS_H
 
+#include "entities/entity_id.h" // EntityId
 #include <stdbool.h>
 #include "common/common.h"  // ColourRgba (the cells gizmo's material colours)
 #include "math/cvectors.h" // Vector3d (the collision markers)
@@ -25,7 +26,7 @@ typedef enum GizmoId
     GIZMO_AABB,     // Per-object axis-aligned bounding box.
     GIZMO_COLLISIONS, // Collision markers: when enabled, each physical collision spawns a short-lived
                       // effect entity at the contact point. Unlike the gizmos above this gates
-                      // CREATION (read by world_physics.c), not just drawing. Defaults to OFF.
+                      // CREATION (read by world2d_physics.c), not just drawing. Defaults to OFF.
     GIZMO_CELLS,      // The exposed matter-cell faces of each SELECTED matter body, outlined (the 3D view)
     GIZMO_COUNT
 } GizmoId;
@@ -46,11 +47,10 @@ ColourRgba Gizmo_MatterCellColour(int material);
 // (a point, the contact normal and an age) that the 3D view draws while GIZMO_COLLISIONS is on.
 #define GIZMO_COLLISION_MARKER_TICKS 120 // How long a marker lasts, in world updates (as a 2D marker entity does)
 #define GIZMO_COLLISION_MARKER_MAX 64    // Most markers alive at once (the oldest is replaced)
-struct World2d;
 struct World3d;
 typedef struct CollisionMarker3d
 {
-    const struct World3d *world3d; // The world the touch was in (identity only, never dereferenced)
+    EntityId world_id;             // The world the touch was in, by id (a world's address moves when another is deleted)
     Vector3d point;                // World-local
     Vector3d normal;               // Unit, from the other side toward the body
     int ticks_left;                // GIZMO_COLLISION_MARKER_TICKS down to 1
@@ -58,7 +58,7 @@ typedef struct CollisionMarker3d
 
 // Call once after each World3d_Update of `world`: ages that world's markers by one tick (dropping the expired ones) and,
 // while GIZMO_COLLISIONS is on, adds one for each touch that began in that update. Nothing is recorded while it is off.
-void Gizmo_UpdateCollisionMarkers3d(struct World2d *world);
+void Gizmo_UpdateCollisionMarkers3d(struct World3d *world);
 
 // The live markers of every 3D world (valid until the next update), and how many.
 const CollisionMarker3d *Gizmo_CollisionMarkers3d(int *out_count);

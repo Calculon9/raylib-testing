@@ -1,13 +1,13 @@
-// Pure test of the 2D contact cache and solver (include/world/contact_cache.h, src/engine/world/world_contact_solver.c).
+// Pure test of the 2D contact cache and solver (include/world/contact_cache.h, src/engine/world/world2d_contact_solver.c).
 // Built and run by CMake/CTest (tests/CMakeLists.txt, target test_contact_solver; see tools/run_tests.ps1).
 // The solver's file is included whole so the test reaches its static helpers (ContactSolver_DepthNow,
-// ContactCache_SortKey); world_sleep_wake.c is linked as usual.
+// ContactCache_SortKey); world2d_sleep_wake.c is linked as usual.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include "world/contact_cache.h"
-#include "../src/engine/world/world_contact_solver.c"
+#include "../src/engine/world/world2d_contact_solver.c"
 #include "world/sleep_wake.h"
 #include "world/contact_point.h"
 

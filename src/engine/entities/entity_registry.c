@@ -23,6 +23,7 @@
 #include "entities/entity_registry.h"
 #include "common/common.h"
 #include "world/world.h"
+#include "world/world2d.h"
 #include "world/universe.h"
 #include "world/world3d.h" // The body side of component lifecycles (a portal on a 3D body)
 
@@ -571,7 +572,7 @@ Newtonoid2d *EntityRegistry_GetEntity(EntityId entity_id)
         return NULL; // Unplaced, or a 3D body (world3d.h: World3d_GetBody), which is not a Newtonoid2d
     }
 
-    World2d *world = Universe_GetWorldById(&G_Universe, world_id);
+    World *world = Universe_GetWorldById(&G_Universe, world_id);
     if (!world)
     {
         return NULL;
@@ -583,7 +584,9 @@ Newtonoid2d *EntityRegistry_GetEntity(EntityId entity_id)
         return &world->grid_space.object;
     }
 
-    return (Newtonoid2d *)LArray_Get(&world->objects, array_index);
+    // Only a 2D world holds Newtonoid2d entities (a 3D world's bodies were ruled out above).
+    World2d *world_2d = World_As2d(world);
+    return world_2d ? (Newtonoid2d *)LArray_Get(&world_2d->objects, array_index) : NULL;
 }
 
 // ============================================================================

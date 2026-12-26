@@ -475,7 +475,7 @@ void ShowPopupMenu(Vector2d position)
 
     // Convert the world anchor into the popup panel's game-viewport-local coordinates.
     Vector2d popup_pixel_position = TransformCoordinates(
-        ResolveWorldToPixelMatrix(&G_Universe.root_world, &G_Universe.camera), position);
+        ResolveWorldToPixelMatrix(&G_Universe.root_world.base, &G_Universe.camera), position);
     Vector2d popup_viewport_position = TransformCoordinates(
         game_viewport.tunnel.dest_to_source_mtx, popup_pixel_position);
     // The popup panel lays out in UI pixels, so convert from game-viewport units.

@@ -4,7 +4,7 @@
  *
  **********************************************************************************************/
 
-#include "world/world_internal.h"
+#include "world/world2d_internal.h"
 #include "system/entities/damage_system.h"
 #include "entities/entity_registry.h"
 #include "system/entities/portal_system.h"
@@ -241,7 +241,7 @@ void World2d_PhysicsJob(void *context, int start, int end)
         return;
 
     World2d *world = (World2d *)context;
-    GridSpace2d *space_entity = &world->grid_space;
+    GridSpace2d *space_entity = &world->base.grid_space;
     Space2d *space = &space_entity->space;
     CellOccupancy *occupancy = &world->cell_occupancy;
 
@@ -263,7 +263,7 @@ void World2d_PhysicsJob(void *context, int start, int end)
         Vector2d authored_acceleration = obj->acceleration;
         if (!(obj->constraints & (ENTITY_CONSTRAINT_PINNED | ENTITY_CONSTRAINT_STATIC)))
         {
-            obj->acceleration.y += world->gravity * obj->gravity_scale; // The body's own scale (0 = ignores gravity)
+            obj->acceleration.y += world->base.gravity * obj->gravity_scale; // The body's own scale (0 = ignores gravity)
         }
 
         // Kinematic LEVEL-2 cell warp: a cell carrying a non-identity warp_basis
@@ -292,7 +292,7 @@ void World2d_PhysicsJob(void *context, int start, int end)
             obj->acceleration = WarpApplyBasis(warp_cell->warp_basis, obj->acceleration);
         }
 
-        Newtonoid_Integrate(obj, physics_dt, world->height_gravity);
+        Newtonoid_Integrate(obj, physics_dt, world->base.height_gravity);
 
         // Restore the authored acceleration always (gravity/warp were per-step only). Restore
         // velocity ONLY when warped, so a non-warped entity keeps Newtonoid_Integrate' v += a*dt.
@@ -732,7 +732,7 @@ static void DispatchSensorTrigger(World2d *world, Newtonoid2d *sensor, Newtonoid
     PortalComponent *portal_component = EntityRegistry_GetPortal(sensor->id);
     if (portal_component)
     {
-        PortalSystem_RequestTeleport(world->universe, sensor->id, entrant->id);
+        PortalSystem_RequestTeleport(world->base.universe, sensor->id, entrant->id);
         return;
     }
 
@@ -1026,7 +1026,7 @@ void RefreshWorldSpatialMap(World2d *world)
     if (!world)
         return;
 
-    Space2d *space = &world->grid_space.space;
+    Space2d *space = &world->base.grid_space.space;
     if (!space->cells.items)
         return;
 
@@ -1039,7 +1039,7 @@ void RefreshWorldSpatialMap(World2d *world)
     {
         Newtonoid2d *object = &objects[index];
         if (!EntityIsEligbleForSpatialMap(object) ||
-            object->parent_id != world->grid_space.object.id)
+            object->parent_id != world->base.grid_space.object.id)
         {
             continue;
         }

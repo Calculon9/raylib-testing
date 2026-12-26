@@ -49,7 +49,7 @@ typedef struct SceneWriteCtx
     bool prefab;                 // Writing a prefab, so references to other objects (relation, projectile) are skipped.
     int warnings;                // Recoverable problems counted for the status text.
     SceneSidEntry *sid_table;    // Indexed by EntityId_GetSlotIndex; ENTITY_ID_INDEX_MASK + 1 entries.
-    World2d *worlds[UNIVERSE_MAX_WORLDS + 1]; // Root first, then nested worlds in array order.
+    World *worlds[UNIVERSE_MAX_WORLDS + 1]; // Root first, then nested worlds in array order.
     int world_total;
     int entity_total;            // Saved entities across all worlds.
     int sleeping_total;          // Saved entities that are asleep.
@@ -112,10 +112,10 @@ bool SceneEntityCodec_IsSaved(const Newtonoid2d *entity);
 // Write one entity as a single JSON object on one line (no trailing newline or comma).
 void SceneEntityCodec_Write(SceneWriteCtx *ctx, const Newtonoid2d *entity, int sid, int world_sid);
 // Write ,"sleep_pairs":[...],"noted_gone":[...] for a world (sorted so repeated saves are byte-identical).
-void SceneEntityCodec_WriteSleepState(SceneWriteCtx *ctx, World2d *world, int world_sid);
+void SceneEntityCodec_WriteSleepState(SceneWriteCtx *ctx, World *world, int world_sid);
 
 // Write one world object (fields, cells, entities, sleep state) as a JSON object. `is_root` selects "kind".
-void SceneWorldCodec_Write(SceneWriteCtx *ctx, World2d *world, bool is_root);
+void SceneWorldCodec_Write(SceneWriteCtx *ctx, World *world, bool is_root);
 
 // Write ,"components":{...} for an entity (nothing when it has none of the serialised components).
 void SceneComponentCodec_Write(SceneWriteCtx *ctx, EntityId id);
@@ -147,7 +147,7 @@ typedef struct SceneLoadCtx
     int world_total;                    // Worlds in the file (root first).
     const cJSON *world_json[UNIVERSE_MAX_WORLDS + 1];
     int world_sid[UNIVERSE_MAX_WORLDS + 1];
-    World2d *world_live[UNIVERSE_MAX_WORLDS + 1]; // Live worlds created by phase D (same order).
+    World *world_live[UNIVERSE_MAX_WORLDS + 1]; // Live worlds created by phase D (same order).
     unsigned char *kind_of_sid;         // SCENE_MAX_SID + 1 entries: SCENE_SID_*.
     EntityId *new_id_of_sid;            // SCENE_MAX_SID + 1 entries: live id of each saved id (INVALID until created).
     int entity_total;                   // Entities in the file.
@@ -259,15 +259,15 @@ void SceneEntityCodec_SeedSleepState(SceneLoadCtx *ctx, World2d *world, const cJ
 bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool is_root);
 // Build a nested world (fields, frame, cells; no entities yet) and return it through *out_world. The parent link
 // is patched later, once every world exists. False when creation failed.
-bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World2d **out_world);
+bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World **out_world);
 // Apply a saved root world onto the freshly reset root (flags, mode, colours, extents, cells).
-void SceneWorldCodec_ApplyRoot(SceneLoadCtx *ctx, const cJSON *world_json, World2d *root);
+void SceneWorldCodec_ApplyRoot(SceneLoadCtx *ctx, const cJSON *world_json, World *root);
 
 // 3D bodies (scene_body3d_codec.c). Write: ,"bodies":[...] for a 3D world (nothing for a 2D one). Validate: parse the
 // world's bodies without touching live state and register their sids (a 2D world may not list any). Build: make and
 // place every body of a 3D world under the ids phase D allocated, components attached first.
-void SceneBody3dCodec_Write(SceneWriteCtx *ctx, World2d *world);
+void SceneBody3dCodec_Write(SceneWriteCtx *ctx, World3d *world);
 bool SceneBody3dCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, int world_sid, bool is_3d);
-void SceneBody3dCodec_Build(SceneLoadCtx *ctx, World2d *world, const cJSON *world_json);
+void SceneBody3dCodec_Build(SceneLoadCtx *ctx, World3d *world, const cJSON *world_json);
 
 #endif

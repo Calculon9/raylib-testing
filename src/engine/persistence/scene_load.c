@@ -20,7 +20,7 @@
  * SLEEPING ENTITIES MUST STAY ASLEEP. The wake rules read ContactPersist records, and several
  * engine paths wake bodies, so NONE of the following may be reachable from this file or from the
  * codecs it calls:
- *     Newtonoid_Wake, Newtonoid_WakeQuiet, Newtonoid_HoldSleep, World2d_AddBody, World2d_MoveBody,
+ *     Newtonoid_Wake, Newtonoid_WakeQuiet, Newtonoid_HoldSleep, World2d_AddBody, World_MoveBody,
  *     EntityFactory_*, EntityRegistry_AttachToPendingEntity, Newtonoid_ConfigureMetadata,
  *     Universe_GrowWorldToInclude, Universe_TrimWorldToPresentCells,
  *     Universe_ValidateHostedPlacement (with check_entities), RestoreDraggedEntitiesMotion,
@@ -48,7 +48,7 @@
 #include "system/ui_system.h"
 #include "system/universe_system.h"
 #include "world/universe.h"
-#include "world/world_internal.h"
+#include "world/world2d_internal.h"
 #include "world/world3d.h" // World3d_GetBody (a built 3D body)
 
 //----------------------------------------------------------------------------------
@@ -259,14 +259,14 @@ static void SceneLoad_ResetLiveScene(void)
 // Phase D: apply the root, create the nested worlds and allocate a live id for every saved entity.
 static bool SceneLoad_CreateWorldsAndIds(SceneLoadCtx *ctx)
 {
-    World2d *root = &G_Universe.root_world;
+    World *root = &G_Universe.root_world.base;
     ctx->world_live[0] = root;
     ctx->new_id_of_sid[ctx->world_sid[0]] = root->grid_space.object.id;
     SceneWorldCodec_ApplyRoot(ctx, ctx->world_json[0], root);
 
     for (int i = 1; i < ctx->world_total; i++)
     {
-        World2d *world = NULL;
+        World *world = NULL;
         if (!SceneWorldCodec_Create(ctx, ctx->world_json[i], &world))
         {
             return false;
@@ -344,7 +344,8 @@ static bool SceneLoad_BuildEntities(SceneLoadCtx *ctx)
 
     for (int i = 0; i < ctx->world_total; i++)
     {
-        World2d *world = ctx->world_live[i];
+        World *world = ctx->world_live[i];
+        World2d *world_2d = World_As2d(world); // NULL for a 3D world, which takes no 2D entities
         const cJSON *entry = NULL;
         cJSON_ArrayForEach(entry, SceneJson_Item(ctx->world_json[i], "entities"))
         {
@@ -363,7 +364,11 @@ static bool SceneLoad_BuildEntities(SceneLoadCtx *ctx)
             {
                 parent_id = world->grid_space.object.id;
             }
-            if (SceneEntityCodec_Build(ctx, world, parent_id, id, record))
+            if (!world_2d && id != INVALID_ENTITY_ID)
+            {
+                EntityRegistry_ReleaseId(id); // A 2D entity cannot enter a 3D world (the build would be refused)
+            }
+            if (world_2d && SceneEntityCodec_Build(ctx, world_2d, parent_id, id, record))
             {
                 ctx->entity_loaded++;
             }
@@ -373,7 +378,7 @@ static bool SceneLoad_BuildEntities(SceneLoadCtx *ctx)
                 ctx->new_id_of_sid[record->sid] = INVALID_ENTITY_ID; // Build released the id.
             }
         }
-        SceneBody3dCodec_Build(ctx, world, ctx->world_json[i]); // A 3D world's bodies
+        SceneBody3dCodec_Build(ctx, World_As3d(world), ctx->world_json[i]); // A 3D world's bodies (nothing for a 2D world)
     }
     Deallocate((void **)&record, sizeof(SceneEntityRecord));
     return true;
@@ -382,12 +387,13 @@ static bool SceneLoad_BuildEntities(SceneLoadCtx *ctx)
 // Warn (once per world) about sleepers whose centre sits in an absent cell or outside the grid. The loader never
 // relocates anything, so these will wake on the first tick exactly as they would have in play (the absent-cell
 // recovery and container clamp both wake the body they move). Read only.
-static void SceneLoad_CheckSleeperPlacement(SceneLoadCtx *ctx, World2d *world)
+static void SceneLoad_CheckSleeperPlacement(SceneLoadCtx *ctx, World *world)
 {
     int misplaced = 0;
-    for (int i = 0; i < world->objects.count; i++)
+    const LArray *world_entities = World_Entities2d(world); // A 3D world holds no 2D entities
+    for (int i = 0; i < world_entities->count; i++)
     {
-        const Newtonoid2d *entity = (const Newtonoid2d *)LArray_Get(&world->objects, i);
+        const Newtonoid2d *entity = (const Newtonoid2d *)LArray_Get((LArray *)world_entities, i);
         if (!entity || !(entity->status_flags & ENTITY_STATUS_FLAG_SLEEPING) ||
             entity->parent_id != world->grid_space.object.id)
         {
@@ -415,26 +421,31 @@ static void SceneLoad_FinishWorlds(SceneLoadCtx *ctx)
         SceneJson_Int(ctx->world_json[i], "parent", &parent_sid, parent_sid, 0, SCENE_MAX_SID);
         EntityId parent_id = SceneLoad_IdOfSid(ctx, parent_sid);
         ctx->world_live[i]->grid_space.object.parent_id =
-            parent_id != INVALID_ENTITY_ID ? parent_id : G_Universe.root_world.grid_space.object.id;
+            parent_id != INVALID_ENTITY_ID ? parent_id : G_Universe.root_world.base.grid_space.object.id;
     }
-    Universe_RebindSubtree(&G_Universe, G_Universe.root_world.grid_space.object.id);
+    Universe_RebindSubtree(&G_Universe, G_Universe.root_world.base.grid_space.object.id);
 
     for (int i = 0; i < ctx->world_total; i++)
     {
-        World2d *world = ctx->world_live[i];
+        World *world = ctx->world_live[i];
         if (i > 0)
         {
             World_RefreshBoundsFromFrame(world);
         }
         // Occupancy only (no wake): the tick rebuilds it anyway, but the first frame's picking reads it.
-        RefreshWorldSpatialMap(world);
+        World2d *world_2d = World_As2d(world); // The spatial map and the entities are the 2D engine's
+        if (world_2d)
+        {
+            RefreshWorldSpatialMap(world_2d);
+        }
         SceneLoad_CheckSleeperPlacement(ctx, world);
 
         // The world's camera marker is its camera-role entity (the writer saves it like any other entity).
         world->camera_marker_id = INVALID_ENTITY_ID;
-        for (int k = 0; k < world->objects.count; k++)
+        const LArray *world_entities = World_Entities2d(world);
+        for (int k = 0; k < world_entities->count; k++)
         {
-            const Newtonoid2d *entity = (const Newtonoid2d *)LArray_Get(&world->objects, k);
+            const Newtonoid2d *entity = (const Newtonoid2d *)LArray_Get((LArray *)world_entities, k);
             if (entity && (entity->roles & ENTITY_ROLE_CAMERA))
             {
                 world->camera_marker_id = entity->id;
@@ -442,7 +453,10 @@ static void SceneLoad_FinishWorlds(SceneLoadCtx *ctx)
             }
         }
 
-        SceneEntityCodec_SeedSleepState(ctx, world, ctx->world_json[i]);
+        if (world_2d)
+        {
+            SceneEntityCodec_SeedSleepState(ctx, world_2d, ctx->world_json[i]);
+        }
     }
     SceneLoad_RestoreCamera(ctx);
 }

@@ -1,5 +1,6 @@
 #include "system/entities/launcher_system.h"
 #include "entities/entity_registry.h"
+#include "world/world2d.h"
 #include "world/world.h"
 #include "world/world3d.h" // A 3D world's bodies
 
@@ -33,14 +34,14 @@ void LauncherSystem_Update(World2d *world, float delta_time)
     }
 }
 
-void LauncherSystem_UpdateWorld3d(World2d *world, float delta_time)
+void LauncherSystem_UpdateWorld3d(World3d *world, float delta_time)
 {
-    if (!world || !world->world3d || delta_time <= 0.0f)
+    if (!world || delta_time <= 0.0f)
     {
         return;
     }
-    for (int i = 0; i < World3d_BodyCount(world->world3d); i++)
+    for (int i = 0; i < World3d_BodyCount(world); i++)
     {
-        TickLauncherCooldown(World3d_Bodies(world->world3d)[i].id, delta_time);
+        TickLauncherCooldown(World3d_Bodies(world)[i].id, delta_time);
     }
 }

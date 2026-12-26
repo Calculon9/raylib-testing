@@ -9,7 +9,7 @@ MATTER BODY MODULE (implementation)
 #include "common/log.h"
 #include "entities/entity_registry.h" // The matter and mesh components
 #include "memory/cmemory.h"           // TryAllocateBytes / Deallocate (the removal's scratch arrays)
-#include "world/world.h"              // World2d (the world3d that holds the debris)
+#include "world/world.h"              // World (the base of the world3d that holds the debris)
 #include "world/world3d.h"            // World3d_GetBody, World3d_ApplyAttachedComponents
 #include "world/matter_break.h"       // MatterBreak_Apply: the break's rules, shared with 2D matter entities
 
@@ -258,7 +258,7 @@ static void EmitParticle(MatterDebrisStore *matter, const Body3d *parent, const 
 // moves as the parent does at its own centre, plus `extra_velocity`. The collider and mass come from MatterBody_Rebuild.
 // Returns the new id, or INVALID_ENTITY_ID (the grid still the caller's, nothing added) on failure. The world's bodies
 // grow, so Body3d pointers into it are stale afterwards.
-static EntityId SpawnFromCells(struct World2d *world, const Body3d *parent, const MatterPalette *palette,
+static EntityId SpawnFromCells(struct World3d *world, const Body3d *parent, const MatterPalette *palette,
                                uint32_t break_count, const MaterialComponent *look, MatterGridId grid_id,
                                Vector3d extra_velocity)
 {
@@ -312,7 +312,7 @@ static EntityId SpawnFromCells(struct World2d *world, const Body3d *parent, cons
 // become in `world`. Debris flies away from the break's world-local `centre`, bent towards `outward`.
 typedef struct BodyBreak
 {
-    struct World2d *world;
+    struct World3d *world;
     const Body3d *parent;
     const MatterPalette *palette;  // The parent's materials, carried on by the new bodies (cells keep their materials)
     uint32_t break_count;          // Carried on by the new bodies
@@ -343,7 +343,7 @@ static void BodyBreak_Particle(void *context, const MatterGrid *grid, int x, int
     // The particle is the colour of its cell's look (the parent's fill colour when the look has none).
     const MatterLook *look = MatterPalette_Look(b->palette, MatterGrid_MaterialAt(grid, x, y, z));
     const ColourRgba colour = (look->colour.a > 0) ? look->colour : b->parent->fill_colour;
-    EmitParticle(&b->world->world3d->matter, b->parent, grid, x, y, z, colour, AwayFrom(at, b->centre, b->outward), kick);
+    EmitParticle(b->world->matter, b->parent, grid, x, y, z, colour, AwayFrom(at, b->centre, b->outward), kick);
 }
 
 // What a deferred break keeps of its BodyBreak (whose pointers are to the break's own stack): copies of the parent as it
@@ -370,12 +370,12 @@ static bool BodyBreak_Defer(void *context, MatterGridId taken, const MatterFragm
     {
         saved.look = *b->look;
     }
-    return MatterDebris_DeferFragments(&b->world->world3d->matter, taken, job, &saved, sizeof saved);
+    return MatterDebris_DeferFragments(b->world->matter, taken, job, &saved, sizeof saved);
 }
 
-void MatterBody_FinishPending(struct World2d *world)
+void MatterBody_FinishPending(struct World3d *world)
 {
-    MatterDebrisStore *matter = (world && world->world3d) ? &world->world3d->matter : NULL;
+    MatterDebrisStore *matter = world ? world->matter : NULL;
     MatterPendingFragments pending;
     while (matter && MatterDebris_TakeReadyFragments(matter, &pending))
     {
@@ -390,10 +390,10 @@ void MatterBody_FinishPending(struct World2d *world)
 }
 // Whether the body `id` is the matter body of `world` (so a removal there is valid), with its cells and a copy of its
 // palette. Fetched again each time, since adding or removing bodies moves the body array.
-static bool FetchMatter(struct World2d *world, EntityId id, Body3d **out_body, MatterGrid **out_grid,
+static bool FetchMatter(struct World3d *world, EntityId id, Body3d **out_body, MatterGrid **out_grid,
                         MatterPalette *out_palette)
 {
-    struct World2d *owner = NULL;
+    struct World3d *owner = NULL;
     Body3d *body = World3d_GetBody(id, &owner);
     const MatterComponent *matter = (body && owner == world) ? EntityRegistry_GetMatter(id) : NULL;
     MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
@@ -430,22 +430,22 @@ static void SettleBody(void *context, EntityId id)
     SettleAfterBreak(id);
 }
 
-void MatterBody_RebuildPending(struct World2d *world)
+void MatterBody_RebuildPending(struct World3d *world)
 {
-    MatterDebrisStore *store = (world && world->world3d) ? &world->world3d->matter : NULL;
+    MatterDebrisStore *store = world ? world->matter : NULL;
     if (store)
     {
         MatterDebris_SettlePending(store, SettleBody, NULL);
     }
 }
 
-int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centre, float radius, Vector3d outward, float kick,
+int MatterBody_RemoveInRadius(struct World3d *world, EntityId id, Vector3d centre, float radius, Vector3d outward, float kick,
                               float severity)
 {
     Body3d *body;
     MatterGrid *grid;
     MatterPalette palette;
-    if (!world || !world->world3d || !(radius > 0.0f) || !isfinite(radius) || !isfinite(centre.x) || !isfinite(centre.y) ||
+    if (!world || !(radius > 0.0f) || !isfinite(radius) || !isfinite(centre.x) || !isfinite(centre.y) ||
         !isfinite(centre.z) || !FetchMatter(world, id, &body, &grid, &palette))
     {
         return 0;
@@ -490,7 +490,7 @@ int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centr
     else
     {
         // Rebuilt now, or at the end of the matter system's hit loop when it defers rebuilds (once for all its hits).
-        if (!MatterDebris_DeferRebuild(&world->world3d->matter, id))
+        if (!MatterDebris_DeferRebuild(world->matter, id))
         {
             SettleAfterBreak(id);
         }
@@ -505,7 +505,7 @@ int MatterBody_RemoveInRadius(struct World2d *world, EntityId id, Vector3d centr
     // Last, the debris bodies are entered in the ring (its oldest bodies are removed when it is full, which may renumber).
     for (int i = 0; i < debris_count; i++)
     {
-        MatterDebris_PushBody(&world->world3d->matter, debris_ids[i]);
+        MatterDebris_PushBody(world->matter, debris_ids[i]);
     }
     return removed_count;
 }

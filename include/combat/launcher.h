@@ -13,21 +13,23 @@
 #include "combat/projectile.h"
 #include "entities/launcher_component.h"
 
+typedef struct World World;
 typedef struct World2d World2d;
+typedef struct World3d World3d;
 
 // Resolve the unit direction of the shooter's next shot (in the shooter's world space). The mode
 // decides the base direction (LOCAL: the shooter's x axis; CURSOR: anchor towards cursor_world, when
 // cursor_valid; TARGET: anchor towards the target's anchor) and aim_angle rotates it counter-clockwise.
 // CURSOR with an invalid or coincident cursor, and TARGET with an invalid, dead, other-world, self or
 // coincident target, fall back to LOCAL. Returns false only when no direction can be built.
-bool Launcher_ResolveFireDirection(const World2d *world, const Newtonoid2d *shooter,
+bool Launcher_ResolveFireDirection(const World *world, const Newtonoid2d *shooter,
                                    const LauncherComponent *launcher,
                                    bool cursor_valid, Vector2d cursor_world, Vector2d *out_dir);
 
 // Resolve a pointer position (UI pixels) for CURSOR aiming. *out_valid is true only when the pointer is
 // inside the game viewport; *out_world is then the pointer in `world`'s local space (the space the
 // shooter's anchor lives in), correct for nested worlds with their own transform.
-void Launcher_ResolveCursor(const World2d *world, Vector2d pointer_pixel, bool *out_valid, Vector2d *out_world);
+void Launcher_ResolveCursor(const World *world, Vector2d pointer_pixel, bool *out_valid, Vector2d *out_world);
 
 // Return the muzzle distance from the shooter's anchor: the launcher's own, or the automatic
 // distance (half the body size plus a gap) when it is zero.
@@ -47,6 +49,6 @@ EntityId Launcher_Fire(World2d *world, Newtonoid2d *shooter, bool cursor_valid, 
 // a sphere body as wide as the template's shape, carrying the template's DamageComponent and a ProjectileComponent
 // owned by the shooter (so the shared damage rules apply), spawned just outside the shooter. Returns its id, or
 // INVALID_ENTITY_ID when nothing was fired.
-EntityId Launcher_FireBody3d(World2d *world, EntityId shooter_id, bool cursor_valid, Vector2d cursor_local);
+EntityId Launcher_FireBody3d(World3d *world, EntityId shooter_id, bool cursor_valid, Vector2d cursor_local);
 
 #endif

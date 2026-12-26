@@ -19,7 +19,7 @@ COLLIDER 2D FIELDS MODULE (implementation)
 #include "ui/ui.h"                          // UI_NO_VALUE_TEXT
 #include "world/target_resolver.h"          // TargetRef
 #include "world/universe.h"                 // G_Universe, Universe_GetEntityByID, Universe_GetWorldById
-#include "world/world_internal.h"           // RemapEntityInASpace
+#include "world/world2d_internal.h"           // RemapEntityInASpace
 
 // A new piece's half side, as a fraction of the collider's smaller extent.
 #define COLLIDER2D_NEW_PIECE_FRACTION 0.2f
@@ -114,7 +114,7 @@ static bool CommitCollider(Newtonoid2d *entity, const Collider2d *edited, bool h
     {
         return false;
     }
-    World2d *world = Universe_GetWorldById(&G_Universe, world_id);
+    World2d *world = Universe_GetWorld2dById(&G_Universe, world_id);
     if (!world)
     {
         return false;
@@ -123,7 +123,7 @@ static bool CommitCollider(Newtonoid2d *entity, const Collider2d *edited, bool h
     Undo_NoteEdit();
     entity->collider = *edited;
     Newtonoid_RebuildGeometry(entity);
-    RemapEntityInASpace(&world->grid_space.space, entity, previous_box, &world->cell_occupancy);
+    RemapEntityInASpace(&world->base.grid_space.space, entity, previous_box, &world->cell_occupancy);
     Newtonoid_Wake(entity);
     if (hold_still)
     {

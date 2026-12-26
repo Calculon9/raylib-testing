@@ -1,7 +1,7 @@
 // Pure tests for static sleepers + event waking in the 2D solver.
 // Built and run by CMake/CTest (tests/CMakeLists.txt, target test_static_sleepers; see tools/run_tests.ps1).
-// Uses the REAL contact_cache.h, contact_persist.h and sleep_wake.h, linked with world_contact_solver.c and
-// world_sleep_wake.c. Only the entity host (a fake entity array with Newtonoid_Wake / Newtonoid_WakeQuiet semantics) is test code.
+// Uses the REAL contact_cache.h, contact_persist.h and sleep_wake.h, linked with world2d_contact_solver.c and
+// world2d_sleep_wake.c. Only the entity host (a fake entity array with Newtonoid_Wake / Newtonoid_WakeQuiet semantics) is test code.
 // The persistence table's probe-length metric (ContactPersist_MaxProbe) was removed from the engine, so MaxProbe
 // below recomputes it from the table's public fields.
 #include <stdio.h>

@@ -4,7 +4,7 @@ WORLD 3D SOLVER MODULE (implementation)
 *
 The 3D world's per-step contact handling after detection: waking sleepers, the touch events, the sequential-impulse
 solve (warm start, velocity iterations, NGS position iterations) and the sleep islands. The 2D counterpart is
-world_contact_solver.c. The step that calls these in order (Step) is in world3d.c; the shared types and helpers are in
+world2d_contact_solver.c. The step that calls these in order (Step) is in world3d.c; the shared types and helpers are in
 world/world3d_internal.h.
 *
 **********************************************************************************************/

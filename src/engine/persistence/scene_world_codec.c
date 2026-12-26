@@ -17,7 +17,7 @@
 #include "persistence/scene_internal.h"
 #include "world/world.h"
 #include "world/world_kind.h"   // "engine": the kind of each world
-#include "world/world3d.h"      // World3d_AttachToWorld (a saved 3D world)
+#include "world/world3d.h"      // World3d (a saved 3D world)
 #include "system/post_process.h" // World style names (PostFX_WorldStyleName / FromName)
 #include "entities/entity_registry.h" // EntityRegistry_RemoveComponent (the root's previous world components)
 
@@ -201,7 +201,7 @@ static void SceneWorldCodec_WriteCells(SceneWriteCtx *ctx, const Space2d *space)
 
 // Write one world object: identity, parent, gravity, flags, mode, colours, frame, grid, container material, cells,
 // entities (one per line), then the sleep persistence sections.
-void SceneWorldCodec_Write(SceneWriteCtx *ctx, World2d *world, bool is_root)
+void SceneWorldCodec_Write(SceneWriteCtx *ctx, World *world, bool is_root)
 {
     const int world_sid = SceneSid_Of(ctx, world->grid_space.object.id);
     const Space2d *space = &world->grid_space.space;
@@ -222,25 +222,26 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World2d *world, bool is_root)
     SceneWrite_Printf(ctx, ",\"height_gravity\":");
     SceneWrite_Float(ctx, world->height_gravity);
     // A 3D world's vertical placement, only when it is not the default (an older file has neither key).
-    if (world->kind == WORLD_KIND_3D && world->world3d)
+    const World3d *world_3d = World_AsConst3d(world);
+    if (world_3d)
     {
-        if (world->world3d->origin_z != WORLD3D_ORIGIN_Z_DEFAULT)
+        if (world_3d->origin_z != WORLD3D_ORIGIN_Z_DEFAULT)
         {
             SceneWrite_Printf(ctx, ",\"z_origin\":");
-            SceneWrite_Float(ctx, world->world3d->origin_z);
+            SceneWrite_Float(ctx, world_3d->origin_z);
         }
-        if (world->world3d->scale_z != WORLD3D_SCALE_Z_DEFAULT)
+        if (world_3d->scale_z != WORLD3D_SCALE_Z_DEFAULT)
         {
             SceneWrite_Printf(ctx, ",\"z_scale\":");
-            SceneWrite_Float(ctx, world->world3d->scale_z);
+            SceneWrite_Float(ctx, world_3d->scale_z);
         }
     }
     // A 3D world's x gravity, only when it is not zero (the "gravity" / "height_gravity" keys above are unchanged, so
     // an older build loads the file and simply has no x pull).
-    if (world->kind == WORLD_KIND_3D && world->world3d && world->world3d->gravity_x != WORLD3D_GRAVITY_X_DEFAULT)
+    if (world_3d && world_3d->gravity_x != WORLD3D_GRAVITY_X_DEFAULT)
     {
         SceneWrite_Printf(ctx, ",\"gravity_x\":");
-        SceneWrite_Float(ctx, world->world3d->gravity_x);
+        SceneWrite_Float(ctx, world_3d->gravity_x);
     }
     // The world's own components (AMBIENCE, SUN ...), keyed by its id like an entity's. Nothing when it has none.
     SceneComponentCodec_Write(ctx, world->grid_space.object.id);
@@ -291,9 +292,10 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World2d *world, bool is_root)
     // Entities, one per line so the file diffs and streams well.
     SceneWrite_Printf(ctx, ",\n\"entities\":[");
     bool first_entity = true;
-    for (int i = 0; i < world->objects.count && !ctx->failed; i++)
+    const LArray *world_entities = World_Entities2d(world); // A 3D world holds no 2D entities, only bodies
+    for (int i = 0; i < world_entities->count && !ctx->failed; i++)
     {
-        const Newtonoid2d *entity = (const Newtonoid2d *)LArray_Get(&world->objects, i);
+        const Newtonoid2d *entity = (const Newtonoid2d *)LArray_Get((LArray *)world_entities, i);
         if (!entity || !SceneEntityCodec_IsSaved(entity))
         {
             continue;
@@ -308,7 +310,7 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World2d *world, bool is_root)
         first_entity = false;
     }
     SceneWrite_Printf(ctx, "\n]");
-    SceneBody3dCodec_Write(ctx, world); // A 3D world's bodies (nothing for a 2D world)
+    SceneBody3dCodec_Write(ctx, World_As3d(world)); // A 3D world's bodies (nothing for a 2D world)
 
     SceneEntityCodec_WriteSleepState(ctx, world, world_sid);
     SceneWrite_Printf(ctx, "}");
@@ -579,7 +581,7 @@ bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool i
     if (is_root)
     {
         // The root grid is sized by the universe resolution at start-up, so a different size cannot be restored.
-        const Space2d *live = &G_Universe.root_world.grid_space.space;
+        const Space2d *live = &G_Universe.root_world.base.grid_space.space;
         if (columns != live->columns || rows != live->rows)
         {
             return SceneLoad_Fail(ctx, "The saved root grid (%d x %d) does not match this build (%d x %d)", columns, rows,
@@ -672,7 +674,7 @@ bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool i
 //----------------------------------------------------------------------------------
 
 // Apply the fields shared by the root and nested worlds: flags, mode and container material.
-static void SceneWorld_ApplyCommon(SceneLoadCtx *ctx, const cJSON *world_json, World2d *world)
+static void SceneWorld_ApplyCommon(SceneLoadCtx *ctx, const cJSON *world_json, World *world)
 {
     int unknown = 0;
     unsigned flags = (unsigned)world->flags;
@@ -713,7 +715,7 @@ static void SceneWorld_ApplyCommon(SceneLoadCtx *ctx, const cJSON *world_json, W
 // Parse a world's "components" and attach them to the world's id. Validation already checked the JSON, so a parse
 // failure here only warns. An older file's root "darkness" (0 .. 1, before ambience was a component) becomes an AMBIENCE
 // on the root world when the file has none.
-static void SceneWorld_AttachComponents(SceneLoadCtx *ctx, const cJSON *world_json, World2d *world)
+static void SceneWorld_AttachComponents(SceneLoadCtx *ctx, const cJSON *world_json, World *world)
 {
     SceneComponentSet set;
     if (!SceneComponentCodec_Parse(ctx, SceneJson_Item(world_json, "components"), &set))
@@ -737,7 +739,7 @@ static void SceneWorld_AttachComponents(SceneLoadCtx *ctx, const cJSON *world_js
 
 // Apply the saved root world onto the freshly reset root: flags, mode, colours, grid extents, components and cells. The
 // root's frame stays the identity universe frame created by Universe_Init.
-void SceneWorldCodec_ApplyRoot(SceneLoadCtx *ctx, const cJSON *world_json, World2d *root)
+void SceneWorldCodec_ApplyRoot(SceneLoadCtx *ctx, const cJSON *world_json, World *root)
 {
     Frame2d frame = {0};
     Vector2d grid_origin = {0};
@@ -772,7 +774,7 @@ void SceneWorldCodec_ApplyRoot(SceneLoadCtx *ctx, const cJSON *world_json, World
 
 // Create a nested world from its saved frame, grid and cells (no entities yet). The parent link is left at the
 // root: the loader patches it once every world exists, because a hosted parent may appear later in the file.
-bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World2d **out_world)
+bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World **out_world)
 {
     Frame2d frame = {0};
     Vector2d grid_origin = {0};
@@ -806,8 +808,11 @@ bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World2d 
         return false;
     }
 
-    World2d *world = NULL;
-    if (Universe_CreateWorldRaw(&G_Universe, &space_grid, gravity, INVALID_ENTITY_ID, &world) == INVALID_ENTITY_ID)
+    // The engine of the world, fixed at creation (an unknown or absent name reads as 2D): it decides the container.
+    WorldKind engine = WORLD_KIND_2D;
+    WorldKind_FromName(SceneJson_String(world_json, "engine"), &engine);
+    World *world = NULL;
+    if (Universe_CreateWorldRaw(&G_Universe, engine, &space_grid, gravity, INVALID_ENTITY_ID, &world) == INVALID_ENTITY_ID)
     {
         ClearDArray(&space_grid.space.cells);
         ClearLArray(&space_grid.object.surface.surface_vectors);
@@ -818,26 +823,21 @@ bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World2d 
     SceneJson_Float(world_json, "height_gravity", &world->height_gravity, NEWTONOID_HEIGHT_GRAVITY);
     SceneWorld_ApplyCommon(ctx, world_json, world);
     SceneWorld_AttachComponents(ctx, world_json, world); // The world's own components (AMBIENCE, SUN ...)
-    // A 3D world: made 3D now; its bodies are built with the entities (SceneBody3dCodec_Build).
-    WorldKind engine = WORLD_KIND_2D;
-    WorldKind_FromName(SceneJson_String(world_json, "engine"), &engine);
-    if (engine == WORLD_KIND_3D && !World3d_AttachToWorld(world))
-    {
-        return SceneLoad_Fail(ctx, "A 3d world could not be created");
-    }
-    // Its vertical placement (validated with the other fields); only a 3D world has one, so this follows the attach.
-    if (engine == WORLD_KIND_3D)
+    // A 3D world's bodies are built with the entities (SceneBody3dCodec_Build). Its vertical placement is validated
+    // with the other fields; only a 3D world has one.
+    World3d *created_3d = World_As3d(world);
+    if (created_3d)
     {
         float z_origin = WORLD3D_ORIGIN_Z_DEFAULT;
         float z_scale = WORLD3D_SCALE_Z_DEFAULT;
         SceneJson_Float(world_json, "z_origin", &z_origin, WORLD3D_ORIGIN_Z_DEFAULT);
         SceneJson_Float(world_json, "z_scale", &z_scale, WORLD3D_SCALE_Z_DEFAULT);
-        World3d_SetOriginZ(world, z_origin);
-        World3d_SetScaleZ(world, z_scale);
-        // Its x gravity (validated above; an older file has none, so 0), applied after the attach like the placement.
+        World3d_SetOriginZ(created_3d, z_origin);
+        World3d_SetScaleZ(created_3d, z_scale);
+        // Its x gravity (validated above; an older file has none, so 0), applied like the placement.
         float gravity_x = WORLD3D_GRAVITY_X_DEFAULT;
         SceneJson_Float(world_json, "gravity_x", &gravity_x, WORLD3D_GRAVITY_X_DEFAULT);
-        World3d_SetGravityX(world, gravity_x);
+        World3d_SetGravityX(created_3d, gravity_x);
     }
     *out_world = world;
     return true;

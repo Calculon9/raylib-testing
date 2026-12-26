@@ -8,7 +8,7 @@
  * allocation code and ContactCache_Add stay inline in the header (detection calls them per contact);
  * the functions here run once per frame over the whole cache, so a call boundary costs nothing, and
  * the small per-contact primitives below remain static inline in this one file so they still inline
- * into the iteration loops. Only world_contacts.c calls the entry points.
+ * into the iteration loops. Only world2d_contacts.c calls the entry points.
  *
  **********************************************************************************************/
 #include "world/contact_cache.h"
@@ -92,7 +92,7 @@ static inline void ContactSolver_ApplyImpulse(SolverBody *a, SolverBody *b, cons
     b->w += b->inv_inertia * (k->rbx * py - k->rby * px);
 }
 
-// ContactSolver_RelativeSpeeds lives in the header (the wake pass in world_sleep_wake.c uses it too).
+// ContactSolver_RelativeSpeeds lives in the header (the wake pass in world2d_sleep_wake.c uses it too).
 
 // Apply last frame's accumulated impulses so the iterations only correct the change.
 void ContactSolver_WarmStart(ContactCache *c)

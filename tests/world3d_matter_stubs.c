@@ -63,3 +63,25 @@ void MatterDebris_ClearPending(MatterDebrisStore *matter)
 {
     (void)matter;
 }
+
+// The kind-neutral world calls world3d*.c makes. The tests build a World3d by hand (World3d_InitEngine), so only the
+// checked casts are real; creation through the universe is never reached.
+#include "world/world3d.h"
+World3d *World_As3d(World *world)
+{
+    return (world && world->kind == WORLD_KIND_3D) ? (World3d *)world : NULL;
+}
+const World3d *World_AsConst3d(const World *world)
+{
+    return (world && world->kind == WORLD_KIND_3D) ? (const World3d *)world : NULL;
+}
+bool World_InitCommon(World *out_world, WorldKind kind, GridSpace2d space_obj, float gravity, struct Universe *universe,
+                      EntityId parent_world_id)
+{
+    (void)out_world; (void)kind; (void)space_obj; (void)gravity; (void)universe; (void)parent_world_id;
+    return false;
+}
+void World_ReleaseCommon(World *world)
+{
+    (void)world;
+}

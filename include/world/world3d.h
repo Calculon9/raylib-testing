@@ -2,11 +2,11 @@
 *
 WORLD 3D MODULE
 *
-The simulation of a 3D world (the 3D counterpart of the 2D step in world.c). A 3D world is a world like any other
-(World2d: its grid, frame, placement, flags, mode and components), whose kind is WORLD_KIND_3D; its rigid bodies
-(physics/body3d.h) and their solver state live in its World3d (World2d.world3d). So every universe operation (draw
-order, visibility, pause, the World Manager, saving the world itself) works on it unchanged, and the step, the
-drawing and the bodies dispatch on the kind.
+The container and simulation of a 3D world (the 3D counterpart of World2d and its step in world2d.c). A 3D world is
+a world like any other: its first member is the kind-neutral World (world/world.h: grid, frame, placement, flags,
+mode), whose kind is WORLD_KIND_3D, followed by its rigid bodies (physics/body3d.h) and their solver state. So every
+universe operation (draw order, visibility, pause, the World Manager, saving the world itself) works on it as a World *,
+and the step, the drawing and the bodies dispatch on the kind.
 *
 THE WORLD AROUND THE BODIES (all static, from the world's own grid, world-local units, z up):
   - the floor: the plane z = 0 under the whole grid;
@@ -51,13 +51,13 @@ contact's key names both pieces, so warm starting follows each piece while a tou
 #include <stdbool.h>
 #include <stdint.h>
 #include "physics/body3d.h"
+#include "world/world.h" // World (the kind-neutral base of the container)
 #include "world/contact_cache.h" // ContactSolverConfig (the settings shared with the 2D solver)
 #include "math/coordinate_space.h" // Space2d (the grid the static world is built from)
 #include "collections/linear_array.h" // LArray (bodies, contacts, touches, events)
 #include "entities/entity_components.h" // EntityComponentType (the body side of component lifecycles)
 #include "world/matter_debris.h" // MatterDebrisStore (the destructible matter bodies' particles, debris and hits)
 
-struct World2d;
 struct Universe;
 
 #define WORLD3D_FIXED_STEP (1.0f / 60.0f) // Seconds per step
@@ -138,6 +138,7 @@ typedef struct World3dSweepEntry
 
 typedef struct World3d
 {
+    World base;                // MUST be first: the kind-neutral part (world/world.h); base.kind is always WORLD_KIND_3D
     LArray bodies;             // Body3d (World3d_Bodies / World3d_BodyCount)
     LArray contacts;           // Contact3d, this step's: [0, active_count) solved, the rest only detected
     int active_count;
@@ -175,7 +176,7 @@ typedef struct World3d
     float origin_z;            // Root height of local z = 0 (negative: sunken below the root floor); default 0
     float scale_z;             // Multiplier on |basis u| for heights (effective z scale = |u| * scale_z); default 1
     float gravity_x;           // The x component of this world's gravity (the 2D world has none); default 0. Set only through World3d_SetGravityX
-    MatterDebrisStore matter;      // Debris particles, debris bodies and the destruction step's hits (world/matter_debris.h)
+    MatterDebrisStore *matter; // Debris particles, debris bodies and the destruction step's hits (world/matter_debris.h). Heap, made by World3d_Create (it is far larger than the rest of the world, and worlds sit in the universe's slot array by value)
 } World3d;
 // The limits World3d_SetScaleZ clamps to (a z scale outside them is not a sensible placement).
 #define WORLD3D_SCALE_Z_MIN 0.01f
@@ -197,13 +198,20 @@ static inline int World3d_BodyCount(const World3d *world3d)
     return world3d->bodies.count;
 }
 
-// Make `world` a 3D world: its kind becomes WORLD_KIND_3D and it gets an empty World3d. Its 2D entities (if any)
-// are left alone and no longer simulated. False (world unchanged) when it is already 3D, is the root world, or memory
-// runs out.
-bool World3d_AttachToWorld(struct World2d *world);
-
-// Release a world's World3d (safe when it has none). Called by World2d_Destroy.
-void World3d_Destroy(struct World3d **world3d);
+// Initialise `out_world` as a new, empty 3D world on `space_obj`: the kind-neutral part (World_InitCommon: id, ancestry,
+// flags, gravity, container material) and the engine (bodies, solver settings, matter store, default vertical placement).
+// `parent_world_id` is the hosting world (INVALID_ENTITY_ID for a root-level world). False (nothing kept) when the id or the
+// memory cannot be had.
+bool World3d_Create(GridSpace2d space_obj, float gravity, struct Universe *universe, EntityId parent_world_id,
+                    World3d *out_world);
+// Set up the engine part of a 3D world whose base is already filled in (the static world's material is read from
+// base.grid_space.object): solver settings, empty body and contact lists, the matter store and the default vertical
+// placement. World3d_Create calls it; headless tests and benchmarks that build a world without a universe call it on a zeroed
+// World3d. False when memory runs out. World3d_Destroy releases what it made.
+bool World3d_InitEngine(World3d *world);
+// Release everything a 3D world owns (bodies and their ids, solver storage, matter store, grid cells) and clear it.
+// Safe on NULL.
+void World3d_Destroy(World3d *world);
 
 // Whether cell (col, row) of a 3D world's grid stands as a block (see the module comment): absent, solid, or outside
 // the grid (so a block face against the border counts as inside the solid).
@@ -216,16 +224,16 @@ int World3d_AddBody(World3d *world3d, const Body3d *body);
 // Add a body to the 3D world `world` under the already allocated entity id `id` (components may already be attached
 // to it, as the loader does) and record its location in the registry. Returns `id`, or INVALID_ENTITY_ID (the id is
 // then left as it was) when the world is not 3D, is full, or memory runs out.
-EntityId World3d_AddBodyWithId(struct World2d *world, const Body3d *body, EntityId id);
+EntityId World3d_AddBodyWithId(World3d *world, const Body3d *body, EntityId id);
 
 // Allocate an entity id for a new body and add it (World3d_AddBodyWithId). Returns the id, or INVALID_ENTITY_ID
 // (nothing allocated) on failure.
-EntityId World3d_SpawnBody(struct World2d *world, const Body3d *body);
+EntityId World3d_SpawnBody(World3d *world, const Body3d *body);
 
 // The body named by entity id `id`, or NULL when it is not a live 3D body. `out_world` (may be NULL) receives its world.
 // The pointer is valid until a body is added to or removed from that world. The shorthand for Universe_GetBody3d on
 // G_Universe (there is only the one universe) for code that wants the world's pointer rather than its id.
-Body3d *World3d_GetBody(EntityId id, struct World2d **out_world);
+Body3d *World3d_GetBody(EntityId id, World3d **out_world);
 // The 3D body named by entity id `entity_id` in universe `u`, or NULL when it is not a live 3D body; the 3D twin of
 // Universe_GetEntityByID (same argument order). `world_id_out` (may be NULL) receives the id of its world. The pointer is
 // valid until a body is added to or removed from that world.
@@ -252,26 +260,31 @@ void World3d_ApplyDetachedComponent(Body3d *body, EntityComponentType type);
 void World3d_ApplyAttachedComponents(Body3d *body);
 
 // Advance a 3D world by a frame of `frame_dt` seconds in fixed steps (see the module comment). Its static
-// surroundings and gravity come from `world` (the World2d that owns it).
-void World3d_Update(struct World2d *world, float frame_dt);
+// surroundings and gravity come from `world` (its own base).
+void World3d_Update(World3d *world, float frame_dt);
 
 // A world's local-to-root placement as a 4x4 (z up): its 2D affine matrix for x and y, and heights scaled by the length
 // of its x axis times the world's scale_z (with the default 1, one local unit of height spans as many root units as one
-// local unit across, as the 2D view scales heights), then raised by its origin_z. A world with no World3d (the root, a
-// 2D world) uses the defaults. The one placement rule shared by the 3D drawing and 3D picking.
-Matrix4x4 World3d_LocalToRootMatrix(const struct World2d *world);
+// local unit across, as the 2D view scales heights), then raised by its origin_z. The one placement rule shared by the
+// 3D drawing and 3D picking.
+Matrix4x4 World3d_LocalToRootMatrix(const World3d *world);
+// The same for a world of either kind: a 2D world has no z origin or z multiplier, so it takes the defaults (heights
+// scale as its x axis does, from the root floor). For code that works on 2D entities and 3D bodies alike (the transform tool).
+Matrix4x4 World_LocalToRootMatrix(const World *world);
+// A root-space ray in a world's local space (the placement above inverted); for a world of either kind. See World3d_RayToLocal.
+bool World_RayToLocal(const World *world, Ray3d source_ray, Ray3d *out_local);
 // Set a 3D world's root height of local z = 0 (origin_z: any finite value; a non-finite one is ignored). False when
 // the world is not 3D or the value was refused.
-bool World3d_SetOriginZ(struct World2d *world, float origin_z);
+bool World3d_SetOriginZ(World3d *world, float origin_z);
 // Set a 3D world's z scale multiplier, clamped to [WORLD3D_SCALE_Z_MIN, WORLD3D_SCALE_Z_MAX] (a non-finite value is
 // refused). False when the world is not 3D or the value was refused.
-bool World3d_SetScaleZ(struct World2d *world, float scale_z);
+bool World3d_SetScaleZ(World3d *world, float scale_z);
 // Clamp a requested z scale into the allowed range (non-finite -> the default). For callers that hold the value
 // before a world exists (creation params, the scene loader's validation).
 float World3d_ClampScaleZ(float scale_z);
 // Set a 3D world's x gravity, clamped to +-WORLD3D_GRAVITY_X_MAX (a non-finite value is refused). False when the world is
 // not 3D or the value was refused.
-bool World3d_SetGravityX(struct World2d *world, float gravity_x);
+bool World3d_SetGravityX(World3d *world, float gravity_x);
 // Clamp a requested x gravity into the allowed range (non-finite -> the default). For callers that hold the value before a
 // world exists (creation params, the scene loader's validation).
 float World3d_ClampGravityX(float gravity_x);
@@ -294,11 +307,11 @@ void World3d_CollectConvexSolids(const struct Universe *u);
 // (see the module comment; not the floor) within origin + t * direction for 0 <= t <= max_t: true with *out_t set, or
 // false when it meets neither. A ray starting inside a block meets it at t = 0. The blocks are walked cell by cell along
 // the ray (a grid traversal), so its cost is the cells it crosses, not the grid's size.
-bool World3d_RayCastStatic(const struct World2d *world, Ray3d ray, float max_t, float *out_t);
+bool World3d_RayCastStatic(const World3d *world, Ray3d ray, float max_t, float *out_t);
 
 // A source-space ray (Camera_ScreenRay) in `world`'s local space. The direction is not renormalised, so origin +
 // t * direction is the same point in both spaces for every t. False when the world's placement cannot be inverted.
-bool World3d_RayToLocal(const struct World2d *world, Ray3d source_ray, Ray3d *out_local);
+bool World3d_RayToLocal(const World3d *world, Ray3d source_ray, Ray3d *out_local);
 
 // The nearest body under a source-space ray in the visible 3D worlds (sensors included, so they can be selected): its
 // id, with the ray's t at the hit; INVALID_ENTITY_ID when the ray meets none. Works in both views (a flat camera
@@ -307,7 +320,7 @@ EntityId World3d_PickBody(const struct Universe *u, Ray3d source_ray, float *out
 // The nearest ALIVE and SELECTABLE body of one 3D world under `local_ray` (already in the world's local space, see
 // World3d_RayToLocal): its id with the ray's t, or INVALID_ENTITY_ID (and *out_t untouched) when the ray meets none.
 // The per-world part of World3d_PickBody, so a caller that also casts at the grid inverts the placement once.
-EntityId World3d_PickBodyInWorld(const struct World2d *world, Ray3d local_ray, float *out_t);
+EntityId World3d_PickBodyInWorld(const World3d *world, Ray3d local_ray, float *out_t);
 // Whether cell (col, row) is DRAWN as a block: present and solid (World3d_IsBlockCell without the absent cells, which
 // are solid to bodies but draw nothing). The one definition shared by the 3D drawing and the picking.
 bool World3d_IsDrawnBlock(const Space2d *space, int col, int row);

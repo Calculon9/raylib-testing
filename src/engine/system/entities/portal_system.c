@@ -5,6 +5,7 @@
  **********************************************************************************************/
 #include "system/entities/portal_system.h"
 #include "entities/entity_registry.h"
+#include "world/world2d.h"
 #include "system/command_system.h"
 #include "world/universe.h"
 #include "world/world3d.h" // 3D bodies as portals and entrants
@@ -36,16 +37,16 @@ static bool PortalSystem_Locate(const Universe *universe, EntityId id, PortalPla
                              .alive = (entity->status_flags & ENTITY_STATUS_FLAG_ALIVE) != 0};
         return true;
     }
-    World2d *body_world = NULL;
+    World3d *body_world = NULL;
     const Body3d *body = World3d_GetBody(id, &body_world);
     if (!body)
     {
         return false;
     }
     // A body carries the same flags as an entity (body3d.h: Body3dFlags).
-    *out = (PortalPlace){.world_id = body_world->grid_space.object.id,
+    *out = (PortalPlace){.world_id = body_world->base.grid_space.object.id,
                          .position = {body->position.x, body->position.y},
-                         .parent_id = body_world->grid_space.object.id,
+                         .parent_id = body_world->base.grid_space.object.id,
                          .roles = body->flags.roles,
                          .collision_mask = body->flags.collision_role_mask,
                          .alive = (body->flags.status_flags & ENTITY_STATUS_FLAG_ALIVE) != 0};
@@ -160,9 +161,9 @@ void PortalSystem_Update(World2d *world)
     }
 }
 
-void PortalSystem_UpdateWorld3d(World2d *world)
+void PortalSystem_UpdateWorld3d(World3d *world)
 {
-    World3d *w = world ? world->world3d : NULL;
+    World3d *w = world;
     if (!w)
     {
         return;
@@ -190,11 +191,11 @@ void PortalSystem_UpdateWorld3d(World2d *world)
         const EntityId b = bodies[e->other].id;
         if (EntityRegistry_GetPortal(a))
         {
-            PortalSystem_RequestTeleport(world->universe, a, b);
+            PortalSystem_RequestTeleport(world->base.universe, a, b);
         }
         else if (EntityRegistry_GetPortal(b))
         {
-            PortalSystem_RequestTeleport(world->universe, b, a);
+            PortalSystem_RequestTeleport(world->base.universe, b, a);
         }
     }
 }
@@ -231,7 +232,7 @@ PortalTeleportResult PortalSystem_RequestTeleport(Universe *universe, EntityId p
         return PORTAL_TELEPORT_REJECTED;
     }
 
-    World2d *destination_world = Universe_GetWorldById(universe, destination.world_id);
+    World *destination_world = Universe_GetWorldById(universe, destination.world_id);
     // Reject a destination outside the grid or inside an absent cell (a wall).
     if (!destination_world || !Space_IsPointInPresentCell(&destination_world->grid_space.space, destination.position))
     {

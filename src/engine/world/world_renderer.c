@@ -18,8 +18,9 @@
 #include "system/debug_overlay_system.h"
 #include "system/systems.h"
 #include "world/world.h"
+#include "system/world_system.h" // WorldGridMode, world_grid_mode, the grid labels setting
 #include "world/tile_catalogue.h" // TilePalette_TextureForType (texture accessor)
-#include "world/world_internal.h"
+#include "world/world2d_internal.h"
 #include "world/object_gizmos.h"
 #include "world/universe.h"
 #include "world/universe_renderer.h"
@@ -177,7 +178,7 @@ static const ColourRgba marquee_line_colour = {64, 224, 255, 200};
 // along the direction the next shot would take, ending just past the muzzle. It calls the same
 // Launcher_ResolveFireDirection (with the same cursor resolution) as firing, so the line always
 // matches the shot. Draws nothing without a Launcher or when no direction can be resolved.
-static void DrawLauncherAimIndicator(const Newtonoid2d *entity, const World2d *owning_world,
+static void DrawLauncherAimIndicator(const Newtonoid2d *entity, const World *owning_world,
                                      Matrix3x3 space_to_pixel)
 {
     const LauncherComponent *launcher = EntityRegistry_GetLauncher(entity->id);
@@ -210,7 +211,7 @@ static const ColourRgba wall_number_plate_colour = {20, 30, 35, 200};
 // is labelled at the middle of footprint edge i (vertex i to vertex i + 1). On a building under a tilted camera the
 // label sits half way up the wall; otherwise on the edge itself, raised by the body's height above the ground (z).
 // Labels on or behind the near plane are skipped.
-static void DrawMaterialWallNumbers(const Newtonoid2d *entity, const World2d *owning_world, const Camera2d *camera,
+static void DrawMaterialWallNumbers(const Newtonoid2d *entity, const World *owning_world, const Camera2d *camera,
                                     Matrix3x3 space_to_pixel)
 {
     if (!EntityRegistry_GetMaterial(entity->id))
@@ -343,7 +344,7 @@ static const ColourRgba sun_gizmo_colour = {255, 214, 92, 255};
 // Whether the sun gizmo of `world` is shown: it is the world in focus. That is a world that is itself selected, or the
 // root world (the context) while nothing at all is selected; not while an entity or a cell is, so it does not clutter
 // editing them.
-static bool SunGizmoIsShown(const World2d *world)
+static bool SunGizmoIsShown(const World *world)
 {
     const int selected = SelectionSet_Count();
     if (selected == 0)
@@ -368,7 +369,7 @@ static bool SunGizmoIsShown(const World2d *world)
 // floor); in a flat view the elevation shortens the line instead. Nothing when that world has no Sun of its own.
 static void DrawSunGizmo(const Universe *universe)
 {
-    World2d *world = UIState_GetContextWorld();
+    World *world = UIState_GetContextWorld();
     const SunComponent *sun = world ? EntityRegistry_GetSun(world->grid_space.object.id) : NULL;
     if (!sun || !SunGizmoIsShown(world))
     {
@@ -497,7 +498,7 @@ void WorldRenderer_DrawSelectionHighlights(Universe *universe)
                 {
                     break;
                 }
-                World2d *owning_world = Universe_GetWorldById(universe, owning_world_id);
+                World *owning_world = Universe_GetWorldById(universe, owning_world_id);
                 if (!owning_world)
                 {
                     break;
@@ -512,7 +513,7 @@ void WorldRenderer_DrawSelectionHighlights(Universe *universe)
             }
             case TARGET_KIND_WORLD:
             {
-                World2d *world = Universe_GetWorldById(universe, ref->as.world_id);
+                World *world = Universe_GetWorldById(universe, ref->as.world_id);
                 if (!world || !world->bounds_valid)
                 {
                     break;
@@ -520,7 +521,7 @@ void WorldRenderer_DrawSelectionHighlights(Universe *universe)
                 // bounds.col1 is the universe-space min corner, col2 the max corner.
                 Vector2d min_corner = world->bounds.col1;
                 Vector2d size = VectorDiff_2d(world->bounds.col2, world->bounds.col1);
-                Matrix3x3 universe_to_pixel = ResolveWorldToPixelMatrix(&universe->root_world,
+                Matrix3x3 universe_to_pixel = ResolveWorldToPixelMatrix(&universe->root_world.base,
                                                                         &universe->camera);
                 // A raised 3D world is outlined at its elevated floor, where it is drawn.
                 DrawWorldOutline(universe, min_corner, size, IDENTITY_MATRIX_3x3,
@@ -553,8 +554,8 @@ void WorldRenderer_DrawWorldDropGhost(Universe *universe)
         return;
     }
     EntityId world_id = *(const EntityId *)ctx->target;
-    World2d *world = Universe_GetWorldById(universe, world_id);
-    if (!world || world == &universe->root_world)
+    World *world = Universe_GetWorldById(universe, world_id);
+    if (!world || world == &universe->root_world.base)
     {
         return;
     }
@@ -568,7 +569,7 @@ void WorldRenderer_DrawWorldDropGhost(Universe *universe)
     Matrix3x3 world_to_root;
     bool valid = Universe_ResolveWorldDrop(universe, world_id, current_root, delta, &parent_id, &world_to_root);
 
-    Matrix3x3 root_to_pixel = ResolveWorldToPixelMatrix(&universe->root_world, &universe->camera);
+    Matrix3x3 root_to_pixel = ResolveWorldToPixelMatrix(&universe->root_world.base, &universe->camera);
     const Space2d *space = &world->grid_space.space;
     Vector2d grid_size = {(float)space->columns, (float)space->rows};
 
@@ -583,7 +584,7 @@ void WorldRenderer_DrawWorldDropGhost(Universe *universe)
     }
 
     // 2. Root target: nothing more (the live world, or the follow outline, already shows where it lands).
-    World2d *host = Universe_IsRootWorldId(universe, parent_id) ? NULL : Universe_GetWorldById(universe, parent_id);
+    World *host = Universe_IsRootWorldId(universe, parent_id) ? NULL : Universe_GetWorldById(universe, parent_id);
     if (!host)
     {
         return;
@@ -721,7 +722,7 @@ static void DrawNewtonoidAxes(const Newtonoid2d *newtonoid, Matrix3x3 space_to_p
     DrawTransformedArrowV(center, y_axis_end, space_to_pixel_mtx, COLOUR_GAME_AXIS_Y_RGBA);
 }
 
-void DrawWorldGround(World2d *world, Camera2d *universe_camera)
+void DrawWorldGround(World *world, Camera2d *universe_camera)
 {
     PROFILE_BEGIN(PROF_WORLDREGION); // PROFILER
     DrawGridSpace(&world->grid_space, ResolveWorldToPixelMatrix(world, universe_camera));
@@ -946,9 +947,10 @@ static bool MatterWallFaces(const Newtonoid2d *entity, int count, ExtrusionFace 
 }
 // The debris particles of a 2D world's matter entities (World2d.matter2d): each a small square of its cell's size in the
 // entity's fill colour, raised to its height (under a tilted camera), fading out at the end of its life.
-static void DrawMatterParticles2d(const World2d *world, Matrix3x3 space_to_pixel, Vector3d height_column)
+static void DrawMatterParticles2d(const World *world, Matrix3x3 space_to_pixel, Vector3d height_column)
 {
-    const MatterDebrisStore *matter = world->matter2d;
+    const World2d *world_2d = World_AsConst2d(world);
+    const MatterDebrisStore *matter = world_2d ? world_2d->matter2d : NULL;
     if (!matter || matter->particle_count == 0 || PlayerSystem_IsActive())
     {
         return;
@@ -966,7 +968,7 @@ static void DrawMatterParticles2d(const World2d *world, Matrix3x3 space_to_pixel
     }
 }
 
-void DrawWorldEntities(World2d *world, Camera2d *universe_camera)
+void DrawWorldEntities(World *world, Camera2d *universe_camera)
 {
     PROFILE_BEGIN(PROF_WORLDREGION); // PROFILER
     Matrix3x3 world_to_pixel_mtx = ResolveWorldToPixelMatrix(world, universe_camera);
@@ -974,7 +976,7 @@ void DrawWorldEntities(World2d *world, Camera2d *universe_camera)
     world_light.shade_bands = PostFX_ActiveCelBands(); // Cel shading effect (0 = smooth)
     ColliderView_DimLight(&world_light);               // The collider view's COLLIDER mode draws looks dimmed
     const Vector3d height_column = ResolveWorldHeightColumn(world, universe_camera);
-    DrawNewtonoids(&world->objects, world_to_pixel_mtx, height_column, &world_light);
+    DrawNewtonoids((LArray *)World_Entities2d(world), world_to_pixel_mtx, height_column, &world_light);
     DrawMatterParticles2d(world, world_to_pixel_mtx, height_column);
     GeometryEditor_DrawHandles(world, universe_camera);
     PROFILE_END(PROF_WORLDREGION); // PROFILER

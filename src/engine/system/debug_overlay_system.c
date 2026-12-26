@@ -7,6 +7,7 @@
 #include "system/diagnostics.h"
 #include "system/ui_system.h"
 #include "system/universe_system.h"
+#include "system/world_system.h" // WorldGridMode, world_grid_mode (the grid display setting)
 #include "world/world.h"
 #include "world/world_internal.h"
 #include "world/universe.h"

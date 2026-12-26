@@ -25,7 +25,7 @@
 #include "system/ui/info_strip_system.h"
 #include "system/ui/toolbar_system.h"
 #include "world/world.h"
-#include "world/world_internal.h"
+#include "world/world2d_internal.h"
 #include "world/universe.h"
 #include "input/drag_interaction.h"
 #include "system/systems.h"
@@ -326,7 +326,7 @@ void UIState_SetSelection(Newtonoid2d *object, Cell *cell, int cell_index)
     {
         // A cell-only selection records a CELL ref for the context world captured above,
         // matching the info strip's existing owning-world resolution.
-        World2d *ref_world = Universe_GetWorldById(&G_Universe, ref_world_id);
+        World *ref_world = Universe_GetWorldById(&G_Universe, ref_world_id);
         // Convert the caller's dense index to an ABSOLUTE lattice coordinate (grid_origin + column/row),
         // because a dense index goes stale when the world grows but a lattice coordinate does not.
         if (ref_world && ref_world->grid_space.space.columns > 0 &&
@@ -397,7 +397,7 @@ bool UIState_TextFieldHasFocus(void)
 }
 
 // Resolve the context world; never NULL because the id always falls back to the root world.
-World2d *UIState_GetContextWorld(void)
+World *UIState_GetContextWorld(void)
 {
     return Universe_GetWorldById(&G_Universe, UIState_GetContextWorldId());
 }
@@ -537,7 +537,7 @@ void UIState_ValidateSelectionSet(void)
                     // still lies inside that world's grid (a trim shrinks it, dropping selections in the removed
                     // absent margin).
                     {
-                        World2d *member_world = Universe_GetWorldById(&G_Universe, member->as.cell.world_id);
+                        World *member_world = Universe_GetWorldById(&G_Universe, member->as.cell.world_id);
                         stale = !member_world ||
                                 Space_IndexFromLattice(&member_world->grid_space.space,
                                                        member->as.cell.lattice_x, member->as.cell.lattice_y) < 0;
@@ -618,7 +618,7 @@ Cell *UIState_ResolveCellRef(TargetRef ref)
     }
 
     // Resolve the owning world by id (root or nested); a deleted world resolves to NULL.
-    World2d *world = Universe_GetWorldById(&G_Universe, ref.as.cell.world_id);
+    World *world = Universe_GetWorldById(&G_Universe, ref.as.cell.world_id);
     if (!world)
     {
         return NULL;
@@ -638,7 +638,7 @@ int UIState_GetCellIndexForRef(TargetRef ref)
     {
         return -1;
     }
-    World2d *world = Universe_GetWorldById(&G_Universe, ref.as.cell.world_id);
+    World *world = Universe_GetWorldById(&G_Universe, ref.as.cell.world_id);
     return world ? Space_IndexFromLattice(&world->grid_space.space, ref.as.cell.lattice_x, ref.as.cell.lattice_y) : -1;
 }
 // Report the selected cell's index from the SelectionSet primary, or -1 when the primary is not a
@@ -652,7 +652,7 @@ int UIState_GetSelectedCellIndex(void)
 int UIState_GetCellOccupancyForRef(TargetRef ref)
 {
     int index = UIState_GetCellIndexForRef(ref);
-    World2d *world = (index >= 0) ? Universe_GetWorldById(&G_Universe, ref.as.cell.world_id) : NULL;
+    World2d *world = (index >= 0) ? Universe_GetWorld2dById(&G_Universe, ref.as.cell.world_id) : NULL; // A 3D world tracks no 2D occupancy
     return world ? CellOccupancy_Count(&world->cell_occupancy, index) : 0;
 }
 // Report how many entities the selected cell currently lists in its world's occupancy store, or 0
@@ -904,7 +904,7 @@ InputRouteResult UpdateUISystem(const InputFrame *input)
             // The popup spawns at the pointer on the picked world's floor plane (the ground point when none is raised).
             Vector2d popup_pixel = {(float)mouse_x, (float)mouse_y};
             PointerPick popup_pick;
-            Target_PickWorldAtPixel(&G_Universe, ResolvePixelToWorldFrame(&G_Universe.root_world, popup_pixel),
+            Target_PickWorldAtPixel(&G_Universe, ResolvePixelToWorldFrame(&G_Universe.root_world.base, popup_pixel),
                                     popup_pixel, &popup_pick);
             ShowPopupMenu(popup_pick.root_point);
         }

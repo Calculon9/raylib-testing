@@ -14,14 +14,15 @@
 #include "entities/light.h" // SceneLight
 #include "world/universe.h"
 #include "world/world.h"
+#include "world/world2d.h"
 #include "entities/material.h"     // MaterialSlot, MaterialSurface
 #include "system/draw_primitives.h" // ExtrusionFace
 
 // Draw one nested world in two parts: its ground (grid space and cells) and, separately, its entities (lit by the
 // world's resolved light) with the geometry editor's handles for it. The universe renderer draws every world's ground
 // before any world's entities, so a flat world never covers a solid that stands in front of it.
-void DrawWorldGround(World2d *world, Camera2d *universe_camera);
-void DrawWorldEntities(World2d *world, Camera2d *universe_camera);
+void DrawWorldGround(World *world, Camera2d *universe_camera);
+void DrawWorldEntities(World *world, Camera2d *universe_camera);
 
 // Draw a world's entities through `space_to_pixel_mtx`. `height_column` is the world's
 // ResolveWorldHeightColumn (zero under a flat camera): entities with an ExtrusionComponent are drawn

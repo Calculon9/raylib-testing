@@ -9,7 +9,7 @@
 **********************************************************************************************/
 #include "world/object_gizmos.h"
 
-#include "world/world.h"   // World2d::world3d
+#include "world/world.h"
 #include "world/world3d.h" // World3d_Events
 #include "world/collider_view.h" // GIZMO_HULL is the collider view's state
 
@@ -81,9 +81,9 @@ int IsGizmoEnabled(GizmoId gizmo_id)
 static CollisionMarker3d collision_markers[GIZMO_COLLISION_MARKER_MAX];
 static int collision_marker_count = 0;
 
-void Gizmo_UpdateCollisionMarkers3d(struct World2d *world)
+void Gizmo_UpdateCollisionMarkers3d(struct World3d *world)
 {
-    if (!world || !world->world3d)
+    if (!world)
     {
         return;
     }
@@ -93,7 +93,7 @@ void Gizmo_UpdateCollisionMarkers3d(struct World2d *world)
     for (int i = 0; i < collision_marker_count; i++)
     {
         CollisionMarker3d marker = collision_markers[i];
-        if (marker.world3d == world->world3d && --marker.ticks_left <= 0)
+        if (marker.world_id == world->base.grid_space.object.id && --marker.ticks_left <= 0)
         {
             continue;
         }
@@ -105,7 +105,7 @@ void Gizmo_UpdateCollisionMarkers3d(struct World2d *world)
         return; // Off: nothing is recorded (the markers left simply expire)
     }
     int event_count = 0;
-    const World3dEvent *events = World3d_Events(world->world3d, &event_count);
+    const World3dEvent *events = World3d_Events(world, &event_count);
     for (int i = 0; i < event_count; i++)
     {
         if (!events[i].begin)
@@ -122,7 +122,7 @@ void Gizmo_UpdateCollisionMarkers3d(struct World2d *world)
             collision_marker_count--;
         }
         collision_markers[collision_marker_count++] = (CollisionMarker3d){
-            .world3d = world->world3d,
+            .world_id = world->base.grid_space.object.id,
             .point = events[i].point,
             .normal = events[i].normal,
             .ticks_left = GIZMO_COLLISION_MARKER_TICKS,

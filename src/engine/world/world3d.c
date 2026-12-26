@@ -15,26 +15,53 @@ world_internal.h).
 // Life cycle
 //----------------------------------------------------------------------------------
 
-bool World3d_AttachToWorld(World2d *world)
+bool World3d_Create(GridSpace2d space_obj, float gravity, Universe *universe, EntityId parent_world_id, World3d *out_world)
 {
-    if (!world || world->kind == WORLD_KIND_3D || (world->universe && world == &world->universe->root_world))
+    if (!out_world)
     {
         return false;
     }
-    World3d *world3d = (World3d *)TryAllocateBytes(sizeof(World3d));
+    // The slot may hold the remains of an earlier world: start from zero, keeping only the tunnel the universe pointed at
+    // the new world's frames (CreateAndBindWorld).
+    const FrameTunnel tunnel = out_world->base.tunnel;
+    MemorySet(out_world, 0, sizeof(*out_world));
+    out_world->base.tunnel = tunnel;
+    // The kind-neutral part first: id, registry entry, ancestry, flags and the container material.
+    if (!World_InitCommon(&out_world->base, WORLD_KIND_3D, space_obj, gravity, universe, parent_world_id))
+    {
+        return false;
+    }
+    if (!World3d_InitEngine(out_world))
+    {
+        World_ReleaseCommon(&out_world->base);
+        return false;
+    }
+    return true;
+}
+
+bool World3d_InitEngine(World3d *world3d)
+{
     if (!world3d)
     {
-        LOG_ERROR("World3d_AttachToWorld: out of memory.\n");
         return false;
     }
+    // The matter store is far larger than the rest of the world, so it is on the heap (the world itself sits in the
+    // universe's slot array by value).
+    world3d->matter = (MatterDebrisStore *)TryAllocateBytes(sizeof(MatterDebrisStore));
+    if (!world3d->matter)
+    {
+        LOG_ERROR("World3d_InitEngine: out of memory.\n");
+        return false;
+    }
+    *world3d->matter = (MatterDebrisStore){0};
     // The 2D solver's settings (Kp, beta, slop, restitution threshold, wake depth ...), with twice its velocity
     // iterations: a face resting on a face has four contacts here where the 2D engine has one, and a stack of four
     // cubes settles to rest at K = 8 but still rocks at K = 4 (measured, tests/world3d_solver_test.c).
     world3d->config = ContactSolverConfig_Default();
     world3d->config.velocity_iterations = 8;
     // The static world's material is the world's container material (its walls and solid cells in 2D).
-    world3d->restitution = world->grid_space.object.restitution;
-    world3d->friction = world->grid_space.object.friction;
+    world3d->restitution = world3d->base.grid_space.object.restitution;
+    world3d->friction = world3d->base.grid_space.object.friction;
     // The lists, as the 2D world's (LArray: they grow on push).
     world3d->bodies = MakeLArray(16, sizeof(Body3d));
     world3d->contacts = MakeLArray(64, sizeof(Contact3d));
@@ -50,19 +77,21 @@ bool World3d_AttachToWorld(World2d *world)
     world3d->origin_z = WORLD3D_ORIGIN_Z_DEFAULT;
     world3d->scale_z = WORLD3D_SCALE_Z_DEFAULT;
     world3d->gravity_x = WORLD3D_GRAVITY_X_DEFAULT; // No sideways pull until the world is given one
-    world->world3d = world3d;
-    world->kind = WORLD_KIND_3D;
     return true;
 }
 
-void World3d_Destroy(World3d **world3d)
+void World3d_Destroy(World3d *world)
 {
-    if (!world3d || !*world3d)
+    if (!world)
     {
         return;
     }
-    World3d *w = *world3d;
-    MatterDebris_ClearPending(&w->matter); // Breaks still waiting to be cut into debris
+    World3d *w = world;
+    if (w->matter)
+    {
+        MatterDebris_ClearPending(w->matter); // Breaks still waiting to be cut into debris
+        Deallocate((void **)&w->matter, sizeof(MatterDebrisStore));
+    }
     // The bodies' ids go with them (and so their components), as a 2D world's entities' do.
     for (int i = 0; i < w->bodies.count; i++)
     {
@@ -86,7 +115,8 @@ void World3d_Destroy(World3d **world3d)
     FreeArray((void **)&w->inv_inertia, w->scratch_capacity, sizeof(Basis3d));
     FreeArray((void **)&w->position_delta, w->scratch_capacity, sizeof(Vector3d));
     FreeArray((void **)&w->island, w->scratch_capacity, sizeof(int));
-    Deallocate((void **)world3d, sizeof(World3d));
+    ClearDArray(&w->base.grid_space.space.cells); // The world's grid, as World2d_Destroy frees it
+    MemorySet(w, 0, sizeof(*w));
 }
 
 int World3d_AddBody(World3d *world3d, const Body3d *body)
@@ -98,9 +128,9 @@ int World3d_AddBody(World3d *world3d, const Body3d *body)
     return world3d->bodies.count - 1;
 }
 
-EntityId World3d_AddBodyWithId(World2d *world, const Body3d *body, EntityId id)
+EntityId World3d_AddBodyWithId(World3d *world, const Body3d *body, EntityId id)
 {
-    if (!world || world->kind != WORLD_KIND_3D || !world->world3d || !body || id == INVALID_ENTITY_ID)
+    if (!world || !body || id == INVALID_ENTITY_ID)
     {
         return INVALID_ENTITY_ID;
     }
@@ -109,22 +139,22 @@ EntityId World3d_AddBodyWithId(World2d *world, const Body3d *body, EntityId id)
     // The id's components shape the body as they did whatever it was before (a loaded body, an entity moved in, a body
     // from another world): a portal makes it a sensor and may hold it.
     World3d_ApplyAttachedComponents(&named);
-    int index = World3d_AddBody(world->world3d, &named);
+    int index = World3d_AddBody(world, &named);
     if (index < 0)
     {
         return INVALID_ENTITY_ID;
     }
-    if (!EntityRegistry_SetBody3dLocation(id, world->grid_space.object.id, index))
+    if (!EntityRegistry_SetBody3dLocation(id, world->base.grid_space.object.id, index))
     {
-        world->world3d->bodies.count--; // Undo the add: an unlocated body could never be found or removed
+        world->bodies.count--; // Undo the add: an unlocated body could never be found or removed
         return INVALID_ENTITY_ID;
     }
     return id;
 }
 
-EntityId World3d_SpawnBody(World2d *world, const Body3d *body)
+EntityId World3d_SpawnBody(World3d *world, const Body3d *body)
 {
-    if (!world || world->kind != WORLD_KIND_3D)
+    if (!world)
     {
         return INVALID_ENTITY_ID;
     }
@@ -143,7 +173,7 @@ EntityId World3d_SpawnBody(World2d *world, const Body3d *body)
 
 // The lookup shared by Universe_GetBody3d and World3d_GetBody: resolves the body's world through `u`, writing the
 // world's pointer to *out_world when the body is live.
-static Body3d *FindBody3d(const Universe *u, EntityId id, World2d **out_world)
+static Body3d *FindBody3d(const Universe *u, EntityId id, World3d **out_world)
 {
     EntityId world_id = INVALID_ENTITY_ID;
     int index = -1;
@@ -152,9 +182,8 @@ static Body3d *FindBody3d(const Universe *u, EntityId id, World2d **out_world)
         return NULL;
     }
     // Universe_GetWorldById takes a mutable universe; reading through it here changes nothing.
-    World2d *world = Universe_GetWorldById((Universe *)u, world_id);
-    if (!world || !world->world3d || index < 0 || index >= world->world3d->bodies.count ||
-        BODIES(world->world3d)[index].id != id)
+    World3d *world = Universe_GetWorld3dById((Universe *)u, world_id);
+    if (!world || index < 0 || index >= world->bodies.count || BODIES(world)[index].id != id)
     {
         return NULL;
     }
@@ -162,19 +191,19 @@ static Body3d *FindBody3d(const Universe *u, EntityId id, World2d **out_world)
     {
         *out_world = world;
     }
-    return &BODIES(world->world3d)[index];
+    return &BODIES(world)[index];
 }
 Body3d *Universe_GetBody3d(const Universe *u, EntityId entity_id, EntityId *world_id_out)
 {
-    World2d *world = NULL;
+    World3d *world = NULL;
     Body3d *body = FindBody3d(u, entity_id, &world);
     if (body && world_id_out)
     {
-        *world_id_out = world->grid_space.object.id;
+        *world_id_out = world->base.grid_space.object.id;
     }
     return body;
 }
-Body3d *World3d_GetBody(EntityId id, World2d **out_world)
+Body3d *World3d_GetBody(EntityId id, World3d **out_world)
 {
     return FindBody3d(&G_Universe, id, out_world);
 }
@@ -250,7 +279,7 @@ void World3d_ApplyAttachedComponents(Body3d *body)
 
 bool World3d_DetachBody(EntityId id, Body3d *out_body)
 {
-    World2d *world = NULL;
+    World3d *world = NULL;
     Body3d *body = World3d_GetBody(id, &world);
     if (!body)
     {
@@ -260,13 +289,13 @@ bool World3d_DetachBody(EntityId id, Body3d *out_body)
     {
         *out_body = *body; // Copied before the swap-pop below overwrites its slot
     }
-    World3d *w = world->world3d;
+    World3d *w = world;
     int index = (int)(body - BODIES(w));
     // The last body fills the gap (LArray_SwapPopAt), and the registry learns its new index.
     LArray_SwapPopAt(&w->bodies, index);
     if (index < w->bodies.count && BODIES(w)[index].id != INVALID_ENTITY_ID)
     {
-        EntityRegistry_SetBody3dLocation(BODIES(w)[index].id, world->grid_space.object.id, index);
+        EntityRegistry_SetBody3dLocation(BODIES(w)[index].id, world->base.grid_space.object.id, index);
     }
     // Keys name body indices, which have just changed: start the next step cold, with no remembered touches (so no
     // spurious begin or end events), and wake everything so nothing sleeps over the gap.
@@ -731,9 +760,9 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
     SleepIslands(w, dt);
 }
 
-void World3d_Update(World2d *world, float frame_dt)
+void World3d_Update(World3d *world, float frame_dt)
 {
-    World3d *w = world ? world->world3d : NULL;
+    World3d *w = world;
     if (!w)
     {
         return;
@@ -745,13 +774,13 @@ void World3d_Update(World2d *world, float frame_dt)
     }
     // The static world's material is read from the world every update, as its gravity is below, so an edit in the World
     // Manager (Restitution, Friction) applies at once.
-    w->restitution = world->grid_space.object.restitution;
-    w->friction = world->grid_space.object.friction;
-    StaticWorld surroundings = {&world->grid_space.space, world->grid_space.space.grid_origin.x,
-                                world->grid_space.space.grid_origin.y, w->restitution, w->friction};
+    w->restitution = world->base.grid_space.object.restitution;
+    w->friction = world->base.grid_space.object.friction;
+    StaticWorld surroundings = {&world->base.grid_space.space, world->base.grid_space.space.grid_origin.x,
+                                world->base.grid_space.space.grid_origin.y, w->restitution, w->friction};
     // The world's pull as a vector: the 3D world's own x component, the 2D world's in-plane pull along +y, and the
     // height pull, which in 3D is along -z.
-    Vector3d gravity = {w->gravity_x, world->gravity, -world->height_gravity};
+    Vector3d gravity = {w->gravity_x, world->base.gravity, -world->base.height_gravity};
 
     // Fixed steps: the frame's time is owed, and paid off one step at a time. A frame slower than WORLD3D_MAX_STEPS
     // steps drops the rest, so the world runs slow rather than spiralling.
@@ -781,13 +810,13 @@ float World3d_ClampScaleZ(float scale_z)
     }
     return fminf(fmaxf(scale_z, WORLD3D_SCALE_Z_MIN), WORLD3D_SCALE_Z_MAX);
 }
-bool World3d_SetOriginZ(World2d *world, float origin_z)
+bool World3d_SetOriginZ(World3d *world, float origin_z)
 {
-    if (!world || world->kind != WORLD_KIND_3D || !world->world3d || !isfinite(origin_z))
+    if (!world || !isfinite(origin_z))
     {
         return false;
     }
-    world->world3d->origin_z = origin_z;
+    world->origin_z = origin_z;
     return true;
 }
 float World3d_ClampGravityX(float gravity_x)
@@ -798,37 +827,41 @@ float World3d_ClampGravityX(float gravity_x)
     }
     return fminf(fmaxf(gravity_x, -WORLD3D_GRAVITY_X_MAX), WORLD3D_GRAVITY_X_MAX);
 }
-bool World3d_SetGravityX(World2d *world, float gravity_x)
+bool World3d_SetGravityX(World3d *world, float gravity_x)
 {
-    if (!world || world->kind != WORLD_KIND_3D || !world->world3d || !isfinite(gravity_x))
+    if (!world || !isfinite(gravity_x))
     {
         return false;
     }
-    world->world3d->gravity_x = World3d_ClampGravityX(gravity_x);
+    world->gravity_x = World3d_ClampGravityX(gravity_x);
     return true;
 }
-bool World3d_SetScaleZ(World2d *world, float scale_z)
+bool World3d_SetScaleZ(World3d *world, float scale_z)
 {
-    if (!world || world->kind != WORLD_KIND_3D || !world->world3d || !isfinite(scale_z))
+    if (!world || !isfinite(scale_z))
     {
         return false;
     }
-    world->world3d->scale_z = World3d_ClampScaleZ(scale_z);
+    world->scale_z = World3d_ClampScaleZ(scale_z);
     return true;
 }
-Matrix4x4 World3d_LocalToRootMatrix(const World2d *world)
+Matrix4x4 World3d_LocalToRootMatrix(const World3d *world)
+{
+    return World_LocalToRootMatrix(&world->base);
+}
+
+Matrix4x4 World_LocalToRootMatrix(const World *world)
 {
     const Matrix3x3 *m = &world->tunnel.source_to_dest_mtx;
+    // A 2D world has no vertical placement: heights scale as its x axis does, from the root floor (the 3D defaults).
+    const World3d *world_3d = World_AsConst3d(world);
+    const float scale_z = world_3d ? world_3d->scale_z : WORLD3D_SCALE_Z_DEFAULT;
+    const float origin_z = world_3d ? world_3d->origin_z : WORLD3D_ORIGIN_Z_DEFAULT;
     // Heights scale as the x axis does, times the world's own z multiplier. This is the 3D view's rule only: the 2D
     // view's ResolveWorldHeightColumn (world.c) keeps the plain |u| on purpose, because it draws no 3D bodies and
     // the 2D view has no use for a z origin or a z multiplier.
     float height_scale = sqrtf((m->col1.x * m->col1.x) + (m->col1.y * m->col1.y));
-    float origin_z = 0.0f;
-    if (world->world3d)
-    {
-        height_scale *= world->world3d->scale_z;
-        origin_z = world->world3d->origin_z;
-    }
+    height_scale *= scale_z;
     return (Matrix4x4){(Vector4d){m->col1.x, m->col1.y, 0.0f, 0.0f}, (Vector4d){m->col2.x, m->col2.y, 0.0f, 0.0f},
                        (Vector4d){0.0f, 0.0f, height_scale, 0.0f}, (Vector4d){m->col3.x, m->col3.y, origin_z, 1.0f}};
 }

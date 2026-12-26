@@ -8,6 +8,7 @@
 #include "physics/body3d.h"
 #include "world/world.h"
 #include "world/world3d.h"
+#include "world/universe.h" // Universe (G_Universe is stubbed here)
 
 // The one grid function world3d.c uses (the real one lives in coordinate_space.c with its many dependencies).
 bool Cell_IsPresent(const Space2d *space, int cell_index)
@@ -27,7 +28,7 @@ static struct
 } s_ids[64];
 static int s_released = 0;
 Universe G_Universe;
-static World2d *s_world_for_lookup = NULL;
+static World3d *s_world_for_lookup = NULL;
 
 EntityId EntityRegistry_AllocateId(void)
 {
@@ -109,13 +110,13 @@ bool EntityRegistry_GetBody3dLocation(EntityId id, EntityId *world, int *index)
     }
     return true;
 }
-World2d *Universe_GetWorldById(Universe *u, EntityId id)
+World3d *Universe_GetWorld3dById(Universe *u, EntityId id)
 {
     (void)u;
-    return (s_world_for_lookup && s_world_for_lookup->grid_space.object.id == id) ? s_world_for_lookup : NULL;
+    return (s_world_for_lookup && s_world_for_lookup->base.grid_space.object.id == id) ? s_world_for_lookup : NULL;
 }
 
-bool Universe_IsWorldVisible(const Universe *u, const World2d *w)
+bool Universe_IsWorldVisible(const Universe *u, const World *w)
 {
     (void)u;
     (void)w;

@@ -4,7 +4,7 @@
 #include "entities/portal.h"
 #include "entities/rotor.h"
 #include "entities/standard.h"
-#include "world/world.h"
+#include "world/world2d.h"
 #include "physics/body3d.h" // Body3dParams (EntityFactory_Body3dParamsOf)
 #include "entities/extrusion.h" // Extrusion_BuildRings (a taper's or dome's convex piece)
 #include "math/geometry.h"      // Polygon_AreaCentroid

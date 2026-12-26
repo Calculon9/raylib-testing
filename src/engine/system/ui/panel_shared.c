@@ -86,7 +86,7 @@ bool PanelShared_ReadFlags(TargetRef ref, FlagFamily family, uint32_t *out)
     }
     case FLAG_FAMILY_WORLD:
     {
-        World2d *w = (ref.kind == TARGET_KIND_WORLD) ? Universe_GetWorldById(&G_Universe, ref.as.world_id) : NULL;
+        World *w = (ref.kind == TARGET_KIND_WORLD) ? Universe_GetWorldById(&G_Universe, ref.as.world_id) : NULL;
         if (!w) return false;
         *out = w->flags;
         return true;
@@ -144,7 +144,7 @@ bool PanelShared_WriteFlags(TargetRef ref, FlagFamily family, uint32_t value)
     }
     case FLAG_FAMILY_WORLD:
     {
-        World2d *w = (ref.kind == TARGET_KIND_WORLD) ? Universe_GetWorldById(&G_Universe, ref.as.world_id) : NULL;
+        World *w = (ref.kind == TARGET_KIND_WORLD) ? Universe_GetWorldById(&G_Universe, ref.as.world_id) : NULL;
         if (!w) return false;
         w->flags = value;
         return true;

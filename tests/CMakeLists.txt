@@ -16,6 +16,7 @@ set(ENGINE_3D_CORE
     "${ENGINE_ROOT}/src/common/memory/cmemory.c"
     "${ENGINE_ROOT}/src/common/log.c"
     "${ENGINE_ROOT}/src/common/collections/linear_array.c"
+    "${ENGINE_ROOT}/src/common/collections/dynamic_array.c" # ClearDArray (World3d_Destroy frees the grid cells)
     "${CMAKE_CURRENT_SOURCE_DIR}/world3d_matter_stubs.c")
 
 set(ENGINE_TEST_TARGETS "")
@@ -44,12 +45,12 @@ engine_test(test_pair_key_container pair_key_container_test.c)
 engine_test(test_cell_walls cell_walls_test.c)
 engine_test(test_world_growth world_growth_test.c)
 engine_test(test_world_trim world_trim_test.c)
-# (contact_solver_test.c includes world_contact_solver.c itself to reach its static helpers.)
+# (contact_solver_test.c includes world2d_contact_solver.c itself to reach its static helpers.)
 engine_test(test_contact_solver contact_solver_test.c
-    "${ENGINE_ROOT}/src/engine/world/world_sleep_wake.c")
+    "${ENGINE_ROOT}/src/engine/world/world2d_sleep_wake.c")
 engine_test(test_static_sleepers static_sleepers_test.c
-    "${ENGINE_ROOT}/src/engine/world/world_contact_solver.c"
-    "${ENGINE_ROOT}/src/engine/world/world_sleep_wake.c")
+    "${ENGINE_ROOT}/src/engine/world/world2d_contact_solver.c"
+    "${ENGINE_ROOT}/src/engine/world/world2d_sleep_wake.c")
 
 # Small engine modules.
 engine_test(test_line_raster line_raster_test.c "${ENGINE_ROOT}/src/common/math/line_raster.c")

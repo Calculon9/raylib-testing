@@ -49,7 +49,7 @@ typedef enum SleeperKind
     SLEEPER_LOCKED = 3   // Asleep, inverse mass and inertia 0: waking it changes nothing.
 } SleeperKind;
 
-typedef struct SleepWakeHost // The only window onto entities; the engine fills it with world_contacts.c glue.
+typedef struct SleepWakeHost // The only window onto entities; the engine fills it with world2d_contacts.c glue.
 {
     void *user;
     int (*sleeper_kind)(void *user, EntityId id);            // SleeperKind of the entity right now.
@@ -157,7 +157,7 @@ static inline float SleepWake_DirFromSleeper(int8_t dir_y_ab, EntityId id_a, Ent
 }
 
 //----------------------------------------------------------------------------------
-// Wake evaluation and static treatment (world/world_sleep_wake.c): once per frame, called from world_contacts.c
+// Wake evaluation and static treatment (world/world2d_sleep_wake.c): once per frame, called from world2d_contacts.c
 //----------------------------------------------------------------------------------
 
 // Decide and apply all wakes of this frame (events A to F above). The caller has filled s->prev and run

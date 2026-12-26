@@ -304,18 +304,18 @@ static bool SceneIO_AssignSids(SceneWriteCtx *ctx)
 {
     Universe *u = &G_Universe;
 
-    ctx->worlds[0] = &u->root_world;
+    ctx->worlds[0] = &u->root_world.base;
     ctx->world_total = 1;
     for (int i = 0; i < u->world_count && ctx->world_total < UNIVERSE_MAX_WORLDS + 1; i++)
     {
-        ctx->worlds[ctx->world_total++] = &u->worlds[i];
+        ctx->worlds[ctx->world_total++] = &u->worlds[i].base;
     }
 
     // Worlds first (sids 1..world_total) so a world's parent sid is known before its entities are written.
     int next_sid = 1;
     for (int w = 0; w < ctx->world_total; w++)
     {
-        World2d *world = ctx->worlds[w];
+        World *world = ctx->worlds[w];
         if (!SceneSid_Add(ctx, world->grid_space.object.id, next_sid, next_sid, NULL))
         {
             SceneWrite_Fail(ctx, "A world has an invalid id");
@@ -327,11 +327,12 @@ static bool SceneIO_AssignSids(SceneWriteCtx *ctx)
     // Entities, per world in array order.
     for (int w = 0; w < ctx->world_total; w++)
     {
-        World2d *world = ctx->worlds[w];
+        World *world = ctx->worlds[w];
         int world_sid = SceneSid_Of(ctx, world->grid_space.object.id);
-        for (int i = 0; i < world->objects.count; i++)
+        const LArray *world_entities = World_Entities2d(world); // A 3D world holds no 2D entities, only bodies
+        for (int i = 0; i < world_entities->count; i++)
         {
-            const Newtonoid2d *entity = (const Newtonoid2d *)LArray_Get(&world->objects, i);
+            const Newtonoid2d *entity = (const Newtonoid2d *)LArray_Get((LArray *)world_entities, i);
             if (!entity || !SceneEntityCodec_IsSaved(entity))
             {
                 continue;
@@ -355,7 +356,7 @@ static bool SceneIO_AssignSids(SceneWriteCtx *ctx)
             }
         }
         // A 3D world's bodies, after its entities, in body order (they share the entities' id space and limit).
-        const World3d *bodies = (world->kind == WORLD_KIND_3D) ? world->world3d : NULL;
+        const World3d *bodies = World_AsConst3d(world);
         for (int i = 0; bodies && i < World3d_BodyCount(bodies); i++)
         {
             EntityId id = World3d_Bodies(bodies)[i].id;
@@ -584,10 +585,11 @@ static int SceneIO_CountSleepers(void)
     Universe *u = &G_Universe;
     for (int w = 0; w < u->world_count + 1; w++)
     {
-        World2d *world = (w == 0) ? &u->root_world : &u->worlds[w - 1];
-        for (int i = 0; i < world->objects.count; i++)
+        World *world = (w == 0) ? &u->root_world.base : &u->worlds[w - 1].base;
+        const LArray *world_entities = World_Entities2d(world);
+        for (int i = 0; i < world_entities->count; i++)
         {
-            const Newtonoid2d *entity = (const Newtonoid2d *)LArray_Get(&world->objects, i);
+            const Newtonoid2d *entity = (const Newtonoid2d *)LArray_Get((LArray *)world_entities, i);
             if (entity && (entity->status_flags & ENTITY_STATUS_FLAG_ALIVE) &&
                 (entity->status_flags & ENTITY_STATUS_FLAG_SLEEPING))
             {
@@ -595,10 +597,11 @@ static int SceneIO_CountSleepers(void)
             }
         }
         // A 3D world's bodies sleep too (their own `asleep`, not a status flag): counted alongside its entities.
-        if (world->kind == WORLD_KIND_3D && world->world3d)
+        const World3d *world_3d = World_AsConst3d(world);
+        if (world_3d)
         {
-            const Body3d *bodies = World3d_Bodies(world->world3d);
-            for (int i = 0; i < World3d_BodyCount(world->world3d); i++)
+            const Body3d *bodies = World3d_Bodies(world_3d);
+            for (int i = 0; i < World3d_BodyCount(world_3d); i++)
             {
                 count += (bodies[i].flags.status_flags & ENTITY_STATUS_FLAG_ALIVE) && bodies[i].asleep ? 1 : 0;
             }
