@@ -123,7 +123,7 @@ int PanelShared_CountKind(TargetKind kind);
 // The chosen piece clamped to a collider of `piece_count` pieces (0 when it has none). Clamped wherever it is read, as
 // the stored index outlives the selection it was chosen on.
 int PanelShared_ChosenPiece(int piece_count);
-// Choose piece `index` (clamped into [0, MAX_COLLIDER_PIECES - 1]); the reader clamps it again to the pieces it has.
+// Choose piece `index` (clamped into [0, COLLIDER_MAX_PIECES_ANY - 1]); the reader clamps it again to the pieces it has.
 void PanelShared_ChoosePiece(int index);
 // After piece `removed` was taken out: choose the piece before it (or the first when it was the first).
 void PanelShared_ChoosePieceAfterRemove(int removed);

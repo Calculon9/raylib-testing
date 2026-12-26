@@ -60,7 +60,7 @@ bool MatterBody2d_RefreshMass(Body2d *entity);
 bool MatterBody2d_Convert(EntityId id, float cell_size);
 
 // Matter to Pieces: make the entity an ordinary one. It is first rebuilt from its cells with the pieces it keeps (up to
-// MAX_COLLIDER_PIECES boxes when they make the matter, else the hull), then the component is removed (it no longer
+// COLLIDER2D_MAX_PIECES boxes when they make the matter, else the hull), then the component is removed (it no longer
 // breaks); the outline stays the entity's own. False when not matter.
 bool MatterBody2d_BakeToPieces(EntityId id);
 

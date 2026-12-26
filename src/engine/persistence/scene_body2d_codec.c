@@ -476,7 +476,7 @@ bool SceneBody2dCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_i
     {
         entity.collider = record->collider;
     }
-    Body2d_RebuildGeometry(&entity); // Also refits for the saved shape_type (rotor blades) when not custom
+    Body2d_RebuildGeometry(&entity); // Also refits the pieces to the outline when not custom
     entity.rotation = record->rotation;
     entity.angular_velocity = record->angular_velocity;
     entity.z = fmaxf(record->z, 0.0f); // A body below the ground is placed on it

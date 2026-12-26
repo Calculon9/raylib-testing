@@ -111,6 +111,29 @@ bool Polygon_IsConvex(const Vector2d *vertices, int vertex_count);
 // diagonal adds two corners). Returns the piece count, or 0 when the polygon is invalid or needs more than max_pieces.
 int Polygon_ConvexDecompose(const Vector2d *vertices, int vertex_count, int max_pieces, int *out_piece_sizes,
                             int *out_indices);
+// The corner index Polygon_ConvexDecomposeFromCentre writes for the centre point (which is not one of the polygon's corners).
+#define POLYGON_CENTRE_INDEX (-1)
+// Overfill tolerance of the centre-wedge decomposition: neighbouring wedges merge into one convex piece (their hull) when
+// the hull adds at most this fraction of the merged region's own area. 2% keeps the gaps of a toothed outline: the
+// hull of two neighbouring teeth of a 5-tooth gear already adds 2.1%.
+#define POLYGON_WEDGE_OVERFILL 0.02f
+// A SLIVER is an end wedge of a run no larger than this fraction of the rest of the run (a rotor's hub wedge between two
+// blades is about 5% of a blade). A sliver may be taken in at the larger overfill POLYGON_WEDGE_SLIVER_OVERFILL, so a
+// blade stays one piece instead of leaving its hub sliver as a piece of its own. No 2% rule can do this: a blade piece
+// that covers any share of the hub notch (all of it, or half from each side) overfills 3.0% (2 blades) to 7.3%
+// (10 blades), while the blade alone is exact but leaves the notch uncovered. A gear's wedges are never slivers (its fit
+// is the same with or without this rule), so its teeth keep the strict tolerance.
+#define POLYGON_WEDGE_SLIVER_AREA 0.10f
+#define POLYGON_WEDGE_SLIVER_OVERFILL 0.10f
+// Split a polygon that is star-shaped from `centre` (every edge seen counter-clockwise from it, so the wedges
+// centre + edge tile the polygon) into at most max_pieces convex pieces: neighbouring wedges merge while their convex
+// hull stays within POLYGON_WEDGE_OVERFILL of their area. The merged piece is its hull, so it may cover that sliver
+// outside the polygon. Same output contract as Polygon_ConvexDecompose except that pieces are always counter-clockwise
+// and a corner index may be POLYGON_CENTRE_INDEX (the centre). Capacities: out_piece_sizes >= max_pieces, out_indices
+// >= vertex_count + 2 * max_pieces. Returns the piece count, or 0 when the polygon is invalid, is not star-shaped from
+// the centre or needs more than max_pieces.
+int Polygon_ConvexDecomposeFromCentre(const Vector2d *vertices, int vertex_count, Vector2d centre, int max_pieces,
+                                      int *out_piece_sizes, int *out_indices);
 // Area centroid (centre of mass of a uniform-density polygon). Returns the zero vector for a degenerate polygon.
 Vector2d Polygon_AreaCentroid(const Vector2d *vertices, int vertex_count);
 // Convex hull of a point set (Andrew's monotone chain). Writes counter-clockwise vertices with duplicate and

@@ -8,6 +8,7 @@
 #include "system/entities/damage_system.h"
 #include "entities/entity_registry.h"
 #include "system/entities/portal_system.h"
+#include "system/entities/gear_system.h" // GearSystem_AreMeshed: meshed gears skip contact
 #include "world/entity_gizmos.h" // IsGizmoEnabled(GIZMO_COLLISIONS): gates collision-marker creation
 #include "world/collision_pair_key.h"
 #include "world/container_correction.h"
@@ -80,9 +81,9 @@ Vector2d FindDeepestVertex(Vector2d *vertices, size_t count, Vector2d axis, bool
 typedef struct WorldPieces
 {
     int count;
-    int point_counts[MAX_COLLIDER_PIECES];
-    Matrix2x2 bounds[MAX_COLLIDER_PIECES];                                    // Tight world AABB of each piece (cheap reject)
-    Vector2d points[MAX_COLLIDER_PIECES][COLLIDER2D_MAX_PIECE_POINTS];        // Each piece's world corners (convex, CCW)
+    int point_counts[COLLIDER2D_MAX_PIECES];
+    Matrix2x2 bounds[COLLIDER2D_MAX_PIECES];                                    // Tight world AABB of each piece (cheap reject)
+    Vector2d points[COLLIDER2D_MAX_PIECES][COLLIDER2D_MAX_PIECE_POINTS];        // Each piece's world corners (convex, CCW)
 } WorldPieces;
 // Fill `out` with every usable (3+ corner) piece of the entity in world space. Returns the piece count.
 static int GatherWorldPieces(const Body2d *entity, WorldPieces *out)
@@ -827,6 +828,14 @@ bool World2d_DetectPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, in
     // no contact. A static sensor volume is still tested, as an entrant may be passing through it.
     if (!a_is_sensor && !b_is_sensor && (a->constraints & ENTITY_CONSTRAINT_STATIC) && (b->constraints & ENTITY_CONSTRAINT_STATIC))
     {
+        return false;
+    }
+    // Two meshed gears turn together by rule (GearSystem_Update drives the train at the tooth ratio), so their
+    // interlocking teeth must not collide and push them apart. The pair is marked resolved so the cells it shares are
+    // not tested again this frame; other bodies still collide with the teeth.
+    if (GearSystem_AreMeshed(a->id, b->id))
+    {
+        FlatMapInt_InsertOrUpdate(resolved_collisions, obj_pair_hash_key, 1);
         return false;
     }
 

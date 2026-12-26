@@ -153,11 +153,11 @@ static bool ParsePiece(const cJSON *json, Piece2d *out, Vector2d *points, int *p
 bool Collider2dJson_Parse(const cJSON *pieces, Collider2d *out)
 {
     const int piece_count = cJSON_IsArray(pieces) ? cJSON_GetArraySize(pieces) : 0;
-    if (!out || piece_count < 1 || piece_count > MAX_COLLIDER_PIECES)
+    if (!out || piece_count < 1 || piece_count > COLLIDER2D_MAX_PIECES)
     {
         return false;
     }
-    Piece2d list[MAX_COLLIDER_PIECES];
+    Piece2d list[COLLIDER2D_MAX_PIECES];
     Vector2d points[COLLIDER2D_MAX_POINTS];
     int point_count = 0;
     for (int k = 0; k < piece_count; k++)

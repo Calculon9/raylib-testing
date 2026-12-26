@@ -49,7 +49,7 @@
 // nothing selected). Its piece chips are shown up to the selected object's piece count; its FIT PIECES TO MESH button
 // (3D, only with a render mesh) and FIT PIECES TO OUTLINE button (2D) each show for their own kind.
 static UIElement *s_sm_pieces_card = NULL;
-static UIElement *s_sm_piece_chips[MAX_COLLIDER_PIECES] = {NULL}; // MAX_COLLIDER_PIECES == BODY3D_MAX_PIECES
+static UIElement *s_sm_piece_chips[COLLIDER_MAX_PIECES_ANY] = {NULL}; // The most pieces either kind has (2D)
 static UIElement *s_sm_piece_fit_mesh_button = NULL;
 static UIElement *s_sm_piece_fit_outline_button = NULL;
 // The shape chips, in SmPieceShape order, and the actions that need a selected object (the shape chips row, ADD PIECE
@@ -2341,7 +2341,7 @@ static void StateManager_RegisterElements(UIElement *root)
     // COLLIDER view: the shared Pieces card's chips (chosen piece, its shape; amber from query sources, the clicks own
     // the writes), its ADD / REMOVE / FIT buttons and the 2D rows of its Size, Offset and Rotation pairs.
     s_sm_pieces_card = StateManager_Find(root, "sm_pieces");
-    for (int i = 0; i < MAX_COLLIDER_PIECES; i++)
+    for (int i = 0; i < COLLIDER_MAX_PIECES_ANY; i++)
     {
         char id[24];
         snprintf(id, sizeof id, "sm_piece_chip%d", i);
@@ -2896,7 +2896,7 @@ static void RefreshColliderView(const Body2d *object)
     // of the other kind hidden. FIT PIECES TO MESH shows only for a body with a render mesh.
     const int piece_count = body ? body->piece_count : (has_pieces2d ? object->collider.piece_count : 0);
     SetEnabledState(s_sm_pieces_card, body != NULL || has_pieces2d || nothing_selected);
-    for (int i = 0; i < MAX_COLLIDER_PIECES; i++)
+    for (int i = 0; i < COLLIDER_MAX_PIECES_ANY; i++)
     {
         SetEnabledState(s_sm_piece_chips[i], i < piece_count);
     }

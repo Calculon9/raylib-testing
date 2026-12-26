@@ -1,5 +1,6 @@
 #include "system/ui/panel_shared.h"
 #include <stdio.h>
+#include "physics/collider_limits.h"     // COLLIDER_MAX_PIECES_ANY
 #include "raylib.h"                      // DrawRectangleRec (header rule)
 #include "system/draw_primitives.h"      // ToRaylibColor
 #include "ui/ui_input.h"                 // ResetUIInputState (drop focus when fields lock)
@@ -520,7 +521,7 @@ int PanelShared_ChosenPiece(int piece_count)
 
 void PanelShared_ChoosePiece(int index)
 {
-    s_chosen_piece = (index < 0) ? 0 : (index >= MAX_COLLIDER_PIECES ? MAX_COLLIDER_PIECES - 1 : index);
+    s_chosen_piece = (index < 0) ? 0 : (index >= COLLIDER_MAX_PIECES_ANY ? COLLIDER_MAX_PIECES_ANY - 1 : index);
 }
 
 void PanelShared_ChoosePieceAfterRemove(int removed)

@@ -2,13 +2,14 @@
 *
 COLLIDER2D MODULE
 *
-A 2D body's collision shape is a group of 1 .. MAX_COLLIDER_PIECES PIECES (a compound collider), mirroring the
+A 2D body's collision shape is a group of 1 .. COLLIDER2D_MAX_PIECES PIECES (a compound collider), mirroring the
 3D body's pieces (Body3dPiece). Each piece is a box, a circle or a convex polygon. The entity's outline
 (Body2d.surface) stays what you SEE; the pieces are what COLLIDES.
 *
 Following the outline: until the user edits a piece (Collider2d.custom), the pieces are fitted from the outline
-(Collider2d_FitToOutline): a convex outline is one polygon piece, a concave one is split into convex pieces, or
-replaced by its convex hull when it needs too many. Body2d_RebuildGeometry refits while `custom` is false, so
+(Collider2d_FitToOutline): a convex outline is one polygon piece, a concave one is split into convex pieces (the fewer of
+Hertel-Mehlhorn and, for an outline star-shaped from its origin such as a gear or rotor, centre wedges), or replaced by
+its convex hull when it needs too many. Body2d_RebuildGeometry refits while `custom` is false, so
 every outline edit, scale and load follows automatically.
 *
 The whole collider is inline (no heap), so entities that copy it by value need no allocation or free.
@@ -26,9 +27,9 @@ centre of mass). Collider2d_WorldPiece applies the entity's pose.
 //----------------------------------------------------------------------------------
 // Macros and Defines
 //----------------------------------------------------------------------------------
-// Most corners every polygon piece of a collider shares (any decomposition of a MAX_SHAPE_VERTICES outline fits:
-// n corners plus two for each of the at most MAX_COLLIDER_PIECES - 1 cutting diagonals).
-#define COLLIDER2D_MAX_POINTS (MAX_SHAPE_VERTICES + (2 * (MAX_COLLIDER_PIECES - 1)))
+// Most corners every polygon piece of a collider shares (any decomposition of a MAX_SHAPE_VERTICES outline fits: n corners
+// plus two for each of the at most COLLIDER2D_MAX_PIECES pieces, the centre-wedge fit's centre and its closing corner).
+#define COLLIDER2D_MAX_POINTS (MAX_SHAPE_VERTICES + (2 * COLLIDER2D_MAX_PIECES))
 // Most corners one piece may have, and so the capacity of the buffer a piece polygon is written to.
 #define COLLIDER2D_MAX_PIECE_POINTS MAX_SHAPE_VERTICES
 // A CIRCLE piece is collided as a regular polygon with this many sides (no analytic circle code).
@@ -60,9 +61,9 @@ typedef struct Piece2d
 // fitted yet: follow the outline".
 typedef struct Collider2d
 {
-    int piece_count; // 0 = not fitted yet, else 1 .. MAX_COLLIDER_PIECES
+    int piece_count; // 0 = not fitted yet, else 1 .. COLLIDER2D_MAX_PIECES
     bool custom;     // True once the user edited the pieces: they stop following the outline (3D: follows_segment)
-    Piece2d pieces[MAX_COLLIDER_PIECES];
+    Piece2d pieces[COLLIDER2D_MAX_PIECES];
     int point_count; // Corners used in points
     Vector2d points[COLLIDER2D_MAX_POINTS];
     // CACHED by Collider2d_Rebuild (Body2d_Integrate needs the inertia every step):
@@ -72,13 +73,13 @@ typedef struct Collider2d
 //----------------------------------------------------------------------------------
 // Module Functions Declaration
 //----------------------------------------------------------------------------------
-// Replace the pieces with a fit to an outline (corners in the entity's own axes) and clear `custom`. shape_type
-// SHAPE_ROTOR with a multiple of 6 corners (CreateVertices_Rotor) gets one piece per blade instead of the generic fit.
-void Collider2d_FitToOutline(Collider2d *collider, const Vector2d *outline, int outline_count, ShapeType shape_type);
+// Replace the pieces with a fit to an outline (corners in the entity's own axes, about its anchor) and clear `custom`.
+// The fit is shape-agnostic: one piece for a convex outline, else the fewer of two decompositions (see the module comment).
+void Collider2d_FitToOutline(Collider2d *collider, const Vector2d *outline, int outline_count);
 // Fit only while the collider still follows the outline (custom is false). Returns whether it refitted.
-bool Collider2d_Refit(Collider2d *collider, const Vector2d *outline, int outline_count, ShapeType shape_type);
+bool Collider2d_Refit(Collider2d *collider, const Vector2d *outline, int outline_count);
 // Stop being custom: refit to the outline and follow it again.
-void Collider2d_FollowOutline(Collider2d *collider, const Vector2d *outline, int outline_count, ShapeType shape_type);
+void Collider2d_FollowOutline(Collider2d *collider, const Vector2d *outline, int outline_count);
 // Recompute the cached unit_inertia, bounds and every polygon piece's half_extents after the pieces change.
 void Collider2d_Rebuild(Collider2d *collider);
 // Piece `index`'s corners in the entity's own unturned axes (own turn and offset applied, counter-clockwise): a BOX

@@ -223,14 +223,14 @@ bool MatterBody2d_HullCollider(const MatterGrid *grid, Collider2d *out)
     return Collider2d_SetPieces(out, &polygon, 1, hull, hull_count);
 }
 
-// The pieces a baked entity keeps: BOX pieces when at most MAX_COLLIDER_PIECES boxes make the matter
+// The pieces a baked entity keeps: BOX pieces when at most COLLIDER2D_MAX_PIECES boxes make the matter
 // (MatterGrid_FitBoxes on the cells as they are), each a rectangle about its centre, else the hull. Set on `out`.
 // False when neither can be made.
 static bool SetBakedPieces(const MatterGrid *grid, Collider2d *out)
 {
-    MatterBox boxes[MAX_COLLIDER_PIECES];
-    Piece2d pieces[MAX_COLLIDER_PIECES];
-    const int piece_count = MatterGrid_FitBoxes(grid, boxes, MAX_COLLIDER_PIECES);
+    MatterBox boxes[COLLIDER2D_MAX_PIECES];
+    Piece2d pieces[COLLIDER2D_MAX_PIECES];
+    const int piece_count = MatterGrid_FitBoxes(grid, boxes, COLLIDER2D_MAX_PIECES);
     // Each box (corners in the grid's frame, one cell deep in z) becomes a rectangle about its centre.
     for (int i = 0; i < piece_count; i++)
     {
@@ -365,7 +365,7 @@ bool MatterBody2d_RefreshMass(Body2d *entity)
 typedef struct PieceOutlines
 {
     Vector2d (*polygons)[COLLIDER2D_MAX_PIECE_POINTS]; // One polygon per piece
-    int counts[MAX_COLLIDER_PIECES];                   // Its point count (under 3: no area, never contains a point)
+    int counts[COLLIDER2D_MAX_PIECES];                   // Its point count (under 3: no area, never contains a point)
     int piece_count;
 } PieceOutlines;
 
@@ -395,7 +395,7 @@ bool MatterBody2d_Convert(EntityId id, float cell_size)
         return false;
     }
     // Each piece's outline once (the entity's own axes); a cell holds matter when its centre is inside any.
-    static Vector2d polygons[MAX_COLLIDER_PIECES][COLLIDER2D_MAX_PIECE_POINTS];
+    static Vector2d polygons[COLLIDER2D_MAX_PIECES][COLLIDER2D_MAX_PIECE_POINTS];
     PieceOutlines outlines = {.polygons = polygons};
     for (int p = 0; p < entity->collider.piece_count; p++)
     {

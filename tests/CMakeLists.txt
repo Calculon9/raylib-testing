@@ -67,6 +67,26 @@ engine_test(test_convex_store convex_store_test.c
     "${ENGINE_ROOT}/src/common/collections/linear_array.c" # geometry.c
     "${ENGINE_ROOT}/src/common/log.c")
 
+# The 2D collider fit (Collider2d_FitToOutline): rotor blades, gear teeth, ordinary and concave outlines.
+engine_test(test_collider2d_fit collider2d_fit_test.c
+    "${ENGINE_ROOT}/src/engine/persistence/collider2d_json.c" # Save and load of the pieces (scene writer stubbed)
+    "${ENGINE_ROOT}/src/engine/physics/collider2d.c"
+    "${ENGINE_ROOT}/src/common/math/geometry.c"
+    "${ENGINE_ROOT}/src/common/math/helpers.c"  # GetRandomFloat (geometry.c)
+    "${ENGINE_ROOT}/src/common/math/cvectors2d.c"
+    "${ENGINE_ROOT}/src/common/memory/cmemory.c"
+    "${ENGINE_ROOT}/src/common/collections/linear_array.c"
+    "${ENGINE_ROOT}/src/common/log.c")
+target_link_libraries(test_collider2d_fit PRIVATE cjson)
+# Gear meshing (GearSystem_Update, GearSystem_AreMeshed: the pair rule the 2D physics skips contact by), registry stubbed.
+engine_test(test_gear_mesh gear_mesh_test.c
+    "${ENGINE_ROOT}/src/engine/system/entities/gear_system.c"
+    "${ENGINE_ROOT}/src/common/math/geometry.c"
+    "${ENGINE_ROOT}/src/common/math/helpers.c"  # GetRandomFloat (geometry.c)
+    "${ENGINE_ROOT}/src/common/math/cvectors2d.c"
+    "${ENGINE_ROOT}/src/common/memory/cmemory.c"
+    "${ENGINE_ROOT}/src/common/collections/linear_array.c"
+    "${ENGINE_ROOT}/src/common/log.c")
 # 3D physics.
 engine_test(test_world3d_solver world3d_solver_test.c ${ENGINE_3D_CORE})
 engine_test(test_world3d_raypick world3d_raypick_test.c ${ENGINE_3D_CORE})

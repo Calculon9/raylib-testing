@@ -207,8 +207,9 @@ static inline bool SceneJson_Colour(const cJSON *object, const char *key, Colour
         }
         channel[i] = (int)entry->valuedouble;
     }
-    *out = (ColourRgba){(unsigned char)channel[0], (unsigned char)channel[1], (unsigned char)channel[2],
-                        (unsigned char)channel[3]};
+    // Designated members: ColourRgba is a union of the channels' struct and one int, so a plain list needs inner braces.
+    *out = (ColourRgba){.r = (unsigned char)channel[0], .g = (unsigned char)channel[1], .b = (unsigned char)channel[2],
+                        .a = (unsigned char)channel[3]};
     return true;
 }
 

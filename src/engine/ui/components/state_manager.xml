@@ -710,6 +710,14 @@
                 <Button type="simple" id="sm_piece_chip5" text="6" />
                 <Button type="simple" id="sm_piece_chip6" text="7" />
                 <Button type="simple" id="sm_piece_chip7" text="8" />
+                <Button type="simple" id="sm_piece_chip8" text="9" />
+                <Button type="simple" id="sm_piece_chip9" text="10" />
+                <Button type="simple" id="sm_piece_chip10" text="11" />
+                <Button type="simple" id="sm_piece_chip11" text="12" />
+                <Button type="simple" id="sm_piece_chip12" text="13" />
+                <Button type="simple" id="sm_piece_chip13" text="14" />
+                <Button type="simple" id="sm_piece_chip14" text="15" />
+                <Button type="simple" id="sm_piece_chip15" text="16" />
             </Container>
             <TextField id="sm_piece" label="Chosen" io="readonly" binding="sm.collider.piece" />
             <!-- SPHERE, HULL and CONVEX are 3D shapes, CIRCLE and POLYGON 2D ones; BOX is both. -->

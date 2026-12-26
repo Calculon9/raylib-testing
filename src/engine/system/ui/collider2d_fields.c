@@ -284,7 +284,7 @@ bool Collider2dFields_SetPieceShape(Piece2dShape shape)
 bool Collider2dFields_AddPiece(void)
 {
     Body2d *entity = Collider2dFields_SelectedBody();
-    if (!entity || entity->collider.piece_count >= MAX_COLLIDER_PIECES)
+    if (!entity || entity->collider.piece_count >= COLLIDER2D_MAX_PIECES)
     {
         return false;
     }
@@ -329,7 +329,7 @@ bool Collider2dFields_FitToOutline(void)
     }
     Collider2d edited = entity->collider;
     Collider2d_FollowOutline(&edited, (const Vector2d *)entity->surface.surface_vectors.items,
-                             (int)entity->surface.surface_vectors.count, entity->shape_type);
+                             (int)entity->surface.surface_vectors.count);
     if (!CommitCollider(entity, &edited, false))
     {
         return false;

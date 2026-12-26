@@ -873,6 +873,162 @@ int Polygon_ConvexDecompose(const Vector2d *vertices, int vertex_count, int max_
     }
     return piece_count;
 }
+// Whether the wedges start .. start + length - 1 (ring positions, wrapping) fit in one convex piece: the convex hull of
+// the centre and the run's corners adds at most POLYGON_WEDGE_OVERFILL of the run's own area (or the larger
+// POLYGON_WEDGE_SLIVER_OVERFILL when the run's first or last wedge is a sliver). A union that is already convex has a
+// hull equal to itself, so it always fits. rel holds the corners about the centre, counter-clockwise.
+// Writes the hull (counter-clockwise, about the centre) when out_hull is not NULL. Returns the hull's point count, or
+// 0 when the run does not fit.
+static int WedgeRunHull(const Vector2d *rel, const float *wedge_areas, int count, int start, int length,
+                        Vector2d *out_hull)
+{
+    // The centre plus length + 1 corners (the run's two end corners are shared with the neighbouring wedges).
+    Vector2d points[MAX_SHAPE_VERTICES];
+    int point_count = 0;
+    points[point_count++] = ZERO_VECTOR_2D;
+    double region_area = 0.0;
+    for (int k = 0; k < length; k++)
+    {
+        region_area += (double)wedge_areas[(start + k) % count];
+        points[point_count++] = rel[(start + k) % count];
+    }
+    points[point_count++] = rel[(start + length) % count];
+    Vector2d hull[MAX_SHAPE_VERTICES];
+    int hull_count = ConvexHull_2d(points, point_count, hull);
+    if (hull_count < 3)
+    {
+        return 0;
+    }
+    // A single wedge is a triangle: always exact, whatever float rounding says about its hull. A longer run fits within
+    // the overfill tolerance, the larger one when an end wedge is a sliver of the rest.
+    if (length > 1)
+    {
+        const double first_area = (double)wedge_areas[start % count];
+        const double last_area = (double)wedge_areas[(start + length - 1) % count];
+        const bool has_sliver = first_area <= (double)POLYGON_WEDGE_SLIVER_AREA * (region_area - first_area) ||
+                                last_area <= (double)POLYGON_WEDGE_SLIVER_AREA * (region_area - last_area);
+        const double tolerance = has_sliver ? POLYGON_WEDGE_SLIVER_OVERFILL : POLYGON_WEDGE_OVERFILL;
+        if ((double)Polygon_SignedArea(hull, hull_count) > region_area * (1.0 + tolerance))
+        {
+            return 0;
+        }
+    }
+    if (out_hull)
+    {
+        memcpy(out_hull, hull, (size_t)hull_count * sizeof(Vector2d));
+    }
+    return hull_count;
+}
+// Centre-wedge decomposition. The outline must be star-shaped from the centre: every edge seen counter-clockwise from
+// it, so (centre, edge) is a wedge that overlaps no other wedge and the wedges tile the polygon. Neighbouring wedges
+// then merge into one piece while the piece's convex hull adds at most POLYGON_WEDGE_OVERFILL area. The wedge ring has
+// no natural start, so the greedy run lengths are measured from every start and the start with the fewest pieces wins.
+int Polygon_ConvexDecomposeFromCentre(const Vector2d *vertices, int vertex_count, Vector2d centre, int max_pieces,
+                                      int *out_piece_sizes, int *out_indices)
+{
+    if (!vertices || !out_piece_sizes || !out_indices || max_pieces < 1 || vertex_count < 3 ||
+        vertex_count > MAX_SHAPE_VERTICES)
+    {
+        return 0;
+    }
+    float signed_area = Polygon_SignedArea(vertices, vertex_count);
+    if (fabsf(signed_area) <= POLYGON_MIN_AREA)
+    {
+        return 0;
+    }
+    // Walk the outline counter-clockwise whatever its own winding: order[k] is the k-th corner's index.
+    int order[MAX_SHAPE_VERTICES];
+    Vector2d rel[MAX_SHAPE_VERTICES];
+    for (int k = 0; k < vertex_count; k++)
+    {
+        order[k] = signed_area > 0.0f ? k : vertex_count - 1 - k;
+        rel[k] = VectorDiff_2d(vertices[order[k]], centre);
+    }
+    // Each wedge (centre, corner k, corner k + 1) must turn counter-clockwise with some area, or the centre sees that
+    // edge from behind (or edge-on) and the outline is not star-shaped from it.
+    float wedge_areas[MAX_SHAPE_VERTICES];
+    for (int k = 0; k < vertex_count; k++)
+    {
+        const Vector2d next = rel[(k + 1) % vertex_count];
+        wedge_areas[k] = 0.5f * ((rel[k].x * next.y) - (rel[k].y * next.x));
+        if (wedge_areas[k] <= POLYGON_MIN_AREA)
+        {
+            return 0;
+        }
+    }
+    // How many wedges the greedy run from each start takes. A hull needs the centre plus the run's corners, within
+    // MAX_SHAPE_VERTICES points, and a whole-ring run would just be the outline's own hull (a convex outline is one
+    // piece without this function), so the run is capped one short of the ring.
+    const int longest_run = vertex_count - 1 < MAX_SHAPE_VERTICES - 2 ? vertex_count - 1 : MAX_SHAPE_VERTICES - 2;
+    int run_lengths[MAX_SHAPE_VERTICES];
+    for (int start = 0; start < vertex_count; start++)
+    {
+        int length = 1;
+        while (length < longest_run && WedgeRunHull(rel, wedge_areas, vertex_count, start, length + 1, NULL) > 0)
+        {
+            length++;
+        }
+        run_lengths[start] = length;
+    }
+    // Walk each start's pieces round the ring (the last run is clipped at the ring's end) and keep the fewest.
+    int best_start = 0;
+    int best_count = vertex_count + 1;
+    for (int start = 0; start < vertex_count; start++)
+    {
+        int covered = 0;
+        int count = 0;
+        while (covered < vertex_count && count < best_count)
+        {
+            covered += run_lengths[(start + covered) % vertex_count];
+            count++;
+        }
+        if (count < best_count)
+        {
+            best_count = count;
+            best_start = start;
+        }
+    }
+    if (best_count > max_pieces)
+    {
+        return 0;
+    }
+    // Write the winning start's pieces. A hull corner is the centre or one of the outline's corners (the hull only
+    // copies its input points, so an exact comparison finds which).
+    int covered = 0;
+    int piece_count = 0;
+    int write_index = 0;
+    while (covered < vertex_count)
+    {
+        int length = run_lengths[(best_start + covered) % vertex_count];
+        if (length > vertex_count - covered)
+        {
+            length = vertex_count - covered; // The last run is clipped; a shorter run's hull overfills no more in practice
+        }
+        Vector2d hull[MAX_SHAPE_VERTICES];
+        int hull_count = WedgeRunHull(rel, wedge_areas, vertex_count, (best_start + covered) % vertex_count, length, hull);
+        if (hull_count < 3)
+        {
+            return 0; // Cannot happen: a clipped run of a fitting run still has area; refuse rather than write a bad piece
+        }
+        out_piece_sizes[piece_count++] = hull_count;
+        for (int h = 0; h < hull_count; h++)
+        {
+            int index = POLYGON_CENTRE_INDEX;
+            for (int k = 0; k <= length; k++)
+            {
+                const int ring = (best_start + covered + k) % vertex_count;
+                if (rel[ring].x == hull[h].x && rel[ring].y == hull[h].y)
+                {
+                    index = order[ring];
+                    break;
+                }
+            }
+            out_indices[write_index++] = index;
+        }
+        covered += length;
+    }
+    return piece_count;
+}
 // Area centroid: each fan triangle (v0, v[i], v[i+1]) has centroid (v0 + v[i] + v[i+1]) / 3 and weight equal to its
 // signed area, so the polygon centroid is the area-weighted mean (exact for any simple polygon, convex or not).
 Vector2d Polygon_AreaCentroid(const Vector2d *vertices, int vertex_count)

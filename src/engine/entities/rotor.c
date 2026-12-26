@@ -41,9 +41,6 @@ Body2d *RotorEntity_Create(const Body2dParams *params)
     }
 
     entity->shape_type = SHAPE_ROTOR;
-    // The generic fit ran before the shape type was known: refit now so each blade is its own collider piece
-    // (a rotor's outline is concave, and bodies can enter the gaps between blades).
-    Body2d_RebuildGeometry(entity);
     Body2d_ConfigureRestitution(entity, params->restitution);
     Body2d_ConfigureFriction(entity, params->friction);
     return entity;

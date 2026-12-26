@@ -222,7 +222,7 @@ void Collider2d_Rebuild(Collider2d *collider)
 // offset). Returns false when the piece or point limits are full.
 static bool AppendPolygonPiece(Collider2d *collider, const Vector2d *points, int count)
 {
-    if (collider->piece_count >= MAX_COLLIDER_PIECES || count < 3 || count > COLLIDER2D_MAX_PIECE_POINTS ||
+    if (collider->piece_count >= COLLIDER2D_MAX_PIECES || count < 3 || count > COLLIDER2D_MAX_PIECE_POINTS ||
         collider->point_count + count > COLLIDER2D_MAX_POINTS)
     {
         return false;
@@ -239,32 +239,35 @@ static bool AppendPolygonPiece(Collider2d *collider, const Vector2d *points, int
     }
     return true;
 }
-// A rotor outline (CreateVertices_Rotor) is 6 corners per blade: one piece per blade, the hull of the blade's corners
-// and the centre. Returns false when the outline is not a rotor's or has more blades than pieces.
-static bool FitRotorBlades(Collider2d *collider, const Vector2d *outline, int outline_count)
+// Append the pieces of a decomposition: piece k's corners are the outline points named by the next piece_sizes[k]
+// entries of `indices` (POLYGON_CENTRE_INDEX names the outline's origin, the centre-wedge fit's hub). Returns false
+// when the piece or point limits are full.
+static bool AppendDecomposedPieces(Collider2d *collider, const Vector2d *outline, int piece_count, const int *piece_sizes,
+                                   const int *indices)
 {
-    const int points_per_blade = 6;
-    int blade_count = outline_count / points_per_blade;
-    if (outline_count % points_per_blade != 0 || blade_count < 2 || blade_count > MAX_COLLIDER_PIECES)
+    int read_index = 0;
+    for (int piece = 0; piece < piece_count; piece++)
     {
-        return false;
-    }
-    for (int blade = 0; blade < blade_count; blade++)
-    {
-        Vector2d blade_points[7];
-        memcpy(blade_points, &outline[blade * points_per_blade], (size_t)points_per_blade * sizeof(Vector2d));
-        blade_points[points_per_blade] = ZERO_VECTOR_2D; // The blade reaches the centre, where all blades join
-        Vector2d hull[7];
-        int hull_count = ConvexHull_2d(blade_points, points_per_blade + 1, hull);
-        if (!AppendPolygonPiece(collider, hull, hull_count))
+        Vector2d corners[COLLIDER2D_MAX_PIECE_POINTS];
+        for (int corner = 0; corner < piece_sizes[piece]; corner++)
+        {
+            const int index = indices[read_index++];
+            corners[corner] = index == POLYGON_CENTRE_INDEX ? ZERO_VECTOR_2D : outline[index];
+        }
+        if (!AppendPolygonPiece(collider, corners, piece_sizes[piece]))
         {
             return false;
         }
     }
     return true;
 }
-// A concave (or too complex) outline's fit: convex pieces by decomposition, else the convex hull. Returns false only
-// for an outline with no area.
+// A concave (or too complex) outline's fit: convex pieces by decomposition, else the convex hull. Two decompositions
+// compete and the one with fewer pieces wins:
+//   - Hertel-Mehlhorn over a triangulation: exact (the pieces cover the outline and nothing else), any simple outline.
+//   - Centre wedges: for an outline star-shaped from its origin (the anchor), one wedge per edge merged into runs. It
+//     finds one piece per tooth or blade of a gear or rotor, where Hertel-Mehlhorn leaves the hub in many pieces, at
+//     the price of a sliver of overfill (POLYGON_WEDGE_OVERFILL).
+// On a tie the exact one wins. Returns false only for an outline with no area.
 static bool FitConvexPieces(Collider2d *collider, const Vector2d *outline, int outline_count)
 {
     if (fabsf(Polygon_SignedArea(outline, outline_count)) <= COLLIDER2D_MIN_AREA)
@@ -275,21 +278,18 @@ static bool FitConvexPieces(Collider2d *collider, const Vector2d *outline, int o
     {
         return AppendPolygonPiece(collider, outline, outline_count);
     }
-    int piece_sizes[MAX_COLLIDER_PIECES];
-    int piece_indices[COLLIDER2D_MAX_POINTS];
-    int pieces = Polygon_ConvexDecompose(outline, outline_count, MAX_COLLIDER_PIECES, piece_sizes, piece_indices);
-    bool fitted = pieces > 0;
-    int read_index = 0;
-    for (int piece = 0; piece < pieces && fitted; piece++)
-    {
-        Vector2d corners[COLLIDER2D_MAX_PIECE_POINTS];
-        for (int corner = 0; corner < piece_sizes[piece]; corner++)
-        {
-            corners[corner] = outline[piece_indices[read_index++]];
-        }
-        fitted = AppendPolygonPiece(collider, corners, piece_sizes[piece]);
-    }
-    if (fitted)
+    int exact_sizes[COLLIDER2D_MAX_PIECES];
+    int exact_indices[COLLIDER2D_MAX_POINTS];
+    int exact_count = Polygon_ConvexDecompose(outline, outline_count, COLLIDER2D_MAX_PIECES, exact_sizes, exact_indices);
+    int wedge_sizes[COLLIDER2D_MAX_PIECES];
+    int wedge_indices[COLLIDER2D_MAX_POINTS];
+    int wedge_count = Polygon_ConvexDecomposeFromCentre(outline, outline_count, ZERO_VECTOR_2D, COLLIDER2D_MAX_PIECES,
+                                                        wedge_sizes, wedge_indices);
+    // 0 means "no fit within the cap" for either, so a wedge fit wins only when it exists and beats the exact one.
+    const bool use_wedges = wedge_count > 0 && (exact_count == 0 || wedge_count < exact_count);
+    const int pieces = use_wedges ? wedge_count : exact_count;
+    if (pieces > 0 && AppendDecomposedPieces(collider, outline, pieces, use_wedges ? wedge_sizes : exact_sizes,
+                                             use_wedges ? wedge_indices : exact_indices))
     {
         return true;
     }
@@ -301,7 +301,7 @@ static bool FitConvexPieces(Collider2d *collider, const Vector2d *outline, int o
     return AppendPolygonPiece(collider, hull, hull_count);
 }
 // Replace the pieces with a fit to the outline (see the header).
-void Collider2d_FitToOutline(Collider2d *collider, const Vector2d *outline, int outline_count, ShapeType shape_type)
+void Collider2d_FitToOutline(Collider2d *collider, const Vector2d *outline, int outline_count)
 {
     if (!collider)
     {
@@ -312,21 +312,7 @@ void Collider2d_FitToOutline(Collider2d *collider, const Vector2d *outline, int 
     {
         return;
     }
-    bool fitted = false;
-    if (shape_type == SHAPE_ROTOR)
-    {
-        fitted = FitRotorBlades(collider, outline, outline_count);
-        if (!fitted)
-        {
-            collider->piece_count = 0;
-            collider->point_count = 0;
-        }
-    }
-    if (!fitted)
-    {
-        fitted = FitConvexPieces(collider, outline, outline_count);
-    }
-    if (!fitted)
+    if (!FitConvexPieces(collider, outline, outline_count))
     {
         // No area (every corner on one line): a thin box over the outline's bounds keeps one piece.
         collider->piece_count = 0;
@@ -347,19 +333,19 @@ void Collider2d_FitToOutline(Collider2d *collider, const Vector2d *outline, int 
     Collider2d_Rebuild(collider);
 }
 // Refit only while following the outline.
-bool Collider2d_Refit(Collider2d *collider, const Vector2d *outline, int outline_count, ShapeType shape_type)
+bool Collider2d_Refit(Collider2d *collider, const Vector2d *outline, int outline_count)
 {
     if (!collider || collider->custom)
     {
         return false;
     }
-    Collider2d_FitToOutline(collider, outline, outline_count, shape_type);
+    Collider2d_FitToOutline(collider, outline, outline_count);
     return true;
 }
 // Drop the user's edits and follow the outline again.
-void Collider2d_FollowOutline(Collider2d *collider, const Vector2d *outline, int outline_count, ShapeType shape_type)
+void Collider2d_FollowOutline(Collider2d *collider, const Vector2d *outline, int outline_count)
 {
-    Collider2d_FitToOutline(collider, outline, outline_count, shape_type); // Also clears `custom`
+    Collider2d_FitToOutline(collider, outline, outline_count); // Also clears `custom`
 }
 //----------------------------------------------------------------------------------
 // Piece editing
@@ -370,7 +356,7 @@ void Collider2d_FollowOutline(Collider2d *collider, const Vector2d *outline, int
 static bool SetPolygonPoints(Collider2d *collider, int index, const Vector2d *points, int count)
 {
     Vector2d packed[COLLIDER2D_MAX_POINTS];
-    int new_first[MAX_COLLIDER_PIECES] = {0};
+    int new_first[COLLIDER2D_MAX_PIECES] = {0};
     int total = 0;
     for (int k = 0; k < collider->piece_count; k++)
     {
@@ -533,7 +519,7 @@ bool Collider2d_Place(Collider2d *collider, int index, Vector2d offset, float an
 // Add a piece at the end.
 bool Collider2d_Add(Collider2d *collider, Piece2dShape shape, Vector2d offset, float angle, Vector2d size)
 {
-    if (!collider || collider->piece_count >= MAX_COLLIDER_PIECES || shape < 0 || shape >= PIECE2D_SHAPE_COUNT ||
+    if (!collider || collider->piece_count >= COLLIDER2D_MAX_PIECES || shape < 0 || shape >= PIECE2D_SHAPE_COUNT ||
         !IsFiniteVector(offset) || !isfinite(angle) || !IsFiniteVector(size))
     {
         return false;
@@ -662,7 +648,7 @@ bool Collider2d_RemovePolygonPoint(Collider2d *collider, int index, int point)
 bool Collider2d_SetPieces(Collider2d *collider, const Piece2d *pieces, int piece_count, const Vector2d *points,
                           int point_count)
 {
-    if (!collider || !pieces || piece_count < 1 || piece_count > MAX_COLLIDER_PIECES || point_count < 0 ||
+    if (!collider || !pieces || piece_count < 1 || piece_count > COLLIDER2D_MAX_PIECES || point_count < 0 ||
         point_count > COLLIDER2D_MAX_POINTS || (point_count > 0 && !points))
     {
         return false;

@@ -264,7 +264,7 @@ void Body2d_RebuildGeometry(Body2d *object)
    // The collision pieces follow the outline until the user edits them (Collider2d.custom): refit them from the
    // outline, then widen the bounds to hold them too, so the spatial map covers the look AND the collider.
    Collider2d_Refit(&object->collider, (const Vector2d *)object->surface.surface_vectors.items,
-                    (int)object->surface.surface_vectors.count, object->shape_type);
+                    (int)object->surface.surface_vectors.count);
    ExpandBoxByLocalPoints(&local_bounds, object->collider.bounds_min, object->collider.bounds_max,
                           object->collider.piece_count > 0);
    object->bounds_size = (Vector2d){
