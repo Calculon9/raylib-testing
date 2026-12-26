@@ -392,9 +392,10 @@ static void DrawMutedTextClipped(const char *text, Vector2d origin, UIClipRect c
     DrawTextCustomClipped(text, origin, font.scale, font, font.colour, clip);
 }
 
-// Draw the muted unit suffix (for example "rad") right-aligned inside a textbox, centred vertically.
-// No-op when the element has no unit.
-static void DrawFieldUnitClipped(const UIElement *e, UIClipRect clip)
+// Draw the muted unit suffix (for example "rad") of textbox `e` right-aligned inside `box`, centred vertically: the
+// field's own box, or one component row of a stacked vector (each component is a value in that unit, and its text run
+// already keeps clear of the suffix). No-op when the element has no unit.
+static void DrawFieldUnitClipped(const UIElement *e, UIBox box, UIClipRect clip)
 {
     const char *unit = e->data.textbox.unit;
     if (unit[0] == '\0')
@@ -412,9 +413,8 @@ static void DrawFieldUnitClipped(const UIElement *e, UIClipRect clip)
     }
     float run_width = (float)(((int)strlen(unit) - 1) * advance + cell);
     float inset = TextInsetPx(e);
-    Vector2d origin = {
-        e->screen_box.coords.x + e->screen_box.dimensions.x - inset - run_width,
-        e->screen_box.coords.y + fmaxf(0.0f, (e->screen_box.dimensions.y - (float)row_height) / 2.0f)};
+    Vector2d origin = {box.coords.x + box.dimensions.x - inset - run_width,
+                       box.coords.y + fmaxf(0.0f, (box.dimensions.y - (float)row_height) / 2.0f)};
     DrawMutedTextClipped(unit, origin, clip);
 }
 
@@ -708,6 +708,7 @@ static void DrawStackedVectorClipped(UIElement *e, UIClipRect clip, DrawnBoxColo
         value_box.coords.x += shift;
         value_box.dimensions.x = fmaxf(0.0f, row.dimensions.x - shift);
         DrawTextRunClipped(e, clip, components[i].start, components[i].length, font, value_box);
+        DrawFieldUnitClipped(e, row, clip); // Each component carries the unit, as a single-value field does
     }
 }
 
@@ -872,7 +873,7 @@ static void DrawUIElement(UIElement *e, Matrix3x3 M_ui_to_pixel, UIClipRect curr
             DrawTextAreaClipped(e, current_clip);
             if (IsTextbox(e))
             {
-                DrawFieldUnitClipped(e, current_clip);
+                DrawFieldUnitClipped(e, e->screen_box, current_clip);
             }
         }
     }

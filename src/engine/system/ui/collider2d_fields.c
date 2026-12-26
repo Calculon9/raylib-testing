@@ -15,11 +15,12 @@ COLLIDER 2D FIELDS MODULE (implementation)
 #include "physics/collider2d.h"
 #include "system/ui/panel_shared.h"         // PanelShared_PrimaryOfKind
 #include "system/ui/state_manager_system.h" // StateManager_IsColliderViewActive (piece editing with the mouse)
+#include "ui/ui.h"                          // UI_NO_VALUE_TEXT
 #include "world/target_resolver.h"          // TargetRef
 #include "world/universe.h"                 // G_Universe, Universe_GetEntityByID, Universe_GetWorldById
 #include "world/world_internal.h"           // RemapEntityInASpace
 
-// Degrees per radian, for the TURN field.
+// Degrees per radian, for the ROTATION field.
 #define COLLIDER2D_DEGREES_PER_RADIAN (180.0f / PI)
 // A new piece's half side, as a fraction of the collider's smaller extent.
 #define COLLIDER2D_NEW_PIECE_FRACTION 0.2f
@@ -30,10 +31,10 @@ typedef enum Collider2dField
     COLLIDER2D_FIELD_PIECE = 0, // Which piece is chosen, and its shape ("Piece 2 of 3: box")
     COLLIDER2D_FIELD_PIECE_SIZE,   // The chosen piece's full size along its own axes
     COLLIDER2D_FIELD_PIECE_OFFSET, // Its centre in the entity's axes, from the anchor
-    COLLIDER2D_FIELD_PIECE_TURN    // Its turn relative to the entity, in degrees
+    COLLIDER2D_FIELD_PIECE_ROTATION // Its rotation relative to the entity, in degrees
 } Collider2dField;
 
-// The chosen piece of the selected entity (the SHAPE tab's piece chips). Clamped to the entity's pieces wherever it is
+// The chosen piece of the selected entity (the COLLIDER tab's piece chips). Clamped to the entity's pieces wherever it is
 // read.
 static int s_selected_piece = 0;
 static char s_piece_text[48]; // "Piece 2 of 8: polygon"
@@ -144,10 +145,15 @@ static bool CommitCollider(Newtonoid2d *entity, const Collider2d *edited, bool h
 
 // ---- Bound fields --------------------------------------------------------------------------------------------------
 
-// DYNAMIC read of a field of the selected entity's chosen piece.
+// DYNAMIC read of a field of the selected entity's chosen piece. With nothing selected the card keeps its place with
+// the "-" placeholder (a string, not BIND_NONE, which would leave the last selection's value on show).
 static BindingValue Collider2dFields_Query(int key)
 {
     const Newtonoid2d *entity = Collider2dFields_SelectedEntity();
+    if (!entity && PanelShared_CountKind(TARGET_KIND_ENTITY) == 0)
+    {
+        return (BindingValue){.type = BIND_STRING, .as.s = UI_NO_VALUE_TEXT};
+    }
     if (!entity || entity->collider.piece_count <= 0)
     {
         return (BindingValue){.type = BIND_NONE};
@@ -167,7 +173,7 @@ static BindingValue Collider2dFields_Query(int key)
         return (BindingValue){.type = BIND_VECTOR2D, .as.v = Collider2dFields_PieceSize(entity, index)};
     case COLLIDER2D_FIELD_PIECE_OFFSET:
         return (BindingValue){.type = BIND_VECTOR2D, .as.v = piece->offset};
-    case COLLIDER2D_FIELD_PIECE_TURN:
+    case COLLIDER2D_FIELD_PIECE_ROTATION:
         return (BindingValue){.type = BIND_FLOAT, .as.f = piece->angle * COLLIDER2D_DEGREES_PER_RADIAN};
     default:
         return (BindingValue){.type = BIND_NONE};
@@ -205,7 +211,7 @@ static bool Collider2dFields_Write(int key, BindingValue value)
         }
         offset = value.as.v;
         break;
-    case COLLIDER2D_FIELD_PIECE_TURN:
+    case COLLIDER2D_FIELD_PIECE_ROTATION:
         if (value.type != BIND_FLOAT)
         {
             return false;
@@ -231,7 +237,7 @@ UIBinding Collider2dFields_ResolveBinding(const char *binding_string)
         {"sm.piece2d.piece", COLLIDER2D_FIELD_PIECE, BIND_STRING, false},
         {"sm.piece2d.piece_size", COLLIDER2D_FIELD_PIECE_SIZE, BIND_VECTOR2D, true},
         {"sm.piece2d.piece_offset", COLLIDER2D_FIELD_PIECE_OFFSET, BIND_VECTOR2D, true},
-        {"sm.piece2d.piece_turn", COLLIDER2D_FIELD_PIECE_TURN, BIND_FLOAT, true},
+        {"sm.piece2d.piece_rotation", COLLIDER2D_FIELD_PIECE_ROTATION, BIND_FLOAT, true},
     };
     for (size_t i = 0; binding_string && i < sizeof bindings / sizeof bindings[0]; i++)
     {

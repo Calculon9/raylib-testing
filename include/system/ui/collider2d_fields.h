@@ -19,7 +19,7 @@ the world's space map and wakes it. The entity's drawn look (its outline) is nev
 #include "system/ui/ui_loader.h" // UIBinding
 // The selection's primary 2D entity, or NULL when the primary is not one (or nothing is selected).
 Newtonoid2d *Collider2dFields_SelectedEntity(void);
-// Resolve a "sm.piece2d.*" binding name: piece (read-only), piece_size, piece_offset and piece_turn (degrees, relative
+// Resolve a "sm.piece2d.*" binding name: piece (read-only), piece_size, piece_offset and piece_rotation (degrees, relative
 // to the entity). Any other name is UI_BIND_SRC_NONE.
 UIBinding Collider2dFields_ResolveBinding(const char *binding_string);
 // The chosen piece of the selected entity on the COLLIDER tab (0 .. piece_count - 1), and choosing one (kept for

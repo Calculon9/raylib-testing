@@ -6,6 +6,8 @@
 #include "system/entities/ancestry.h"
 #include "entities/entity_registry.h"
 #include "physics/newtonoid.h"
+#include "world/world.h"   // World2d (a 3D body's owning world and its id)
+#include "world/world3d.h" // World3d_BodyOfId (a 3D body's owning world)
 
 // Absolute safety cap on any upward walk, independent of the caller's max_generations. The
 // frame tree is shallow (entity -> parents -> world -> root), so this comfortably exceeds any
@@ -13,7 +15,8 @@
 // into a cycle.
 #define ANCESTRY_MAX_WALK 256
 
-// Classify a node by id: invalid if inactive, world if it carries the world tag, else entity.
+// Classify a node by id: invalid if inactive, 3D body if a world holds it as one, world if it carries
+// the world tag, else entity.
 AncestryNodeKind Ancestry_GetKind(EntityId id)
 {
     if (id == INVALID_ENTITY_ID || !EntityRegistry_IsIdActive(id))
@@ -21,6 +24,11 @@ AncestryNodeKind Ancestry_GetKind(EntityId id)
         return ANCESTRY_KIND_INVALID;
     }
 
+    // A 3D body is not a Newtonoid2d, so it is recognised by its world's body lookup first.
+    if (World3d_BodyOfId(id, NULL))
+    {
+        return ANCESTRY_KIND_BODY3D;
+    }
     // Worlds and plain entities both resolve to a Newtonoid2d body, so the WorldComponent
     // presence tag is the discriminator. Check it before assuming "entity".
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_WORLD))
@@ -31,13 +39,18 @@ AncestryNodeKind Ancestry_GetKind(EntityId id)
     return ANCESTRY_KIND_ENTITY;
 }
 
-// Resolve the immediate parent via the node's body parent_id. Returns INVALID at the root or
-// when the id does not resolve to a live body.
+// Resolve the immediate parent: a 3D body's owning world, else the node's body parent_id. Returns
+// INVALID at the root or when the id does not resolve to a live body.
 EntityId Ancestry_GetParent(EntityId id)
 {
     if (id == INVALID_ENTITY_ID)
     {
         return INVALID_ENTITY_ID;
+    }
+    World2d *owner_world = NULL;
+    if (World3d_BodyOfId(id, &owner_world))
+    {
+        return owner_world->grid_space.object.id;
     }
 
     Newtonoid2d *body = EntityRegistry_GetEntity(id);

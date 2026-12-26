@@ -18,7 +18,7 @@ which the component command queue does not carry.
 #include "entities/entity_id.h"  // EntityId
 #include "system/ui/ui_loader.h" // UIBinding
 // Resolve a "sm.matter.*" binding name: cells (read-only: "N cells"), cell_size, density, hardness,
-// brittleness, cohesion, melting_point, and new_cell_size (the cell size the next conversion uses; not part of any
+// brittleness, cohesion, variation, look_*, grip, bounce, and new_cell_size (the cell size the next conversion uses; not part of any
 // body, so it needs no selected matter body and is not an undo step). Any other name is UI_BIND_SRC_NONE.
 UIBinding MatterFields_ResolveBinding(const char *binding_string);
 // Pieces to Matter: convert the selected 3D body at the "new cell size" value (MatterBody_Convert), as one undo step.

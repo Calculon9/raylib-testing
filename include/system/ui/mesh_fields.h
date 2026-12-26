@@ -3,7 +3,7 @@
 MESH FIELDS MODULE
 *
 The fields of the COMP MESH card (state_manager.xml, card "comp_sec_mesh"): the selected 3D body's MeshComponent,
-bound by name ("sm.mesh.<field>") as query sources and write callbacks in the same way as the 3D Body card
+bound by name ("sm.mesh.<field>") as query sources and write callbacks in the same way as a 3D body's fields
 (body3d_fields.h). An edit is applied to the component at once; a new path loads the file through the mesh registry
 and is refused (the field reverts) when it cannot be loaded; so is a clip name the mesh does not have. The Y UP and PLAY
 chips and the FIT button are wired by the panel (MeshFields_QueryYUp / ToggleYUp, MeshFields_QueryPlaying /

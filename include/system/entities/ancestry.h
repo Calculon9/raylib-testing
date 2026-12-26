@@ -18,20 +18,24 @@
 #include "entities/entity_id.h"
 
 // Classification of a frame node, resolved from the registry. Worlds and plain entities both
-// resolve to a Newtonoid2d body, so they are told apart by the WorldComponent presence tag.
+// resolve to a Newtonoid2d body, so they are told apart by the WorldComponent presence tag. A 3D
+// body is not a Newtonoid2d: it lives in a 3D world's body array and is a leaf below that world.
 typedef enum AncestryNodeKind
 {
     ANCESTRY_KIND_INVALID = 0, // id is not active / does not resolve.
     ANCESTRY_KIND_ENTITY,      // a plain entity node.
-    ANCESTRY_KIND_WORLD        // a world node (carries ENTITY_COMPONENT_WORLD).
+    ANCESTRY_KIND_WORLD,       // a world node (carries ENTITY_COMPONENT_WORLD).
+    ANCESTRY_KIND_BODY3D       // a 3D body (world/world3d.h); its parent is its owning world.
 } AncestryNodeKind;
 
 // Classify a node by id. Returns ANCESTRY_KIND_INVALID for an inactive/unresolvable id,
-// ANCESTRY_KIND_WORLD when the id carries the world tag, otherwise ANCESTRY_KIND_ENTITY.
+// ANCESTRY_KIND_BODY3D for a live 3D body, ANCESTRY_KIND_WORLD when the id carries the world tag,
+// otherwise ANCESTRY_KIND_ENTITY.
 AncestryNodeKind Ancestry_GetKind(EntityId id);
 
-// Return the immediate parent of a node via its body's parent_id, or INVALID_ENTITY_ID when the
-// node is the tree root (the universe root world) or the id does not resolve.
+// Return the immediate parent of a node: a 3D body's owning world, else the node's body parent_id.
+// INVALID_ENTITY_ID when the node is the tree root (the universe root world) or the id does not
+// resolve.
 EntityId Ancestry_GetParent(EntityId id);
 
 // Walk from `start` up to the tree root, writing the chain (start first, ending at the last

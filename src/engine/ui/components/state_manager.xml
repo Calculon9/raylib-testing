@@ -6,8 +6,23 @@
     <!--  * header (always): title + sub-line for the entity selection; amber in multi-select.   -->
     <!--  * tabs PHYS | FLAGS | COMP | LOOK | COLLIDER | TREE (the last three hidden in multi-select). -->
     <!--  * no entity selected: header reads NO ENTITY SELECTED; the tabs and views keep their    -->
-    <!--    normal structure with "-" placeholders, locked fields and no actions (see C).        -->
-    <!-- View order matters: the five entity views come first, in tab order.                   -->
+    <!--    normal structure (the 2D layout) with "-" placeholders, locked fields and no actions (see C). -->
+    <!--  * header title: "2D ENTITY #n" or "3D BODY #n" (MULTIPLE in multi-select).               -->
+    <!--  * PHYS: the same cards for a 2D entity and a 3D body, in one order: PHYSICS (Mass,       -->
+    <!--    Restitution, Friction, Velocity, Accel., Momentum, Ang. vel., Ang. accel., Grav. scale,  -->
+    <!--    State), TRANSFORM (Position, Rotation, Shape, Size, Basis u, Basis v), PREFAB, DELETE.   -->
+    <!--    A row that does not apply to the selected kind is hidden. Rows both kinds have are ONE   -->
+    <!--    row bound to sm.obj.*, which reads and writes whichever kind is selected; a row whose    -->
+    <!--    type differs by kind (Ang. vel., Rotation: a float in 2D, a vector3 in 3D) is a pair of  -->
+    <!--    rows with one label, bound to sm.obj.* and sm.body.*. Rotation is in degrees for both.   -->
+    <!--  * FLAGS: the same chips for both kinds.                                                    -->
+    <!--  * COMP: Attached / Available component cards, filtered by what applies to the kind        -->
+    <!--    (ROTOR, GEAR and EXTRUSION are 2D only; MESH is 3D only; MATTER applies to both).        -->
+    <!--  * LOOK: the LOOK card (Drawn from, Fill, Line, Line width, Emissive: both kinds), then the -->
+    <!--    Surface and Vertices cards (2D only).                                                    -->
+    <!--  * COLLIDER: the pieces of what collides (a card per kind, see below); TREE: the ancestry  -->
+    <!--    chain (a 3D body lists its owning world).                                               -->
+    <!-- View order matters: the six entity views come first, in tab order.                    -->
     <!--                                                                                 -->
     <!-- InitStateManagerSystem loads this markup through the generic UI loader, then an   -->
     <!-- id-registration pass re-acquires every element by id and wires the C-owned        -->
@@ -20,8 +35,10 @@
     <!--    is wired to HandleEntityDeleteClick in C (deferred, command-queue delete).      -->
     <!--    The primary entity is the one deleted.                                          -->
     <!--                                                                                   -->
-    <!--  * binding= is used on the header and the ancestry rows; the other field VALUES      -->
-    <!--    are driven by the per-frame C refresh (RefreshPhysView etc.).                    -->
+    <!--  * binding= drives the header, the ancestry rows and the PHYS / LOOK / COLLIDER / COMP     -->
+    <!--    fields (sm.obj.*, sm.body.*, sm.piece2d.*, sm.mesh.*, sm.matter.*, ...); only the few   -->
+    <!--    remaining values (health, projectile, the outline readouts) come from the per-frame C   -->
+    <!--    refresh (RefreshPhysView etc.).                                                          -->
     <!--                                                                                    -->
     <!--  * io= expresses read-only (io="readonly") vs editable (io="safe"); every          -->
     <!--    titled <Container> uses width="fill" so the boxed section spans the panel and    -->
@@ -64,50 +81,42 @@
     <View id="phys_view" type="STATE_MANAGER_PHYSICS_VIEW" scroll="y" style="sheet">
         <Container id="physics" style="card">
             <Label text="Physics" style="title" />
-            <TextField id="sm_mass" label="Mass" type="float" io="safe" />
-            <TextField id="sm_restitution" label="Restitution" type="float" io="safe" />
-            <TextField id="sm_friction" label="Friction" type="float" io="safe" />
-            <!-- Velocity is (x, y, z): z is the vertical speed (2.5D), bound over the body's two members from C. -->
-            <TextField id="sm_vel" label="Velocity" type="vector3" io="safe" />
-            <TextField id="sm_accel" label="Accel." type="vector2" io="safe" />
-            <TextField id="sm_moment" label="Momentum" type="vector2" io="safe" />
-            <TextField id="sm_angvel" label="Ang. vel." type="float" io="safe" />
-            <TextField id="sm_angaccel" label="Ang. accel." type="float" io="readonly" />
+            <!-- Mass .. Grav. scale: one row each for both kinds (sm.obj.*). Rows marked 2D only or 3D only are hidden for -->
+            <!-- the other kind (UpdateStateManagerSelectedObject); with nothing selected the 2D rows show "-".          -->
+            <TextField id="sm_mass" label="Mass" type="float" io="safe" binding="sm.obj.mass" />
+            <TextField id="sm_restitution" label="Restitution" type="float" io="safe" binding="sm.obj.restitution" />
+            <TextField id="sm_friction" label="Friction" type="float" io="safe" binding="sm.obj.friction" />
+            <!-- Velocity is (x, y, z): z is the vertical speed (a 2D entity's vz, a 3D body's own z). -->
+            <TextField id="sm_vel" label="Velocity" type="vector3" io="safe" binding="sm.obj.vel" />
+            <!-- 2D only: -->
+            <TextField id="sm_accel" label="Accel." type="vector2" io="safe" binding="sm.obj.accel" />
+            <TextField id="sm_moment" label="Momentum" type="vector2" io="safe" binding="sm.obj.momentum" />
+            <!-- Ang. vel.: a float for a 2D entity, a vector3 for a 3D body (a row cannot change its width, so two rows). -->
+            <TextField id="sm_angvel" label="Ang. vel." type="float" io="safe" binding="sm.obj.ang_vel" />
+            <TextField id="sm_body_angvel" label="Ang. vel." type="vector3" io="safe" binding="sm.body.ang_vel" />
+            <!-- 2D only: -->
+            <TextField id="sm_angaccel" label="Ang. accel." type="float" io="readonly" binding="sm.obj.ang_accel" />
             <!-- Scales both gravities for this body: 1 normal, 0 none, 0.5 floaty, negative reversed. -->
-            <TextField id="sm_gravity_scale" label="Grav. scale" type="float" io="safe" />
+            <TextField id="sm_gravity_scale" label="Grav. scale" type="float" io="safe" binding="sm.obj.gravity_scale" />
+            <!-- 3D only: asleep or awake, with ", sensor" and ", static" when it is. -->
+            <TextField id="sm_body_state" label="State" io="readonly" binding="sm.body.state" />
         </Container>
 
         <Container id="transform" style="card">
             <Label text="Transform" style="title" />
             <!-- Position is (x, y, z): the anchor point and z, the height above the ground (2.5D: bodies only collide at a -->
-            <!-- common height), bound over the body's two members from C. -->
-            <TextField id="sm_anchor" label="Position" type="vector3" io="safe" />
-            <TextField id="sm_rotation" label="Rotation" type="float" io="safe" unit="rad" />
-            <TextField id="sm_basis_u" label="Basis u" type="vector2" io="safe" />
-            <TextField id="sm_basis_v" label="Basis v" type="vector2" io="safe" />
-        </Container>
-
-        <!-- A 3D body (world3d.h): shown instead of the two cards above while the selection's primary is a 3D body. -->
-        <!-- Size is the full size (a sphere's diameter in x; a hull's prism outline is scaled to the x and y given).   -->
-        <Container id="body3d" style="card" enabled="false">
-            <Label text="3D Body" style="title" />
+            <!-- common height). -->
+            <TextField id="sm_anchor" label="Position" type="vector3" io="safe" binding="sm.obj.pos" />
+            <!-- Rotation is in degrees for both kinds: a float for a 2D entity (stored in radians), the turns about x, y and z -->
+            <!-- for a 3D body (a row cannot change its width, so two rows). -->
+            <TextField id="sm_rotation" label="Rotation" type="float" io="safe" unit="deg" binding="sm.obj.rotation" />
+            <TextField id="sm_body_rotation" label="Rotation" type="vector3" io="safe" unit="deg" binding="sm.body.rotation" />
+            <!-- 3D only: Size is the full size (a sphere's diameter in x; a hull's prism outline is scaled to the x and y given). -->
             <TextField id="sm_body_shape" label="Shape" io="readonly" binding="sm.body.shape" />
             <TextField id="sm_body_size" label="Size" type="vector3" io="safe" binding="sm.body.size" />
-            <TextField id="sm_body_pos" label="Position" type="vector3" io="safe" binding="sm.body.pos" />
-            <TextField id="sm_body_turn" label="Turn" type="vector3" io="safe" binding="sm.body.turn" />
-            <TextField id="sm_body_vel" label="Velocity" type="vector3" io="safe" binding="sm.body.vel" />
-            <TextField id="sm_body_spin" label="Spin" type="vector3" io="safe" binding="sm.body.spin" />
-            <TextField id="sm_body_mass" label="Mass" type="float" io="safe" binding="sm.body.mass" />
-            <TextField id="sm_body_restitution" label="Restitution" type="float" io="safe" binding="sm.body.restitution" />
-            <TextField id="sm_body_friction" label="Friction" type="float" io="safe" binding="sm.body.friction" />
-            <TextField id="sm_body_state" label="State" io="readonly" binding="sm.body.state" />
-            <!-- LOOK: as the COMP view's LOOK card for a 2D entity (colours as text: #RRGGBB or a name). -->
-            <TextField id="sm_body_fill" label="Fill" type="text" io="safe" binding="sm.body.fill" />
-            <TextField id="sm_body_line" label="Line" type="text" io="safe" binding="sm.body.line" />
-            <TextField id="sm_body_emissive" label="Emissive" type="float" io="safe" binding="sm.body.emissive" />
-            <!-- As a 2D entity's: how strongly gravity pulls it (1 normal, 0 none, negative reversed) and its outline width. -->
-            <TextField id="sm_body_gravity_scale" label="Grav. scale" type="float" io="safe" binding="sm.body.gravity_scale" />
-            <TextField id="sm_body_line_width" label="Line width" type="float" io="safe" unit="px" binding="sm.body.line_width" />
+            <!-- 2D only: -->
+            <TextField id="sm_basis_u" label="Basis u" type="vector2" io="safe" binding="sm.obj.basis_u" />
+            <TextField id="sm_basis_v" label="Basis v" type="vector2" io="safe" binding="sm.obj.basis_v" />
         </Container>
 
         <!-- SAVE AS PREFAB: writes the selected 3D body or 2D entity to the prefab folder as 3d_<name> / 2d_<name>. -->
@@ -195,18 +204,6 @@
     <!-- carries no text here; C writes 'values: primary only' once. comp_attached_empty /             -->
     <!-- comp_avail_empty are the empty-state lines.                                                   -->
     <View id="components_view" type="STATE_MANAGER_COMPONENTS_VIEW" scroll="y" style="sheet">
-        <!-- LOOK: the entity's base colours, shown for every entity. A MATERIAL (below) overrides surfaces on top of them. -->
-        <!-- Colours are typed as #RRGGBB, #RRGGBBAA or a palette name (ink, parchment, olive, terracotta, teal, grey...). -->
-        <Container id="comp_look" style="section">
-            <Label text="Look" style="title" />
-            <TextField id="sm_look_fill" label="Fill" type="text" io="safe" />
-            <TextField id="sm_look_line" label="Line" type="text" io="safe" />
-            <!-- Outline width in screen pixels (0 = no outline, up to 8); the default hairline is 1. -->
-            <TextField id="sm_look_line_width" label="Line width" type="float" io="safe" unit="px" />
-            <!-- Emissive: how brightly the body glows whatever the light (0 = lit as usual, 1 = its own colours, up to 2, -->
-            <!-- brighter, which bloom spreads). It lights nothing else: add a LIGHT component for that.                  -->
-            <TextField id="sm_look_emissive" label="Emissive" type="float" io="safe" />
-        </Container>
         <Container id="comp_attached" style="section">
             <Label text="Attached" style="title" />
             <Container id="comp_attached_list" width="fill" height="hug" layout="stack" gap="0,3" padding="0">
@@ -483,7 +480,7 @@
                     <Textbox id="comp_note_mesh" io="readonly" surface="transparent" enabled="false" />
                 </Container>
             </Container>
-            <!-- MATTER (3D bodies only): the body is a grid of matter cells; its collider and mass are derived from them. -->
+            <!-- MATTER (a 2D entity or a 3D body): it is a grid of matter cells; its collider and mass are derived from them. -->
             <Container id="comp_sec_matter" style="card">
                 <Container id="comp_hdr_matter" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
                     <Button type="simple" id="comp_tgl_matter" text="> MATTER" surface="transparent" width="fill" />
@@ -519,7 +516,6 @@
                     <!-- The active material's surface: its cells' friction and bounce as multiples of the object's own. -->
                     <TextField id="sm_matter_grip" label="Grip x" type="float" io="safe" binding="sm.matter.grip" />
                     <TextField id="sm_matter_bounce" label="Bounce x" type="float" io="safe" binding="sm.matter.bounce" />
-        <TextField id="sm_matter_melting_point" label="Melt (unused)" type="float" io="safe" binding="sm.matter.melting_point" />
                     <Textbox id="comp_note_matter" io="readonly" surface="transparent" enabled="false" />
                 </Container>
             </Container>            </Container>
@@ -590,7 +586,7 @@
     <!-- Read-only listing of the selected entity's surface vectors. The vertex COUNT is a           -->
     <!-- readonly integer; each vertex is a readonly vector2 row in LOCAL coordinates (as stored,     -->
     <!-- relative to the anchor). A fixed pool of look_vertexN slots (0..MAX_SHAPE_VERTICES-1) is     -->
-    <!-- shown/hidden/relabelled per selection by RefreshGeometryView, exactly like the ancestry_lineN -->
+    <!-- shown/hidden/relabelled per selection by RefreshLookView, exactly like the ancestry_lineN -->
     <!-- fixed slots of the ANCESTRY view. No binding= on the rows: they are                -->
     <!-- refreshed imperatively via the TextboxField/RefreshTextboxFields path.                        -->
     <!-- Same continuous sage sheet as PHYS: the View carries the container fill, the sections are  -->
@@ -598,12 +594,22 @@
     <!-- a vector2 row is two stacked x / y boxes). All fields are read-only, so they pick up the   -->
     <!-- dimmed-cream read-only style from the renderer. The vertex list is hug-height (like PHYS)  -->
     <!-- so the View's own scroll="y" scrolls it; disabled pool rows take no space.                  -->
-    <!-- (LOOK tab.) What the entity LOOKS like: the Look card names what is drawn, and for a 2D entity the Surface and -->
-    <!-- Vertices cards list its outline (what the geometry editor drags while this tab is open).                    -->
+    <!-- (LOOK tab.) What the entity LOOKS like: the Look card names what is drawn and edits its colours, outline width -->
+    <!-- and glow (both kinds); for a 2D entity the Surface and Vertices cards list its outline (what the geometry     -->
+    <!-- editor drags while this tab is open).                                                                         -->
     <View id="geometry_view" type="STATE_MANAGER_GEOMETRY_VIEW" scroll="y" style="sheet">
         <Container id="sm_look" style="card">
             <Label text="Look" style="title" />
             <TextField id="sm_look_source" label="Drawn from" io="readonly" binding="sm.look.source" />
+            <!-- The base colours, for both kinds (sm.obj.*). A MATERIAL (COMP view) overrides surfaces on top of them. -->
+            <!-- Colours are typed as #RRGGBB, #RRGGBBAA or a palette name (ink, parchment, olive, terracotta, teal, grey...). -->
+            <TextField id="sm_look_fill" label="Fill" type="text" io="safe" binding="sm.obj.fill" />
+            <TextField id="sm_look_line" label="Line" type="text" io="safe" binding="sm.obj.line" />
+            <!-- Outline width in screen pixels (0 = no outline, up to 8); the default hairline is 1. -->
+            <TextField id="sm_look_line_width" label="Line width" type="float" io="safe" unit="px" binding="sm.obj.line_width" />
+            <!-- Emissive: how brightly the body glows whatever the light (0 = lit as usual, 1 = its own colours, up to 2, -->
+            <!-- brighter, which bloom spreads). It lights nothing else: add a LIGHT component for that.                  -->
+            <TextField id="sm_look_emissive" label="Emissive" type="float" io="safe" binding="sm.obj.emissive" />
         </Container>
         <Container id="geo_summary" style="card">
             <Label text="Surface" style="title" />
@@ -686,7 +692,7 @@
     <!-- outline corners (a 3D box / hull piece's footprint, a 2D POLYGON piece's corners).                           -->
     <View id="collider_view" type="STATE_MANAGER_COLLIDER_VIEW" scroll="y" style="sheet">
         <!-- 3D bodies only: the pieces of its collision shape (body3d.h). A chip chooses a piece (only the body's   -->
-        <!-- pieces are shown); its shape chips, Size, Offset (body axes, from the centre of mass) and Turn edit it,  -->
+        <!-- pieces are shown); its shape chips, Size, Offset (body axes, from the centre of mass) and Rotation edit it,  -->
         <!-- and the geometry editor drags its outline (box, hull) or corners (convex); the cards below list them.   -->
         <Container id="sm_pieces" style="card" enabled="false">
             <Label text="Collider pieces" style="title" />
@@ -710,7 +716,7 @@
             </Container>
             <TextField id="sm_body_piece_size" label="Size" type="vector3" io="safe" binding="sm.body.piece_size" />
             <TextField id="sm_body_piece_offset" label="Offset" type="vector3" io="safe" binding="sm.body.piece_offset" />
-            <TextField id="sm_body_piece_turn" label="Turn" type="vector3" io="safe" binding="sm.body.piece_turn" />
+            <TextField id="sm_body_piece_rotation" label="Rotation" type="vector3" io="safe" unit="deg" binding="sm.body.piece_rotation" />
             <Button type="simple" id="sm_piece_add" text="+ ADD PIECE" surface="button" width="fill" />
             <Button type="simple" id="sm_piece_remove" text="REMOVE PIECE" surface="danger" width="fill" />
             <!-- Shown only with a render mesh: the same FIT as the COMP MESH card (one piece per mesh segment). -->
@@ -718,7 +724,7 @@
         </Container>
         <!-- 2D entities only: the pieces of its collider (physics/collider2d.h). The outline is what you SEE; the    -->
         <!-- pieces are what COLLIDES. A chip chooses a piece (only the entity's pieces are shown); its shape chips,  -->
-        <!-- Size, Offset (entity axes, from the anchor) and Turn edit it, and FIT PIECES TO OUTLINE drops the edits  -->
+        <!-- Size, Offset (entity axes, from the anchor) and Rotation edit it, and FIT PIECES TO OUTLINE drops the edits  -->
         <!-- so the pieces follow the outline again. The geometry editor drags a POLYGON piece's corners.             -->
         <Container id="sm_pieces2d" style="card" enabled="false">
             <Label text="Collider pieces" style="title" />
@@ -741,7 +747,7 @@
             </Container>
             <TextField id="sm_piece2d_size" label="Size" type="vector2" io="safe" binding="sm.piece2d.piece_size" />
             <TextField id="sm_piece2d_offset" label="Offset" type="vector2" io="safe" binding="sm.piece2d.piece_offset" />
-            <TextField id="sm_piece2d_turn" label="Turn" type="float" io="safe" binding="sm.piece2d.piece_turn" />
+            <TextField id="sm_piece2d_rotation" label="Rotation" type="float" io="safe" unit="deg" binding="sm.piece2d.piece_rotation" />
             <Button type="simple" id="sm_piece2d_add" text="+ ADD PIECE" surface="button" width="fill" />
             <Button type="simple" id="sm_piece2d_remove" text="REMOVE PIECE" surface="danger" width="fill" />
             <Button type="simple" id="sm_piece2d_fit" text="FIT PIECES TO OUTLINE" surface="button" width="fill" />

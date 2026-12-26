@@ -119,7 +119,7 @@ typedef enum EntityComponentTarget
 // Which targets a component type applies to. Worlds are entities too (their id carries the WORLD tag), so a world can
 // hold components; this table keeps each kind to what makes sense for it. SUN is a world's directional light and
 // AMBIENCE its ambient light (worlds only); LIGHT is a point light (entities and bodies only). ROTOR and GEAR are 2D
-// mechanisms, and EXTRUSION is a 2D entity's solid (a body's solid is its own shape, edited on the 3D Body card), so a
+// mechanisms, and EXTRUSION is a 2D entity's solid (a body's solid is its own shape, edited as its Size on the PHYS tab), so a
 // body takes none of them; an EXTRUSION an
 // entity already had stays with its id as data, for when it becomes an entity again. MESH is a 3D body's render mesh
 // (in place of its shape), so only a body takes it; like EXTRUSION, one a body had stays with the id while it is an

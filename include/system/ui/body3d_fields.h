@@ -2,11 +2,12 @@
 *
 BODY 3D FIELDS MODULE
 *
-The Entity Manager's 3D Body card (state_manager.xml, card "body3d"): the fields of the selected 3D body
-(world/world3d.h), bound by name ("sm.body.<field>") as query sources and write callbacks, so each frame shows the
-body's live values and an edit is applied to the body at once. The body is the selection's primary entity when that is
-a 3D body. Editing the size, mass or a material works the mass properties out again (Body3d_Make on
-Body3d_ParamsOf); editing the position or a velocity sets it directly. Every edit wakes the body.
+The Entity Manager's fields of the selected 3D body (world/world3d.h): query sources and write callbacks keyed by
+Body3dField, so each frame shows the body's live values and an edit is applied to the body at once. The body is the
+selection's primary entity when that is a 3D body. Editing the size, mass or a material works the mass properties out
+again (Body3d_Make on Body3d_ParamsOf); editing the position or a velocity sets it directly. Every edit wakes the body.
+The fields a 2D entity also has (mass, velocity, look, ...) are reached through the shared "sm.obj.*" names
+(object_fields.h), which call Query / Write here for a body; the rest are bound by name ("sm.body.<field>").
 *
 **********************************************************************************************/
 #ifndef BODY3D_FIELDS_H
@@ -16,13 +17,43 @@ Body3d_ParamsOf); editing the position or a velocity sets it directly. Every edi
 #include "physics/body3d.h"
 #include "system/ui/ui_loader.h" // UIBinding
 
+// The fields of a 3D body, as binding keys.
+typedef enum Body3dField
+{
+    BODY3D_FIELD_SHAPE = 0,
+    BODY3D_FIELD_SIZE,
+    BODY3D_FIELD_POS,
+    BODY3D_FIELD_ROTATION, // The orientation as turns about x, y and z in degrees (Quaternion_ToTurns)
+    BODY3D_FIELD_VEL,
+    BODY3D_FIELD_ANG_VEL,
+    BODY3D_FIELD_MASS,
+    BODY3D_FIELD_RESTITUTION,
+    BODY3D_FIELD_FRICTION,
+    BODY3D_FIELD_STATE,
+    BODY3D_FIELD_FILL,     // LOOK: the fill colour as text ("#RRGGBB" or a name, Colour_ParseText)
+    BODY3D_FIELD_LINE,     // LOOK: the edge colour
+    BODY3D_FIELD_EMISSIVE, // LOOK: the glow, 0 .. NEWTONOID_MAX_EMISSIVE
+    BODY3D_FIELD_GRAVITY_SCALE, // How strongly gravity pulls it (as a 2D entity's Grav. scale)
+    BODY3D_FIELD_LINE_WIDTH,    // LOOK: its outline width in pixels, 0 .. NEWTONOID_MAX_LINE_WIDTH
+    BODY3D_FIELD_PIECE,         // COLLIDER tab: which piece is chosen, and its shape ("Piece 2 of 3: box")
+    BODY3D_FIELD_PIECE_SIZE,    // The chosen piece's size (as the body's Size for a single shape)
+    BODY3D_FIELD_PIECE_OFFSET,  // Its centre in the body's axes, from the centre of mass
+    BODY3D_FIELD_PIECE_ROTATION, // Its turn in the body, in degrees (as Rotation)
+    BODY3D_FIELD_CORNER         // COLLIDER tab: corner i of a convex chosen piece is key BODY3D_FIELD_CORNER + i
+} Body3dField;
+
 // The selection's primary 3D body, or NULL when the primary is not one (or nothing is selected).
 Body3d *Body3dFields_SelectedBody(void);
 
-// Resolve a "sm.body.*" binding name: shape, size, pos, turn, vel, spin, mass, restitution, friction, state, fill,
-// line, emissive, gravity_scale, line_width, and the COLLIDER tab's chosen piece: piece (read-only), piece_size,
-// piece_offset, piece_turn, and corner0 .. corner23 (a convex chosen piece's corners). Any other name is
-// UI_BIND_SRC_NONE.
+// Read / write one field of the selected body by its Body3dField key (a BindingQueryFn / BindingSinkFn pair). The query
+// is BIND_NONE without a selected body; the write is false (the field reverts) for a wrong type, an invalid value, a
+// read-only field, a matter body's derived field or no body.
+BindingValue Body3dFields_Query(int key);
+bool Body3dFields_Write(int key, BindingValue value);
+
+// Resolve a "sm.body.*" binding name (the fields only a 3D body has): shape, size, rotation, ang_vel, state, and the
+// COLLIDER tab's chosen piece: piece (read-only), piece_size, piece_offset, piece_rotation, and corner0 .. corner23 (a
+// convex chosen piece's corners). Any other name is UI_BIND_SRC_NONE.
 UIBinding Body3dFields_ResolveBinding(const char *binding_string);
 
 // Give `body` the full size `size` (as its Size field: a box's extents, a sphere's diameter from x, a hull's footprint

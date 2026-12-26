@@ -19,38 +19,13 @@ BODY 3D FIELDS MODULE (implementation)
 #include "editor/undo.h"              // Undo_NoteEdit (a reshape is an undo step)
 #include "system/ui/state_manager_system.h" // StateManager_IsColliderViewActive (piece editing with the mouse)
 
-// Degrees per radian, for the TURN field.
+// Degrees per radian, for the ROTATION fields.
 #define BODY3D_DEGREES_PER_RADIAN (180.0f / PI)
-
-// The fields of the card, as binding keys.
-typedef enum Body3dField
-{
-    BODY3D_FIELD_SHAPE = 0,
-    BODY3D_FIELD_SIZE,
-    BODY3D_FIELD_POS,
-    BODY3D_FIELD_TURN,     // The orientation as turns about x, y and z in degrees (Quaternion_ToTurns)
-    BODY3D_FIELD_VEL,
-    BODY3D_FIELD_SPIN,
-    BODY3D_FIELD_MASS,
-    BODY3D_FIELD_RESTITUTION,
-    BODY3D_FIELD_FRICTION,
-    BODY3D_FIELD_STATE,
-    BODY3D_FIELD_FILL,     // LOOK: the fill colour as text ("#RRGGBB" or a name, Colour_ParseText)
-    BODY3D_FIELD_LINE,     // LOOK: the edge colour
-    BODY3D_FIELD_EMISSIVE, // LOOK: the glow, 0 .. NEWTONOID_MAX_EMISSIVE
-    BODY3D_FIELD_GRAVITY_SCALE, // How strongly gravity pulls it (as a 2D entity's Grav. scale)
-    BODY3D_FIELD_LINE_WIDTH,    // LOOK: its outline width in pixels, 0 .. NEWTONOID_MAX_LINE_WIDTH
-    BODY3D_FIELD_PIECE,         // SHAPE tab: which piece is chosen, and its shape ("Piece 2 of 3: box")
-    BODY3D_FIELD_PIECE_SIZE,    // The chosen piece's size (as the body's Size for a single shape)
-    BODY3D_FIELD_PIECE_OFFSET,  // Its centre in the body's axes, from the centre of mass
-    BODY3D_FIELD_PIECE_TURN,    // Its turn in the body, in degrees (as Turn)
-    BODY3D_FIELD_CORNER         // SHAPE tab: corner i of a convex chosen piece is key BODY3D_FIELD_CORNER + i
-} Body3dField;
 
 // The chosen corner of the chosen convex piece (the last one dragged or typed; REMOVE CORNER removes it).
 static int s_selected_corner = 0;
 
-// The chosen piece of the selected body (the SHAPE tab's piece chips; the footprint editor edits it). Clamped to the
+// The chosen piece of the selected body (the COLLIDER tab's piece chips; the footprint editor edits it). Clamped to the
 // body's pieces wherever it is read.
 static int s_selected_piece = 0;
 static char s_piece_text[80]; // "Piece 2 of 8: convex, follows <segment name>"
@@ -126,8 +101,7 @@ void Body3dFields_SelectPiece(int index)
     s_selected_piece = (index < 0) ? 0 : (index >= BODY3D_MAX_PIECES ? BODY3D_MAX_PIECES - 1 : index);
 }
 
-// Read one field of the selected body; BIND_NONE without one (the card is hidden then).
-static BindingValue Body3dFields_Query(int key)
+BindingValue Body3dFields_Query(int key)
 {
     const Body3d *body = Body3dFields_SelectedBody();
     if (!body)
@@ -208,7 +182,7 @@ static BindingValue Body3dFields_Query(int key)
         return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = PieceSize(&body->pieces[Body3dFields_SelectedPiece(body)])};
     case BODY3D_FIELD_PIECE_OFFSET:
         return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = body->pieces[Body3dFields_SelectedPiece(body)].offset};
-    case BODY3D_FIELD_PIECE_TURN:
+    case BODY3D_FIELD_PIECE_ROTATION:
         return (BindingValue){.type = BIND_VECTOR3D,
                               .as.v3 = VectorScale_3d(Quaternion_ToTurns(body->pieces[Body3dFields_SelectedPiece(body)].orientation),
                                                       BODY3D_DEGREES_PER_RADIAN)};
@@ -216,12 +190,12 @@ static BindingValue Body3dFields_Query(int key)
         return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = BodySize(body)};
     case BODY3D_FIELD_POS:
         return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = body->position};
-    case BODY3D_FIELD_TURN:
+    case BODY3D_FIELD_ROTATION:
         return (BindingValue){.type = BIND_VECTOR3D,
                               .as.v3 = VectorScale_3d(Quaternion_ToTurns(body->orientation), BODY3D_DEGREES_PER_RADIAN)};
     case BODY3D_FIELD_VEL:
         return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = body->linear_velocity};
-    case BODY3D_FIELD_SPIN:
+    case BODY3D_FIELD_ANG_VEL:
         return (BindingValue){.type = BIND_VECTOR3D, .as.v3 = body->angular_velocity};
     case BODY3D_FIELD_MASS:
         return (BindingValue){.type = BIND_FLOAT, .as.f = body->mass};
@@ -736,8 +710,7 @@ bool Body3dFields_RemovePiece(void)
     return true;
 }
 
-// Apply an edit to the selected body; false (the field reverts) for a wrong type, an invalid value or no body.
-static bool Body3dFields_Write(int key, BindingValue value)
+bool Body3dFields_Write(int key, BindingValue value)
 {
     Body3d *body = Body3dFields_SelectedBody();
     if (!body)
@@ -747,7 +720,7 @@ static bool Body3dFields_Write(int key, BindingValue value)
     // A matter body's size, mass and pieces come from its cells: those fields refuse (the field reverts).
     if (IsMatterBody(body) && (key >= BODY3D_FIELD_CORNER || key == BODY3D_FIELD_SIZE || key == BODY3D_FIELD_MASS ||
                                key == BODY3D_FIELD_PIECE_SIZE || key == BODY3D_FIELD_PIECE_OFFSET ||
-                               key == BODY3D_FIELD_PIECE_TURN))
+                               key == BODY3D_FIELD_PIECE_ROTATION))
     {
         return false;
     }
@@ -769,7 +742,7 @@ static bool Body3dFields_Write(int key, BindingValue value)
         return value.type == BIND_VECTOR3D && Body3dFields_Resize(body, value.as.v3);
     case BODY3D_FIELD_PIECE_SIZE:
     case BODY3D_FIELD_PIECE_OFFSET:
-    case BODY3D_FIELD_PIECE_TURN:
+    case BODY3D_FIELD_PIECE_ROTATION:
     {
         // The chosen piece, made again in place: the other pieces stay where they are in the world.
         if (value.type != BIND_VECTOR3D)
@@ -785,13 +758,13 @@ static bool Body3dFields_Write(int key, BindingValue value)
         {
             piece->offset = value.as.v3;
         }
-        if (key == BODY3D_FIELD_PIECE_TURN)
+        if (key == BODY3D_FIELD_PIECE_ROTATION)
         {
             piece->orientation = Quaternion_FromTurns(VectorScale_3d(value.as.v3, 1.0f / BODY3D_DEGREES_PER_RADIAN));
         }
         return Body3dFields_RebuildInPlace(body, &params);
     }
-    case BODY3D_FIELD_TURN:
+    case BODY3D_FIELD_ROTATION:
         // Degrees in, a unit quaternion out; Body3d_Make refuses non-finite numbers, so the field reverts on those.
         if (value.type != BIND_VECTOR3D)
         {
@@ -801,7 +774,7 @@ static bool Body3dFields_Write(int key, BindingValue value)
         return RebuildBody(body, &params);
     case BODY3D_FIELD_POS:
     case BODY3D_FIELD_VEL:
-    case BODY3D_FIELD_SPIN:
+    case BODY3D_FIELD_ANG_VEL:
         if (value.type != BIND_VECTOR3D)
         {
             return false;
@@ -891,23 +864,13 @@ UIBinding Body3dFields_ResolveBinding(const char *binding_string)
     } bindings[] = {
         {"sm.body.shape", BODY3D_FIELD_SHAPE, BIND_STRING, false},
         {"sm.body.size", BODY3D_FIELD_SIZE, BIND_VECTOR3D, true},
-        {"sm.body.pos", BODY3D_FIELD_POS, BIND_VECTOR3D, true},
-        {"sm.body.turn", BODY3D_FIELD_TURN, BIND_VECTOR3D, true},
-        {"sm.body.vel", BODY3D_FIELD_VEL, BIND_VECTOR3D, true},
-        {"sm.body.spin", BODY3D_FIELD_SPIN, BIND_VECTOR3D, true},
-        {"sm.body.mass", BODY3D_FIELD_MASS, BIND_FLOAT, true},
-        {"sm.body.restitution", BODY3D_FIELD_RESTITUTION, BIND_FLOAT, true},
-        {"sm.body.friction", BODY3D_FIELD_FRICTION, BIND_FLOAT, true},
+        {"sm.body.rotation", BODY3D_FIELD_ROTATION, BIND_VECTOR3D, true},
+        {"sm.body.ang_vel", BODY3D_FIELD_ANG_VEL, BIND_VECTOR3D, true},
         {"sm.body.state", BODY3D_FIELD_STATE, BIND_STRING, false},
-        {"sm.body.fill", BODY3D_FIELD_FILL, BIND_STRING, true},
-        {"sm.body.line", BODY3D_FIELD_LINE, BIND_STRING, true},
-        {"sm.body.emissive", BODY3D_FIELD_EMISSIVE, BIND_FLOAT, true},
-        {"sm.body.gravity_scale", BODY3D_FIELD_GRAVITY_SCALE, BIND_FLOAT, true},
-        {"sm.body.line_width", BODY3D_FIELD_LINE_WIDTH, BIND_FLOAT, true},
         {"sm.body.piece", BODY3D_FIELD_PIECE, BIND_STRING, false},
         {"sm.body.piece_size", BODY3D_FIELD_PIECE_SIZE, BIND_VECTOR3D, true},
         {"sm.body.piece_offset", BODY3D_FIELD_PIECE_OFFSET, BIND_VECTOR3D, true},
-        {"sm.body.piece_turn", BODY3D_FIELD_PIECE_TURN, BIND_VECTOR3D, true},
+        {"sm.body.piece_rotation", BODY3D_FIELD_PIECE_ROTATION, BIND_VECTOR3D, true},
     };
     // The convex corner rows: "sm.body.corner<i>", i = 0 .. BODY3D_MAX_CONVEX_POINTS - 1.
     int corner = -1;

@@ -422,7 +422,7 @@ static EntityId MoveBodyOutOfWorld3d(World2d *source_world, World2d *destination
     // The world's objects array now owns the outline; only the temporary struct is freed (as EntityFactory_Spawn).
     Deallocate((void **)&entity, sizeof(Newtonoid2d));
 
-    // Its extrusion is the solid it was: as a body its height and roundness were edited on the 3D Body card, so an
+    // Its extrusion is the solid it was: as a body its height and roundness were edited as its Size on the PHYS tab, so an
     // extrusion its id kept from before takes the body's height (and SPHERE exactly when it was a ball; a taper's or a
     // dome's other settings are kept), and an id without one is given one.
     ExtrusionComponent *kept = EntityRegistry_GetExtrusion(object_id);
