@@ -63,7 +63,7 @@ typedef struct RelationComponent
 
 // World component: a presence tag marking an EntityId as a WORLD node rather than a plain
 // entity. Worlds and plain entities share the EntityId space and both resolve to a
-// Newtonoid2d via EntityRegistry_GetEntity (a world returns its GridSpace2d.object body), so
+// Body2d via EntityRegistry_GetEntity (a world returns its GridSpace2d.object body), so
 // they cannot be told apart by that call alone. This tag is the unambiguous discriminator for
 // ancestry/UI classification. It stores NO world state: the owning World2d is resolved live
 // via Universe_GetWorldById(id), keeping a single source of truth.
@@ -124,7 +124,7 @@ typedef enum EntityComponentTarget
 // entity already had stays with its id as data, for when it becomes an entity again. MESH is a 3D body's render mesh
 // (in place of its shape), so only a body takes it; like EXTRUSION, one a body had stays with the id while it is an
 // entity. MATTER is an object's destructible cells (its collider, mass and, for a 2D entity, its outline derive from
-// them): a 3D body (not with a MESH) or a 2D entity (world/matter_entity.h).
+// them): a 3D body (not with a MESH) or a 2D entity (world/matter_body2d.h).
 // The COMP views list only what applies to their target (EntityRegistry_TargetOf), and
 // EntityRegistry_AttachComponent refuses the rest.
 static inline EntityComponentTarget EntityComponent_AppliesTo(EntityComponentType type)

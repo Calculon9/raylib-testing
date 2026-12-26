@@ -112,10 +112,10 @@ void RelationSystem_Update(World2d *world)
         return;
     }
 
-    Newtonoid2d *objects = (Newtonoid2d *)world->objects.items;
-    for (int object_index = 0; object_index < world->objects.count; object_index++)
+    Body2d *objects = (Body2d *)world->bodies.items;
+    for (int object_index = 0; object_index < world->bodies.count; object_index++)
     {
-        Newtonoid2d *object = &objects[object_index];
+        Body2d *object = &objects[object_index];
         RelationComponent *relation = EntityRegistry_GetRelation(object->id);
         if (!relation || relation->type == RELATION_NONE)
         {

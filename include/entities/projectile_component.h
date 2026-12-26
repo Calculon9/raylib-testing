@@ -8,7 +8,7 @@
 // Number of recently hit targets a piercing projectile remembers (declared for later use; unused for now).
 #define PROJECTILE_RECENT_HITS 4
 
-// Per-projectile data. Physics identity stays on Newtonoid2d (ENTITY_ROLE_PROJECTILE, role mask, capabilities).
+// Per-projectile data. Physics identity stays on Body2d (ENTITY_ROLE_PROJECTILE, role mask, capabilities).
 typedef struct ProjectileComponent
 {
     EntityId owner_id;                            // Shooter. A projectile skips its owner unless AFFECT_OWNER is set.

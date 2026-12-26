@@ -4,7 +4,7 @@ MATTER GRID MODULE
 *
 The cells a MATTER body is made of. A matter grid is a box of equal cubic MATTER CELLS (not the world's grid cells), each
 empty or holding matter, in the body's own axes. It is the single source of truth for the body: the body's collider
-(pieces), mass, centre of mass and inertia are all derived from it (world/matter_body.h). The grid keeps its own
+(pieces), mass, centre of mass and inertia are all derived from it (world/matter_body3d.h). The grid keeps its own
 geometry: `cell_size` lives only here, and `origin` is the body-axes position of cell (0, 0, 0)'s minimum corner,
 measured from the body's centre of mass. Cell (x, y, z) therefore spans origin + (x, y, z) * cell_size up to one cell
 more on each axis. A cell's linear index (MatterGrid_Index: x fastest, then y, then z) numbers it for per-cell arrays
@@ -267,7 +267,7 @@ bool MatterGrid_HullPiece(const MatterGrid *grid, Body3dPiece *out_piece);
 // other cell cannot move a furthest cell, so after a break that spared them the body keeps its hull instead of
 // scanning every cell again. False when no hull has been made from the grid yet.
 bool MatterGrid_HullStillHolds(const MatterGrid *grid);
-// The pieces a matter body keeps when it is baked into an ordinary body (MatterBody_BakeToPieces): box pieces when at
+// The pieces a matter body keeps when it is baked into an ordinary body (MatterBody3d_BakeToPieces): box pieces when at
 // most BODY3D_MAX_PIECES boxes make the matter (MatterGrid_FitBoxes on the cells as they are), otherwise the hull
 // (MatterGrid_HullPiece). Returns the piece count (1 .. BODY3D_MAX_PIECES), or 0 for an empty grid or no memory.
 int MatterGrid_BakePieces(const MatterGrid *grid, Body3dPiece out_pieces[BODY3D_MAX_PIECES]);

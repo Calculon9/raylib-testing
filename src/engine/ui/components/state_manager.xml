@@ -12,9 +12,9 @@
     <!--    Restitution, Friction, Velocity, Accel., Momentum, Ang. vel., Ang. accel., Grav. scale,  -->
     <!--    State), TRANSFORM (Position, Rotation, Shape, Size, Basis u, Basis v), PREFAB, DELETE.   -->
     <!--    A row that does not apply to the selected kind is hidden. Rows both kinds have are ONE   -->
-    <!--    row bound to sm.obj.*, which reads and writes whichever kind is selected; a row whose    -->
+    <!--    row bound to sm.entity.*, which reads and writes whichever kind is selected; a row whose    -->
     <!--    type differs by kind (Ang. vel., Rotation: a float in 2D, a vector3 in 3D) is a pair of  -->
-    <!--    rows with one label, bound to sm.obj.* and sm.body3d.*. Rotation is in degrees for both.   -->
+    <!--    rows with one label, bound to sm.entity.* and sm.body3d.*. Rotation is in degrees for both.   -->
     <!--  * FLAGS: the same chips for both kinds.                                                    -->
     <!--  * COMP: Attached / Available component cards, filtered by what applies to the kind        -->
     <!--    (ROTOR, GEAR and EXTRUSION are 2D only; MESH is 3D only; MATTER applies to both).        -->
@@ -36,7 +36,7 @@
     <!--    The primary entity is the one deleted.                                          -->
     <!--                                                                                   -->
     <!--  * binding= drives the header, the ancestry rows and the PHYS / LOOK / COLLIDER / COMP     -->
-    <!--    fields (sm.obj.*, sm.body3d.*, sm.piece2d.*, sm.mesh.*, sm.matter.*, ...); only the few   -->
+    <!--    fields (sm.entity.*, sm.body3d.*, sm.piece2d.*, sm.mesh.*, sm.matter.*, ...); only the few   -->
     <!--    remaining values (health, projectile, the outline readouts) come from the per-frame C   -->
     <!--    refresh (RefreshPhysView etc.).                                                          -->
     <!--                                                                                    -->
@@ -81,23 +81,23 @@
     <View id="phys_view" type="STATE_MANAGER_PHYSICS_VIEW" scroll="y" style="sheet">
         <Container id="physics" style="card">
             <Label text="Physics" style="title" />
-            <!-- Mass .. Grav. scale: one row each for both kinds (sm.obj.*). Rows marked 2D only or 3D only are hidden for -->
+            <!-- Mass .. Grav. scale: one row each for both kinds (sm.entity.*). Rows marked 2D only or 3D only are hidden for -->
             <!-- the other kind (UpdateStateManagerSelectedBody2d); with nothing selected the 2D rows show "-".          -->
-            <TextField id="sm_mass" label="Mass" type="float" io="safe" binding="sm.obj.mass" />
-            <TextField id="sm_restitution" label="Restitution" type="float" io="safe" binding="sm.obj.restitution" />
-            <TextField id="sm_friction" label="Friction" type="float" io="safe" binding="sm.obj.friction" />
+            <TextField id="sm_mass" label="Mass" type="float" io="safe" binding="sm.entity.mass" />
+            <TextField id="sm_restitution" label="Restitution" type="float" io="safe" binding="sm.entity.restitution" />
+            <TextField id="sm_friction" label="Friction" type="float" io="safe" binding="sm.entity.friction" />
             <!-- Velocity is (x, y, z): z is the vertical speed (a 2D entity's vz, a 3D body's own z). -->
-            <TextField id="sm_vel" label="Velocity" type="vector3" io="safe" binding="sm.obj.vel" />
+            <TextField id="sm_vel" label="Velocity" type="vector3" io="safe" binding="sm.entity.vel" />
             <!-- 2D only: -->
-            <TextField id="sm_accel" label="Accel." type="vector2" io="safe" binding="sm.obj.accel" />
-            <TextField id="sm_moment" label="Momentum" type="vector2" io="safe" binding="sm.obj.momentum" />
+            <TextField id="sm_accel" label="Accel." type="vector2" io="safe" binding="sm.entity.accel" />
+            <TextField id="sm_moment" label="Momentum" type="vector2" io="safe" binding="sm.entity.momentum" />
             <!-- Ang. vel.: a float for a 2D entity, a vector3 for a 3D body (a row cannot change its width, so two rows). -->
-            <TextField id="sm_angvel" label="Ang. vel." type="float" io="safe" binding="sm.obj.ang_vel" />
+            <TextField id="sm_angvel" label="Ang. vel." type="float" io="safe" binding="sm.entity.ang_vel" />
             <TextField id="sm_body_angvel" label="Ang. vel." type="vector3" io="safe" binding="sm.body3d.ang_vel" />
             <!-- 2D only: -->
-            <TextField id="sm_angaccel" label="Ang. accel." type="float" io="readonly" binding="sm.obj.ang_accel" />
+            <TextField id="sm_angaccel" label="Ang. accel." type="float" io="readonly" binding="sm.entity.ang_accel" />
             <!-- Scales both gravities for this body: 1 normal, 0 none, 0.5 floaty, negative reversed. -->
-            <TextField id="sm_gravity_scale" label="Grav. scale" type="float" io="safe" binding="sm.obj.gravity_scale" />
+            <TextField id="sm_gravity_scale" label="Grav. scale" type="float" io="safe" binding="sm.entity.gravity_scale" />
             <!-- 3D only: asleep or awake, with ", sensor" and ", static" when it is. -->
             <TextField id="sm_body_state" label="State" io="readonly" binding="sm.body3d.state" />
         </Container>
@@ -106,17 +106,17 @@
             <Label text="Transform" style="title" />
             <!-- Position is (x, y, z): the anchor point and z, the height above the ground (2.5D: bodies only collide at a -->
             <!-- common height). -->
-            <TextField id="sm_anchor" label="Position" type="vector3" io="safe" binding="sm.obj.pos" />
+            <TextField id="sm_anchor" label="Position" type="vector3" io="safe" binding="sm.entity.pos" />
             <!-- Rotation is in degrees for both kinds: a float for a 2D entity (stored in radians), the turns about x, y and z -->
             <!-- for a 3D body (a row cannot change its width, so two rows). -->
-            <TextField id="sm_rotation" label="Rotation" type="float" io="safe" unit="deg" binding="sm.obj.rotation" />
+            <TextField id="sm_rotation" label="Rotation" type="float" io="safe" unit="deg" binding="sm.entity.rotation" />
             <TextField id="sm_body_rotation" label="Rotation" type="vector3" io="safe" unit="deg" binding="sm.body3d.rotation" />
             <!-- 3D only: Size is the full size (a sphere's diameter in x; a hull's prism outline is scaled to the x and y given). -->
             <TextField id="sm_body_shape" label="Shape" io="readonly" binding="sm.body3d.shape" />
             <TextField id="sm_body_size" label="Size" type="vector3" io="safe" binding="sm.body3d.size" />
             <!-- 2D only: -->
-            <TextField id="sm_basis_u" label="Basis u" type="vector2" io="safe" binding="sm.obj.basis_u" />
-            <TextField id="sm_basis_v" label="Basis v" type="vector2" io="safe" binding="sm.obj.basis_v" />
+            <TextField id="sm_basis_u" label="Basis u" type="vector2" io="safe" binding="sm.entity.basis_u" />
+            <TextField id="sm_basis_v" label="Basis v" type="vector2" io="safe" binding="sm.entity.basis_v" />
         </Container>
 
         <!-- SAVE AS PREFAB: writes the selected 3D body or 2D entity to the prefab folder as 3d_<name> / 2d_<name>. -->
@@ -139,7 +139,7 @@
             <Label text="Entity" style="title" />
             <Container id="entity_roles_grid" width="fill" height="hug" style="chip-grid">
                 <Button type="simple" id="sm_role_wall" text="WALL" />
-                <Button type="simple" id="sm_role_newtonoid" text="NEWTONOID" />
+                <Button type="simple" id="sm_role_body" text="BODY" />
                 <Button type="simple" id="sm_role_projectile" text="PROJECTILE" />
                 <Button type="simple" id="sm_role_effect" text="EFFECT" />
                 <Button type="simple" id="sm_role_camera" text="CAMERA" />
@@ -175,7 +175,7 @@
             <Label text="Collision" style="title" />
             <Container id="collision_grid" width="fill" height="hug" style="chip-grid">
                 <Button type="simple" id="sm_coll_wall" text="WALL" />
-                <Button type="simple" id="sm_coll_newtonoid" text="NEWTONOID" />
+                <Button type="simple" id="sm_coll_body" text="BODY" />
                 <Button type="simple" id="sm_coll_projectile" text="PROJECTILE" />
                 <Button type="simple" id="sm_coll_effect" text="EFFECT" />
                 <Button type="simple" id="sm_coll_camera" text="CAMERA" />
@@ -601,15 +601,15 @@
         <Container id="sm_look" style="card">
             <Label text="Look" style="title" />
             <TextField id="sm_look_source" label="Drawn from" io="readonly" binding="sm.look.source" />
-            <!-- The base colours, for both kinds (sm.obj.*). A MATERIAL (COMP view) overrides surfaces on top of them. -->
+            <!-- The base colours, for both kinds (sm.entity.*). A MATERIAL (COMP view) overrides surfaces on top of them. -->
             <!-- Colours are typed as #RRGGBB, #RRGGBBAA or a palette name (ink, parchment, olive, terracotta, teal, grey...). -->
-            <TextField id="sm_look_fill" label="Fill" type="text" io="safe" binding="sm.obj.fill" />
-            <TextField id="sm_look_line" label="Line" type="text" io="safe" binding="sm.obj.line" />
+            <TextField id="sm_look_fill" label="Fill" type="text" io="safe" binding="sm.entity.fill" />
+            <TextField id="sm_look_line" label="Line" type="text" io="safe" binding="sm.entity.line" />
             <!-- Outline width in screen pixels (0 = no outline, up to 8); the default hairline is 1. -->
-            <TextField id="sm_look_line_width" label="Line width" type="float" io="safe" unit="px" binding="sm.obj.line_width" />
+            <TextField id="sm_look_line_width" label="Line width" type="float" io="safe" unit="px" binding="sm.entity.line_width" />
             <!-- Emissive: how brightly the body glows whatever the light (0 = lit as usual, 1 = its own colours, up to 2, -->
             <!-- brighter, which bloom spreads). It lights nothing else: add a LIGHT component for that.                  -->
-            <TextField id="sm_look_emissive" label="Emissive" type="float" io="safe" binding="sm.obj.emissive" />
+            <TextField id="sm_look_emissive" label="Emissive" type="float" io="safe" binding="sm.entity.emissive" />
         </Container>
         <Container id="geo_summary" style="card">
             <Label text="Surface" style="title" />

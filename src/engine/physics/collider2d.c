@@ -1,7 +1,7 @@
 #include "physics/collider2d.h"
 #include <math.h>
 #include <string.h>
-#include "physics/newtonoid.h"
+#include "physics/body2d.h"
 //----------------------------------------------------------------------------------
 // Macros and Defines
 //----------------------------------------------------------------------------------
@@ -118,9 +118,9 @@ int Collider2d_PiecePolygon(const Collider2d *collider, int index, Vector2d *out
     }
     return count;
 }
-// The same corners in the entity's frame: the entity's local axes applied (as Newtonoid_TransformVertices does for
+// The same corners in the entity's frame: the entity's local axes applied (as Body2d_TransformVertices does for
 // the outline), from its anchor.
-int Collider2d_WorldPiece(const Newtonoid2d *entity, int index, Vector2d *out_points, int capacity)
+int Collider2d_WorldPiece(const Body2d *entity, int index, Vector2d *out_points, int capacity)
 {
     if (!entity)
     {
@@ -136,7 +136,7 @@ int Collider2d_WorldPiece(const Newtonoid2d *entity, int index, Vector2d *out_po
     return count;
 }
 // All pieces' world corners one after another (the support of the whole body, e.g. for a container wall).
-int Collider2d_WorldPoints(const Newtonoid2d *entity, Vector2d *out_points, int capacity)
+int Collider2d_WorldPoints(const Body2d *entity, Vector2d *out_points, int capacity)
 {
     if (!entity || !out_points)
     {
@@ -175,7 +175,7 @@ void Collider2d_Rebuild(Collider2d *collider)
     // the signed shoelace formula, so no parallel-axis step is needed even when the piece does not hold the anchor.
     // For one polygon, per unit area: I = sum(cross(p1, p2) * (p1.p1 + p1.p2 + p2.p2)) / 12. Dividing by the total area
     // gives the moment per unit mass (mass is shared out by area). For a convex outline holding the anchor this equals
-    // the old fan formula Newtonoid_MomentOfInertia.
+    // the old fan formula Body2d_MomentOfInertia.
     double moment_sum = 0.0;
     double area_sum = 0.0;
     bool first_point = true;

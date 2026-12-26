@@ -7,7 +7,7 @@
 #include "system/systems.h"
 #include "system/utility_system.h"
 #include "ui/ui.h"
-#include "physics/newtonoid.h"
+#include "physics/body2d.h"
 #include "common/common.h"
 
 void BindTextbox(UIElement *textbox, void *data_bind)

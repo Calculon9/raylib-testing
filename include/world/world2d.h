@@ -21,15 +21,15 @@ sleep passes are in world2d_physics.c, world2d_contacts.c, world2d_contact_solve
 //----------------------------------------------------------------------------------
 typedef enum
 {
-    CMD_CLEAR_OBJECT_FLAG,
-    CMD_SET_OBJECT_FLAG,
-    CMD_DELETE_OBJECT,
+    CMD_CLEAR_BODY_FLAG,
+    CMD_SET_BODY_FLAG,
+    CMD_DELETE_BODY,
 } WorldCmdType;
 
 typedef struct World2d
 {
     World base; // MUST be first: the kind-neutral part (see world/world.h); base.kind is always WORLD_KIND_2D
-    LArray objects;
+    LArray bodies;               // The 2D bodies (Body2d) of this world
     LArray collisions;
     LArray hit_events;            // HitEvent queue: filled by contact detection, drained by DamageSystem_Update before the solve.
     ContactCache contact_cache;   // Cached contacts + warm-start table (detect emits, solve iterates); rebuilt every tick.
@@ -72,9 +72,9 @@ typedef struct CollisionResult_SAT
     Vector2d collision_normal;     // Unit normal directed from entity A towards entity B
     Vector2d contact_point;        // World-space point where the impulse is applied
     float penetration_depth;      // How much the objects are overlapping along the separating_unit_axis (the smaller this value, the less deep the collision is, and the easier it will be to resolve)
-    Newtonoid2d *entity_a;
-    Newtonoid2d *entity_b;
-    Newtonoid2d *penetrating_entity; // The entity that is actually penetrating the other
+    Body2d *entity_a;
+    Body2d *entity_b;
+    Body2d *penetrating_entity; // The entity that is actually penetrating the other
     bool is_colliding;
 } CollisionResult_SAT;
 
@@ -82,6 +82,6 @@ typedef struct CollisionResult_SAT
 // Module Functions Declaration
 //----------------------------------------------------------------------------------
 void World2d_Update(World2d *world, float delta_time);
-EntityId World2d_AddBody(World2d *world, Newtonoid2d *object, EntityId parent_id);
+EntityId World2d_AddBody(World2d *world, Body2d *object, EntityId parent_id);
 
 #endif

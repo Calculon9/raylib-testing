@@ -6,9 +6,9 @@ CIRCLOID MODULE
 #ifndef COORDINATE_SPACE_H
 #define COORDINATE_SPACE_H
 #include "common/common.h"
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "math/affine_space_ops.h"
-#include "physics/newtonoid.h"
+#include "physics/body2d.h"
 
 //----------------------------------------------------------------------------------
 // Macros and Defines
@@ -106,7 +106,7 @@ typedef struct GridSpace2d {
     Space2d space;
     ColourRgba colour_fill;
     ColourRgba colour_line;
-    Newtonoid2d object;
+    Body2d object;
 } GridSpace2d;
 
 //----------------------------------------------------------------------------------

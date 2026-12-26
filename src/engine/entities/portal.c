@@ -8,7 +8,7 @@
 #include "entities/entity_registry.h"
 
 // Create the physical portal geometry; component initialisation and attachment is handled by the factory.
-Newtonoid2d *PortalEntity_Create(const Newtonoid2dParams *params)
+Body2d *PortalEntity_Create(const Body2dParams *params)
 {
     if (!Entity_ValidateDimensions(params))
     {
@@ -18,7 +18,7 @@ Newtonoid2d *PortalEntity_Create(const Newtonoid2dParams *params)
     // Create the base entity with portal-specific geometry.
     Surface2d surface = {0};
     surface.surface_vectors = CreateVertices_Portal((Vector2d){params->width, params->height});
-    Newtonoid2d *entity = Newtonoid_Create(params->mass, params->anchor_position, params->velocity,
+    Body2d *entity = Body2d_Create(params->mass, params->anchor_position, params->velocity,
         params->acceleration, surface);
     if (!entity)
     {
@@ -26,8 +26,8 @@ Newtonoid2d *PortalEntity_Create(const Newtonoid2dParams *params)
     }
 
     entity->shape_type = SHAPE_ELLIPSE;
-    Newtonoid_ConfigureRestitution(entity, params->restitution);
-    Newtonoid_ConfigureFriction(entity, params->friction);
+    Body2d_ConfigureRestitution(entity, params->restitution);
+    Body2d_ConfigureFriction(entity, params->friction);
 
     return entity;
 }
@@ -55,7 +55,7 @@ bool PortalComponent_Initialise(PortalComponent *component, const PortalComponen
 // Resolve a transient portal view from the base-entity and component registries.
 PortalEntity PortalEntity_GetView(EntityId entity_id)
 {
-    Newtonoid2d *base = EntityRegistry_GetEntity(entity_id);
+    Body2d *base = EntityRegistry_GetEntity(entity_id);
     PortalComponent *portal_component = EntityRegistry_GetPortal(entity_id);
     if (!base || !portal_component)
     {

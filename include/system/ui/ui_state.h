@@ -13,7 +13,7 @@ UI STATE MODULE
 // Forward Declarations
 //----------------------------------------------------------------------------------
 typedef struct UIElement UIElement;
-typedef struct Newtonoid2d Newtonoid2d;
+typedef struct Body2d Body2d;
 typedef struct EntityCreateParams EntityCreateParams;
 typedef struct Cell Cell;
 
@@ -69,8 +69,8 @@ typedef struct
     ViewType active_view;
 
     // SELECTION STATE (previously in WorldState)
-    EntityId selected_object_id;
-    Newtonoid2d *selected_object;
+    EntityId selected_entity_id;
+    Body2d *selected_body;
     EntityCreateParams *entity_create_params;
     Cell *selected_cell;
     int selected_cell_index;

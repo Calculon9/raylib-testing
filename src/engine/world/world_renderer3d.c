@@ -4,7 +4,7 @@ WORLD RENDERER 3D MODULE (implementation)
 *
 The 3D view of the same 2D / 2.5D simulation (see world_renderer3d.h). Geometry is built here in world-local
 coordinates with z up and handed to gfx3d.h; the GPU projects and depth-tests it, so no sorting or projection is done
-here. The data read is exactly what the 2D renderer reads: footprints (Newtonoid_TransformVertices), heights (z and
+here. The data read is exactly what the 2D renderer reads: footprints (Body2d_TransformVertices), heights (z and
 the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 *
 **********************************************************************************************/
@@ -20,7 +20,7 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "math/geometry.h"            // MAX_SHAPE_VERTICES, Polygon_Triangulate, Polygon_AreaCentroid
 #include "system/gfx3d.h"
 #include "colour/colour.h"             // game_default_palette (the gizmos' colours)
-#include "world/object_gizmos.h"       // IsGizmoEnabled, the 3D collision markers
+#include "world/entity_gizmos.h"       // IsGizmoEnabled, the 3D collision markers
 #include "system/gfx2d.h"              // Gfx2d_DrawText (the grid labels)
 #include "system/debug_overlay_system.h" // IsDebugEnabled (the universe grid labels toggle)
 #include "system/post_process.h"      // PostFX_ActiveCelBands (cel shading)
@@ -298,8 +298,8 @@ static void DrawDropShadows3d(World *world)
 {
     SceneLight unlit = SceneLight_Unlit();
     bool lit = false; // The unlit lighting is set before the first shadow only
-    Newtonoid2d *entity;
-    LArray_ForEach((LArray *)World_Entities2d(world), Newtonoid2d *, entity)
+    Body2d *entity;
+    LArray_ForEach((LArray *)World_Entities2d(world), Body2d *, entity)
     {
         int count = (int)entity->surface.surface_vectors.count;
         if (!(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE) || entity->z <= 0.0f || count < 3)
@@ -313,7 +313,7 @@ static void DrawDropShadows3d(World *world)
         }
         count = (count > MAX_SHAPE_VERTICES) ? MAX_SHAPE_VERTICES : count;
         Vector2d footprint[MAX_SHAPE_VERTICES];
-        Newtonoid_TransformVertices(entity, footprint, count);
+        Body2d_TransformVertices(entity, footprint, count);
         DrawFlatPolygon(footprint, count, FLAT_BODY_LIFT * 0.5f, drop_shadow_colour, INVALID_TEXTURE_ID, NULL);
     }
 }
@@ -451,7 +451,7 @@ static SurfacePaint PaintForSlot(const MaterialSlot *slot, ColourRgba fill)
 // An entity's TOP surface (a flat body, or a solid's roof) through the points `top` at height z, painted by its
 // material's TOP slot. The texture coordinates come from the LOCAL footprint (WorldRenderer_TopTextureCoords), as in
 // the 2D view, so the texture turns with the body and a roof's texture matches its footprint's.
-static void DrawEntityTop3d(const Newtonoid2d *entity, const MaterialComponent *material, const Vector2d *top, int count,
+static void DrawEntityTop3d(const Body2d *entity, const MaterialComponent *material, const Vector2d *top, int count,
                             float z)
 {
     const MaterialSlot *slot = WorldRenderer_LookSlotForSurface(material, MATERIAL_SURFACE_TOP, 0);
@@ -505,7 +505,7 @@ static void DrawSpriteAt3d(Vector2d anchor, Vector2d axis_x, Vector2d axis_y, fl
 }
 
 // A 2D entity's sprite (DrawSpriteAt3d): at its anchor and height, in its own axes.
-static void DrawSprite3d(const Newtonoid2d *entity, const SpriteComponent *sprite, Vector2d camera_right)
+static void DrawSprite3d(const Body2d *entity, const SpriteComponent *sprite, Vector2d camera_right)
 {
     DrawSpriteAt3d(entity->anchor_position, entity->local_axis_x, entity->local_axis_y, entity->z, sprite, camera_right);
 }
@@ -533,7 +533,7 @@ static void DrawBodySprite3d(const Body3d *body, const SpriteComponent *sprite, 
 // height `base`); each wall band joins two rings, with its normal pointing away from the solid's centre line, and the top
 // ring (when it has any size) is the roof. The outline (when `line_width` > 0) is the bottom and top rings and the line up
 // each real footprint corner through the rings (IsFootprintCorner), so a box shows its edges and a cylinder its rims.
-static void DrawSolid(const Newtonoid2d *entity, const Vector2d *footprint, int count,
+static void DrawSolid(const Body2d *entity, const Vector2d *footprint, int count,
                       const ExtrusionComponent *extrusion, const MaterialComponent *material, float base)
 {
     const ColourRgba colour = entity->fill_colour;
@@ -651,8 +651,8 @@ static void DrawWorldEntities3d(World *world, const SceneLight *world_light, Vec
     SceneLight unlit = SceneLight_Unlit();
     // Rendering a shadow map (the sun's, or a face of a point light's): only what casts a shadow is drawn
     const bool sun_pass = Gfx3d_InShadowPass();
-    Newtonoid2d *entity;
-    LArray_ForEach((LArray *)World_Entities2d(world), Newtonoid2d *, entity)
+    Body2d *entity;
+    LArray_ForEach((LArray *)World_Entities2d(world), Body2d *, entity)
     {
         if (!(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE) || CasterSkipped(entity->id))
         {
@@ -693,7 +693,7 @@ static void DrawWorldEntities3d(World *world, const SceneLight *world_light, Vec
                 if (entity->z > 0.0f)
                 {
                     Vector2d shadow_footprint[MAX_SHAPE_VERTICES];
-                    Newtonoid_TransformVertices(entity, shadow_footprint, count);
+                    Body2d_TransformVertices(entity, shadow_footprint, count);
                     if (!CasterFootprintMissesFace(shadow_footprint, count, entity->z + FLAT_BODY_LIFT))
                     {
                         DrawFlatPolygon(shadow_footprint, count, entity->z + FLAT_BODY_LIFT, drop_shadow_colour,
@@ -712,7 +712,7 @@ static void DrawWorldEntities3d(World *world, const SceneLight *world_light, Vec
             continue; // A flat body on the ground casts nothing (and would only shade the ground it lies on)
         }
         Vector2d footprint[MAX_SHAPE_VERTICES];
-        Newtonoid_TransformVertices(entity, footprint, count);
+        Body2d_TransformVertices(entity, footprint, count);
         const MaterialComponent *material = EntityRegistry_GetMaterial(entity->id);
         if (extrusion)
         {
@@ -1409,7 +1409,7 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
     DrawMatterParticles3d(world3d->matter, light); // After the bodies, in the world's own lighting
 }
 
-// ---- Object gizmos (the toolbar's axes, hull, AABB and collision toggles, object_gizmos.h) ---------------------------
+// ---- Object gizmos (the toolbar's axes, hull, AABB and collision toggles, entity_gizmos.h) ---------------------------
 
 // Line widths (window pixels) of the gizmos: the outlines and the axis arrows.
 #define GIZMO_LINE_WIDTH_PX 1.0f
@@ -1533,7 +1533,7 @@ static void DrawBodyGizmos3d(const Body3d *body)
 
 // One 2D object's gizmos in the 3D view: the same as the 2D view's, drawn flat at the object's height (axes from its
 // anchor along its local axes, the convex hull of its footprint, its bounds rectangle).
-static void DrawEntityGizmos3d(const Newtonoid2d *entity)
+static void DrawEntityGizmos3d(const Body2d *entity)
 {
     const float z = entity->z + FLAT_BODY_LIFT;
     if (IsGizmoEnabled(GIZMO_AXES))
@@ -1600,7 +1600,7 @@ static void DrawMatterCellsGizmo3d(const Body3d *body)
 // Every object of a world and the gizmos the toolbar has on, in the 3D view (not in play mode, which shows the scene as
 // the game does). The cells gizmo outlines the cells of the SELECTED matter bodies only, so a scene of debris stays
 // readable. Also the world's collision markers: a small cross and the contact normal at each recent touch, fading
-// as the marker ages (object_gizmos.h).
+// as the marker ages (entity_gizmos.h).
 static void DrawWorldGizmos3d(World *world)
 {
     if (PlayerSystem_IsActive() || (!IsGizmoEnabled(GIZMO_AXES) && !IsGizmoEnabled(GIZMO_HULL) &&
@@ -1609,8 +1609,8 @@ static void DrawWorldGizmos3d(World *world)
     {
         return;
     }
-    Newtonoid2d *entity;
-    LArray_ForEach((LArray *)World_Entities2d(world), Newtonoid2d *, entity)
+    Body2d *entity;
+    LArray_ForEach((LArray *)World_Entities2d(world), Body2d *, entity)
     {
         if (entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE)
         {
@@ -2013,8 +2013,8 @@ static bool WorldFloorCastsSun(const World *world, float origin_z)
 static float WorldShadowHeight(World *world)
 {
     float tallest = 0.0f;
-    Newtonoid2d *entity;
-    LArray_ForEach((LArray *)World_Entities2d(world), Newtonoid2d *, entity)
+    Body2d *entity;
+    LArray_ForEach((LArray *)World_Entities2d(world), Body2d *, entity)
     {
         if (!(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE) || entity->surface.surface_vectors.count < 3)
         {

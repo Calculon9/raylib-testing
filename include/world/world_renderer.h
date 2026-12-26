@@ -4,7 +4,7 @@
 *
 *   Draws one world (its grid space and entities) and the editor overlays that sit on top of the
 *   drawn worlds. Implemented in world_renderer.c; the universe renderer (universe_renderer.c)
-*   calls DrawWorldGround, then DrawNewtonoids / DrawWorldEntities, for every visible world in draw order.
+*   calls DrawWorldGround, then DrawBodies2d / DrawWorldEntities, for every visible world in draw order.
 *
 **********************************************************************************************/
 #ifndef WORLD_RENDERER_H
@@ -27,7 +27,7 @@ void DrawWorldEntities(World *world, Camera2d *universe_camera);
 // Draw a world's entities through `space_to_pixel_mtx`. `height_column` is the world's
 // ResolveWorldHeightColumn (zero under a flat camera): entities with an ExtrusionComponent are drawn
 // as solids with it under a tilted camera, their walls shaded by `light` (Lighting_ResolveForWorld).
-void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d height_column, const SceneLight *light);
+void DrawBodies2d(LArray *bodies, Matrix3x3 space_to_pixel_mtx, Vector3d height_column, const SceneLight *light);
 
 // How an entity's material paints its surfaces, shared by the 2D and 3D views:
 // - the slot that changes how a surface looks (a texture or a colour), or NULL when it draws in the entity's fill colour;

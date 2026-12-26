@@ -17,8 +17,8 @@ MATTER BENCHMARK MODULE (implementation)
 #include "physics/collider2d.h" // Collider2d (the 2D collider check)
 #include "physics/matter_grid.h"
 #include "raylib.h"             // GetTime (a high-resolution clock)
-#include "world/matter_body.h"   // MATTER_MAX_RADIUS_CELLS / MATTER_BLAST_SEVERITY (the break-path timing)
-#include "world/matter_entity.h" // MatterEntity_HullCollider (a 2D matter entity's hull)
+#include "world/matter_body3d.h"   // MATTER_MAX_RADIUS_CELLS / MATTER_BLAST_SEVERITY (the break-path timing)
+#include "world/matter_body2d.h" // MatterBody2d_HullCollider (a 2D matter entity's hull)
 #include "world/world2d_internal.h" // World2d_CheckCollisionSat (the 2D cell collision check)
 #include "world/world.h"         // World (the frame test's worlds)
 #include "world/universe.h"      // G_Universe (the frame test's worlds, and the owner of the 2D pile's world)
@@ -447,14 +447,14 @@ static void BreakRepeatedly(MatterGrid *grid, const MatterPalette *palette, int 
 }
 
 // A matter object's collider work after a change, as the game does it: its hull piece (a 3D grid's MatterGrid_HullPiece,
-// written to *out_piece when given; a one-deep grid's 2D hull, MatterEntity_HullCollider), then the collision boxes of
+// written to *out_piece when given; a one-deep grid's 2D hull, MatterBody2d_HullCollider), then the collision boxes of
 // every chunk brought up to date (only the dirty ones are rebuilt; all of them the first time). Returns the number of
 // collision boxes over all chunks, or 0 when the hull cannot be made.
 static int CellCollider(MatterGrid *grid, Body3dPiece *out_piece)
 {
     static Collider2d hull2d; // Large: kept off the stack
     Body3dPiece hull3d;
-    const bool hull = (grid->dim_z == 1) ? MatterEntity_HullCollider(grid, &hull2d)
+    const bool hull = (grid->dim_z == 1) ? MatterBody2d_HullCollider(grid, &hull2d)
                                          : MatterGrid_HullPiece(grid, out_piece ? out_piece : &hull3d);
     if (!hull)
     {
@@ -470,7 +470,7 @@ static int CellCollider(MatterGrid *grid, Body3dPiece *out_piece)
     return boxes;
 }
 
-// The stages of one break of a body and its rebuild, as the game runs them (world/matter_body.c, matter_entity.c), in ms.
+// The stages of one break of a body and its rebuild, as the game runs them (world/matter_body3d.c, matter_body2d.c), in ms.
 typedef enum BreakStage
 {
     STAGE_BREAK,    // MatterBreak_Apply: the hit, the loose cells, the split check (and any split)
@@ -626,7 +626,7 @@ static void SetCheckMaterial(Body3dParams *params)
     params->flags.collision_role_mask &= ~ENTITY_ROLE_WALL;
 }
 
-// Add the cells `grid_id` to the host's 3D world as a matter body, as MatterBody_Rebuild makes one: its piece from the
+// Add the cells `grid_id` to the host's 3D world as a matter body, as MatterBody3d_Rebuild makes one: its piece from the
 // cells, the cells' mass properties (a `mass` of 0 makes it static), placed in place so the grid's frame starts at `at`
 // turned by `orientation` (its origin then moved by the centre shift), with a new id carrying the cells as its matter
 // component, so the world collides it by its cells. The grid stays the caller's to release. False when it cannot be made.
@@ -813,9 +813,9 @@ static void CheckMatterOnMatter(void)
 
 // One 2D box of half size 0.12 at `at` against the matter entity `matter` through the 2D narrow phase
 // (World2d_CheckCollisionSat, which collides a matter entity by its cells).
-static CollisionResult_SAT TouchMatter2d(Newtonoid2d *matter, Vector2d at)
+static CollisionResult_SAT TouchMatter2d(Body2d *matter, Vector2d at)
 {
-    static Newtonoid2d box; // Large: kept off the stack
+    static Body2d box; // Large: kept off the stack
     MemorySet(&box, 0, sizeof box);
     box.id = INVALID_ENTITY_ID; // An entity of pieces
     box.anchor_position = at;
@@ -850,7 +850,7 @@ static void CheckCellCollision2d(void)
             MatterGrid_Set(slab, x, y, 0, FillHoledSlab(x, y));
         }
     }
-    static Newtonoid2d matter;
+    static Body2d matter;
     MemorySet(&matter, 0, sizeof matter);
     matter.id = id;
     matter.local_axis_x = (Vector2d){1.0f, 0.0f};
@@ -867,8 +867,8 @@ static void CheckCellCollision2d(void)
                ok ? "ok" : "FAILED", inside.is_colliding ? "touches" : "clear", hole_edge.penetration_depth,
                top_edge.penetration_depth);
     // Picking by cells: a point in the hole is not on the matter, one on the solid part is.
-    const bool pick_ok = !MatterEntity_HoldsPoint(&matter, (Vector2d){0.6f, 1.0f}) &&
-                         MatterEntity_HoldsPoint(&matter, (Vector2d){1.5f, 1.5f});
+    const bool pick_ok = !MatterBody2d_HoldsPoint(&matter, (Vector2d){0.6f, 1.0f}) &&
+                         MatterBody2d_HoldsPoint(&matter, (Vector2d){1.5f, 1.5f});
     BenchPrint("MATTER BENCH: 2D cell pick check: %s\n", pick_ok ? "ok" : "FAILED");
     EntityRegistry_ReleaseId(id);
     MatterGrid_Release(slab_id);
@@ -992,7 +992,7 @@ static void TimePile(bool ragged)
 // detection, then the contact solver and sleep rules of world2d_contact_solver.c and world2d_sleep_wake.c): 12 boxes of
 // 0.8 x 0.8 in 3 layers of 4, each layer half a body over, dropped 0.2 above the bottom wall of a 12 x 8 world with
 // gravity 9.8 toward +y. The 2D step reads the frame's time, so it is set to the fixed step (and restored) to make the
-// run the same every time. With `matter`, each box is converted to a 2D matter entity of 0.1 cells (MatterEntity_Convert),
+// run the same every time. With `matter`, each box is converted to a 2D matter entity of 0.1 cells (MatterBody2d_Convert),
 // which the world collides by its cells' boxes. Logs as TimePile does, except that the contacts are the most any step
 // had (the pile is asleep and holds none at the end); the lowest centre is its height above the bottom wall.
 static void TimePile2d(bool matter)
@@ -1020,7 +1020,7 @@ static void TimePile2d(bool matter)
     }
     World2d *world = World_As2d(created_world);
     World_RefreshBoundsFromFrame(created_world);
-    const NewtonoidPrimitiveParams shape = {.dimensions = {0.8f, 0.8f}, .colour = {{200, 90, 60, 255}}};
+    const Body2dPrimitiveParams shape = {.dimensions = {0.8f, 0.8f}, .colour = {{200, 90, 60, 255}}};
     int total_boxes = 0;
     for (int n = 0; n < PILE_BODIES; n++)
     {
@@ -1028,12 +1028,12 @@ static void TimePile2d(bool matter)
         const int layer = n / 4;
         const float shift = (layer % 2) * 0.45f;
         const Vector2d at = {4.0f + ((float)(n % 4) * 0.9f) + shift, rows - 0.6f - ((float)layer * 1.0f)};
-        Newtonoid2d box = CreateNewtonoid2d_Primitive(SHAPE_RECTANGLE, shape, 10.0f, at, ZERO_VECTOR_2D, ZERO_VECTOR_2D);
-        Newtonoid_ConfigureMetadata(&box, ENTITY_ROLE_NEWTONOID, ENTITY_DEFAULT_COLLISION_ROLE_MASK, ENTITY_CAPABILITY_NONE,
+        Body2d box = Body2d_MakePrimitive(SHAPE_RECTANGLE, shape, 10.0f, at, ZERO_VECTOR_2D, ZERO_VECTOR_2D);
+        Body2d_ConfigureMetadata(&box, ENTITY_ROLE_BODY, ENTITY_DEFAULT_COLLISION_ROLE_MASK, ENTITY_CAPABILITY_NONE,
                                     ENTITY_CONSTRAINT_NONE, ENTITY_STATUS_FLAG_ALIVE, (ColourRgba){{30, 30, 40, 255}},
                                     (ColourRgba){{200, 90, 60, 255}});
         const EntityId id = World2d_AddBody(world, &box, world_id);
-        if (matter && id != INVALID_ENTITY_ID && MatterEntity_Convert(id, 0.1f))
+        if (matter && id != INVALID_ENTITY_ID && MatterBody2d_Convert(id, 0.1f))
         {
             // Count the collision boxes of its cells, as the 3D matter pile does.
             const MatterComponent *component = EntityRegistry_GetMatter(id);
@@ -1064,13 +1064,13 @@ static void TimePile2d(bool matter)
     frame_counter.delta_time = saved_delta;
     int asleep = 0;
     float lowest = INFINITY;
-    const Newtonoid2d *entities = (const Newtonoid2d *)world->objects.items;
-    for (int i = 0; i < world->objects.count; i++)
+    const Body2d *entities = (const Body2d *)world->bodies.items;
+    for (int i = 0; i < world->bodies.count; i++)
     {
         asleep += (entities[i].status_flags & ENTITY_STATUS_FLAG_SLEEPING) ? 1 : 0;
         lowest = fminf(lowest, rows - entities[i].anchor_position.y);
     }
-    PrintPileLine(matter ? "2D matter" : "2D boxes", world->objects.count, total_boxes, &timing, peak_contacts, asleep,
+    PrintPileLine(matter ? "2D matter" : "2D boxes", world->bodies.count, total_boxes, &timing, peak_contacts, asleep,
                   lowest);
     Universe_DeleteWorld(&G_Universe, world_id);
     EntityRegistry_ReleaseId(world_id); // The world's own id, which deleting the world does not release
@@ -1338,7 +1338,7 @@ static int FrameTest_IdsOf(const World *world, EntityId *out)
         return count;
     }
     const LArray *entities = World_Entities2d(world);
-    const Newtonoid2d *objects = (const Newtonoid2d *)entities->items;
+    const Body2d *objects = (const Body2d *)entities->items;
     for (int i = 0; i < (int)entities->count && count < FRAME_TEST_MAX_IDS; i++)
     {
         out[count++] = objects[i].id;
@@ -1382,19 +1382,19 @@ static bool FrameTest_StartCase(int index)
         params.line_colour = (ColourRgba){{40, 20, 10, 255}};
         Body3d body;
         g_frame_test.target = Body3d_Make(&params, &body) ? World3d_SpawnBody(World_As3d(world), &body) : INVALID_ENTITY_ID;
-        made = g_frame_test.target != INVALID_ENTITY_ID && MatterBody_Convert(g_frame_test.target, c->cell);
+        made = g_frame_test.target != INVALID_ENTITY_ID && MatterBody3d_Convert(g_frame_test.target, c->cell);
         snprintf(g_frame_test.name, sizeof g_frame_test.name, "3D block %dx%dx%d", (int)ceilf(c->size / c->cell - 1e-3f),
                  (int)ceilf(c->size / c->cell - 1e-3f), (int)ceilf(c->size * 0.5f / c->cell - 1e-3f));
     }
     else
     {
-        const NewtonoidPrimitiveParams shape = {.dimensions = {c->size, c->size}, .colour = {{200, 90, 60, 255}}};
-        Newtonoid2d plate = CreateNewtonoid2d_Primitive(SHAPE_RECTANGLE, shape, 100.0f, middle, ZERO_VECTOR_2D, ZERO_VECTOR_2D);
-        Newtonoid_ConfigureMetadata(&plate, ENTITY_ROLE_NEWTONOID, ENTITY_DEFAULT_COLLISION_ROLE_MASK, ENTITY_CAPABILITY_NONE,
+        const Body2dPrimitiveParams shape = {.dimensions = {c->size, c->size}, .colour = {{200, 90, 60, 255}}};
+        Body2d plate = Body2d_MakePrimitive(SHAPE_RECTANGLE, shape, 100.0f, middle, ZERO_VECTOR_2D, ZERO_VECTOR_2D);
+        Body2d_ConfigureMetadata(&plate, ENTITY_ROLE_BODY, ENTITY_DEFAULT_COLLISION_ROLE_MASK, ENTITY_CAPABILITY_NONE,
                                     ENTITY_CONSTRAINT_NONE, ENTITY_STATUS_FLAG_ALIVE | ENTITY_STATUS_DEFAULT_PRESENTATION,
                                     (ColourRgba){{40, 20, 10, 255}}, (ColourRgba){{200, 90, 60, 255}});
         g_frame_test.target = World2d_AddBody(World_As2d(world), &plate, world->grid_space.object.id);
-        made = g_frame_test.target != INVALID_ENTITY_ID && MatterEntity_Convert(g_frame_test.target, c->cell);
+        made = g_frame_test.target != INVALID_ENTITY_ID && MatterBody2d_Convert(g_frame_test.target, c->cell);
         snprintf(g_frame_test.name, sizeof g_frame_test.name, "2D plate %dx%d", (int)ceilf(c->size / c->cell - 1e-3f),
                  (int)ceilf(c->size / c->cell - 1e-3f));
     }
@@ -1415,7 +1415,7 @@ static bool FrameTest_TargetAt(World *world, Vector3d *out)
         }
         return body != NULL;
     }
-    const Newtonoid2d *entity = MatterEntity_Get(g_frame_test.target, NULL);
+    const Body2d *entity = MatterBody2d_Get(g_frame_test.target, NULL);
     if (entity)
     {
         *out = (Vector3d){entity->anchor_position.x, entity->anchor_position.y, entity->z};
@@ -1456,11 +1456,11 @@ static void FrameTest_Throw(World *world, int k)
         }
         return;
     }
-    const NewtonoidPrimitiveParams shape = {.dimensions = {0.25f, 0.25f}, .colour = {{220, 220, 230, 255}}};
-    Newtonoid2d box = CreateNewtonoid2d_Primitive(SHAPE_RECTANGLE, shape, 20.0f,
+    const Body2dPrimitiveParams shape = {.dimensions = {0.25f, 0.25f}, .colour = {{220, 220, 230, 255}}};
+    Body2d box = Body2d_MakePrimitive(SHAPE_RECTANGLE, shape, 20.0f,
                                                   (Vector2d){at.x + (side.x * reach), at.y + (side.y * reach)},
                                                   (Vector2d){-side.x * speed, -side.y * speed}, ZERO_VECTOR_2D);
-    Newtonoid_ConfigureMetadata(&box, ENTITY_ROLE_NEWTONOID, ENTITY_DEFAULT_COLLISION_ROLE_MASK, ENTITY_CAPABILITY_NONE,
+    Body2d_ConfigureMetadata(&box, ENTITY_ROLE_BODY, ENTITY_DEFAULT_COLLISION_ROLE_MASK, ENTITY_CAPABILITY_NONE,
                                 ENTITY_CONSTRAINT_NONE, ENTITY_STATUS_FLAG_ALIVE | ENTITY_STATUS_DEFAULT_PRESENTATION,
                                 (ColourRgba){{30, 30, 40, 255}}, (ColourRgba){{220, 220, 230, 255}});
     World2d_AddBody(World_As2d(world), &box, world->grid_space.object.id);
@@ -1505,17 +1505,17 @@ static bool FrameTest_SolidNear(const Body3d *body, const MatterGrid *grid, Vect
 // Check picking on the blasted object, straight after a blast, with the ray `down` onto the blast centre (`t_before`:
 // where it met the object before the blast, INFINITY for not at all). 3D: the ray must stop where its cells start (matter
 // touches the stop, a quarter cell short of it is not matter); a stop more than half a cell below t_before went
-// into the crater. 2D: the centre must no longer be on the entity (MatterEntity_HoldsPoint). Tallied for the phase's
+// into the crater. 2D: the centre must no longer be on the entity (MatterBody2d_HoldsPoint). Tallied for the phase's
 // log line.
 static void FrameTest_CheckPick(World *world, Ray3d down, float t_before)
 {
     if (world->kind != WORLD_KIND_3D)
     {
-        const Newtonoid2d *entity = MatterEntity_Get(g_frame_test.target, NULL);
+        const Body2d *entity = MatterBody2d_Get(g_frame_test.target, NULL);
         if (entity)
         {
             g_frame_test.picks++;
-            g_frame_test.picks_ok += !MatterEntity_HoldsPoint(entity, (Vector2d){down.origin.x, down.origin.y}) ? 1 : 0;
+            g_frame_test.picks_ok += !MatterBody2d_HoldsPoint(entity, (Vector2d){down.origin.x, down.origin.y}) ? 1 : 0;
         }
         else
         {

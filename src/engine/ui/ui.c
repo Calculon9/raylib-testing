@@ -5,7 +5,7 @@
 #include <stdarg.h> // UIHint_AppendSegment (variadic)
 #include <string.h> // strlen
 #include <float.h>
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "common/common.h"
 #include "ui/ui.h"
 #include "system/ui_system.h" // UIPalette toggle fills / surface colours + UIPalette_GetActive

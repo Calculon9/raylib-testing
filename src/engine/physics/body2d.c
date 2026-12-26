@@ -5,8 +5,8 @@
  **********************************************************************************************/
 
 #include "common/common.h"
-#include "physics/newtonoid.h"
-#include "math/cvectors.h"
+#include "physics/body2d.h"
+#include "math/cvectors2d.h"
 #include "math/affine_space_ops.h"
 
 //----------------------------------------------------------------------------------
@@ -19,22 +19,22 @@ static const float default_friction = 0.8f;
 #define SLEEP_LINEAR_SPEED 0.6f // (macro: C11 needs a constant expression for the squared value below)
 #define SLEEP_LINEAR_SPEED_SQ (SLEEP_LINEAR_SPEED * SLEEP_LINEAR_SPEED)
 static const float SLEEP_ANGULAR_SPEED = 0.45f;
-static const float TIME_TO_SLEEP = NEWTONOID_TIME_TO_SLEEP;
+static const float TIME_TO_SLEEP = BODY2D_TIME_TO_SLEEP;
 
 //----------------------------------------------------------------------------------
 // Module Functions Declaration (local)
 //----------------------------------------------------------------------------------
-static bool ValidateNewtonoidSurface(Surface2d surface);
+static bool ValidateBody2dSurface(Surface2d surface);
 static Surface2d CreateIsoscelesTriangleSurface(Vector2d dimensions);
 static Surface2d CreateArrowSurface(Vector2d dimensions, float requested_head_length);
-static Surface2d CreatePrimitiveSurface(ShapeType shape_type, NewtonoidPrimitiveParams primitive_params);
-static Newtonoid2d CreateNewtonoid2d_FromShape(ShapeBuildType build_type, int vertice_count,
+static Surface2d CreatePrimitiveSurface(ShapeType shape_type, Body2dPrimitiveParams primitive_params);
+static Body2d Body2d_MakeFromShape(ShapeBuildType build_type, int vertice_count,
                                                float min_radius, float max_radius,
                                                ColourRgba colour, float mass,
                                                Vector2d anchor_position, Vector2d velocity,
                                                Vector2d acceleration);
-static void ConfigureNewtonoidBase(Newtonoid2d *object);
-static bool BuildNewtonoid2d(Newtonoid2d *out_object, ShapeType shape_type,
+static void ConfigureBody2dBase(Body2d *object);
+static bool BuildBody2d(Body2d *out_object, ShapeType shape_type,
                              float mass, Vector2d anchor_position,
                              Vector2d velocity, Vector2d acceleration,
                              Surface2d surface);
@@ -43,8 +43,8 @@ static bool BuildNewtonoid2d(Newtonoid2d *out_object, ShapeType shape_type,
 // Entity Configuration
 //----------------------------------------------------------------------------------
 
-// Configure the metadata shared by all Newtonoid creation paths.
-void Newtonoid_ConfigureMetadata(Newtonoid2d *object, EntityRoleFlags roles,
+// Configure the metadata shared by all Body2d creation paths.
+void Body2d_ConfigureMetadata(Body2d *object, EntityRoleFlags roles,
                                  EntityRoleFlags collision_role_mask, EntityCapabilityFlags capabilities,
                                  EntityConstraintFlags constraints, EntityStatusFlags status_flags,
                                  ColourRgba line_colour, ColourRgba fill_colour)
@@ -64,10 +64,10 @@ void Newtonoid_ConfigureMetadata(Newtonoid2d *object, EntityRoleFlags roles,
    object->fill_colour = fill_colour;
 }
 
-// Configure the common metadata profile used by ordinary Newtonoid factories.
-static void ConfigureNewtonoidBase(Newtonoid2d *object)
+// Configure the common metadata profile used by ordinary Body2d factories.
+static void ConfigureBody2dBase(Body2d *object)
 {
-   Newtonoid_ConfigureMetadata(object, ENTITY_ROLE_NEWTONOID,
+   Body2d_ConfigureMetadata(object, ENTITY_ROLE_BODY,
                                ENTITY_DEFAULT_COLLISION_ROLE_MASK,
                                ENTITY_CAPABILITY_NONE, ENTITY_CONSTRAINT_NONE,
                                ENTITY_STATUS_FLAG_ALIVE,
@@ -75,7 +75,7 @@ static void ConfigureNewtonoidBase(Newtonoid2d *object)
 }
 
 // Put an entity to sleep and clear residual motion so the state is stable.
-void Newtonoid_Sleep(Newtonoid2d *entity)
+void Body2d_Sleep(Body2d *entity)
 {
    if (!entity)
    {
@@ -92,7 +92,7 @@ void Newtonoid_Sleep(Newtonoid2d *entity)
 }
 
 // Wake an entity and restart the quiet-period timer used by automatic sleeping.
-void Newtonoid_Wake(Newtonoid2d *entity)
+void Body2d_Wake(Body2d *entity)
 {
    if (!entity)
    {
@@ -105,7 +105,7 @@ void Newtonoid_Wake(Newtonoid2d *entity)
 }
 
 // Wake an entity without the WOKEN transition flag, so nothing resting on it is released.
-void Newtonoid_WakeQuiet(Newtonoid2d *entity)
+void Body2d_WakeQuiet(Body2d *entity)
 {
    if (!entity)
    {
@@ -117,9 +117,9 @@ void Newtonoid_WakeQuiet(Newtonoid2d *entity)
 }
 
 // Sleep-onset hold: keep an awake body's accrued quiet time but stop it falling asleep next step. The timer
-// is clamped to TIME_TO_SLEEP - 1.5 dt: the next Newtonoid_Integrate adds dt (still short of sleeping), and once the
+// is clamped to TIME_TO_SLEEP - 1.5 dt: the next Body2d_Integrate adds dt (still short of sleeping), and once the
 // hold is released the step after that adds another dt and crosses the threshold (no float edge case).
-void Newtonoid_HoldSleep(Newtonoid2d *entity, float dt)
+void Body2d_HoldSleep(Body2d *entity, float dt)
 {
    if (!entity || (entity->status_flags & ENTITY_STATUS_FLAG_SLEEPING))
    {
@@ -134,7 +134,7 @@ void Newtonoid_HoldSleep(Newtonoid2d *entity, float dt)
 }
 
 // Align an opted-in entity's rendered geometry with its current velocity vector.
-void Newtonoid_SyncOrientationToVelocity(Newtonoid2d *object)
+void Body2d_SyncOrientationToVelocity(Body2d *object)
 {
    if (!object || !(object->capabilities & ENTITY_CAPABILITY_VELOCITY_ALIGNED) ||
        VectorMagnitude_2d(object->velocity) <= 0.0001f)
@@ -143,12 +143,12 @@ void Newtonoid_SyncOrientationToVelocity(Newtonoid2d *object)
    }
 
    object->rotation = VectorRadians_2d(object->velocity);
-   Newtonoid_SyncRotation(object);
+   Body2d_SyncRotation(object);
 }
 
 // Configure the normal collision response coefficient while preventing invalid
 // material values from making the impulse solver add energy unexpectedly.
-void Newtonoid_ConfigureRestitution(Newtonoid2d *object, float restitution)
+void Body2d_ConfigureRestitution(Body2d *object, float restitution)
 {
    if (!object)
    {
@@ -171,7 +171,7 @@ void Newtonoid_ConfigureRestitution(Newtonoid2d *object, float restitution)
 
 // Configure the tangential collision response coefficient while preventing
 // invalid negative or NaN values from reversing the friction limit.
-void Newtonoid_ConfigureFriction(Newtonoid2d *object, float friction)
+void Body2d_ConfigureFriction(Body2d *object, float friction)
 {
    if (!object)
    {
@@ -209,7 +209,7 @@ static void ExpandBoxByLocalPoints(Matrix2x2 *box, Vector2d minimum, Vector2d ma
 }
 
 // Widen a world box to hold every collider piece at the object's current pose (slack as ExpandBoxByLocalPoints).
-static void ExpandBoxByColliderPieces(const Newtonoid2d *object, Matrix2x2 *box)
+static void ExpandBoxByColliderPieces(const Body2d *object, Matrix2x2 *box)
 {
    for (int index = 0; index < object->collider.piece_count; index++)
    {
@@ -233,7 +233,7 @@ static void ExpandBoxByColliderPieces(const Newtonoid2d *object, Matrix2x2 *box)
 // Moment of inertia the body turns with: its mass times the pieces' inertia per unit mass about the anchor (cached by
 // Collider2d_Rebuild, so this is cheap in the per-step path). Zero for a massless body. A collider that was never
 // fitted falls back to the outline's own inertia.
-static float CollisionInertia(const Newtonoid2d *object)
+static float CollisionInertia(const Body2d *object)
 {
    if (object->mass <= 0.0f)
    {
@@ -241,13 +241,13 @@ static float CollisionInertia(const Newtonoid2d *object)
    }
    if (object->collider.piece_count <= 0)
    {
-      return Newtonoid_MomentOfInertia(object->mass, (LArray *)&object->surface.surface_vectors);
+      return Body2d_MomentOfInertia(object->mass, (LArray *)&object->surface.surface_vectors);
    }
    return object->mass * object->collider.unit_inertia;
 }
 
 // Rebuild the cached bounds, centre, edge count, and inertia after local geometry changes.
-void Newtonoid_RebuildGeometry(Newtonoid2d *object)
+void Body2d_RebuildGeometry(Body2d *object)
 {
    if (!object || object->surface.surface_vectors.count == 0)
    {
@@ -281,7 +281,7 @@ void Newtonoid_RebuildGeometry(Newtonoid2d *object)
 }
 
 // Refresh the cached local coordinate basis after an object's rotation changes.
-void Newtonoid_SyncRotation(Newtonoid2d *object)
+void Body2d_SyncRotation(Body2d *object)
 {
    if (!object)
    {
@@ -298,7 +298,7 @@ void Newtonoid_SyncRotation(Newtonoid2d *object)
 // Shape Construction Helpers
 //----------------------------------------------------------------------------------
 
-static bool ValidateNewtonoidSurface(Surface2d surface)
+static bool ValidateBody2dSurface(Surface2d surface)
 {
    if (surface.surface_vectors.count >= 3 &&
        surface.surface_vectors.count <= MAX_SHAPE_VERTICES)
@@ -311,15 +311,15 @@ static bool ValidateNewtonoidSurface(Surface2d surface)
    return false;
 }
 
-// Build a Newtonoid from owned surface data and apply its generic physics
+// Build a Body2d from owned surface data and apply its generic physics
 // configuration. Release the surface on failure so shape factories cannot
 // leak geometry during validation or initialisation.
-static bool BuildNewtonoid2d(Newtonoid2d *out_object, ShapeType shape_type,
+static bool BuildBody2d(Body2d *out_object, ShapeType shape_type,
                              float mass, Vector2d anchor_position,
                              Vector2d velocity, Vector2d acceleration,
                              Surface2d surface)
 {
-   if (!out_object || !ValidateNewtonoidSurface(surface))
+   if (!out_object || !ValidateBody2dSurface(surface))
    {
       ClearLArray(&surface.surface_vectors);
       return false;
@@ -342,12 +342,12 @@ static bool BuildNewtonoid2d(Newtonoid2d *out_object, ShapeType shape_type,
    out_object->capabilities = ENTITY_CAPABILITY_NONE;
    out_object->constraints = ENTITY_CONSTRAINT_NONE;
    out_object->surface = surface;
-   Newtonoid_RebuildGeometry(out_object);
+   Body2d_RebuildGeometry(out_object);
    out_object->momentum.x = out_object->mass * out_object->velocity.x;
    out_object->momentum.y = out_object->mass * out_object->velocity.y;
-   Newtonoid_SyncRotation(out_object);
+   Body2d_SyncRotation(out_object);
    out_object->shape_type = shape_type;
-   ConfigureNewtonoidBase(out_object);
+   ConfigureBody2dBase(out_object);
 
    return true;
 }
@@ -415,7 +415,7 @@ static Surface2d CreateArrowSurface(Vector2d dimensions, float requested_head_le
 
 // Build the local surface for a primitive without applying entity metadata or physics state.
 static Surface2d CreatePrimitiveSurface(ShapeType shape_type,
-                                        NewtonoidPrimitiveParams primitive_params)
+                                        Body2dPrimitiveParams primitive_params)
 {
    Surface2d surface = {0};
    switch (shape_type)
@@ -449,8 +449,8 @@ static Surface2d CreatePrimitiveSurface(ShapeType shape_type,
    return surface;
 }
 
-// Builds surface vertices from shape parameters and creates a coloured Newtonoid.
-static Newtonoid2d CreateNewtonoid2d_FromShape(ShapeBuildType build_type, int vertice_count,
+// Builds surface vertices from shape parameters and creates a coloured Body2d.
+static Body2d Body2d_MakeFromShape(ShapeBuildType build_type, int vertice_count,
                                                float min_radius, float max_radius,
                                                ColourRgba colour, float mass,
                                                Vector2d anchor_position, Vector2d velocity,
@@ -466,8 +466,8 @@ static Newtonoid2d CreateNewtonoid2d_FromShape(ShapeBuildType build_type, int ve
       surface.surface_vectors = CreateVertices_Symmetric(vertice_count, max_radius, max_radius);
    }
 
-   Newtonoid2d newtOb = {0};
-   if (!BuildNewtonoid2d(&newtOb, SHAPE_POLYGON, mass, anchor_position,
+   Body2d newtOb = {0};
+   if (!BuildBody2d(&newtOb, SHAPE_POLYGON, mass, anchor_position,
                          velocity, acceleration, surface))
    {
       return newtOb;
@@ -480,76 +480,76 @@ static Newtonoid2d CreateNewtonoid2d_FromShape(ShapeBuildType build_type, int ve
 }
 
 //----------------------------------------------------------------------------------
-// Newtonoid Creation
+// Body2d Creation
 //----------------------------------------------------------------------------------
 
-Newtonoid2d Newtonoid_Make(float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration, Surface2d surface)
+Body2d Body2d_Make(float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration, Surface2d surface)
 {
-   Newtonoid2d newtonoid = {0};
-   BuildNewtonoid2d(&newtonoid, SHAPE_AUTO, mass, anchor_position, velocity,
+   Body2d body = {0};
+   BuildBody2d(&body, SHAPE_AUTO, mass, anchor_position, velocity,
                     acceleration, surface);
-   return newtonoid;
+   return body;
 }
 
-// Create a heap-owned Newtonoid directly so entity constructors avoid a struct copy.
-Newtonoid2d *Newtonoid_Create(float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration, Surface2d surface)
+// Create a heap-owned Body2d directly so entity constructors avoid a struct copy.
+Body2d *Body2d_Create(float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration, Surface2d surface)
 {
-   Newtonoid2d *newtonoid = AllocateBytes(sizeof(*newtonoid));
-   if (!newtonoid)
+   Body2d *body = AllocateBytes(sizeof(*body));
+   if (!body)
    {
-      LOG_ERROR("Failed to allocate memory for Newtonoid2d object.\n");
+      LOG_ERROR("Failed to allocate memory for Body2d object.\n");
       ClearLArray(&surface.surface_vectors);
       return NULL;
    }
-   // Reset the memory of the newly allocated Newtonoid2d structure.
-   MemorySet(newtonoid, 0, sizeof(*newtonoid));
-   if (!BuildNewtonoid2d(newtonoid, SHAPE_AUTO, mass, anchor_position,
+   // Reset the memory of the newly allocated Body2d structure.
+   MemorySet(body, 0, sizeof(*body));
+   if (!BuildBody2d(body, SHAPE_AUTO, mass, anchor_position,
                          velocity, acceleration, surface))
    {
-      Deallocate((void **)&newtonoid, sizeof(*newtonoid));
+      Deallocate((void **)&body, sizeof(*body));
       return NULL;
    }
 
-   return newtonoid;
+   return body;
 }
 
-Newtonoid2d CreateNewtonoid2d_Symmetric(int vertice_count, float radius, ColourRgba colour, float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration)
+Body2d Body2d_MakeSymmetric(int vertice_count, float radius, ColourRgba colour, float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration)
 {
-   return CreateNewtonoid2d_FromShape(SHAPE_BUILD_REGULAR, vertice_count, radius, radius,
+   return Body2d_MakeFromShape(SHAPE_BUILD_REGULAR, vertice_count, radius, radius,
                                       colour, mass, anchor_position, velocity, acceleration);
 }
 
-Newtonoid2d CreateNewtonoid2d_Irregular(int vertice_count, float min_radius, float max_radius, ColourRgba colour, float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration)
+Body2d Body2d_MakeIrregular(int vertice_count, float min_radius, float max_radius, ColourRgba colour, float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration)
 {
-   return CreateNewtonoid2d_FromShape(SHAPE_BUILD_IRREGULAR, vertice_count, min_radius, max_radius,
+   return Body2d_MakeFromShape(SHAPE_BUILD_IRREGULAR, vertice_count, min_radius, max_radius,
                                       colour, mass, anchor_position, velocity, acceleration);
 }
 
-// Create a fully initialised Newtonoid from a reusable primitive shape specification.
-Newtonoid2d CreateNewtonoid2d_Primitive(ShapeType shape_type,
-                                        NewtonoidPrimitiveParams primitive_params,
+// Create a fully initialised Body2d from a reusable primitive shape specification.
+Body2d Body2d_MakePrimitive(ShapeType shape_type,
+                                        Body2dPrimitiveParams primitive_params,
                                         float mass, Vector2d anchor_position,
                                         Vector2d velocity, Vector2d acceleration)
 {
-   Newtonoid2d empty_newtonoid = {0};
+   Body2d empty_body = {0};
 
    Surface2d surface = CreatePrimitiveSurface(shape_type, primitive_params);
    if (shape_type == SHAPE_AUTO || surface.surface_vectors.count < 3)
    {
       ClearLArray(&surface.surface_vectors);
-      return empty_newtonoid;
+      return empty_body;
    }
 
-   Newtonoid2d newtonoid = {0};
-   if (!BuildNewtonoid2d(&newtonoid, shape_type, mass, anchor_position,
+   Body2d body = {0};
+   if (!BuildBody2d(&body, shape_type, mass, anchor_position,
                          velocity, acceleration, surface))
    {
-      return empty_newtonoid;
+      return empty_body;
    }
 
-   newtonoid.line_colour = primitive_params.colour;
-   newtonoid.fill_colour = primitive_params.colour;
-   return newtonoid;
+   body.line_colour = primitive_params.colour;
+   body.fill_colour = primitive_params.colour;
+   return body;
 }
 
 //----------------------------------------------------------------------------------
@@ -557,9 +557,9 @@ Newtonoid2d CreateNewtonoid2d_Primitive(ShapeType shape_type,
 //----------------------------------------------------------------------------------
 
 // Recompute inverse_mass, inertia and inverse_inertia from mass, constraints and geometry. Touches no
-// velocity, momentum or sleep state, so it is safe for the scene loader to call on a sleeper (Newtonoid_Integrate
+// velocity, momentum or sleep state, so it is safe for the scene loader to call on a sleeper (Body2d_Integrate
 // never recomputes these for a sleeping body).
-void Newtonoid_RefreshMassProperties(Newtonoid2d *obj)
+void Body2d_RefreshMassProperties(Body2d *obj)
 {
    if (!obj)
    {
@@ -601,7 +601,7 @@ void Newtonoid_RefreshMassProperties(Newtonoid2d *obj)
 // same constant-acceleration step the planar motion uses: z += vz * dt - g dt^2 / 2, then vz -= g dt). Reaching the
 // ground clamps z to 0, stops the vertical motion and flags the body LANDED for this step. A body already on the ground
 // and not moving up does nothing. With g = 0 an airborne body keeps its vertical speed (it drifts).
-static void IntegrateHeight(Newtonoid2d *obj, float delta_time, float height_gravity)
+static void IntegrateHeight(Body2d *obj, float delta_time, float height_gravity)
 {
    const float gravity = height_gravity * obj->gravity_scale;
    if (obj->z <= 0.0f && obj->vz <= 0.0f)
@@ -621,7 +621,7 @@ static void IntegrateHeight(Newtonoid2d *obj, float delta_time, float height_gra
 }
 
 // Advance an object's linear and angular state for one simulation step.
-void Newtonoid_Integrate(Newtonoid2d *obj, float delta_time, float height_gravity)
+void Body2d_Integrate(Body2d *obj, float delta_time, float height_gravity)
 {
    if (!obj)
    {
@@ -636,7 +636,7 @@ void Newtonoid_Integrate(Newtonoid2d *obj, float delta_time, float height_gravit
    // below recomputes them from mass and geometry).
    if (obj->constraints & ENTITY_CONSTRAINT_STATIC)
    {
-      Newtonoid_RefreshMassProperties(obj);
+      Body2d_RefreshMassProperties(obj);
       obj->velocity = ZERO_VECTOR_2D;
       obj->momentum = ZERO_VECTOR_2D;
       obj->angular_velocity = 0.0f;
@@ -663,7 +663,7 @@ void Newtonoid_Integrate(Newtonoid2d *obj, float delta_time, float height_gravit
          return;
       }
 
-      Newtonoid_Wake(obj);
+      Body2d_Wake(obj);
    }
 
    // Check if under tolerances
@@ -674,7 +674,7 @@ void Newtonoid_Integrate(Newtonoid2d *obj, float delta_time, float height_gravit
       if (obj->sleep_timer >= TIME_TO_SLEEP)
       {
          // Put the object to sleep and zero out micro-movements
-         Newtonoid_Sleep(obj);
+         Body2d_Sleep(obj);
          LOG_INFO("----APPLYING SLEEP----");
          return;
       }
@@ -686,7 +686,7 @@ void Newtonoid_Integrate(Newtonoid2d *obj, float delta_time, float height_gravit
    }
 
    // Recalc inverses up front in case gameplay code mutated mass or bounds this frame
-   Newtonoid_RefreshMassProperties(obj);
+   Body2d_RefreshMassProperties(obj);
 
    if (position_locked)
    {
@@ -733,7 +733,7 @@ void Newtonoid_Integrate(Newtonoid2d *obj, float delta_time, float height_gravit
    obj->angular_velocity += obj->angular_acceleration * delta_time;
 
    // Matrix Sync Pass: Re-bake local coordinate framework
-   Newtonoid_SyncRotation(obj);
+   Body2d_SyncRotation(obj);
 
    // Reset accumulation registers for forces/forces of rotation
    obj->torque = 0.0f;
@@ -745,7 +745,7 @@ void Newtonoid_Integrate(Newtonoid2d *obj, float delta_time, float height_gravit
 
 // Computes the scalar 2D mass moment of inertia about the local origin, corresponding to the axis perpendicular to the polygon
 // I=∫r^2dm
-float Newtonoid_MomentOfInertia(float mass, LArray *surface_vectors)
+float Body2d_MomentOfInertia(float mass, LArray *surface_vectors)
 {
    if (mass <= 0.0f || surface_vectors->count < 3)
       return 0.0f;
@@ -786,7 +786,7 @@ float Newtonoid_MomentOfInertia(float mass, LArray *surface_vectors)
 }
 
 // A rotating body does not have the same velocity at every point. The velocity at a certain point (or radius) is calculated.
-Vector2d Newtonoid_VelocityAtPoint(const Newtonoid2d *body, Vector2d radius)
+Vector2d Body2d_VelocityAtPoint(const Body2d *body, Vector2d radius)
 {
    Vector2d rotational_velocity = {
        -body->angular_velocity * radius.y,
@@ -801,7 +801,7 @@ Vector2d Newtonoid_VelocityAtPoint(const Newtonoid2d *body, Vector2d radius)
 
 // Transforms the object's local surface vertices into its local space using its
 // cached rotation basis and anchor position. Writes at most max_vertices entries.
-void Newtonoid_TransformVertices(const Newtonoid2d *object, Vector2d *out_world_vertices, int max_vertices)
+void Body2d_TransformVertices(const Body2d *object, Vector2d *out_world_vertices, int max_vertices)
 {
    if (!object || !out_world_vertices || max_vertices <= 0)
    {
@@ -826,13 +826,13 @@ void Newtonoid_TransformVertices(const Newtonoid2d *object, Vector2d *out_world_
 
 // Assemble a derived coordinate frame for an object from its existing pose fields.
 // The returned Frame2d is a read-only VIEW -- nothing is cached on the object. Its basis is the
-// object's local axes (local_axis_x/y, kept in step with rotation by Newtonoid_SyncRotation), its
+// object's local axes (local_axis_x/y, kept in step with rotation by Body2d_SyncRotation), its
 // origin_in_parent is the anchor position (the object's origin in its owning world's local space),
 // and its local_min/local_max are the cached tight local AABB reconstructed from
-// local_geometry_center +/- half of bounds_size -- the same local bounds Newtonoid_RebuildGeometry
+// local_geometry_center +/- half of bounds_size -- the same local bounds Body2d_RebuildGeometry
 // caches. A NULL object yields a zeroed frame with an identity basis so transform helpers stay
 // well-defined.
-Frame2d Newtonoid_GetFrame(const Newtonoid2d *object)
+Frame2d Body2d_GetFrame(const Body2d *object)
 {
    if (!object)
    {
@@ -852,19 +852,19 @@ Frame2d Newtonoid_GetFrame(const Newtonoid2d *object)
        // Origin = the object's position in its owning world's local frame.
        .origin_in_parent = object->anchor_position,
        // Local bounds reconstructed as centre +/- half-extent; identical to the tight local
-       // AABB that Newtonoid_RebuildGeometry derived from surface.surface_vectors.
+       // AABB that Body2d_RebuildGeometry derived from surface.surface_vectors.
        .local_min = VectorDiff_2d(object->local_geometry_center, half_extent),
        .local_max = VectorSum_2d(object->local_geometry_center, half_extent)};
 }
 
 // Transform an object's surface, refresh its world-space AABB, and return it.
-Matrix2x2 Newtonoid_UpdateBounds(Newtonoid2d *object, Vector2d out_world_vertices[MAX_SHAPE_VERTICES])
+Matrix2x2 Body2d_UpdateBounds(Body2d *object, Vector2d out_world_vertices[MAX_SHAPE_VERTICES])
 {
    if (!object || !out_world_vertices)
       return (Matrix2x2){0};
 
    int vertex_count = (int)object->surface.surface_vectors.count;
-   Newtonoid_TransformVertices(object, out_world_vertices, MAX_SHAPE_VERTICES);
+   Body2d_TransformVertices(object, out_world_vertices, MAX_SHAPE_VERTICES);
    Matrix2x2 bounds = CalcAABBCoords_Tight(out_world_vertices, vertex_count, ZERO_VECTOR_2D);
    ExpandBoxByColliderPieces(object, &bounds);
    object->bounds_origin = bounds.col1;
@@ -874,7 +874,7 @@ Matrix2x2 Newtonoid_UpdateBounds(Newtonoid2d *object, Vector2d out_world_vertice
    return bounds;
 }
 // World AABB of the outline and the collider pieces at the current pose (see the header).
-Matrix2x2 Newtonoid_WorldExtent(const Newtonoid2d *object)
+Matrix2x2 Body2d_WorldExtent(const Body2d *object)
 {
    if (!object)
       return (Matrix2x2){0};
@@ -884,13 +884,13 @@ Matrix2x2 Newtonoid_WorldExtent(const Newtonoid2d *object)
       vertex_count = MAX_SHAPE_VERTICES;
    if (vertex_count == 0)
       return (Matrix2x2){object->anchor_position, object->anchor_position};
-   Newtonoid_TransformVertices(object, world_vertices, MAX_SHAPE_VERTICES);
+   Body2d_TransformVertices(object, world_vertices, MAX_SHAPE_VERTICES);
    Matrix2x2 extent = CalcAABBCoords_Tight(world_vertices, vertex_count, ZERO_VECTOR_2D);
    ExpandBoxByColliderPieces(object, &extent);
    return extent;
 }
 // Round a world box outward to whole cells (the corners CalcSnappedAABB_Vertices gives, as a box).
-Matrix2x2 Newtonoid_SnapExtent(Matrix2x2 world_extent)
+Matrix2x2 Body2d_SnapExtent(Matrix2x2 world_extent)
 {
    Vector2d corners[2] = {world_extent.col1, world_extent.col2};
    Vector2d snapped_corners[4] = {0};
@@ -898,9 +898,9 @@ Matrix2x2 Newtonoid_SnapExtent(Matrix2x2 world_extent)
    return CalcAABBCoords_Tight(snapped_corners, 4, ZERO_VECTOR_2D);
 }
 // The cells an entity covers: its world extent, snapped outward.
-Matrix2x2 Newtonoid_SnappedWorldExtent(const Newtonoid2d *object)
+Matrix2x2 Body2d_SnappedWorldExtent(const Body2d *object)
 {
-   return Newtonoid_SnapExtent(Newtonoid_WorldExtent(object));
+   return Body2d_SnapExtent(Body2d_WorldExtent(object));
 }
 
 //----------------------------------------------------------------------------------
@@ -908,19 +908,19 @@ Matrix2x2 Newtonoid_SnappedWorldExtent(const Newtonoid2d *object)
 //----------------------------------------------------------------------------------
 
 // Configure an entity to accept collisions with every defined entity role.
-// void Newtonoid_ConfigureUniversalCollisionMask(Newtonoid2d *object)
+// void Body2d_ConfigureUniversalCollisionMask(Body2d *object)
 // {
 //    if (!object)
 //    {
 //       return;
 //    }
 
-//    object->collision_role_mask = ENTITY_ROLE_WALL | ENTITY_ROLE_NEWTONOID |
+//    object->collision_role_mask = ENTITY_ROLE_WALL | ENTITY_ROLE_BODY |
 //                                  ENTITY_ROLE_PROJECTILE | ENTITY_ROLE_EFFECT |
 //                                  ENTITY_ROLE_CAMERA;
 // }
 
-// void RotateEntity(Newtonoid2d *entity, float radians)
+// void RotateEntity(Body2d *entity, float radians)
 // {
 //    // Update the entity's rotation angle
 //    entity->rotation += radians;
@@ -979,7 +979,7 @@ Matrix2x2 Newtonoid_SnappedWorldExtent(const Newtonoid2d *object)
 // }
 
 // Clamp an outline width into [0, OUTLINE_MAX_LINE_WIDTH]; a non-finite value (a bad file or field) gives the default.
-float Newtonoid_ClampLineWidth(float line_width)
+float Body2d_ClampLineWidth(float line_width)
 {
    if (!isfinite(line_width))
    {
@@ -988,8 +988,8 @@ float Newtonoid_ClampLineWidth(float line_width)
    return fminf(fmaxf(line_width, 0.0f), OUTLINE_MAX_LINE_WIDTH);
 }
 
-// Clamp an emissive brightness into [0, NEWTONOID_MAX_EMISSIVE]; a non-finite value (a bad file or field) gives 0 (off).
-float Newtonoid_ClampEmissive(float emissive)
+// Clamp an emissive brightness into [0, BODY2D_MAX_EMISSIVE]; a non-finite value (a bad file or field) gives 0 (off).
+float Body2d_ClampEmissive(float emissive)
 {
-   return isfinite(emissive) ? fminf(fmaxf(emissive, 0.0f), NEWTONOID_MAX_EMISSIVE) : 0.0f;
+   return isfinite(emissive) ? fminf(fmaxf(emissive, 0.0f), BODY2D_MAX_EMISSIVE) : 0.0f;
 }

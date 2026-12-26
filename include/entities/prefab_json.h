@@ -22,7 +22,7 @@ bool ReadPrefabFloat(const cJSON *value, double minimum, double maximum, float *
 // Read one named numeric member of a JSON object with the same range rules. Returns false when absent or invalid.
 bool ReadPrefabFloatMember(const cJSON *object, const char *name, double minimum, double maximum, float *out_value);
 
-// Map an array of role names ("wall", "newtonoid", "projectile", "effect", "camera") to role bits.
+// Map an array of role names ("wall", "body", "projectile", "effect", "camera") to role bits.
 // Returns false when the value is not an array of known role names.
 bool ReadEntityRoles(const cJSON *array, EntityRoleFlags *out_roles);
 
@@ -37,7 +37,7 @@ extern const size_t g_entity_capability_name_count;
 extern const FlagName g_entity_constraint_names[];
 extern const size_t g_entity_constraint_name_count;
 // The name tables and lookups below are defined in entities/entity_flag_names.c.
-// Look up one role name ("wall", "newtonoid", "projectile", "effect", "camera"). Returns true and the bit when known.
+// Look up one role name ("wall", "body", "projectile", "effect", "camera"). Returns true and the bit when known.
 bool EntityRoleFromName(const char *lower_name, EntityRoleFlags *out_bit);
 
 // Reverse direction (scene writer): write the canonical name of every bit set into out_names (at most capacity) and

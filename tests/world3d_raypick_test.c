@@ -74,13 +74,13 @@ void *EntityRegistry_GetComponent(EntityId id, EntityComponentType type)
     (void)type;
     return NULL;
 }
-void EntityLifecycle_ApplyAttachedComponent(Newtonoid2d *entity, EntityComponentType type, const void *data)
+void EntityLifecycle_ApplyAttachedComponent(Body2d *entity, EntityComponentType type, const void *data)
 {
     (void)entity;
     (void)type;
     (void)data;
 }
-void EntityLifecycle_ApplyDetachedComponent(Newtonoid2d *entity, EntityComponentType type)
+void EntityLifecycle_ApplyDetachedComponent(Body2d *entity, EntityComponentType type)
 {
     (void)entity;
     (void)type;

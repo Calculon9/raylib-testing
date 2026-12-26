@@ -2,7 +2,7 @@
 #define GEAR_ENTITY_H
 
 #include "entities/entity_id.h"
-#include "physics/newtonoid.h"
+#include "physics/body2d.h"
 
 /**********************************************************************************************
  *
@@ -11,7 +11,7 @@
  * Game-logic state for gear entities. A gear is a toothed rotating body that MESHES with
  * neighbouring gears and propagates rotation through the resulting gear train at a ratio
  * set by the engaged gears' tooth counts. Continuous rotation itself is stored in the base
- * body's Newtonoid2d.angular_velocity; this component holds the meshing/ratio state that
+ * body's Body2d.angular_velocity; this component holds the meshing/ratio state that
  * GearSystem_Update reads to detect engagement and synchronise driven gears.
  *
  * NOTE: tooth_count is the MESHING tooth count (gear-ratio maths), which is distinct from
@@ -69,7 +69,7 @@ typedef struct GearComponentParams
 } GearComponentParams;
 
 // Create an allocated gear entity from the supplied creation parameters.
-Newtonoid2d *GearEntity_Create(const Newtonoid2dParams *params);
+Body2d *GearEntity_Create(const Body2dParams *params);
 
 // Initialise runtime gear component state from prefab-configurable values. Returns false on
 // invalid params (non-positive tooth_count or module). Mirrors PortalComponent_Initialise.

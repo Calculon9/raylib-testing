@@ -1,4 +1,4 @@
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 
 // Sum all Vector2 in a contiguous array, return by value (Stack)
 Vector2d VectorSumArray_2d(Vector2d *array, size_t count)

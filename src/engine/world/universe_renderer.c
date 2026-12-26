@@ -5,7 +5,7 @@ UNIVERSE RENDERER MODULE
 **********************************************************************************************/
 #include "raylib.h"
 #include "common/common.h"
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "system/debug_overlay_system.h"
 #include "system/draw_primitives.h"
 #include "system/gfx2d.h"
@@ -186,7 +186,7 @@ static void DrawUniverseWorlds(Universe *u)
     Matrix3x3 universe_to_pixel_mtx = ResolveWorldToPixelMatrix(&u->root_world.base, &u->camera);
     SceneLight root_light = Lighting_ResolveForWorld(u, &u->root_world.base);
     root_light.shade_bands = PostFX_ActiveCelBands(); // Cel shading effect (0 = smooth)
-    DrawNewtonoids(&u->root_world.objects, universe_to_pixel_mtx, ResolveWorldHeightColumn(&u->root_world.base, &u->camera), &root_light);
+    DrawBodies2d(&u->root_world.bodies, universe_to_pixel_mtx, ResolveWorldHeightColumn(&u->root_world.base, &u->camera), &root_light);
     GeometryEditor_DrawHandles(&u->root_world.base, &u->camera);
     for (int i = 0; i < world_count; i++)
     {

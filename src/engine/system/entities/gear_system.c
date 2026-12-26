@@ -10,7 +10,7 @@
 #include "world/world.h"
 
 // Update all gear entities in a world each frame. Currently handles rotation via
-// generic Newtonoid2d physics updates. Extensible for future gear meshing and constraints.
+// generic Body2d physics updates. Extensible for future gear meshing and constraints.
 void GearSystem_Update(World2d *world)
 {
     if (!world)
@@ -19,10 +19,10 @@ void GearSystem_Update(World2d *world)
     }
 
     // Iterate all objects in the world and find gears by component query.
-    Newtonoid2d *objects = (Newtonoid2d *)world->objects.items;
-    for (int object_index = 0; object_index < world->objects.count; object_index++)
+    Body2d *objects = (Body2d *)world->bodies.items;
+    for (int object_index = 0; object_index < world->bodies.count; object_index++)
     {
-        Newtonoid2d *object = &objects[object_index];
+        Body2d *object = &objects[object_index];
         GearComponent *gear = EntityRegistry_GetGear(object->id);
         if (!gear)
         {

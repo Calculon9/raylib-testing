@@ -396,10 +396,10 @@ void PrepareContacts(World3d *w, const StaticWorld *world)
         // matter body's own values are first scaled by the surface of the cell the contact touches (its material's grip
         // and bounce; 1 and 1 for any other body), so an icy patch slips and a rubber one bounces.
         float grip_a, bounce_a, grip_b = 1.0f, bounce_b = 1.0f;
-        MatterBody_SurfaceAt(a, k->point, &grip_a, &bounce_a);
+        MatterBody3d_SurfaceAt(a, k->point, &grip_a, &bounce_a);
         if (b)
         {
-            MatterBody_SurfaceAt(b, k->point, &grip_b, &bounce_b);
+            MatterBody3d_SurfaceAt(b, k->point, &grip_b, &bounce_b);
         }
         float restitution = fminf(sqrtf((a->restitution * bounce_a) * (b ? b->restitution * bounce_b : world->restitution)),
                                   1.0f);
@@ -564,7 +564,7 @@ void SleepIslands(World3d *w, float dt)
     }
     for (int i = 0; i < count; i++)
     {
-        if (IsAwakeDynamic(w, i) && w->position_delta[IslandRoot(w->island, i)].x >= NEWTONOID_TIME_TO_SLEEP)
+        if (IsAwakeDynamic(w, i) && w->position_delta[IslandRoot(w->island, i)].x >= BODY2D_TIME_TO_SLEEP)
         {
             Body3d *body = &BODIES(w)[i];
             body->asleep = true;

@@ -27,8 +27,8 @@ void LauncherSystem_Update(World2d *world, float delta_time)
     {
         return;
     }
-    const Newtonoid2d *objects = (const Newtonoid2d *)world->objects.items;
-    for (int object_index = 0; object_index < world->objects.count; object_index++)
+    const Body2d *objects = (const Body2d *)world->bodies.items;
+    for (int object_index = 0; object_index < world->bodies.count; object_index++)
     {
         TickLauncherCooldown(objects[object_index].id, delta_time);
     }

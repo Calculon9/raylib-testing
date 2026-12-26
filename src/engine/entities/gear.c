@@ -3,7 +3,7 @@
 #include "entities/entity_registry.h"
 
 // Validate the tooth count required to generate a gear surface.
-static bool ValidateGearParams(const Newtonoid2dParams *params)
+static bool ValidateGearParams(const Body2dParams *params)
 {
     if (!Entity_ValidateDimensions(params))
     {
@@ -25,7 +25,7 @@ static bool ValidateGearParams(const Newtonoid2dParams *params)
 }
 
 // Create a gear entity and leave world registration to the caller.
-Newtonoid2d *GearEntity_Create(const Newtonoid2dParams *params)
+Body2d *GearEntity_Create(const Body2dParams *params)
 {
     if (!ValidateGearParams(params))
     {
@@ -35,7 +35,7 @@ Newtonoid2d *GearEntity_Create(const Newtonoid2dParams *params)
     Surface2d surface = {0};
     surface.surface_vectors = CreateVertices_Gear(
         params->vertice_count, params->width * 0.5f, params->height * 0.5f);
-    Newtonoid2d *entity = Newtonoid_Create(
+    Body2d *entity = Body2d_Create(
         params->mass, params->anchor_position, params->velocity,
         params->acceleration, surface);
     if (!entity)
@@ -44,8 +44,8 @@ Newtonoid2d *GearEntity_Create(const Newtonoid2dParams *params)
     }
 
     entity->shape_type = SHAPE_GEAR;
-    Newtonoid_ConfigureRestitution(entity, params->restitution);
-    Newtonoid_ConfigureFriction(entity, params->friction);
+    Body2d_ConfigureRestitution(entity, params->restitution);
+    Body2d_ConfigureFriction(entity, params->friction);
     return entity;
 }
 

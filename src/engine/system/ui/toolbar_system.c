@@ -30,12 +30,12 @@ input.
 #include "ui/binding.h"
 #include "entities/entity_registry.h"    // EntityRegistry_GetEntity / EntityRegistry_IsIdActive
 #include "entities/entity_flags.h"       // ENTITY_CONSTRAINT_PINNED
-#include "physics/newtonoid.h"           // Newtonoid2d / Newtonoid_Wake
+#include "physics/body2d.h"           // Body2d / Body2d_Wake
 #include "math/helpers.h"                // GetRandomFloat
 #include "physics/body3d.h"              // Body3d / Body3d_Wake (nudging a 3D body)
 #include "system/world_system.h" // WorldGridMode, world_grid_mode (the grid display setting)
 #include "world/world3d.h"               // World3d_GetBody
-#include "world/matter_body.h"           // MATTER_NUDGE_GRACE
+#include "world/matter_body3d.h"           // MATTER_NUDGE_GRACE
 #include "system/entities/matter_system.h" // MatterSystem_Exempt (a nudged body is not damaged)
 #include "system/graphics_settings.h"    // GraphicsSettings_Get (the Nudge strength)
 #include "system/ui/tool_options.h"      // ToolOptions_Open (the tool buttons' right-click)
@@ -83,7 +83,7 @@ static bool NudgeBody3d(EntityId id, float strength)
 // Apply one random-direction linear impulse to the entity, additively. Wakes a sleeping body
 // first (a sleeping body ignores small velocity changes), skips position-locked bodies (their
 // velocity/momentum are zeroed each physics step anyway), and keeps momentum consistent with the
-// new velocity for any same-frame reader (Newtonoid_Integrate recomputes momentum = mass * velocity next
+// new velocity for any same-frame reader (Body2d_Integrate recomputes momentum = mass * velocity next
 // step regardless). Linear only, no torque.
 void Toolbar_ApplyNudgeToEntity(EntityId id)
 {
@@ -96,7 +96,7 @@ void Toolbar_ApplyNudgeToEntity(EntityId id)
 
     // The strength is the Nudge tool's setting (right-click its button), the same speed change in 2D and 3D.
     const float strength = GraphicsSettings_Get()->tools[GRAPHICS_TOOL_NUDGE_STRENGTH];
-    Newtonoid2d *obj = EntityRegistry_GetEntity(id);
+    Body2d *obj = EntityRegistry_GetEntity(id);
     if (!obj)
     {
         NudgeBody3d(id, strength); // Not a 2D object: a 3D body, or nothing
@@ -112,14 +112,14 @@ void Toolbar_ApplyNudgeToEntity(EntityId id)
     Undo_NoteEdit(); // A nudge is undoable (the click's press snapshot)
 
     // Wake first so the impulse is not swallowed by the sleep threshold.
-    Newtonoid_Wake(obj);
+    Body2d_Wake(obj);
 
     // Random unit direction scaled by the Nudge strength, added on top of current velocity.
     float angle = GetRandomFloat(0.0f, 2.0f * PI);
     obj->velocity.x += cosf(angle) * strength;
     obj->velocity.y += sinf(angle) * strength;
 
-    // Keep momentum in step with the new velocity (mirrors Newtonoid_Integrate' momentum = mass * velocity
+    // Keep momentum in step with the new velocity (mirrors Body2d_Integrate' momentum = mass * velocity
     // and the drag path's same-frame consistency).
     obj->momentum.x = obj->mass * obj->velocity.x;
     obj->momentum.y = obj->mass * obj->velocity.y;
@@ -176,10 +176,10 @@ static bool Toolbar_ResolveOverlayName(const char *suffix, DebugOverlayId *out)
     if (!strcmp(suffix, "universe-grid-labels"))      { *out = DEBUG_UNIVERSE_GRID_LABELS; return true; }
     if (!strcmp(suffix, "ui-borders"))                { *out = DEBUG_UI_BORDERS;           return true; }
     // gizmo.* (object inspection overlays)
-    if (!strcmp(suffix, "object-axes"))               { *out = DEBUG_OBJECT_AXES;          return true; }
-    if (!strcmp(suffix, "object-hull"))               { *out = DEBUG_OBJECT_HULL;          return true; }
-    if (!strcmp(suffix, "object-aabb"))               { *out = DEBUG_OBJECT_AABB;          return true; }
-    if (!strcmp(suffix, "object-cells"))              { *out = DEBUG_OBJECT_CELLS;         return true; }
+    if (!strcmp(suffix, "object-axes"))               { *out = DEBUG_ENTITY_AXES;          return true; }
+    if (!strcmp(suffix, "object-hull"))               { *out = DEBUG_ENTITY_HULL;          return true; }
+    if (!strcmp(suffix, "object-aabb"))               { *out = DEBUG_ENTITY_AABB;          return true; }
+    if (!strcmp(suffix, "object-cells"))              { *out = DEBUG_ENTITY_CELLS;         return true; }
     if (!strcmp(suffix, "collisions"))                { *out = DEBUG_COLLISIONS;           return true; }
 
     return false; // Unrecognised overlay name
@@ -357,9 +357,9 @@ static const ToolbarToggleHint toolbar_toggle_hints[] = {
     { "toggle_world_grid_labels",    DEBUG_WORLD_GRID_LABELS },
     { "toggle_universe_grid_labels", DEBUG_UNIVERSE_GRID_LABELS },
     { "toggle_ui_borders",           DEBUG_UI_BORDERS },
-    { "toggle_object_axes",          DEBUG_OBJECT_AXES },
-    { "toggle_object_aabb",          DEBUG_OBJECT_AABB },
-    { "toggle_object_cells",         DEBUG_OBJECT_CELLS },
+    { "toggle_entity_axes",          DEBUG_ENTITY_AXES },
+    { "toggle_entity_aabb",          DEBUG_ENTITY_AABB },
+    { "toggle_entity_cells",         DEBUG_ENTITY_CELLS },
     { "toggle_collisions",           DEBUG_COLLISIONS },
 };
 
@@ -610,10 +610,10 @@ void InitToolbar(void)
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_world_grid_labels")))    b->on_draw = UIIcon_DrawWorldGridLabels;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_universe_grid_labels"))) b->on_draw = UIIcon_DrawUniverseGridLabels;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_ui_borders")))           b->on_draw = UIIcon_DrawUIBorders;
-    if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_axes")))          b->on_draw = UIIcon_DrawBodyAxes;
-    if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_hull")))          b->on_draw = UIIcon_DrawBodyHull;
-    if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_aabb")))          b->on_draw = UIIcon_DrawBodyAABB;
-    if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_cells")))         b->on_draw = UIIcon_DrawBodyCells;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_entity_axes")))          b->on_draw = UIIcon_DrawBodyAxes;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_entity_hull")))          b->on_draw = UIIcon_DrawBodyHull;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_entity_aabb")))          b->on_draw = UIIcon_DrawBodyAABB;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_entity_cells")))         b->on_draw = UIIcon_DrawBodyCells;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_collisions")))           b->on_draw = UIIcon_DrawCollisions;
 
     // Independent geometry-edit toggle: bound to the geometry-edit flag like the others.
@@ -642,7 +642,7 @@ void InitToolbar(void)
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_world_grid")))    b->on_hint = Toolbar_HintWorldGrid;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_geometry_edit"))) b->on_hint = Toolbar_HintGeometryEdit;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_transform")))     b->on_hint = Toolbar_HintTransform;
-    if ((b = PanelShared_Find(root, "Toolbar", "toggle_object_hull")))   b->on_hint = Toolbar_HintColliderView;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_entity_hull")))   b->on_hint = Toolbar_HintColliderView;
 
     // 3) Final layout update over the host's valid coordinate space.
     UpdateUISpace(toolbar->root, toolbar->seed_box);

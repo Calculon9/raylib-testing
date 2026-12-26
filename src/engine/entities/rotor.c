@@ -3,7 +3,7 @@
 #include "entities/entity_registry.h"
 
 // Validate the blade count required to generate a rotor surface.
-static bool ValidateRotorParams(const Newtonoid2dParams *params)
+static bool ValidateRotorParams(const Body2dParams *params)
 {
     if (!Entity_ValidateDimensions(params))
     {
@@ -22,7 +22,7 @@ static bool ValidateRotorParams(const Newtonoid2dParams *params)
 }
 
 // Create a rotor entity and leave world registration to the caller.
-Newtonoid2d *RotorEntity_Create(const Newtonoid2dParams *params)
+Body2d *RotorEntity_Create(const Body2dParams *params)
 {
     if (!ValidateRotorParams(params))
     {
@@ -32,7 +32,7 @@ Newtonoid2d *RotorEntity_Create(const Newtonoid2dParams *params)
     Surface2d surface = {0};
     surface.surface_vectors = CreateVertices_Rotor(
         params->vertice_count, params->width * 0.5f, params->height * 0.5f);
-    Newtonoid2d *entity = Newtonoid_Create(
+    Body2d *entity = Body2d_Create(
         params->mass, params->anchor_position, params->velocity,
         params->acceleration, surface);
     if (!entity)
@@ -43,9 +43,9 @@ Newtonoid2d *RotorEntity_Create(const Newtonoid2dParams *params)
     entity->shape_type = SHAPE_ROTOR;
     // The generic fit ran before the shape type was known: refit now so each blade is its own collider piece
     // (a rotor's outline is concave, and bodies can enter the gaps between blades).
-    Newtonoid_RebuildGeometry(entity);
-    Newtonoid_ConfigureRestitution(entity, params->restitution);
-    Newtonoid_ConfigureFriction(entity, params->friction);
+    Body2d_RebuildGeometry(entity);
+    Body2d_ConfigureRestitution(entity, params->restitution);
+    Body2d_ConfigureFriction(entity, params->friction);
     return entity;
 }
 

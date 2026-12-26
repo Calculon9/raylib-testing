@@ -185,14 +185,14 @@ static bool ReadPrefabPositiveInt(const cJSON *object, const char *name, int *ou
 }
 
 // Parse physics parameters.
-static bool ParsePhysicsComponent(const cJSON *physics, Newtonoid2dParams *out_physics)
+static bool ParsePhysicsComponent(const cJSON *physics, Body2dParams *out_physics)
 {
 	if (!cJSON_IsObject(physics) || !out_physics)
 	{
 		return false;
 	}
 
-	Newtonoid2dParams result = {0};
+	Body2dParams result = {0};
 	result.shape_type = SHAPE_AUTO;
 	// Default to a 4-vertex box: with SHAPE_AUTO, a vertice_count of 4 resolves to SHAPE_SQUARE
 	// (a proper width x height rectangle), which is a far less surprising baseline collider for a
@@ -890,7 +890,7 @@ static bool ReadFlagNameArray(const cJSON *array, const FlagName *names, size_t 
 }
 
 // Parse the optional top-level "flags" block into the entity metadata overrides:
-//   "roles"        replaces the default role set ("newtonoid")             - array of role names
+//   "roles"        replaces the default role set ("body")             - array of role names
 //   "collides_with" replaces the default collision mask                    - array of role names
 //   "capabilities"  added to the entity's capabilities                     - damageable, sensor, ...
 //   "constraints"   added to the entity's constraints                      - pinned, static, ...
@@ -1014,13 +1014,13 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 	}
 
 	// Optional top-level "emissive": how brightly the body glows whatever the light (0 = lit as usual, 1 = its own
-	// colours, up to NEWTONOID_MAX_EMISSIVE). Absent keeps it lit; any other value rejects the prefab.
+	// colours, up to BODY2D_MAX_EMISSIVE). Absent keeps it lit; any other value rejects the prefab.
 	if (cJSON_GetObjectItemCaseSensitive(root, "emissive"))
 	{
-		if (!ReadPrefabFloatMember(root, "emissive", 0.0, NEWTONOID_MAX_EMISSIVE, &params.physics.emissive))
+		if (!ReadPrefabFloatMember(root, "emissive", 0.0, BODY2D_MAX_EMISSIVE, &params.physics.emissive))
 		{
 			LOG_WARN("Prefab '%s': emissive must be a number from 0 to %.0f; prefab rejected.\n", prefab_id->valuestring,
-					 (double)NEWTONOID_MAX_EMISSIVE);
+					 (double)BODY2D_MAX_EMISSIVE);
 			return false;
 		}
 		params.physics.has_emissive = true;

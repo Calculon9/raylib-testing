@@ -11,7 +11,7 @@ UNIVERSE MODULE
 #include "world/world_growth.h"
 #include "editor/geometry_editor.h"
 #include "system/systems.h"
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "math/affine_space_ops.h"
 #include "common/common.h"
 #include "camera/camera.h"
@@ -131,10 +131,10 @@ static void PopulateStarterBodies(World *world, int requested_count)
 
             float angle = GetRandomFloat(0.0f, 2 * PI);
             Vector2d velocity = {2.0f * cosf(angle), 2.0f * sinf(angle)};
-            Newtonoid2d object = CreateNewtonoid2d_Symmetric(
+            Body2d object = Body2d_MakeSymmetric(
                 6, 0.2f, (ColourRgba){155, 0, 0, 255}, 1.0f,
                 object_coords, velocity, ZERO_VECTOR_2D);
-            Newtonoid_ConfigureMetadata(&object, ENTITY_ROLE_NEWTONOID,
+            Body2d_ConfigureMetadata(&object, ENTITY_ROLE_BODY,
                                          ENTITY_DEFAULT_COLLISION_ROLE_MASK,
                                          ENTITY_CAPABILITY_NONE,
                                          ENTITY_CONSTRAINT_NONE,
@@ -142,10 +142,10 @@ static void PopulateStarterBodies(World *world, int requested_count)
                                          (ColourRgba){155, 0, 0, 255},
                                          (ColourRgba){155, 0, 0, 255});
             bool overlaps_existing = false;
-            Newtonoid2d *existing_objects = world_2d ? (Newtonoid2d *)world_2d->objects.items : NULL;
-            for (size_t existing_index = 0; world_2d && existing_index < world_2d->objects.count; existing_index++)
+            Body2d *existing_objects = world_2d ? (Body2d *)world_2d->bodies.items : NULL;
+            for (size_t existing_index = 0; world_2d && existing_index < world_2d->bodies.count; existing_index++)
             {
-                Newtonoid2d *existing = &existing_objects[existing_index];
+                Body2d *existing = &existing_objects[existing_index];
                 if ((existing->roles & ENTITY_ROLE_EFFECT) == 0 &&
                     World2d_CheckCollisionAabb(object, *existing))
                 {
@@ -230,13 +230,13 @@ void Universe_Init(Universe *u, Vector2d default_spawn, Vector2d default_new_wor
     u->next_basis_u = (Vector2d){1.0f, 0.0f};
     u->next_basis_v = (Vector2d){0.0f, 1.0f};
     u->next_gravity = default_gravity;
-    u->next_height_gravity = NEWTONOID_HEIGHT_GRAVITY; // A new 2D world falls at the standard height gravity unless edited
+    u->next_height_gravity = BODY2D_HEIGHT_GRAVITY; // A new 2D world falls at the standard height gravity unless edited
     u->next_object_count = 0;
     u->next_kind = WORLD_KIND_2D;
     u->next_origin_z = WORLD3D_ORIGIN_Z_DEFAULT;
     u->next_scale_z = WORLD3D_SCALE_Z_DEFAULT;
     // A new 3D world falls straight down (z = -height gravity); the 2D chip's plane gravity is not its y.
-    u->next_gravity3 = (Vector3d){WORLD3D_GRAVITY_X_DEFAULT, 0.0f, -NEWTONOID_HEIGHT_GRAVITY};
+    u->next_gravity3 = (Vector3d){WORLD3D_GRAVITY_X_DEFAULT, 0.0f, -BODY2D_HEIGHT_GRAVITY};
 
     // Default step: 15 % of the coord-space extent so successive spaces are offset but visible.
     u->spawn_step.x = (default_new_world_resolution.x > 0.0f) ? default_new_world_resolution.x * 0.15f : 5.0f;
@@ -622,10 +622,10 @@ static bool ValidateFootprintInParent(const Universe *u, const World *parent, En
     if (check_entities)
     {
         const LArray *parent_entities = World_Entities2d(parent);
-    const Newtonoid2d *objects = (const Newtonoid2d *)parent_entities->items;
+    const Body2d *objects = (const Body2d *)parent_entities->items;
         for (size_t i = 0; objects && i < parent_entities->count; i++)
         {
-            const Newtonoid2d *entity = &objects[i];
+            const Body2d *entity = &objects[i];
             if (!(entity->status_flags & ENTITY_STATUS_FLAG_ALIVE) || (entity->roles & ENTITY_ROLE_EFFECT))
             {
                 continue;
@@ -831,11 +831,11 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
     {
         // Place marker in world-local space; world placement is applied by world transforms.
         Vector2d cam_local_coords = {0.5f, 0.5f};
-        Newtonoid2d cam = CreateNewtonoid2d_Symmetric(24, 0.45f, camera_marker_colour, 1.0f,
+        Body2d cam = Body2d_MakeSymmetric(24, 0.45f, camera_marker_colour, 1.0f,
                                                       cam_local_coords, ZERO_VECTOR_2D, ZERO_VECTOR_2D);
 
         // Camera markers are visual-only entities and therefore do not participate in collisions.
-        Newtonoid_ConfigureMetadata(&cam, ENTITY_ROLE_CAMERA | ENTITY_ROLE_EFFECT, ENTITY_ROLE_NONE,
+        Body2d_ConfigureMetadata(&cam, ENTITY_ROLE_CAMERA | ENTITY_ROLE_EFFECT, ENTITY_ROLE_NONE,
                                     ENTITY_CAPABILITY_NONE, ENTITY_CONSTRAINT_NONE,
                                     ENTITY_STATUS_FLAG_ALIVE, camera_marker_colour,
                                     camera_marker_colour);
@@ -1235,7 +1235,7 @@ bool Universe_TrimWorldToPresentCells(Universe *u, EntityId world_id, int delete
     // to this world's grid object. Centres already outside the old grid are skipped (the trim cannot make
     // them any more outside).
     const LArray *world_entities = World_Entities2d(world);
-    const Newtonoid2d *objects = (const Newtonoid2d *)world_entities->items;
+    const Body2d *objects = (const Body2d *)world_entities->items;
     for (size_t i = 0; objects && i < world_entities->count; i++)
     {
         if (objects[i].parent_id != world->grid_space.object.id)
@@ -1811,7 +1811,7 @@ bool Universe_ReparentWorld(Universe *u, EntityId world_id, EntityId new_parent_
     return true;
 }
 
-Newtonoid2d *Universe_GetEntityByID(const Universe *u, EntityId entity_id, EntityId *world_id_out)
+Body2d *Universe_GetBody2d(const Universe *u, EntityId entity_id, EntityId *world_id_out)
 {
     if (!u)
     {
@@ -1826,7 +1826,7 @@ Newtonoid2d *Universe_GetEntityByID(const Universe *u, EntityId entity_id, Entit
     }
 
     // Retrieve the entity from the registry.
-    Newtonoid2d *entity = EntityRegistry_GetEntity(entity_id);
+    Body2d *entity = EntityRegistry_GetEntity(entity_id);
     if (!entity)
     {
         return NULL;
@@ -1840,14 +1840,14 @@ Newtonoid2d *Universe_GetEntityByID(const Universe *u, EntityId entity_id, Entit
     return entity;
 }
 
-// A live 2D entity (Universe_GetEntityByID), else a live 3D body (Universe_GetBody3d).
+// A live 2D entity (Universe_GetBody2d), else a live 3D body (Universe_GetBody3d).
 bool Universe_FindEntity(const Universe *u, EntityId entity_id, EntityId *world_id_out)
 {
     if (!u)
     {
         return false;
     }
-    if (Universe_GetEntityByID(u, entity_id, world_id_out))
+    if (Universe_GetBody2d(u, entity_id, world_id_out))
     {
         return true;
     }
@@ -1855,7 +1855,7 @@ bool Universe_FindEntity(const Universe *u, EntityId entity_id, EntityId *world_
 }
 
 // Confirm both entity identity and the world that currently owns the entity.
-bool Universe_IsEntityOwnedByWorld(const Universe *u, const World *world, const Newtonoid2d *entity)
+bool Universe_IsEntityOwnedByWorld(const Universe *u, const World *world, const Body2d *entity)
 {
     if (!u || !world || !entity)
     {

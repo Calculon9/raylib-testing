@@ -5,7 +5,7 @@
  **********************************************************************************************/
 #include "system/entities/ancestry.h"
 #include "entities/entity_registry.h"
-#include "physics/newtonoid.h"
+#include "physics/body2d.h"
 #include "world/world.h"   // World (a 3D body's owning world and its id)
 #include "world/world3d.h" // World3d_GetBody (a 3D body's owning world)
 
@@ -24,12 +24,12 @@ AncestryNodeKind Ancestry_GetKind(EntityId id)
         return ANCESTRY_KIND_INVALID;
     }
 
-    // A 3D body is not a Newtonoid2d, so it is recognised by its world's body lookup first.
+    // A 3D body is not a Body2d, so it is recognised by its world's body lookup first.
     if (World3d_GetBody(id, NULL))
     {
         return ANCESTRY_KIND_BODY3D;
     }
-    // Worlds and plain entities both resolve to a Newtonoid2d body, so the WorldComponent
+    // Worlds and plain entities both resolve to a Body2d body, so the WorldComponent
     // presence tag is the discriminator. Check it before assuming "entity".
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_WORLD))
     {
@@ -53,7 +53,7 @@ EntityId Ancestry_GetParent(EntityId id)
         return owner_world->base.grid_space.object.id;
     }
 
-    Newtonoid2d *body = EntityRegistry_GetEntity(id);
+    Body2d *body = EntityRegistry_GetEntity(id);
     if (!body)
     {
         return INVALID_ENTITY_ID;

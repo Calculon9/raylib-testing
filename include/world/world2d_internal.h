@@ -22,15 +22,15 @@ void World2d_Destroy(World2d *world);
 // Entity storage and lookup helpers
 // Release entity-owned nested surface data and entity arrays for a world.
 void World2d_FreeBodies(World2d *world);
-EntityId World2d_RegisterBody(World2d *world, Newtonoid2d *entity);
+EntityId World2d_RegisterBody(World2d *world, Body2d *entity);
 // Scene-restore add: no quiet wake, no absent-cell refusal (see world2d_entities.c).
-EntityId World2d_AddBodyRestore(World2d *world, Newtonoid2d *object, EntityId parent_id);
+EntityId World2d_AddBodyRestore(World2d *world, Body2d *object, EntityId parent_id);
 void World2d_DeregisterBody(World2d *world, EntityId object_id);
-void World2d_StickBody(World2d *world, Newtonoid2d *child, Newtonoid2d *parent);
+void World2d_StickBody(World2d *world, Body2d *child, Body2d *parent);
 void World2d_SetBodyFlag(World2d *world, EntityId object_id, int flag_to_update);
 void World2d_ClearBodyFlag(World2d *world, EntityId object_id, int flag_to_update);
 // The 2D body `entity_id` of `world`, or NULL when it is not one of that world's bodies (the 2D twin of World3d_GetBody).
-Newtonoid2d *World2d_GetBody(World2d *world, EntityId entity_id);
+Body2d *World2d_GetBody(World2d *world, EntityId entity_id);
 
 
 // Scheduled world command helpers
@@ -41,15 +41,15 @@ void RunScheduledWorldCmds(LArray *scheduled_cmds, World2d *world);
 
 // Physics / collision helpers
 // Return whether an entity is eligible for broad-phase spatial-map occupancy.
-bool EntityIsEligbleForSpatialMap(const Newtonoid2d *entity);
+bool EntityIsEligbleForSpatialMap(const Body2d *entity);
 void World2d_PhysicsJob(void *context, int start, int end);
-void MapEntityToASpace(Space2d *space, Newtonoid2d *object, Matrix2x2 snapped_aabb_box, CellOccupancy *occupancy);
-void RemapEntityInASpace(Space2d *space, Newtonoid2d *object, Matrix2x2 previous_snapped_aabb_box, CellOccupancy *occupancy);
+void MapEntityToASpace(Space2d *space, Body2d *object, Matrix2x2 snapped_aabb_box, CellOccupancy *occupancy);
+void RemapEntityInASpace(Space2d *space, Body2d *object, Matrix2x2 previous_snapped_aabb_box, CellOccupancy *occupancy);
 void RefreshWorldSpatialMap(World2d *world);
-CollisionResult_SAT World2d_CheckCollisionSat(Newtonoid2d *a, Newtonoid2d *b);
-bool World2d_CheckCollisionAabb(Newtonoid2d a, Newtonoid2d b);
+CollisionResult_SAT World2d_CheckCollisionSat(Body2d *a, Body2d *b);
+bool World2d_CheckCollisionAabb(Body2d a, Body2d b);
 // SAT proximity test: true if the shapes overlap or are within `margin` of touching (support-lost confirmation).
-bool World2d_CheckAdjacencySat(Newtonoid2d *a, Newtonoid2d *b, float margin);
+bool World2d_CheckAdjacencySat(Body2d *a, Body2d *b, float margin);
 // Find the vertex with the minimum (or maximum) projection along an axis.
 Vector2d FindDeepestVertex(Vector2d *vertices, size_t count, Vector2d axis, bool find_minimum);
 // Longest physics step (seconds) any world simulates in one frame. Clamping prevents entities
@@ -59,18 +59,18 @@ Vector2d FindDeepestVertex(Vector2d *vertices, size_t count, Vector2d axis, bool
 // DETECT half of a pair: gates, SAT, sensor callback, projectile hit queue, collision marker, and one cached contact.
 bool World2d_DetectPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, int cell_i, FlatMapInt *resolved_collisions, LArray *scheduled_world_cmds);
 // Combined material coefficients (geometric mean, clamped); shared by the pair, container and solid-cell detectors.
-float CalcCollisionRestitution(const Newtonoid2d *a, const Newtonoid2d *b);
-float CalcCollisionFriction(const Newtonoid2d *a, const Newtonoid2d *b);
+float CalcCollisionRestitution(const Body2d *a, const Body2d *b);
+float CalcCollisionFriction(const Body2d *a, const Body2d *b);
 
 // Contact solver glue (world2d_contacts.c)
 // Write one cached pair contact from a SAT result (canonical slot order, bodies gathered on first touch).
-void World2d_EmitPairContact(World2d *world, Newtonoid2d *a, Newtonoid2d *b, const CollisionResult_SAT *result);
+void World2d_EmitPairContact(World2d *world, Body2d *a, Body2d *b, const CollisionResult_SAT *result);
 // Cache one static contact (container wall or solid cell) for an entity: normal points from the entity into the wall.
 // aux = wall id (container) or cell index (solid cell). Material comes from the world's container body.
-void World2d_EmitStaticContact(World2d *world, Newtonoid2d *entity, ContactKind kind, uint32_t aux, Vector2d normal_to_wall,
+void World2d_EmitStaticContact(World2d *world, Body2d *entity, ContactKind kind, uint32_t aux, Vector2d normal_to_wall,
                        Vector2d contact_point, float depth);
 // Centre of the deepest support face of an entity against a wall (inward = wall to legal region).
-Vector2d StaticContactPoint(const Newtonoid2d *entity, const Vector2d *vertices, size_t count, Vector2d inward, float depth);
+Vector2d StaticContactPoint(const Body2d *entity, const Vector2d *vertices, size_t count, Vector2d inward, float depth);
 // DETECT the container walls for every eligible world-owned entity (static contacts, entity order).
 void World2d_DetectContainerContacts(World2d *world);
 // Centre-only safety net after the solve: move any escaped centre back inside the grid. No impulse.

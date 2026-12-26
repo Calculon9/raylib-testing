@@ -1,6 +1,6 @@
 # raylib-testing
 
-A C11 game and editor built on [raylib](https://www.raylib.com/) 5.5. It simulates a universe of nested worlds. Each world runs either a 2D physics engine (Newtonoid entities on a cell grid) or a 3D rigid-body engine, and either kind can be viewed in a 2D or a tilted 3D camera. It has an in-game editor with XML-defined UI panels, prefabs, components, matter (destructible cell bodies), post-processing and JSON scene saving.
+A C11 game and editor built on [raylib](https://www.raylib.com/) 5.5. It simulates a universe of nested worlds. Each world runs either a 2D physics engine (Body2d entities on a cell grid) or a 3D rigid-body engine, and either kind can be viewed in a 2D or a tilted 3D camera. It has an in-game editor with XML-defined UI panels, prefabs, components, matter (destructible cell bodies), post-processing and JSON scene saving.
 
 ## Build
 

@@ -7,7 +7,7 @@
 *   them. Defaults preserve the previous behaviour: all gizmos start disabled.
 *
 **********************************************************************************************/
-#include "world/object_gizmos.h"
+#include "world/entity_gizmos.h"
 
 #include "world/world.h"
 #include "world/world3d.h" // World3d_Events

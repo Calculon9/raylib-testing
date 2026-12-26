@@ -6,7 +6,7 @@
 #include "raylib.h"
 #include <math.h>   // fminf / roundf (slider values)
 #include <stdint.h>
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "camera/camera.h"
 #include "ui/binding.h" // Binding_ReadSource / Binding_WriteSink (slider values)
 #include "ui/ui_input.h"
@@ -597,15 +597,15 @@ void HandleBtnSubmitClick(UIElement *btn)
         // Enqueue a create-entity command instead of creating immediately
         if (G_UIState.entity_create_params)
         {
-            EnqueueCreateEntity(G_UIState.entity_create_params);
+            EnqueueCreateBody2d(G_UIState.entity_create_params);
         }
     } else if (action == BUTTON_ACTION_DELETE_ENTITY)
     {
         // Enqueue a delete-entity command instead of deleting immediately
-        EntityId selected_object_id = UIState_GetSelectedEntityId();
-        if (selected_object_id != INVALID_ENTITY_ID)
+        EntityId selected_entity_id = UIState_GetSelectedEntityId();
+        if (selected_entity_id != INVALID_ENTITY_ID)
         {
-            EnqueueDeleteEntity(selected_object_id);
+            EnqueueDeleteEntity(selected_entity_id);
         }
     }
     else if (action == BUTTON_ACTION_CREATE_WORLD)

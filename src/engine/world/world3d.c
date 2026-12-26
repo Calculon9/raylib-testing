@@ -211,9 +211,9 @@ Body3d *World3d_GetBody(EntityId id, World3d **out_world)
 // A stand-in 2D entity carrying the body's flags (and id), for the 2D component lifecycle to act on: the lifecycle only
 // reads and writes an entity's flags, its id and its spin, so running it on this and copying the flags back gives a
 // body exactly the flags a 2D entity would get.
-static Newtonoid2d LifecycleStandIn(const Body3d *body)
+static Body2d LifecycleStandIn(const Body3d *body)
 {
-    Newtonoid2d stand_in = {0};
+    Body2d stand_in = {0};
     stand_in.id = body->id;
     stand_in.roles = body->flags.roles;
     stand_in.collision_role_mask = body->flags.collision_role_mask;
@@ -224,7 +224,7 @@ static Newtonoid2d LifecycleStandIn(const Body3d *body)
 }
 
 // Copy the stand-in's flags back to the body and bring its native state in line (Body3d_ApplyFlags).
-static void TakeFlagsFromStandIn(Body3d *body, const Newtonoid2d *stand_in)
+static void TakeFlagsFromStandIn(Body3d *body, const Body2d *stand_in)
 {
     body->flags = (Body3dFlags){.roles = stand_in->roles,
                                 .collision_role_mask = stand_in->collision_role_mask,
@@ -242,7 +242,7 @@ void World3d_ApplyAttachedComponent(Body3d *body, EntityComponentType type, cons
     }
     // The 2D rules (EntityLifecycle_ApplyAttachedComponent): a portal makes it a SENSOR with NO_CONTACT_RESPONSE and no
     // collision mask, PINNED when it is locked; health makes it DAMAGEABLE.
-    Newtonoid2d stand_in = LifecycleStandIn(body);
+    Body2d stand_in = LifecycleStandIn(body);
     EntityLifecycle_ApplyAttachedComponent(&stand_in, type, component_data);
     TakeFlagsFromStandIn(body, &stand_in);
 }
@@ -254,7 +254,7 @@ void World3d_ApplyDetachedComponent(Body3d *body, EntityComponentType type)
         return;
     }
     // The 2D rules undone (EntityLifecycle_ApplyDetachedComponent); a body no longer held has its mass back.
-    Newtonoid2d stand_in = LifecycleStandIn(body);
+    Body2d stand_in = LifecycleStandIn(body);
     EntityLifecycle_ApplyDetachedComponent(&stand_in, type);
     TakeFlagsFromStandIn(body, &stand_in);
     Body3d_Wake(body);

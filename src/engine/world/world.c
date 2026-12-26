@@ -145,7 +145,7 @@ const LArray *World_Entities2d(const World *world)
 {
     static const LArray s_no_entities = {0}; // Never written: a 3D world holds no 2D entities
     const World2d *world_2d = World_AsConst2d(world);
-    return world_2d ? &world_2d->objects : &s_no_entities;
+    return world_2d ? &world_2d->bodies : &s_no_entities;
 }
 
 // Initialise the kind-neutral part of a new world: the grid, the world's own entity id (registered, tagged as a world
@@ -165,9 +165,9 @@ bool World_InitCommon(World *out_world, WorldKind kind, GridSpace2d space_obj, f
     // bounce than entities. Contact restitution is the geometric mean of both bodies, so a 0.9 entity
     // against a 0.4 wall bounces at about sqrt(0.9 * 0.4) = 0.6. That matches how bodies settled
     // before the iterative solver; the value stays user-editable per world in the state manager.
-    Newtonoid_ConfigureRestitution(&out_world->grid_space.object, WORLD_CONTAINER_DEFAULT_RESTITUTION);
+    Body2d_ConfigureRestitution(&out_world->grid_space.object, WORLD_CONTAINER_DEFAULT_RESTITUTION);
     out_world->gravity = gravity;
-    out_world->height_gravity = NEWTONOID_HEIGHT_GRAVITY; // Airborne bodies fall back down unless the world says otherwise
+    out_world->height_gravity = BODY2D_HEIGHT_GRAVITY; // Airborne bodies fall back down unless the world says otherwise
     out_world->universe = universe;
     out_world->flags = WORLD_FLAG_VISIBLE | WORLD_FLAG_DRAGGABLE;
     out_world->style_id = 0; // Inherit the parent's (or the global) render style
@@ -193,7 +193,7 @@ bool World_InitCommon(World *out_world, WorldKind kind, GridSpace2d space_obj, f
     // chain with INVALID_ENTITY_ID. A world hosted inside another world names that world instead
     // (parent_world_id); this field is the single source of truth for the world hierarchy. (A world
     // body's parent_id has no physics/render side effect: all parent_id consumers iterate
-    // world->objects, which never contains a world body.)
+    // world->bodies, which never contains a world body.)
     bool is_root_world = (out_world == &universe->root_world.base);
     out_world->grid_space.object.parent_id =
         is_root_world ? INVALID_ENTITY_ID

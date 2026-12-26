@@ -3,7 +3,7 @@
 
 #include <stdbool.h>
 
-#include "physics/newtonoid.h"
+#include "physics/body2d.h"
 
 typedef struct HealthComponent
 {
@@ -32,9 +32,9 @@ bool HealthComponent_IsValid(const HealthComponent *component);
 bool HealthComponent_ApplyDamage(HealthComponent *component, float damage);
 
 // Return whether an entity has health and is currently eligible to take damage.
-bool IsDamageable(const Newtonoid2d *entity);
+bool IsDamageable(const Body2d *entity);
 
 // Apply damage to an entity and return true when it is defeated.
-bool ApplyEntityDamage(Newtonoid2d *entity, float damage);
+bool ApplyEntityDamage(Body2d *entity, float damage);
 
 #endif

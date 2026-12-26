@@ -31,10 +31,10 @@ typedef enum
     CMD_TOGGLE_WORLD_GRID_LABELS,
     CMD_TOGGLE_UNIVERSE_GRID_LABELS,
     CMD_TOGGLE_UI_BORDERS,
-    CMD_TOGGLE_OBJECT_AXES,
-    CMD_TOGGLE_OBJECT_HULL,
-    CMD_TOGGLE_OBJECT_AABB,
-    CMD_TOGGLE_OBJECT_CELLS, // The matter cells of the selected matter bodies (GIZMO_CELLS)
+    CMD_TOGGLE_ENTITY_AXES,
+    CMD_TOGGLE_ENTITY_HULL,
+    CMD_TOGGLE_ENTITY_AABB,
+    CMD_TOGGLE_ENTITY_CELLS, // The matter cells of the selected matter bodies (GIZMO_CELLS)
     CMD_TOGGLE_COLLISIONS,
 
     // Tool-toolbar actions. These are NOT CMD_TOGGLE_* commands, so they are not intercepted by
@@ -179,7 +179,7 @@ bool CommandSystem_ResolveToggleOverlay(CommandType type, int *out_overlay_id);
 void ExecuteCommand(CommandType type, const void *data);
 
 // Enqueue a command for deferred processing (next frame)
-bool EnqueueCreateEntity(const EntityCreateParams *params);
+bool EnqueueCreateBody2d(const EntityCreateParams *params);
 bool EnqueueDeleteEntity(EntityId entity_id);
 bool EnqueueCreateWorld(void);
 // Enqueue deleting a nested world by id. Refuses INVALID_ENTITY_ID and the root world's id.
@@ -188,7 +188,7 @@ bool EnqueueDeleteWorld(EntityId world_id);
 // closest valid position. Refuses INVALID_ENTITY_ID ids and the root world as the moved world.
 bool EnqueueReparentWorld(EntityId world_id, EntityId new_parent_id, Matrix3x3 world_to_root);
 // Enqueue moving an entity between worlds identified by id. A world that no longer exists at drain time drops the move.
-bool EnqueueMoveEntity(EntityId entity_id, EntityId source_world_id,
+bool EnqueueMoveBody2d(EntityId entity_id, EntityId source_world_id,
                        EntityId destination_world_id, EntityId destination_parent_id,
                        Vector2d destination_coords, EntityRoleFlags original_collision_role_mask,
                        bool follow_selection);
@@ -197,7 +197,7 @@ bool EnqueueAttachComponent(EntityId entity_id, const EntityComponent *component
 // Enqueue detaching a component from an existing entity.
 bool EnqueueRemoveComponent(EntityId entity_id, EntityComponentType component_type);
 // Enqueue adding a body to the 3D world `world_id` (refused at drain time when the world is not 3D or the params are
-// invalid). False when the queue is full. A 2D entity enters a 3D world through EnqueueMoveEntity instead.
+// invalid). False when the queue is full. A 2D entity enters a 3D world through EnqueueMoveBody2d instead.
 bool EnqueueCreateBody3d(EntityId world_id, const Body3dParams *params);
 
 // Enqueue standing the catalogue body prefab `prefab_id` on the floor of the 3D world `world_id` at `floor_point` (dropped

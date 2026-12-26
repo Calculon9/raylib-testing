@@ -14,7 +14,7 @@ The rules moved here from the 3D matter body module unchanged, so a 3D body brea
 #include "common/log.h"
 #include "entities/entity_registry.h" // The matter component (the steps both kinds share)
 #include "memory/cmemory.h"       // TryAllocateBytes / Deallocate (the break's scratch arrays)
-#include "world/matter_body.h"    // The tuning (jaggedness, looseness, fragment sizes)
+#include "world/matter_body3d.h"    // The tuning (jaggedness, looseness, fragment sizes)
 #include "world/matter_debris.h"  // MATTER_MAX_PARTICLES
 
 // The face directions of a cell, in the order of MatterFace.direction (+x, -x, +y, -y, +z, -z).
@@ -353,7 +353,7 @@ static int SplitRegions(const MatterGrid *source, const int *labels, int label_c
     return keep;
 }
 
-// ---- Fragmentation (see world/matter_body.h) -----------------------------------------------------------------------
+// ---- Fragmentation (see world/matter_body3d.h) -----------------------------------------------------------------------
 
 // The x, y, z of cell `index` of `grid` (x fastest).
 static void CellCoords(const MatterGrid *grid, int index, int *x, int *y, int *z)
@@ -465,7 +465,7 @@ static int FragmentCells(const MatterGrid *grid, Vector3d centre, float radius, 
 }
 
 // Cut the removed matter `taken` into fragments for a break centred on `centre` with `radius`, by the substance and
-// `severity` (world/matter_body.h), labelled in `labels` (one per cell, 0 for dust); returns how many. At most
+// `severity` (world/matter_body3d.h), labelled in `labels` (one per cell, 0 for dust); returns how many. At most
 // `body_room` of them can become objects (FragmentCells stops once that and the particles are spent; the rest is dust).
 // Without scratch memory the matter's connected clumps are the fragments.
 static int FragmentRemoved(const MatterGrid *taken, const Substance *substance, Vector3d centre, float radius,

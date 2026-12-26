@@ -13,7 +13,7 @@ and all creation parameters for new worlds.
 #include "common/common.h"
 #include "input/pointer_input.h"
 #include "input/drag_interaction.h"
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "camera/camera.h"
 #include "world/world.h"
 #include "world/world2d.h"
@@ -217,14 +217,14 @@ bool Universe_ResolveWorldDrop(const Universe *u, EntityId world_id, Vector2d po
 bool Universe_ReparentWorld(Universe *u, EntityId world_id, EntityId new_parent_id, Matrix3x3 world_to_root);
 
 // Find an entity by universal ID and optionally return its owning world id.
-Newtonoid2d *Universe_GetEntityByID(const Universe *u, EntityId entity_id, EntityId *world_id_out);
+Body2d *Universe_GetBody2d(const Universe *u, EntityId entity_id, EntityId *world_id_out);
 // Whether entity_id names a live object: a 2D entity or a 3D body (both are entity ids with components), optionally
 // returning the id of the world holding it. The kind-neutral lookup for code that works on ids (selection, panels,
-// components); Universe_GetEntityByID and World3d_GetBody give the object's data.
+// components); Universe_GetBody2d and World3d_GetBody give the object's data.
 bool Universe_FindEntity(const Universe *u, EntityId entity_id, EntityId *world_id_out);
 // Check whether an entity pointer resolves to and is owned by the supplied world.
 bool Universe_IsEntityOwnedByWorld(const Universe *u, const World *world,
-                                   const Newtonoid2d *entity);
+                                   const Body2d *entity);
 World *Universe_GetWorldById(Universe *u, EntityId world_id);
 // The typed container of world `world_id`: the 2D container (the root world included) or the 3D container, or NULL
 // when the id is unknown or names a world of the other kind.

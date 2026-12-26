@@ -1,7 +1,7 @@
 #ifndef LIGHT_COMPONENT_H
 #define LIGHT_COMPONENT_H
 #include <stdbool.h>
-#include "math/cvectors.h" // Vector2d
+#include "math/cvectors2d.h" // Vector2d
 #include "colour/colour.h" // ColourRgba
 #include "entities/entity_id.h" // EntityId (the entity carrying a point light)
 

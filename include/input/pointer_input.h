@@ -7,7 +7,7 @@ POINTER INPUT MODULE
 #define POINTER_INPUT_H
 
 #include <stdbool.h>
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 
 //----------------------------------------------------------------------------------
 // Types and Structures Definition

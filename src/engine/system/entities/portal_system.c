@@ -26,7 +26,7 @@ typedef struct PortalPlace
 static bool PortalSystem_Locate(const Universe *universe, EntityId id, PortalPlace *out)
 {
     EntityId world_id = INVALID_ENTITY_ID;
-    const Newtonoid2d *entity = Universe_GetEntityByID(universe, id, &world_id);
+    const Body2d *entity = Universe_GetBody2d(universe, id, &world_id);
     if (entity)
     {
         *out = (PortalPlace){.world_id = world_id,
@@ -154,8 +154,8 @@ void PortalSystem_Update(World2d *world)
         return;
     }
 
-    Newtonoid2d *objects = (Newtonoid2d *)world->objects.items;
-    for (int object_index = 0; object_index < world->objects.count; object_index++)
+    Body2d *objects = (Body2d *)world->bodies.items;
+    for (int object_index = 0; object_index < world->bodies.count; object_index++)
     {
         PortalSystem_TickCooldown(EntityRegistry_GetPortal(objects[object_index].id));
     }
@@ -239,7 +239,7 @@ PortalTeleportResult PortalSystem_RequestTeleport(Universe *universe, EntityId p
         return PORTAL_TELEPORT_REJECTED;
     }
 
-    if (!EnqueueMoveEntity(entity_id, entrant.world_id,
+    if (!EnqueueMoveBody2d(entity_id, entrant.world_id,
                            destination.world_id,
                            destination.parent_id,
                            destination.position,

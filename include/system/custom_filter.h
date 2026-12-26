@@ -23,7 +23,7 @@ custom_filter_raylib.c is the only implementation file (the only one that includ
 #ifndef CUSTOM_FILTER_H
 #define CUSTOM_FILTER_H
 
-#include "math/cvectors.h" // Vector2d
+#include "math/cvectors2d.h" // Vector2d
 
 // Number of tuning values passed to the shader as uParams.
 #define CUSTOM_FILTER_PARAMS 4

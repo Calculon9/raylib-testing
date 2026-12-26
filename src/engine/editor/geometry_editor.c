@@ -22,7 +22,7 @@
 
 typedef struct
 {
-    Newtonoid2d *object;
+    Body2d *object;
     int vertex_index;
 } VertexHandleTarget;
 
@@ -51,23 +51,23 @@ static FootprintHandleTarget footprint_handle_target = {.body_id = INVALID_ENTIT
 // Pixel radius within which a press grabs a handle (both editors).
 #define GEOMETRY_EDITOR_HANDLE_RADIUS 10.0f
 
-// Whether the geometry editor acts on selected_object: the toolbar toggle is on and there is a selection.
-static bool GeometryEditor_IsEnabled(const Newtonoid2d *selected_object)
+// Whether the geometry editor acts on selected_body: the toolbar toggle is on and there is a selection.
+static bool GeometryEditor_IsEnabled(const Body2d *selected_body)
 {
     // Geometry editing is gated on the independent UIState flag (driven by the toolbar toggle)
     // AND a live selection: the editor only ever operates on the selected object, so a NULL
-    // selection can never be edited. selected_object is already existence-validated by
+    // selection can never be edited. selected_body is already existence-validated by
     // UIState_GetSelectedBody2d at the call sites, so a NULL check here is equivalent to (and far
     // cheaper than) a universe-wide entity scan.
-    // A 2D matter entity's outline and pieces are derived from its cells (world/matter_entity.h), so it has no handles.
-    return UIState_IsGeometryEditActive() && (selected_object != NULL) &&
-           !EntityRegistry_GetMatter(selected_object->id);
+    // A 2D matter entity's outline and pieces are derived from its cells (world/matter_body2d.h), so it has no handles.
+    return UIState_IsGeometryEditActive() && (selected_body != NULL) &&
+           !EntityRegistry_GetMatter(selected_body->id);
 }
 
-static void RefreshBodyGeometry(World2d *world, Newtonoid2d *object,
+static void RefreshBodyGeometry(World2d *world, Body2d *object,
                                   Matrix2x2 previous_box)
 {
-    Newtonoid_RebuildGeometry(object);
+    Body2d_RebuildGeometry(object);
 
     RemapEntityInASpace(&world->base.grid_space.space, object, previous_box,
                         &world->cell_occupancy);
@@ -75,12 +75,12 @@ static void RefreshBodyGeometry(World2d *world, Newtonoid2d *object,
 
 // The grid-snapped box `object` covers now: taken before its outline changes, so the space map can be moved off the
 // cells it used to cover (RemapEntityInASpace).
-static Matrix2x2 SnappedBoxOf(const Newtonoid2d *object)
+static Matrix2x2 SnappedBoxOf(const Body2d *object)
 {
-    return Newtonoid_SnappedWorldExtent(object); // The outline and the collider pieces, at the current pose
+    return Body2d_SnappedWorldExtent(object); // The outline and the collider pieces, at the current pose
 }
 
-bool GeometryEditor_ReshapeEntity(World2d *world, Newtonoid2d *object, const Vector2d *vertices, size_t count)
+bool GeometryEditor_ReshapeEntity(World2d *world, Body2d *object, const Vector2d *vertices, size_t count)
 {
     if (!GeometryEditor_ReshapeEntityAt(world, object, object ? object->anchor_position : ZERO_VECTOR_2D, NULL, vertices,
                                         count))
@@ -94,7 +94,7 @@ bool GeometryEditor_ReshapeEntity(World2d *world, Newtonoid2d *object, const Vec
     return true;
 }
 
-bool GeometryEditor_ReshapeEntityAt(World2d *world, Newtonoid2d *object, Vector2d anchor, const Collider2d *collider,
+bool GeometryEditor_ReshapeEntityAt(World2d *world, Body2d *object, Vector2d anchor, const Collider2d *collider,
                                     const Vector2d *vertices, size_t count)
 {
     if (!world || !object || !vertices || count < 3 || count > MAX_SHAPE_VERTICES ||
@@ -179,7 +179,7 @@ static bool DeletePressed(const InputFrame *input)
 
 // The 2D entity's vertex whose handle is under `pixel` (within the handle radius), or -1. The handles sit at the
 // anchor plus each vertex, as they are drawn.
-static int EntityVertexAt(World *world, const Newtonoid2d *object, Vector2d pixel)
+static int EntityVertexAt(World *world, const Body2d *object, Vector2d pixel)
 {
     const Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(world, &G_Universe.camera);
     const Vector2d *vertices = object->surface.surface_vectors.items;
@@ -196,7 +196,7 @@ static int EntityVertexAt(World *world, const Newtonoid2d *object, Vector2d pixe
 
 // The 2D entity's outline edge nearest `pixel` within the handle radius (the edge from vertex i to i + 1, wrapping),
 // or -1; *out_t is how far along it the pointer is.
-static int EntityEdgeAt(World *world, const Newtonoid2d *object, Vector2d pixel, float *out_t)
+static int EntityEdgeAt(World *world, const Body2d *object, Vector2d pixel, float *out_t)
 {
     const Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(world, &G_Universe.camera);
     const Vector2d *vertices = object->surface.surface_vectors.items;
@@ -220,7 +220,7 @@ static int EntityEdgeAt(World *world, const Newtonoid2d *object, Vector2d pixel,
 }
 
 // Grab 2D vertex `index` of `object` (the vertex drag takes it from here).
-static void CaptureEntityVertex(Newtonoid2d *object, int index)
+static void CaptureEntityVertex(Body2d *object, int index)
 {
     vertex_handle_target.object = object;
     vertex_handle_target.vertex_index = index;
@@ -229,7 +229,7 @@ static void CaptureEntityVertex(Newtonoid2d *object, int index)
 }
 
 // Remove vertex `index` of `object`'s outline (an outline keeps at least three). One undo step.
-static bool RemoveEntityVertex(World2d *world, Newtonoid2d *object, int index)
+static bool RemoveEntityVertex(World2d *world, Body2d *object, int index)
 {
     const int count = object->surface.surface_vectors.count;
     if (count <= 3 || index < 0 || index >= count)
@@ -252,7 +252,7 @@ static bool RemoveEntityVertex(World2d *world, Newtonoid2d *object, int index)
 
 // Add a vertex to `object`'s outline on edge `edge` (vertex edge to edge + 1), `t` of the way along, and grab it.
 // One undo step. False when the outline is full.
-static bool InsertEntityVertex(World2d *world, Newtonoid2d *object, int edge, float t)
+static bool InsertEntityVertex(World2d *world, Body2d *object, int edge, float t)
 {
     const int count = object->surface.surface_vectors.count;
     if (count >= MAX_SHAPE_VERTICES)
@@ -281,7 +281,7 @@ static bool InsertEntityVertex(World2d *world, Newtonoid2d *object, int edge, fl
     return true;
 }
 
-static bool GeometryEditor_TryBeginDrag(World2d *world, Vector2d pixel_coords, Newtonoid2d *object)
+static bool GeometryEditor_TryBeginDrag(World2d *world, Vector2d pixel_coords, Body2d *object)
 {
     if (!GeometryEditor_IsEnabled(object) ||
         object->surface.surface_vectors.count == 0)
@@ -304,10 +304,10 @@ static bool GeometryEditor_TryBeginDrag(World2d *world, Vector2d pixel_coords, N
     return true;
 }
 
-static bool GeometryEditor_UpdateDrag(World2d *world, Vector2d pixel_coords, Newtonoid2d *selected_object)
+static bool GeometryEditor_UpdateDrag(World2d *world, Vector2d pixel_coords, Body2d *selected_body)
 {
     DragInteractionState *drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
-    if (!GeometryEditor_IsEnabled(selected_object))
+    if (!GeometryEditor_IsEnabled(selected_body))
     {
         DragInteraction_ClearCapture(drag_ctx);
         return false;
@@ -320,8 +320,8 @@ static bool GeometryEditor_UpdateDrag(World2d *world, Vector2d pixel_coords, New
         return false;
     }
 
-    Newtonoid2d *object = vertex_handle_target.object;
-    if (!object || object != selected_object ||
+    Body2d *object = vertex_handle_target.object;
+    if (!object || object != selected_body ||
         vertex_handle_target.vertex_index < 0 ||
         (size_t)vertex_handle_target.vertex_index >= object->surface.surface_vectors.count)
     {
@@ -338,7 +338,7 @@ static bool GeometryEditor_UpdateDrag(World2d *world, Vector2d pixel_coords, New
     *vertex = VectorDiff_2d(local_coords, object->anchor_position);
 
     // Keep the local geometry centered on the anchor while preserving world-space vertex positions.
-    Newtonoid_RebuildGeometry(object);
+    Body2d_RebuildGeometry(object);
     Vector2d center_delta = VectorSum_2d(
         object->local_geometry_center,
         (Vector2d){-previous_geometry_center.x, -previous_geometry_center.y});
@@ -379,7 +379,7 @@ typedef struct
 static PieceHandleTarget piece_handle_target = {.entity_id = INVALID_ENTITY_ID, .piece = -1, .corner = -1};
 
 // The chosen piece of `entity` when the editor edits its corners (editing on, COLLIDER tab open, piece a POLYGON), or -1.
-static int ActivePolygonPiece(const Newtonoid2d *entity)
+static int ActivePolygonPiece(const Body2d *entity)
 {
     if (!GeometryEditor_IsEnabled(entity))
     {
@@ -390,13 +390,13 @@ static int ActivePolygonPiece(const Newtonoid2d *entity)
 }
 
 // The pieces' corners in the world (Collider2d_WorldPiece) into out[]; returns the count.
-static int PieceWorldCorners(const Newtonoid2d *entity, int piece, Vector2d out[COLLIDER2D_MAX_PIECE_POINTS])
+static int PieceWorldCorners(const Body2d *entity, int piece, Vector2d out[COLLIDER2D_MAX_PIECE_POINTS])
 {
     return Collider2d_WorldPiece(entity, piece, out, COLLIDER2D_MAX_PIECE_POINTS);
 }
 
 // The corner of polygon piece `piece` whose handle is under `pixel` (within the handle radius), or -1.
-static int PieceCornerAt(World *world, const Newtonoid2d *entity, int piece, Vector2d pixel)
+static int PieceCornerAt(World *world, const Body2d *entity, int piece, Vector2d pixel)
 {
     const Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(world, &G_Universe.camera);
     Vector2d corners[COLLIDER2D_MAX_PIECE_POINTS];
@@ -414,7 +414,7 @@ static int PieceCornerAt(World *world, const Newtonoid2d *entity, int piece, Vec
 
 // The edge (corner i to i + 1, wrapping) of polygon piece `piece` nearest `pixel` within the handle radius, or -1;
 // *out_t is how far along it the pointer is.
-static int PieceEdgeAt(World *world, const Newtonoid2d *entity, int piece, Vector2d pixel, float *out_t)
+static int PieceEdgeAt(World *world, const Body2d *entity, int piece, Vector2d pixel, float *out_t)
 {
     const Matrix3x3 world_to_pixel = ResolveWorldToPixelMatrix(world, &G_Universe.camera);
     Vector2d corners[COLLIDER2D_MAX_PIECE_POINTS];
@@ -437,7 +437,7 @@ static int PieceEdgeAt(World *world, const Newtonoid2d *entity, int piece, Vecto
 }
 
 // Grab corner `corner` of polygon piece `piece` of `entity` (the corner drag takes it from here).
-static void CapturePieceCorner(const Newtonoid2d *entity, int piece, int corner)
+static void CapturePieceCorner(const Body2d *entity, int piece, int corner)
 {
     piece_handle_target = (PieceHandleTarget){.entity_id = entity->id, .piece = piece, .corner = corner};
     DragInteraction_BeginCapture(DragInteraction_GetContext(DRAG_CONTEXT_GAME), DRAG_TARGET_VERTEX_HANDLE,
@@ -446,7 +446,7 @@ static void CapturePieceCorner(const Newtonoid2d *entity, int piece, int corner)
 
 // Move the grabbed corner under the pointer at `pixel`: the world point taken into the piece's own axes (the entity's
 // axes, minus the piece's offset, turned back by the piece's own turn).
-static void UpdatePieceCornerDrag(World *world, Vector2d pixel, Newtonoid2d *entity)
+static void UpdatePieceCornerDrag(World *world, Vector2d pixel, Body2d *entity)
 {
     const Piece2d *piece = &entity->collider.pieces[piece_handle_target.piece];
     const Vector2d local = VectorDiff_2d(
@@ -457,7 +457,7 @@ static void UpdatePieceCornerDrag(World *world, Vector2d pixel, Newtonoid2d *ent
 }
 
 // The editor's frame while it edits polygon piece `piece` of `entity` (see the section note above).
-static InputRouteResult UpdatePieceEditor(World *world, const InputFrame *input, Newtonoid2d *entity, int piece)
+static InputRouteResult UpdatePieceEditor(World *world, const InputFrame *input, Body2d *entity, int piece)
 {
     DragInteractionState *drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
     const Vector2d pixel = input->pointer_position;
@@ -1109,7 +1109,7 @@ InputRouteResult UpdateGeometryEditor(World *world, const InputFrame *input)
     }
 
     // Resolve the selection once per frame; every helper below reuses this instead of re-querying.
-    Newtonoid2d *selected_object = UIState_GetSelectedBody2d();
+    Body2d *selected_body = UIState_GetSelectedBody2d();
     DragInteractionState *drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
     Vector2d pixel_coords = input->pointer_position;
     bool log_input = (frame_counter.total_frames % 300u) == 0;
@@ -1117,7 +1117,7 @@ InputRouteResult UpdateGeometryEditor(World *world, const InputFrame *input)
     {
         LOG_INFO("Editor input begin: down=%d enabled=%d kind=%d target=%p capture=%d hold=%d mouse=(%.1f,%.1f)\n",
                  input->left_down,
-                 GeometryEditor_IsEnabled(selected_object),
+                 GeometryEditor_IsEnabled(selected_body),
                  drag_ctx->target_kind,
                  drag_ctx->target,
                  drag_ctx->has_capture,
@@ -1126,7 +1126,7 @@ InputRouteResult UpdateGeometryEditor(World *world, const InputFrame *input)
                  pixel_coords.y);
     }
 
-    if (!GeometryEditor_IsEnabled(selected_object))
+    if (!GeometryEditor_IsEnabled(selected_body))
     {
         if (drag_ctx->has_capture && drag_ctx->target_kind == DRAG_TARGET_VERTEX_HANDLE)
         {
@@ -1145,14 +1145,14 @@ InputRouteResult UpdateGeometryEditor(World *world, const InputFrame *input)
     }
 
     // COLLIDER tab open on a POLYGON piece: its corners are edited, not the outline (the look).
-    const int polygon_piece = ActivePolygonPiece(selected_object);
+    const int polygon_piece = ActivePolygonPiece(selected_body);
     if (polygon_piece >= 0)
     {
-        return UpdatePieceEditor(world, input, selected_object, polygon_piece);
+        return UpdatePieceEditor(world, input, selected_body, polygon_piece);
     }
     // COLLIDER tab open on a piece without corners (a box or circle): the editor edits whichever tab is open, so the
     // outline is left alone (its handles are not drawn either; resize the piece with its fields or the transform tool).
-    if (Collider2dFields_ActivePiece(selected_object) >= 0)
+    if (Collider2dFields_ActivePiece(selected_body) >= 0)
     {
         return INPUT_ROUTE_IGNORED;
     }
@@ -1166,7 +1166,7 @@ InputRouteResult UpdateGeometryEditor(World *world, const InputFrame *input)
 
     if (drag_ctx->has_capture && drag_ctx->target_kind == DRAG_TARGET_VERTEX_HANDLE)
     {
-        if (!input->left_released && !GeometryEditor_UpdateDrag(World_As2d(world), pixel_coords, selected_object))
+        if (!input->left_released && !GeometryEditor_UpdateDrag(World_As2d(world), pixel_coords, selected_body))
         {
             return INPUT_ROUTE_HANDLED;
         }
@@ -1184,10 +1184,10 @@ InputRouteResult UpdateGeometryEditor(World *world, const InputFrame *input)
     // Delete over a vertex's handle removes that vertex (and is kept from deleting the entity).
     if (DeletePressed(input))
     {
-        const int index = EntityVertexAt(world, selected_object, pixel_coords);
+        const int index = EntityVertexAt(world, selected_body, pixel_coords);
         if (index >= 0)
         {
-            RemoveEntityVertex(World_As2d(world), selected_object, index);
+            RemoveEntityVertex(World_As2d(world), selected_body, index);
             return INPUT_ROUTE_HANDLED;
         }
     }
@@ -1195,16 +1195,16 @@ InputRouteResult UpdateGeometryEditor(World *world, const InputFrame *input)
     if (input->left_pressed || (input->left_down && !drag_ctx->has_capture &&
                                 drag_ctx->pointer_state.left_button_hold_ticks == 1))
     {
-        bool captured = GeometryEditor_TryBeginDrag(World_As2d(world), pixel_coords, selected_object);
+        bool captured = GeometryEditor_TryBeginDrag(World_As2d(world), pixel_coords, selected_body);
         if (!captured)
         {
             // A press on an edge (off the handles) is the editor's, so a click just outside the outline does not
             // drop the selection; the second of a double-click adds a vertex there and grabs it.
             float t = 0.0f;
-            const int edge = EntityEdgeAt(world, selected_object, pixel_coords, &t);
+            const int edge = EntityEdgeAt(world, selected_body, pixel_coords, &t);
             if (edge >= 0)
             {
-                return (NoteEdgePress(pixel_coords) && InsertEntityVertex(World_As2d(world), selected_object, edge, t))
+                return (NoteEdgePress(pixel_coords) && InsertEntityVertex(World_As2d(world), selected_body, edge, t))
                            ? INPUT_ROUTE_CAPTURED
                            : INPUT_ROUTE_HANDLED;
             }
@@ -1232,7 +1232,7 @@ InputRouteResult UpdateGeometryEditor(World *world, const InputFrame *input)
     return INPUT_ROUTE_IGNORED;
 }
 
-bool GeometryEditor_ShowsWireframe(const Newtonoid2d *entity)
+bool GeometryEditor_ShowsWireframe(const Body2d *entity)
 {
     // Same gate as the vertex handles: editing on and this is the selection (the gate rejects a NULL entity).
     return GeometryEditor_IsEnabled(entity) &&
@@ -1241,7 +1241,7 @@ bool GeometryEditor_ShowsWireframe(const Newtonoid2d *entity)
 
 void GeometryEditor_DrawHandles(const World *world, Camera2d *universe_camera)
 {
-    Newtonoid2d *object = UIState_GetSelectedBody2d();
+    Body2d *object = UIState_GetSelectedBody2d();
     if (!GeometryEditor_IsEnabled(object) ||
         object->surface.surface_vectors.count == 0)
     {

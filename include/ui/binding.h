@@ -3,7 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
-#include "math/cvectors.h" // Vector2d is embedded by value in BindingValue (a forward decl will NOT compile)
+#include "math/cvectors2d.h" // Vector2d is embedded by value in BindingValue (a forward decl will NOT compile)
 
 // Simple data-binding and validation API for UI text inputs.
 // A Binder holds a pointer to target data and a converter/validator function.
@@ -74,7 +74,7 @@ typedef struct BindingValue
     {
         int i;
         float f;
-        Vector2d v;    // complete type (binding.h includes math/cvectors.h)
+        Vector2d v;    // complete type (binding.h includes math/cvectors2d.h)
         Vector3d v3;   // BIND_VECTOR3D
         const char *s; // non-owning; points into caller storage for the duration of a call
     } as;

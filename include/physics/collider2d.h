@@ -4,11 +4,11 @@ COLLIDER2D MODULE
 *
 A 2D entity's collision shape is a group of 1 .. MAX_COLLIDER_PIECES PIECES (a compound collider), mirroring the
 3D body's pieces (Body3dPiece). Each piece is a box, a circle or a convex polygon. The entity's outline
-(Newtonoid2d.surface) stays what you SEE; the pieces are what COLLIDES.
+(Body2d.surface) stays what you SEE; the pieces are what COLLIDES.
 *
 Following the outline: until the user edits a piece (Collider2d.custom), the pieces are fitted from the outline
 (Collider2d_FitToOutline): a convex outline is one polygon piece, a concave one is split into convex pieces, or
-replaced by its convex hull when it needs too many. Newtonoid_RebuildGeometry refits while `custom` is false, so
+replaced by its convex hull when it needs too many. Body2d_RebuildGeometry refits while `custom` is false, so
 every outline edit, scale and load follows automatically.
 *
 The whole collider is inline (no heap), so entities that copy it by value need no allocation or free.
@@ -20,7 +20,7 @@ centre of mass). Collider2d_WorldPiece applies the entity's pose.
 #ifndef COLLIDER2D_H
 #define COLLIDER2D_H
 #include <stdbool.h>
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "math/geometry.h"
 #include "physics/collider_limits.h"
 //----------------------------------------------------------------------------------
@@ -38,8 +38,8 @@ centre of mass). Collider2d_WorldPiece applies the entity's pose.
 //----------------------------------------------------------------------------------
 // Types and Structures Definition
 //----------------------------------------------------------------------------------
-// Same struct as newtonoid.h defines (a repeated typedef is allowed in C11), so this header need not include it.
-typedef struct Newtonoid2d Newtonoid2d;
+// Same struct as body2d.h defines (a repeated typedef is allowed in C11), so this header need not include it.
+typedef struct Body2d Body2d;
 typedef enum Piece2dShape
 {
     PIECE2D_BOX,
@@ -65,7 +65,7 @@ typedef struct Collider2d
     Piece2d pieces[MAX_COLLIDER_PIECES];
     int point_count; // Corners used in points
     Vector2d points[COLLIDER2D_MAX_POINTS];
-    // CACHED by Collider2d_Rebuild (Newtonoid_Integrate needs the inertia every step):
+    // CACHED by Collider2d_Rebuild (Body2d_Integrate needs the inertia every step):
     float unit_inertia;              // Moment of inertia about the anchor per unit mass
     Vector2d bounds_min, bounds_max; // Local (unturned) AABB of every piece, from the anchor
 } Collider2d;
@@ -85,9 +85,9 @@ void Collider2d_Rebuild(Collider2d *collider);
 // gives 4, a CIRCLE COLLIDER2D_CIRCLE_SIDES, a POLYGON its points. Returns the count, or 0 when out of range or cap is short.
 int Collider2d_PiecePolygon(const Collider2d *collider, int index, Vector2d *out_points, int capacity);
 // Piece `index`'s corners in the entity's frame (turned by its rotation, from its anchor). Returns the count.
-int Collider2d_WorldPiece(const Newtonoid2d *entity, int index, Vector2d *out_points, int capacity);
+int Collider2d_WorldPiece(const Body2d *entity, int index, Vector2d *out_points, int capacity);
 // Every piece's world corners, one piece after another. Returns the count (capacity is a hard limit).
-int Collider2d_WorldPoints(const Newtonoid2d *entity, Vector2d *out_points, int capacity);
+int Collider2d_WorldPoints(const Body2d *entity, Vector2d *out_points, int capacity);
 // ---- Piece editing. Each sets `custom` (so the pieces stop following the outline), rebuilds the caches and returns
 // false, changing nothing, when the edit is invalid or does not fit the limits.
 // Change a piece's shape, keeping its place and about its size (a polygon becomes a box or circle of its reach).

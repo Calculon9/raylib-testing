@@ -295,8 +295,8 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World *world, bool is_root)
     const LArray *world_entities = World_Entities2d(world); // A 3D world holds no 2D entities, only bodies
     for (int i = 0; i < world_entities->count && !ctx->failed; i++)
     {
-        const Newtonoid2d *entity = (const Newtonoid2d *)LArray_Get((LArray *)world_entities, i);
-        if (!entity || !SceneEntityCodec_IsSaved(entity))
+        const Body2d *entity = (const Body2d *)LArray_Get((LArray *)world_entities, i);
+        if (!entity || !SceneBody2dCodec_IsSaved(entity))
         {
             continue;
         }
@@ -306,13 +306,13 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World *world, bool is_root)
             continue; // Skipped by the sid pass (bad id).
         }
         SceneWrite_Printf(ctx, first_entity ? "\n" : ",\n");
-        SceneEntityCodec_Write(ctx, entity, entry->sid, world_sid);
+        SceneBody2dCodec_Write(ctx, entity, entry->sid, world_sid);
         first_entity = false;
     }
     SceneWrite_Printf(ctx, "\n]");
     SceneBody3dCodec_Write(ctx, World_As3d(world)); // A 3D world's bodies (nothing for a 2D world)
 
-    SceneEntityCodec_WriteSleepState(ctx, world, world_sid);
+    SceneBody2dCodec_WriteSleepState(ctx, world, world_sid);
     SceneWrite_Printf(ctx, "}");
 }
 
@@ -527,12 +527,12 @@ bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool i
 
     // Scalars and colours.
     float gravity = 0.0f;
-    float height_gravity = NEWTONOID_HEIGHT_GRAVITY;
+    float height_gravity = BODY2D_HEIGHT_GRAVITY;
     unsigned flags = 0u;
     int unknown = 0, parent = 0;
     ColourRgba fill = {0}, line = {0};
     if (!SceneJson_Float(world_json, "gravity", &gravity, 0.0f) ||
-        !SceneJson_Float(world_json, "height_gravity", &height_gravity, NEWTONOID_HEIGHT_GRAVITY) ||
+        !SceneJson_Float(world_json, "height_gravity", &height_gravity, BODY2D_HEIGHT_GRAVITY) ||
         !SceneJson_Flags(world_json, "flags", SceneFlag_World, 0u, &flags, &unknown) ||
         !SceneJson_Colour(world_json, "fill", &fill, fill) || !SceneJson_Colour(world_json, "line", &line, line) ||
         !SceneJson_Int(world_json, "parent", &parent, 1, 0, SCENE_MAX_SID))
@@ -640,7 +640,7 @@ bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool i
             ok = SceneLoad_Fail(ctx, "The file holds more than %d entities", SCENE_MAX_ENTITIES);
             break;
         }
-        if (!SceneEntityCodec_Parse(ctx, entry, record))
+        if (!SceneBody2dCodec_Parse(ctx, entry, record))
         {
             ok = false;
             break;
@@ -708,8 +708,8 @@ static void SceneWorld_ApplyCommon(SceneLoadCtx *ctx, const cJSON *world_json, W
     float friction = world->grid_space.object.friction;
     SceneJson_Float(container, "restitution", &restitution, restitution);
     SceneJson_Float(container, "friction", &friction, friction);
-    Newtonoid_ConfigureRestitution(&world->grid_space.object, restitution);
-    Newtonoid_ConfigureFriction(&world->grid_space.object, friction);
+    Body2d_ConfigureRestitution(&world->grid_space.object, restitution);
+    Body2d_ConfigureFriction(&world->grid_space.object, friction);
 }
 
 // Parse a world's "components" and attach them to the world's id. Validation already checked the JSON, so a parse
@@ -750,8 +750,8 @@ void SceneWorldCodec_ApplyRoot(SceneLoadCtx *ctx, const cJSON *world_json, World
     root->gravity = 0.0f;
     SceneJson_Float(world_json, "gravity", &root->gravity, 0.0f);
     // Height gravity: absent in older files, which fell at the old fixed value.
-    root->height_gravity = NEWTONOID_HEIGHT_GRAVITY;
-    SceneJson_Float(world_json, "height_gravity", &root->height_gravity, NEWTONOID_HEIGHT_GRAVITY);
+    root->height_gravity = BODY2D_HEIGHT_GRAVITY;
+    SceneJson_Float(world_json, "height_gravity", &root->height_gravity, BODY2D_HEIGHT_GRAVITY);
 
     SceneJson_Colour(world_json, "fill", &root->grid_space.colour_fill, root->grid_space.colour_fill);
     SceneJson_Colour(world_json, "line", &root->grid_space.colour_line, root->grid_space.colour_line);
@@ -819,8 +819,8 @@ bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World **
         return SceneLoad_Fail(ctx, "A world could not be created");
     }
     // Height gravity: absent in older files, which fell at the old fixed value (validated with the other fields).
-    world->height_gravity = NEWTONOID_HEIGHT_GRAVITY;
-    SceneJson_Float(world_json, "height_gravity", &world->height_gravity, NEWTONOID_HEIGHT_GRAVITY);
+    world->height_gravity = BODY2D_HEIGHT_GRAVITY;
+    SceneJson_Float(world_json, "height_gravity", &world->height_gravity, BODY2D_HEIGHT_GRAVITY);
     SceneWorld_ApplyCommon(ctx, world_json, world);
     SceneWorld_AttachComponents(ctx, world_json, world); // The world's own components (AMBIENCE, SUN ...)
     // A 3D world's bodies are built with the entities (SceneBody3dCodec_Build). Its vertical placement is validated

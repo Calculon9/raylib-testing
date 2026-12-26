@@ -1,13 +1,13 @@
 #ifndef ROTOR_ENTITY_H
 #define ROTOR_ENTITY_H
 
-#include "physics/newtonoid.h"
+#include "physics/body2d.h"
 
 /**********************************************************************************************
  *
  * ROTOR COMPONENT
  *
- * Game-logic state for rotor entities. Rotation is stored in Newtonoid2d.angular_velocity.
+ * Game-logic state for rotor entities. Rotation is stored in Body2d.angular_velocity.
  *
  **********************************************************************************************/
 
@@ -35,7 +35,7 @@ typedef struct RotorComponentParams
 } RotorComponentParams;
 
 // Create an allocated rotor entity from the supplied creation parameters.
-Newtonoid2d *RotorEntity_Create(const Newtonoid2dParams *params);
+Body2d *RotorEntity_Create(const Body2dParams *params);
 
 // Initialise rotor component state from caller/prefab-configurable values. Seeds the
 // resolved physics-flag policy (position lock + auto-spin) so the attach lifecycle hook

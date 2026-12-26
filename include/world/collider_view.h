@@ -10,7 +10,7 @@ pieces when it has neither) and a COLLIDER (the pieces physics uses). This modul
 - The COLLIDER VIEW, stepped by the toolbar's collider button: LOOK (the scene as it is drawn; only the selection's
   collider is outlined), BOTH (every object's collider outlined in green over its look) and COLLIDER (every collider
   outlined over looks drawn dimmed, so the colliders stand out). The view is the GIZMO_HULL toggle's state
-  (object_gizmos.h): the hull gizmo was the collider outline, so the two are one control.
+  (entity_gizmos.h): the hull gizmo was the collider outline, so the two are one control.
 *
 **********************************************************************************************/
 #ifndef COLLIDER_VIEW_H

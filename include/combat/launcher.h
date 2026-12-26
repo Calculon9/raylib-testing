@@ -22,7 +22,7 @@ typedef struct World3d World3d;
 // cursor_valid; TARGET: anchor towards the target's anchor) and aim_angle rotates it counter-clockwise.
 // CURSOR with an invalid or coincident cursor, and TARGET with an invalid, dead, other-world, self or
 // coincident target, fall back to LOCAL. Returns false only when no direction can be built.
-bool Launcher_ResolveFireDirection(const World *world, const Newtonoid2d *shooter,
+bool Launcher_ResolveFireDirection(const World *world, const Body2d *shooter,
                                    const LauncherComponent *launcher,
                                    bool cursor_valid, Vector2d cursor_world, Vector2d *out_dir);
 
@@ -33,14 +33,14 @@ void Launcher_ResolveCursor(const World *world, Vector2d pointer_pixel, bool *ou
 
 // Return the muzzle distance from the shooter's anchor: the launcher's own, or the automatic
 // distance (half the body size plus a gap) when it is zero.
-float Launcher_MuzzleDistance(const Newtonoid2d *shooter, const LauncherComponent *launcher);
+float Launcher_MuzzleDistance(const Body2d *shooter, const LauncherComponent *launcher);
 
 // Fire the shooter's launcher once. Returns the projectile id, or INVALID_ENTITY_ID when nothing was
 // fired (no launcher, cooling down, no direction, or the spawn failed). A shot starts the cooldown, adds
 // the shooter's muzzle-point velocity to the projectile, launches it at sqrt(2 * muzzle_energy / mass) and
 // recoils the shooter by the actual launch velocity (momentum conserved).
 // `shooter` may be invalidated by the call (the world's object array can reallocate).
-EntityId Launcher_Fire(World2d *world, Newtonoid2d *shooter, bool cursor_valid, Vector2d cursor_world);
+EntityId Launcher_Fire(World2d *world, Body2d *shooter, bool cursor_valid, Vector2d cursor_world);
 
 // Fire the launcher of the 3D body `shooter_id` (world/world3d.h) once, by the same rules: the direction along the
 // floor (LOCAL: the body's own x axis seen from above; CURSOR: towards `cursor_local`, a world-local floor point,

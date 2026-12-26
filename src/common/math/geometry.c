@@ -242,7 +242,7 @@ Surface2d CreateSurface_Rectangular(Vector2d dimensions)
 }
 
 // Copy an authored hit-box polygon into a freshly allocated surface (the caller owns the returned array).
-// An empty or invalid polygon returns an empty surface, which the Newtonoid builders reject.
+// An empty or invalid polygon returns an empty surface, which the Body2d builders reject.
 Surface2d CreateSurface_FromPolygon(const PolygonShape *polygon)
 {
     Surface2d surf = {0};

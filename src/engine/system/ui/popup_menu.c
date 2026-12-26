@@ -153,7 +153,7 @@ static void HandlePopupCreateClick(UIElement *button)
         }
 
         gear_params.physics.anchor_position = popup_spawn_position;
-        if (!EnqueueCreateEntity(&gear_params))
+        if (!EnqueueCreateBody2d(&gear_params))
         {
             return;
         }
@@ -171,7 +171,7 @@ static void HandlePopupCreateClick(UIElement *button)
         }
 
         portal_params.physics.anchor_position = popup_spawn_position;
-        if (!EnqueueCreateEntity(&portal_params))
+        if (!EnqueueCreateBody2d(&portal_params))
         {
             return;
         }
@@ -202,7 +202,7 @@ static void HandlePopupCreateClick(UIElement *button)
         (action->component_flags & (CREATION_COMPONENT_ROTOR | CREATION_COMPONENT_GEAR)) ? SHAPE_AUTO : action->shape;
     G_UIState.entity_create_params->component_flags = action->component_flags;
     G_UIState.entity_create_params->physics.anchor_position = popup_spawn_position;
-    EnqueueCreateEntity(G_UIState.entity_create_params);
+    EnqueueCreateBody2d(G_UIState.entity_create_params);
     HidePopupMenu();
 }
 

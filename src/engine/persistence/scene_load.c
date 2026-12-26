@@ -9,7 +9,7 @@
  *   C  Drop transient input and UI selection, then Universe_Reset (point of no return).
  *   D  Apply the root, create every nested world, and allocate a live id for every saved id
  *      (new_id_of_sid), so any cross reference can be remapped while entities are built.
- *   E  Build every entity (scene_entity_codec.c) and register it in its world.
+ *   E  Build every entity (scene_body2d_codec.c) and register it in its world.
  *   F  Patch world parents, rebind the world tree, rebuild spatial maps, seed the sleep records,
  *      find each world's camera marker and restore the camera.
  *   G  Free the document and report.
@@ -20,12 +20,12 @@
  * SLEEPING ENTITIES MUST STAY ASLEEP. The wake rules read ContactPersist records, and several
  * engine paths wake bodies, so NONE of the following may be reachable from this file or from the
  * codecs it calls:
- *     Newtonoid_Wake, Newtonoid_WakeQuiet, Newtonoid_HoldSleep, World2d_AddBody, World_MoveBody,
- *     EntityFactory_*, EntityRegistry_AttachToPendingEntity, Newtonoid_ConfigureMetadata,
+ *     Body2d_Wake, Body2d_WakeQuiet, Body2d_HoldSleep, World2d_AddBody, World_MoveBody,
+ *     EntityFactory_*, EntityRegistry_AttachToPendingEntity, Body2d_ConfigureMetadata,
  *     Universe_GrowWorldToInclude, Universe_TrimWorldToPresentCells,
  *     Universe_ValidateHostedPlacement (with check_entities), RestoreDraggedEntitiesMotion,
  *     PanelShared_ApplyFlagToTarget, and ContactPersist_NoteGone (except the replay of the saved
- *     noted_gone list in SceneEntityCodec_SeedSleepState).
+ *     noted_gone list in SceneBody2dCodec_SeedSleepState).
  * Registration uses World2d_AddBodyRestore (no quiet wake) and the sleep records are re-created
  * from the saved sleep_pairs. The loader never relocates, clamps or re-seeds anything.
  *
@@ -349,7 +349,7 @@ static bool SceneLoad_BuildEntities(SceneLoadCtx *ctx)
         const cJSON *entry = NULL;
         cJSON_ArrayForEach(entry, SceneJson_Item(ctx->world_json[i], "entities"))
         {
-            if (!SceneEntityCodec_Parse(ctx, entry, record))
+            if (!SceneBody2dCodec_Parse(ctx, entry, record))
             {
                 continue; // Validated in phase A, so this is not expected; skip the entity.
             }
@@ -368,7 +368,7 @@ static bool SceneLoad_BuildEntities(SceneLoadCtx *ctx)
             {
                 EntityRegistry_ReleaseId(id); // A 2D entity cannot enter a 3D world (the build would be refused)
             }
-            if (world_2d && SceneEntityCodec_Build(ctx, world_2d, parent_id, id, record))
+            if (world_2d && SceneBody2dCodec_Build(ctx, world_2d, parent_id, id, record))
             {
                 ctx->entity_loaded++;
             }
@@ -393,7 +393,7 @@ static void SceneLoad_CheckSleeperPlacement(SceneLoadCtx *ctx, World *world)
     const LArray *world_entities = World_Entities2d(world); // A 3D world holds no 2D entities
     for (int i = 0; i < world_entities->count; i++)
     {
-        const Newtonoid2d *entity = (const Newtonoid2d *)LArray_Get((LArray *)world_entities, i);
+        const Body2d *entity = (const Body2d *)LArray_Get((LArray *)world_entities, i);
         if (!entity || !(entity->status_flags & ENTITY_STATUS_FLAG_SLEEPING) ||
             entity->parent_id != world->grid_space.object.id)
         {
@@ -445,7 +445,7 @@ static void SceneLoad_FinishWorlds(SceneLoadCtx *ctx)
         const LArray *world_entities = World_Entities2d(world);
         for (int k = 0; k < world_entities->count; k++)
         {
-            const Newtonoid2d *entity = (const Newtonoid2d *)LArray_Get((LArray *)world_entities, k);
+            const Body2d *entity = (const Body2d *)LArray_Get((LArray *)world_entities, k);
             if (entity && (entity->roles & ENTITY_ROLE_CAMERA))
             {
                 world->camera_marker_id = entity->id;
@@ -455,7 +455,7 @@ static void SceneLoad_FinishWorlds(SceneLoadCtx *ctx)
 
         if (world_2d)
         {
-            SceneEntityCodec_SeedSleepState(ctx, world_2d, ctx->world_json[i]);
+            SceneBody2dCodec_SeedSleepState(ctx, world_2d, ctx->world_json[i]);
         }
     }
     SceneLoad_RestoreCamera(ctx);

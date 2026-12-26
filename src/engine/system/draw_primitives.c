@@ -522,7 +522,7 @@ void DrawTextureInWorld(TextureId texture_id, Vector2d world_centre, Vector2d wo
     // Total draw rotation = CAMERA/world-matrix rotation + the ENTITY's own rotation, mirroring the
     // vertex path which applies the entity basis BEFORE the world->pixel matrix. The matrix term is
     // the angle of the U basis column, atan2(U.y, U.x) — a CCW math angle that already tracks camera
-    // pan/zoom/rotation. The entity term, world_rotation_radians, is Newtonoid2d.rotation, with the
+    // pan/zoom/rotation. The entity term, world_rotation_radians, is Body2d.rotation, with the
     // SAME CCW convention (local_axis_x = (cos, sin)), so the two angles ADD directly: a positive
     // entity rotation spins the texture the SAME way its vertices spin. DrawTexturePro wants degrees.
     float angle_deg = (atan2f(basis_u.y, basis_u.x) + world_rotation_radians) * DEGREES_PER_RADIAN;

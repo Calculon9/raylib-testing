@@ -18,8 +18,8 @@ void ProjectileSystem_Update(World2d *world, float delta_time)
         return;
     }
 
-    Newtonoid2d *objects = (Newtonoid2d *)world->objects.items;
-    for (int object_index = 0; object_index < world->objects.count; object_index++)
+    Body2d *objects = (Body2d *)world->bodies.items;
+    for (int object_index = 0; object_index < world->bodies.count; object_index++)
     {
         ProjectileComponent *projectile = EntityRegistry_GetProjectile(objects[object_index].id);
 

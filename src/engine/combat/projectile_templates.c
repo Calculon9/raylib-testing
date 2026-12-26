@@ -44,7 +44,7 @@
         .damage = {.amount = 1.0f, .type = DAMAGE_TYPE_PHYSICAL},                                 \
         .projectile = {.owner_id = INVALID_ENTITY_ID, .pierce_count = 0,                          \
                        .lifetime_seconds = PROJECTILE_DEFAULT_LIFETIME_SECONDS},                  \
-        .collision_role_mask = ENTITY_ROLE_WALL | ENTITY_ROLE_NEWTONOID,                          \
+        .collision_role_mask = ENTITY_ROLE_WALL | ENTITY_ROLE_BODY,                          \
         .capabilities = ENTITY_CAPABILITY_NONE,                                                   \
         .constraints = ENTITY_CONSTRAINT_NONE,                                                    \
         .gravity_scale = 1.0f,                                                                    \

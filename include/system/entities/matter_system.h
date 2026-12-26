@@ -2,19 +2,19 @@
  *
  * MATTER SYSTEM MODULE
  *
- * The destruction step of the destructible MATTER bodies (world/matter_body.h) of a 3D world. Each frame it works in two
+ * The destruction step of the destructible MATTER bodies (world/matter_body3d.h) of a 3D world. Each frame it works in two
  * calls, because the touch events of World3d_Update are indexed by body and the indices go stale when a body is removed:
  *   1. MatterSystem_ReadHits, straight after the update: turns every hard enough begin touch on a matter body into an
  *      id-based MatterHit (world/matter_debris.h), leaving out bodies that are exempt.
  *   2. MatterSystem_UpdateWorld3d, later in the frame: ages the exemptions, applies the stored hits (impact energy to a
- *      removal radius, then MatterBody_RemoveInRadius, which splits the body and makes debris), and moves the particles.
+ *      removal radius, then MatterBody3d_RemoveInRadius, which splits the body and makes debris), and moves the particles.
  * Bodies without a MatterComponent are never touched.
  *
  **********************************************************************************************/
 #ifndef MATTER_SYSTEM_H
 #define MATTER_SYSTEM_H
 #include "entities/entity_id.h"
-#include "math/cvectors.h" // Vector3d
+#include "math/cvectors2d.h" // Vector3d
 struct World;
 struct World2d;
 struct World3d;
@@ -42,14 +42,14 @@ void MatterSystem_FinishBreaks(struct World *world);
 // are tool settings (GRAPHICS_TOOL_BLAST_RADIUS / _SPEED in system/graphics_settings.h), set from its right-click card.
 #define MATTER_BLAST_MAX_BODIES 64
 // A blast in `world` at `centre` (world-local): every matter body within `radius` of it loses the matter cells inside
-// the sphere, pulverised (MatterBody_RemoveInRadius at MATTER_BLAST_SEVERITY: mostly single cells, the odd chip) and
+// the sphere, pulverised (MatterBody3d_RemoveInRadius at MATTER_BLAST_SEVERITY: mostly single cells, the odd chip) and
 // flying away from the centre (what is cut off whole still splits off as bodies), and every body in reach (its bounding
 // sphere touches the sphere) is thrown away from the centre at up to `speed`, falling off to nothing at the edge of its
 // reach. Bodies held still (static, pinned) only lose matter. The caller notes the undo step. In a 2D world the same
-// for its 2D entities: matter entities lose the cells in the disc round the centre's x and y (MatterEntity_RemoveInRadius)
+// for its 2D entities: matter entities lose the cells in the disc round the centre's x and y (MatterBody2d_RemoveInRadius)
 // and every entity in reach is thrown away from it across the plane.
 void MatterSystem_Blast(struct World *world, Vector3d centre, float radius, float speed);
-// The same destruction step for the 2D MATTER entities of a 2D world (world/matter_entity.h), in its own two calls:
+// The same destruction step for the 2D MATTER entities of a 2D world (world/matter_body2d.h), in its own two calls:
 //   MatterSystem_ReadHits2d, inside World2d_Update after contact detection and before the solve: every cached contact
 //     touching a matter entity with a closing speed (from the bodies' velocities at the contact point, before the solve)
 //     of at least MATTER_HIT_MIN_SPEED becomes a hit on it (both sides of an entity pair), unless it is exempt.

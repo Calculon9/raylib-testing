@@ -91,11 +91,11 @@ Iterating entire universe (60×60 cells) when only active world (4×3) needs res
 
 ---
 
-### 2.2 Newtonoid2d Struct Reorganization
+### 2.2 Body2d Struct Reorganization
 
 #### Before (Scattered Fields)
 ```c
-struct Newtonoid2d {
+struct Body2d {
     Vector2d coords_center;     // offset 0
     Vector2d coords_origin;     // offset 16
     Vector2d local_offset;      // offset 32 (cold)
@@ -118,7 +118,7 @@ struct Newtonoid2d {
 
 #### After (Cache-Optimized)
 ```c
-struct Newtonoid2d {
+struct Body2d {
     // HOT: 72 bytes (2 cache lines)
     Vector2d coords_center;     // offset 0
     Vector2d velocity;          // offset 16

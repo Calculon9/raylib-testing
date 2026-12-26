@@ -6,7 +6,7 @@
   "preset": "portal",
   "components": {
     "portal": {
-      "entrant_roles": ["newtonoid", "projectile"],
+      "entrant_roles": ["body", "projectile"],
       "cooldown_frames": 30
     },
     "physics": {

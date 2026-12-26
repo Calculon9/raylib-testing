@@ -305,11 +305,11 @@ static void DrawDashboardControlsSection(int col_x, int *row_y, int row_step,
     DrawDashboardRowf(col_x, row_y, row_step, body_color, line, line_size,
                       "F4 Universe grid labels: %s", GetOnOffLabel(IsDebugEnabled(DEBUG_UNIVERSE_GRID_LABELS)));
     DrawDashboardRowf(col_x, row_y, row_step, body_color, line, line_size,
-                      "F1 Object axes: %s", GetOnOffLabel(IsDebugEnabled(DEBUG_OBJECT_AXES)));
+                      "F1 Object axes: %s", GetOnOffLabel(IsDebugEnabled(DEBUG_ENTITY_AXES)));
     DrawDashboardRowf(col_x, row_y, row_step, body_color, line, line_size,
-                      "F12 Object hull: %s", GetOnOffLabel(IsDebugEnabled(DEBUG_OBJECT_HULL)));
+                      "F12 Object hull: %s", GetOnOffLabel(IsDebugEnabled(DEBUG_ENTITY_HULL)));
     DrawDashboardRowf(col_x, row_y, row_step, body_color, line, line_size,
-                      "Shift+F12 Object AABB: %s", GetOnOffLabel(IsDebugEnabled(DEBUG_OBJECT_AABB)));
+                      "Shift+F12 Object AABB: %s", GetOnOffLabel(IsDebugEnabled(DEBUG_ENTITY_AABB)));
     DrawDashboardLine("F7/F8 Logical height   F9/F10 UI scale", col_x, *row_y, body_color);
     *row_y += row_step;
     DrawDashboardLine("TAB Space   U/V Vector   I/J/K/L Nudge", col_x, *row_y, body_color);

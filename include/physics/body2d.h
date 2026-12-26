@@ -1,13 +1,13 @@
 /**********************************************************************************************
 *
-NEWTONOID MODULE
+BODY2D MODULE
 *
 **********************************************************************************************/
-#ifndef NEWTONOID_H
-#define NEWTONOID_H
+#ifndef BODY2D_H
+#define BODY2D_H
 #include "common/common.h"
 #include "entities/entity_flags.h"
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "math/geometry.h"
 #include "memory/cmemory.h"
 #include "physics/collider2d.h"
@@ -18,7 +18,7 @@ NEWTONOID MODULE
 
 // Seconds a body must stay quiet before it falls asleep. Shared so persistence can keep a loaded awake body's timer
 // strictly below it (a timer at or above it would put the body to sleep on the first tick).
-#define NEWTONOID_TIME_TO_SLEEP 0.3f
+#define BODY2D_TIME_TO_SLEEP 0.3f
 
 // DEFAULT COLOURS
 #define COLOUR_LINE_DEFAULT COLOUR_GAME_INK_RGBA
@@ -32,9 +32,9 @@ NEWTONOID MODULE
 // CACHE-OPTIMIZED LAYOUT: Hot fields (physics update) grouped at start for L1 cache efficiency
 // Default downward acceleration (units/sec^2) of an airborne body's height: a new world's height_gravity. Separate from
 // the world's in-plane gravity, which pulls along the ground plane (a side-view world) rather than up and down.
-#define NEWTONOID_HEIGHT_GRAVITY 9.8f
+#define BODY2D_HEIGHT_GRAVITY 9.8f
 
-typedef struct Newtonoid2d
+typedef struct Body2d
 {
     // ============================================================================
     // HOT FIELDS - Physics Update (accessed every frame, ~72 bytes, fits 2 cache lines)
@@ -82,7 +82,7 @@ typedef struct Newtonoid2d
     ColourRgba fill_colour;  // Fill color
     float line_width;        // Outline width in screen pixels (OUTLINE_DEFAULT_LINE_WIDTH; 0 = no outline)
     float emissive;          // Brightness the body gives off whatever the light (0 = lit as usual; 1 = its own colours;
-                             // up to NEWTONOID_MAX_EMISSIVE, brighter, which bloom spreads). See DrawEntityBody.
+                             // up to BODY2D_MAX_EMISSIVE, brighter, which bloom spreads). See DrawEntityBody.
     ShapeType shape_type;    // Shape classification for collision algorithms
     int edge_count;          // Cached edge count
     EntityRoleFlags roles;                         // Semantic roles assigned to this entity
@@ -92,9 +92,9 @@ typedef struct Newtonoid2d
     EntityStatusFlags status_flags;              // Runtime status such as alive or sleeping
     EntityId id;             // Universal entity ID
     EntityId parent_id;      // Parent entity ID (INVALID_ENTITY_ID if root)
-} Newtonoid2d;
+} Body2d;
 
-typedef struct Newtonoid2dParams
+typedef struct Body2dParams
 {
     Vector2d anchor_position;
     Vector2d velocity;
@@ -107,35 +107,35 @@ typedef struct Newtonoid2dParams
     float width;
     float height;
     PolygonShape hitbox; // Authored local-space polygon (count 0 = none). Inline, so params stay copyable by value
-    // Authored collider pieces (see Newtonoid2d.collider). Applied only when has_collider is set; otherwise the pieces
+    // Authored collider pieces (see Body2d.collider). Applied only when has_collider is set; otherwise the pieces
     // are fitted from the outline.
     bool has_collider;
     Collider2d collider;
     int vertice_count;
-    // Gravity scale (see Newtonoid2d.gravity_scale). Applied only when has_gravity_scale is set, so zero-initialised
+    // Gravity scale (see Body2d.gravity_scale). Applied only when has_gravity_scale is set, so zero-initialised
     // params keep the default of 1.
     bool has_gravity_scale;
     float gravity_scale;
-    // Outline width in pixels (see Newtonoid2d.line_width). Applied only when has_line_width is set, like gravity_scale.
+    // Outline width in pixels (see Body2d.line_width). Applied only when has_line_width is set, like gravity_scale.
     bool has_line_width;
     float line_width;
-    // Emissive brightness (see Newtonoid2d.emissive). Applied only when has_emissive is set.
+    // Emissive brightness (see Body2d.emissive). Applied only when has_emissive is set.
     bool has_emissive;
     float emissive;
     ShapeType shape_type;
     ColourRgba line_colour;
     ColourRgba fill_colour;
     Surface2d surface;
-} Newtonoid2dParams;
+} Body2dParams;
 
-typedef struct NewtonoidPrimitiveParams
+typedef struct Body2dPrimitiveParams
 {
     Vector2d dimensions; // Rectangle uses width/height; triangle and arrow use length/width
     float radius;        // Circumradius used by the equilateral triangle
     float head_length;   // Optional arrow head length; zero selects the default proportion
     const PolygonShape *polygon; // SHAPE_POLYGON only: borrowed authored vertices, read during creation and never stored
     ColourRgba colour;
-} NewtonoidPrimitiveParams;
+} Body2dPrimitiveParams;
 
 //----------------------------------------------------------------------------------
 // Global Variables Declaration (shared by several modules)
@@ -146,63 +146,63 @@ typedef struct NewtonoidPrimitiveParams
 //----------------------------------------------------------------------------------
 
 // Apply roles, collision role mask, capabilities, constraints, status, and render colours.
-void Newtonoid_ConfigureMetadata(Newtonoid2d *object, EntityRoleFlags roles,
+void Body2d_ConfigureMetadata(Body2d *object, EntityRoleFlags roles,
                                  EntityRoleFlags collision_role_mask,
                                  EntityCapabilityFlags capabilities,
                                  EntityConstraintFlags constraints,
                                  EntityStatusFlags status_flags,
                                  ColourRgba line_colour, ColourRgba fill_colour);
 // Align an opted-in entity's rendered geometry with its current velocity vector.
-void Newtonoid_SyncOrientationToVelocity(Newtonoid2d *object);
+void Body2d_SyncOrientationToVelocity(Body2d *object);
 // Configure an entity's normal collision bounce coefficient, clamped to [0, 1].
-void Newtonoid_ConfigureRestitution(Newtonoid2d *object, float restitution);
+void Body2d_ConfigureRestitution(Body2d *object, float restitution);
 // Configure an entity's tangential collision friction coefficient, clamped to zero or greater.
-void Newtonoid_ConfigureFriction(Newtonoid2d *object, float friction);
-Newtonoid2d Newtonoid_Make(float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration, Surface2d surface);
-// Create an allocated Newtonoid directly, transferring surface ownership on success.
-Newtonoid2d *Newtonoid_Create(float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration, Surface2d surface);
-Newtonoid2d CreateNewtonoid2d_Symmetric(int vertice_count, float radius, ColourRgba colour, float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration);
-Newtonoid2d CreateNewtonoid2d_Irregular(int vertice_count, float min_radius, float max_radius, ColourRgba colour, float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration);
-// Create a coloured Newtonoid from one of the reusable primitive entity shapes.
-Newtonoid2d CreateNewtonoid2d_Primitive(ShapeType shape_type, NewtonoidPrimitiveParams primitive_params,
+void Body2d_ConfigureFriction(Body2d *object, float friction);
+Body2d Body2d_Make(float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration, Surface2d surface);
+// Create an allocated Body2d directly, transferring surface ownership on success.
+Body2d *Body2d_Create(float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration, Surface2d surface);
+Body2d Body2d_MakeSymmetric(int vertice_count, float radius, ColourRgba colour, float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration);
+Body2d Body2d_MakeIrregular(int vertice_count, float min_radius, float max_radius, ColourRgba colour, float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration);
+// Create a coloured Body2d from one of the reusable primitive entity shapes.
+Body2d Body2d_MakePrimitive(ShapeType shape_type, Body2dPrimitiveParams primitive_params,
                                          float mass, Vector2d anchor_position, Vector2d velocity, Vector2d acceleration);
-void Newtonoid_RebuildGeometry(Newtonoid2d *object);
-void Newtonoid_SyncRotation(Newtonoid2d *object);
+void Body2d_RebuildGeometry(Body2d *object);
+void Body2d_SyncRotation(Body2d *object);
 
 // Clamp an outline width into [0, OUTLINE_MAX_LINE_WIDTH]; a non-finite value gives the default.
-float Newtonoid_ClampLineWidth(float line_width);
-// Emissive brightness (Newtonoid2d.emissive): 0 (off, the default) up to this (twice its own colours).
-#define NEWTONOID_MAX_EMISSIVE 2.0f
-// Clamp an emissive brightness into [0, NEWTONOID_MAX_EMISSIVE]; a non-finite value gives 0 (off).
-float Newtonoid_ClampEmissive(float emissive);
-Vector2d Newtonoid_VelocityAtPoint(const Newtonoid2d *body, Vector2d radius);
+float Body2d_ClampLineWidth(float line_width);
+// Emissive brightness (Body2d.emissive): 0 (off, the default) up to this (twice its own colours).
+#define BODY2D_MAX_EMISSIVE 2.0f
+// Clamp an emissive brightness into [0, BODY2D_MAX_EMISSIVE]; a non-finite value gives 0 (off).
+float Body2d_ClampEmissive(float emissive);
+Vector2d Body2d_VelocityAtPoint(const Body2d *body, Vector2d radius);
 // Advance one step. height_gravity is the body's world's height gravity (before the body's own gravity_scale).
-void Newtonoid_Integrate(Newtonoid2d *object, float deltaTime, float height_gravity);
-void Newtonoid_RefreshMassProperties(Newtonoid2d *object);
-float Newtonoid_MomentOfInertia(float mass, LArray *surface_vectors);
-void Newtonoid_TransformVertices(const Newtonoid2d *object, Vector2d *out_world_vertices, int max_vertices);
+void Body2d_Integrate(Body2d *object, float deltaTime, float height_gravity);
+void Body2d_RefreshMassProperties(Body2d *object);
+float Body2d_MomentOfInertia(float mass, LArray *surface_vectors);
+void Body2d_TransformVertices(const Body2d *object, Vector2d *out_world_vertices, int max_vertices);
 // Refreshes bounds_origin/size and returns that box: the union of the outline and the collider pieces, at the pose.
-Matrix2x2 Newtonoid_UpdateBounds(Newtonoid2d *object, Vector2d out_world_vertices[MAX_SHAPE_VERTICES]);
+Matrix2x2 Body2d_UpdateBounds(Body2d *object, Vector2d out_world_vertices[MAX_SHAPE_VERTICES]);
 // World AABB (min in col1, max in col2) of the outline and every collider piece at the entity's current pose,
-// anchor and rotation (the same box Newtonoid_UpdateBounds stores). Pieces within rounding of the outline add nothing.
-Matrix2x2 Newtonoid_WorldExtent(const Newtonoid2d *object);
-// The integer-cell box (CalcSnappedAABB_Vertices) covering Newtonoid_WorldExtent: what the spatial map registers.
-Matrix2x2 Newtonoid_SnappedWorldExtent(const Newtonoid2d *object);
-// Round an already computed world box outward to whole cells (for callers that hold the extent from Newtonoid_UpdateBounds).
-Matrix2x2 Newtonoid_SnapExtent(Matrix2x2 world_extent);
+// anchor and rotation (the same box Body2d_UpdateBounds stores). Pieces within rounding of the outline add nothing.
+Matrix2x2 Body2d_WorldExtent(const Body2d *object);
+// The integer-cell box (CalcSnappedAABB_Vertices) covering Body2d_WorldExtent: what the spatial map registers.
+Matrix2x2 Body2d_SnappedWorldExtent(const Body2d *object);
+// Round an already computed world box outward to whole cells (for callers that hold the extent from Body2d_UpdateBounds).
+Matrix2x2 Body2d_SnapExtent(Matrix2x2 world_extent);
 // Assemble a derived coordinate frame for an object from its existing pose fields, so a
-// Newtonoid2d can be viewed as a first-class Frame2d uniformly with a Space2d. The frame is a
+// Body2d can be viewed as a first-class Frame2d uniformly with a Space2d. The frame is a
 // read-only VIEW (nothing is cached on the object): the loose pose fields remain the single
 // source of truth and the frame is recomputed on each call. A NULL object yields a zeroed frame
 // with an identity basis so transform helpers stay well-defined.
-Frame2d Newtonoid_GetFrame(const Newtonoid2d *object);
-void Newtonoid_Sleep(Newtonoid2d *entity);
+Frame2d Body2d_GetFrame(const Body2d *object);
+void Body2d_Sleep(Body2d *entity);
 // Loud wake: clears SLEEPING and flags the body as woken so the wake can propagate to what rests on it.
-void Newtonoid_Wake(Newtonoid2d *entity);
+void Body2d_Wake(Body2d *entity);
 // Quiet wake: clears SLEEPING only. For bodies that need to become dynamic but release nothing above them.
-void Newtonoid_WakeQuiet(Newtonoid2d *entity);
+void Body2d_WakeQuiet(Body2d *entity);
 // Sleep-onset hold: clamp an awake body's sleep timer just short of sleeping (one step of slack at dt).
-void Newtonoid_HoldSleep(Newtonoid2d *entity, float dt);
+void Body2d_HoldSleep(Body2d *entity, float dt);
 
 
 #endif

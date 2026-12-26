@@ -10,7 +10,8 @@
 // reading and scene writing).
 static const FlagName s_role_names[] = {
 	{"wall", ENTITY_ROLE_WALL},
-	{"newtonoid", ENTITY_ROLE_NEWTONOID},
+	{"body", ENTITY_ROLE_BODY},
+	{"newtonoid", ENTITY_ROLE_BODY}, // legacy name for body (older scenes, prefabs and templates)
 	{"projectile", ENTITY_ROLE_PROJECTILE},
 	{"effect", ENTITY_ROLE_EFFECT},
 	{"camera", ENTITY_ROLE_CAMERA}};

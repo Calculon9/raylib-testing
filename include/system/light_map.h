@@ -16,7 +16,7 @@ same way as the post-process backend.
 #define LIGHT_MAP_H
 
 #include <stdbool.h>
-#include "math/cvectors.h" // Vector2d
+#include "math/cvectors2d.h" // Vector2d
 #include "colour/colour.h" // ColourRgba
 
 // The light map stores light at half scale ("overbright"): a stored level of 128 leaves a pixel unchanged, 0 makes it

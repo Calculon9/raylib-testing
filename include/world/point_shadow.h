@@ -17,7 +17,7 @@ square at PointShadow_FaceOrigin(s, f) in an atlas POINT_SHADOW_ATLAS_WIDTH x PO
 #define POINT_SHADOW_H
 
 #include <stdbool.h>
-#include "math/cvectors.h"   // Vector2d
+#include "math/cvectors2d.h"   // Vector2d
 #include "math/cvectors3d.h" // Matrix4x4, Vector3d
 
 #define POINT_SHADOW_MAX_LIGHTS 4             // Mapped lights per frame (the atlas holds this many slots)

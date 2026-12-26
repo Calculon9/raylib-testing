@@ -73,7 +73,7 @@ bool ComponentCards_BuildDefault(EntityComponentType type, EntityComponent *out)
     case ENTITY_COMPONENT_PORTAL:
     {
         PortalComponentParams portal_params = {
-            .entrant_roles = ENTITY_ROLE_NEWTONOID | ENTITY_ROLE_PROJECTILE,
+            .entrant_roles = ENTITY_ROLE_BODY | ENTITY_ROLE_PROJECTILE,
             .cooldown_frames = 30};
         PortalComponent_Initialise(&comp.data.portal, &portal_params);
         break;

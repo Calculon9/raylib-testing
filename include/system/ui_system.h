@@ -8,7 +8,7 @@ UI SYSTEM MODULE
 #include "common/common.h"
 #include "input/drag_interaction.h"
 #include "input/pointer_input.h"
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "ui/ui.h"
 #include "camera/camera.h"
 #include "world/target_resolver.h"
@@ -39,10 +39,10 @@ typedef enum ActiveTool
 } ActiveTool;
 
 // Forward declarations keep selection APIs lightweight without pulling full physics/world headers.
-typedef struct Newtonoid2d Newtonoid2d;
+typedef struct Body2d Body2d;
 typedef struct Cell Cell;
-typedef void (*UIStateSelectionChangedCallback)(EntityId selected_object_id,
-												const Newtonoid2d *selected_object,
+typedef void (*UIStateSelectionChangedCallback)(EntityId selected_entity_id,
+												const Body2d *selected_body,
 												const Cell *selected_cell,
 												int selected_cell_index,
 												void *user_data);
@@ -88,15 +88,15 @@ extern const Layout ui_zero_inline_spacing;
 InputRouteResult UpdateUISystem(const InputFrame *input);
 
 // Centralised selection setters reduce cross-module direct writes to UI state.
-void UIState_SetSelectedBody2d(Newtonoid2d *object);
+void UIState_SetSelectedBody2d(Body2d *object);
 void UIState_SetSelectedEntityById(EntityId entity_id);
-void UIState_SetSelection(Newtonoid2d *object, Cell *cell, int cell_index);
+void UIState_SetSelection(Body2d *object, Cell *cell, int cell_index);
 void UIState_SetSelectionChangedCallback(UIStateSelectionChangedCallback callback, void *user_data);
 void UIState_ClearSelectedEntities(void);
 void UIState_ValidateSelection(void);
 // Prune stale (deleted/out-of-range) members from the central selection set; call once per frame.
 void UIState_ValidateSelectionSet(void);
-Newtonoid2d *UIState_GetSelectedBody2d(void);
+Body2d *UIState_GetSelectedBody2d(void);
 EntityId UIState_GetSelectedEntityId(void);
 void UIState_SetSelectedCell(Cell *cell, int cell_index);
 void UIState_ClearSelectedCell(void);

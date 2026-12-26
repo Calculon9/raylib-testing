@@ -19,7 +19,7 @@
 #include <math.h>          // NAN (POSTFX_DRAG_ONLY)
 #include <stdbool.h>
 #include <stddef.h>        // size_t (the settings table's offsets)
-#include "math/cvectors.h" // Vector2d
+#include "math/cvectors2d.h" // Vector2d
 
 // Render styles are the presets of the style catalogue (system/style_catalogue.h), addressed by index: 0 is OFF (the
 // pass is off: zero overhead, output identical to drawing straight to the screen), 1.. are the catalogue's styles.

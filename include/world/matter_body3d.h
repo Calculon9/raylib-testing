@@ -3,7 +3,7 @@
 MATTER BODY MODULE
 *
 A MATTER body is a 3D body that carries a MatterComponent (entities/matter.h): its cells (physics/matter_grid.h) are the
-single source of truth, and everything physical about it is DERIVED from them in one place, MatterBody_Rebuild: its one
+single source of truth, and everything physical about it is DERIVED from them in one place, MatterBody3d_Rebuild: its one
 piece (the hull of the cells, MatterGrid_HullPiece), the mass (each cell a cube of its material's density), the centre
 of mass and the inertia (from the cells, Matter_MassProperties). A body without the component is an ordinary PIECES
 body.
@@ -20,8 +20,8 @@ Every function that changes a body returns whether it did, and changes nothing w
 undo step: the callers that edit on the user's behalf do (Undo_NoteEdit).
 *
 **********************************************************************************************/
-#ifndef MATTER_BODY_H
-#define MATTER_BODY_H
+#ifndef MATTER_BODY3D_H
+#define MATTER_BODY3D_H
 #include <stdbool.h>
 #include "entities/entity_id.h"
 #include "physics/body3d.h"
@@ -34,7 +34,7 @@ struct World3d;
 #define MATTER_LOOSE_MAX_NEIGHBOURS 3   // Face neighbours below which a cell is "loose" at zero cohesion
 #define MATTER_DEBRIS_KICK 0.35f        // Outward speed given to debris, per unit of impact speed
 #define MATTER_NUDGE_GRACE 2.0f         // Seconds a nudged body cannot be damaged
-// Fragmentation: how the matter a break removes is split into pieces (MatterBody_RemoveInRadius). The removed region is
+// Fragmentation: how the matter a break removes is split into pieces (MatterBody3d_RemoveInRadius). The removed region is
 // cut into fragments whose size (world units, so a material breaks the same at any cell size) is
 //     MATTER_FRAGMENT_SIZE * (0.25 + 1.5 * cohesion) * (1.25 - brittleness) / (1 + severity)
 // at the break's centre, growing by up to MATTER_FRAGMENT_GROWTH times that towards the edge of its radius (fine near the
@@ -51,33 +51,33 @@ struct World3d;
 // mass; the grid's origin is moved back by that shift so the cells stay where they were. Keeps the id, the
 // colours, the flags and the velocities; the body is woken. False (the body unchanged) for a body with no matter
 // component, no matter, or a collider that cannot be made.
-bool MatterBody_Rebuild(Body3d *body);
+bool MatterBody3d_Rebuild(Body3d *body);
 // Pieces to Matter: give the body `id` a MatterComponent whose cells are those of its pieces at `cell_size` (a cell
 // holds matter when its centre is inside any piece), and rebuild it. The substance starts as the default with its
 // density set so the body's mass is unchanged (a body of mass 0 keeps the default density and stays static). A MESH
 // component is removed (with a warning), since the cells are the body's look. False (nothing changed) for a body that
 // is not a 3D body or is already matter, a cell size outside MATTER_MIN_CELL_SIZE .. MATTER_MAX_CELL_SIZE, a lattice
 // of more than MATTER_MAX_CELLS cells, or no matter.
-bool MatterBody_Convert(EntityId id, float cell_size);
+bool MatterBody3d_Convert(EntityId id, float cell_size);
 // Matter to Pieces: make the body an ordinary one. It is first remade from its cells with the pieces it keeps
 // (MatterGrid_BakePieces: up to BODY3D_MAX_PIECES boxes when they make the matter, else the hull) and the cells' mass,
 // then its MatterComponent is removed (it no longer breaks). False for a body that is not matter.
-bool MatterBody_BakeToPieces(EntityId id);
+bool MatterBody3d_BakeToPieces(EntityId id);
 // Change the body's cell size on the fly: its grid is resampled (MatterGrid_Resample: finer by a whole ratio keeps the
 // shape exactly, coarser loses detail by the half-volume rule) and the body rebuilt. False (nothing changed) for a body
 // that is not matter, a size outside the range, or a result that is too large or has no matter.
-bool MatterBody_SetCellSize(EntityId id, float cell_size);
+bool MatterBody3d_SetCellSize(EntityId id, float cell_size);
 // Paint the matter body `id` (painting changes materials only): every matter cell within `radius_cells` cells of the
 // point `depth_cells` cells past the world-local `point` along the world-local `direction` (a pointer ray's, so depth
 // reaches into the body, for a core) gets `material`. The body is rebuilt (its mass follows the densities) when any
 // cell changed. With `surface_only` only cells on the surface are painted (MatterGrid_PaintSphere). Returns the cells
 // changed (0: none, no such matter body, or a material past its palette).
-int MatterBody_PaintAt(EntityId id, Vector3d point, Vector3d direction, float radius_cells, float depth_cells,
+int MatterBody3d_PaintAt(EntityId id, Vector3d point, Vector3d direction, float radius_cells, float depth_cells,
                        int material, bool surface_only);
 // The surface where a contact at the world-local `point` touches `body`: the grip and bounce multipliers of the matter
 // cell nearest the point (MatterBreak_StruckSubstance), so its friction and restitution there are its own times these.
 // 1 and 1 for a body that is not matter.
-void MatterBody_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip, float *out_bounce);
+void MatterBody3d_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip, float *out_bounce);
 // Knock matter off the body `id` of the 3D world `world`: every cell whose centre lies within `radius` of `centre`
 // (world-local) goes, the edge roughened deterministically from the cell's index by the substance's brittleness
 // (a brittle edge is ragged, so a scene replays the same), then cells the break leaves hanging loose by the substance's
@@ -93,13 +93,13 @@ void MatterBody_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip, f
 // cells is removed. Bodies of the world are added and removed here, so a Body3d pointer held by the caller is stale
 // afterwards (fetch it again by id). Returns the number of cells removed (0 for a body that is not matter or a break that
 // reached nothing).
-int MatterBody_RemoveInRadius(struct World3d *world, EntityId id, Vector3d centre, float radius, Vector3d outward,
+int MatterBody3d_RemoveInRadius(struct World3d *world, EntityId id, Vector3d centre, float radius, Vector3d outward,
                               float kick, float severity);
 // Rebuild every body of `world` whose rebuild waited for the end of the matter system's hit loop (MatterDebrisStore's
 // defer_rebuilds), each once, and empty the list. Bodies gone since are skipped.
-void MatterBody_RebuildPending(struct World3d *world);
+void MatterBody3d_RebuildPending(struct World3d *world);
 // Make the debris bodies and particles of the breaks of `world` deferred in earlier frames (a break leaves its removed
 // matter for the next frame: matter_debris.h, DEFERRED FRAGMENTS), from copies of each parent as it stood at its break.
 // Called by the matter system at the start of the world's update.
-void MatterBody_FinishPending(struct World3d *world);
-#endif // MATTER_BODY_H
+void MatterBody3d_FinishPending(struct World3d *world);
+#endif // MATTER_BODY3D_H

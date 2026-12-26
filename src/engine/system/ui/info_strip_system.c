@@ -28,7 +28,7 @@ which is strictly read-only with respect to input routing.
 #include "persistence/scene_io.h"      // SceneIO_StatusText (save/load status field)
 #include "editor/transform_gizmo.h"    // TransformGizmo_GetMode (what the editing tools act on)
 #include "system/ui/body3d_fields.h"   // Body3dFields_SelectedBody / ActivePiece / SelectedPiece
-#include "system/ui/collider2d_fields.h" // Collider2dFields_SelectedEntity / ActivePiece
+#include "system/ui/collider2d_fields.h" // Collider2dFields_SelectedBody / ActivePiece
 
 // ============================================================================
 // Panel + hover state (module-owned)
@@ -253,7 +253,7 @@ static const char *InfoStrip_EditingText(void)
     const bool geometry_edit = UIState_IsGeometryEditActive();
     const bool transform = TransformGizmo_GetMode() != TRANSFORM_GIZMO_OFF;
     const Body3d *body = Body3dFields_SelectedBody();
-    const Newtonoid2d *entity = body ? NULL : Collider2dFields_SelectedEntity();
+    const Body2d *entity = body ? NULL : Collider2dFields_SelectedBody();
     if ((!geometry_edit && !transform) || (!body && !entity))
     {
         return NULL;

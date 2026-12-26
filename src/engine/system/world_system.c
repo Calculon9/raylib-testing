@@ -42,8 +42,8 @@
 #include "editor/transform_gizmo.h"   // L: the transform tool's world / local axes
 #include "world/world3d.h"        // 3D worlds: World3d_Update, 3D bodies
 #include "physics/matter_grid.h"  // The matter grid store: its collection and shutdown
-#include "world/matter_entity.h"  // MatterEntity_HoldsPoint (clicks fall through a 2D matter entity's holes)
-#include "world/object_gizmos.h"  // Gizmo_UpdateCollisionMarkers3d
+#include "world/matter_body2d.h"  // MatterBody2d_HoldsPoint (clicks fall through a 2D matter entity's holes)
+#include "world/entity_gizmos.h"  // Gizmo_UpdateCollisionMarkers3d
 #include "system/entities/damage_system.h" // DamageSystem_UpdateWorld3d (3D worlds' hits)
 #include "system/entities/matter_system.h" // MatterSystem_ReadHits / UpdateWorld3d (impact damage to matter bodies)
 #include "system/entities/launcher_system.h" // LauncherSystem_UpdateWorld3d
@@ -82,7 +82,7 @@ static Vector2d polygonoid_acceleration_default = {0.0f, 0.0f};
 
 typedef struct
 {
-    Newtonoid2d *entity;
+    Body2d *entity;
     Vector2d velocity;
     Vector2d acceleration;
     Vector2d momentum;
@@ -144,7 +144,7 @@ bool WorldSystem_IsDragActive(void)
 // Record one entity's motion state into the snapshot store and pause its physics for the drag.
 // Saves velocity/acceleration/momentum/collision_role_mask plus the entity's current anchor (the
 // multi-move base), then zeroes the entity's collision role so it does not collide while dragged.
-static void DragMotion_PushEntity(Newtonoid2d *entity)
+static void DragMotion_PushEntity(Body2d *entity)
 {
     if (!entity)
     {
@@ -163,12 +163,12 @@ static void DragMotion_PushEntity(Newtonoid2d *entity)
     entity->collision_role_mask = ENTITY_ROLE_NONE;
     // Static sleepers: a held body stops colliding, so sleepers resting on it must fall (loud wake: the
     // WOKEN flag lets the wake reach what rests on them). Its pairs also stop being carried and expire.
-    Newtonoid_Wake(entity);
+    Body2d_Wake(entity);
     LArray_Push(&g_drag_motion_snapshots, &snapshot);
 }
 
 // Forward declarations keep the input router independent of helper ordering.
-void CreateAddNewtonoid(int vertice_count, float radius, ShapeBuildType build_type,
+void CreateAddBody2d(int vertice_count, float radius, ShapeBuildType build_type,
                         float mass, ColourRgba colour, Vector2d anchor_position,
                         Vector2d velocity, Vector2d acceleration);
 void TogglePause(World *world);
@@ -176,7 +176,7 @@ void TogglePause(World *world);
 // Save motion state for a single dragged entity so manual positioning does not permanently erase
 // the simulation state that existed before the drag. Clears the store first, so a single-entity
 // drag holds exactly one snapshot (the captured entity). Passing NULL simply empties the store.
-static void SnapshotDraggedEntityMotion(Newtonoid2d *entity)
+static void SnapshotDraggedEntityMotion(Body2d *entity)
 {
     DragMotion_Reset();
     if (!entity)
@@ -195,7 +195,7 @@ static void RestoreDraggedEntitiesMotion(void)
     EntityDragMotionSnapshot *snapshot = NULL;
     LArray_ForEach(&g_drag_motion_snapshots, EntityDragMotionSnapshot *, snapshot)
     {
-        Newtonoid2d *entity = snapshot->entity;
+        Body2d *entity = snapshot->entity;
         if (!entity || !snapshot->has_snapshot)
         {
             continue;
@@ -207,14 +207,14 @@ static void RestoreDraggedEntitiesMotion(void)
         entity->collision_role_mask = snapshot->collision_role_mask;
         // A body that fell asleep while held must be awake when its mask returns, or it would be released
         // into a sleeping pile without ever being detected against it. Quiet: it is new to the pile.
-        Newtonoid_WakeQuiet(entity);
+        Body2d_WakeQuiet(entity);
     }
 
     g_drag_motion_snapshots.count = 0;
 }
 
 // Snapshot every in-world ENTITY member of the SelectionSet for a multi-move drag. The store is
-// cleared first, then each ENTITY member is resolved live via Universe_GetEntityByID; a member is
+// cleared first, then each ENTITY member is resolved live via Universe_GetBody2d; a member is
 // skipped when it is stale (resolves to NULL) or lives in a different world than the dragged entity
 // (cross-world multi-move is out of scope). Every snapshot entry records the member's base anchor
 // and pauses its physics, mirroring the single-entity SnapshotDraggedEntityMotion for each member.
@@ -232,7 +232,7 @@ static void SnapshotSelectionMotion(EntityId source_world_id)
         }
 
         EntityId member_world_id = INVALID_ENTITY_ID;
-        Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, member->as.entity,
+        Body2d *entity = Universe_GetBody2d(&G_Universe, member->as.entity,
                                                      &member_world_id);
 
         // Skip stale ids and out-of-world members (intra-world scope only).
@@ -331,7 +331,7 @@ static bool TryGetClickedSpaceCell(Space2d *space, Vector2d click_local_coords, 
 // only a broad-phase candidate list; the polygon test provides the confirmation.
 // `occupants` is the cell's list from the occupancy store; it is copied locally first (snapshot rule:
 // World2d_GetBody and logging run below, and no store pointer is held across calls).
-static Newtonoid2d *FindClosestBodyInCell(World2d *world, OccupancyList occupants, Vector2d click_local_coords, Vector2d max_distance, char *log,
+static Body2d *FindClosestBodyInCell(World2d *world, OccupancyList occupants, Vector2d click_local_coords, Vector2d max_distance, char *log,
                                             size_t log_size, int *log_offset)
 {
     if (!occupants.ids || occupants.count < 1)
@@ -345,7 +345,7 @@ static Newtonoid2d *FindClosestBodyInCell(World2d *world, OccupancyList occupant
         ids[k] = occupants.ids[k];
 
     float shortest_dist_squared = VectorDistanceSquared_2d(ZERO_VECTOR_2D, max_distance);
-    Newtonoid2d *closest = NULL;
+    Body2d *closest = NULL;
 
     for (int i = 0; i < occupant_count; i++)
     {
@@ -361,7 +361,7 @@ static Newtonoid2d *FindClosestBodyInCell(World2d *world, OccupancyList occupant
             continue;
         }
 
-        Newtonoid2d *obj = World2d_GetBody(world, cell_id);
+        Body2d *obj = World2d_GetBody(world, cell_id);
         if (!obj)
         {
             continue;
@@ -387,7 +387,7 @@ static Newtonoid2d *FindClosestBodyInCell(World2d *world, OccupancyList occupant
                                                 (Vector2d *)surface.surface_vectors.items,
                                                 vertice_offset,
                                                 surface.surface_vectors.count) &&
-                               MatterEntity_HoldsPoint(obj, click_local_coords); // A matter hole takes no click
+                               MatterBody2d_HoldsPoint(obj, click_local_coords); // A matter hole takes no click
 
         float click_to_obj_dist_squared = VectorDistanceSquared_2d(click_local_coords, obj->anchor_position);
         if (click_to_obj_dist_squared < shortest_dist_squared && click_in_object)
@@ -403,7 +403,7 @@ static Newtonoid2d *FindClosestBodyInCell(World2d *world, OccupancyList occupant
 }
 
 // Resolve a click to the closest entity in the click's world-local grid cell.
-Newtonoid2d *World_PickBody(World *active_world, Vector2d click_local_coords,
+Body2d *World_PickBody(World *active_world, Vector2d click_local_coords,
                                     Cell **out_cell, int *out_cell_index,
                                     char *log, size_t log_size, int *log_offset)
 {
@@ -445,7 +445,7 @@ Newtonoid2d *World_PickBody(World *active_world, Vector2d click_local_coords,
 
     Vector2d max_click_distance = {(float)active_world->grid_space.space.columns,
                                    (float)active_world->grid_space.space.rows};
-    Newtonoid2d *picked = active_world_2d ? FindClosestBodyInCell(active_world_2d, occupants, click_local_coords,
+    Body2d *picked = active_world_2d ? FindClosestBodyInCell(active_world_2d, occupants, click_local_coords,
                                                                 max_click_distance, log, log_size, log_offset)
                                        : NULL;
 
@@ -459,7 +459,7 @@ Newtonoid2d *World_PickBody(World *active_world, Vector2d click_local_coords,
         // (a) Rebuild the picked entity's registered cell indices exactly as the
         // broad phase does: snapped AABB corners (absolute local units) -> tight box
         // -> walk the span and floor each cell coordinate via GetIndexFromCoords.
-        Matrix2x2 dbg_box = Newtonoid_SnappedWorldExtent(picked);
+        Matrix2x2 dbg_box = Body2d_SnappedWorldExtent(picked);
 
         // (b) The click's resolved cell index from the lookup path.
         int dbg_click_cell = cell_index;
@@ -512,7 +512,7 @@ void InitWorldSystem(void)
         // programmatic spawn) produces a valid entity even before any create form
         // has been touched. The struct is otherwise zero-initialised, which would make
         // width/height 0 and fail Entity_ValidateDimensions. These are the defaults the popup create menu uses.
-        Newtonoid2dParams *physics = &G_UIState.entity_create_params->physics;
+        Body2dParams *physics = &G_UIState.entity_create_params->physics;
         physics->width = 1.0f;
         physics->height = 1.0f;
         physics->mass = 1.0f;
@@ -642,7 +642,7 @@ static void HandleWorldDebugHotkeys(World *active_world, Vector2d click_world_co
     if (IsKeyPressed(KEY_ONE))
     {
         Undo_NoteEdit(); // A debug spawn is undoable like any other add
-        CreateAddNewtonoid(vertice_count, radius, SHAPE_BUILD_IRREGULAR,
+        CreateAddBody2d(vertice_count, radius, SHAPE_BUILD_IRREGULAR,
                            mass, colour, click_world_coords,
                            velocity, acceleration);
         World2d *active_world_2d = World_As2d(active_world); // A 3D world has no 2D step to run here
@@ -674,7 +674,7 @@ static InputRouteResult TryHandleFireProjectile(const InputFrame *input, InputRo
     }
 
     // Snapshot the selected entity ids first. Firing spawns projectiles, which can reallocate
-    // world->objects (invalidating any Newtonoid2d*) and must never be added to the selection, so
+    // world->bodies (invalidating any Body2d*) and must never be added to the selection, so
     // nothing live is held across a Launcher_Fire call.
     EntityId shooter_ids[FIRE_SNAPSHOT_MAX];
     int shooter_count = 0;
@@ -725,7 +725,7 @@ static InputRouteResult TryHandleFireProjectile(const InputFrame *input, InputRo
             continue;
         }
         EntityId shooter_world_id = INVALID_ENTITY_ID;
-        Newtonoid2d *shooter = Universe_GetEntityByID(&G_Universe, shooter_ids[index], &shooter_world_id);
+        Body2d *shooter = Universe_GetBody2d(&G_Universe, shooter_ids[index], &shooter_world_id);
         if (!shooter || !(shooter->status_flags & ENTITY_STATUS_FLAG_ALIVE) || IsProjectile(shooter))
         {
             continue;
@@ -765,7 +765,7 @@ static InputRouteResult TryHandleFireProjectile(const InputFrame *input, InputRo
 // It performs NO selection mutation (the entity is already in the set) and NO modifier handling
 // (`modified` is reserved for signature symmetry with a future toggle-arm and is currently always
 // false from the generic caller). The entity + its owning world are resolved via
-// Universe_GetEntityByID; a stale id resolves to NULL and arms nothing. The single-vs-multi-move
+// Universe_GetBody2d; a stale id resolves to NULL and arms nothing. The single-vs-multi-move
 // decision mirrors the former TrySelectAndCaptureEntity plain branch exactly (an in-set entity
 // with >= 2 in-world ENTITY members arms multi-move; otherwise single), preserving the statement
 // order sync primary -> set multi flag -> snapshot -> begin capture. Returns true iff a capture
@@ -781,7 +781,7 @@ bool WorldSystem_ArmEntityDragById(EntityId id, bool modified)
     }
 
     EntityId dragged_world_id = INVALID_ENTITY_ID;
-    Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, id, &dragged_world_id);
+    Body2d *entity = Universe_GetBody2d(&G_Universe, id, &dragged_world_id);
     if (!entity)
     {
         return false; // stale id -> nothing to arm
@@ -805,7 +805,7 @@ bool WorldSystem_ArmEntityDragById(EntityId id, bool modified)
                 continue;
             }
             EntityId member_world_id = INVALID_ENTITY_ID;
-            if (Universe_GetEntityByID(&G_Universe, member->as.entity, &member_world_id) &&
+            if (Universe_GetBody2d(&G_Universe, member->as.entity, &member_world_id) &&
                 member_world_id == dragged_world_id)
             {
                 in_world_entity_members++;
@@ -837,13 +837,13 @@ bool WorldSystem_ArmEntityDragById(EntityId id, bool modified)
 // anchor captured at drag start; `new_center = base_anchor + drag_delta_world` (clamped to the
 // grid). This is the exact per-entity transform lifted out of the former HandleIntraWorldEntityDrag
 // body, so both the single and multi-move paths share identical maths.
-static void MoveEntityByDragDelta(Newtonoid2d *entity,
+static void MoveEntityByDragDelta(Body2d *entity,
                                   World2d *world,
                                   Vector2d base_anchor,
                                   Vector2d drag_delta_world)
 {
     Undo_NoteEdit(); // The drag's step (its press snapshot) is taken by its first move
-    Matrix2x2 previous_snapped_aabb_box = Newtonoid_SnappedWorldExtent(entity); // Outline and collider pieces, snapped outward to whole cells
+    Matrix2x2 previous_snapped_aabb_box = Body2d_SnappedWorldExtent(entity); // Outline and collider pieces, snapped outward to whole cells
 
     Vector2d new_center = VectorSum_2d(base_anchor, drag_delta_world);
 
@@ -870,7 +870,7 @@ static void MoveEntityByDragDelta(Newtonoid2d *entity,
                         &world->cell_occupancy);
 }
 
-void WorldSystem_PlaceEntity(Newtonoid2d *entity, World2d *world, Vector2d anchor)
+void WorldSystem_PlaceEntity(Body2d *entity, World2d *world, Vector2d anchor)
 {
     if (entity && world)
     {
@@ -893,7 +893,7 @@ static Vector2d ComputeIntraWorldDragDelta(World *source_world,
 // Move a single dragged entity inside its current world and keep its space map in sync. Thin
 // wrapper over MoveEntityByDragDelta using the captured target anchor as the base; behaviour is
 // identical to the former inline implementation.
-static void HandleIntraWorldEntityDrag(Newtonoid2d *dragged,
+static void HandleIntraWorldEntityDrag(Body2d *dragged,
                                        World *source_world,
                                        DragInteractionState *game_drag_ctx)
 {
@@ -905,7 +905,7 @@ static void HandleIntraWorldEntityDrag(Newtonoid2d *dragged,
 // Apply one world-space drag delta to every selected entity captured at drag start (multi-move).
 // The snapshot store (populated by SnapshotSelectionMotion) already holds exactly the in-world
 // ENTITY members with their base anchors, so iterating it both supplies each member's base and
-// acts as the stale-member guard: the id is re-resolved each frame via Universe_GetEntityByID and
+// acts as the stale-member guard: the id is re-resolved each frame via Universe_GetBody2d and
 // skipped if it no longer resolves. The dragged entity is one of those members and so is moved
 // exactly once here; the single-entity HandleIntraWorldEntityDrag is NOT also called, which is the
 // double-move guard.
@@ -920,7 +920,7 @@ static void HandleIntraWorldMultiEntityDrag(DragInteractionState *game_drag_ctx,
     {
         // Re-resolve the id live so a member deleted mid-drag is silently skipped (stale guard).
         EntityId member_world_id = INVALID_ENTITY_ID;
-        Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, snapshot->entity->id,
+        Body2d *entity = Universe_GetBody2d(&G_Universe, snapshot->entity->id,
                                                      &member_world_id);
         if (!entity || member_world_id != source_world_id)
         {
@@ -932,7 +932,7 @@ static void HandleIntraWorldMultiEntityDrag(DragInteractionState *game_drag_ctx,
 }
 
 // Queue transfer when a dragged entity crosses into a different world.
-static void HandleInterWorldEntityDrag(Newtonoid2d *dragged,
+static void HandleInterWorldEntityDrag(Body2d *dragged,
                                        World *destination_world,
                                        EntityId source_world_id,
                                        EntityId destination_world_id,
@@ -967,7 +967,7 @@ static void HandleInterWorldEntityDrag(Newtonoid2d *dragged,
         dragged_role_mask = dragged_snapshot->collision_role_mask;
     }
 
-    EnqueueMoveEntity(dragged->id,
+    EnqueueMoveBody2d(dragged->id,
                       source_world_id,
                       destination_world_id,
                       destination_world->grid_space.object.id,
@@ -1032,11 +1032,11 @@ static void HandleCapturedEntityDrag(DragInteractionState *game_drag_ctx)
         return;
     }
 
-    Newtonoid2d *dragged = (Newtonoid2d *)game_drag_ctx->target;
+    Body2d *dragged = (Body2d *)game_drag_ctx->target;
     EntityId source_world_id = INVALID_ENTITY_ID;
     if (dragged)
     {
-        Universe_GetEntityByID(&G_Universe, dragged->id, &source_world_id);
+        Universe_GetBody2d(&G_Universe, dragged->id, &source_world_id);
     }
 
     World *source_world = Universe_GetWorldById(&G_Universe, source_world_id);
@@ -1092,7 +1092,7 @@ static InputRouteResult TryHandleEntityDragRelease(const InputFrame *input,
         game_drag_ctx->target_kind == DRAG_TARGET_WORLD_ENTITY)
     {
         // Capture the target entity BEFORE the restore clears the snapshot store.
-        Newtonoid2d *captured = (Newtonoid2d *)game_drag_ctx->target;
+        Body2d *captured = (Body2d *)game_drag_ctx->target;
 
         // Restore every moved member's physics (single or multi) and clear the multi-move arming.
         RestoreDraggedEntitiesMotion();
@@ -1226,8 +1226,8 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
 
     // Root-owned entities are placed in universe space: test them against the universe rect.
     {
-        Newtonoid2d *e = NULL;
-        LArray_ForEach(&G_Universe.root_world.objects, Newtonoid2d*, e)
+        Body2d *e = NULL;
+        LArray_ForEach(&G_Universe.root_world.bodies, Body2d*, e)
         {
             if ((e->status_flags & ENTITY_STATUS_FLAG_SELECTABLE) &&
                 AABB2d_Overlaps(uni_rect, AABB2d_FromOriginDimensions(e->bounds_origin, e->bounds_size)))
@@ -1322,8 +1322,8 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
             ResolvePixelToWorldFrame(w, ctx->pointer_state.current_pos)};
         Matrix2x2 loc_rect = AABB2d_FromPoints(loc_corners, 2);
 
-        Newtonoid2d *e = NULL;
-        LArray_ForEach((LArray *)World_Entities2d(w), Newtonoid2d*, e)
+        Body2d *e = NULL;
+        LArray_ForEach((LArray *)World_Entities2d(w), Body2d*, e)
         {
             if ((e->status_flags & ENTITY_STATUS_FLAG_SELECTABLE) &&
                 AABB2d_Overlaps(loc_rect, AABB2d_FromOriginDimensions(e->bounds_origin, e->bounds_size)))
@@ -1481,32 +1481,32 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
     return prior_result;
 }
 
-// Create and add a debug Newtonoid using the requested regular or irregular shape.
-void CreateAddNewtonoid(int vertice_count, float radius, ShapeBuildType build_type,
+// Create and add a debug Body2d using the requested regular or irregular shape.
+void CreateAddBody2d(int vertice_count, float radius, ShapeBuildType build_type,
                         float mass, ColourRgba colour, Vector2d anchor_position,
                         Vector2d velocity, Vector2d acceleration)
 {
     // Spawn into the context world (the root world when nothing is selected).
     World *active_world = UIState_GetContextWorld();
 
-    Newtonoid2d new_newtonoid = {0};
+    Body2d new_body = {0};
 
     switch (build_type)
     {
     case SHAPE_BUILD_REGULAR:
-        new_newtonoid = CreateNewtonoid2d_Symmetric(vertice_count, radius, colour, mass, anchor_position, velocity, acceleration);
+        new_body = Body2d_MakeSymmetric(vertice_count, radius, colour, mass, anchor_position, velocity, acceleration);
         break;
     case SHAPE_BUILD_IRREGULAR:
         float min_radius = GetRandomFloat(0, radius);
-        new_newtonoid = CreateNewtonoid2d_Irregular(vertice_count, min_radius, radius, colour, mass, anchor_position, velocity, acceleration);
+        new_body = Body2d_MakeIrregular(vertice_count, min_radius, radius, colour, mass, anchor_position, velocity, acceleration);
         break;
     default:
         break;
     }
 
-    if (new_newtonoid.radius > 0.0f)
+    if (new_body.radius > 0.0f)
     {
-        Newtonoid_ConfigureMetadata(&new_newtonoid, ENTITY_ROLE_NEWTONOID,
+        Body2d_ConfigureMetadata(&new_body, ENTITY_ROLE_BODY,
                  ENTITY_DEFAULT_COLLISION_ROLE_MASK, ENTITY_CAPABILITY_NONE, ENTITY_CONSTRAINT_NONE,
                          ENTITY_STATUS_FLAG_ALIVE, COLOUR_GAME_INK_RGBA, colour);
 
@@ -1517,11 +1517,11 @@ void CreateAddNewtonoid(int vertice_count, float radius, ShapeBuildType build_ty
         {
             LOG_WARN("Cannot add a 2D entity to a 3D world.\n");
         }
-        if (EntityRegistry_AssignIdWithDefaultHealth(&new_newtonoid) &&
+        if (EntityRegistry_AssignIdWithDefaultHealth(&new_body) &&
             (!active_world_2d ||
-             World2d_AddBody(active_world_2d, &new_newtonoid, active_world->grid_space.object.id) == INVALID_ENTITY_ID))
+             World2d_AddBody(active_world_2d, &new_body, active_world->grid_space.object.id) == INVALID_ENTITY_ID))
         {
-            EntityRegistry_ReleaseId(new_newtonoid.id);
+            EntityRegistry_ReleaseId(new_body.id);
         }
     }
 }

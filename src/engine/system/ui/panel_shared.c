@@ -23,13 +23,13 @@
 
 // Resolve an ENTITY ref to its live entity, or NULL for a wrong-kind or stale ref. Re-resolved on
 // every call; pointers are never cached across frames.
-Newtonoid2d *PanelShared_ResolveEntityRef(TargetRef ref)
+Body2d *PanelShared_ResolveEntityRef(TargetRef ref)
 {
     if (ref.kind != TARGET_KIND_ENTITY)
     {
         return NULL;
     }
-    return Universe_GetEntityByID(&G_Universe, ref.as.entity, NULL);
+    return Universe_GetBody2d(&G_Universe, ref.as.entity, NULL);
 }
 
 // Collapse a tally to the toggle state: 0 off (or nothing applicable), 1 all on, otherwise a
@@ -58,7 +58,7 @@ bool PanelShared_ReadFlags(TargetRef ref, FlagFamily family, uint32_t *out)
     case FLAG_FAMILY_STATUS:
     case FLAG_FAMILY_COLLISION_MASK:
     {
-        Newtonoid2d *o = PanelShared_ResolveEntityRef(ref);
+        Body2d *o = PanelShared_ResolveEntityRef(ref);
         if (!o)
         {
             // A 3D body carries the same five sets (body3d.h: Body3dFlags); its SLEEPING is its own sleep.
@@ -114,7 +114,7 @@ bool PanelShared_WriteFlags(TargetRef ref, FlagFamily family, uint32_t value)
     case FLAG_FAMILY_STATUS:
     case FLAG_FAMILY_COLLISION_MASK:
     {
-        Newtonoid2d *o = PanelShared_ResolveEntityRef(ref);
+        Body2d *o = PanelShared_ResolveEntityRef(ref);
         if (!o)
         {
             // A 3D body: store the set, then bring its native state in line (a sensor, held still or let go) and wake it
@@ -186,7 +186,7 @@ static void PanelShared_ApplyFlagToTarget(TargetRef ref, FlagFamily family, uint
     else if (family == FLAG_FAMILY_STATUS && bit == ENTITY_STATUS_FLAG_SLEEPING)
     {
         // A status read succeeded, so the entity (or 3D body) resolves.
-        Newtonoid2d *object = PanelShared_ResolveEntityRef(ref);
+        Body2d *object = PanelShared_ResolveEntityRef(ref);
         Body3d *body = object ? NULL : World3d_GetBody(ref.as.entity, NULL);
         if (body)
         {
@@ -204,11 +204,11 @@ static void PanelShared_ApplyFlagToTarget(TargetRef ref, FlagFamily family, uint
         }
         else if (value)
         {
-            Newtonoid_Sleep(object);
+            Body2d_Sleep(object);
         }
         else
         {
-            Newtonoid_Wake(object);
+            Body2d_Wake(object);
         }
     }
     else

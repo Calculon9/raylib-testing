@@ -143,13 +143,13 @@ int CommandSystem_ResolveString(const char *cmd_string)
     else if (!strcmp(cmd_string, "toggle-ui-borders"))
         return CMD_TOGGLE_UI_BORDERS;
     else if (!strcmp(cmd_string, "toggle-object-axes"))
-        return CMD_TOGGLE_OBJECT_AXES;
+        return CMD_TOGGLE_ENTITY_AXES;
     else if (!strcmp(cmd_string, "toggle-object-hull"))
-        return CMD_TOGGLE_OBJECT_HULL;
+        return CMD_TOGGLE_ENTITY_HULL;
     else if (!strcmp(cmd_string, "toggle-object-aabb"))
-        return CMD_TOGGLE_OBJECT_AABB;
+        return CMD_TOGGLE_ENTITY_AABB;
     else if (!strcmp(cmd_string, "toggle-object-cells"))
-        return CMD_TOGGLE_OBJECT_CELLS;
+        return CMD_TOGGLE_ENTITY_CELLS;
     else if (!strcmp(cmd_string, "toggle-collisions"))
         return CMD_TOGGLE_COLLISIONS;
     // Tool-toolbar actions
@@ -182,7 +182,7 @@ int CommandSystem_ResolveString(const char *cmd_string)
 // Deferred Command Enqueue
 // ============================================================================
 
-bool EnqueueCreateEntity(const EntityCreateParams *params)
+bool EnqueueCreateBody2d(const EntityCreateParams *params)
 {
     if (!params)
     {
@@ -234,7 +234,7 @@ bool EnqueueReparentWorld(EntityId world_id, EntityId new_parent_id, Matrix3x3 w
 }
 
 // Enqueue moving an entity from one world to another (both by id); the handler resolves the ids at drain time.
-bool EnqueueMoveEntity(EntityId entity_id, EntityId source_world_id,
+bool EnqueueMoveBody2d(EntityId entity_id, EntityId source_world_id,
                        EntityId destination_world_id, EntityId destination_parent_id,
                        Vector2d destination_coords, EntityRoleFlags original_collision_role_mask,
                        bool follow_selection)
@@ -374,10 +374,10 @@ bool CommandSystem_ResolveToggleOverlay(CommandType type, int *out_overlay_id)
     case CMD_TOGGLE_WORLD_GRID_LABELS:    overlay_id = DEBUG_WORLD_GRID_LABELS; break;
     case CMD_TOGGLE_UNIVERSE_GRID_LABELS: overlay_id = DEBUG_UNIVERSE_GRID_LABELS; break;
     case CMD_TOGGLE_UI_BORDERS:           overlay_id = DEBUG_UI_BORDERS; break;
-    case CMD_TOGGLE_OBJECT_AXES:          overlay_id = DEBUG_OBJECT_AXES; break;
-    case CMD_TOGGLE_OBJECT_HULL:          overlay_id = DEBUG_OBJECT_HULL; break;
-    case CMD_TOGGLE_OBJECT_AABB:          overlay_id = DEBUG_OBJECT_AABB; break;
-    case CMD_TOGGLE_OBJECT_CELLS:         overlay_id = DEBUG_OBJECT_CELLS; break;
+    case CMD_TOGGLE_ENTITY_AXES:          overlay_id = DEBUG_ENTITY_AXES; break;
+    case CMD_TOGGLE_ENTITY_HULL:          overlay_id = DEBUG_ENTITY_HULL; break;
+    case CMD_TOGGLE_ENTITY_AABB:          overlay_id = DEBUG_ENTITY_AABB; break;
+    case CMD_TOGGLE_ENTITY_CELLS:         overlay_id = DEBUG_ENTITY_CELLS; break;
     case CMD_TOGGLE_COLLISIONS:           overlay_id = DEBUG_COLLISIONS; break;
     default:
         return false; // not a toggle command
@@ -598,7 +598,7 @@ static void Exec_DeleteEntity(const Command *c)
         return;
     }
     EntityId owner_world_id = INVALID_ENTITY_ID;
-    Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, entity_id, &owner_world_id);
+    Body2d *entity = Universe_GetBody2d(&G_Universe, entity_id, &owner_world_id);
     World2d *owner_world = Universe_GetWorld2dById(&G_Universe, owner_world_id); // The entity is a 2D one: its world is 2D
     if (!entity || !owner_world)
         return;
@@ -637,7 +637,7 @@ static bool CellDeleteAllowed(World *world_base, int cell_index, int lattice_x, 
         {
             if (occupant_ids[k] < 1)
                 continue;
-            Newtonoid2d *occupant = World2d_GetBody(world, occupant_ids[k]);
+            Body2d *occupant = World2d_GetBody(world, occupant_ids[k]);
             if (occupant && GetIndexFromCoords(space, occupant->anchor_position) == cell_index)
             {
                 LOG_INFO("Refused CMD_DELETE_CELL: world #%u lattice=(%d,%d) contains entity id=%d.\n",
@@ -818,9 +818,9 @@ static void Exec_MoveEntity(const Command *c)
     // to read before the move, because the move may invalidate it.
     DragInteractionState *drag = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
     bool drag_follows_entity = drag && drag->has_capture && drag->target_kind == DRAG_TARGET_WORLD_ENTITY &&
-                               drag->target && ((Newtonoid2d *)drag->target)->id == move->entity_id;
+                               drag->target && ((Body2d *)drag->target)->id == move->entity_id;
     // Only a 2D entity has a collision role mask to restore; a 3D body that becomes an entity keeps its new one.
-    Newtonoid2d *moving_entity = Universe_GetEntityByID(&G_Universe, move->entity_id, NULL);
+    Body2d *moving_entity = Universe_GetBody2d(&G_Universe, move->entity_id, NULL);
     const bool was_entity = moving_entity != NULL;
     // A drag cleared its mask while held: put it back BEFORE the move, as a move into a 3D world turns the entity's
     // flags into the body's (the 2D path copies the entity, so restoring first gives the same result there).
@@ -835,7 +835,7 @@ static void Exec_MoveEntity(const Command *c)
                                                 move->destination_parent_id, move->destination_coords);
     if (moved_id == INVALID_ENTITY_ID)
     {
-        Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, move->entity_id, NULL);
+        Body2d *entity = Universe_GetBody2d(&G_Universe, move->entity_id, NULL);
         if (entity)
         {
             entity->collision_role_mask = move->original_collision_role_mask;
@@ -851,7 +851,7 @@ static void Exec_MoveEntity(const Command *c)
     }
 
     // Resolve the moved entity by id so this never depends on the selection.
-    Newtonoid2d *moved_object = Universe_GetEntityByID(&G_Universe, moved_id, NULL);
+    Body2d *moved_object = Universe_GetBody2d(&G_Universe, moved_id, NULL);
     if (!moved_object)
     {
         // It became a 3D body: a world-entity drag cannot hold it any more, so the same press carries on as a body drag

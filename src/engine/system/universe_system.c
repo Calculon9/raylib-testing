@@ -7,7 +7,7 @@ UNIVERSE SYSTEM MODULE
 #include "world/universe_renderer.h"
 #include "world/world.h"
 #include "camera/camera.h"
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "math/affine_space_ops.h"
 #include "common/common.h"
 #include "math/helpers.h" // RADIANS_PER_DEGREE
@@ -39,8 +39,8 @@ UNIVERSE SYSTEM MODULE
 #include "world/point_shadow.h"     // PointShadow_Verify (start-up self-check)
 #include "editor/undo.h"   // Undo_NoteEdit (a world drag is an undo step)
 #include "system/ui/matter_fields.h" // MatterFields_ActiveMaterial (the material a paint stroke lays down)
-#include "world/matter_body.h"       // MatterBody_PaintAt (a stroke on a 3D matter body)
-#include "world/matter_entity.h"     // MatterEntity_PaintAt (a stroke on a 2D matter entity)
+#include "world/matter_body3d.h"       // MatterBody3d_PaintAt (a stroke on a 3D matter body)
+#include "world/matter_body2d.h"     // MatterBody2d_PaintAt (a stroke on a 2D matter entity)
 
 static bool camera_diagnostic_printed = false;
 ColourRgba camera_marker_colour = {86, 139, 127, 230};
@@ -143,8 +143,8 @@ void UniverseSystem_BlastAtPixel(Vector2d pixel)
     // entity's height), in its world (only 2D matter entities lose matter there; the rest are thrown).
     const TargetRef ref = Target_ResolveAtPoint(&G_Universe, ResolvePixelToWorldFrame(&G_Universe.root_world.base, pixel), pixel);
     EntityId world_id = INVALID_ENTITY_ID;
-    const Newtonoid2d *entity = (ref.kind == TARGET_KIND_ENTITY)
-                                    ? Universe_GetEntityByID(&G_Universe, ref.as.entity, &world_id)
+    const Body2d *entity = (ref.kind == TARGET_KIND_ENTITY)
+                                    ? Universe_GetBody2d(&G_Universe, ref.as.entity, &world_id)
                                     : NULL;
     World *entity_world = entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
     if (!entity_world || entity_world->kind != WORLD_KIND_2D)
@@ -212,16 +212,16 @@ static void PaintStrokeAt(Vector2d pixel)
         if (World3d_PickBody(&G_Universe, ray, &t) == id && World3d_GetBody(id, &world) &&
             World3d_RayToLocal(world, ray, &local))
         {
-            MatterBody_PaintAt(id, Ray3d_PointAt(local, t), local.direction, tools[GRAPHICS_TOOL_PAINT_RADIUS],
+            MatterBody3d_PaintAt(id, Ray3d_PointAt(local, t), local.direction, tools[GRAPHICS_TOOL_PAINT_RADIUS],
                                tools[GRAPHICS_TOOL_PAINT_DEPTH], material, surface_only);
         }
         return;
     }
     EntityId world_id = INVALID_ENTITY_ID;
-    World *world = Universe_GetEntityByID(&G_Universe, id, &world_id) ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
+    World *world = Universe_GetBody2d(&G_Universe, id, &world_id) ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
     if (world)
     {
-        MatterEntity_PaintAt(id, ResolvePixelToWorldFrame(world, pixel), tools[GRAPHICS_TOOL_PAINT_RADIUS], material,
+        MatterBody2d_PaintAt(id, ResolvePixelToWorldFrame(world, pixel), tools[GRAPHICS_TOOL_PAINT_RADIUS], material,
                              surface_only);
     }
 }
@@ -331,7 +331,7 @@ static void DriveBodyDrag(Vector2d pixel)
         // Moved out into a 2D world: the drag goes on as the entity's, measured from the pointer as it is now (the
         // entity starts at the pointer), as a drag that crosses into another world is re-seeded.
         DragInteractionState *drag = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
-        if (drag && Universe_GetEntityByID(&G_Universe, g_body_drag.body_id, NULL) &&
+        if (drag && Universe_GetBody2d(&G_Universe, g_body_drag.body_id, NULL) &&
             WorldSystem_ArmEntityDragById(g_body_drag.body_id, false))
         {
             drag->pointer_state.initial_pos = drag->pointer_state.current_pos;
@@ -358,7 +358,7 @@ static void DriveBodyDrag(Vector2d pixel)
     World *drop_world = Universe_GetWorldById(&G_Universe, drop_world_id);
     if (drop_world && drop_world != &world->base && drop_world_id != g_body_drag.refused_world_id)
     {
-        if (EnqueueMoveEntity(g_body_drag.body_id, world->base.grid_space.object.id, drop_world_id, drop_world_id,
+        if (EnqueueMoveBody2d(g_body_drag.body_id, world->base.grid_space.object.id, drop_world_id, drop_world_id,
                               ResolvePixelToWorldFrame(drop_world, pixel), ENTITY_ROLE_NONE,
                               true)) // User drag: it stays selected (the role mask is unused for a body)
         {
@@ -1161,7 +1161,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
                 PointerPick spawn_pick;
                 Target_PickWorldAtPixel(&G_Universe, mouse_universe_coords, mouse_pixel_coords, &spawn_pick);
                 params.physics.anchor_position = spawn_pick.root_point; // Resolve cursor -> anchor.
-                EnqueueCreateEntity(&params); // Deferred spawn into the root world (selects on spawn).
+                EnqueueCreateBody2d(&params); // Deferred spawn into the root world (selects on spawn).
             }
         }
 

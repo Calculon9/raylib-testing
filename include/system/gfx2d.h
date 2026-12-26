@@ -15,7 +15,7 @@
 #define GFX2D_H
 
 #include "common/common.h"           // ColourRgba
-#include "math/cvectors.h"           // Vector2d
+#include "math/cvectors2d.h"           // Vector2d
 #include "system/texture_registry.h" // TextureId
 #include "entities/light.h"          // SceneLight (the lighting of a lit solid)
 

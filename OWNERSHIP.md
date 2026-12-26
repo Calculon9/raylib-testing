@@ -56,23 +56,23 @@ DisposeLArray(points);  // Frees points->items AND frees points itself
 
 ### 3. Embedded Collections
 
-Collections embedded inside other structs (e.g., `Newtonoid2d.surface.surface_vectors`).
+Collections embedded inside other structs (e.g., `Body2d.surface.surface_vectors`).
 
 ```c
 typedef struct {
     Surface2d surface;  // Contains LArray internally
-} Newtonoid2d;
+} Body2d;
 
-Newtonoid2d obj = Newtonoid_Make(...);  // Allocates surface.surface_vectors.items on heap
+Body2d obj = Body2d_Make(...);  // Allocates surface.surface_vectors.items on heap
 ```
 
 **Ownership**: Parent struct owns the embedded collection. Parent's cleanup is responsible for child disposal.
 
-**Risk**: **CURRENT LEAK**: `Newtonoid2d` cleanup does not call `DisposeLArray()` on `surface.surface_vectors`.
+**Risk**: **CURRENT LEAK**: `Body2d` cleanup does not call `DisposeLArray()` on `surface.surface_vectors`.
 
 **Fix Required**: Add explicit disposal in entity cleanup:
 ```c
-void FreeNewtonoid2d(Newtonoid2d *obj) {
+void FreeBody2d(Body2d *obj) {
     if (obj->surface.surface_vectors.items != NULL) {
         DisposeLArray(&obj->surface.surface_vectors);
     }
@@ -94,8 +94,8 @@ void FreeNewtonoid2d(Newtonoid2d *obj) {
 
 **Example Leak Scenario**:
 ```c
-LArray entities = MakeLArray(10, sizeof(Newtonoid2d));
-Newtonoid2d obj = Newtonoid_Make(...);  // obj.surface.surface_vectors.items = heap
+LArray entities = MakeLArray(10, sizeof(Body2d));
+Body2d obj = Body2d_Make(...);  // obj.surface.surface_vectors.items = heap
 LArray_Push(&entities, &obj);
 
 DisposeLArray(&entities);  // ❌ Frees entities.items, but NOT obj.surface.surface_vectors.items
@@ -105,7 +105,7 @@ DisposeLArray(&entities);  // ❌ Frees entities.items, but NOT obj.surface.surf
 ```c
 // Must manually dispose nested objects BEFORE disposing container
 for (int i = 0; i < entities.count; i++) {
-    Newtonoid2d *obj = LArray_Get(&entities, i);
+    Body2d *obj = LArray_Get(&entities, i);
     DisposeLArray(&obj->surface.surface_vectors);  // ✅ Clean nested buffer
 }
 DisposeLArray(&entities);  // ✅ Clean container
@@ -151,7 +151,7 @@ DisposeLArray(&entities);  // ✅ Clean container
 extern UIState G_UIState;  // Defined in ui_system.c
 
 // Direct global access (current pattern)
-G_UIState.selected_object = world_entity_ptr;
+G_UIState.selected_body = world_entity_ptr;
 G_UIState.lpanel_entity_state_mass_tbox = ui_element_ptr;
 ```
 
@@ -162,8 +162,8 @@ G_UIState.lpanel_entity_state_mass_tbox = ui_element_ptr;
 **Best Practice**: Always NULL out G_UIState pointers when deleting referenced objects:
 ```c
 // When deleting an entity
-if (G_UIState.selected_object == entity_to_delete) {
-    G_UIState.selected_object = NULL;  // ✅ Prevent dangling pointer
+if (G_UIState.selected_body == entity_to_delete) {
+    G_UIState.selected_body = NULL;  // ✅ Prevent dangling pointer
 }
 ```
 
@@ -179,8 +179,8 @@ if (G_UIState.selected_object == entity_to_delete) {
 |---------|---------|-------------------|
 | `Make*()` | `MakeLArray()` | Returns struct (caller owns) |
 | `Alloc*()` | `AllocLArray()` | Returns pointer (caller owns) |
-| `Create*()` | `Newtonoid_Make()` | Returns struct (caller owns) |
-| `Create*_Reference()` | `CreateNewtonoid2d_Reference()` | Returns pointer (caller owns) |
+| `Create*()` | `Body2d_Make()` | Returns struct (caller owns) |
+| `Create*_Reference()` | `Body2d_MakeReference()` | Returns pointer (caller owns) |
 | `Dispose*()` | `DisposeLArray()` | Frees memory (ownership transferred to allocator) |
 
 ### Return Value Semantics

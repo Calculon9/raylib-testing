@@ -385,7 +385,7 @@ int main(void)
         for (int frame = 0; frame < 60; frame++)
         {
             ContactCache_BeginFrame(&c, 4, dt, g);
-            // Sleeper: no gravity step (Newtonoid_Integrate returns early). Awake body: gravity step applied.
+            // Sleeper: no gravity step (Body2d_Integrate returns early). Awake body: gravity step applied.
             int low = ContactCache_AcquireBody(&c, 0, 0, 0, 0, 1, 0);
             int up = ContactCache_AcquireBody(&c, 1, 0, g * dt, 0, 1, 0);
             ContactInput f = {0};

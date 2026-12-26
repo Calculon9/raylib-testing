@@ -12,7 +12,7 @@
 #define POST_PROCESS_BACKEND_H
 
 #include <stdbool.h>
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "system/post_process.h" // PostFxParams
 
 // Compile the fragment shader from its source `body` (the platform header is added here).

@@ -2,7 +2,7 @@
 *
 BODY 3D MODULE
 *
-A rigid body of the 3D engine (the 3D counterpart of Newtonoid2d) with a position, an orientation (unit quaternion),
+A rigid body of the 3D engine (the 3D counterpart of Body2d) with a position, an orientation (unit quaternion),
 linear and angular velocity, and its mass properties. Z is up, as everywhere in 3D (cvectors3d.h). Bodies live in
 their world's World3d (world/world3d.h), which integrates, collides and sleeps them.
 *
@@ -51,7 +51,7 @@ typedef struct Body3dFlags
     EntityStatusFlags status_flags;
 } Body3dFlags;
 
-// The flags of a new body when none are given: those of a new 2D entity (a NEWTONOID colliding with the default
+// The flags of a new body when none are given: those of a new 2D entity (a BODY colliding with the default
 // roles, ALIVE, VISIBLE and SELECTABLE).
 Body3dFlags Body3d_DefaultFlags(void);
 
@@ -188,7 +188,7 @@ typedef struct Body3d
     float sleep_timer;          // Seconds it has been slow enough to sleep
     ColourRgba fill_colour;
     ColourRgba line_colour;
-    float emissive;             // Glow (0 .. NEWTONOID_MAX_EMISSIVE): above 0 it is drawn unlit, in its own colours
+    float emissive;             // Glow (0 .. BODY2D_MAX_EMISSIVE): above 0 it is drawn unlit, in its own colours
     float gravity_scale;        // How strongly its world's gravity pulls it (1 normal, 0 none, negative reversed), as a 2D entity's
     float line_width;           // Its outline width in window pixels (0 .. OUTLINE_MAX_LINE_WIDTH), as a 2D entity's
     // While `placed`, its pieces collide and draw at `placements` (set each frame by the mesh animation system for a body
@@ -222,7 +222,7 @@ typedef struct Body3dParams
     ColourRgba fill_colour;
     ColourRgba line_colour;
     float emissive;        // As in Body3d (0 = lit as usual)
-    // As in Body3d, each applied only when its has_ flag is set (as Newtonoid2dParams does), so params that never
+    // As in Body3d, each applied only when its has_ flag is set (as Body2dParams does), so params that never
     // mention them give the defaults: a gravity scale of 1 and the default outline width.
     bool has_gravity_scale;
     float gravity_scale;

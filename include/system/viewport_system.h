@@ -6,7 +6,7 @@ VIEWPORT SYSTEM MODULE
 #ifndef VIEWPORT_SYSTEM_H
 #define VIEWPORT_SYSTEM_H
 
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "camera/camera.h"
 
 typedef enum ViewportSpaceId

@@ -11,15 +11,15 @@
 #include "world/world.h"
 #include "world/world_internal.h"
 #include "world/universe.h"
-#include "world/object_gizmos.h"
+#include "world/entity_gizmos.h"
 #include "system/viewport_system.h"
 #include "system/shaders.h" // Shaders_RecompileAll (F5)
 
 // World grid (world_grid_mode) and universe grid labels (universe_grid_labels_enabled)
 // are view/display settings now owned by the world layer (world_system.c); the DEBUG_WORLD_GRID
 // and DEBUG_UNIVERSE_GRID_LABELS facade cases below delegate to those globals.
-// Object gizmo (axes/hull/AABB) enabled-state now lives in the world-layer object_gizmos module;
-// the DEBUG_OBJECT_* facade cases below delegate to it, mirroring how viewport-grid / UI-borders
+// Object gizmo (axes/hull/AABB) enabled-state now lives in the world-layer entity_gizmos module;
+// the DEBUG_ENTITY_* facade cases below delegate to it, mirroring how viewport-grid / UI-borders
 // delegate to their owning subsystems.
 // The debug dashboard and the viewport-space basis editor (and their shared basis-target
 // machinery) now live in the diagnostics module; the DEBUG_DASHBOARD facade case and the
@@ -110,19 +110,19 @@ void ToggleDebug(DebugOverlayId overlay_id)
     case DEBUG_UI_BORDERS:
         ui_borders_enabled = !ui_borders_enabled;
         break;
-    case DEBUG_OBJECT_AXES:
+    case DEBUG_ENTITY_AXES:
         ToggleGizmo(GIZMO_AXES); // delegate to world-layer gizmo owner
         break;
-    case DEBUG_OBJECT_HULL:
+    case DEBUG_ENTITY_HULL:
         ToggleGizmo(GIZMO_HULL);
         break;
-    case DEBUG_OBJECT_AABB:
+    case DEBUG_ENTITY_AABB:
         ToggleGizmo(GIZMO_AABB);
         break;
     case DEBUG_COLLISIONS:
         ToggleGizmo(GIZMO_COLLISIONS);
         break;
-    case DEBUG_OBJECT_CELLS:
+    case DEBUG_ENTITY_CELLS:
         ToggleGizmo(GIZMO_CELLS);
         break;
     default:
@@ -147,15 +147,15 @@ int IsDebugEnabled(DebugOverlayId overlay_id)
         return universe_grid_labels_enabled;
     case DEBUG_UI_BORDERS:
         return ui_borders_enabled;
-    case DEBUG_OBJECT_AXES:
+    case DEBUG_ENTITY_AXES:
         return IsGizmoEnabled(GIZMO_AXES); // delegate to world-layer gizmo owner
-    case DEBUG_OBJECT_HULL:
+    case DEBUG_ENTITY_HULL:
         return IsGizmoEnabled(GIZMO_HULL);
-    case DEBUG_OBJECT_AABB:
+    case DEBUG_ENTITY_AABB:
         return IsGizmoEnabled(GIZMO_AABB);
     case DEBUG_COLLISIONS:
         return IsGizmoEnabled(GIZMO_COLLISIONS);
-    case DEBUG_OBJECT_CELLS:
+    case DEBUG_ENTITY_CELLS:
         return IsGizmoEnabled(GIZMO_CELLS);
     default:
         return 0;
@@ -210,8 +210,8 @@ static void HandleDebugToggleHotkeys(void)
         }
         else
         {
-            ToggleDebug(DEBUG_OBJECT_AXES);
-            LOG_INFO("[World] Object axes: %s\n", IsDebugEnabled(DEBUG_OBJECT_AXES) ? "ON" : "OFF");
+            ToggleDebug(DEBUG_ENTITY_AXES);
+            LOG_INFO("[World] Object axes: %s\n", IsDebugEnabled(DEBUG_ENTITY_AXES) ? "ON" : "OFF");
         }
     }
 
@@ -226,13 +226,13 @@ static void HandleDebugToggleHotkeys(void)
     {
         if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))
         {
-            ToggleDebug(DEBUG_OBJECT_AABB);
-            LOG_INFO("[World] Object AABB: %s\n", IsDebugEnabled(DEBUG_OBJECT_AABB) ? "ON" : "OFF");
+            ToggleDebug(DEBUG_ENTITY_AABB);
+            LOG_INFO("[World] Object AABB: %s\n", IsDebugEnabled(DEBUG_ENTITY_AABB) ? "ON" : "OFF");
         }
         else
         {
-            ToggleDebug(DEBUG_OBJECT_HULL);
-            LOG_INFO("[World] Object hull: %s\n", IsDebugEnabled(DEBUG_OBJECT_HULL) ? "ON" : "OFF");
+            ToggleDebug(DEBUG_ENTITY_HULL);
+            LOG_INFO("[World] Object hull: %s\n", IsDebugEnabled(DEBUG_ENTITY_HULL) ? "ON" : "OFF");
         }
     }
 }

@@ -17,7 +17,7 @@ the light map. The shader is resources/shaders/bloom.fs (GLSL 330, desktop); wit
 #define BLOOM_H
 
 #include <stdbool.h>
-#include "math/cvectors.h" // Vector2d
+#include "math/cvectors2d.h" // Vector2d
 
 // Add bloom to the window-pixel region at `origin`, `size` across (the game viewport), at `strength` (0 = none, 1 =
 // the blurred glow added at full brightness), blurred `blur_passes` times (at least 1; each pass widens the glow, its

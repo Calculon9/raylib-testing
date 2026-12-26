@@ -9,7 +9,7 @@ DRAW PRIMITIVES MODULE
 #include "raylib.h"
 #include "common/common.h"
 #include "camera/camera.h"
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "system/texture_registry.h" // TextureId
 #include "entities/light.h"            // SceneLight
 #include "entities/extrusion.h"        // ExtrusionRing
@@ -30,7 +30,7 @@ Color ToRaylibColor(ColourRgba colour);
 // implemented — keep this primitive to the single DrawTexturePro call until runtime shows skew
 // artefacts (the spike validated pan/zoom/rotation tracking with no shear, so it is not needed).
 //
-// world_rotation_radians is the ENTITY's OWN rotation (Newtonoid2d.rotation, radians). It composes
+// world_rotation_radians is the ENTITY's OWN rotation (Body2d.rotation, radians). It composes
 // with the matrix-derived angle so the sprite spins with the entity exactly as the vertex path does
 // (which applies the entity basis BEFORE the matrix). Both terms use the same CCW math-angle
 // convention (local_axis_x = (cos, sin); the matrix angle is atan2(U.y, U.x)), so they simply ADD.

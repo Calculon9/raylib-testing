@@ -6,7 +6,7 @@ DEBUG OVERLAY SYSTEM MODULE
 #ifndef DEBUG_OVERLAY_SYSTEM_H
 #define DEBUG_OVERLAY_SYSTEM_H
 
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "system/viewport_system.h"
 
 typedef enum DebugOverlayId
@@ -17,11 +17,11 @@ typedef enum DebugOverlayId
     DEBUG_WORLD_GRID_LABELS,
     DEBUG_UNIVERSE_GRID_LABELS,
     DEBUG_UI_BORDERS,
-    DEBUG_OBJECT_AXES,
-    DEBUG_OBJECT_HULL,
-    DEBUG_OBJECT_AABB,
+    DEBUG_ENTITY_AXES,
+    DEBUG_ENTITY_HULL,
+    DEBUG_ENTITY_AABB,
     DEBUG_COLLISIONS, // Collision-marker entities (default OFF); gates their creation.
-    DEBUG_OBJECT_CELLS, // The matter cells of the selected matter bodies (GIZMO_CELLS)
+    DEBUG_ENTITY_CELLS, // The matter cells of the selected matter bodies (GIZMO_CELLS)
     DEBUG_COUNT
 } DebugOverlayId;
 

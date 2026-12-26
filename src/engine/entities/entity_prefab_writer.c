@@ -39,7 +39,7 @@ static cJSON *NameArray(const char *const *names, size_t count)
     return cJSON_CreateStringArray(names, (int)count);
 }
 // The "flags" block: roles, collision mask, capabilities and constraints by name, and visible / selectable when off.
-static cJSON *BuildFlags(const Newtonoid2d *entity)
+static cJSON *BuildFlags(const Body2d *entity)
 {
     cJSON *flags = cJSON_CreateObject();
     const char *names[16];
@@ -97,7 +97,7 @@ static cJSON *BuildMaterialSlot(const MaterialSlot *slot, ColourRgba fill)
     return json;
 }
 // The "material" block: the entity's slots, or one slot in its fill colour when it has none.
-static cJSON *BuildMaterial(const Newtonoid2d *entity)
+static cJSON *BuildMaterial(const Body2d *entity)
 {
     cJSON *material = cJSON_CreateObject();
     cJSON *slots = cJSON_AddArrayToObject(material, "slots");
@@ -121,7 +121,7 @@ static cJSON *BuildMaterial(const Newtonoid2d *entity)
 }
 // Whether `entity` can be saved as a plain polygon prefab: not a portal, rotor or gear (the loader rejects a polygon
 // beside them) and an outline of 3 to MAX_SHAPE_VERTICES vertices.
-bool EntityPrefab_IsSavable(const Newtonoid2d *entity)
+bool EntityPrefab_IsSavable(const Body2d *entity)
 {
     if (!entity || EntityRegistry_HasComponent(entity->id, ENTITY_COMPONENT_PORTAL) ||
         EntityRegistry_HasComponent(entity->id, ENTITY_COMPONENT_ROTOR) ||
@@ -134,7 +134,7 @@ bool EntityPrefab_IsSavable(const Newtonoid2d *entity)
 }
 // Save `entity` as the prefab `prefab_id` at `path`. False (nothing written) when the entity is not savable
 // (EntityPrefab_IsSavable) or the write fails.
-bool EntityPrefab_SaveEntity(const Newtonoid2d *entity, const char *prefab_id, const char *path)
+bool EntityPrefab_SaveEntity(const Body2d *entity, const char *prefab_id, const char *path)
 {
     if (!prefab_id || !path || !EntityPrefab_IsSavable(entity))
     {

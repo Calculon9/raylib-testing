@@ -12,7 +12,7 @@
 typedef struct World2d World2d;
 
 // Update all gear entities in a world each frame. Currently handles rotation via
-// generic Newtonoid2d physics updates. Extensible for future gear meshing and constraints.
+// generic Body2d physics updates. Extensible for future gear meshing and constraints.
 void GearSystem_Update(World2d *world);
 
 #endif

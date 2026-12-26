@@ -4,7 +4,7 @@
  *
  * A read-only query layer over the EntityId frame hierarchy. Every frame-bearing node (a plain
  * entity, a world, the universe root world) is an EntityId that resolves - via the entity
- * registry - to a Newtonoid2d body carrying a parent_id. Ancestry follows that parent_id trail
+ * registry - to a Body2d body carrying a parent_id. Ancestry follows that parent_id trail
  * upward: child entity -> parent entities -> owning world -> universe root world -> INVALID.
  *
  * This is NOT a new data structure: it is traversal + classification over the existing
@@ -18,8 +18,8 @@
 #include "entities/entity_id.h"
 
 // Classification of a frame node, resolved from the registry. Worlds and plain entities both
-// resolve to a Newtonoid2d body, so they are told apart by the WorldComponent presence tag. A 3D
-// body is not a Newtonoid2d: it lives in a 3D world's body array and is a leaf below that world.
+// resolve to a Body2d body, so they are told apart by the WorldComponent presence tag. A 3D
+// body is not a Body2d: it lives in a 3D world's body array and is a leaf below that world.
 typedef enum AncestryNodeKind
 {
     ANCESTRY_KIND_INVALID = 0, // id is not active / does not resolve.

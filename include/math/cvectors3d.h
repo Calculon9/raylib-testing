@@ -2,11 +2,11 @@
 *
 3D VECTOR MATHS MODULE
 *
-The 3D counterpart of cvectors.h, for the 3D engine (and anything 2D that needs a third axis). Conventions:
+The 3D counterpart of cvectors2d.h, for the 3D engine (and anything 2D that needs a third axis). Conventions:
   - Z is up: a 3D point (x, y, z) is a 2D world point (x, y) at height z, so the two engines share their x and y.
-  - Vector3d (cvectors.h) is a point or direction; Vector4d a homogeneous point (x, y, z, w).
-  - Basis3d (cvectors.h) doubles as the 3x3 LINEAR matrix (rotation, inertia tensor): its three members are its columns.
-    Matrix3x3 in cvectors.h is the 2D HOMOGENEOUS matrix and is not used for 3D.
+  - Vector3d (cvectors2d.h) is a point or direction; Vector4d a homogeneous point (x, y, z, w).
+  - Basis3d (cvectors2d.h) doubles as the 3x3 LINEAR matrix (rotation, inertia tensor): its three members are its columns.
+    Matrix3x3 in cvectors2d.h is the 2D HOMOGENEOUS matrix and is not used for 3D.
   - Matrix4x4 is column-major (four column vectors) and multiplies column vectors on its right: M * v.
   - Quaternion3d (x, y, z, w) with w the scalar part; unit quaternions are rotations.
   - Angles are radians; rotations are counter-clockwise looking down the axis (right-handed).
@@ -17,7 +17,7 @@ No raylib types: backends convert where they hand matrices to the GPU.
 #define CVECTORS3D_H
 
 #include <stdbool.h>
-#include "math/cvectors.h" // Vector3d, Basis3d
+#include "math/cvectors2d.h" // Vector3d, Basis3d
 
 typedef struct Vector4d
 {

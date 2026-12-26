@@ -12,7 +12,7 @@
 typedef struct World2d World2d;
 
 // Update all rotor entities in a world each frame. Currently handles rotation via
-// generic Newtonoid2d physics updates. Extensible for future constraints and interactions.
+// generic Body2d physics updates. Extensible for future constraints and interactions.
 void RotorSystem_Update(World2d *world);
 
 #endif

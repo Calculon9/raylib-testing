@@ -5,7 +5,7 @@
  **********************************************************************************************/
 #include "raylib.h"
 #include <stdint.h>
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "common/common.h"
 #include "camera/camera.h"
 #include "ui/ui.h"
@@ -269,7 +269,7 @@ TargetRef SelectionSet_Primary(void)
     return primary ? *primary : (TargetRef){ .kind = TARGET_KIND_NONE };
 }
 
-void UIState_SetSelectedBody2d(Newtonoid2d *object)
+void UIState_SetSelectedBody2d(Body2d *object)
 {
     // Centralise object selection writes so other systems stop mutating the UI state directly.
     UIState_SetSelection(object, G_UIState.selected_cell, G_UIState.selected_cell_index);
@@ -284,29 +284,29 @@ void UIState_SetSelectedEntityById(EntityId entity_id)
         return;
     }
 
-    Newtonoid2d *selected_object = Universe_GetEntityByID(&G_Universe, entity_id, NULL);
-    if (!selected_object && Universe_FindEntity(&G_Universe, entity_id, NULL))
+    Body2d *selected_body = Universe_GetBody2d(&G_Universe, entity_id, NULL);
+    if (!selected_body && Universe_FindEntity(&G_Universe, entity_id, NULL))
     {
-        // A 3D body has no Newtonoid2d to hand to UIState_SetSelection: replace the set with its id directly (the
+        // A 3D body has no Body2d to hand to UIState_SetSelection: replace the set with its id directly (the
         // same single-select result) and derive the primary fields from it.
         SelectionSet_Clear();
         SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_ENTITY, .as.entity = entity_id });
         UIState_SyncPrimaryFieldsFromSet();
         return;
     }
-    UIState_SetSelectedBody2d(selected_object);
+    UIState_SetSelectedBody2d(selected_body);
 }
 
-void UIState_SetSelection(Newtonoid2d *object, Cell *cell, int cell_index)
+void UIState_SetSelection(Body2d *object, Cell *cell, int cell_index)
 {
     // Keep object and cell selection updates in one write path to avoid partial state updates.
-    EntityId prev_selected_object_id = G_UIState.selected_object_id;
-    Newtonoid2d *prev_selected_object = G_UIState.selected_object;
+    EntityId prev_selected_entity_id = G_UIState.selected_entity_id;
+    Body2d *prev_selected_body = G_UIState.selected_body;
     Cell *prev_selected_cell = G_UIState.selected_cell;
     int prev_selected_cell_index = G_UIState.selected_cell_index;
 
-    G_UIState.selected_object_id = object ? object->id : INVALID_ENTITY_ID;
-    G_UIState.selected_object = object;
+    G_UIState.selected_entity_id = object ? object->id : INVALID_ENTITY_ID;
+    G_UIState.selected_body = object;
     G_UIState.selected_cell = cell;
     G_UIState.selected_cell_index = cell_index;
 
@@ -345,14 +345,14 @@ void UIState_SetSelection(Newtonoid2d *object, Cell *cell, int cell_index)
     }
     // A full clear (object == NULL, cell_index < 0) leaves the set empty.
 
-    bool selection_changed = prev_selected_object_id != G_UIState.selected_object_id ||
-                            prev_selected_object != G_UIState.selected_object ||
+    bool selection_changed = prev_selected_entity_id != G_UIState.selected_entity_id ||
+                            prev_selected_body != G_UIState.selected_body ||
                             prev_selected_cell != G_UIState.selected_cell ||
                             prev_selected_cell_index != G_UIState.selected_cell_index;
     if (selection_changed && ui_selection_changed_callback)
     {
-        ui_selection_changed_callback(G_UIState.selected_object_id,
-                                      G_UIState.selected_object,
+        ui_selection_changed_callback(G_UIState.selected_entity_id,
+                                      G_UIState.selected_body,
                                       G_UIState.selected_cell,
                                       G_UIState.selected_cell_index,
                                       ui_selection_changed_user_data);
@@ -402,34 +402,34 @@ World *UIState_GetContextWorld(void)
     return Universe_GetWorldById(&G_Universe, UIState_GetContextWorldId());
 }
 
-// Re-derive the single-valued primary fields (selected_object_id / selected_object) from the
+// Re-derive the single-valued primary fields (selected_entity_id / selected_body) from the
 // set's primary member and fire the change callback when they differ. Called after set toggles
 // and per-frame pruning so the back-compat getters and callback track the primary. A non-entity
 // or empty primary clears the entity single-fields; cell single-fields are left untouched here
 // (cell selection is still driven through UIState_SetSelection).
 void UIState_SyncPrimaryFieldsFromSet(void)
 {
-    EntityId prev_selected_object_id = G_UIState.selected_object_id;
-    Newtonoid2d *prev_selected_object = G_UIState.selected_object;
+    EntityId prev_selected_entity_id = G_UIState.selected_entity_id;
+    Body2d *prev_selected_body = G_UIState.selected_body;
 
     TargetRef primary = SelectionSet_Primary();
     if (primary.kind == TARGET_KIND_ENTITY)
     {
-        G_UIState.selected_object_id = primary.as.entity;
-        G_UIState.selected_object = Universe_GetEntityByID(&G_Universe, primary.as.entity, NULL);
+        G_UIState.selected_entity_id = primary.as.entity;
+        G_UIState.selected_body = Universe_GetBody2d(&G_Universe, primary.as.entity, NULL);
     }
     else
     {
-        G_UIState.selected_object_id = INVALID_ENTITY_ID;
-        G_UIState.selected_object = NULL;
+        G_UIState.selected_entity_id = INVALID_ENTITY_ID;
+        G_UIState.selected_body = NULL;
     }
 
-    bool selection_changed = prev_selected_object_id != G_UIState.selected_object_id ||
-                             prev_selected_object != G_UIState.selected_object;
+    bool selection_changed = prev_selected_entity_id != G_UIState.selected_entity_id ||
+                             prev_selected_body != G_UIState.selected_body;
     if (selection_changed && ui_selection_changed_callback)
     {
-        ui_selection_changed_callback(G_UIState.selected_object_id,
-                                      G_UIState.selected_object,
+        ui_selection_changed_callback(G_UIState.selected_entity_id,
+                                      G_UIState.selected_body,
                                       G_UIState.selected_cell,
                                       G_UIState.selected_cell_index,
                                       ui_selection_changed_user_data);
@@ -453,18 +453,18 @@ void UIState_ClearSelectedEntities(void)
 // replace the whole selection set. A pointer re-sync happens whenever the world's object array is
 // reallocated or swap-popped (any spawn, deletion or move, e.g. a Launcher firing bolts), so
 // routing it through the write path would silently collapse a multi-selection at random moments.
-static void UIState_ResyncPrimaryPointer(Newtonoid2d *object)
+static void UIState_ResyncPrimaryPointer(Body2d *object)
 {
-    if (G_UIState.selected_object == object)
+    if (G_UIState.selected_body == object)
     {
         return;
     }
 
-    G_UIState.selected_object = object;
+    G_UIState.selected_body = object;
     if (ui_selection_changed_callback)
     {
-        ui_selection_changed_callback(G_UIState.selected_object_id,
-                                      G_UIState.selected_object,
+        ui_selection_changed_callback(G_UIState.selected_entity_id,
+                                      G_UIState.selected_body,
                                       G_UIState.selected_cell,
                                       G_UIState.selected_cell_index,
                                       ui_selection_changed_user_data);
@@ -476,20 +476,20 @@ static void UIState_ResyncPrimaryPointer(Newtonoid2d *object)
 void UIState_ValidateSelection(void)
 {
     // No primary entity id: only drop a stray cached pointer; the set is left untouched.
-    if (G_UIState.selected_object_id == INVALID_ENTITY_ID)
+    if (G_UIState.selected_entity_id == INVALID_ENTITY_ID)
     {
         UIState_ResyncPrimaryPointer(NULL);
         return;
     }
 
-    Newtonoid2d *selected_object = Universe_GetEntityByID(&G_Universe, G_UIState.selected_object_id, NULL);
-    if (!selected_object && Universe_FindEntity(&G_Universe, G_UIState.selected_object_id, NULL))
+    Body2d *selected_body = Universe_GetBody2d(&G_Universe, G_UIState.selected_entity_id, NULL);
+    if (!selected_body && Universe_FindEntity(&G_Universe, G_UIState.selected_entity_id, NULL))
     {
-        // A live 3D body: it has no Newtonoid2d pointer (panels resolve it by id), so there is nothing to re-sync.
+        // A live 3D body: it has no Body2d pointer (panels resolve it by id), so there is nothing to re-sync.
         UIState_ResyncPrimaryPointer(NULL);
         return;
     }
-    if (!selected_object)
+    if (!selected_body)
     {
         // The primary died (e.g. destroyed by damage). Do NOT clear through UIState_SetSelectedBody2d:
         // that is the single-select write path and empties the whole set, deselecting every other
@@ -502,7 +502,7 @@ void UIState_ValidateSelection(void)
     }
 
     // The entity is alive but its address moved (array realloc / swap-pop): re-sync the pointer only.
-    UIState_ResyncPrimaryPointer(selected_object);
+    UIState_ResyncPrimaryPointer(selected_body);
 }
 
 // Prune stale members from the selection set so dead ids are purged after deletes/moves that go
@@ -571,22 +571,22 @@ void UIState_ValidateSelectionSet(void)
     }
 }
 
-Newtonoid2d *UIState_GetSelectedBody2d(void)
+Body2d *UIState_GetSelectedBody2d(void)
 {
     // Always validate before exposing the pointer to callers.
     UIState_ValidateSelection();
-    return G_UIState.selected_object;
+    return G_UIState.selected_body;
 }
 
 EntityId UIState_GetSelectedEntityId(void)
 {
-    return G_UIState.selected_object_id;
+    return G_UIState.selected_entity_id;
 }
 
 void UIState_SetSelectedCell(Cell *cell, int cell_index)
 {
     // Keep cell pointer and index updates atomic from the caller's perspective.
-    UIState_SetSelection(G_UIState.selected_object, cell, cell_index);
+    UIState_SetSelection(G_UIState.selected_body, cell, cell_index);
 }
 
 void UIState_ClearSelectedCell(void)

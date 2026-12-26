@@ -12,7 +12,7 @@ BODY 3D FIELDS MODULE (implementation)
 #include "world/target_resolver.h"  // TargetRef
 #include "world/world3d.h"          // World3d_GetBody
 #include "colour/colour.h"          // Colour_ParseText / Colour_FormatText (the LOOK colours)
-#include "physics/newtonoid.h"     // NEWTONOID_MAX_EMISSIVE
+#include "physics/body2d.h"     // BODY2D_MAX_EMISSIVE
 #include "common/common.h"
 #include "math/helpers.h"             // DEGREES_PER_RADIAN (the turns are shown in degrees)
 #include "math/geometry.h"            // ConvexHull_2d (a convex piece made a prism)
@@ -57,7 +57,7 @@ static bool IsSingleShape(const Body3d *body)
            fabsf(fabsf(piece->orientation.w) - 1.0f) < 1e-6f;
 }
 
-// Whether the body is a MATTER body: its pieces, mass and corners are derived from its cells (MatterBody_Rebuild), so
+// Whether the body is a MATTER body: its pieces, mass and corners are derived from its cells (MatterBody3d_Rebuild), so
 // every edit of them is refused here and made through the MATTER card instead.
 static bool IsMatterBody(const Body3d *body)
 {
@@ -817,7 +817,7 @@ bool Body3dFields_Write(int key, BindingValue value)
         return true;
     }
     case BODY3D_FIELD_EMISSIVE:
-        if (value.type != BIND_FLOAT || !(value.as.f >= 0.0f) || value.as.f > NEWTONOID_MAX_EMISSIVE)
+        if (value.type != BIND_FLOAT || !(value.as.f >= 0.0f) || value.as.f > BODY2D_MAX_EMISSIVE)
         {
             return false;
         }

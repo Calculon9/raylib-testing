@@ -151,7 +151,7 @@ int SleepWake_Resolve(ContactCache *c, ContactPersist *p, const GonePair *gone, 
 // wake it again (the sleep/wake cycle). The host clamps the end's sleep timer one frame short of sleeping, so
 // it keeps its accrued quiet time and sleeps on the first frame the record is touched again. Uses the list
 // ContactPersist_Sweep built, and the same support-side test as rule C. Call after Sweep, before the next
-// frame's Newtonoid_Integrate (which decides sleep). The host ignores bodies that are already asleep.
+// frame's Body2d_Integrate (which decides sleep). The host ignores bodies that are already asleep.
 void SleepWake_HoldAgeing(const ContactCache *c, const ContactPersist *p, const SleepWakeHost *host)
 {
     if (!host->hold_sleep)

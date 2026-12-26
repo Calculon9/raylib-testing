@@ -21,7 +21,7 @@
 #include "system/world_system.h" // WorldGridMode, world_grid_mode, the grid labels setting
 #include "world/tile_catalogue.h" // TilePalette_TextureForType (texture accessor)
 #include "world/world2d_internal.h"
-#include "world/object_gizmos.h"
+#include "world/entity_gizmos.h"
 #include "world/universe.h"
 #include "world/universe_renderer.h"
 #include "world/world_renderer.h"
@@ -55,8 +55,8 @@ static void DrawRotatedBodyVertices(Vector2d *local_vertices, int vertices_count
                                       Vector2d axis_x, Vector2d axis_y,
                                       Matrix3x3 space_to_pixel_mtx, ColourRgba line_colour,
                                       ColourRgba fill_colour, float line_width, const SceneLight *light, float height);
-static void DrawNewtonoidAxes(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx);
-static void DrawNewtonoidAABB(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx);
+static void DrawBody2dAxes(const Body2d *body, Matrix3x3 space_to_pixel_mtx);
+static void DrawBody2dAABB(const Body2d *body, Matrix3x3 space_to_pixel_mtx);
 static void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 space_to_pixel_mtx);
 
 // Region of a draw space, in that space's local units, that falls inside the game viewport.
@@ -101,12 +101,12 @@ static LocalViewBounds ResolveLocalViewBounds(Matrix3x3 space_to_pixel_mtx)
 // through the matrix raised to that height) and accepts a hit on the box spanning both regions. Under a camera above
 // the body, the visible region at every height in between lies inside that box, so the test stays conservative.
 //
-//   newtonoid     : the entity to test.
+//   body     : the entity to test.
 //   sprite        : the entity's sprite component, or NULL when it has none.
 //   view          : the visible region of the space the entity is drawn in (at ground level).
 //   top_height    : how far the drawn body reaches above the ground (0 for a flat body on the ground).
 //   space_to_pixel_mtx, height_column : the draw matrix and height column, used to find the raised region.
-static bool NewtonoidIsPotentiallyVisible(const Newtonoid2d *newtonoid, const SpriteComponent *sprite,
+static bool Body2dIsPotentiallyVisible(const Body2d *body, const SpriteComponent *sprite,
                                           const LocalViewBounds *view, float top_height,
                                           Matrix3x3 space_to_pixel_mtx, Vector3d height_column)
 {
@@ -117,7 +117,7 @@ static bool NewtonoidIsPotentiallyVisible(const Newtonoid2d *newtonoid, const Sp
 
     // Anchor-to-furthest-vertex distance is bounded by the sum of the AABB extents; the bounding
     // radius is added as a second safeguard against a stale AABB.
-    float half_extent = newtonoid->bounds_size.x + newtonoid->bounds_size.y + newtonoid->radius;
+    float half_extent = body->bounds_size.x + body->bounds_size.y + body->radius;
     if (SpriteComponent_HasTexture(sprite))
     {
         half_extent += (float)VectorMagnitude_2d(sprite->offset) + (float)VectorMagnitude_2d(sprite->size);
@@ -138,21 +138,21 @@ static bool NewtonoidIsPotentiallyVisible(const Newtonoid2d *newtonoid, const Sp
         view_max = (Vector2d){fmaxf(view_max.x, raised_view.max.x), fmaxf(view_max.y, raised_view.max.y)};
     }
 
-    Vector2d centre = newtonoid->anchor_position;
+    Vector2d centre = body->anchor_position;
     return (centre.x + half_extent >= view_min.x) && (centre.x - half_extent <= view_max.x) &&
            (centre.y + half_extent >= view_min.y) && (centre.y - half_extent <= view_max.y);
 }
 
 // Draw the tight world-space axis-aligned bounds used by the broad phase.
-static void DrawNewtonoidAABB(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx)
+static void DrawBody2dAABB(const Body2d *body, Matrix3x3 space_to_pixel_mtx)
 {
-    if (!newtonoid || !IsGizmoEnabled(GIZMO_AABB))
+    if (!body || !IsGizmoEnabled(GIZMO_AABB))
     {
         return;
     }
 
-    Vector2d min_corner = newtonoid->bounds_origin;
-    Vector2d max_corner = VectorSum_2d(min_corner, newtonoid->bounds_size);
+    Vector2d min_corner = body->bounds_origin;
+    Vector2d max_corner = VectorSum_2d(min_corner, body->bounds_size);
     Vector2d top_right = (Vector2d){max_corner.x, min_corner.y};
     Vector2d bottom_left = (Vector2d){min_corner.x, max_corner.y};
 
@@ -178,7 +178,7 @@ static const ColourRgba marquee_line_colour = {64, 224, 255, 200};
 // along the direction the next shot would take, ending just past the muzzle. It calls the same
 // Launcher_ResolveFireDirection (with the same cursor resolution) as firing, so the line always
 // matches the shot. Draws nothing without a Launcher or when no direction can be resolved.
-static void DrawLauncherAimIndicator(const Newtonoid2d *entity, const World *owning_world,
+static void DrawLauncherAimIndicator(const Body2d *entity, const World *owning_world,
                                      Matrix3x3 space_to_pixel)
 {
     const LauncherComponent *launcher = EntityRegistry_GetLauncher(entity->id);
@@ -211,7 +211,7 @@ static const ColourRgba wall_number_plate_colour = {20, 30, 35, 200};
 // is labelled at the middle of footprint edge i (vertex i to vertex i + 1). On a building under a tilted camera the
 // label sits half way up the wall; otherwise on the edge itself, raised by the body's height above the ground (z).
 // Labels on or behind the near plane are skipped.
-static void DrawMaterialWallNumbers(const Newtonoid2d *entity, const World *owning_world, const Camera2d *camera,
+static void DrawMaterialWallNumbers(const Body2d *entity, const World *owning_world, const Camera2d *camera,
                                     Matrix3x3 space_to_pixel)
 {
     if (!EntityRegistry_GetMaterial(entity->id))
@@ -251,7 +251,7 @@ static void DrawMaterialWallNumbers(const Newtonoid2d *entity, const World *owni
 
     Vector2d footprint[MAX_SHAPE_VERTICES];
     Vector2d world_vertices[MAX_SHAPE_VERTICES];
-    Newtonoid_TransformVertices(entity, footprint, count);
+    Body2d_TransformVertices(entity, footprint, count);
     ExtrudedProfileRing(footprint, count, label_scale, world_vertices);
     for (int wall = 0; wall < count; wall++)
     {
@@ -281,7 +281,7 @@ static void DrawMaterialWallNumbers(const Newtonoid2d *entity, const World *owni
 }
 
 // Draw an axis-aligned box outline (min corner + size) in a given space using the selection
-// highlight colour. Shares the four-corner / four-line math with DrawNewtonoidAABB but is not
+// highlight colour. Shares the four-corner / four-line math with DrawBody2dAABB but is not
 // gizmo-gated and takes an explicit colour.
 static void DrawSelectionHighlightAABB(Vector2d min_corner, Vector2d size, Matrix3x3 space_to_pixel,
                                        ColourRgba colour)
@@ -462,7 +462,7 @@ static void DrawSunGizmo(const Universe *universe)
 // Outline every collider piece of a 2D entity (what COLLIDES, apart from the outline you SEE) in the collider colour
 // (world/collider_view.h); the piece being edited with the COLLIDER tab open (Collider2dFields_ActivePiece) in its
 // brighter shade. Used for the selection and, in the collider view's BOTH and COLLIDER modes, for every entity.
-static void DrawColliderPieceOutlines(const Newtonoid2d *entity, Matrix3x3 space_to_pixel)
+static void DrawColliderPieceOutlines(const Body2d *entity, Matrix3x3 space_to_pixel)
 {
     const int active = Collider2dFields_ActivePiece(entity);
     Vector2d corners[COLLIDER2D_MAX_PIECE_POINTS];
@@ -493,7 +493,7 @@ void WorldRenderer_DrawSelectionHighlights(Universe *universe)
             case TARGET_KIND_ENTITY:
             {
                 EntityId owning_world_id = INVALID_ENTITY_ID;
-                Newtonoid2d *entity = Universe_GetEntityByID(universe, ref->as.entity, &owning_world_id);
+                Body2d *entity = Universe_GetBody2d(universe, ref->as.entity, &owning_world_id);
                 if (!entity)
                 {
                     break;
@@ -703,20 +703,20 @@ static void DrawRotatedBodyVertices(Vector2d *local_vertices, int vertices_count
                        height);
 }
 
-static void DrawNewtonoidAxes(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx)
+static void DrawBody2dAxes(const Body2d *body, Matrix3x3 space_to_pixel_mtx)
 {
-    if (!newtonoid || !IsGizmoEnabled(GIZMO_AXES))
+    if (!body || !IsGizmoEnabled(GIZMO_AXES))
     {
         return;
     }
 
     // Scale each local basis arrow from its corresponding local AABB dimension.
-    float x_axis_length = fmaxf(newtonoid->bounds_size.x * 0.75f, 0.5f);
-    float y_axis_length = fmaxf(newtonoid->bounds_size.y * 0.75f, 0.5f);
+    float x_axis_length = fmaxf(body->bounds_size.x * 0.75f, 0.5f);
+    float y_axis_length = fmaxf(body->bounds_size.y * 0.75f, 0.5f);
 
-    Vector2d center = newtonoid->anchor_position;
-    Vector2d x_axis_end = VectorSum_2d(center, VectorScale_2d(newtonoid->local_axis_x, x_axis_length));
-    Vector2d y_axis_end = VectorSum_2d(center, VectorScale_2d(newtonoid->local_axis_y, y_axis_length));
+    Vector2d center = body->anchor_position;
+    Vector2d x_axis_end = VectorSum_2d(center, VectorScale_2d(body->local_axis_x, x_axis_length));
+    Vector2d y_axis_end = VectorSum_2d(center, VectorScale_2d(body->local_axis_y, y_axis_length));
 
     DrawTransformedArrowV(center, x_axis_end, space_to_pixel_mtx, COLOUR_GAME_AXIS_X_RGBA);
     DrawTransformedArrowV(center, y_axis_end, space_to_pixel_mtx, COLOUR_GAME_AXIS_Y_RGBA);
@@ -731,8 +731,8 @@ void DrawWorldGround(World *world, Camera2d *universe_camera)
 
 
 // The cells gizmo of one 2D entity (nothing without a MatterComponent): the outline of each of its matter cells, on the
-// ground, turned with the entity (world/matter_entity.h: cell (x, y) spans origin + (x, y) * cell_size in its axes).
-static void DrawMatterCells2d(const Newtonoid2d *entity, Matrix3x3 space_to_pixel)
+// ground, turned with the entity (world/matter_body2d.h: cell (x, y) spans origin + (x, y) * cell_size in its axes).
+static void DrawMatterCells2d(const Body2d *entity, Matrix3x3 space_to_pixel)
 {
     const MatterComponent *matter = EntityRegistry_GetMatter(entity->id);
     const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
@@ -796,7 +796,7 @@ static bool PaletteHasLooks(const MatterPalette *palette)
 // fill colour when it has none), with the per-cell variety from the 2D cell shader. As the 3D view draws a matter body,
 // one material at a time. Drawn from the cells rather than the outline's fill, so the holes show (the entity collides by
 // its cells too). Returns whether it drew (false for an entity that is not 2D matter, which keeps its outline's fill).
-static bool DrawMatterLook2d(const Newtonoid2d *entity, Matrix3x3 mtx)
+static bool DrawMatterLook2d(const Body2d *entity, Matrix3x3 mtx)
 {
     const MatterComponent *matter = EntityRegistry_GetMatter(entity->id);
     MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
@@ -865,7 +865,7 @@ static bool DrawMatterLook2d(const Newtonoid2d *entity, Matrix3x3 mtx)
 
 // An entity's outline alone (no fill), through `mtx`, `line_width` pixels wide, rim-lit by `light` at `height` (as
 // DrawEntityTop draws it over the fill): for a 2D matter entity, whose top is its cells (DrawMatterLook2d).
-static void DrawEntityOutline(const Newtonoid2d *entity, Matrix3x3 mtx, float line_width, const SceneLight *light,
+static void DrawEntityOutline(const Body2d *entity, Matrix3x3 mtx, float line_width, const SceneLight *light,
                               float height)
 {
     int vertices_count = (int)entity->surface.surface_vectors.count;
@@ -875,7 +875,7 @@ static void DrawEntityOutline(const Newtonoid2d *entity, Matrix3x3 mtx, float li
     }
     vertices_count = (vertices_count > MAX_SHAPE_VERTICES) ? MAX_SHAPE_VERTICES : vertices_count;
     Vector2d world_vertices[MAX_SHAPE_VERTICES];
-    Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
+    Body2d_TransformVertices(entity, world_vertices, vertices_count);
     DrawPolygonOutline(world_vertices, vertices_count, mtx, height, light, entity->line_colour, line_width);
 }
 // The material of the cells along the outline edge `a` -> `b` (in the entity's own axes, as the grid): the edge is
@@ -918,7 +918,7 @@ static int WallMaterial(const MatterGrid *grid, Vector2d a, Vector2d b)
 // the look of the cells along it (WallMaterial), TILE-mapped one cell to a tile so its texture repeats once per cell
 // along the wall and up it (the cells are cubes), in the look's colour (the entity's fill when it has none; a plain white
 // cell when it has no texture, so the variety still has cells to vary), with the look's variety. `faces` holds `count`.
-static bool MatterWallFaces(const Newtonoid2d *entity, int count, ExtrusionFace *faces)
+static bool MatterWallFaces(const Body2d *entity, int count, ExtrusionFace *faces)
 {
     const MatterComponent *matter = EntityRegistry_GetMatter(entity->id);
     const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
@@ -976,7 +976,7 @@ void DrawWorldEntities(World *world, Camera2d *universe_camera)
     world_light.shade_bands = PostFX_ActiveCelBands(); // Cel shading effect (0 = smooth)
     ColliderView_DimLight(&world_light);               // The collider view's COLLIDER mode draws looks dimmed
     const Vector3d height_column = ResolveWorldHeightColumn(world, universe_camera);
-    DrawNewtonoids((LArray *)World_Entities2d(world), world_to_pixel_mtx, height_column, &world_light);
+    DrawBodies2d((LArray *)World_Entities2d(world), world_to_pixel_mtx, height_column, &world_light);
     DrawMatterParticles2d(world, world_to_pixel_mtx, height_column);
     GeometryEditor_DrawHandles(world, universe_camera);
     PROFILE_END(PROF_WORLDREGION); // PROFILER
@@ -1447,7 +1447,7 @@ typedef struct EntityDrawItem
     float depth;                // Matrix w of the item's ground point: larger is further from the camera
     float z;                    // Height above the ground (2.5D): the body is drawn raised by it
     EntityDrawKind kind;
-    const Newtonoid2d *entity;  // Source of the polygon, colours and rotation
+    const Body2d *entity;  // Source of the polygon, colours and rotation
     TextureId texture_id;       // Sprite kinds only
     Vector2d sprite_centre;     // Sprite kinds only: the sprite's ground position (anchor plus rotated offset)
     Vector2d sprite_size;       // Sprite kinds only
@@ -1455,7 +1455,7 @@ typedef struct EntityDrawItem
     float height;               // Building only: the extrusion height
     const ExtrusionComponent *extrusion; // Building only: its profile (a registry pointer, valid for this call)
     // The entity's MATERIAL (textured polygon and building kinds), or NULL. A pointer into the registry's store: no
-    // component is attached or removed while one DrawNewtonoids call runs, so it stays valid until the queue is drawn.
+    // component is attached or removed while one DrawBodies2d call runs, so it stays valid until the queue is drawn.
     const MaterialComponent *material;
 } EntityDrawItem;
 
@@ -1489,13 +1489,13 @@ const MaterialSlot *WorldRenderer_LookSlotForSurface(const MaterialComponent *ma
 // none or draws a sprite instead); it only makes a building under a tilted camera, since top-down shows the plain
 // footprint. `material` is its MaterialComponent or NULL; a sprite with a texture hides it (the sprite replaces the
 // whole body).
-static EntityDrawItem ResolveEntityDrawItem(const Newtonoid2d *newtonoid, const SpriteComponent *sprite,
+static EntityDrawItem ResolveEntityDrawItem(const Body2d *body, const SpriteComponent *sprite,
                                             const ExtrusionComponent *extrusion, const MaterialComponent *material,
                                             Matrix3x3 space_to_pixel_mtx)
 {
-    EntityDrawItem item = {.z = newtonoid->z, .kind = ENTITY_DRAW_POLYGON, .entity = newtonoid,
+    EntityDrawItem item = {.z = body->z, .kind = ENTITY_DRAW_POLYGON, .entity = body,
                            .texture_id = INVALID_TEXTURE_ID, .material = material};
-    Vector2d ground_point = newtonoid->anchor_position;
+    Vector2d ground_point = body->anchor_position;
 
     if (SpriteComponent_HasTexture(sprite))
     {
@@ -1503,9 +1503,9 @@ static EntityDrawItem ResolveEntityDrawItem(const Newtonoid2d *newtonoid, const 
         // uses, so the sprite rides the entity's rotation identically.
         item.kind = sprite->upright ? ENTITY_DRAW_UPRIGHT_SPRITE : ENTITY_DRAW_FLAT_SPRITE;
         item.texture_id = sprite->texture_id;
-        item.sprite_centre = VectorSum_2d(newtonoid->anchor_position,
-                                          VectorSum_2d(VectorScale_2d(newtonoid->local_axis_x, sprite->offset.x),
-                                                       VectorScale_2d(newtonoid->local_axis_y, sprite->offset.y)));
+        item.sprite_centre = VectorSum_2d(body->anchor_position,
+                                          VectorSum_2d(VectorScale_2d(body->local_axis_x, sprite->offset.x),
+                                                       VectorScale_2d(body->local_axis_y, sprite->offset.y)));
         item.sprite_size = sprite->size;
         item.tint = sprite->tint;
         item.material = NULL;
@@ -1576,7 +1576,7 @@ void WorldRenderer_TopTextureCoords(const Vector2d *local_vertices, int count, c
 // filled with the slot's colour when it has one of those instead, otherwise with the entity's fill colour; the outline
 // goes on top either way, `line_width` pixels wide (EntityLineWidthOnScreen), rim-lit by `light`'s point lights at
 // `height` above the ground (DrawPolygonOutline).
-static void DrawEntityTop(const Newtonoid2d *entity, const MaterialSlot *slot, Matrix3x3 mtx, float line_width,
+static void DrawEntityTop(const Body2d *entity, const MaterialSlot *slot, Matrix3x3 mtx, float line_width,
                           const SceneLight *light, float height)
 {
     int vertices_count = (int)entity->surface.surface_vectors.count;
@@ -1597,7 +1597,7 @@ static void DrawEntityTop(const Newtonoid2d *entity, const MaterialSlot *slot, M
     const Vector2d *local_vertices = (const Vector2d *)entity->surface.surface_vectors.items;
     Vector2d world_vertices[MAX_SHAPE_VERTICES];
     Vector2d uvs[MAX_SHAPE_VERTICES];
-    Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
+    Body2d_TransformVertices(entity, world_vertices, vertices_count);
     WorldRenderer_TopTextureCoords(local_vertices, vertices_count, slot, uvs);
     DrawTexturedPolygonInWorld(slot->texture_id, world_vertices, uvs, vertices_count, mtx, slot->tint);
     DrawPolygonOutline(world_vertices, vertices_count, mtx, height, light, entity->line_colour, line_width);
@@ -1608,7 +1608,7 @@ static void DrawEntityTop(const Newtonoid2d *entity, const MaterialSlot *slot, M
 // whole roof: the coordinates come from the unscaled local vertices), else the slot's colour, else the entity's fill
 // colour; outlined on top, `line_width` pixels wide, rim-lit by `light`'s point lights at `height` (the roof's height
 // above the ground).
-static void DrawEntityRoof(const Newtonoid2d *entity, const MaterialSlot *slot, float scale, Matrix3x3 roof_mtx,
+static void DrawEntityRoof(const Body2d *entity, const MaterialSlot *slot, float scale, Matrix3x3 roof_mtx,
                            float line_width, const SceneLight *light, float height)
 {
     int vertices_count = (int)entity->surface.surface_vectors.count;
@@ -1622,7 +1622,7 @@ static void DrawEntityRoof(const Newtonoid2d *entity, const MaterialSlot *slot, 
     }
     Vector2d world_vertices[MAX_SHAPE_VERTICES];
     Vector2d roof_vertices[MAX_SHAPE_VERTICES];
-    Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
+    Body2d_TransformVertices(entity, world_vertices, vertices_count);
     ExtrudedProfileRing(world_vertices, vertices_count, scale, roof_vertices);
     if (!slot || slot->texture_id == INVALID_TEXTURE_ID)
     {
@@ -1666,7 +1666,7 @@ ExtrusionFace WorldRenderer_FaceFromSlot(const MaterialSlot *slot)
 // "How large it is drawn" is ScreenScaleAtPoint at the entity's anchor, the same measure that sizes standing sprites:
 // it includes the camera zoom, the world's own scale and, under a tilted camera, the depth, and is taken along the line
 // of constant depth, so the foreshortening of the ground along the view direction does not thin the line.
-static float EntityLineWidthOnScreen(float authored_width, const Newtonoid2d *entity, Matrix3x3 mtx)
+static float EntityLineWidthOnScreen(float authored_width, const Body2d *entity, Matrix3x3 mtx)
 {
     if (authored_width <= 0.0f)
     {
@@ -1686,7 +1686,7 @@ static float EntityLineWidthOnScreen(float authored_width, const Newtonoid2d *en
 
 // Keep an emissive entity's drawn footprint (scaled about its centroid by `scale`: 1 for its top, the top ring's scale
 // for a roof) out of the darkness at `emissive` brightness, through `mtx`. Nothing when it is not emissive.
-static void MaskEmissiveFootprint(const Newtonoid2d *entity, float scale, Matrix3x3 mtx, float emissive)
+static void MaskEmissiveFootprint(const Body2d *entity, float scale, Matrix3x3 mtx, float emissive)
 {
     int vertices_count = (int)entity->surface.surface_vectors.count;
     if (emissive <= 0.0f || vertices_count < 3)
@@ -1698,7 +1698,7 @@ static void MaskEmissiveFootprint(const Newtonoid2d *entity, float scale, Matrix
         vertices_count = MAX_SHAPE_VERTICES;
     }
     Vector2d world_vertices[MAX_SHAPE_VERTICES];
-    Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
+    Body2d_TransformVertices(entity, world_vertices, vertices_count);
     if (scale != 1.0f)
     {
         Vector2d ring_vertices[MAX_SHAPE_VERTICES];
@@ -1715,7 +1715,7 @@ static void MaskEmissiveFootprint(const Newtonoid2d *entity, float scale, Matrix
 static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_mtx, Vector3d height_column,
                            const SceneLight *light)
 {
-    const Newtonoid2d *entity = item->entity;
+    const Body2d *entity = item->entity;
     // An entity carrying a point light is not lit by it: the light sits in or on its body (a lamp post's top), and
     // would light its walls from within.
     SceneLight own_light;
@@ -1767,7 +1767,7 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
             vertices_count = MAX_SHAPE_VERTICES;
         }
         Vector2d world_vertices[MAX_SHAPE_VERTICES];
-        Newtonoid_TransformVertices(entity, world_vertices, vertices_count);
+        Body2d_TransformVertices(entity, world_vertices, vertices_count);
 
         // Each wall resolves its own slot; a wall with none (or a slot with no texture) keeps the shaded fill colour.
         ExtrusionFace wall_storage[MAX_SHAPE_VERTICES];
@@ -1863,25 +1863,25 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
 }
 
 // Draw the shadow an airborne body casts: its footprint on the ground, under the raised body.
-static void DrawEntityShadow(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx)
+static void DrawEntityShadow(const Body2d *body, Matrix3x3 space_to_pixel_mtx)
 {
-    DrawRotatedBodyVertices(newtonoid->surface.surface_vectors.items, newtonoid->surface.surface_vectors.count,
-                              newtonoid->anchor_position, newtonoid->local_axis_x, newtonoid->local_axis_y,
+    DrawRotatedBodyVertices(body->surface.surface_vectors.items, body->surface.surface_vectors.count,
+                              body->anchor_position, body->local_axis_x, body->local_axis_y,
                               space_to_pixel_mtx, entity_shadow_colour, entity_shadow_colour, 1.0f, NULL, 0.0f);
 }
 
 // Draw an entity's editor marks: the point-light reach of a light entity, and the debug gizmos (hull, AABB, axes). They
 // stay on the ground, where physics tests the body, except a raised point light's height line.
-static void DrawEntityGizmos(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pixel_mtx, Vector3d height_column)
+static void DrawEntityGizmos(const Body2d *body, Matrix3x3 space_to_pixel_mtx, Vector3d height_column)
 {
     // A point light shows how far it reaches on the ground: a circle in its own colour, sqrt(r^2 - h^2)
     // across for a light h up (none when it is too high to reach the ground), and, raised, a line up to the light.
-    const LightComponent *entity_light = EntityRegistry_GetLight(newtonoid->id);
+    const LightComponent *entity_light = EntityRegistry_GetLight(body->id);
     if (entity_light)
     {
         const int segments = 48;
         ColourRgba reach_colour = {entity_light->colour.r, entity_light->colour.g, entity_light->colour.b, 160};
-        float height = Lighting_PointLightHeight(entity_light, newtonoid);
+        float height = Lighting_PointLightHeight(entity_light, body);
         float ground = (height < entity_light->radius)
                            ? sqrtf((entity_light->radius * entity_light->radius) - (height * height))
                            : 0.0f;
@@ -1889,44 +1889,44 @@ static void DrawEntityGizmos(const Newtonoid2d *newtonoid, Matrix3x3 space_to_pi
         {
             float a0 = ((2.0f * PI) * (float)i) / (float)segments;
             float a1 = ((2.0f * PI) * (float)(i + 1)) / (float)segments;
-            Vector2d p0 = {newtonoid->anchor_position.x + (cosf(a0) * ground),
-                           newtonoid->anchor_position.y + (sinf(a0) * ground)};
-            Vector2d p1 = {newtonoid->anchor_position.x + (cosf(a1) * ground),
-                           newtonoid->anchor_position.y + (sinf(a1) * ground)};
+            Vector2d p0 = {body->anchor_position.x + (cosf(a0) * ground),
+                           body->anchor_position.y + (sinf(a0) * ground)};
+            Vector2d p1 = {body->anchor_position.x + (cosf(a1) * ground),
+                           body->anchor_position.y + (sinf(a1) * ground)};
             DrawTransformedLineV(p0, p1, space_to_pixel_mtx, reach_colour);
         }
         // The height line: from the ground under the light up to it (nothing under a flat camera, which has no up).
         Matrix3x3 raised = RaiseMatrix(space_to_pixel_mtx, HeightColumnForDrawing(space_to_pixel_mtx, height_column),
                                        height);
-        if (height > 0.0f && MatrixW_3x3_Vector2d(raised, newtonoid->anchor_position) >= CAMERA_NEAR_DEPTH_RATIO &&
-            MatrixW_3x3_Vector2d(space_to_pixel_mtx, newtonoid->anchor_position) >= CAMERA_NEAR_DEPTH_RATIO)
+        if (height > 0.0f && MatrixW_3x3_Vector2d(raised, body->anchor_position) >= CAMERA_NEAR_DEPTH_RATIO &&
+            MatrixW_3x3_Vector2d(space_to_pixel_mtx, body->anchor_position) >= CAMERA_NEAR_DEPTH_RATIO)
         {
-            Vector2d top = TransformCoordinates(raised, newtonoid->anchor_position);
-            Gfx2d_DrawLine(TransformCoordinates(space_to_pixel_mtx, newtonoid->anchor_position), top, 1.0f, reach_colour);
+            Vector2d top = TransformCoordinates(raised, body->anchor_position);
+            Gfx2d_DrawLine(TransformCoordinates(space_to_pixel_mtx, body->anchor_position), top, 1.0f, reach_colour);
             Gfx2d_DrawCircle(top, 3.0f, reach_colour);
         }
     }
 
 
     Vector2d world_vertices[MAX_SHAPE_VERTICES];
-    int vertices_count = (int)newtonoid->surface.surface_vectors.count;
+    int vertices_count = (int)body->surface.surface_vectors.count;
     if (vertices_count > MAX_SHAPE_VERTICES)
     {
         vertices_count = MAX_SHAPE_VERTICES;
     }
-    Newtonoid_TransformVertices(newtonoid, world_vertices, vertices_count);
-    // (The collider outlines of the collider view are drawn after every body: see DrawNewtonoids.)
-    DrawNewtonoidAABB(newtonoid, space_to_pixel_mtx);
-    DrawNewtonoidAxes(newtonoid, space_to_pixel_mtx);
+    Body2d_TransformVertices(body, world_vertices, vertices_count);
+    // (The collider outlines of the collider view are drawn after every body: see DrawBodies2d.)
+    DrawBody2dAABB(body, space_to_pixel_mtx);
+    DrawBody2dAxes(body, space_to_pixel_mtx);
 }
 
 // Draws every entity in two passes. The first walks the entities in order: it culls, draws any shadow, either draws
 // the body at once (flat things on the ground) or queues it, then draws the gizmos. The second sorts the queue far to
 // near and draws it, so standing sprites, buildings and airborne bodies overlap one another correctly and always sit
 // above the ground. Sorting covers ONE call (one world); items in different worlds are not sorted together.
-void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d height_column, const SceneLight *light)
+void DrawBodies2d(LArray *bodies, Matrix3x3 space_to_pixel_mtx, Vector3d height_column, const SceneLight *light)
 {
-    if (!LArray_IsValid(newtonoids))
+    if (!LArray_IsValid(bodies))
     {
         return;
     }
@@ -1938,35 +1938,35 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
     // outside it instead of transforming and submitting its geometry.
     LocalViewBounds view = ResolveLocalViewBounds(space_to_pixel_mtx);
 
-    Newtonoid2d *newtonoid;
-    LArray_ForEach(newtonoids, Newtonoid2d*, newtonoid)
+    Body2d *body;
+    LArray_ForEach(bodies, Body2d*, body)
     {
         // A hidden entity (VISIBLE cleared) draws nothing: no body, shadow or gizmos. It still simulates, and its
         // selection highlight is drawn elsewhere, so a selected hidden entity can still be located.
-        if (!(newtonoid->status_flags & ENTITY_STATUS_FLAG_VISIBLE))
+        if (!(body->status_flags & ENTITY_STATUS_FLAG_VISIBLE))
         {
             continue;
         }
 
         // A RECT sprite replaces the polygon, so the extrusion only matters for entities drawn as their polygon.
-        SpriteComponent *sprite = EntityRegistry_GetSprite(newtonoid->id);
-        const ExtrusionComponent *extrusion = SpriteComponent_HasTexture(sprite) ? NULL : EntityRegistry_GetExtrusion(newtonoid->id);
-        const MaterialComponent *material = EntityRegistry_GetMaterial(newtonoid->id);
+        SpriteComponent *sprite = EntityRegistry_GetSprite(body->id);
+        const ExtrusionComponent *extrusion = SpriteComponent_HasTexture(sprite) ? NULL : EntityRegistry_GetExtrusion(body->id);
+        const MaterialComponent *material = EntityRegistry_GetMaterial(body->id);
 
         // View culling, including how far the body reaches up off the ground: its height plus, under a tilted
         // camera, a building's walls.
-        float top_height = newtonoid->z + ((projective && extrusion != NULL) ? extrusion->height : 0.0f);
-        if (!NewtonoidIsPotentiallyVisible(newtonoid, sprite, &view, top_height, space_to_pixel_mtx, height_column))
+        float top_height = body->z + ((projective && extrusion != NULL) ? extrusion->height : 0.0f);
+        if (!Body2dIsPotentiallyVisible(body, sprite, &view, top_height, space_to_pixel_mtx, height_column))
         {
             continue;
         }
 
-        if (newtonoid->z > 0.0f)
+        if (body->z > 0.0f)
         {
-            DrawEntityShadow(newtonoid, space_to_pixel_mtx); // Before the body, which may be drawn at once
+            DrawEntityShadow(body, space_to_pixel_mtx); // Before the body, which may be drawn at once
         }
 
-        EntityDrawItem item = ResolveEntityDrawItem(newtonoid, sprite, extrusion, material, space_to_pixel_mtx);
+        EntityDrawItem item = ResolveEntityDrawItem(body, sprite, extrusion, material, space_to_pixel_mtx);
         if (EntityDrawItemIsDeferred(&item, projective) && queued_count < ENTITY_DEPTH_QUEUE_CAPACITY)
         {
             entity_depth_queue[queued_count++] = item;
@@ -1975,7 +1975,7 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
         {
             DrawEntityBody(&item, space_to_pixel_mtx, height_column, light); // On the ground, or the queue is full
         }
-        DrawEntityGizmos(newtonoid, space_to_pixel_mtx, height_column);
+        DrawEntityGizmos(body, space_to_pixel_mtx, height_column);
     }
 
     // Queued items last, furthest first, so nearer ones overlap farther ones.
@@ -1991,11 +1991,11 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
     // The cells gizmo: the matter cells of every SELECTED 2D matter entity, as the 3D view outlines a matter body's.
     if (IsGizmoEnabled(GIZMO_CELLS) && !PlayerSystem_IsActive())
     {
-        LArray_ForEach(newtonoids, Newtonoid2d *, newtonoid)
+        LArray_ForEach(bodies, Body2d *, body)
         {
-            if (SelectionSet_Contains((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = newtonoid->id}))
+            if (SelectionSet_Contains((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = body->id}))
             {
-                DrawMatterCells2d(newtonoid, space_to_pixel_mtx);
+                DrawMatterCells2d(body, space_to_pixel_mtx);
             }
         }
     }
@@ -2003,11 +2003,11 @@ void DrawNewtonoids(LArray *newtonoids, Matrix3x3 space_to_pixel_mtx, Vector3d h
     // them (not in play mode, which shows the scene as the game does).
     if (ColliderView_ShowsAll() && !PlayerSystem_IsActive())
     {
-        LArray_ForEach(newtonoids, Newtonoid2d *, newtonoid)
+        LArray_ForEach(bodies, Body2d *, body)
         {
-            if (newtonoid->status_flags & ENTITY_STATUS_FLAG_VISIBLE)
+            if (body->status_flags & ENTITY_STATUS_FLAG_VISIBLE)
             {
-                DrawColliderPieceOutlines(newtonoid, space_to_pixel_mtx);
+                DrawColliderPieceOutlines(body, space_to_pixel_mtx);
             }
         }
     }

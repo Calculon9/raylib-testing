@@ -9,7 +9,7 @@ DRAW PRIMITIVES (PRIVATE)
 #ifndef DRAW_PRIMITIVES_INTERNAL_H
 #define DRAW_PRIMITIVES_INTERNAL_H
 
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "system/texture_registry.h" // TextureId
 
 // Submit one textured triangle given in PIXELS, flipped if needed so it is counter-clockwise on screen (y down) and

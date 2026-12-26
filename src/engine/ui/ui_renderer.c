@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "common/common.h"
 #include "camera/camera.h"
 #include "ui/ui.h"

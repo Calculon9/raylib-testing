@@ -7,14 +7,14 @@
 #include <math.h>
 #include "common/common.h" // PI
 #include "entities/entity_registry.h"
-#include "world/matter_body.h" // MatterBody_RemoveInRadius and the tuning constants
+#include "world/matter_body3d.h" // MatterBody3d_RemoveInRadius and the tuning constants
 #include "world/matter_break.h" // MatterBreak_StruckSubstance (a hit's substance)
 #include "world/world.h"
 #include "world/world3d.h"
-#include "world/matter_entity.h"  // 2D matter entities: their breaks and their world's debris store
+#include "world/matter_body2d.h"  // 2D matter entities: their breaks and their world's debris store
 #include "world/contact_cache.h"  // A 2D world's contacts (their closing speeds are the hits)
 #include "world/universe.h"       // A 2D entity by id
-#include "physics/newtonoid.h"    // Newtonoid_Wake (a blasted 2D entity)
+#include "physics/body2d.h"    // Body2d_Wake (a blasted 2D entity)
 #include "raylib.h"               // GetTime (the hits' time budget)
 static void AgeExemptions(MatterDebrisStore *matter, float dt); // Defined with the 2D step below
 // Whether the body `id` is exempt from damage right now.
@@ -111,7 +111,7 @@ static void ApplyHit(World *world_base, const MatterHit *hit)
     radius = fminf(radius, (float)MATTER_MAX_RADIUS_CELLS * cell_size);
     // Harder hits break finer: the severity grows with each multiple of the harmless speed the impact is over it.
     const float severity = MATTER_IMPACT_SEVERITY * fmaxf(0.0f, (hit->impact_speed / MATTER_HIT_MIN_SPEED) - 1.0f);
-    MatterBody_RemoveInRadius(world, hit->body, centre, radius, hit->normal, MATTER_DEBRIS_KICK * hit->impact_speed,
+    MatterBody3d_RemoveInRadius(world, hit->body, centre, radius, hit->normal, MATTER_DEBRIS_KICK * hit->impact_speed,
                               severity);
 }
 // Apply the store's hits in order with `apply` until MATTER_HIT_BUDGET_SECONDS of this update have been spent (at least
@@ -148,11 +148,11 @@ void MatterSystem_FinishBreaks(World *world)
     }
     if (world->kind == WORLD_KIND_3D)
     {
-        MatterBody_FinishPending((World3d *)world);
+        MatterBody3d_FinishPending((World3d *)world);
     }
     else
     {
-        MatterEntity_FinishPending((World2d *)world);
+        MatterBody2d_FinishPending((World2d *)world);
     }
 }
 
@@ -170,12 +170,12 @@ void MatterSystem_UpdateWorld3d(World3d *world, float dt)
     matter->defer_rebuilds = true;
     const int applied = ApplyHitsWithinBudget(&world->base, matter, ApplyHit);
     matter->defer_rebuilds = false;
-    MatterBody_RebuildPending(world);
+    MatterBody3d_RebuildPending(world);
     CarryHits(matter, applied);
     // The particles fall under the world's gravity (the 3D world's pull: x, in-plane y, and height down).
     MatterDebris_Step(matter, (Vector3d){w->gravity_x, world->base.gravity, -world->base.height_gravity}, dt);
 }
-// ---- 2D matter entities (world/matter_entity.h) --------------------------------------------------------------------
+// ---- 2D matter entities (world/matter_body2d.h) --------------------------------------------------------------------
 
 // Record a hit on the 2D entity `id` (when it is matter and not exempt) in `store`: at `point` with `normal` into it.
 static void AddHit2d(MatterDebrisStore *store, EntityId id, Vector2d point, Vector2d normal, float closing_speed,
@@ -244,7 +244,7 @@ void MatterSystem_ReadHits2d(World2d *world)
 }
 
 // Apply one hit on a 2D matter entity: the energy of the touch to a removal radius (a disc of that many cells), then the
-// removal (MatterEntity_RemoveInRadius).
+// removal (MatterBody2d_RemoveInRadius).
 static void ApplyHit2d(World *world_base, const MatterHit *hit)
 {
     World2d *world = World_As2d(world_base);
@@ -254,7 +254,7 @@ static void ApplyHit2d(World *world_base, const MatterHit *hit)
     }
     const MatterComponent *matter = EntityRegistry_GetMatter(hit->body);
     const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
-    const Newtonoid2d *entity = grid ? MatterEntity_Get(hit->body, NULL) : NULL;
+    const Body2d *entity = grid ? MatterBody2d_Get(hit->body, NULL) : NULL;
     if (!entity) // Gone when an earlier hit removed it
     {
         return;
@@ -277,7 +277,7 @@ static void ApplyHit2d(World *world_base, const MatterHit *hit)
     const Vector2d normal = {hit->normal.x, hit->normal.y};
     const Vector2d centre = VectorSum_2d((Vector2d){hit->point.x, hit->point.y}, VectorScale_2d(normal, cell_size * 0.5f));
     const float severity = MATTER_IMPACT_SEVERITY * fmaxf(0.0f, (hit->impact_speed / MATTER_HIT_MIN_SPEED) - 1.0f);
-    MatterEntity_RemoveInRadius(world, hit->body, centre, radius, normal, MATTER_DEBRIS_KICK * hit->impact_speed, severity);
+    MatterBody2d_RemoveInRadius(world, hit->body, centre, radius, normal, MATTER_DEBRIS_KICK * hit->impact_speed, severity);
 }
 
 // Run the exemptions of `matter` down by `dt`, dropping the spent ones.
@@ -309,7 +309,7 @@ void MatterSystem_UpdateWorld2d(World2d *world, float dt)
     store->defer_rebuilds = true;
     const int applied = ApplyHitsWithinBudget(&world->base, store, ApplyHit2d);
     store->defer_rebuilds = false;
-    MatterEntity_RebuildPending(world);
+    MatterBody2d_RebuildPending(world);
     CarryHits(store, applied);
     // The particles: across the plane under its gravity (a side view's), and down to the ground under its height's.
     MatterDebris_Step(store, (Vector3d){0.0f, world->base.gravity, -world->base.height_gravity}, dt);
@@ -322,8 +322,8 @@ static void Blast2d(World2d *world, Vector2d centre, float radius, float speed)
     // The entities in reach, by id: breaking matter adds entities (moving the array), so each is fetched again.
     EntityId ids[MATTER_BLAST_MAX_BODIES];
     int count = 0;
-    Newtonoid2d *entity;
-    LArray_ForEach(&world->objects, Newtonoid2d *, entity)
+    Body2d *entity;
+    LArray_ForEach(&world->bodies, Body2d *, entity)
     {
         const float reach = radius + entity->radius;
         if (count < MATTER_BLAST_MAX_BODIES && entity->id != INVALID_ENTITY_ID &&
@@ -335,14 +335,14 @@ static void Blast2d(World2d *world, Vector2d centre, float radius, float speed)
     }
     for (int i = 0; i < count; i++)
     {
-        const Newtonoid2d *found = Universe_GetEntityByID(&G_Universe, ids[i], NULL);
+        const Body2d *found = Universe_GetBody2d(&G_Universe, ids[i], NULL);
         if (found && EntityRegistry_GetMatter(ids[i]))
         {
             const Vector2d away = VectorNormalize_2d(VectorDiff_2d(found->anchor_position, centre));
-            MatterEntity_RemoveInRadius(world, ids[i], centre, radius, away, speed, MATTER_BLAST_SEVERITY);
+            MatterBody2d_RemoveInRadius(world, ids[i], centre, radius, away, speed, MATTER_BLAST_SEVERITY);
         }
         // What is left is thrown away from the centre, less the further it is (as a body: full speed at the centre).
-        Newtonoid2d *left = Universe_GetEntityByID(&G_Universe, ids[i], NULL);
+        Body2d *left = Universe_GetBody2d(&G_Universe, ids[i], NULL);
         if (!left || left->inverse_mass <= 0.0f)
         {
             continue;
@@ -351,7 +351,7 @@ static void Blast2d(World2d *world, Vector2d centre, float radius, float speed)
         const float distance = VectorMagnitude_2d(offset);
         const float falloff = fmaxf(0.0f, 1.0f - (distance / (radius + left->radius)));
         const Vector2d away = (distance > 1e-4f) ? VectorScale_2d(offset, 1.0f / distance) : (Vector2d){0.0f, -1.0f};
-        Newtonoid_Wake(left);
+        Body2d_Wake(left);
         left->velocity = VectorSum_2d(left->velocity, VectorScale_2d(away, speed * falloff));
     }
 }
@@ -391,7 +391,7 @@ void MatterSystem_Blast(World *world_base, Vector3d centre, float radius, float 
         if (body && EntityRegistry_GetMatter(ids[i]))
         {
             const Vector3d away = VectorNormalize_3d(VectorDiff_3d(body->position, centre));
-            MatterBody_RemoveInRadius(world, ids[i], centre, radius, away, speed, MATTER_BLAST_SEVERITY);
+            MatterBody3d_RemoveInRadius(world, ids[i], centre, radius, away, speed, MATTER_BLAST_SEVERITY);
         }
         // What is left of the body (gone if the blast took all of it) is thrown away from the centre, less the
         // further its centre is: full speed at the centre, none at the edge of its reach. Bodies held still (no

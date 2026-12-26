@@ -13,7 +13,7 @@
 #include "entities/entity_flags.h"
 #include "entities/projectile_component.h"
 #include "entities/sprite.h"
-#include "physics/newtonoid.h"
+#include "physics/body2d.h"
 
 typedef struct World2d World2d;
 
@@ -35,7 +35,7 @@ typedef struct ProjectileDefinition
 {
     char name[PROJECTILE_TEMPLATE_NAME_SIZE]; // Unique lower-case template name (e.g. "bolt")
     ShapeType shape_type;
-    NewtonoidPrimitiveParams primitive_params;
+    Body2dPrimitiveParams primitive_params;
     PolygonShape hitbox;    // Authored polygon for shape_type SHAPE_POLYGON (inline; count 0 otherwise). SpawnProjectile lends it to the builder
     float mass;
     DamageComponentParams damage;         // Damage component attached to each spawned projectile
@@ -64,7 +64,7 @@ typedef struct ProjectileSpawnParams
 } ProjectileSpawnParams;
 
 // Return whether an entity is configured as a projectile.
-bool IsProjectile(const Newtonoid2d *entity);
+bool IsProjectile(const Body2d *entity);
 
 // Load the projectile template table once: the built-in bolt at index 0, then every valid
 // projectiles/*.json sorted by name (a bolt.json overrides the built-in bolt). A missing or broken
@@ -96,13 +96,13 @@ float Projectile_LaunchSpeed(const ProjectileDefinition *definition, float muzzl
 EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params);
 
 // Return the default muzzle distance (half the largest AABB dimension plus a gap).
-float Projectile_DefaultMuzzleDistance(const Newtonoid2d *shooter);
+float Projectile_DefaultMuzzleDistance(const Body2d *shooter);
 
 // Spawn a projectile along a direction, muzzle_distance from the shooter's anchor, adding inherited_velocity.
 // The projectile leaves at launch_speed (m/s) along direction, plus the shooter's muzzle-point velocity.
 // vertical_speed is the initial vz (0 = a flat shot along the ground; > 0 = an arcing shot that falls and lands).
 // The aim, cooldown and recoil rules live in combat/launcher.h (Launcher_Fire).
-EntityId Projectile_FireAlong(World2d *world, const Newtonoid2d *shooter, ProjectileType type,
+EntityId Projectile_FireAlong(World2d *world, const Body2d *shooter, ProjectileType type,
                               Vector2d direction, float launch_speed, float muzzle_distance, Vector2d inherited_velocity,
                               float vertical_speed);
 

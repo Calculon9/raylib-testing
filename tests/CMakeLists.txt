@@ -9,10 +9,11 @@ set(ENGINE_3D_CORE
     "${ENGINE_ROOT}/src/engine/world/world3d_solver.c"
     "${ENGINE_ROOT}/src/engine/world/world3d_raycast.c"
     "${ENGINE_ROOT}/src/engine/physics/body3d.c"
+    "${ENGINE_ROOT}/src/engine/physics/body3d_convex.c"
     "${ENGINE_ROOT}/src/common/math/geometry.c" # ConvexHull_2dWith / Polygon_Moments (body3d.c)
     "${ENGINE_ROOT}/src/common/math/helpers.c"  # GetRandomFloat (geometry.c)
     "${ENGINE_ROOT}/src/common/math/cvectors3d.c"
-    "${ENGINE_ROOT}/src/common/math/cvectors.c"
+    "${ENGINE_ROOT}/src/common/math/cvectors2d.c"
     "${ENGINE_ROOT}/src/common/memory/cmemory.c"
     "${ENGINE_ROOT}/src/common/log.c"
     "${ENGINE_ROOT}/src/common/collections/linear_array.c"
@@ -57,10 +58,11 @@ engine_test(test_line_raster line_raster_test.c "${ENGINE_ROOT}/src/common/math/
 engine_test(test_log_format log_format_test.c "${ENGINE_ROOT}/src/common/log.c")
 engine_test(test_convex_store convex_store_test.c
     "${ENGINE_ROOT}/src/engine/physics/body3d.c"
+    "${ENGINE_ROOT}/src/engine/physics/body3d_convex.c"
     "${ENGINE_ROOT}/src/common/math/geometry.c" # ConvexHull_2dWith / Polygon_Moments (body3d.c)
     "${ENGINE_ROOT}/src/common/math/helpers.c"  # GetRandomFloat (geometry.c)
     "${ENGINE_ROOT}/src/common/math/cvectors3d.c"
-    "${ENGINE_ROOT}/src/common/math/cvectors.c"
+    "${ENGINE_ROOT}/src/common/math/cvectors2d.c"
     "${ENGINE_ROOT}/src/common/memory/cmemory.c"
     "${ENGINE_ROOT}/src/common/collections/linear_array.c" # geometry.c
     "${ENGINE_ROOT}/src/common/log.c")
@@ -72,10 +74,11 @@ engine_test(test_world3d_raypick world3d_raypick_test.c ${ENGINE_3D_CORE})
 engine_test(test_matter_grid_raycast matter_grid_raycast_test.c
     "${ENGINE_ROOT}/src/engine/physics/matter_grid.c"
     "${ENGINE_ROOT}/src/engine/physics/body3d.c"
+    "${ENGINE_ROOT}/src/engine/physics/body3d_convex.c"
     "${ENGINE_ROOT}/src/common/math/geometry.c" # ConvexHull_2dWith / Polygon_Moments (body3d.c)
     "${ENGINE_ROOT}/src/common/math/helpers.c"  # GetRandomFloat (geometry.c)
     "${ENGINE_ROOT}/src/common/math/cvectors3d.c"
-    "${ENGINE_ROOT}/src/common/math/cvectors.c"
+    "${ENGINE_ROOT}/src/common/math/cvectors2d.c"
     "${ENGINE_ROOT}/src/common/memory/cmemory.c"
     "${ENGINE_ROOT}/src/common/collections/linear_array.c" # geometry.c
     "${ENGINE_ROOT}/src/common/log.c")

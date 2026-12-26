@@ -8,7 +8,7 @@
 #include "system/entities/damage_system.h"
 #include "entities/entity_registry.h"
 #include "system/entities/portal_system.h"
-#include "world/object_gizmos.h" // IsGizmoEnabled(GIZMO_COLLISIONS): gates collision-marker creation
+#include "world/entity_gizmos.h" // IsGizmoEnabled(GIZMO_COLLISIONS): gates collision-marker creation
 #include "world/collision_pair_key.h"
 #include "world/container_correction.h"
 #include "world/contact_point.h"
@@ -16,7 +16,7 @@
 #include "physics/matter_grid.h" // MatterGrid_ChunkBoxes (the cells' collision boxes)
 
 // Apply a local basis to a vector using the project's standard basis-apply idiom
-// (the same maths as Newtonoid_TransformVertices / Frame_TransformPoint_ToParent):
+// (the same maths as Body2d_TransformVertices / Frame_TransformPoint_ToParent):
 // result = u * v.x + v * v.y. Used to warp an entity's motion vectors through a
 // cell's local warp_basis.
 static inline Vector2d WarpApplyBasis(Basis2d basis, Vector2d v)
@@ -85,7 +85,7 @@ typedef struct WorldPieces
     Vector2d points[MAX_COLLIDER_PIECES][COLLIDER2D_MAX_PIECE_POINTS];        // Each piece's world corners (convex, CCW)
 } WorldPieces;
 // Fill `out` with every usable (3+ corner) piece of the entity in world space. Returns the piece count.
-static int GatherWorldPieces(const Newtonoid2d *entity, WorldPieces *out)
+static int GatherWorldPieces(const Body2d *entity, WorldPieces *out)
 {
     out->count = 0;
     for (int index = 0; index < entity->collider.piece_count; index++)
@@ -213,7 +213,7 @@ static bool PolygonsWithinMargin(const Vector2d *a, int a_count, const Vector2d 
 // This keeps the result symmetric and ensures a zero-restitution material
 // removes the normal bounce even when it collides with a highly elastic
 // material.
-float CalcCollisionRestitution(const Newtonoid2d *a, const Newtonoid2d *b)
+float CalcCollisionRestitution(const Body2d *a, const Body2d *b)
 {
     float restitution_a = fmaxf(0.0f, fminf(a->restitution, 1.0f));
     float restitution_b = fmaxf(0.0f, fminf(b->restitution, 1.0f));
@@ -227,7 +227,7 @@ float CalcCollisionRestitution(const Newtonoid2d *a, const Newtonoid2d *b)
 //
 // Friction is not limited to one because some material models use coefficients
 // greater than one; only negative values are invalid.
-float CalcCollisionFriction(const Newtonoid2d *a, const Newtonoid2d *b)
+float CalcCollisionFriction(const Body2d *a, const Body2d *b)
 {
     float friction_a = fmaxf(a->friction, 0.0f);
     float friction_b = fmaxf(b->friction, 0.0f);
@@ -248,11 +248,11 @@ void World2d_PhysicsJob(void *context, int start, int end)
     // The integration step uses the same clamped delta as World2d_Update (see MAX_PHYSICS_DELTA_TIME).
     float physics_dt = fminf(frame_counter.delta_time, MAX_PHYSICS_DELTA_TIME);
 
-    LArray *objects = &world->objects;
-    Newtonoid2d *newtonoids = (Newtonoid2d *)objects->items;
+    LArray *objects = &world->bodies;
+    Body2d *bodies = (Body2d *)objects->items;
     for (int index = start; index < end && index < (int)objects->count; index++)
     {
-        Newtonoid2d *obj = &newtonoids[index];
+        Body2d *obj = &bodies[index];
 
         if (!(obj->status_flags & ENTITY_STATUS_FLAG_ALIVE) || (obj->roles & ENTITY_ROLE_EFFECT) || obj->parent_id != space_entity->object.id)
             continue;
@@ -271,14 +271,14 @@ void World2d_PhysicsJob(void *context, int start, int end)
         // the entity's centre (anchor_position); GetCellFromCoords returns NULL
         // out of bounds. Mirroring the gravity save/restore idiom above, we save
         // the authored velocity AND acceleration, replace them with their
-        // basis-transformed versions so Newtonoid_Integrate integrates the warped motion,
+        // basis-transformed versions so Body2d_Integrate integrates the warped motion,
         // then restore both afterwards — warp is never accumulated into persistent
         // entity state. Re-sampling every frame means boundary transitions need no
         // per-entity state. NOTE: this is deliberately level-2 (motion only): the
         // collision / AABB / spatial-map code below stays world-space via
         // space->frame.basis and is intentionally left unwarped.
         // Only a warped entity needs its velocity saved/restored. The NON-warp path must
-        // leave velocity to Newtonoid_Integrate, which integrates v += a*dt — restoring velocity
+        // leave velocity to Body2d_Integrate, which integrates v += a*dt — restoring velocity
         // unconditionally would discard that per-frame integration for EVERY entity (gravity
         // would read as constant drift, not acceleration). So scope the velocity save/restore
         // to the warp branch; acceleration is always restored (its gravity tweak above is the
@@ -292,10 +292,10 @@ void World2d_PhysicsJob(void *context, int start, int end)
             obj->acceleration = WarpApplyBasis(warp_cell->warp_basis, obj->acceleration);
         }
 
-        Newtonoid_Integrate(obj, physics_dt, world->base.height_gravity);
+        Body2d_Integrate(obj, physics_dt, world->base.height_gravity);
 
         // Restore the authored acceleration always (gravity/warp were per-step only). Restore
-        // velocity ONLY when warped, so a non-warped entity keeps Newtonoid_Integrate' v += a*dt.
+        // velocity ONLY when warped, so a non-warped entity keeps Body2d_Integrate' v += a*dt.
         if (warped)
         {
             obj->velocity = authored_velocity;
@@ -307,28 +307,28 @@ void World2d_PhysicsJob(void *context, int start, int end)
         // vertices so rotation cannot make the grid footprint too small.
         Vector2d world_vertices[MAX_SHAPE_VERTICES] = {0};
         // The extent holds the outline and the collider pieces, so the map covers the look and the collider.
-        Matrix2x2 snapped_aabb_box = Newtonoid_SnapExtent(Newtonoid_UpdateBounds(obj, world_vertices));
+        Matrix2x2 snapped_aabb_box = Body2d_SnapExtent(Body2d_UpdateBounds(obj, world_vertices));
         MapEntityToASpace(space, obj, snapped_aabb_box, occupancy);
         // Container walls are no longer resolved here: World2d_DetectContainerContacts caches them after the job and the
         // solver corrects them together with the pair contacts.
-        Newtonoid_SyncOrientationToVelocity(obj);
+        Body2d_SyncOrientationToVelocity(obj);
     }
 }
 
-static void FillCollisionResult(CollisionResult_SAT *out, Newtonoid2d *a, Newtonoid2d *b, Vector2d *a_world,
+static void FillCollisionResult(CollisionResult_SAT *out, Body2d *a, Body2d *b, Vector2d *a_world,
                                 size_t a_count, Matrix2x2 a_world_bounds, Vector2d *b_world, size_t b_count,
                                 Matrix2x2 b_world_bounds, Vector2d final_u_axis, float min_overlap_u, int normal_owner);
 
 //----------------------------------------------------------------------------------
 // Matter entities: collision by their cells (mirrors a 3D matter body's, world3d_collide.c)
 //----------------------------------------------------------------------------------
-// A 2D matter entity (world/matter_entity.h) collides with other entities by its CELLS: by the collision boxes of its
+// A 2D matter entity (world/matter_body2d.h) collides with other entities by its CELLS: by the collision boxes of its
 // grid's chunks (MatterGrid_ChunkBoxes), each a rectangle in the world, so its holes and dents collide as they are
 // drawn. As for pieces, the deepest overlapping rectangle and polygon give the pair's one contact. Its collider pieces
 // (the hull) still serve the container walls, the solid cells and the broad phase.
 
 // The cells `entity` collides by (a one-deep grid), or NULL for an entity that collides by its pieces.
-static MatterGrid *Cells2dOf(const Newtonoid2d *entity)
+static MatterGrid *Cells2dOf(const Body2d *entity)
 {
     if (entity->id == INVALID_ENTITY_ID)
         return NULL;
@@ -339,7 +339,7 @@ static MatterGrid *Cells2dOf(const Newtonoid2d *entity)
 
 // Chunk `chunk`'s collision box `box` of `grid` (the cells of `entity`, placed in its own unturned axes from its anchor)
 // as a world rectangle, with its closed edges' outward normals (MatterCellBox.closed: +x, -x, +y, -y).
-static void CellRectOf(const Newtonoid2d *entity, const MatterGrid *grid, int chunk, const MatterCellBox *box, CellRect *out)
+static void CellRectOf(const Body2d *entity, const MatterGrid *grid, int chunk, const MatterCellBox *box, CellRect *out)
 {
     int first[3];
     MatterGrid_ChunkFirstCell(grid, chunk, first);
@@ -379,7 +379,7 @@ typedef struct CellContact
 
 // The cells of `grid` (of the matter entity `matter`) that the world box `bounds`, widened by `margin`, can touch: their
 // range along x and y (inclusive). False when it misses the grid's box.
-static bool CellRangeOf(const Newtonoid2d *matter, const MatterGrid *grid, Matrix2x2 bounds, float margin, int lo[2],
+static bool CellRangeOf(const Body2d *matter, const MatterGrid *grid, Matrix2x2 bounds, float margin, int lo[2],
                         int hi[2])
 {
     // The box's corners in the entity's own axes from its anchor, then the cells they span.
@@ -413,7 +413,7 @@ static bool CellRangeOf(const Newtonoid2d *matter, const MatterGrid *grid, Matri
 // matter entity `matter`: every collision box in reach is a rectangle tested by guarded SAT, and the deepest overlap
 // replaces `best`'s when deeper.
 static void CollidePolygonWithCells(const Vector2d *poly, int count, Matrix2x2 bounds, bool poly_is_a,
-                                    const Newtonoid2d *matter, MatterGrid *grid, CellContact *best)
+                                    const Body2d *matter, MatterGrid *grid, CellContact *best)
 {
     int lo[2], hi[2];
     if (!CellRangeOf(matter, grid, bounds, 0.0f, lo, hi))
@@ -465,7 +465,7 @@ static void CollidePolygonWithCells(const Vector2d *poly, int count, Matrix2x2 b
 // The pair a, b with at least one matter entity (`cells_a`, `cells_b`: their cells, or NULL), collided by cells: an
 // entity of pieces tests each piece against the matter's cells; two matter entities test each collision box of a near b,
 // as a rectangle, against b's cells (only b's closed edges are guarded). The deepest overlap is the pair's contact.
-static CollisionResult_SAT CollideMatterPair2d(Newtonoid2d *a, Newtonoid2d *b, MatterGrid *cells_a, MatterGrid *cells_b)
+static CollisionResult_SAT CollideMatterPair2d(Body2d *a, Body2d *b, MatterGrid *cells_a, MatterGrid *cells_b)
 {
     CollisionResult_SAT result = {0};
     static CellContact best; // Large: kept off the stack (the physics runs on one thread)
@@ -499,8 +499,8 @@ static CollisionResult_SAT CollideMatterPair2d(Newtonoid2d *a, Newtonoid2d *b, M
     else
     {
         // Every piece of the entity of pieces against the matter's cells.
-        Newtonoid2d *matter = cells_a ? a : b;
-        Newtonoid2d *other = cells_a ? b : a;
+        Body2d *matter = cells_a ? a : b;
+        Body2d *other = cells_a ? b : a;
         MatterGrid *grid = cells_a ? cells_a : cells_b;
         WorldPieces pieces;
         GatherWorldPieces(other, &pieces);
@@ -519,7 +519,7 @@ static CollisionResult_SAT CollideMatterPair2d(Newtonoid2d *a, Newtonoid2d *b, M
 
 // Whether polygon `poly` (world box `bounds`) is within `margin` of any of the matter entity's collision boxes (the
 // adjacency test of World2d_CheckAdjacencySat, by cells).
-static bool PolygonNearCells(const Vector2d *poly, int count, Matrix2x2 bounds, const Newtonoid2d *matter, MatterGrid *grid,
+static bool PolygonNearCells(const Vector2d *poly, int count, Matrix2x2 bounds, const Body2d *matter, MatterGrid *grid,
                              float margin)
 {
     int lo[2], hi[2];
@@ -544,7 +544,7 @@ static bool PolygonNearCells(const Vector2d *poly, int count, Matrix2x2 bounds, 
     return false;
 }
 
-CollisionResult_SAT World2d_CheckCollisionSat(Newtonoid2d *a, Newtonoid2d *b)
+CollisionResult_SAT World2d_CheckCollisionSat(Body2d *a, Body2d *b)
 {
     CollisionResult_SAT result = {0};
     result.is_colliding = false;
@@ -603,7 +603,7 @@ CollisionResult_SAT World2d_CheckCollisionSat(Newtonoid2d *a, Newtonoid2d *b)
 // Fill `result` for the colliding pair a, b from its chosen polygons (A's `a_world` with `a_count` corners and world box
 // `a_world_bounds`, B's likewise), the least-overlap axis (from A toward B), its depth and which polygon gave the axis
 // (1 = A, 2 = B): the normal, the depth, the contact point and the debug marker's box.
-static void FillCollisionResult(CollisionResult_SAT *out, Newtonoid2d *a, Newtonoid2d *b, Vector2d *a_world,
+static void FillCollisionResult(CollisionResult_SAT *out, Body2d *a, Body2d *b, Vector2d *a_world,
                                 size_t a_count, Matrix2x2 a_world_bounds, Vector2d *b_world, size_t b_count,
                                 Matrix2x2 b_world_bounds, Vector2d final_u_axis, float min_overlap_u, int normal_owner)
 {
@@ -652,7 +652,7 @@ static void FillCollisionResult(CollisionResult_SAT *out, Newtonoid2d *a, Newton
 // axes as World2d_CheckCollisionSat, but a gap up to `margin` still counts). The axis gap is a lower bound of the
 // true distance, so the test can err towards "adjacent" at sharp corners; that is the safe side (a sleeper
 // stays asleep a little longer), and the margin is small. Degenerate shapes are never adjacent.
-bool World2d_CheckAdjacencySat(Newtonoid2d *a, Newtonoid2d *b, float margin)
+bool World2d_CheckAdjacencySat(Body2d *a, Body2d *b, float margin)
 {
     if (!a || !b)
         return false;
@@ -699,7 +699,7 @@ bool World2d_CheckAdjacencySat(Newtonoid2d *a, Newtonoid2d *b, float margin)
     return false;
 }
 
-bool World2d_CheckCollisionAabb(Newtonoid2d a, Newtonoid2d b)
+bool World2d_CheckCollisionAabb(Body2d a, Body2d b)
 {
     // AABB testing is a fast conservative broad phase. It intentionally ignores
     // polygon rotation and shape detail, so callers must use SAT for confirmation.
@@ -710,7 +710,7 @@ bool World2d_CheckCollisionAabb(Newtonoid2d a, Newtonoid2d b)
 // Return true only for live physical entities that may participate in the
 // broad-phase map. Visual effects can remain attached and rendered without
 // becoming cell occupants or collision-pair candidates.
-bool EntityIsEligbleForSpatialMap(const Newtonoid2d *entity)
+bool EntityIsEligbleForSpatialMap(const Body2d *entity)
 {
         return entity && (entity->status_flags & ENTITY_STATUS_FLAG_ALIVE) &&
             !(entity->roles & ENTITY_ROLE_EFFECT);
@@ -719,7 +719,7 @@ bool EntityIsEligbleForSpatialMap(const Newtonoid2d *entity)
 // Dispatches interaction behaviour between a sensor trigger volume and an entrant entity.
 // SENSOR is deliberately independent from contact response: a sensor may still
 // continue into normal projectile and rigid-body handling after this callback.
-static void DispatchSensorTrigger(World2d *world, Newtonoid2d *sensor, Newtonoid2d *entrant,
+static void DispatchSensorTrigger(World2d *world, Body2d *sensor, Body2d *entrant,
                                   const CollisionResult_SAT *collision_result)
 {
     (void)collision_result;
@@ -741,7 +741,7 @@ static void DispatchSensorTrigger(World2d *world, Newtonoid2d *sensor, Newtonoid
 
 // The visual height of an entity, which is also its vertical extent for collisions: an extrusion's height, else a standing
 // (upright) sprite's height, else 0 (a flat body). Reuses the data the renderer already draws from.
-static float EntityVisualHeight(const Newtonoid2d *entity)
+static float EntityVisualHeight(const Body2d *entity)
 {
     const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
     if (extrusion)
@@ -754,7 +754,7 @@ static float EntityVisualHeight(const Newtonoid2d *entity)
 
 // Do two bodies occupy a common height? Each spans [z, z + visual height]; the ends count as touching, so two bodies on
 // the ground (both z = 0, the default) always overlap and every existing scene collides exactly as before.
-static bool VerticalExtentsOverlap(const Newtonoid2d *a, const Newtonoid2d *b)
+static bool VerticalExtentsOverlap(const Body2d *a, const Body2d *b)
 {
     float a_top = a->z + EntityVisualHeight(a);
     float b_top = b->z + EntityVisualHeight(b);
@@ -776,8 +776,8 @@ bool World2d_DetectPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, in
 
     // Resolve both ids through the generation-checked lookup first, so the pair key below is only
     // ever built from live entities (a stale id could otherwise alias a recycled slot).
-    Newtonoid2d *a = World2d_GetBody(world, obj_id_a);
-    Newtonoid2d *b = World2d_GetBody(world, obj_id_b);
+    Body2d *a = World2d_GetBody(world, obj_id_a);
+    Body2d *b = World2d_GetBody(world, obj_id_b);
     if (!a || !b)
     {
         LOG_WARN("Collision pair references missing entities %d and %d in Cell (index = %d).\n",
@@ -854,8 +854,8 @@ bool World2d_DetectPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, in
     {
         if (a_is_sensor != b_is_sensor)
         {
-            Newtonoid2d *sensor = a_is_sensor ? a : b;
-            Newtonoid2d *entrant = a_is_sensor ? b : a;
+            Body2d *sensor = a_is_sensor ? a : b;
+            Body2d *entrant = a_is_sensor ? b : a;
             DispatchSensorTrigger(world, sensor, entrant, &collision_result);
         }
 
@@ -906,7 +906,7 @@ bool World2d_DetectPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, in
     }
 
     // Create a short-lived effect at the reported support vertex for debugging.
-    Newtonoid2d *penetrating_entity = collision_result.penetrating_entity;
+    Body2d *penetrating_entity = collision_result.penetrating_entity;
     Matrix2x2 collision_box = collision_result.collision_box;
     Vector2d collision_center = CalcGeometricCentre_FromBox(collision_box);
     Vector2d dimensions = {collision_box.col2.x - collision_box.col1.x, collision_box.col2.y - collision_box.col1.y};
@@ -916,7 +916,7 @@ bool World2d_DetectPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, in
     collision_surface.surface_vectors = MakeLArray(4, sizeof(Vector2d));
     MemoryCopy(collision_surface.surface_vectors.items, collision_vertices_arr, sizeof(collision_vertices_arr));
     collision_surface.surface_vectors.count = 4;
-    Newtonoid2d collision_obj = Newtonoid_Make(0.00001f, collision_center, penetrating_entity->velocity,
+    Body2d collision_obj = Body2d_Make(0.00001f, collision_center, penetrating_entity->velocity,
                                                   penetrating_entity->acceleration, collision_surface);
     collision_obj.roles = ENTITY_ROLE_EFFECT;
     World2d_StickBody(world, &collision_obj, penetrating_entity);
@@ -933,7 +933,7 @@ bool World2d_DetectPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, in
 // Register an entity in every in-grid cell touched by its snapped AABB, in the sparse occupancy store.
 // Absent (carved) in-grid cells still register (wall collision and picking depend on it); out-of-grid
 // cells (index < 0) never register. A full cell logs a warning and the entity is simply not tracked there.
-void MapEntityToASpace(Space2d *space, Newtonoid2d *object, Matrix2x2 snapped_aabb_box, CellOccupancy *occupancy)
+void MapEntityToASpace(Space2d *space, Body2d *object, Matrix2x2 snapped_aabb_box, CellOccupancy *occupancy)
 {
     // Keep this function as the final admission boundary for cell occupancy so
     // every caller follows the same physical-entity rule.
@@ -1005,7 +1005,7 @@ static void RemoveEntityFromASpace(Space2d *space, EntityId entity_id, Matrix2x2
 }
 
 // Move an entity's occupancy from its previous snapped box to its current one.
-void RemapEntityInASpace(Space2d *space, Newtonoid2d *object, Matrix2x2 previous_snapped_aabb_box, CellOccupancy *occupancy)
+void RemapEntityInASpace(Space2d *space, Body2d *object, Matrix2x2 previous_snapped_aabb_box, CellOccupancy *occupancy)
 {
     if (!space || !object)
         return;
@@ -1017,7 +1017,7 @@ void RemapEntityInASpace(Space2d *space, Newtonoid2d *object, Matrix2x2 previous
     if (!EntityIsEligbleForSpatialMap(object))
         return;
 
-    Matrix2x2 current_snapped_aabb_box = Newtonoid_SnappedWorldExtent(object);
+    Matrix2x2 current_snapped_aabb_box = Body2d_SnappedWorldExtent(object);
     MapEntityToASpace(space, object, current_snapped_aabb_box, occupancy);
 }
 
@@ -1033,11 +1033,11 @@ void RefreshWorldSpatialMap(World2d *world)
     // Rewind the sparse store (O(occupied cells)) and stamp the current cell count, then re-map.
     CellOccupancy_Reset(&world->cell_occupancy, (int)space->cells.count);
 
-    LArray *object_array = &world->objects;
-    Newtonoid2d *objects = (Newtonoid2d *)object_array->items;
+    LArray *object_array = &world->bodies;
+    Body2d *objects = (Body2d *)object_array->items;
     for (size_t index = 0; index < object_array->count; index++)
     {
-        Newtonoid2d *object = &objects[index];
+        Body2d *object = &objects[index];
         if (!EntityIsEligbleForSpatialMap(object) ||
             object->parent_id != world->base.grid_space.object.id)
         {
@@ -1045,7 +1045,7 @@ void RefreshWorldSpatialMap(World2d *world)
         }
 
         Vector2d world_vertices[MAX_SHAPE_VERTICES] = {0};
-        Matrix2x2 snapped_aabb_box = Newtonoid_SnapExtent(Newtonoid_UpdateBounds(object, world_vertices));
+        Matrix2x2 snapped_aabb_box = Body2d_SnapExtent(Body2d_UpdateBounds(object, world_vertices));
         MapEntityToASpace(space, object, snapped_aabb_box, &world->cell_occupancy);
     }
 }

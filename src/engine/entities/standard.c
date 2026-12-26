@@ -2,7 +2,7 @@
 #include "entities/entity_internal.h"
 
 // Resolve ordinary shape defaults and validate the resulting vertex count.
-static bool ResolveStandardShape(const Newtonoid2dParams *params, ShapeType *out_shape_type,
+static bool ResolveStandardShape(const Body2dParams *params, ShapeType *out_shape_type,
                                  int *out_vertex_count)
 {
     if (!params || !out_shape_type || !out_vertex_count)
@@ -56,7 +56,7 @@ static bool ResolveStandardShape(const Newtonoid2dParams *params, ShapeType *out
 }
 
 // Create an ordinary entity and leave world registration to the caller.
-Newtonoid2d *StandardEntity_Create(const Newtonoid2dParams *params)
+Body2d *StandardEntity_Create(const Body2dParams *params)
 {
     if (!Entity_ValidateDimensions(params))
     {
@@ -64,7 +64,7 @@ Newtonoid2d *StandardEntity_Create(const Newtonoid2dParams *params)
     }
 
     // Authored polygon hit-box: build from the local vertices instead of a box/ellipse. Inertia, bounds and the other
-    // derived fields come from the same BuildNewtonoid2d path (inertia is the polygon's own, see Newtonoid_MomentOfInertia).
+    // derived fields come from the same BuildBody2d path (inertia is the polygon's own, see Body2d_MomentOfInertia).
     const bool has_hitbox = params->hitbox.count >= 3;
     ShapeType shape_type = SHAPE_AUTO;
     int vertex_count = 0;
@@ -90,7 +90,7 @@ Newtonoid2d *StandardEntity_Create(const Newtonoid2dParams *params)
             vertex_count, params->width * 0.5f, params->height * 0.5f);
     }
 
-    Newtonoid2d *entity = Newtonoid_Create(
+    Body2d *entity = Body2d_Create(
         params->mass, params->anchor_position, params->velocity,
         params->acceleration, surface);
     if (!entity)
@@ -103,9 +103,9 @@ Newtonoid2d *StandardEntity_Create(const Newtonoid2dParams *params)
     if (params->has_collider)
     {
         entity->collider = params->collider;
-        Newtonoid_RebuildGeometry(entity);
+        Body2d_RebuildGeometry(entity);
     }
-    Newtonoid_ConfigureRestitution(entity, params->restitution);
-    Newtonoid_ConfigureFriction(entity, params->friction);
+    Body2d_ConfigureRestitution(entity, params->restitution);
+    Body2d_ConfigureFriction(entity, params->friction);
     return entity;
 }

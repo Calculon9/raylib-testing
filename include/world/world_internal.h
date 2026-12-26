@@ -45,7 +45,7 @@ Vector2d ResolvePixelToRootOnWorldPlane(const World *world, Vector2d pixel_coord
 // Resolve a click (world-local) to the closest 2D entity in its grid cell, whatever the kind of the world: the entity (NULL
 // in a 3D world, which holds none) and, through the optional out-params, the cell and its index (set for either kind).
 // `log` (optional) receives a trace of the cell and its candidates. Defined in system/world_system.c.
-Newtonoid2d *World_PickBody(World *active_world, Vector2d click_local_coords,
+Body2d *World_PickBody(World *active_world, Vector2d click_local_coords,
                             Cell **out_cell, int *out_cell_index,
                             char *log, size_t log_size, int *log_offset);
 

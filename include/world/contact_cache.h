@@ -76,7 +76,7 @@ typedef struct SolverBody // 32 B; two per cache line
     float vx, vy, w;         // Working velocities (copied from the entity at first touch).
     float inv_mass, inv_inertia;
     float dpx, dpy;          // Accumulated position correction since detection.
-    int32_t object_index;    // Index in world->objects; -1 for slot 0.
+    int32_t object_index;    // Index in world->bodies; -1 for slot 0.
 } SolverBody;
 
 typedef struct SolverContact // 64 B = one cache line (hot: read every iteration)

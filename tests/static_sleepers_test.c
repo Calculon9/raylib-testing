@@ -1,7 +1,7 @@
 // Pure tests for static sleepers + event waking in the 2D solver.
 // Built and run by CMake/CTest (tests/CMakeLists.txt, target test_static_sleepers; see tools/run_tests.ps1).
 // Uses the REAL contact_cache.h, contact_persist.h and sleep_wake.h, linked with world2d_contact_solver.c and
-// world2d_sleep_wake.c. Only the entity host (a fake entity array with Newtonoid_Wake / Newtonoid_WakeQuiet semantics) is test code.
+// world2d_sleep_wake.c. Only the entity host (a fake entity array with Body2d_Wake / Body2d_WakeQuiet semantics) is test code.
 // The persistence table's probe-length metric (ContactPersist_MaxProbe) was removed from the engine, so MaxProbe
 // below recomputes it from the table's public fields.
 #include <stdio.h>
@@ -80,11 +80,11 @@ static bool HostWake(void *u, EntityId id, bool loud)
     if (i < 0 || !sc->e[i].alive || !sc->e[i].asleep) return false;
     sc->e[i].asleep = false; sc->e[i].last_wake_loud = loud; sc->e[i].wake_count++;
     sc->e[i].sleep_timer = 0.0f; // both wakes reset the sleep timer
-    if (loud) sc->e[i].woken_flag = true; // Newtonoid_Wake sets WOKEN, Newtonoid_WakeQuiet does not
+    if (loud) sc->e[i].woken_flag = true; // Body2d_Wake sets WOKEN, Body2d_WakeQuiet does not
     return true;
 }
-#define TEST_TIME_TO_SLEEP 0.3f // equals TIME_TO_SLEEP in newtonoid.c
-// Mirrors Newtonoid_HoldSleep: keep the accrued time but stop the next step from sleeping.
+#define TEST_TIME_TO_SLEEP 0.3f // equals TIME_TO_SLEEP in body2d.c
+// Mirrors Body2d_HoldSleep: keep the accrued time but stop the next step from sleeping.
 static void HostHold(void *u, EntityId id)
 {
     Scene *sc = u; int i = FindEnt(sc, id);
@@ -193,7 +193,7 @@ static void MakeColumn(Scene *sc, int n, float dt)
     for (int i = 0; i < n; i++) sc->e[i].asleep = true;
 }
 
-// Engine frame order for the sleep model: Newtonoid_Integrate decides sleep first (every awake, non-pinned body is
+// Engine frame order for the sleep model: Body2d_Integrate decides sleep first (every awake, non-pinned body is
 // quiet: its timer grows by dt and it sleeps at TIME_TO_SLEEP), then detection and the wake pass (Frame).
 static void Step(Scene *sc)
 {
@@ -817,7 +817,7 @@ int main(void)
             sc.l[0].emit = true;
             Step(&sc); // touched again: nothing left to hold
             CHECK(!sc.e[s].asleep);
-            Step(&sc); // the next Newtonoid_Integrate crosses the threshold
+            Step(&sc); // the next Body2d_Integrate crosses the threshold
             CHECK(sc.e[s].asleep);
             SceneFree(&sc);
         }

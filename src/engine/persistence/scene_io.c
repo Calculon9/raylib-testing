@@ -4,7 +4,7 @@
  *
  * Orchestration for saving the scene: request flags and the per-frame service point, saved-id
  * assignment, the streaming writer helpers, atomic file replacement and the status text.
- * World / cell encoding lives in scene_world_codec.c and entity encoding in scene_entity_codec.c.
+ * World / cell encoding lives in scene_world_codec.c and entity encoding in scene_body2d_codec.c.
  *
  * The writer is hand-rolled (fprintf) rather than built from cJSON trees: cJSON prints doubles
  * with at most 17 significant digits of the widened float, which is both bloated and not what we
@@ -287,7 +287,7 @@ int SceneSid_Of(const SceneWriteCtx *ctx, EntityId id)
 }
 
 // Add one id to the table. Returns false when the slot index is out of range.
-static bool SceneSid_Add(SceneWriteCtx *ctx, EntityId id, int sid, int world_sid, const Newtonoid2d *entity)
+static bool SceneSid_Add(SceneWriteCtx *ctx, EntityId id, int sid, int world_sid, const Body2d *entity)
 {
     uint32_t slot = EntityId_GetSlotIndex(id);
     if (id == INVALID_ENTITY_ID || slot > ENTITY_ID_INDEX_MASK)
@@ -332,8 +332,8 @@ static bool SceneIO_AssignSids(SceneWriteCtx *ctx)
         const LArray *world_entities = World_Entities2d(world); // A 3D world holds no 2D entities, only bodies
         for (int i = 0; i < world_entities->count; i++)
         {
-            const Newtonoid2d *entity = (const Newtonoid2d *)LArray_Get((LArray *)world_entities, i);
-            if (!entity || !SceneEntityCodec_IsSaved(entity))
+            const Body2d *entity = (const Body2d *)LArray_Get((LArray *)world_entities, i);
+            if (!entity || !SceneBody2dCodec_IsSaved(entity))
             {
                 continue;
             }
@@ -589,7 +589,7 @@ static int SceneIO_CountSleepers(void)
         const LArray *world_entities = World_Entities2d(world);
         for (int i = 0; i < world_entities->count; i++)
         {
-            const Newtonoid2d *entity = (const Newtonoid2d *)LArray_Get((LArray *)world_entities, i);
+            const Body2d *entity = (const Body2d *)LArray_Get((LArray *)world_entities, i);
             if (entity && (entity->status_flags & ENTITY_STATUS_FLAG_ALIVE) &&
                 (entity->status_flags & ENTITY_STATUS_FLAG_SLEEPING))
             {

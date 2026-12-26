@@ -54,7 +54,7 @@ typedef struct World
     GridSpace2d grid_space; // The coordinate space of the world: basis vectors, cells and line segments, plus the world's own body (id, parent id, frame)
     FrameTunnel tunnel;     // Transform from world-local to universe coordinates
     float gravity;          // In-plane gravity: pulls along +y on the ground plane (a side-view world; 0 for top-down)
-    float height_gravity;   // Pulls airborne bodies (z > 0) back down to the ground (default NEWTONOID_HEIGHT_GRAVITY)
+    float height_gravity;   // Pulls airborne bodies (z > 0) back down to the ground (default BODY2D_HEIGHT_GRAVITY)
     WorldFlags flags;
     WorldMode mode;
     int style_id; // Render style of this world: 0 inherits (the parent world's style, else the global one), else a PostFX world style id (see post_process.h).
@@ -103,7 +103,7 @@ bool TilePalette_TypeFromName(const char *name, int *out_type);
 //----------------------------------------------------------------------------------
 // How many objects a world holds: a 2D world's entities, a 3D world's bodies (the World Manager's count).
 int World_BodyCount(const World *world);
-// The 2D entities of a world as an array (Newtonoid2d items): a 2D world's own, or an empty one for a 3D world, which holds
+// The 2D entities of a world as an array (Body2d items): a 2D world's own, or an empty one for a 3D world, which holds
 // no 2D entities (only bodies). For kind-neutral code that visits every 2D entity (drawing, shadows, picking) so that it
 // need not branch on the kind. The empty array is shared and must not be written to.
 const LArray *World_Entities2d(const World *world);

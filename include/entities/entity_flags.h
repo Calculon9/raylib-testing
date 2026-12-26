@@ -6,7 +6,7 @@ typedef enum EntityRoleFlags
 {
     ENTITY_ROLE_NONE = 0,
     ENTITY_ROLE_WALL = 1 << 1,
-    ENTITY_ROLE_NEWTONOID = 1 << 2,
+    ENTITY_ROLE_BODY = 1 << 2,
     ENTITY_ROLE_PROJECTILE = 1 << 3,
     ENTITY_ROLE_EFFECT = 1 << 4,
     ENTITY_ROLE_CAMERA = 1 << 5,
@@ -14,7 +14,7 @@ typedef enum EntityRoleFlags
 
 // Default collision mask for standard entities and solid world boundaries.
 #define ENTITY_DEFAULT_COLLISION_ROLE_MASK \
-    (ENTITY_ROLE_WALL | ENTITY_ROLE_NEWTONOID | ENTITY_ROLE_PROJECTILE)
+    (ENTITY_ROLE_WALL | ENTITY_ROLE_BODY | ENTITY_ROLE_PROJECTILE)
 
 // Entity runtime state such as alive or sleeping. Bit 6 is free (the unused CLOCKED flag was removed).
 typedef enum EntityStatusFlags
@@ -29,10 +29,10 @@ typedef enum EntityStatusFlags
     ENTITY_STATUS_FLAG_SELECTABLE = 1 << 4, // Pickable by click, hover and marquee. Clear for scenery that should not grab clicks
                                             // (programmatic selection and the entity tree still work).
     ENTITY_STATUS_FLAG_LANDED = 1 << 5,     // Transient: an airborne body reached the ground (z = 0) this physics step. Set and
-                                            // cleared by Newtonoid_Integrate; a projectile that lands is consumed (ProjectileSystem_Update).
+                                            // cleared by Body2d_Integrate; a projectile that lands is consumed (ProjectileSystem_Update).
 } EntityStatusFlags;
 
-// The presentation flags every newly created entity starts with. Newtonoid_ConfigureMetadata ORs these into the
+// The presentation flags every newly created entity starts with. Body2d_ConfigureMetadata ORs these into the
 // creation flags, so no creation site has to remember them.
 #define ENTITY_STATUS_DEFAULT_PRESENTATION (ENTITY_STATUS_FLAG_VISIBLE | ENTITY_STATUS_FLAG_SELECTABLE)
 

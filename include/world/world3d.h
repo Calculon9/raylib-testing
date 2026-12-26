@@ -35,7 +35,7 @@ follows the 2D solver's structure (world/contact_cache.h, whose settings it shar
      iterations (NGS, as in 2D) over the contacts with an awake body;
   6. integrate the awake bodies, store the impulses for the next step's warm start, and put islands to sleep: bodies
      joined by contacts sleep together once every one of them has been slow for the shared time to sleep
-     (NEWTONOID_TIME_TO_SLEEP).
+     (BODY2D_TIME_TO_SLEEP).
 COLLISION: sphere against sphere, planes, boxes, hulls and convex pieces (closest point); a solid's corners against
 planes; and any two of box, hull, convex piece and block as convex polyhedra by separating axes (every face normal of each and the cross
 products of their edge directions). On a face axis the incident face is clipped to the reference face and reduced to
@@ -235,7 +235,7 @@ EntityId World3d_SpawnBody(World3d *world, const Body3d *body);
 // G_Universe (there is only the one universe) for code that wants the world's pointer rather than its id.
 Body3d *World3d_GetBody(EntityId id, World3d **out_world);
 // The 3D body named by entity id `entity_id` in universe `u`, or NULL when it is not a live 3D body; the 3D twin of
-// Universe_GetEntityByID (same argument order). `world_id_out` (may be NULL) receives the id of its world. The pointer is
+// Universe_GetBody2d (same argument order). `world_id_out` (may be NULL) receives the id of its world. The pointer is
 // valid until a body is added to or removed from that world.
 Body3d *Universe_GetBody3d(const struct Universe *u, EntityId entity_id, EntityId *world_id_out);
 

@@ -10,7 +10,7 @@ TRANSFORM GIZMO MODULE (implementation)
 #include "camera/camera.h"            // Camera_ProjectPoint3d, Camera_ScreenRay
 #include "input/drag_interaction.h"   // The game drag context (capture of a handle)
 #include "math/cvectors3d.h"
-#include "physics/newtonoid.h"        // Newtonoid_SyncRotation
+#include "physics/body2d.h"        // Body2d_SyncRotation
 #include "system/command_system.h"    // EnqueueMoveBody3d
 #include "system/gfx2d.h"             // Gfx2d_DrawLine / Gfx2d_DrawCircle
 #include "editor/undo.h"              // Undo_NoteEdit (a handle drag is an undo step)
@@ -24,7 +24,7 @@ TRANSFORM GIZMO MODULE (implementation)
 #include "world/world2d_internal.h"     // ResolvePixelToWorldFrame (click-to-choose a 2D piece)
 #include "system/ui_system.h"         // UIState_GetSelectedBody2d
 #include "system/viewport_system.h"   // game_viewport
-#include "world/universe.h"           // G_Universe, Universe_GetEntityByID, Universe_GetWorldById
+#include "world/universe.h"           // G_Universe, Universe_GetBody2d, Universe_GetWorldById
 #include "world/world3d.h"            // World3d_GetBody, World3d_RayToLocal, World3d_LocalToRootMatrix
 
 // Handle size on screen and how near the pointer must be to grab one (window pixels).
@@ -55,7 +55,7 @@ typedef struct GizmoTarget
     EntityId id;
     World *world;
     Body3d *body;          // A 3D body (is_body)
-    Newtonoid2d *entity;   // A 2D entity (!is_body)
+    Body2d *entity;   // A 2D entity (!is_body)
     int piece;             // The piece edited on its own (Body3dFields_ / Collider2dFields_ActivePiece), or -1 for the whole object
     float piece_angle;     // A 2D entity's piece: its turn in the world (radians), else unused
     Vector3d centre;       // World-local: a body's position (or its piece's centre), an entity's (anchor x, anchor y, height)
@@ -191,9 +191,9 @@ static bool ResolveTarget(GizmoTarget *out)
     }
     else
     {
-        Newtonoid2d *selected = UIState_GetSelectedBody2d();
+        Body2d *selected = UIState_GetSelectedBody2d();
         EntityId world_id = INVALID_ENTITY_ID;
-        out->entity = selected ? Universe_GetEntityByID(&G_Universe, selected->id, &world_id) : NULL;
+        out->entity = selected ? Universe_GetBody2d(&G_Universe, selected->id, &world_id) : NULL;
         out->world = out->entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
         if (out->entity)
         {
@@ -492,14 +492,14 @@ static void PlaceMember(const GizmoMember *member, Vector3d centre, Quaternion3d
         return;
     }
     EntityId world_id = INVALID_ENTITY_ID;
-    Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, member->id, &world_id);
+    Body2d *entity = Universe_GetBody2d(&G_Universe, member->id, &world_id);
     World *world = entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
     if (!entity || world != s_drag.world)
     {
         return;
     }
     entity->rotation = rotation;
-    Newtonoid_SyncRotation(entity);
+    Body2d_SyncRotation(entity);
     entity->angular_velocity = 0.0f;
     entity->z = fmaxf(centre.z, 0.0f);
     entity->vz = 0.0f;
@@ -533,7 +533,7 @@ static void GatherMembers(const GizmoTarget *target)
             continue;
         }
         EntityId world_id = INVALID_ENTITY_ID;
-        const Newtonoid2d *entity = body ? NULL : Universe_GetEntityByID(&G_Universe, ref.as.entity, &world_id);
+        const Body2d *entity = body ? NULL : Universe_GetBody2d(&G_Universe, ref.as.entity, &world_id);
         if (entity && Universe_GetWorldById(&G_Universe, world_id) == target->world)
         {
             s_drag.members[s_drag.member_count++] = (GizmoMember){
@@ -551,7 +551,7 @@ static void GatherMembers(const GizmoTarget *target)
             member->start_size = body ? Body3dFields_BodySize(body) : ZERO_VECTOR_3D;
             continue;
         }
-        const Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, member->id, NULL);
+        const Body2d *entity = Universe_GetBody2d(&G_Universe, member->id, NULL);
         const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(member->id);
         const size_t count = entity ? entity->surface.surface_vectors.count : 0;
         member->start_size = (Vector3d){0.0f, 0.0f, extrusion ? extrusion->height : 0.0f};
@@ -665,9 +665,9 @@ static bool ScaleEntityMember(int slot, Vector3d r)
 {
     const GizmoMember *member = &s_drag.members[slot];
     EntityId world_id = INVALID_ENTITY_ID;
-    Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, member->id, &world_id);
+    Body2d *entity = Universe_GetBody2d(&G_Universe, member->id, &world_id);
     World *world = entity ? Universe_GetWorldById(&G_Universe, world_id) : NULL;
-    // A 2D matter entity's outline is derived from its cells (world/matter_entity.h): it is not scaled.
+    // A 2D matter entity's outline is derived from its cells (world/matter_body2d.h): it is not scaled.
     if (!entity || world != s_drag.world || member->vertex_count == 0 || EntityRegistry_GetMatter(member->id))
     {
         return false;
@@ -687,9 +687,9 @@ static bool ScaleEntityMember(int slot, Vector3d r)
     // copy about the anchor, and the geometry and space map are updated again for it.
     if (s_member_colliders[slot].custom)
     {
-        const Matrix2x2 previous_box = Newtonoid_SnappedWorldExtent(entity);
+        const Matrix2x2 previous_box = Body2d_SnappedWorldExtent(entity);
         entity->collider = Collider2d_Scaled(&s_member_colliders[slot], (Vector2d){r.x, r.y});
-        Newtonoid_RebuildGeometry(entity);
+        Body2d_RebuildGeometry(entity);
         RemapEntityInASpace(&world->grid_space.space, entity, previous_box, &World_As2d(world)->cell_occupancy);
     }
     ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(member->id);

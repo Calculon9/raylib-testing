@@ -9,7 +9,7 @@ STATS SYSTEM MODULE (implementation)
 #include <string.h>
 
 #include "physics/body3d.h"   // Body3d: a 3D body's velocity, mass and shape
-#include "physics/newtonoid.h"
+#include "physics/body2d.h"
 #include "world/world3d.h"    // World3d_Bodies / World3d_GetBody
 #include "system/ui_system.h"
 #include "world/universe.h"
@@ -18,7 +18,7 @@ STATS SYSTEM MODULE (implementation)
 
 // Fold one entity into the running totals. `speed_sum` and `angular_sum` are divided into the
 // averages once the whole scope has been visited.
-static void Stats_Accumulate(const Newtonoid2d *entity, StatsResult *out, float *speed_sum, float *angular_sum)
+static void Stats_Accumulate(const Body2d *entity, StatsResult *out, float *speed_sum, float *angular_sum)
 {
     float speed = sqrtf(entity->velocity.x*entity->velocity.x + entity->velocity.y*entity->velocity.y);
 
@@ -126,7 +126,7 @@ void Stats_Compute(StatsScope scope, StatsResult *out)
         {
             TargetRef ref;
             if (!SelectionSet_Get(i, &ref) || ref.kind != TARGET_KIND_ENTITY) continue;
-            const Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, ref.as.entity, NULL);
+            const Body2d *entity = Universe_GetBody2d(&G_Universe, ref.as.entity, NULL);
             if (entity)
             {
                 Stats_Accumulate(entity, out, &speed_sum, &angular_sum);
@@ -146,10 +146,10 @@ void Stats_Compute(StatsScope scope, StatsResult *out)
         const World *context_world = UIState_GetContextWorld();
         const World2d *world = World_AsConst2d(context_world);
         const World3d *world_3d = World_AsConst3d(context_world);
-        const Newtonoid2d *entity = NULL;
+        const Body2d *entity = NULL;
         if (world)
         {
-            LArray_ForEach((LArray *)&world->objects, Newtonoid2d *, entity)
+            LArray_ForEach((LArray *)&world->bodies, Body2d *, entity)
             {
                 Stats_Accumulate(entity, out, &speed_sum, &angular_sum);
             }

@@ -6,7 +6,7 @@ GEOMETRY MODULE
 #ifndef GEOMETRY_H
 #define GEOMETRY_H
 #include "common/common.h"
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 
 //----------------------------------------------------------------------------------
 // Macros and Defines

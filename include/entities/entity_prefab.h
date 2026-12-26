@@ -9,9 +9,9 @@ bool EntityPrefab_LoadFile(const char *file_path, EntityCreateParams *out_params
 // `*out_body`, which the caller owns and frees with cJSON_Delete. False (nothing modified) on any failure.
 bool EntityPrefab_LoadAny(const char *file_path, EntityCreateParams *out_params, cJSON **out_body);
 // Whether a 2D entity can be saved as a prefab: not a portal, rotor or gear, and an outline of 3 to MAX_SHAPE_VERTICES vertices.
-bool EntityPrefab_IsSavable(const Newtonoid2d *entity);
+bool EntityPrefab_IsSavable(const Body2d *entity);
 // Save a live 2D entity as the prefab `prefab_id` at `path`: its outline as a polygon, mass, restitution, friction,
 // gravity scale, line width, emissive, flags, extrusion and material (see entity_prefab_writer.c). False (nothing written)
 // for a portal, rotor or gear entity, an outline of fewer than 3 or more than MAX_SHAPE_VERTICES vertices, or a failed write.
-bool EntityPrefab_SaveEntity(const Newtonoid2d *entity, const char *prefab_id, const char *path);
+bool EntityPrefab_SaveEntity(const Body2d *entity, const char *prefab_id, const char *path);
 #endif

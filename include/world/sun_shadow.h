@@ -15,7 +15,7 @@ a point stay the same all along a ray toward the sun, so a caster and the surfac
 #define SUN_SHADOW_H
 
 #include <stdbool.h>
-#include "math/cvectors.h"   // Vector2d
+#include "math/cvectors2d.h"   // Vector2d
 #include "math/cvectors3d.h" // Matrix4x4
 
 #define SUN_SHADOW_MAP_SIZE 2048          // Texels each way

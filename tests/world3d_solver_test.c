@@ -1,6 +1,6 @@
 // Headless check of the 3D solver (world3d.c): builds a World3d grid by hand, adds bodies, steps and reports.
 // Built and run by CMake/CTest (tests/CMakeLists.txt, target test_world3d_solver; see tools/run_tests.ps1). It links
-// only the 3D physics files (world3d.c, world3d_collide.c, world3d_solver.c, world3d_raycast.c, body3d.c) and their
+// only the 3D physics files (world3d.c, world3d_collide.c, world3d_solver.c, world3d_raycast.c, body3d.c, body3d_convex.c) and their
 // small dependencies; the registry, universe and matter calls are stubbed (here and in world3d_matter_stubs.c).
 #include <math.h>
 #include <stdio.h>
@@ -85,13 +85,13 @@ void *EntityRegistry_GetComponent(EntityId id, EntityComponentType type)
     (void)type;
     return NULL;
 }
-void EntityLifecycle_ApplyAttachedComponent(Newtonoid2d *entity, EntityComponentType type, const void *data)
+void EntityLifecycle_ApplyAttachedComponent(Body2d *entity, EntityComponentType type, const void *data)
 {
     (void)entity;
     (void)type;
     (void)data;
 }
-void EntityLifecycle_ApplyDetachedComponent(Newtonoid2d *entity, EntityComponentType type)
+void EntityLifecycle_ApplyDetachedComponent(Body2d *entity, EntityComponentType type)
 {
     (void)entity;
     (void)type;
@@ -567,7 +567,7 @@ int main(void)
     World3d_Destroy(&world);
 
     printf("13. Flags: masks, PINNED, SENSOR (body3d.h Body3dFlags):\n");
-    // (a) Two spheres head on, but b's mask leaves out NEWTONOID: they pass through (expect a at x > 6, b at x < 2).
+    // (a) Two spheres head on, but b's mask leaves out BODY: they pass through (expect a at x > 6, b at x < 2).
     MakeWorld(&world);
     Add(&world, (Vector3d){2, 11, 0.3f}, (Vector3d){0.3f, 0, 0}, IDENTITY_QUATERNION, (Vector3d){4, 0, 0}, still);
     Add(&world, (Vector3d){6, 11, 0.3f}, (Vector3d){0.3f, 0, 0}, IDENTITY_QUATERNION, (Vector3d){-4, 0, 0}, still);

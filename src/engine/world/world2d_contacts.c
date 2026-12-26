@@ -11,7 +11,7 @@
 #include "world/container_correction.h"
 #include "world/contact_point.h"
 #include "system/entities/damage_system.h"
-#include "world/matter_entity.h" // MatterEntity_SurfaceAt (a matter entity's grip and bounce per contact)
+#include "world/matter_body2d.h" // MatterBody2d_SurfaceAt (a matter entity's grip and bounce per contact)
 #include <math.h>                // sqrtf, fminf
 
 // Physics step used by the solver: the same clamped delta as World2d_PhysicsJob and the old container pass.
@@ -22,11 +22,11 @@ float World2d_PhysicsDeltaTime(void)
 
 // Find the body slot of an entity, gathering its working state on first touch. Returns -1 when the
 // entity is not inside the object array or the cache cannot take another body.
-static int AcquireEntityBody(World2d *world, const Newtonoid2d *entity)
+static int AcquireEntityBody(World2d *world, const Body2d *entity)
 {
-    const Newtonoid2d *base = (const Newtonoid2d *)world->objects.items;
+    const Body2d *base = (const Body2d *)world->bodies.items;
     ptrdiff_t index = entity - base;
-    if (index < 0 || index >= (ptrdiff_t)world->objects.count)
+    if (index < 0 || index >= (ptrdiff_t)world->bodies.count)
         return -1;
     int slot = ContactCache_AcquireBody(&world->contact_cache, (int)index, entity->velocity.x, entity->velocity.y,
                                         entity->angular_velocity, entity->inverse_mass, entity->inverse_inertia);
@@ -38,12 +38,12 @@ static int AcquireEntityBody(World2d *world, const Newtonoid2d *entity)
 // Cache one pair contact from a SAT result. The pair is put in canonical order (lower entity slot first,
 // normal negated if swapped) so warm-start keys and the tangent sign do not depend on which body the
 // occupancy store listed first.
-void World2d_EmitPairContact(World2d *world, Newtonoid2d *a, Newtonoid2d *b, const CollisionResult_SAT *result)
+void World2d_EmitPairContact(World2d *world, Body2d *a, Body2d *b, const CollisionResult_SAT *result)
 {
     Vector2d normal = result->collision_normal;
     if (EntityId_GetSlotIndex(a->id) > EntityId_GetSlotIndex(b->id))
     {
-        Newtonoid2d *swap = a;
+        Body2d *swap = a;
         a = b;
         b = swap;
         normal = VectorScale_2d(normal, -1.0f);
@@ -79,8 +79,8 @@ void World2d_EmitPairContact(World2d *world, Newtonoid2d *a, Newtonoid2d *b, con
     // A matter entity's surface where the contact touches it scales its own values (its cell's grip and bounce; 1 and
     // 1 otherwise). Under the geometric mean, scaling a side's value by s scales the pair's by sqrt(s).
     float grip_a, bounce_a, grip_b, bounce_b;
-    MatterEntity_SurfaceAt(a, point, &grip_a, &bounce_a);
-    MatterEntity_SurfaceAt(b, point, &grip_b, &bounce_b);
+    MatterBody2d_SurfaceAt(a, point, &grip_a, &bounce_a);
+    MatterBody2d_SurfaceAt(b, point, &grip_b, &bounce_b);
     in.restitution = fminf(CalcCollisionRestitution(a, b) * sqrtf(bounce_a * bounce_b), 1.0f);
     in.friction = CalcCollisionFriction(a, b) * sqrtf(grip_a * grip_b);
     in.flags |= ((a->status_flags & ENTITY_STATUS_FLAG_SLEEPING) ? CONTACT_FLAG_A_SLEEPING : 0u) |
@@ -90,7 +90,7 @@ void World2d_EmitPairContact(World2d *world, Newtonoid2d *a, Newtonoid2d *b, con
 
 // Cache one static contact for an entity against the container wall or a solid cell. The partner is the
 // solver's immovable slot 0, so the loops need no static branch. Normal points from the entity into the wall.
-void World2d_EmitStaticContact(World2d *world, Newtonoid2d *entity, ContactKind kind, uint32_t aux, Vector2d normal_to_wall,
+void World2d_EmitStaticContact(World2d *world, Body2d *entity, ContactKind kind, uint32_t aux, Vector2d normal_to_wall,
                        Vector2d contact_point, float depth)
 {
     int body = AcquireEntityBody(world, entity);
@@ -99,7 +99,7 @@ void World2d_EmitStaticContact(World2d *world, Newtonoid2d *entity, ContactKind 
         world->contact_cache.stats.dropped++;
         return;
     }
-    const Newtonoid2d *container = &world->base.grid_space.object;
+    const Body2d *container = &world->base.grid_space.object;
     ContactInput in = {0};
     in.id_a = entity->id;
     in.id_b = INVALID_ENTITY_ID;
@@ -116,7 +116,7 @@ void World2d_EmitStaticContact(World2d *world, Newtonoid2d *entity, ContactKind 
     in.depth = depth;
     // As a pair's: the entity's surface at the contact scales its side (the wall's is its own).
     float grip, bounce;
-    MatterEntity_SurfaceAt(entity, contact_point, &grip, &bounce);
+    MatterBody2d_SurfaceAt(entity, contact_point, &grip, &bounce);
     in.restitution = fminf(CalcCollisionRestitution(entity, container) * sqrtf(bounce), 1.0f);
     in.friction = CalcCollisionFriction(entity, container) * sqrtf(grip);
     in.flags = (entity->status_flags & ENTITY_STATUS_FLAG_SLEEPING) ? CONTACT_FLAG_A_SLEEPING : 0u;
@@ -125,14 +125,14 @@ void World2d_EmitStaticContact(World2d *world, Newtonoid2d *entity, ContactKind 
 
 // Contact point of an entity against a wall or solid cell: the deepest support face's centre. `inward` points from
 // the wall into the legal region. The tolerance is relative to the penetration and the entity's AABB half-diagonal.
-Vector2d StaticContactPoint(const Newtonoid2d *entity, const Vector2d *vertices, size_t count, Vector2d inward, float depth)
+Vector2d StaticContactPoint(const Body2d *entity, const Vector2d *vertices, size_t count, Vector2d inward, float depth)
 {
     float extent = 0.5f * sqrtf(entity->bounds_size.x * entity->bounds_size.x + entity->bounds_size.y * entity->bounds_size.y);
     return FindDeepestSupportInterval(vertices, count, inward, ContactPoint_FaceTolerance(depth, extent), NULL, NULL);
 }
 
 // True for the physical, world-owned bodies the container acts on (the World2d_PhysicsJob gate).
-static bool IsContainerBody(const World2d *world, const Newtonoid2d *entity)
+static bool IsContainerBody(const World2d *world, const Body2d *entity)
 {
     return (entity->status_flags & ENTITY_STATUS_FLAG_ALIVE) && !(entity->roles & ENTITY_ROLE_EFFECT) &&
            entity->parent_id == world->base.grid_space.object.id;
@@ -144,13 +144,13 @@ static bool IsContainerBody(const World2d *world, const Newtonoid2d *entity)
 // entities actually penetrating a wall.
 void World2d_DetectContainerContacts(World2d *world)
 {
-    const Newtonoid2d *container = &world->base.grid_space.object;
+    const Body2d *container = &world->base.grid_space.object;
     const Space2d *space = &world->base.grid_space.space;
     Vector2d grid_min = space->grid_origin;
     Vector2d grid_max = {space->grid_origin.x + (float)space->columns, space->grid_origin.y + (float)space->rows};
 
-    Newtonoid2d *entity = NULL;
-    LArray_ForEach(&world->objects, Newtonoid2d *, entity)
+    Body2d *entity = NULL;
+    LArray_ForEach(&world->bodies, Body2d *, entity)
     {
         if (!IsContainerBody(world, entity))
             continue;
@@ -192,13 +192,13 @@ void World2d_DetectContainerContacts(World2d *world)
 // only covers an axis with no detected contact and oversized bodies. No impulse is applied.
 void World2d_ClampBodiesToContainer(World2d *world)
 {
-    const Newtonoid2d *container = &world->base.grid_space.object;
+    const Body2d *container = &world->base.grid_space.object;
     const Space2d *space = &world->base.grid_space.space;
     Vector2d grid_min = space->grid_origin;
     Vector2d grid_max = {space->grid_origin.x + (float)space->columns, space->grid_origin.y + (float)space->rows};
 
-    Newtonoid2d *entity = NULL;
-    LArray_ForEach(&world->objects, Newtonoid2d *, entity)
+    Body2d *entity = NULL;
+    LArray_ForEach(&world->bodies, Body2d *, entity)
     {
         if (!IsContainerBody(world, entity))
             continue;
@@ -208,7 +208,7 @@ void World2d_ClampBodiesToContainer(World2d *world)
         if (shift.x != 0.0f || shift.y != 0.0f)
         {
             // A moved body must not stay a static sleeper: wake it and release what rested on it.
-            Newtonoid_Wake(entity);
+            Body2d_Wake(entity);
             ContactPersist_NoteGone(&world->contact_persist, entity->id);
             entity->anchor_position = VectorSum_2d(entity->anchor_position, shift);
             entity->bounds_origin = VectorSum_2d(entity->bounds_origin, shift);
@@ -223,8 +223,8 @@ void World2d_ClampBodiesToContainer(World2d *world)
 static void ApplySolverResults(World2d *world)
 {
     ContactCache *cache = &world->contact_cache;
-    Newtonoid2d *entities = (Newtonoid2d *)world->objects.items;
-    int object_count = (int)world->objects.count;
+    Body2d *entities = (Body2d *)world->bodies.items;
+    int object_count = (int)world->bodies.count;
 
     for (int slot = 1; slot < cache->body_count; slot++)
     {
@@ -239,7 +239,7 @@ static void ApplySolverResults(World2d *world)
             continue;
         }
 
-        Newtonoid2d *entity = &entities[body->object_index];
+        Body2d *entity = &entities[body->object_index];
         if (entity->status_flags & ENTITY_STATUS_FLAG_SLEEPING)
             continue; // Static sleeper: its state is final (velocity zero, no position delta by construction).
 
@@ -264,14 +264,14 @@ static void ApplySolverResults(World2d *world)
         if (cache->body_stats[slot].max_depth0 > cache->config.sleep_inhibit_depth)
             entity->sleep_timer = 0.0f;
 
-        Newtonoid_SyncOrientationToVelocity(entity);
+        Body2d_SyncOrientationToVelocity(entity);
     }
 }
 
 // Wake-pass host callback: classify an entity that is asleep right now (see SleeperKind).
 static int WakeHost_SleeperKind(void *user, EntityId id)
 {
-    const Newtonoid2d *entity = (const Newtonoid2d *)World2d_GetBody((World2d *)user, id);
+    const Body2d *entity = (const Body2d *)World2d_GetBody((World2d *)user, id);
     if (!entity || !(entity->status_flags & ENTITY_STATUS_FLAG_SLEEPING))
         return SLEEPER_NONE;
     if (entity->inverse_mass == 0.0f)
@@ -283,13 +283,13 @@ static int WakeHost_SleeperKind(void *user, EntityId id)
 // was not asleep or no longer resolves.
 static bool WakeHost_Wake(void *user, EntityId id, bool loud)
 {
-    Newtonoid2d *entity = World2d_GetBody((World2d *)user, id);
+    Body2d *entity = World2d_GetBody((World2d *)user, id);
     if (!entity || !(entity->status_flags & ENTITY_STATUS_FLAG_SLEEPING))
         return false;
     if (loud)
-        Newtonoid_Wake(entity);
+        Body2d_Wake(entity);
     else
-        Newtonoid_WakeQuiet(entity);
+        Body2d_WakeQuiet(entity);
     return true;
 }
 
@@ -297,7 +297,7 @@ static bool WakeHost_Wake(void *user, EntityId id, bool loud)
 static void WakeHost_HoldSleep(void *user, EntityId id)
 {
     World2d *world = (World2d *)user;
-    Newtonoid_HoldSleep(World2d_GetBody(world, id), world->contact_persist.dt);
+    Body2d_HoldSleep(World2d_GetBody(world, id), world->contact_persist.dt);
 }
 
 // Wake-pass host callback: are the two bodies still touching, or within the sleep-inhibit depth (0.05) of it?
@@ -324,8 +324,8 @@ void World2d_ResolveSleepWakes(World2d *world)
     SleepWakeScratch *scratch = &world->sleep_wake_scratch;
 
     SleepWake_BeginFrame(scratch);
-    Newtonoid2d *entity = NULL;
-    LArray_ForEach(&world->objects, Newtonoid2d *, entity)
+    Body2d *entity = NULL;
+    LArray_ForEach(&world->bodies, Body2d *, entity)
     {
         if (entity->status_flags & ENTITY_STATUS_FLAG_WOKEN)
         {
@@ -338,7 +338,7 @@ void World2d_ResolveSleepWakes(World2d *world)
     const GonePair *gone = ContactPersist_Sweep(persist, &gone_count);
     SleepWakeHost host = {world, WakeHost_SleeperKind, WakeHost_Wake, WakeHost_HoldSleep, WakeHost_StillAdjacent};
     int woken = SleepWake_Resolve(cache, persist, gone, gone_count, &host, scratch);
-    // Sleep-onset hold: the next Newtonoid_Integrate decides sleep, so clamp the timers of bodies over an ageing record now.
+    // Sleep-onset hold: the next Body2d_Integrate decides sleep, so clamp the timers of bodies over an ageing record now.
     SleepWake_HoldAgeing(cache, persist, &host);
 
     if (woken > 0 && persist->records)
@@ -376,8 +376,8 @@ void World2d_SolveContacts(World2d *world, float dt)
         // Static sleepers: World2d_ResolveSleepWakes has already woken whatever must move, so a body that is STILL
         // asleep now is immovable for this solve (zero inverse mass and inertia, like the container). An awake
         // body resting on it is supported as by the floor and its weight never reaches the sleeper.
-        const Newtonoid2d *entities = (const Newtonoid2d *)world->objects.items;
-        int object_count = (int)world->objects.count;
+        const Body2d *entities = (const Body2d *)world->bodies.items;
+        int object_count = (int)world->bodies.count;
         for (int slot = 1; slot < cache->body_count; slot++)
         {
             int index = cache->bodies[slot].object_index;

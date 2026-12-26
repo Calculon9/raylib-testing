@@ -2,7 +2,7 @@
 *
 SCENE IO INTERNALS
 *
-Shared types and helpers for scene_io.c, scene_world_codec.c and scene_entity_codec.c. Not part
+Shared types and helpers for scene_io.c, scene_world_codec.c and scene_body2d_codec.c. Not part
 of the public API: include persistence/scene_io.h from other modules instead.
 *
 **********************************************************************************************/
@@ -13,13 +13,13 @@ of the public API: include persistence/scene_io.h from other modules instead.
 #include <stddef.h>
 #include <stdio.h>
 #include "entities/entity_id.h"
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "cJSON.h"
 #include "entities/entity_components.h"
 #include "math/geometry.h"
 #include "persistence/scene_io.h"
 #include "persistence/scene_json.h"
-#include "physics/newtonoid.h"
+#include "physics/body2d.h"
 #include "system/texture_registry.h"
 #include "world/universe.h"
 
@@ -34,7 +34,7 @@ typedef struct SceneSidEntry
     EntityId id;                 // Full id (with generation) so a recycled slot never matches a stale entry.
     int sid;                     // Saved id (0 = slot unused).
     int world_sid;               // Owning world's sid (a world's own entry holds its own sid).
-    const Newtonoid2d *entity;   // The entity (NULL for a world). Stable while the save runs.
+    const Body2d *entity;   // The entity (NULL for a world). Stable while the save runs.
 } SceneSidEntry;
 
 // State of one save run.
@@ -108,11 +108,11 @@ const SceneSidEntry *SceneSid_Find(const SceneWriteCtx *ctx, EntityId id);
 
 // True when the entity is written: alive, not a transient collision marker (EFFECT without CAMERA) and with a valid
 // vertex count. The sid pass and the writer both use it so they always agree.
-bool SceneEntityCodec_IsSaved(const Newtonoid2d *entity);
+bool SceneBody2dCodec_IsSaved(const Body2d *entity);
 // Write one entity as a single JSON object on one line (no trailing newline or comma).
-void SceneEntityCodec_Write(SceneWriteCtx *ctx, const Newtonoid2d *entity, int sid, int world_sid);
+void SceneBody2dCodec_Write(SceneWriteCtx *ctx, const Body2d *entity, int sid, int world_sid);
 // Write ,"sleep_pairs":[...],"noted_gone":[...] for a world (sorted so repeated saves are byte-identical).
-void SceneEntityCodec_WriteSleepState(SceneWriteCtx *ctx, World *world, int world_sid);
+void SceneBody2dCodec_WriteSleepState(SceneWriteCtx *ctx, World *world, int world_sid);
 
 // Write one world object (fields, cells, entities, sleep state) as a JSON object. `is_root` selects "kind".
 void SceneWorldCodec_Write(SceneWriteCtx *ctx, World *world, bool is_root);
@@ -122,7 +122,7 @@ void SceneComponentCodec_Write(SceneWriteCtx *ctx, EntityId id);
 
 
 //----------------------------------------------------------------------------------
-// Loading (scene_load.c, scene_world_codec.c, scene_entity_codec.c, scene_component_codec.c)
+// Loading (scene_load.c, scene_world_codec.c, scene_body2d_codec.c, scene_component_codec.c)
 //----------------------------------------------------------------------------------
 
 // Largest saved id accepted: every entity plus every world (the writer assigns dense ids from 1).
@@ -246,13 +246,13 @@ typedef struct SceneEntityRecord
 } SceneEntityRecord;
 
 // Parse one entity object. No live state is touched. False (with ctx->error set) when malformed.
-bool SceneEntityCodec_Parse(SceneLoadCtx *ctx, const cJSON *json, SceneEntityRecord *out);
+bool SceneBody2dCodec_Parse(SceneLoadCtx *ctx, const cJSON *json, SceneEntityRecord *out);
 // Build the entity from a parsed record, attach its components and register it in `world` WITHOUT waking it.
 // `id` is the pre-allocated live id. Returns false (id released) when it could not be registered.
-bool SceneEntityCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_id, EntityId id,
+bool SceneBody2dCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_id, EntityId id,
                             SceneEntityRecord *record);
 // Re-create a world's sleep_pairs / noted_gone persistence records. Call after all of its entities are registered.
-void SceneEntityCodec_SeedSleepState(SceneLoadCtx *ctx, World2d *world, const cJSON *world_json);
+void SceneBody2dCodec_SeedSleepState(SceneLoadCtx *ctx, World2d *world, const cJSON *world_json);
 
 // Validate one world object without touching live state: fields, grid, cells and every entity. `is_root` selects
 // the stricter root checks. Registers each sid in ctx->kind_of_sid (rejecting duplicates).

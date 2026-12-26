@@ -5,17 +5,17 @@
 *   Toggleable inspection overlays drawn onto world objects: orientation axes, collision hull,
 *   axis-aligned bounding box, and the collision-marker toggle. These are first-class, editor-grade entity annotations owned
 *   by the world layer (consumed by world_renderer.c), NOT developer diagnostics. State lives
-*   here; the debug-overlay facade delegates its DEBUG_OBJECT_* cases to this module so existing
+*   here; the debug-overlay facade delegates its DEBUG_ENTITY_* cases to this module so existing
 *   command/UI/hotkey entry points keep working unchanged.
 *
 **********************************************************************************************/
-#ifndef OBJECT_GIZMOS_H
-#define OBJECT_GIZMOS_H
+#ifndef ENTITY_GIZMOS_H
+#define ENTITY_GIZMOS_H
 
 #include "entities/entity_id.h" // EntityId
 #include <stdbool.h>
 #include "common/common.h"  // ColourRgba (the cells gizmo's material colours)
-#include "math/cvectors.h" // Vector3d (the collision markers)
+#include "math/cvectors2d.h" // Vector3d (the collision markers)
 
 // Identifies a single object-inspection gizmo.
 typedef enum GizmoId
@@ -63,4 +63,4 @@ void Gizmo_UpdateCollisionMarkers3d(struct World3d *world);
 // The live markers of every 3D world (valid until the next update), and how many.
 const CollisionMarker3d *Gizmo_CollisionMarkers3d(int *out_count);
 
-#endif // !OBJECT_GIZMOS_H
+#endif // !ENTITY_GIZMOS_H

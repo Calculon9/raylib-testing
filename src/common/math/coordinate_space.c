@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
-#include "physics/newtonoid.h"
+#include "physics/body2d.h"
 #include "math/coordinate_space.h"
 #include "common/common.h" // LOG_ERROR, LOG_INFO
 #include "world/world_growth.h"
@@ -185,7 +185,7 @@ GridSpace2d NewGridSpace2d(Vector2d origin_in_parent, Vector2d local_resolution,
 
    // Calc anchor_position - this is required when creating new objects
    Vector2d anchor_position = (Vector2d){origin_in_parent.x + (grid_size.x / 2.0f), origin_in_parent.y + (grid_size.y / 2.0f)};
-   space_obj.object = Newtonoid_Make(0.0f, anchor_position, ZERO_VECTOR_2D, ZERO_VECTOR_2D, surface);
+   space_obj.object = Body2d_Make(0.0f, anchor_position, ZERO_VECTOR_2D, ZERO_VECTOR_2D, surface);
    return space_obj;
 }
 

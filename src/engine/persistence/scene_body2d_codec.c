@@ -8,7 +8,7 @@
  * it, and re-seeds the world's contact persistence.
  *
  * LOAD RULE: SLEEPING ENTITIES MUST STAY ASLEEP. The build and seed code below must never call
- * Newtonoid_Wake, Newtonoid_WakeQuiet, World2d_AddBody, EntityFactory_*, EntityRegistry_AttachToPendingEntity or
+ * Body2d_Wake, Body2d_WakeQuiet, World2d_AddBody, EntityFactory_*, EntityRegistry_AttachToPendingEntity or
  * World_MoveBody. See the hazard list at the top of scene_load.c.
  *
  * Sleep persistence design: a sleeper is its SLEEPING flag
@@ -27,12 +27,12 @@
 #include "entities/entity_registry.h"
 #include "entities/prefab_json.h"
 #include "math/geometry.h"
-#include "physics/newtonoid.h" // NEWTONOID_TIME_TO_SLEEP
+#include "physics/body2d.h" // BODY2D_TIME_TO_SLEEP
 #include "memory/cmemory.h"
 #include "persistence/collider2d_json.h"
 #include "persistence/scene_internal.h"
 #include "world/contact_persist.h"
-#include "world/matter_entity.h"  // MatterEntity_RefreshMass (a loaded matter entity's inertia)
+#include "world/matter_body2d.h"  // MatterBody2d_RefreshMass (a loaded matter entity's inertia)
 #include "world/world2d_internal.h" // World2d_AddBodyRestore
 
 //----------------------------------------------------------------------------------
@@ -41,7 +41,7 @@
 
 // True when the entity should be written: it is alive (not awaiting a scheduled delete), it is not a transient
 // collision marker (EFFECT without CAMERA) and its outline has a valid vertex count.
-bool SceneEntityCodec_IsSaved(const Newtonoid2d *entity)
+bool SceneBody2dCodec_IsSaved(const Body2d *entity)
 {
     if (!entity || !(entity->status_flags & ENTITY_STATUS_FLAG_ALIVE))
     {
@@ -56,7 +56,7 @@ bool SceneEntityCodec_IsSaved(const Newtonoid2d *entity)
 }
 
 // Write one entity as a single-line JSON object. `sid` is its saved id and `world_sid` its owning world's.
-void SceneEntityCodec_Write(SceneWriteCtx *ctx, const Newtonoid2d *entity, int sid, int world_sid)
+void SceneBody2dCodec_Write(SceneWriteCtx *ctx, const Body2d *entity, int sid, int world_sid)
 {
     const char *names[16];
     (void)world_sid; // The owning world is implied by nesting; kept in the signature for the component hooks.
@@ -135,7 +135,7 @@ void SceneEntityCodec_Write(SceneWriteCtx *ctx, const Newtonoid2d *entity, int s
                       (entity->status_flags & ENTITY_STATUS_FLAG_SELECTABLE) ? "true" : "false");
 
     // Sleep state. "woken" is the pending loud-wake wave (wake rule D) and must survive so the first wake pass
-    // after a load still releases what rests on the body. A sleeper's timer is set by Newtonoid_Sleep on load, so
+    // after a load still releases what rests on the body. A sleeper's timer is set by Body2d_Sleep on load, so
     // sleep_timer is written for awake bodies only (it carries accrued quiet time and the sleep-onset hold).
     if (entity->status_flags & ENTITY_STATUS_FLAG_SLEEPING)
     {
@@ -218,7 +218,7 @@ static bool SceneSleep_IsSleeping(const SceneWriteCtx *ctx, EntityId id)
 // [min sid, max sid, dir_x, dir_y] and sorted, because the hash table's iteration order is not deterministic and
 // two saves of the same scene must be byte-identical. noted_gone: the pending NoteGone ids (a deliberate loss such
 // as a drag that has not been swept yet), filtered to saved entities of this world, sorted and de-duplicated.
-void SceneEntityCodec_WriteSleepState(SceneWriteCtx *ctx, World *world, int world_sid)
+void SceneBody2dCodec_WriteSleepState(SceneWriteCtx *ctx, World *world, int world_sid)
 {
     // A 3D world has no contact persistence (its sleep is the bodies' own), so it writes the same empty lists a world
     // with no sleepers does: the file shape is the same for every world.
@@ -334,7 +334,7 @@ void SceneEntityCodec_WriteSleepState(SceneWriteCtx *ctx, World *world, int worl
 
 // Parse one entity object into a plain record. Touches no live state. Unknown flag names and shape names only
 // warn; wrong types, non-finite numbers and a bad vertex list reject the file.
-bool SceneEntityCodec_Parse(SceneLoadCtx *ctx, const cJSON *json, SceneEntityRecord *out)
+bool SceneBody2dCodec_Parse(SceneLoadCtx *ctx, const cJSON *json, SceneEntityRecord *out)
 {
     memset(out, 0, sizeof *out);
     if (!cJSON_IsObject(json))
@@ -365,7 +365,7 @@ bool SceneEntityCodec_Parse(SceneLoadCtx *ctx, const cJSON *json, SceneEntityRec
     ok = ok && SceneJson_Colour(json, "fill", &out->fill_colour, COLOUR_FILL_DEFAULT);
     ok = ok && SceneJson_Float(json, "line_width", &out->line_width, OUTLINE_DEFAULT_LINE_WIDTH); // absent = hairline
     ok = ok && SceneJson_Float(json, "emissive", &out->emissive, 0.0f); // absent = lit as usual
-    ok = ok && SceneJson_Flags(json, "roles", SceneFlag_Role, ENTITY_ROLE_NEWTONOID, &roles, &unknown);
+    ok = ok && SceneJson_Flags(json, "roles", SceneFlag_Role, ENTITY_ROLE_BODY, &roles, &unknown);
     ok = ok && SceneJson_Flags(json, "collides_with", SceneFlag_Role, ENTITY_DEFAULT_COLLISION_ROLE_MASK,
                                &collides_with, &unknown);
     ok = ok && SceneJson_Flags(json, "capabilities", SceneFlag_Capability, 0u, &capabilities, &unknown);
@@ -432,18 +432,18 @@ bool SceneEntityCodec_Parse(SceneLoadCtx *ctx, const cJSON *json, SceneEntityRec
 
 // Build an entity from a parsed record and register it in `world` exactly as saved.
 // Order matters, because a sleeper must come through untouched:
-//   1. Newtonoid_Make from the saved outline, then overwrite every saved field. Newtonoid_ConfigureMetadata is
+//   1. Body2d_Make from the saved outline, then overwrite every saved field. Body2d_ConfigureMetadata is
 //      NOT used (it ORs the default VISIBLE/SELECTABLE bits into the status flags).
-//   2. Newtonoid_RefreshMassProperties for EVERY entity. Newtonoid_Integrate never recomputes inverse mass or inertia for a
-//      sleeper, and BuildNewtonoid2d ignores PINNED/STATIC, so without this a sleeping rotor or pinned body would be
+//   2. Body2d_RefreshMassProperties for EVERY entity. Body2d_Integrate never recomputes inverse mass or inertia for a
+//      sleeper, and BuildBody2d ignores PINNED/STATIC, so without this a sleeping rotor or pinned body would be
 //      classified wrongly by the wake rules.
 //   3. Components are attached BEFORE registration so no lifecycle hook (auto-spin seeding, PINNED, portal mask) runs.
-//   4. Newtonoid_Sleep runs LAST for sleepers (it zeroes velocity, momentum and spin, and sets the timer).
+//   4. Body2d_Sleep runs LAST for sleepers (it zeroes velocity, momentum and spin, and sets the timer).
 //   5. World2d_AddBodyRestore registers without the quiet wake that World2d_AddBody performs.
-bool SceneEntityCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_id, EntityId id,
+bool SceneBody2dCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_id, EntityId id,
                             SceneEntityRecord *record)
 {
-    // The entity owns this outline array from here on (Newtonoid_Make takes it and frees it on failure).
+    // The entity owns this outline array from here on (Body2d_Make takes it and frees it on failure).
     Surface2d surface = {0};
     surface.surface_vectors = MakeLArray(record->vertex_count, sizeof(Vector2d));
     bool outline_ok = surface.surface_vectors.items != NULL;
@@ -459,7 +459,7 @@ bool SceneEntityCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_i
         return false;
     }
 
-    Newtonoid2d entity = Newtonoid_Make(record->mass, record->position, record->velocity, record->acceleration,
+    Body2d entity = Body2d_Make(record->mass, record->position, record->velocity, record->acceleration,
                                            surface);
     if (entity.surface.surface_vectors.count < 3)
     {
@@ -476,27 +476,27 @@ bool SceneEntityCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_i
     {
         entity.collider = record->collider;
     }
-    Newtonoid_RebuildGeometry(&entity); // Also refits for the saved shape_type (rotor blades) when not custom
+    Body2d_RebuildGeometry(&entity); // Also refits for the saved shape_type (rotor blades) when not custom
     entity.rotation = record->rotation;
     entity.angular_velocity = record->angular_velocity;
     entity.z = fmaxf(record->z, 0.0f); // A body below the ground is placed on it
     entity.vz = record->vz;
     entity.gravity_scale = record->gravity_scale;
-    Newtonoid_ConfigureRestitution(&entity, record->restitution);
-    Newtonoid_ConfigureFriction(&entity, record->friction);
+    Body2d_ConfigureRestitution(&entity, record->restitution);
+    Body2d_ConfigureFriction(&entity, record->friction);
     entity.parent_offset = record->parent_offset;
     entity.line_colour = record->line_colour;
     entity.fill_colour = record->fill_colour;
-    entity.line_width = Newtonoid_ClampLineWidth(record->line_width);
-    entity.emissive = Newtonoid_ClampEmissive(record->emissive);
+    entity.line_width = Body2d_ClampLineWidth(record->line_width);
+    entity.emissive = Body2d_ClampEmissive(record->emissive);
     entity.roles = record->roles;
     entity.collision_role_mask = record->collides_with;
     entity.capabilities = record->capabilities;
     entity.constraints = record->constraints;
-    Newtonoid_SyncRotation(&entity);
-    Newtonoid_RefreshMassProperties(&entity);
+    Body2d_SyncRotation(&entity);
+    Body2d_RefreshMassProperties(&entity);
 
-    // Status flags are assigned directly: ALIVE plus whatever was saved. SLEEPING is added by Newtonoid_Sleep below.
+    // Status flags are assigned directly: ALIVE plus whatever was saved. SLEEPING is added by Body2d_Sleep below.
     entity.status_flags = ENTITY_STATUS_FLAG_ALIVE;
     if (record->visible)
     {
@@ -513,11 +513,11 @@ bool SceneEntityCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_i
     if (!record->sleeping)
     {
         // Awake bodies keep their accrued quiet time (clamped so a damaged value cannot sleep them instantly);
-        // Newtonoid_Integrate recomputes momentum from velocity each step, so seed it the same way here.
+        // Body2d_Integrate recomputes momentum from velocity each step, so seed it the same way here.
         // The upper bound is the largest float strictly below the shared sleep threshold (the engine sleeps a body
         // when its timer reaches it), so every timer that could be saved from an awake body, e.g. 0.2999, survives
         // the round trip unchanged and the self-check cannot differ.
-        entity.sleep_timer = fminf(fmaxf(record->sleep_timer, 0.0f), nextafterf(NEWTONOID_TIME_TO_SLEEP, 0.0f));
+        entity.sleep_timer = fminf(fmaxf(record->sleep_timer, 0.0f), nextafterf(BODY2D_TIME_TO_SLEEP, 0.0f));
         entity.momentum = (Vector2d){entity.mass * entity.velocity.x, entity.mass * entity.velocity.y};
     }
 
@@ -525,7 +525,7 @@ bool SceneEntityCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_i
     if (entity.rotation != 0.0f)
     {
         Vector2d scratch[MAX_SHAPE_VERTICES];
-        Newtonoid_UpdateBounds(&entity, scratch);
+        Body2d_UpdateBounds(&entity, scratch);
     }
 
     // Components first, registration second (see the function header).
@@ -534,12 +534,12 @@ bool SceneEntityCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_i
     // A matter entity's turning resistance comes from its cells' densities, which the saved collider does not carry.
     if (EntityRegistry_GetMatter(id))
     {
-        MatterEntity_RefreshMass(&entity);
+        MatterBody2d_RefreshMass(&entity);
     }
 
     if (record->sleeping)
     {
-        Newtonoid_Sleep(&entity); // LAST: sets SLEEPING and zeroes velocity, momentum and spin.
+        Body2d_Sleep(&entity); // LAST: sets SLEEPING and zeroes velocity, momentum and spin.
     }
 
     if (World2d_AddBodyRestore(world, &entity, parent_id) == INVALID_ENTITY_ID)
@@ -566,7 +566,7 @@ bool SceneEntityCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_i
 // does not read the existing contacts of a sleeping pile as NEW, and rule D can release a stack from below.
 // noted_gone ids are then replayed with ContactPersist_NoteGone so a deliberate loss still releases what rests on
 // the body. This is the one permitted NoteGone call on the load path. A seeding failure is a counted warning.
-void SceneEntityCodec_SeedSleepState(SceneLoadCtx *ctx, World2d *world, const cJSON *world_json)
+void SceneBody2dCodec_SeedSleepState(SceneLoadCtx *ctx, World2d *world, const cJSON *world_json)
 {
     ContactPersist *persist = &world->contact_persist;
     const cJSON *pairs = SceneJson_Item(world_json, "sleep_pairs");

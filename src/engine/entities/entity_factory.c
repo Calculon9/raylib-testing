@@ -11,7 +11,7 @@
 #include <math.h>          // fminf / fmaxf (the footprint's bounds)
 
 // Helper to clean up an allocated entity's surface vectors and struct allocation.
-static void FreeAllocatedEntity(Newtonoid2d *entity)
+static void FreeAllocatedEntity(Body2d *entity)
 {
     if (!entity)
     {
@@ -28,11 +28,11 @@ static void FreeAllocatedEntity(Newtonoid2d *entity)
         vectors->capacity = 0;
     }
 
-    Deallocate((void **)&entity, sizeof(Newtonoid2d));
+    Deallocate((void **)&entity, sizeof(Body2d));
 }
 
 // Construct the physics body, allocate an ID, and attach each configured component.
-Newtonoid2d *EntityFactory_Create(const EntityCreateParams *params)
+Body2d *EntityFactory_Create(const EntityCreateParams *params)
 {
     if (!params)
     {
@@ -47,7 +47,7 @@ Newtonoid2d *EntityFactory_Create(const EntityCreateParams *params)
     }
 
     // Create physics body with appropriate geometry (portal, rotor, gear, or standard).
-    Newtonoid2d *entity = NULL;
+    Body2d *entity = NULL;
     if (params->component_flags & CREATION_COMPONENT_PORTAL)
     {
         entity = PortalEntity_Create(&params->physics);
@@ -63,7 +63,7 @@ Newtonoid2d *EntityFactory_Create(const EntityCreateParams *params)
         // so visual teeth and meshing teeth can never diverge. The gear prefab therefore does
         // NOT author physics.vertice_count. GearEntity_Create validates the resulting count
         // against the vertex budget and rejects (returns NULL) if tooth_count is too high.
-        Newtonoid2dParams gear_physics = params->physics;
+        Body2dParams gear_physics = params->physics;
         gear_physics.vertice_count = params->gear_params.tooth_count;
         entity = GearEntity_Create(&gear_physics);
     }
@@ -87,12 +87,12 @@ Newtonoid2d *EntityFactory_Create(const EntityCreateParams *params)
     // ... and its outline width (absent keeps the default hairline).
     if (params->physics.has_line_width)
     {
-        entity->line_width = Newtonoid_ClampLineWidth(params->physics.line_width);
+        entity->line_width = Body2d_ClampLineWidth(params->physics.line_width);
     }
     // ... and how brightly it glows (absent keeps it lit as usual).
     if (params->physics.has_emissive)
     {
-        entity->emissive = Newtonoid_ClampEmissive(params->physics.emissive);
+        entity->emissive = Body2d_ClampEmissive(params->physics.emissive);
     }
     bool component_attached = true;
 
@@ -211,7 +211,7 @@ EntityId EntityFactory_Spawn(World2d *world, const EntityCreateParams *params, E
         return INVALID_ENTITY_ID;
     }
 
-    Newtonoid2d *entity = EntityFactory_Create(params);
+    Body2d *entity = EntityFactory_Create(params);
     if (!entity)
     {
         return INVALID_ENTITY_ID;
@@ -219,7 +219,7 @@ EntityId EntityFactory_Spawn(World2d *world, const EntityCreateParams *params, E
 
     EntityId id = entity->id;
 
-    // World2d_AddBody copies the entity into world->objects and binds location in EntityRegistry.
+    // World2d_AddBody copies the entity into world->bodies and binds location in EntityRegistry.
     EntityId registered_id = World2d_AddBody(world, entity, parent_id);
     if (registered_id == INVALID_ENTITY_ID)
     {
@@ -230,7 +230,7 @@ EntityId EntityFactory_Spawn(World2d *world, const EntityCreateParams *params, E
     }
 
     // The world's objects array now owns the surface vector items; free the temporary struct.
-    Deallocate((void **)&entity, sizeof(Newtonoid2d));
+    Deallocate((void **)&entity, sizeof(Body2d));
     return id;
 }
 
@@ -298,7 +298,7 @@ static bool ProfileConvexPiece(const ExtrusionComponent *extrusion, const Vector
 // round a longer one) as a hull at its extrusion height (else the footprint's smaller extent). Make the body with
 // Body3d_MakeInPlace, so a solid whose centre of mass is below its middle (a cone) still stands on the floor. Its rotation is a turn about z, its motion carries over in the floor plane (as a move
 // between 2D worlds keeps it), and its mass, materials and colours are kept. False when the footprint is unusable.
-bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, Vector2d ground_point, Body3dParams *out)
+bool EntityFactory_Body3dParamsOf(const Body2d *entity, Vector2d ground_point, Body3dParams *out)
 {
     const LArray *outline = &entity->surface.surface_vectors;
     const int count = outline->count;
@@ -378,7 +378,7 @@ bool EntityFactory_Body3dParamsOf(const Newtonoid2d *entity, Vector2d ground_poi
 // Corners of a circle drawn as a polygon when a ball becomes a 2D entity (the size of a round prefab's outline).
 #define BODY3D_TO_ENTITY_CIRCLE_POINTS 32
 
-Newtonoid2d *EntityFactory_EntityOfBody3d(const Body3d *body, Vector2d anchor, ExtrusionComponentParams *out_extrusion)
+Body2d *EntityFactory_EntityOfBody3d(const Body3d *body, Vector2d anchor, ExtrusionComponentParams *out_extrusion)
 {
     if (!body || !out_extrusion)
     {
@@ -430,7 +430,7 @@ Newtonoid2d *EntityFactory_EntityOfBody3d(const Body3d *body, Vector2d anchor, E
     }
 
     // The outline as an authored polygon (convex, centred on its centroid) and its bounding size.
-    Newtonoid2dParams physics = {0};
+    Body2dParams physics = {0};
     bool was_concave = false;
     if (count < 3 || !Polygon_BuildHitbox(points, count, &physics.hitbox, &was_concave))
     {
@@ -453,20 +453,20 @@ Newtonoid2d *EntityFactory_EntityOfBody3d(const Body3d *body, Vector2d anchor, E
     physics.mass = (body->mass > 0.0f) ? body->mass : 1.0f;
     physics.restitution = body->restitution;
     physics.friction = body->friction;
-    Newtonoid2d *entity = StandardEntity_Create(&physics);
+    Body2d *entity = StandardEntity_Create(&physics);
     if (!entity)
     {
         return NULL;
     }
     entity->id = body->id; // Its id, and so its components, carry over
     entity->rotation = rotation;
-    Newtonoid_SyncRotation(entity);
+    Body2d_SyncRotation(entity);
     entity->angular_velocity = body->angular_velocity.z;
     entity->fill_colour = body->fill_colour;
     entity->line_colour = body->line_colour;
-    entity->emissive = Newtonoid_ClampEmissive(body->emissive);
+    entity->emissive = Body2d_ClampEmissive(body->emissive);
     entity->gravity_scale = body->gravity_scale;
-    entity->line_width = Newtonoid_ClampLineWidth(body->line_width);
+    entity->line_width = Body2d_ClampLineWidth(body->line_width);
     // Its flags as they are (the same five sets), and a body with no mass is a STATIC entity.
     entity->roles = body->flags.roles;
     entity->collision_role_mask = body->flags.collision_role_mask;

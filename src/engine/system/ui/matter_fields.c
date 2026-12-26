@@ -13,10 +13,10 @@ MATTER FIELDS MODULE (implementation)
 #include "colour/colour.h"           // Colour_ParseText / Colour_FormatText (a look's colour)
 #include "system/texture_registry.h" // A look's texture
 #include "system/ui/body3d_fields.h" // Body3dFields_SelectedBody
-#include "world/matter_body.h"       // MatterBody_Rebuild / Convert / BakeToPieces / SetCellSize (a 3D body)
-#include "world/matter_entity.h"     // The same for a 2D entity
+#include "world/matter_body3d.h"       // MatterBody3d_Rebuild / Convert / BakeToPieces / SetCellSize (a 3D body)
+#include "world/matter_body2d.h"     // The same for a 2D entity
 #include "world/world3d.h"           // World3d_GetBody
-#include "system/ui/collider2d_fields.h" // Collider2dFields_SelectedEntity (a selected 2D entity)
+#include "system/ui/collider2d_fields.h" // Collider2dFields_SelectedBody (a selected 2D entity)
 // The fields of the card, as binding keys.
 typedef enum MatterField
 {
@@ -57,7 +57,7 @@ static bool CellSizeInRange(float size)
 static EntityId SelectedEntity(bool *out_is_body)
 {
     const Body3d *body = Body3dFields_SelectedBody();
-    const Newtonoid2d *entity = body ? NULL : Collider2dFields_SelectedEntity();
+    const Body2d *entity = body ? NULL : Collider2dFields_SelectedBody();
     *out_is_body = body != NULL;
     return body ? body->id : (entity ? entity->id : INVALID_ENTITY_ID);
 }
@@ -107,17 +107,17 @@ static int CountMaterial(const MatterGrid *grid, int material)
     s_count = count;
     return count;
 }
-// Make the matter object `id` again from its cells (a 3D body or a 2D entity: world/matter_body.h, matter_entity.h).
+// Make the matter object `id` again from its cells (a 3D body or a 2D entity: world/matter_body3d.h, matter_body2d.h).
 static bool RebuildEntity(EntityId id, bool is_body)
 {
     if (is_body)
     {
         Body3d *body = World3d_GetBody(id, NULL);
-        return body && MatterBody_Rebuild(body);
+        return body && MatterBody3d_Rebuild(body);
     }
     World2d *world = NULL;
-    Newtonoid2d *entity = MatterEntity_Get(id, &world);
-    return entity && MatterEntity_Rebuild(world, entity);
+    Body2d *entity = MatterBody2d_Get(id, &world);
+    return entity && MatterBody2d_Rebuild(world, entity);
 }
 // Read one field of the selected body's matter; BIND_NONE without one (the card is hidden then). The new cell size
 // belongs to the panel, so it reads whenever asked.
@@ -295,7 +295,7 @@ static bool MatterFields_Write(int key, BindingValue value)
             return true; // Nothing to resample
         }
         Undo_NoteEdit();
-        return is_body ? MatterBody_SetCellSize(id, value.as.f) : MatterEntity_SetCellSize(id, value.as.f);
+        return is_body ? MatterBody3d_SetCellSize(id, value.as.f) : MatterBody2d_SetCellSize(id, value.as.f);
     }
     // A substance field: the substance as it would be, validated before it is applied.
     // The substance fields edit the active material's substance.
@@ -393,7 +393,7 @@ bool MatterFields_ConvertSelected(void)
         return false;
     }
     Undo_NoteEdit(); // The whole conversion is one step
-    return is_body ? MatterBody_Convert(id, s_new_cell_size) : MatterEntity_Convert(id, s_new_cell_size);
+    return is_body ? MatterBody3d_Convert(id, s_new_cell_size) : MatterBody2d_Convert(id, s_new_cell_size);
 }
 bool MatterFields_BakeSelected(void)
 {
@@ -404,7 +404,7 @@ bool MatterFields_BakeSelected(void)
         return false;
     }
     Undo_NoteEdit();
-    return is_body ? MatterBody_BakeToPieces(id) : MatterEntity_BakeToPieces(id);
+    return is_body ? MatterBody3d_BakeToPieces(id) : MatterBody2d_BakeToPieces(id);
 }
 
 int MatterFields_ActiveMaterial(EntityId id)

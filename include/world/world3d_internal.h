@@ -21,13 +21,13 @@ world/world3d.h and is unchanged.
 #include "common/log.h"
 #include "math/coordinate_space.h" // Space2d, Cell, Cell_IsPresent, CELL_FLAG_SOLID
 #include "memory/cmemory.h"
-#include "physics/newtonoid.h"     // NEWTONOID_TIME_TO_SLEEP (the sleep rule shared with the 2D engine)
+#include "physics/body2d.h"     // BODY2D_TIME_TO_SLEEP (the sleep rule shared with the 2D engine)
 #include "world/world.h"
 #include "world/world_internal.h"     // World_InitCommon (World3d_Create)
 #include "world/world_kind.h"
 #include "world/universe.h"           // G_Universe (World3d_GetBody resolves a body's world)
 #include "entities/entity_registry.h" // Body ids: allocation, location, release
-#include "world/matter_body.h"        // MatterBody_SurfaceAt (a matter body's grip and bounce per contact)
+#include "world/matter_body3d.h"        // MatterBody3d_SurfaceAt (a matter body's grip and bounce per contact)
 #include "entities/matter.h"          // MatterComponent (a matter body's cells, which it collides by)
 #include "physics/matter_grid.h"      // MatterGrid_ChunkBoxes (the cells' collision boxes)
 

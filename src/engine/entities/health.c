@@ -46,7 +46,7 @@ bool HealthComponent_ApplyDamage(HealthComponent *component, float damage)
 }
 
 // Return whether an entity has health and is currently eligible to take damage.
-bool IsDamageable(const Newtonoid2d *entity)
+bool IsDamageable(const Body2d *entity)
 {
     if (!entity || entity->id == INVALID_ENTITY_ID ||
         (entity->capabilities & ENTITY_CAPABILITY_DAMAGEABLE) == 0 ||
@@ -60,7 +60,7 @@ bool IsDamageable(const Newtonoid2d *entity)
 }
 
 // Apply damage to an entity and return true when it is defeated.
-bool ApplyEntityDamage(Newtonoid2d *entity, float damage)
+bool ApplyEntityDamage(Body2d *entity, float damage)
 {
     if (!IsDamageable(entity))
     {

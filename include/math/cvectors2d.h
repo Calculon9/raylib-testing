@@ -3,8 +3,8 @@
 MEMORY MANAGEMENT MODULE
 *
 **********************************************************************************************/
-#ifndef CVECTORS_H
-#define CVECTORS_H
+#ifndef CVECTORS2D_H
+#define CVECTORS2D_H
 #include "common/common.h"
 
 //----------------------------------------------------------------------------------

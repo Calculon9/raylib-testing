@@ -17,7 +17,7 @@ point is represented as TARGET_KIND_WORLD with world_id == the root world's id, 
 #include <stdbool.h>
 #include <string.h>
 
-#include "physics/newtonoid.h"
+#include "physics/body2d.h"
 #include "entities/entity_flags.h"
 #include "entities/entity_components.h"
 #include "entities/entity_registry.h"
@@ -77,14 +77,14 @@ static void Target_AppendToken(char *out, size_t out_bytes, size_t *used, bool *
     }
 }
 
-// Compose the role portion of an entity label ("WALL", "NEWTONOID", ...) from its role flags
+// Compose the role portion of an entity label ("WALL", "BODY", ...) from its role flags
 // into out as a "/"-joined list. Writes "-" when no role bits are set (locked label form).
 static void Target_ComposeRoles(char *out, size_t out_bytes, EntityRoleFlags roles)
 {
     size_t used = 0;
     bool written = false;
     if (roles & ENTITY_ROLE_WALL)       Target_AppendToken(out, out_bytes, &used, &written, "WALL");
-    if (roles & ENTITY_ROLE_NEWTONOID)  Target_AppendToken(out, out_bytes, &used, &written, "NEWTONOID");
+    if (roles & ENTITY_ROLE_BODY)  Target_AppendToken(out, out_bytes, &used, &written, "BODY");
     if (roles & ENTITY_ROLE_PROJECTILE) Target_AppendToken(out, out_bytes, &used, &written, "PROJECTILE");
     if (roles & ENTITY_ROLE_EFFECT)     Target_AppendToken(out, out_bytes, &used, &written, "EFFECT");
     if (roles & ENTITY_ROLE_CAMERA)     Target_AppendToken(out, out_bytes, &used, &written, "CAMERA");
@@ -123,7 +123,7 @@ static void Target_ComposeComponents(char *out, size_t out_bytes, EntityId id)
     }
 }
 
-// Build the "Entity #<slot> (<roles>, <components>)" label for an entity ref. The Newtonoid2d
+// Build the "Entity #<slot> (<roles>, <components>)" label for an entity ref. The Body2d
 // carries no name string, so the descriptive portion is synthesised purely from role flags and
 // attached components; empty lists show "-" (so a bare entity reads "Entity #3 (-, -)"). A
 // stale id that no longer resolves to a live object is labelled "Entity #<slot> (gone)"; a 3D body reads
@@ -131,7 +131,7 @@ static void Target_ComposeComponents(char *out, size_t out_bytes, EntityId id)
 static void Target_DescribeEntity(TargetRef ref, char *out, size_t out_bytes)
 {
     EntityId id = ref.as.entity;
-    Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, id, NULL);
+    Body2d *entity = Universe_GetBody2d(&G_Universe, id, NULL);
 
     // Header "Entity #<slot>" using the id's slot index for a stable, human-friendly number.
     int header = snprintf(out, out_bytes, "Entity #%u", EntityId_GetSlotIndex(id));
@@ -149,7 +149,7 @@ static void Target_DescribeEntity(TargetRef ref, char *out, size_t out_bytes)
 
     if (!entity && Universe_FindEntity(&G_Universe, id, NULL))
     {
-        // A 3D body (no Newtonoid2d, so no 2D roles): named as one, with its components, which are keyed by id.
+        // A 3D body (no Body2d, so no 2D roles): named as one, with its components, which are keyed by id.
         char body_components[96];
         Target_ComposeComponents(body_components, sizeof(body_components), id);
         snprintf(out, out_bytes, "3D body #%u (%s)", EntityId_GetSlotIndex(id), body_components);
@@ -183,9 +183,9 @@ static void Target_DescribeEntity(TargetRef ref, char *out, size_t out_bytes)
 // uses) across the root world and every visible world, and returns the nearest (smallest depth) hit.
 // Returns NULL under a flat top-down camera, where nothing stands up, so existing picking is unchanged.
 // The rectangle is a bounding box: transparent pixels inside it still hit.
-static Newtonoid2d *PickUprightSpriteAt(Universe *u, Vector2d pixel_coords)
+static Body2d *PickUprightSpriteAt(Universe *u, Vector2d pixel_coords)
 {
-    Newtonoid2d *best = NULL;
+    Body2d *best = NULL;
     float best_depth = 0.0f;
 
     // The root world first, then every nested world (array slots 0 .. count-1).
@@ -204,8 +204,8 @@ static Newtonoid2d *PickUprightSpriteAt(Universe *u, Vector2d pixel_coords)
             return NULL; // Flat top-down: no sprite stands up in any world.
         }
 
-        Newtonoid2d *entity;
-        LArray_ForEach((LArray *)World_Entities2d(world), Newtonoid2d *, entity)
+        Body2d *entity;
+        LArray_ForEach((LArray *)World_Entities2d(world), Body2d *, entity)
         {
             if (!(entity->status_flags & ENTITY_STATUS_FLAG_ALIVE) || !(entity->status_flags & ENTITY_STATUS_FLAG_SELECTABLE))
             {
@@ -220,7 +220,7 @@ static Newtonoid2d *PickUprightSpriteAt(Universe *u, Vector2d pixel_coords)
             bool has_sprite = SpriteComponent_HasTexture(sprite); // A textured sprite replaces the polygon (and any solid)
             if (!has_sprite)
             {
-                // An extruded entity without a sprite is drawn as a solid (see DrawNewtonoids): hit-test the roof and
+                // An extruded entity without a sprite is drawn as a solid (see DrawBodies2d): hit-test the roof and
                 // walls exactly as they are drawn.
                 const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
                 if (!extrusion)
@@ -233,7 +233,7 @@ static Newtonoid2d *PickUprightSpriteAt(Universe *u, Vector2d pixel_coords)
                 {
                     footprint_count = MAX_SHAPE_VERTICES;
                 }
-                Newtonoid_TransformVertices(entity, footprint, footprint_count);
+                Body2d_TransformVertices(entity, footprint, footprint_count);
                 float solid_depth = 0.0f;
                 ExtrusionRing rings[EXTRUSION_MAX_RINGS];
                 int ring_count = Extrusion_BuildRings(extrusion, rings, EXTRUSION_MAX_RINGS);
@@ -494,7 +494,7 @@ TargetRef Target_ResolveAtPick(const Universe *u, Vector2d pixel_coords, const P
         return ref;
     }
     // A standing sprite under the pointer wins over anything on the ground behind it.
-    Newtonoid2d *standing = PickUprightSpriteAt(mutable_u, pixel_coords);
+    Body2d *standing = PickUprightSpriteAt(mutable_u, pixel_coords);
     if (standing)
     {
         ref.kind = TARGET_KIND_ENTITY;
@@ -523,7 +523,7 @@ TargetRef Target_ResolveAtPick(const Universe *u, Vector2d pixel_coords, const P
 #endif
     // Entity-at-point wins. Capture the cell as a fallback for when no entity is hit.
     int cell_index = -1;
-    Newtonoid2d *entity = World_PickBody(pick_world, pick->local_point, NULL, &cell_index, NULL, 0, NULL);
+    Body2d *entity = World_PickBody(pick_world, pick->local_point, NULL, &cell_index, NULL, 0, NULL);
     if (entity)
     {
         ref.kind = TARGET_KIND_ENTITY;

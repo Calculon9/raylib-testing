@@ -15,7 +15,7 @@ shader really loaded. Internal to the *_raylib.c files, which are the only ones 
 #include <stdbool.h>
 #include "raylib.h"
 #include "rlgl.h"            // The framebuffer blit
-#include "math/cvectors.h"   // Vector2d
+#include "math/cvectors2d.h"   // Vector2d
 
 // Make `image` a width x height render texture, reusing it when it is already that size. False when it cannot be made.
 static inline bool RenderImage_Ensure(RenderTexture2D *image, int width, int height)

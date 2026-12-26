@@ -16,7 +16,7 @@
 #define PROJECTILE_MUZZLE_GAP 0.15f
 
 // Return whether an entity has the projectile type flag.
-bool IsProjectile(const Newtonoid2d *entity)
+bool IsProjectile(const Body2d *entity)
 {
     return entity && (entity->roles & ENTITY_ROLE_PROJECTILE) != 0;
 }
@@ -33,7 +33,7 @@ float Projectile_LaunchSpeed(const ProjectileDefinition *definition, float muzzl
     return sqrtf(2.0f * muzzle_energy / definition->mass);
 }
 
-// Create a projectile Newtonoid and register it with the world. Its expiry is ticked by ProjectileSystem_Update.
+// Create a projectile Body2d and register it with the world. Its expiry is ticked by ProjectileSystem_Update.
 EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
 {
     if (!world || !params)
@@ -58,9 +58,9 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
     }
 
     // Lend the template's inline polygon to the builder (a local copy, so the table is never pointed into).
-    NewtonoidPrimitiveParams primitive_params = definition->primitive_params;
+    Body2dPrimitiveParams primitive_params = definition->primitive_params;
     primitive_params.polygon = &definition->hitbox;
-    Newtonoid2d projectile = CreateNewtonoid2d_Primitive(
+    Body2d projectile = Body2d_MakePrimitive(
         definition->shape_type, primitive_params,
         definition->mass, params->position,
         VectorSum_2d(params->inherited_velocity, VectorScale_2d(direction, params->launch_speed)), ZERO_VECTOR_2D);
@@ -75,8 +75,8 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
     projectile.gravity_scale = definition->gravity_scale; // A template may fly flat (0) or float (below 1)
     projectile.line_width = definition->line_width;
     projectile.rotation = VectorRadians_2d(direction);
-    Newtonoid_SyncRotation(&projectile);
-    Newtonoid_ConfigureMetadata(&projectile, ENTITY_ROLE_PROJECTILE,
+    Body2d_SyncRotation(&projectile);
+    Body2d_ConfigureMetadata(&projectile, ENTITY_ROLE_PROJECTILE,
                                 definition->collision_role_mask,
                                 definition->capabilities | ENTITY_CAPABILITY_VELOCITY_ALIGNED,
                                 definition->constraints,
@@ -117,7 +117,7 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
 
 // Return the default muzzle distance: half the largest AABB dimension (a conservative radius) plus a gap,
 // so the projectile starts outside the shooter.
-float Projectile_DefaultMuzzleDistance(const Newtonoid2d *shooter)
+float Projectile_DefaultMuzzleDistance(const Body2d *shooter)
 {
     if (!shooter)
     {
@@ -129,7 +129,7 @@ float Projectile_DefaultMuzzleDistance(const Newtonoid2d *shooter)
 
 // Spawn a projectile of the given type along a direction, muzzle_distance from the shooter's anchor.
 // The projectile leaves at launch_speed along direction, plus inherited_velocity (the muzzle-point velocity).
-EntityId Projectile_FireAlong(World2d *world, const Newtonoid2d *shooter, ProjectileType type,
+EntityId Projectile_FireAlong(World2d *world, const Body2d *shooter, ProjectileType type,
                               Vector2d direction, float launch_speed, float muzzle_distance, Vector2d inherited_velocity,
                               float vertical_speed)
 {

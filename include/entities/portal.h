@@ -7,7 +7,7 @@
 #define PORTAL_ENTITY_H
 
 #include "entities/entity_flags.h"
-#include "physics/newtonoid.h"
+#include "physics/body2d.h"
 
 typedef struct PortalComponent
 {
@@ -37,12 +37,12 @@ typedef struct PortalComponentParams
 // A non-owning view joining a portal's base body and registered component.
 typedef struct PortalEntity
 {
-    Newtonoid2d *base;
+    Body2d *base;
     PortalComponent *portal_component;
 } PortalEntity;
 
 // Create the physical portal geometry; component initialization and attachment is handled by the factory.
-Newtonoid2d *PortalEntity_Create(const Newtonoid2dParams *params);
+Body2d *PortalEntity_Create(const Body2dParams *params);
 
 // Initialise runtime component state from prefab-configurable values.
 bool PortalComponent_Initialise(PortalComponent *component, const PortalComponentParams *params);

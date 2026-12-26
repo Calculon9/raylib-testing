@@ -4,7 +4,7 @@
 #include <stdbool.h>
 
 #include "common/common.h"            // ColourRgba
-#include "math/cvectors.h"            // Vector2d
+#include "math/cvectors2d.h"            // Vector2d
 #include "system/texture_registry.h" // TextureId
 
 // Sprite component: a standalone image drawn in its own rectangle INSTEAD OF the entity's polygon (a character, a

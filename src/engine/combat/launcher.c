@@ -26,9 +26,9 @@ static Vector2d Launcher_RotateVector(Vector2d base, float radians)
 }
 
 // The shooter's own forward direction: its local x axis. The basis is rebuilt from `rotation` by
-// Newtonoid_SyncRotation, so it is unit length; a body whose basis was never synced (zero axis) falls
+// Body2d_SyncRotation, so it is unit length; a body whose basis was never synced (zero axis) falls
 // back to the direction of its rotation angle instead.
-static Vector2d Launcher_LocalForward(const Newtonoid2d *shooter)
+static Vector2d Launcher_LocalForward(const Body2d *shooter)
 {
     Vector2d forward = VectorNormalize_2d(shooter->local_axis_x);
     if (VectorMagnitude_2d(forward) <= LAUNCHER_DIRECTION_EPSILON)
@@ -48,7 +48,7 @@ void Launcher_ResolveCursor(const World *world, Vector2d pointer_pixel, bool *ou
 }
 
 // Return the launcher's target when it is a valid aim point (see launcher.h), else NULL.
-static const Newtonoid2d *Launcher_ResolveTarget(const World *world, const Newtonoid2d *shooter,
+static const Body2d *Launcher_ResolveTarget(const World *world, const Body2d *shooter,
                                                   const LauncherComponent *launcher)
 {
     if (!world || !world->universe || launcher->target_id == INVALID_ENTITY_ID ||
@@ -57,9 +57,9 @@ static const Newtonoid2d *Launcher_ResolveTarget(const World *world, const Newto
         return NULL;
     }
 
-    // Universe_GetEntityByID goes through the generation-checked registry, so a stale or recycled id
+    // Universe_GetBody2d goes through the generation-checked registry, so a stale or recycled id
     // resolves to NULL rather than to a different entity.
-    const Newtonoid2d *target = Universe_GetEntityByID(world->universe, launcher->target_id, NULL);
+    const Body2d *target = Universe_GetBody2d(world->universe, launcher->target_id, NULL);
     if (!target || !(target->status_flags & ENTITY_STATUS_FLAG_ALIVE) ||
         !Universe_IsEntityOwnedByWorld(world->universe, world, target))
     {
@@ -69,7 +69,7 @@ static const Newtonoid2d *Launcher_ResolveTarget(const World *world, const Newto
 }
 
 // Resolve the unit direction of the shooter's next shot (see launcher.h for the rules).
-bool Launcher_ResolveFireDirection(const World *world, const Newtonoid2d *shooter,
+bool Launcher_ResolveFireDirection(const World *world, const Body2d *shooter,
                                    const LauncherComponent *launcher,
                                    bool cursor_valid, Vector2d cursor_world, Vector2d *out_dir)
 {
@@ -94,7 +94,7 @@ bool Launcher_ResolveFireDirection(const World *world, const Newtonoid2d *shoote
         // From the anchor towards the target's anchor. The target must resolve by its generation-checked
         // id, be alive, live in the shooter's world (its anchor is in that world's local space) and not
         // be the shooter. Anything else, or a coincident target, keeps LOCAL.
-        const Newtonoid2d *target = Launcher_ResolveTarget(world, shooter, launcher);
+        const Body2d *target = Launcher_ResolveTarget(world, shooter, launcher);
         if (target)
         {
             Vector2d to_target = VectorNormalize_2d(VectorDiff_2d(target->anchor_position, shooter->anchor_position));
@@ -117,7 +117,7 @@ bool Launcher_ResolveFireDirection(const World *world, const Newtonoid2d *shoote
 }
 
 // Return the muzzle distance from the shooter's anchor (see launcher.h).
-float Launcher_MuzzleDistance(const Newtonoid2d *shooter, const LauncherComponent *launcher)
+float Launcher_MuzzleDistance(const Body2d *shooter, const LauncherComponent *launcher)
 {
     if (launcher && launcher->muzzle_distance > 0.0f)
     {
@@ -145,13 +145,13 @@ static void Launcher_ApplyRecoil(EntityId shooter_id, float recoil_factor, float
     }
 
     // Re-fetch: spawning the projectile may have reallocated the world's object array.
-    Newtonoid2d *shooter = EntityRegistry_GetEntity(shooter_id);
+    Body2d *shooter = EntityRegistry_GetEntity(shooter_id);
     if (!shooter || shooter->mass <= 0.0f || (shooter->constraints & (ENTITY_CONSTRAINT_PINNED | ENTITY_CONSTRAINT_STATIC)))
     {
         return;
     }
 
-    Newtonoid_Wake(shooter);
+    Body2d_Wake(shooter);
     Vector2d velocity_change = VectorScale_2d(launch_velocity, -recoil_factor * projectile_mass / shooter->mass);
     shooter->velocity = VectorSum_2d(shooter->velocity, velocity_change);
     shooter->momentum = VectorScale_2d(shooter->velocity, shooter->mass);
@@ -159,7 +159,7 @@ static void Launcher_ApplyRecoil(EntityId shooter_id, float recoil_factor, float
 
 // Fire the shooter's launcher once (see launcher.h). Launch speed comes from the launcher's muzzle energy;
 // recoil uses the actual launch velocity, so momentum stays conserved at any energy.
-EntityId Launcher_Fire(World2d *world, Newtonoid2d *shooter, bool cursor_valid, Vector2d cursor_world)
+EntityId Launcher_Fire(World2d *world, Body2d *shooter, bool cursor_valid, Vector2d cursor_world)
 {
     if (!world || !shooter)
     {
@@ -209,10 +209,10 @@ EntityId Launcher_Fire(World2d *world, Newtonoid2d *shooter, bool cursor_valid, 
 
     // Real-world launch velocity: the shooter's velocity at the muzzle point plus the launch velocity
     // (direction * launch_speed). v_point = v_shooter + omega x r, with r the muzzle offset from the anchor (the
-    // centre the physics rotates about); Newtonoid_VelocityAtPoint evaluates (-omega * r.y, omega * r.x).
+    // centre the physics rotates about); Body2d_VelocityAtPoint evaluates (-omega * r.y, omega * r.x).
     float muzzle_distance = Launcher_MuzzleDistance(shooter, launcher);
     Vector2d muzzle_offset = VectorScale_2d(direction, muzzle_distance);
-    Vector2d inherited_velocity = Newtonoid_VelocityAtPoint(shooter, muzzle_offset);
+    Vector2d inherited_velocity = Body2d_VelocityAtPoint(shooter, muzzle_offset);
     // Elevation splits the launch speed into a part along the ground and a part straight up (vz), so the same energy
     // gives a flat shot at 0 and an arc at 45 degrees. Recoil follows the ground part: the shooter cannot move up.
     const float ground_speed = launch_speed * cosf(launcher->elevation);
@@ -331,7 +331,7 @@ EntityId Launcher_FireBody3d(World3d *world, EntityId shooter_id, bool cursor_va
     }
 
     // The shot: a sphere as wide as the template's shape, just outside the shooter along the direction.
-    const NewtonoidPrimitiveParams *shape = &definition->primitive_params;
+    const Body2dPrimitiveParams *shape = &definition->primitive_params;
     float radius = fmaxf(0.5f * fmaxf(shape->dimensions.x, shape->dimensions.y), shape->radius);
     radius = fmaxf(radius, 0.03f);
     float muzzle = (launcher->muzzle_distance > 0.0f) ? launcher->muzzle_distance

@@ -16,7 +16,7 @@ so a stored TargetRef stays stale-safe across frames.
 #include <stddef.h>
 #include <stdbool.h>
 #include "entities/entity_id.h"
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 
 // Forward declaration only: the resolver API takes `const Universe *` by pointer, so the full
 // universe definition is not required here. Including world/universe.h directly would create a
@@ -49,7 +49,7 @@ typedef struct TargetRef
     TargetKind kind;
     union
     {
-        EntityId entity;    // TARGET_KIND_ENTITY: resolve via Universe_GetEntityByID.
+        EntityId entity;    // TARGET_KIND_ENTITY: resolve via Universe_GetBody2d.
         EntityId world_id;  // TARGET_KIND_WORLD: the world's stable id (root or nested); resolve via Universe_GetWorldById.
         struct
         {

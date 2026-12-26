@@ -20,7 +20,7 @@
 
 #include <math.h>
 #include <stddef.h>
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 
 // Face tolerance used by the detectors: a quarter of the penetration, but never below 2 % of the body extent.
 static inline float ContactPoint_FaceTolerance(float depth, float body_extent)

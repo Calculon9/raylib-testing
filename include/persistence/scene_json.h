@@ -16,7 +16,7 @@ can reject a damaged file during validation, before any live state is touched.
 #include "cJSON.h"
 #include "entities/prefab_json.h"
 #include "math/coordinate_space.h"
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "world/world.h"
 
 //----------------------------------------------------------------------------------

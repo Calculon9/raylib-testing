@@ -11,7 +11,7 @@
 #include "ui/ui.h"
 #include "ui/binding.h"
 #include "world/target_resolver.h"
-#include "physics/newtonoid.h"
+#include "physics/body2d.h"
 #include "system/viewport_system.h"
 #include "system/ui/ui_loader.h"
 
@@ -45,7 +45,7 @@ typedef struct FlagTally
 } FlagTally;
 
 // The five exclusive entity roles OR'd together (the ROLE family clears this whole group on a click).
-#define PANEL_SHARED_ROLE_MASK (ENTITY_ROLE_WALL | ENTITY_ROLE_NEWTONOID | \
+#define PANEL_SHARED_ROLE_MASK (ENTITY_ROLE_WALL | ENTITY_ROLE_BODY | \
                                 ENTITY_ROLE_PROJECTILE | ENTITY_ROLE_EFFECT | ENTITY_ROLE_CAMERA)
 
 // Pack a family and flag bit into the int key a flag button's query binding carries. Flag bits are
@@ -65,7 +65,7 @@ typedef struct PanelHeader
 } PanelHeader;
 
 // Resolve an ENTITY ref to its live entity, or NULL for a wrong-kind or stale ref.
-Newtonoid2d *PanelShared_ResolveEntityRef(TargetRef ref);
+Body2d *PanelShared_ResolveEntityRef(TargetRef ref);
 
 // Collapse a tally to the toggle state: 0 off, 1 all on, else a packed "<on>/<applicable>" count.
 int PanelShared_TriState(int applicable, int on);

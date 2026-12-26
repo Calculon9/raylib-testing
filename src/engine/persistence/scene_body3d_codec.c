@@ -19,7 +19,7 @@ object per line, in body order:
     it "asleep", renamed on load by scene_migrations.c);
   - a MATTER body (a "matter" component, entities/matter.h) is the exception: its cells are the single source of truth,
     so its record has no "shape", "half", "hull", "pieces" or "mass" (the collider and mass are derived from the cells on
-    load, MatterBody_Rebuild), except that "mass":0 is written for a static one (a matter body's mass is otherwise
+    load, MatterBody3d_Rebuild), except that "mass":0 is written for a static one (a matter body's mass is otherwise
     density times its cells, so a positive mass is not saved); a body without "shape" must hold "matter";
   - "components" is the component codec's object (scene_component_codec.c), so a body's components and its
     references to other saved ids (a projectile's owner) load as an entity's do.
@@ -36,7 +36,7 @@ a body's state (contacts, warm starts, touches) is rebuilt by the first step aft
 #include "filesystem/filesystem.h" // FS_WriteFileText (saving a body prefab)
 #include "world/world.h"
 #include "world/world3d.h"
-#include "world/matter_body.h" // MatterBody_Rebuild: a matter body's collider and mass are derived on load
+#include "world/matter_body3d.h" // MatterBody3d_Rebuild: a matter body's collider and mass are derived on load
 #include "entities/entity_registry.h"
 #include "entities/prefab_json.h" // Flag names (EntityRoleFlags_ToNames and the rest), as the entity codec writes them
 
@@ -51,7 +51,7 @@ typedef struct SceneBody3dRecord
     Quaternion3d orientation; // As saved (the body's own, already unit), restored exactly after Body3d_Make
     bool asleep;
     float sleep_timer;
-    bool shapeless; // A matter body: no saved shape (a placeholder box stands in until MatterBody_Rebuild)
+    bool shapeless; // A matter body: no saved shape (a placeholder box stands in until MatterBody3d_Rebuild)
     SceneComponentSet components;
 } SceneBody3dRecord;
 
@@ -170,7 +170,7 @@ static void WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
     SceneWrite_Float(ctx, body->restitution);
     SceneWrite_Printf(ctx, ",\"friction\":");
     SceneWrite_Float(ctx, body->friction);
-    // Its flags as a 2D entity's are written (SceneEntityCodec_Write): the same keys and lower-case names, so a sensor
+    // Its flags as a 2D entity's are written (SceneBody2dCodec_Write): the same keys and lower-case names, so a sensor
     // is its SENSOR capability (the older "sensor" key is still read).
     const char *names[16];
     size_t count = EntityRoleFlags_ToNames(body->flags.roles, names, sizeof names / sizeof names[0]);
@@ -358,7 +358,7 @@ static bool ParseBody(SceneLoadCtx *ctx, const cJSON *json, SceneBody3dRecord *o
     const char *shape = SceneJson_String(json, "shape");
     int shape_index = SceneJson_EnumIndex(shape, s_shape_names, BODY3D_SHAPE_COUNT);
     // A missing shape is allowed only for a matter body (checked once its components are parsed, below): a unit box
-    // stands in for the Body3d_Make check and until MatterBody_Rebuild derives the real collider.
+    // stands in for the Body3d_Make check and until MatterBody3d_Rebuild derives the real collider.
     const cJSON *components_json = SceneJson_Item(json, "components");
     out->shapeless = !SceneJson_Item(json, "shape") && cJSON_IsObject(components_json) &&
                      SceneJson_Item(components_json, "matter") != NULL;
@@ -527,7 +527,7 @@ static bool BuildBody(SceneLoadCtx *ctx, World3d *world, SceneBody3dRecord *reco
     if (EntityRegistry_GetMatter(id))
     {
         body.id = id;
-        placed = MatterBody_Rebuild(&body);
+        placed = MatterBody3d_Rebuild(&body);
         body.orientation = record->orientation;
         body.asleep = record->asleep;
         body.sleep_timer = record->sleep_timer;

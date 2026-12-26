@@ -27,7 +27,7 @@ bool DamageRules_ApplyToHealth(EntityId target_id, float amount)
 }
 
 // Pure rule: may `source` hurt `target`? See the header for the rules.
-bool DamageRules_CanHit(const Newtonoid2d *source, const Newtonoid2d *target)
+bool DamageRules_CanHit(const Body2d *source, const Body2d *target)
 {
     if (!source || !target || !IsProjectile(source))
     {
@@ -123,7 +123,7 @@ void DamageSystem_UpdateWorld3d(World3d *world)
 }
 
 // Remove `amount` health from a damageable target and schedule its deletion when defeated.
-bool DamageSystem_ApplyAmount(World2d *world, Newtonoid2d *target, float amount)
+bool DamageSystem_ApplyAmount(World2d *world, Body2d *target, float amount)
 {
     // ApplyEntityDamage checks IsDamageable itself and clears ALIVE on defeat.
     if (!world || !ApplyEntityDamage(target, amount))
@@ -136,7 +136,7 @@ bool DamageSystem_ApplyAmount(World2d *world, Newtonoid2d *target, float amount)
 }
 
 // Mark a dealer inactive and schedule safe removal after collision processing completes.
-void DamageSystem_ConsumeSource(World2d *world, Newtonoid2d *source)
+void DamageSystem_ConsumeSource(World2d *world, Body2d *source)
 {
     if (!world || !source || !(source->status_flags & ENTITY_STATUS_FLAG_ALIVE))
     {
@@ -148,7 +148,7 @@ void DamageSystem_ConsumeSource(World2d *world, Newtonoid2d *source)
 }
 
 // Resolve one hit: damage the target, then consume the source whether or not it was damageable.
-bool DamageSystem_ResolveHit(World2d *world, Newtonoid2d *source, Newtonoid2d *target)
+bool DamageSystem_ResolveHit(World2d *world, Body2d *source, Body2d *target)
 {
     if (!world || !DamageRules_CanHit(source, target))
     {
@@ -165,7 +165,7 @@ bool DamageSystem_ResolveHit(World2d *world, Newtonoid2d *source, Newtonoid2d *t
 // Consume a projectile that touched a container wall or solid cell. Non-projectiles are untouched.
 // Clearing ALIVE here also stops the entity emitting any further contact this frame: the pair,
 // wall and solid-cell detectors all reject entities that are no longer ALIVE.
-bool DamageSystem_ResolveEnvironmentHit(World2d *world, Newtonoid2d *entity)
+bool DamageSystem_ResolveEnvironmentHit(World2d *world, Body2d *entity)
 {
     if (!world || !IsProjectile(entity))
     {
@@ -177,7 +177,7 @@ bool DamageSystem_ResolveEnvironmentHit(World2d *world, Newtonoid2d *entity)
 }
 
 // Classify a detected pair and queue a HitEvent for each direction the rules allow.
-DamageHitResult DamageSystem_QueuePair(World2d *world, const Newtonoid2d *first, const Newtonoid2d *second)
+DamageHitResult DamageSystem_QueuePair(World2d *world, const Body2d *first, const Body2d *second)
 {
     if (!world || !first || !second || (!IsProjectile(first) && !IsProjectile(second)))
     {
@@ -210,8 +210,8 @@ void DamageSystem_Update(World2d *world)
     for (int i = 0; i < world->hit_events.count; i++)
     {
         const HitEvent *event = (const HitEvent *)LArray_Get(&world->hit_events, i);
-        Newtonoid2d *source = World2d_GetBody(world, event->source_id);
-        Newtonoid2d *target = World2d_GetBody(world, event->target_id);
+        Body2d *source = World2d_GetBody(world, event->source_id);
+        Body2d *target = World2d_GetBody(world, event->target_id);
 
         // A source consumed by an earlier event this frame must not hit a second target. The target
         // is re-validated inside ApplyEntityDamage (damageable, alive, health left).

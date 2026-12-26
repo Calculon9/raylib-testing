@@ -32,9 +32,9 @@
 typedef struct EntitySlotRecord
 {
     EntityId world_id;          // Owning world entity ID, or INVALID_ENTITY_ID if none.
-    int array_index;            // -1 for world root, >= 0 for index in world->objects (or in world3d->bodies).
+    int array_index;            // -1 for world root, >= 0 for index in world->bodies (or in world3d->bodies).
     bool has_location;          // Flag indicating whether location data is currently bound.
-    bool is_body3d;             // The location is a 3D body (world3d->bodies), not a Newtonoid2d in world->objects.
+    bool is_body3d;             // The location is a 3D body (world3d->bodies), not a Body2d in world->bodies.
 } EntitySlotRecord;
 
 // Dense component storage with a sparse EntityId -> dense index lookup table.
@@ -271,8 +271,8 @@ static bool ComponentStore_Remove(ComponentStore *store, EntityId entity_id)
 // Lifecycle flags for a component type (ComponentTypeInfo.lifecycle).
 enum
 {
-    LIFECYCLE_ENTITY = 1 << 0,          // Sync a placed Newtonoid2d's flags through EntityLifecycle_Apply*Component.
-    LIFECYCLE_BODY3D = 1 << 1,          // When there is no Newtonoid2d, sync a located 3D body (World3d_Apply*Component).
+    LIFECYCLE_ENTITY = 1 << 0,          // Sync a placed Body2d's flags through EntityLifecycle_Apply*Component.
+    LIFECYCLE_BODY3D = 1 << 1,          // When there is no Body2d, sync a located 3D body (World3d_Apply*Component).
     LIFECYCLE_DETACH_IF_PRESENT = 1 << 2 // Detach (hook and removal) only when the component is attached; without this
                                          // flag the detach hook runs even if the component is absent.
 };
@@ -561,15 +561,15 @@ EntityId EntityRegistry_GetEntityWorldId(EntityId entity_id)
     return EntityRegistry_GetLocation(entity_id, &world_id, NULL) ? world_id : INVALID_ENTITY_ID;
 }
 
-// Resolve an active ID to its current Newtonoid storage pointer.
-Newtonoid2d *EntityRegistry_GetEntity(EntityId entity_id)
+// Resolve an active ID to its current Body2d storage pointer.
+Body2d *EntityRegistry_GetEntity(EntityId entity_id)
 {
     EntityId world_id = INVALID_ENTITY_ID;
     int array_index = -1;
     if (!EntityRegistry_GetLocation(entity_id, &world_id, &array_index) ||
         EntityRegistry_GetBody3dLocation(entity_id, NULL, NULL))
     {
-        return NULL; // Unplaced, or a 3D body (world3d.h: World3d_GetBody), which is not a Newtonoid2d
+        return NULL; // Unplaced, or a 3D body (world3d.h: World3d_GetBody), which is not a Body2d
     }
 
     World *world = Universe_GetWorldById(&G_Universe, world_id);
@@ -584,9 +584,9 @@ Newtonoid2d *EntityRegistry_GetEntity(EntityId entity_id)
         return &world->grid_space.object;
     }
 
-    // Only a 2D world holds Newtonoid2d entities (a 3D world's bodies were ruled out above).
+    // Only a 2D world holds Body2d entities (a 3D world's bodies were ruled out above).
     World2d *world_2d = World_As2d(world);
-    return world_2d ? (Newtonoid2d *)LArray_Get(&world_2d->objects, array_index) : NULL;
+    return world_2d ? (Body2d *)LArray_Get(&world_2d->bodies, array_index) : NULL;
 }
 
 // ============================================================================
@@ -594,7 +594,7 @@ Newtonoid2d *EntityRegistry_GetEntity(EntityId entity_id)
 // ============================================================================
 
 // Capture the current component state of an entity into a description struct.
-EntityDescription EntityRegistry_Describe(const Newtonoid2d *object)
+EntityDescription EntityRegistry_Describe(const Body2d *object)
 {
     EntityDescription desc = {0};
     if (!object || object->id == INVALID_ENTITY_ID)
@@ -644,7 +644,7 @@ static bool Component_Attach(EntityComponentType type, EntityId entity_id, const
     // when it is added).
     if (info->lifecycle & LIFECYCLE_ENTITY)
     {
-        Newtonoid2d *entity = EntityRegistry_GetEntity(entity_id);
+        Body2d *entity = EntityRegistry_GetEntity(entity_id);
         if (entity)
         {
             EntityLifecycle_ApplyAttachedComponent(entity, type, component);
@@ -670,7 +670,7 @@ static bool Component_Remove(EntityComponentType type, EntityId entity_id)
 
     if (info->lifecycle & LIFECYCLE_ENTITY)
     {
-        Newtonoid2d *entity = EntityRegistry_GetEntity(entity_id);
+        Body2d *entity = EntityRegistry_GetEntity(entity_id);
         if (entity)
         {
             EntityLifecycle_ApplyDetachedComponent(entity, type);
@@ -785,7 +785,7 @@ bool EntityRegistry_HasComponent(EntityId entity_id, EntityComponentType type)
 // behaviour dependency); only the portal's position lock is gated on its policy. Every
 // dereference of component_data is NULL-guarded because the signature permits NULL (in which
 // case no opt-in flag is applied).
-void EntityLifecycle_ApplyAttachedComponent(Newtonoid2d *entity, EntityComponentType type, const void *component_data)
+void EntityLifecycle_ApplyAttachedComponent(Body2d *entity, EntityComponentType type, const void *component_data)
 {
     if (!entity)
     {
@@ -890,7 +890,7 @@ static bool AnyOtherAttachedComponentWantsLock(EntityId id, EntityComponentType 
 // component is detached. The position lock is now released UNLESS some OTHER surviving
 // constraining component still opts into it (resolved lock_position), rather than keying on
 // mere component presence, so detaching does not strand a lock the user never asked for.
-void EntityLifecycle_ApplyDetachedComponent(Newtonoid2d *entity, EntityComponentType type)
+void EntityLifecycle_ApplyDetachedComponent(Body2d *entity, EntityComponentType type)
 {
     if (!entity)
     {
@@ -948,7 +948,7 @@ void EntityLifecycle_ApplyDetachedComponent(Newtonoid2d *entity, EntityComponent
 
 // Attach a component to an entity that has an id but is not yet stored in a world, then apply its
 // lifecycle hook to the supplied struct (the registry cannot resolve a pending entity itself).
-bool EntityRegistry_AttachToPendingEntity(Newtonoid2d *entity, EntityComponentType type, const void *component_data)
+bool EntityRegistry_AttachToPendingEntity(Body2d *entity, EntityComponentType type, const void *component_data)
 {
     if (!entity || entity->id == INVALID_ENTITY_ID ||
         !EntityRegistry_AttachComponent(entity->id, type, component_data))
@@ -961,7 +961,7 @@ bool EntityRegistry_AttachToPendingEntity(Newtonoid2d *entity, EntityComponentTy
 }
 
 // Allocate an id for a pending entity and attach the default health component to it.
-bool EntityRegistry_AssignIdWithDefaultHealth(Newtonoid2d *entity)
+bool EntityRegistry_AssignIdWithDefaultHealth(Body2d *entity)
 {
     if (!entity)
     {

@@ -12,7 +12,7 @@
   },
   "pierce": 0,
   "lifetime_seconds": 30,
-  "collides_with": ["wall", "newtonoid", "projectile"],
+  "collides_with": ["wall", "body", "projectile"],
   "capabilities": [],
   "constraints": [],
   "line_colour": "ink",

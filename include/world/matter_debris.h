@@ -2,7 +2,7 @@
 *
 MATTER DEBRIS MODULE
 *
-What a 3D world keeps of matter that has been knocked off a MATTER body (world/matter_body.h): small DEBRIS PARTICLES (a
+What a 3D world keeps of matter that has been knocked off a MATTER body (world/matter_body3d.h): small DEBRIS PARTICLES (a
 few cells, drawn as little cubes, no collision beyond the floor), the ids of the larger pieces that became DEBRIS BODIES
 (ordinary matter bodies), and the bookkeeping of the destruction step (the hits read from the last update, and the
 bodies that cannot be damaged for a while). All of it is a fixed-size struct embedded in World3d (a 2D world's is
@@ -82,8 +82,8 @@ typedef struct MatterDebrisStore
     MatterHit hits[MATTER_MAX_HITS]; // Impacts still to apply: this update's, after any carried over (MatterSystem_*)
     int hit_count;
     // While set (the matter system's hit loop), a broken object's rebuild waits in `pending_rebuilds` for the end of the
-    // loop, so an object hit several times in one update is rebuilt once (MatterBody_RebuildPending and
-    // MatterEntity_RebuildPending).
+    // loop, so an object hit several times in one update is rebuilt once (MatterBody3d_RebuildPending and
+    // MatterBody2d_RebuildPending).
     bool defer_rebuilds;
     EntityId pending_rebuilds[MATTER_MAX_HITS];
     int pending_rebuild_count;
@@ -110,7 +110,7 @@ void MatterDebris_PushBody(MatterDebrisStore *matter, EntityId id);
 // (the caller rebuilds it now).
 bool MatterDebris_DeferRebuild(MatterDebrisStore *matter, EntityId id);
 // The deferred rebuilds' turn: calls `settle(context, id)` for each noted object in the order noted, then clears the list
-// (MatterEntity_RebuildPending and MatterBody_RebuildPending each pass their own settle step).
+// (MatterBody2d_RebuildPending and MatterBody3d_RebuildPending each pass their own settle step).
 void MatterDebris_SettlePending(MatterDebrisStore *matter, void (*settle)(void *context, EntityId id), void *context);
 // Move the particles on by `dt` seconds under `gravity` (world-local units per second squared): they fall, bounce on the
 // floor (z = half their size) keeping 0.4 of their vertical and 0.7 of their horizontal speed, age, and are dropped at the

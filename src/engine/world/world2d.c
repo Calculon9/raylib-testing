@@ -102,7 +102,7 @@ static void DetectSolidCellContacts(World2d *world, const CellOccupancy *occupan
             if (obj_id < 1)
                 continue;
 
-            Newtonoid2d *entity = World2d_GetBody(world, obj_id);
+            Body2d *entity = World2d_GetBody(world, obj_id);
             if (!entity || !EntityIsEligbleForSpatialMap(entity))
                 continue;
 
@@ -124,7 +124,7 @@ static void DetectSolidCellContacts(World2d *world, const CellOccupancy *occupan
                 continue; // CalcAABBCoords_Tight needs at least two vertices.
             if (count > MAX_SHAPE_VERTICES)
                 count = MAX_SHAPE_VERTICES;
-            Newtonoid_TransformVertices(entity, verts, MAX_SHAPE_VERTICES);
+            Body2d_TransformVertices(entity, verts, MAX_SHAPE_VERTICES);
             Matrix2x2 box = CalcAABBCoords_Tight(verts, count, ZERO_VECTOR_2D);
             Vector2d e_min = box.col1;
             Vector2d e_max = box.col2;
@@ -205,8 +205,8 @@ static void DetectSolidCellContacts(World2d *world, const CellOccupancy *occupan
 static void RecoverEntitiesFromAbsentCells(World2d *world, CellOccupancy *occupancy,
                                            Cell *cells, Space2d *space)
 {
-    Newtonoid2d *entity = NULL;
-    LArray_ForEach(&world->objects, Newtonoid2d *, entity)
+    Body2d *entity = NULL;
+    LArray_ForEach(&world->bodies, Body2d *, entity)
     {
         // Eligibility gates: alive world-owned physical bodies that take part in contacts.
         if (!EntityIsEligbleForSpatialMap(entity) ||
@@ -229,11 +229,11 @@ static void RecoverEntitiesFromAbsentCells(World2d *world, CellOccupancy *occupa
 
         // Remember the old snapped footprint so the spatial map can be updated. This pass now runs AFTER the solve,
         // so the footprint is built from the entity's CURRENT (post-solve) pose, not a stale pre-solve box.
-        Matrix2x2 old_snapped_box = Newtonoid_SnappedWorldExtent(entity);
+        Matrix2x2 old_snapped_box = Body2d_SnappedWorldExtent(entity);
 
         // A relocated body leaves its neighbours: wake it (loud, so what rested on it is released) and note it
         // gone so their persistence records are delivered by the next wake pass.
-        Newtonoid_Wake(entity);
+        Body2d_Wake(entity);
         ContactPersist_NoteGone(&world->contact_persist, entity->id);
 
         // Relocate to the target cell's centre and refresh the bounds from the new pose.
@@ -241,7 +241,7 @@ static void RecoverEntitiesFromAbsentCells(World2d *world, CellOccupancy *occupa
         entity->anchor_position = (Vector2d){space->grid_origin.x + (float)to_col + 0.5f,
                                              space->grid_origin.y + (float)to_row + 0.5f};
         Vector2d new_vertices[MAX_SHAPE_VERTICES] = {0};
-        Newtonoid_UpdateBounds(entity, new_vertices);
+        Body2d_UpdateBounds(entity, new_vertices);
 
         // Remove only the velocity component heading back towards the wall it came from.
         Vector2d to_wall = VectorDiff_2d(old_centre, entity->anchor_position);
@@ -280,7 +280,7 @@ bool World2d_Create(GridSpace2d space_obj, float gravity, struct Universe *unive
     {
         object_count = 0;
     }
-    out_world->objects = MakeLArray(object_count, sizeof(Newtonoid2d));
+    out_world->bodies = MakeLArray(object_count, sizeof(Body2d));
     out_world->collisions = MakeLArray(object_count, sizeof(Matrix2x2));
     out_world->hit_events = MakeLArray(8, sizeof(HitEvent));
 
@@ -341,7 +341,7 @@ void World2d_Destroy(World2d *world)
 // updates, spatial remapping, and broad-phase collision-pair processing.
 void World2d_Update(World2d *world, float delta_time)
 {
-    LArray *objects = &world->objects;
+    LArray *objects = &world->bodies;
     GridSpace2d *space_entity = &world->base.grid_space;
     Space2d *space = &space_entity->space;
 
@@ -404,9 +404,9 @@ void World2d_Update(World2d *world, float delta_time)
 
     // Pass 2 resolves attachment hierarchies after parent simulation and before
     // collision processing, then remaps each moved child in the spatial grid.
-    Newtonoid2d *child;
+    Body2d *child;
     PROFILE_BEGIN(PROF_REMAP); // PROFILER
-    LArray_ForEach(objects, Newtonoid2d *, child)
+    LArray_ForEach(objects, Body2d *, child)
     {
         if (!(child->status_flags & ENTITY_STATUS_FLAG_ALIVE) || child->parent_id == space_entity->object.id ||
             child->parent_id == INVALID_ENTITY_ID)
@@ -415,7 +415,7 @@ void World2d_Update(World2d *world, float delta_time)
         }
 
         // Resolve the parent through the generation-checked global slot map.
-        Newtonoid2d *parent = World2d_GetBody(world, child->parent_id);
+        Body2d *parent = World2d_GetBody(world, child->parent_id);
         if (!parent)
         {
             child->parent_id = INVALID_ENTITY_ID;
@@ -423,7 +423,7 @@ void World2d_Update(World2d *world, float delta_time)
         }
 
         Vector2d previous_world_vertices[MAX_SHAPE_VERTICES] = {0};
-        Newtonoid_TransformVertices(child, previous_world_vertices, MAX_SHAPE_VERTICES);
+        Body2d_TransformVertices(child, previous_world_vertices, MAX_SHAPE_VERTICES);
         Vector2d previous_snapped_aabb_verts[4] = {0};
         CalcSnappedAABB_Vertices(previous_world_vertices,
                      child->surface.surface_vectors.count,
@@ -512,7 +512,7 @@ void World2d_Update(World2d *world, float delta_time)
         //     velocity = (Vector2d){GetRandomFloat(polygonoid_velocity_default.x * -8, polygonoid_velocity_default.x * 8), GetRandomFloat(polygonoid_velocity_default.y * 0, polygonoid_velocity_default.y * 16)};
         //     Vector2d top_middle_world = (Vector2d){world.grid_space.object.bounds_size.x * 0.5, 0.3};
         //     // Vector2d top_middle_world_pixel = TransformCoordinates(camera_world.source_to_dest_mtx, top_middle_world);
-        //     CreateAddNewtonoid(vertice_count, radius, SHAPE_MATH_POLY_HULL, mass, colour, top_middle_world, velocity, acceleration);
+        //     CreateAddBody2d(vertice_count, radius, SHAPE_MATH_POLY_HULL, mass, colour, top_middle_world, velocity, acceleration);
         //     World2d_Update(&G_WorldState, frame_counter.delta_time);
         // }
 
@@ -522,7 +522,7 @@ void World2d_Update(World2d *world, float delta_time)
         //     radius = 1.5;
         //     mass = radius * polygonoid_mass_default;
         //     velocity = (Vector2d){-3, 3};
-        //     CreateAddNewtonoid(3, radius, SHAPE_MATH_EQUIDISTANT, mass, colour, click_world_coords, velocity, acceleration); // triangle
+        //     CreateAddBody2d(3, radius, SHAPE_MATH_EQUIDISTANT, mass, colour, click_world_coords, velocity, acceleration); // triangle
         //     World2d_Update(&G_WorldState, frame_counter.delta_time);
         // }
         // if (IsKeyPressed(KEY_FOUR))
@@ -530,7 +530,7 @@ void World2d_Update(World2d *world, float delta_time)
         //     radius = 1.5;
         //     mass = radius * polygonoid_mass_default;
         //     velocity = (Vector2d){-3, 3};
-        //     CreateAddNewtonoid(4, radius, SHAPE_MATH_EQUIDISTANT, mass, colour, click_world_coords, velocity, acceleration); // rectangle
+        //     CreateAddBody2d(4, radius, SHAPE_MATH_EQUIDISTANT, mass, colour, click_world_coords, velocity, acceleration); // rectangle
         //     World2d_Update(&G_WorldState, frame_counter.delta_time);
         // }
         // Handle UP click: check if clicking different world or spawning in current world
@@ -575,7 +575,7 @@ void World2d_Update(World2d *world, float delta_time)
         //         if (clicked_world_idx == G_Universe.selected_world_index)
         //         {
         //             // Click was in the currently selected world; spawn object
-        //             CreateAddNewtonoid(vertice_count, radius, SHAPE_MATH_POLY_HULL, mass, colour, click_world_coords, velocity, acceleration);
+        //             CreateAddBody2d(vertice_count, radius, SHAPE_MATH_POLY_HULL, mass, colour, click_world_coords, velocity, acceleration);
         //             finishScreen = 1;
         //         }
         //         else
@@ -592,7 +592,7 @@ void World2d_Update(World2d *world, float delta_time)
         //     }
         // }
 
-        // Vector2d ResolveEntityWorldCoords(Newtonoid2d *a, WorldState context)
+        // Vector2d ResolveEntityWorldCoords(Body2d *a, WorldState context)
 // {
 //    // Base Case 1: If this object has no parent, its local coordinates are its world coordinates
 //    if (a->parent_id == 0)
@@ -610,7 +610,7 @@ void World2d_Update(World2d *world, float delta_time)
 //       return a->anchor_position;
 //    }
 
-//    Newtonoid2d *parent = (Newtonoid2d *)LArray_Get(context.world_objects, parent_index);
+//    Body2d *parent = (Body2d *)LArray_Get(context.world_objects, parent_index);
 //    if (parent == NULL)
 //    {
 //       return a->anchor_position;

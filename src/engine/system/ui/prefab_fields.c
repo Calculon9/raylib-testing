@@ -71,7 +71,7 @@ static bool WritePrefab(EntityId object, const char *prefab_id, const char *path
     }
     else
     {
-        const Newtonoid2d *entity = Universe_GetEntityByID(&G_Universe, object, NULL);
+        const Body2d *entity = Universe_GetBody2d(&G_Universe, object, NULL);
         if (!entity)
         {
             SceneIO_SetStatus("Prefab not saved: nothing selected");
@@ -140,7 +140,7 @@ bool PrefabFields_SaveSelected(void)
     // A 2D entity that cannot be a plain polygon prefab is refused before any prompt.
     if (!is_body)
     {
-        const Newtonoid2d *entity = PanelShared_ResolveEntityRef(ref);
+        const Body2d *entity = PanelShared_ResolveEntityRef(ref);
         if (!entity || !EntityPrefab_IsSavable(entity))
         {
             SceneIO_SetStatus("Prefab not saved: portal, rotor and gear entities cannot be prefabs");

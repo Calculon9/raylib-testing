@@ -807,7 +807,7 @@ static void CollideBlock(World3d *w, const StaticWorld *world, int index, int co
 //----------------------------------------------------------------------------------
 // Matter bodies: collision by their cells
 //----------------------------------------------------------------------------------
-// A 3D matter body (world/matter_body.h) collides by its CELLS, not by its pieces: by the collision boxes of its grid's
+// A 3D matter body (world/matter_body3d.h) collides by its CELLS, not by its pieces: by the collision boxes of its grid's
 // chunks (MatterGrid_ChunkBoxes), so its holes and dents collide as they are drawn. Only the boxes near the other side
 // are tested. A box's faces inside the matter are closed (as a block's against its neighbours), so nothing is pushed out
 // through them. Its pieces (the hull) still serve everything else a shape is used for (the static blocks, shadows,

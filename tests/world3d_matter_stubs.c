@@ -3,7 +3,7 @@
 // none of these is reached with real data; the real matter store needs the whole engine.
 #include "entities/entity_registry.h"
 #include "physics/matter_grid.h"
-#include "world/matter_body.h"
+#include "world/matter_body3d.h"
 #include "world/matter_debris.h"
 
 // No body in these tests has a matter component.
@@ -44,7 +44,7 @@ bool MatterGrid_RayCast(const MatterGrid *grid, Vector3d origin, Vector3d direct
 }
 
 // Plain surface: full grip and bounce, as a body without matter has.
-void MatterBody_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip, float *out_bounce)
+void MatterBody3d_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip, float *out_bounce)
 {
     (void)body;
     (void)point;

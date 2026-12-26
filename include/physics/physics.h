@@ -6,8 +6,8 @@ PHYSICS MODULE
 #ifndef PHYSICS_H
 #define PHYSICS_H
 #include "common/common.h"
-#include "math/cvectors.h"
-#include "physics/newtonoid.h"
+#include "math/cvectors2d.h"
+#include "physics/body2d.h"
 
 //----------------------------------------------------------------------------------
 // Macros and Defines

@@ -40,12 +40,12 @@ bool EntityRegistry_IsIdActive(EntityId entity_id);
 // Inspect the next slot-based EntityId that would be allocated.
 EntityId EntityRegistry_GetNextId(void);
 
-// Record or update the world storage location for an active entity (-1 for world root, >= 0 for world->objects).
+// Record or update the world storage location for an active entity (-1 for world root, >= 0 for world->bodies).
 bool EntityRegistry_SetLocation(EntityId entity_id, EntityId world_id, int array_index);
 
 // Record or update the location of a 3D body (world/world3d.h): its world and its index in that world's bodies. A 3D
 // body's id is an entity id like any other (components attach to it), but EntityRegistry_GetEntity returns NULL for it
-// (it is not a Newtonoid2d); World3d_GetBody resolves it.
+// (it is not a Body2d); World3d_GetBody resolves it.
 bool EntityRegistry_SetBody3dLocation(EntityId entity_id, EntityId world_id, int body_index);
 
 // Read the location of a 3D body; false when the id is not a located 3D body.
@@ -54,8 +54,8 @@ bool EntityRegistry_GetBody3dLocation(EntityId entity_id, EntityId *out_world_id
 // Clear an entity location while preserving the ID for a world transfer.
 bool EntityRegistry_ClearLocation(EntityId entity_id);
 
-// Resolve an active ID to its current Newtonoid storage.
-Newtonoid2d *EntityRegistry_GetEntity(EntityId entity_id);
+// Resolve an active ID to its current Body2d storage.
+Body2d *EntityRegistry_GetEntity(EntityId entity_id);
 
 // Resolve the world ID currently owning an active entity ID.
 EntityId EntityRegistry_GetEntityWorldId(EntityId entity_id);
@@ -64,7 +64,7 @@ EntityId EntityRegistry_GetEntityWorldId(EntityId entity_id);
 bool EntityRegistry_GetLocation(EntityId entity_id, EntityId *out_world_id, int *out_array_index);
 
 // Capture the current component state of an entity into a description struct.
-EntityDescription EntityRegistry_Describe(const Newtonoid2d *object);
+EntityDescription EntityRegistry_Describe(const Body2d *object);
 
 // ============================================================================
 // Generic Component Dispatchers
@@ -92,22 +92,22 @@ bool EntityRegistry_HasComponent(EntityId entity_id, EntityComponentType type);
 // Attach a component to an entity that has an id but is not yet stored in a world, then apply its
 // lifecycle hook to the supplied struct (the registry cannot resolve a pending entity itself).
 // Returns false when the entity has no id or the attach is rejected.
-bool EntityRegistry_AttachToPendingEntity(Newtonoid2d *entity, EntityComponentType type, const void *component_data);
+bool EntityRegistry_AttachToPendingEntity(Body2d *entity, EntityComponentType type, const void *component_data);
 
 // Allocate an id for a pending entity and attach the default health component to it (one place for
 // the allocate/attach/unwind sequence). On failure the id is released and false is returned. After
 // a later World2d_AddBody failure the caller releases entity->id.
-bool EntityRegistry_AssignIdWithDefaultHealth(Newtonoid2d *entity);
+bool EntityRegistry_AssignIdWithDefaultHealth(Body2d *entity);
 
 // ============================================================================
 // Component Lifecycle Hooks
 // ============================================================================
 
 // Synchronise an entity's physical state (flags, velocity, sensor rules) when a component is attached.
-void EntityLifecycle_ApplyAttachedComponent(Newtonoid2d *entity, EntityComponentType type, const void *component_data);
+void EntityLifecycle_ApplyAttachedComponent(Body2d *entity, EntityComponentType type, const void *component_data);
 
 // Synchronise an entity's physical state (reverting flags, velocity, sensor rules) when a component is detached.
-void EntityLifecycle_ApplyDetachedComponent(Newtonoid2d *entity, EntityComponentType type);
+void EntityLifecycle_ApplyDetachedComponent(Body2d *entity, EntityComponentType type);
 
 // ============================================================================
 // Typed Component Accessors

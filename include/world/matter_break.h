@@ -2,8 +2,8 @@
 *
 MATTER BREAK MODULE
 *
-How a break takes matter off a grid of cells, shared by 3D matter bodies (world/matter_body.h) and 2D matter entities
-(world/matter_entity.h). It works on the cells alone, in the grid's own frame; what the pieces become in a world (new
+How a break takes matter off a grid of cells, shared by 3D matter bodies (world/matter_body3d.h) and 2D matter entities
+(world/matter_body2d.h). It works on the cells alone, in the grid's own frame; what the pieces become in a world (new
 bodies or entities, particles) is left to the caller's SINK, so both kinds of object break by exactly the same rules:
 *
 1. The HIT: every matter cell whose centre lies within the radius of the break's centre goes, its edge roughened
@@ -14,7 +14,7 @@ bodies or entities, particles) is left to the caller's SINK, so both kinds of ob
 3. The SURVIVORS are split into their face-connected islands: the largest stays in the grid (the parent), each other
    island of at least MATTER_MIN_BODY_CELLS cells is handed to the sink as a new object (no push), a smaller one flies
    off as particles.
-4. The REMOVED matter is cut into FRAGMENTS (world/matter_body.h: Fragmentation; `severity` makes them finer), laid out
+4. The REMOVED matter is cut into FRAGMENTS (world/matter_body3d.h: Fragmentation; `severity` makes them finer), laid out
    from `seed`: a fragment of fewer than MATTER_MIN_BODY_CELLS cells flies off as particles, a larger one is handed to
    the sink as a debris object (pushed by `kick`) while `max_debris` allows, else particles. Fragments are only cut until
    the debris objects and a world's MATTER_MAX_PARTICLES particles are spent; the rest of the removed matter is DUST,
@@ -84,7 +84,7 @@ Vector3d MatterBreak_AwayFrom(Vector3d point, Vector3d centre, Vector3d outward)
 // nearest it, searched within two cells; material 1 when none is that close. Decides a hit's removal radius (hardness,
 // brittleness) and the fragments' sizes and variation.
 const Substance *MatterBreak_StruckSubstance(const MatterGrid *grid, const MatterPalette *palette, Vector3d point);
-// ---- Steps both kinds' matter edits share (matter_entity.c and matter_body.c call them in the same order) ------------
+// ---- Steps both kinds' matter edits share (matter_body2d.c and matter_body3d.c call them in the same order) ------------
 // The cells of the matter object `id` that a break left it, to be trimmed and rebuilt from; NULL when it is gone since
 // (no matter component, or broken to nothing).
 MatterGrid *MatterBreak_GridToSettle(EntityId id);

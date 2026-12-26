@@ -53,7 +53,7 @@ typedef struct SleepWakeHost // The only window onto entities; the engine fills 
 {
     void *user;
     int (*sleeper_kind)(void *user, EntityId id);            // SleeperKind of the entity right now.
-    bool (*wake)(void *user, EntityId id, bool loud);        // Newtonoid_Wake (loud) or Newtonoid_WakeQuiet; true if it was asleep.
+    bool (*wake)(void *user, EntityId id, bool loud);        // Body2d_Wake (loud) or Body2d_WakeQuiet; true if it was asleep.
     void (*hold_sleep)(void *user, EntityId id);             // Clamp an AWAKE body's sleep timer one frame short of sleeping (NULL = no hold).
     bool (*still_adjacent)(void *user, EntityId a, EntityId b); // Bodies within a small margin of touching (NULL = never; wake as before).
 } SleepWakeHost;

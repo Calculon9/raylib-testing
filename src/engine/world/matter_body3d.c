@@ -3,7 +3,7 @@
 MATTER BODY MODULE (implementation)
 *
 **********************************************************************************************/
-#include "world/matter_body.h"
+#include "world/matter_body3d.h"
 #include <math.h>
 #include <stdlib.h> // qsort (the fragmentation's visiting order)
 #include "common/log.h"
@@ -73,7 +73,7 @@ static bool RemakeFromCells(Body3d *body, bool bake)
     return true;
 }
 
-bool MatterBody_Rebuild(Body3d *body)
+bool MatterBody3d_Rebuild(Body3d *body)
 {
     return RemakeFromCells(body, false);
 }
@@ -92,7 +92,7 @@ static bool BodyContains(void *context, Vector3d centre)
     return false;
 }
 
-bool MatterBody_Convert(EntityId id, float cell_size)
+bool MatterBody3d_Convert(EntityId id, float cell_size)
 {
     Body3d *body = World3d_GetBody(id, NULL);
     if (!body || EntityRegistry_GetMatter(id) || !isfinite(cell_size) || cell_size < MATTER_MIN_CELL_SIZE ||
@@ -121,7 +121,7 @@ bool MatterBody_Convert(EntityId id, float cell_size)
     }
     if (grid->solid_count > 0 && MatterPalette_IsValid(&matter.palette) && EntityRegistry_AttachMatter(id, &matter))
     {
-        if (MatterBody_Rebuild(body))
+        if (MatterBody3d_Rebuild(body))
         {
             if (had_mesh)
             {
@@ -140,7 +140,7 @@ bool MatterBody_Convert(EntityId id, float cell_size)
     return false;
 }
 
-int MatterBody_PaintAt(EntityId id, Vector3d point, Vector3d direction, float radius_cells, float depth_cells,
+int MatterBody3d_PaintAt(EntityId id, Vector3d point, Vector3d direction, float radius_cells, float depth_cells,
                        int material, bool surface_only)
 {
     Body3d *body = World3d_GetBody(id, NULL);
@@ -158,14 +158,14 @@ int MatterBody_PaintAt(EntityId id, Vector3d point, Vector3d direction, float ra
     const Vector3d centre = Quaternion_RotateVector(Quaternion_Conjugate(body->orientation),
                                                     VectorDiff_3d(VectorSum_3d(point, step), body->position));
     const int changed = MatterGrid_PaintSphere(grid, centre, radius_cells * grid->cell_size, material, surface_only);
-    if (changed > 0 && !MatterBody_Rebuild(body))
+    if (changed > 0 && !MatterBody3d_Rebuild(body))
     {
         LOG_WARN("MATTER: body %d could not be rebuilt after painting\n", id);
     }
     return changed;
 }
 
-void MatterBody_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip, float *out_bounce)
+void MatterBody3d_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip, float *out_bounce)
 {
     *out_grip = 1.0f;
     *out_bounce = 1.0f;
@@ -182,7 +182,7 @@ void MatterBody_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip, f
     *out_bounce = touched->bounce;
 }
 
-bool MatterBody_BakeToPieces(EntityId id)
+bool MatterBody3d_BakeToPieces(EntityId id)
 {
     Body3d *body = World3d_GetBody(id, NULL);
     const MatterComponent *matter = body ? EntityRegistry_GetMatter(id) : NULL;
@@ -200,7 +200,7 @@ bool MatterBody_BakeToPieces(EntityId id)
     return true;
 }
 
-bool MatterBody_SetCellSize(EntityId id, float cell_size)
+bool MatterBody3d_SetCellSize(EntityId id, float cell_size)
 {
     Body3d *body = World3d_GetBody(id, NULL);
     MatterComponent *matter = body ? EntityRegistry_GetMatter(id) : NULL;
@@ -220,7 +220,7 @@ bool MatterBody_SetCellSize(EntityId id, float cell_size)
     }
     // The new grid replaces the old in the component and the body is rebuilt; a refused rebuild puts the old one back.
     const MatterGridId previous = MatterBreak_SwapGrid(matter, resampled);
-    return MatterBreak_FinishSwap(matter, previous, resampled, MatterBody_Rebuild(body));
+    return MatterBreak_FinishSwap(matter, previous, resampled, MatterBody3d_Rebuild(body));
 }
 
 // ---- Destruction (the rules are world/matter_break.h's; this places the pieces as bodies and particles) ------------
@@ -255,7 +255,7 @@ static void EmitParticle(MatterDebrisStore *matter, const Body3d *parent, const 
 // Make a new matter body of the cells of grid `grid_id` (in the parent's body axes, as MatterGrid_Extract leaves them),
 // which it takes over. It copies the parent's pose, colours, flags (STATIC and PINNED cleared, so a piece cut from an
 // anchored body falls), friction and the rest, the substance, `break_count`, and `look` (the parent's MaterialComponent, or NULL). It
-// moves as the parent does at its own centre, plus `extra_velocity`. The collider and mass come from MatterBody_Rebuild.
+// moves as the parent does at its own centre, plus `extra_velocity`. The collider and mass come from MatterBody3d_Rebuild.
 // Returns the new id, or INVALID_ENTITY_ID (the grid still the caller's, nothing added) on failure. The world's bodies
 // grow, so Body3d pointers into it are stale afterwards.
 static EntityId SpawnFromCells(struct World3d *world, const Body3d *parent, const MatterPalette *palette,
@@ -297,7 +297,7 @@ static EntityId SpawnFromCells(struct World3d *world, const Body3d *parent, cons
     }
     const MatterComponent component = {.grid = grid_id, .palette = *palette, .break_count = break_count};
     Body3d *body = World3d_GetBody(id, NULL);
-    if (!body || !EntityRegistry_AttachMatter(id, &component) || !MatterBody_Rebuild(body))
+    if (!body || !EntityRegistry_AttachMatter(id, &component) || !MatterBody3d_Rebuild(body))
     {
         World3d_RemoveBody(id);
         return INVALID_ENTITY_ID;
@@ -359,7 +359,7 @@ typedef struct BodyBreakSaved
     Vector3d outward;
 } BodyBreakSaved;
 
-// Sink: keep the break's removed matter for the next frame (MatterBody_FinishPending) instead of cutting it up now.
+// Sink: keep the break's removed matter for the next frame (MatterBody3d_FinishPending) instead of cutting it up now.
 static bool BodyBreak_Defer(void *context, MatterGridId taken, const MatterFragmentJob *job)
 {
     const BodyBreak *b = (const BodyBreak *)context;
@@ -373,7 +373,7 @@ static bool BodyBreak_Defer(void *context, MatterGridId taken, const MatterFragm
     return MatterDebris_DeferFragments(b->world->matter, taken, job, &saved, sizeof saved);
 }
 
-void MatterBody_FinishPending(struct World3d *world)
+void MatterBody3d_FinishPending(struct World3d *world)
 {
     MatterDebrisStore *matter = world ? world->matter : NULL;
     MatterPendingFragments pending;
@@ -417,7 +417,7 @@ static void SettleAfterBreak(EntityId id)
         return; // Gone since (removed, or broken to nothing)
     }
     MatterGrid_Trim(grid);
-    if (!MatterBody_Rebuild(body))
+    if (!MatterBody3d_Rebuild(body))
     {
         LOG_WARN("MATTER: body %d could not be rebuilt after a break\n", id);
     }
@@ -430,7 +430,7 @@ static void SettleBody(void *context, EntityId id)
     SettleAfterBreak(id);
 }
 
-void MatterBody_RebuildPending(struct World3d *world)
+void MatterBody3d_RebuildPending(struct World3d *world)
 {
     MatterDebrisStore *store = world ? world->matter : NULL;
     if (store)
@@ -439,7 +439,7 @@ void MatterBody_RebuildPending(struct World3d *world)
     }
 }
 
-int MatterBody_RemoveInRadius(struct World3d *world, EntityId id, Vector3d centre, float radius, Vector3d outward, float kick,
+int MatterBody3d_RemoveInRadius(struct World3d *world, EntityId id, Vector3d centre, float radius, Vector3d outward, float kick,
                               float severity)
 {
     Body3d *body;
@@ -470,7 +470,7 @@ int MatterBody_RemoveInRadius(struct World3d *world, EntityId id, Vector3d centr
     // The break itself (world/matter_break.h), in the body's axes; its pieces become bodies and particles here.
     const BodyBreak context = {.world = world, .parent = &parent, .palette = &palette,
                                .break_count = break_count + 1u, .look = look, .centre = centre, .outward = outward};
-    // The removed matter's debris and particles are made next frame (BodyBreak_Defer, MatterBody_FinishPending).
+    // The removed matter's debris and particles are made next frame (BodyBreak_Defer, MatterBody3d_FinishPending).
     const MatterBreakSink sink = {.context = (void *)&context, .spawn = BodyBreak_Spawn, .particle = BodyBreak_Particle,
                                   .defer = BodyBreak_Defer};
     EntityId debris_ids[MATTER_MAX_DEBRIS_PER_BREAK]; // Registered with the world's ring once the parent is settled

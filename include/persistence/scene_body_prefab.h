@@ -12,7 +12,7 @@ prefabs. The record's "sid" is ignored (any value from 1 up).
 #include <stdbool.h>
 #include "cJSON.h"
 #include "entities/entity_id.h"
-#include "math/cvectors.h"
+#include "math/cvectors2d.h"
 #include "world/world.h"
 // Whether `body` is a valid body record (no live state is touched; the reason is logged when it is not).
 bool SceneBodyPrefab_Validate(const cJSON *body);

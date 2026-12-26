@@ -4,7 +4,7 @@
 #include "entities/ambience.h" // AmbienceComponent_AmbientLight
 #include "entities/sun.h"      // SunComponent, SceneLight_FromSun
 #include <math.h>              // fmaxf, atan2f, remainderf
-#include "physics/newtonoid.h"
+#include "physics/body2d.h"
 #include "common/common.h"      // PI
 #include "entities/extrusion.h" // ExtrusionComponent (a shadow caster's height)
 #include "entities/sprite.h"    // SpriteComponent_HasTexture (a sprite replaces the solid)
@@ -53,10 +53,10 @@ EntityId Lighting_FindSunWorldId(const Universe *universe, const World *world)
     FindSun(universe, world, &sun_world_id);
     return sun_world_id;
 }
-bool Lighting_IsLivePointLight(EntityId light_id, const LightComponent **out_light, const Newtonoid2d **out_entity)
+bool Lighting_IsLivePointLight(EntityId light_id, const LightComponent **out_light, const Body2d **out_entity)
 {
     const LightComponent *light = EntityRegistry_GetLight(light_id);
-    const Newtonoid2d *entity = EntityRegistry_GetEntity(light_id);
+    const Body2d *entity = EntityRegistry_GetEntity(light_id);
     bool live = light && light->intensity > 0.0f && entity &&
                 (entity->status_flags & ENTITY_STATUS_FLAG_ALIVE) &&
                 !EntityRegistry_HasComponent(light_id, ENTITY_COMPONENT_WORLD);
@@ -71,7 +71,7 @@ bool Lighting_IsLivePointLight(EntityId light_id, const LightComponent **out_lig
     return live;
 }
 
-float Lighting_PointLightHeight(const LightComponent *light, const Newtonoid2d *entity)
+float Lighting_PointLightHeight(const LightComponent *light, const Body2d *entity)
 {
     if (!light || !entity)
     {
@@ -108,7 +108,7 @@ static void CollectWorldPointLights(EntityId world_id, SceneLight *scene)
     for (int i = 0; i < light_count && scene->point_count < SCENE_MAX_POINT_LIGHTS; i++)
     {
         const LightComponent *light = NULL;
-        const Newtonoid2d *entity = NULL;
+        const Body2d *entity = NULL;
         // A 3D body's light shines from its centre, raised or lowered by its anchor (BASE: the bottom of its height,
         // MIDDLE: its centre, TOP: its top) and the height offset, as a 2D entity's does up its extrusion.
         World3d *body_world = NULL;
@@ -204,7 +204,7 @@ typedef struct ShadowCaster
 // Fill `out` with `entity` as a shadow caster for a light at `centre`, `height` up, with `radius`. False when it casts
 // none: not visible, not drawn as a solid, out of reach, its base above the light, or round the light and rising
 // above it.
-static bool ShadowCasterOf(const Newtonoid2d *entity, Vector2d centre, float height, float radius, ShadowCaster *out)
+static bool ShadowCasterOf(const Body2d *entity, Vector2d centre, float height, float radius, ShadowCaster *out)
 {
     const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
     if (!(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE) || !extrusion ||
@@ -223,7 +223,7 @@ static bool ShadowCasterOf(const Newtonoid2d *entity, Vector2d centre, float hei
     out->count = count > MAX_SHAPE_VERTICES ? MAX_SHAPE_VERTICES : count;
     out->base = entity->z;
     out->top = entity->z + extrusion->height;
-    Newtonoid_TransformVertices(entity, out->footprint, out->count);
+    Body2d_TransformVertices(entity, out->footprint, out->count);
     return !(out->top >= height && IsPointInPolygon(centre, out->footprint, ZERO_VECTOR_2D, out->count));
 }
 
@@ -260,14 +260,14 @@ static bool ShadowCasterOfBody(const Body3d *body, int piece, Vector2d centre, f
            !(out->top >= height && IsPointInPolygon(centre, out->footprint, ZERO_VECTOR_2D, out->count));
 }
 
-// The next shadow caster of `world` after `*cursor` (start it at 0): its solids (world->objects) first, then, in a 3D
+// The next shadow caster of `world` after `*cursor` (start it at 0): its solids (world->bodies) first, then, in a 3D
 // world, its bodies' pieces. False when there are no more.
 static bool NextShadowCaster(const World *world, int *cursor, Vector2d centre, float height, float radius,
                              ShadowCaster *out)
 {
     const World2d *world_2d = World_AsConst2d(world);
     const World3d *world_3d = World_AsConst3d(world);
-    const int entity_count = world_2d ? (int)world_2d->objects.count : 0;
+    const int entity_count = world_2d ? (int)world_2d->bodies.count : 0;
     // Past the entities the cursor walks every body's piece slots (BODY3D_MAX_PIECES each; unused ones cast nothing).
     const int body_count = world_3d ? World3d_BodyCount(world_3d) : 0;
     while (*cursor < entity_count + (body_count * BODY3D_MAX_PIECES))
@@ -275,7 +275,7 @@ static bool NextShadowCaster(const World *world, int *cursor, Vector2d centre, f
         int index = (*cursor)++;
         const int slot = index - entity_count;
         bool found = (index < entity_count)
-                         ? ShadowCasterOf(&((const Newtonoid2d *)world_2d->objects.items)[index], centre, height, radius, out)
+                         ? ShadowCasterOf(&((const Body2d *)world_2d->bodies.items)[index], centre, height, radius, out)
                          : ShadowCasterOfBody(&World3d_Bodies(world_3d)[slot / BODY3D_MAX_PIECES],
                                               slot % BODY3D_MAX_PIECES, centre, height, radius, out);
         if (found)

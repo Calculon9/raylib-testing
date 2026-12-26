@@ -1,6 +1,6 @@
 #ifndef LINE_RASTER_H
 #define LINE_RASTER_H
-#include "math/cvectors.h" // Vector2d
+#include "math/cvectors2d.h" // Vector2d
 
 // THE RULE FOR HOW WIDE A LINE IS DRAWN IN A LOW-RESOLUTION LAYER (every line goes through it: 2D lines, outlines, the
 // 3D view's lines and the lit solids' edges).
