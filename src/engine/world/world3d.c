@@ -1391,8 +1391,9 @@ static void CollidePieceWithCells(World3d *w, int other, const Body3dPiecePose *
 // other's grid (the TARGET) with direct lookups instead of box-against-box tests: each cell on its surface (a cell of one
 // of its collision boxes on a face the box leaves open) is a ball of half a cell at the cell's centre. Its centre is put
 // in the target's cells: when that cell holds matter, the ball is in by the distance out through the cell's nearest
-// open face plus its radius, along that face's direction; otherwise each face neighbour holding matter that is nearer
-// than the radius pushes it out along the face between them. The deepest such overlap is the sample's contact, keyed
+// open face plus its radius, along that face's direction; otherwise it is a ball against each cube of matter it can
+// reach (across a face, an edge or a corner), in by its radius less the distance to the cube's nearest point, along the
+// line from that point to its centre. The deepest such overlap is the sample's contact, keyed
 // by the sampler's cell (so it keeps its warm start). A ragged pile so costs a few lookups per surface cell rather than
 // thousands of solid tests; the pair's contacts are then cut to the contact limit like any matter pair's.
 
@@ -1405,7 +1406,9 @@ static Vector3d FaceDirection(int d)
 }
 
 // One sample of the sampler (a ball of `radius` at world-local `centre`) against the target's cells `grid` (body
-// `target`, axes `axes`): its overlap depth (0: none) and the target's outward normal there (world-local), into *out.
+// `target`, axes `axes`): its overlap depth (0: none) and the target's outward normal there (world-local, unit), into
+// *out_normal. A ball whose centre is in an empty cell is tested against every cube of matter its bounding box
+// reaches, by the cube's nearest point, so the cubes across an edge or a corner hold it as well as those across a face.
 static float SampleAgainstCells(const Body3d *target, Basis3d axes, const MatterGrid *grid, Vector3d centre, float radius,
                                 Vector3d *out_normal)
 {
@@ -1418,7 +1421,7 @@ static float SampleAgainstCells(const Body3d *target, Basis3d axes, const Matter
     const int c[3] = {(int)floorf(q[0]), (int)floorf(q[1]), (int)floorf(q[2])};
     const float r = radius / s; // The radius in the target's cells
     float best = 0.0f;
-    int best_face = -1;
+    Vector3d best_normal = {0.0f, 0.0f, 0.0f}; // In the target's axes, out of the matter toward the sample
     if (MatterGrid_IsSolid(grid, c[0], c[1], c[2]))
     {
         // Inside matter: out through the nearest face that leads to no matter.
@@ -1436,39 +1439,64 @@ static float SampleAgainstCells(const Body3d *target, Basis3d axes, const Matter
             if (distance < nearest)
             {
                 nearest = distance;
-                best_face = d;
+                best_normal = FaceDirection(d);
             }
         }
-        best = (best_face >= 0) ? nearest + r : 0.0f; // A cell buried on every side: other samples meet the surface
+        best = isfinite(nearest) ? nearest + r : 0.0f; // A cell buried on every side: other samples meet the surface
     }
     else
     {
-        // In an empty cell (or outside the grid): pushed out by each matter neighbour nearer than the radius.
-        for (int d = 0; d < MATTER_FACE_DIRECTIONS; d++)
+        // In an empty cell (or outside the grid): the ball against every cube of matter its box reaches, by the
+        // cube's nearest point to the centre. That takes in the cubes across an edge or a corner as well as those
+        // across a face, so a ball over the very edge of a ledge still rests on it (its normal then turns round the
+        // edge); over a flat surface the cube straight under it is the nearest, so the normal stays the face's.
+        int lo[3], hi[3];
+        for (int a = 0; a < 3; a++)
         {
-            const int a = d / 2, sign = (d % 2 == 0) ? 1 : -1;
-            int n[3] = {c[0], c[1], c[2]};
-            n[a] += sign;
-            if (!MatterGrid_IsSolid(grid, n[0], n[1], n[2]))
+            lo[a] = (int)floorf(q[a] - r);
+            hi[a] = (int)floorf(q[a] + r);
+        }
+        for (int z = lo[2]; z <= hi[2]; z++)
+        {
+            for (int y = lo[1]; y <= hi[1]; y++)
             {
-                continue;
-            }
-            const float distance = (sign > 0) ? ((float)(c[a] + 1) - q[a]) : (q[a] - (float)c[a]);
-            const float depth = r - distance;
-            if (depth > best)
-            {
-                best = depth;
-                best_face = d ^ 1; // The neighbour's face toward the sample looks the other way
+                for (int x = lo[0]; x <= hi[0]; x++)
+                {
+                    if (!MatterGrid_IsSolid(grid, x, y, z))
+                    {
+                        continue;
+                    }
+                    // The cube's nearest point: the centre clamped to it, axis by axis.
+                    const int cell[3] = {x, y, z};
+                    Vector3d away = {0.0f, 0.0f, 0.0f};
+                    float *components[3] = {&away.x, &away.y, &away.z};
+                    for (int a = 0; a < 3; a++)
+                    {
+                        const float nearest = fminf(fmaxf(q[a], (float)cell[a]), (float)(cell[a] + 1));
+                        *components[a] = q[a] - nearest;
+                    }
+                    const float distance = sqrtf(VectorDot_3d(away, away));
+                    const float depth = r - distance;
+                    if (depth <= best)
+                    {
+                        continue;
+                    }
+                    best = depth;
+                    // Out of the cube toward the centre (on the cube's surface exactly: from its middle).
+                    best_normal = (distance > 1e-6f)
+                                      ? VectorScale_3d(away, 1.0f / distance)
+                                      : VectorNormalize_3d((Vector3d){q[0] - ((float)x + 0.5f), q[1] - ((float)y + 0.5f),
+                                                                      q[2] - ((float)z + 0.5f)});
+                }
             }
         }
     }
-    if (best_face < 0 || best <= 0.0f)
+    if (best <= 0.0f)
     {
         return 0.0f;
     }
-    const Vector3d n = FaceDirection(best_face);
-    *out_normal = VectorSum_3d(VectorSum_3d(VectorScale_3d(axes.basis_u, n.x), VectorScale_3d(axes.basis_v, n.y)),
-                               VectorScale_3d(axes.basis_w, n.z));
+    *out_normal = VectorSum_3d(VectorSum_3d(VectorScale_3d(axes.basis_u, best_normal.x), VectorScale_3d(axes.basis_v, best_normal.y)),
+                               VectorScale_3d(axes.basis_w, best_normal.z));
     return best * s;
 }
 
