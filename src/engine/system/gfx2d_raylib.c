@@ -53,6 +53,7 @@ void Gfx_DrawLine(Vector2d start, Vector2d end, float width, ColourRgba colour)
     DrawLineEx(ToVector2(start), ToVector2(end), Gfx_LineWidthFor(width, start, end), ToColor(colour));
 }
 
+#define JOIN_SEGMENTS 8 // Triangles in a round join (a plain joined line's and a lit line's)
 void Gfx_DrawJoinedLine(Vector2d start, Vector2d end, float width, ColourRgba colour)
 {
     float drawn_width = Gfx_LineWidthFor(width, start, end); // The same width the line itself is drawn at
@@ -60,8 +61,11 @@ void Gfx_DrawJoinedLine(Vector2d start, Vector2d end, float width, ColourRgba co
     DrawLineEx(ToVector2(start), ToVector2(end), drawn_width, drawn_colour);
     if (drawn_width >= GFX_ROUND_JOIN_MIN_WIDTH)
     {
-        DrawCircleV(ToVector2(start), drawn_width * 0.5f, drawn_colour);
-        DrawCircleV(ToVector2(end), drawn_width * 0.5f, drawn_colour);
+        // The dots in JOIN_SEGMENTS triangles, as a lit line's joins are: a join is a few pixels across, so more
+        // cannot be seen, and raylib's DrawCircleV takes 36, which on an outline of many short edges (a matter
+        // piece's stepped hull) is most of the outline's cost.
+        DrawCircleSector(ToVector2(start), drawn_width * 0.5f, 0.0f, 360.0f, JOIN_SEGMENTS, drawn_colour);
+        DrawCircleSector(ToVector2(end), drawn_width * 0.5f, 0.0f, 360.0f, JOIN_SEGMENTS, drawn_colour);
     }
 }
 
@@ -280,7 +284,7 @@ void Gfx_ResumeClip(void)
 #define LIT_SOLID_VS_PATH SHADER_PATH("lit_solid.vs")
 #define LIT_SOLID_FS_PATH SHADER_PATH("lit_solid.fs")
 #define LIT_MAX_VERTICES 6144     // Buffered before a draw (a full buffer is drawn and refilled)
-#define LIT_CAP_SEGMENTS 8        // Triangles in a round join
+#define LIT_CAP_SEGMENTS JOIN_SEGMENTS // Triangles in a round join (as a plain joined line's)
 
 // One vertex as the shader reads it (vertexPosition, vertexTexCoord, vertexColor, vertexWorld, vertexNormal).
 typedef struct LitVertex
