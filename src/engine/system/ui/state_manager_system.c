@@ -2125,18 +2125,12 @@ static void StateManager_RegisterElements(UIElement *root)
         PanelShared_SetPrecision(StateManager_Find(root, s_float_ids[i]), 2);
     }
     // The MATTER card's float fields: the cell sizes need three decimals (0.01 is the smallest), the rest two.
-    static const struct
-    {
-        const char *id;
-        int precision;
-    } s_matter_float_ids[] = {{"sm_matter_cell_size", 3},   {"sm_matter_new_cell_size", 3}, {"sm_matter_density", 2},
-                              {"sm_matter_hardness", 2},    {"sm_matter_brittleness", 2},   {"sm_matter_cohesion", 2},
-                              {"sm_matter_melting_point", 2}, {"sm_matter_variation", 2}, {"sm_matter_look_variety", 2},
-                                                                 {"sm_matter_grip", 2}, {"sm_matter_bounce", 2}};
-    for (size_t i = 0; i < ARRAY_COUNT(s_matter_float_ids); i++)
-    {
-        PanelShared_SetPrecision(StateManager_Find(root, s_matter_float_ids[i].id), s_matter_float_ids[i].precision);
-    }
+    static const PanelPrecisionRow s_matter_float_ids[] = {
+        {"sm_matter_cell_size", 3}, {"sm_matter_new_cell_size", 3}, {"sm_matter_density", 2},
+        {"sm_matter_hardness", 2},  {"sm_matter_brittleness", 2},   {"sm_matter_cohesion", 2},
+        {"sm_matter_variation", 2}, {"sm_matter_look_variety", 2},  {"sm_matter_grip", 2},
+        {"sm_matter_bounce", 2}};
+    PanelShared_SetPrecisions(root, "StateManager", s_matter_float_ids, ARRAY_COUNT(s_matter_float_ids));
     static const char *const s_body_field_ids[STATE_MANAGER_BODY3D_FIELD_COUNT] = {
         "sm_body_size", "sm_body_angvel", "sm_body_rotation", "sm_mesh_path", "sm_mesh_scale", "sm_mesh_offset",
         "sm_mesh_tint", "sm_mesh_clip", "sm_mesh_speed", "sm_body_piece_size", "sm_body_piece_offset",
@@ -2178,14 +2172,7 @@ static void StateManager_RegisterElements(UIElement *root)
 
     // Launcher fields: dynamic query/write pairs (the launcher is re-resolved from the selection on
     // every call, and the writes validate), so the binding owns the displayed value.
-    static const struct
-    {
-        UIElement **tbox;
-        const char *id;
-        BindingValueType type;
-        int precision;
-        int key;
-    } s_launcher_fields[] = {
+    static const PanelFieldRow s_launcher_fields[] = {
         {&s_sm_ui.launcher_angle_tbox, "sm_launcher_angle", BIND_FLOAT, 3, LAUNCHER_FIELD_ANGLE},
         {&s_sm_ui.launcher_muzzle_tbox, "sm_launcher_muzzle", BIND_FLOAT, 2, LAUNCHER_FIELD_MUZZLE},
         {&s_sm_ui.launcher_cooldown_tbox, "sm_launcher_cooldown", BIND_FLOAT, 2, LAUNCHER_FIELD_COOLDOWN},
@@ -2197,36 +2184,17 @@ static void StateManager_RegisterElements(UIElement *root)
         {&s_sm_ui.launcher_target_tbox, "sm_launcher_target", BIND_INT, 0, LAUNCHER_FIELD_TARGET},
         {&s_sm_ui.launcher_elevation_tbox, "sm_launcher_elevation", BIND_FLOAT, 1, LAUNCHER_FIELD_ELEVATION},
     };
-    for (size_t i = 0; i < ARRAY_COUNT(s_launcher_fields); i++)
-    {
-        *s_launcher_fields[i].tbox = StateManager_Find(root, s_launcher_fields[i].id);
-        if (*s_launcher_fields[i].tbox)
-        {
-            BindTextboxDynamic(*s_launcher_fields[i].tbox, s_launcher_fields[i].type, s_launcher_fields[i].precision,
-                               StateManager_QueryLauncherField, StateManager_WriteLauncherField,
-                               s_launcher_fields[i].key);
-        }
-    }
+    PanelShared_BindDynamicFields(root, "StateManager", s_launcher_fields, ARRAY_COUNT(s_launcher_fields),
+                                  StateManager_QueryLauncherField, StateManager_WriteLauncherField);
 
-    // Sprite fields: vector2 query/write pairs over the selected object's sprite (size and offset).
-    s_sm_ui.sprite_size_tbox = StateManager_Find(root, "sm_sprite_size");
-    if (s_sm_ui.sprite_size_tbox)
-    {
-        BindTextboxDynamic(s_sm_ui.sprite_size_tbox, BIND_VECTOR2D, 2,
-                           StateManager_QuerySpriteField, StateManager_WriteSpriteField, SPRITE_FIELD_SIZE);
-    }
-    s_sm_ui.sprite_offset_tbox = StateManager_Find(root, "sm_sprite_offset");
-    if (s_sm_ui.sprite_offset_tbox)
-    {
-        BindTextboxDynamic(s_sm_ui.sprite_offset_tbox, BIND_VECTOR2D, 2,
-                           StateManager_QuerySpriteField, StateManager_WriteSpriteField, SPRITE_FIELD_OFFSET);
-    }
-    s_sm_ui.sprite_texture_tbox = StateManager_Find(root, "sm_sprite_texture");
-    if (s_sm_ui.sprite_texture_tbox)
-    {
-        BindTextboxDynamic(s_sm_ui.sprite_texture_tbox, BIND_STRING, 0,
-                           StateManager_QuerySpriteField, StateManager_WriteSpriteField, SPRITE_FIELD_TEXTURE);
-    }
+    // Sprite fields: query/write pairs over the selected object's sprite (size and offset are vector2).
+    static const PanelFieldRow s_sprite_fields[] = {
+        {&s_sm_ui.sprite_size_tbox, "sm_sprite_size", BIND_VECTOR2D, 2, SPRITE_FIELD_SIZE},
+        {&s_sm_ui.sprite_offset_tbox, "sm_sprite_offset", BIND_VECTOR2D, 2, SPRITE_FIELD_OFFSET},
+        {&s_sm_ui.sprite_texture_tbox, "sm_sprite_texture", BIND_STRING, 0, SPRITE_FIELD_TEXTURE},
+    };
+    PanelShared_BindDynamicFields(root, "StateManager", s_sprite_fields, ARRAY_COUNT(s_sprite_fields),
+                                  StateManager_QuerySpriteField, StateManager_WriteSpriteField);
 
     // Material slots: per slot, three dynamic fields, five chips and a REMOVE button, all keyed MAT_KEY(slot, item).
     for (int slot = 0; slot < MATERIAL_MAX_SLOTS; slot++)
@@ -2311,28 +2279,13 @@ static void StateManager_RegisterElements(UIElement *root)
     ComponentCards_BindLight(root, "StateManager", "sm_light_", ComponentCards_AddTarget(StateManager_CardTarget),
                              s_sm_ui.light_fields);
     // Extrusion fields: query/write pairs over the selected object's extrusion (height, top scale, segments).
-    static const struct
-    {
-        UIElement **tbox;
-        const char *id;
-        BindingValueType type;
-        int precision;
-        int key;
-    } s_extrusion_fields[] = {
+    static const PanelFieldRow s_extrusion_fields[] = {
         {&s_sm_ui.extrusion_height_tbox, "sm_extrusion_height", BIND_FLOAT, 2, EXTRUSION_FIELD_HEIGHT},
         {&s_sm_ui.extrusion_top_scale_tbox, "sm_extrusion_top_scale", BIND_FLOAT, 2, EXTRUSION_FIELD_TOP_SCALE},
         {&s_sm_ui.extrusion_segments_tbox, "sm_extrusion_segments", BIND_INT, 0, EXTRUSION_FIELD_SEGMENTS},
     };
-    for (size_t i = 0; i < ARRAY_COUNT(s_extrusion_fields); i++)
-    {
-        *s_extrusion_fields[i].tbox = StateManager_Find(root, s_extrusion_fields[i].id);
-        if (*s_extrusion_fields[i].tbox)
-        {
-            BindTextboxDynamic(*s_extrusion_fields[i].tbox, s_extrusion_fields[i].type, s_extrusion_fields[i].precision,
-                               StateManager_QueryExtrusionField, StateManager_WriteExtrusionField,
-                               s_extrusion_fields[i].key);
-        }
-    }
+    PanelShared_BindDynamicFields(root, "StateManager", s_extrusion_fields, ARRAY_COUNT(s_extrusion_fields),
+                                  StateManager_QueryExtrusionField, StateManager_WriteExtrusionField);
 
     // Profile chips: the profile rides in interaction_user_data and keys the query, like the aim-mode chips.
     static const struct
@@ -2543,22 +2496,15 @@ static void StateManager_RegisterElements(UIElement *root)
     // selected object's portal->cooldown_frames. The target is reached via the selection ->
     // attached portal (can go stale), so a dynamic query/write pair is used rather than an
     // address binding. The binding owns the displayed value, so the per-frame refresh never blits it.
-    s_sm_ui.comp_portal_cooldown_tbox = StateManager_Find(root, "sm_portal_cooldown");
-    if (s_sm_ui.comp_portal_cooldown_tbox)
-    {
-        BindTextboxDynamic(s_sm_ui.comp_portal_cooldown_tbox, BIND_INT, 0,
-                           StateManager_QueryPortalField, StateManager_WritePortalField, PORTAL_FIELD_COOLDOWN);
-    }
-
     // Portal Dest. is EDITABLE (io="safe"): same dynamic query/write pattern as cooldown. The
     // query reads portal->portal_destination_id and the write commits the entered entity id to
     // the selected object's portal. Binding-owned display, so no String64 and no refresh blit.
-    s_sm_ui.comp_portal_target_tbox = StateManager_Find(root, "sm_portal_target_id");
-    if (s_sm_ui.comp_portal_target_tbox)
-    {
-        BindTextboxDynamic(s_sm_ui.comp_portal_target_tbox, BIND_INT, 0,
-                           StateManager_QueryPortalField, StateManager_WritePortalField, PORTAL_FIELD_DESTINATION);
-    }
+    static const PanelFieldRow s_portal_fields[] = {
+        {&s_sm_ui.comp_portal_cooldown_tbox, "sm_portal_cooldown", BIND_INT, 0, PORTAL_FIELD_COOLDOWN},
+        {&s_sm_ui.comp_portal_target_tbox, "sm_portal_target_id", BIND_INT, 0, PORTAL_FIELD_DESTINATION},
+    };
+    PanelShared_BindDynamicFields(root, "StateManager", s_portal_fields, ARRAY_COUNT(s_portal_fields),
+                                  StateManager_QueryPortalField, StateManager_WritePortalField);
     s_sm_ui.comp_portal_entrant_roles_tbox = StateManager_Find(root, "sm_portal_roles");
     if (s_sm_ui.comp_portal_entrant_roles_tbox)
     {

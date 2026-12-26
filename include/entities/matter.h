@@ -72,4 +72,8 @@ bool MatterPalette_IsValid(const MatterPalette *palette);
 bool Matter_MassProperties(const MatterGrid *grid, const MatterPalette *palette, MatterMass *out);
 // Whether the component names a grid that exists and holds a valid palette.
 bool MatterComponent_IsValid(const MatterComponent *component);
+// The component for a body or entity just converted to the cells of grid `id`: one material, the default substance with
+// the density that keeps `mass` over the grid's cells (a massless, static object, or a grid with no matter, keeps the
+// default density). Shared by the 3D and 2D conversions.
+MatterComponent MatterComponent_ForGrid(MatterGridId id, const MatterGrid *grid, float mass);
 #endif

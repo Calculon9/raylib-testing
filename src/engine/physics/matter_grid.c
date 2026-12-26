@@ -917,6 +917,63 @@ MatterGridId MatterGrid_Resample(const MatterGrid *grid, float new_size)
     return id;
 }
 
+MatterGridId MatterGrid_FromRegion(Vector3d low, Vector3d high, float cell_size, bool flat,
+                                   bool (*contains)(void *context, Vector3d centre), void *context)
+{
+    // The lattice: from the minimum corner, whole cells to cover the box (the tolerance keeps an exact multiple from
+    // gaining a cell), one cell deep when flat.
+    const float extent[3] = {high.x - low.x, high.y - low.y, high.z - low.z};
+    int dim[3];
+    for (int axis = 0; axis < 3; axis++)
+    {
+        dim[axis] = (int)fmaxf(1.0f, ceilf((extent[axis] / cell_size) - MATTER_CEIL_TOLERANCE));
+    }
+    if (flat)
+    {
+        dim[2] = 1;
+    }
+    if ((long long)dim[0] * dim[1] * dim[2] > MATTER_MAX_CELLS)
+    {
+        if (flat)
+        {
+            LOG_WARN("MATTER: %d x %d cells at size %.3f is over the limit of %d; choose a larger cell size\n", dim[0],
+                     dim[1], cell_size, MATTER_MAX_CELLS);
+        }
+        else
+        {
+            LOG_WARN("MATTER: %d x %d x %d cells at size %.3f is over the limit of %d; choose a larger cell size\n",
+                     dim[0], dim[1], dim[2], cell_size, MATTER_MAX_CELLS);
+        }
+        return MATTER_NO_GRID;
+    }
+    const MatterGridId id = MatterGrid_Create(dim[0], dim[1], dim[2], cell_size, low);
+    MatterGrid *grid = MatterGrid_Get(id);
+    if (!grid)
+    {
+        return MATTER_NO_GRID;
+    }
+    // A cell holds matter when the caller's test is true at its centre.
+    for (int z = 0; z < dim[2]; z++)
+    {
+        for (int y = 0; y < dim[1]; y++)
+        {
+            for (int x = 0; x < dim[0]; x++)
+            {
+                const Vector3d centre = {low.x + (cell_size * ((float)x + 0.5f)), low.y + (cell_size * ((float)y + 0.5f)),
+                                         low.z + (cell_size * ((float)z + 0.5f))};
+                if (contains(context, centre))
+                {
+                    MatterGrid_Set(grid, x, y, z, true);
+                }
+            }
+        }
+    }
+    // Shrink the lattice to the cells that hold matter now (the box's edge layers can be empty when their centres fall
+    // just outside the shape), so the first break does not pay for trimming the whole grid.
+    MatterGrid_Trim(grid);
+    return id;
+}
+
 // Whether every cell of the box lo .. hi (inclusive) with axis `axis` set to `layer` is matter not yet boxed (the slab a
 // growing box would take in next along that axis).
 static bool SlabRemains(const MatterGrid *grid, const unsigned char *remaining, const int lo[3], const int hi[3],

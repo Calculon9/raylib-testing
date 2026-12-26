@@ -58,23 +58,12 @@ typedef struct SceneBody3dRecord
 // Writing
 //----------------------------------------------------------------------------------
 
-// [x,y,z].
-static void WriteVec3(SceneWriteCtx *ctx, Vector3d v)
-{
-    SceneWrite_Printf(ctx, "[");
-    SceneWrite_Float(ctx, v.x);
-    SceneWrite_Printf(ctx, ",");
-    SceneWrite_Float(ctx, v.y);
-    SceneWrite_Printf(ctx, ",");
-    SceneWrite_Float(ctx, v.z);
-    SceneWrite_Printf(ctx, "]");
-}
 
 // A piece's shape keys: "shape", "half" and, for a hull, "hull" (its footprint), each after a comma unless `first`.
 static void WriteShape(SceneWriteCtx *ctx, const Body3dPiece *piece, bool first)
 {
     SceneWrite_Printf(ctx, "%s\"shape\":\"%s\",\"half\":", first ? "" : ",", s_shape_names[piece->shape]);
-    WriteVec3(ctx, piece->half_extents);
+    SceneWrite_Vec3(ctx, piece->half_extents);
     if (piece->shape == BODY3D_SHAPE_HULL)
     {
         SceneWrite_Printf(ctx, ",\"hull\":[");
@@ -93,7 +82,7 @@ static void WriteShape(SceneWriteCtx *ctx, const Body3dPiece *piece, bool first)
         for (int i = 0; convex && i < convex->point_count; i++)
         {
             SceneWrite_Printf(ctx, i == 0 ? "" : ",");
-            WriteVec3(ctx, convex->points[i]);
+            SceneWrite_Vec3(ctx, convex->points[i]);
         }
         SceneWrite_Printf(ctx, "]");
     }
@@ -145,7 +134,7 @@ static void WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
             SceneWrite_Printf(ctx, i == 0 ? "{" : ",{");
             WriteShape(ctx, &body->pieces[i], true);
             SceneWrite_Printf(ctx, ",\"offset\":");
-            WriteVec3(ctx, body->pieces[i].offset);
+            SceneWrite_Vec3(ctx, body->pieces[i].offset);
             SceneWrite_Printf(ctx, ",\"rot\":");
             WriteQuaternion(ctx, body->pieces[i].orientation);
             if (body->pieces[i].follows_segment)
@@ -157,7 +146,7 @@ static void WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
         SceneWrite_Printf(ctx, "]");
     }
     SceneWrite_Printf(ctx, ",\"pos\":");
-    WriteVec3(ctx, body->position);
+    SceneWrite_Vec3(ctx, body->position);
     SceneWrite_Printf(ctx, ",\"rot\":[");
     SceneWrite_Float(ctx, body->orientation.x);
     SceneWrite_Printf(ctx, ",");
@@ -167,9 +156,9 @@ static void WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
     SceneWrite_Printf(ctx, ",");
     SceneWrite_Float(ctx, body->orientation.w);
     SceneWrite_Printf(ctx, "],\"vel\":");
-    WriteVec3(ctx, body->linear_velocity);
+    SceneWrite_Vec3(ctx, body->linear_velocity);
     SceneWrite_Printf(ctx, ",\"spin\":");
-    WriteVec3(ctx, body->angular_velocity);
+    SceneWrite_Vec3(ctx, body->angular_velocity);
     // A matter body's mass is derived from its cells; only "static" (0) is saved, since a missing mass loads as dynamic.
     if (!matter || body->mass == 0.0f)
     {
@@ -274,23 +263,6 @@ static bool ReadFloats(const cJSON *array, float *out, int count)
     return true;
 }
 
-// A [x,y,z] member; absent -> fallback.
-static bool ReadVec3(const cJSON *json, const char *key, Vector3d *out, Vector3d fallback)
-{
-    const cJSON *item = SceneJson_Item(json, key);
-    if (!item)
-    {
-        *out = fallback;
-        return true;
-    }
-    float v[3];
-    if (!ReadFloats(item, v, 3))
-    {
-        return false;
-    }
-    *out = (Vector3d){v[0], v[1], v[2]};
-    return true;
-}
 
 // Read the "hull" footprint of `json` (3 .. BODY3D_MAX_HULL_POINTS corners). False (with ctx->error set) when invalid.
 static bool ReadHull(SceneLoadCtx *ctx, const cJSON *json, int sid, int *out_count, Vector2d *out_points)
@@ -312,29 +284,17 @@ static bool ReadHull(SceneLoadCtx *ctx, const cJSON *json, int sid, int *out_cou
     return true;
 }
 
-// The index of the shape named `name` (s_shape_names), or -1.
-static int ShapeIndexOf(const char *name)
-{
-    for (int i = 0; name && i < BODY3D_SHAPE_COUNT; i++)
-    {
-        if (strcmp(name, s_shape_names[i]) == 0)
-        {
-            return i;
-        }
-    }
-    return -1;
-}
 
 // Parse one piece object of a body's "pieces": its shape keys, "offset" and "rot" (a rotation). False (with ctx->error
 // set) when malformed; the sizes themselves are checked by Body3d_Make with the rest of the body.
 static bool ParsePiece(SceneLoadCtx *ctx, const cJSON *json, int sid, Body3dPiece *out)
 {
     *out = (Body3dPiece){.orientation = IDENTITY_QUATERNION};
-    const int shape = cJSON_IsObject(json) ? ShapeIndexOf(SceneJson_String(json, "shape")) : -1;
+    const int shape = cJSON_IsObject(json) ? SceneJson_EnumIndex(SceneJson_String(json, "shape"), s_shape_names, BODY3D_SHAPE_COUNT) : -1;
     float rot[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     const cJSON *rot_item = SceneJson_Item(json, "rot");
-    if (shape < 0 || !ReadVec3(json, "half", &out->half_extents, ZERO_VECTOR_3D) ||
-        !ReadVec3(json, "offset", &out->offset, ZERO_VECTOR_3D) || (rot_item && !ReadFloats(rot_item, rot, 4)))
+    if (shape < 0 || !SceneJson_Vec3(json, "half", &out->half_extents, ZERO_VECTOR_3D) ||
+        !SceneJson_Vec3(json, "offset", &out->offset, ZERO_VECTOR_3D) || (rot_item && !ReadFloats(rot_item, rot, 4)))
     {
         return SceneLoad_Fail(ctx, "3d body %d has an invalid piece", sid);
     }
@@ -395,11 +355,7 @@ static bool ParseBody(SceneLoadCtx *ctx, const cJSON *json, SceneBody3dRecord *o
     }
     Body3dParams *p = &out->params;
     const char *shape = SceneJson_String(json, "shape");
-    int shape_index = -1;
-    for (int i = 0; shape && i < BODY3D_SHAPE_COUNT; i++)
-    {
-        shape_index = (strcmp(shape, s_shape_names[i]) == 0) ? i : shape_index;
-    }
+    int shape_index = SceneJson_EnumIndex(shape, s_shape_names, BODY3D_SHAPE_COUNT);
     // A missing shape is allowed only for a matter body (checked once its components are parsed, below): a unit box
     // stands in for the Body3d_Make check and until MatterBody_Rebuild derives the real collider.
     const cJSON *components_json = SceneJson_Item(json, "components");
@@ -414,10 +370,10 @@ static bool ParseBody(SceneLoadCtx *ctx, const cJSON *json, SceneBody3dRecord *o
     float rot[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     const cJSON *rot_item = SceneJson_Item(json, "rot");
     bool sensor = false;
-    if (!ReadVec3(json, "half", &p->half_extents, out->shapeless ? p->half_extents : ZERO_VECTOR_3D) ||
-        !ReadVec3(json, "pos", &p->position, ZERO_VECTOR_3D) ||
-        !ReadVec3(json, "vel", &p->linear_velocity, ZERO_VECTOR_3D) ||
-        !ReadVec3(json, "spin", &p->angular_velocity, ZERO_VECTOR_3D) || (rot_item && !ReadFloats(rot_item, rot, 4)) ||
+    if (!SceneJson_Vec3(json, "half", &p->half_extents, out->shapeless ? p->half_extents : ZERO_VECTOR_3D) ||
+        !SceneJson_Vec3(json, "pos", &p->position, ZERO_VECTOR_3D) ||
+        !SceneJson_Vec3(json, "vel", &p->linear_velocity, ZERO_VECTOR_3D) ||
+        !SceneJson_Vec3(json, "spin", &p->angular_velocity, ZERO_VECTOR_3D) || (rot_item && !ReadFloats(rot_item, rot, 4)) ||
         !SceneJson_Float(json, "mass", &p->mass, 1.0f) || !SceneJson_Float(json, "restitution", &p->restitution, 0.3f) ||
         !SceneJson_Float(json, "friction", &p->friction, 0.5f) || !SceneJson_Bool(json, "sensor", &sensor, false) ||
         !SceneJson_Bool(json, "asleep", &out->asleep, false) ||

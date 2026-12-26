@@ -13,18 +13,6 @@ Reads and writes the optional "pieces" list of a 2D entity (see persistence/coll
 #include "persistence/scene_json.h"
 // The saved name of each piece shape (Piece2dShape order).
 static const char *const s_shape_names[PIECE2D_SHAPE_COUNT] = {"box", "circle", "polygon"};
-// The index of the shape named `name`, or -1.
-static int ShapeIndexOf(const char *name)
-{
-    for (int i = 0; name && i < PIECE2D_SHAPE_COUNT; i++)
-    {
-        if (strcmp(name, s_shape_names[i]) == 0)
-        {
-            return i;
-        }
-    }
-    return -1;
-}
 // The "half" a piece is saved with: a circle writes its radius once (in both slots), a box its two half-extents. A
 // polygon's half is derived from its points, so it is not saved.
 static bool SavesHalf(const Piece2d *piece)
@@ -122,7 +110,7 @@ void Collider2dJson_AddToObject(cJSON *object, const Collider2d *collider)
 static bool ParsePiece(const cJSON *json, Piece2d *out, Vector2d *points, int *point_count)
 {
     *out = (Piece2d){0};
-    const int shape = cJSON_IsObject(json) ? ShapeIndexOf(SceneJson_String(json, "shape")) : -1;
+    const int shape = cJSON_IsObject(json) ? SceneJson_EnumIndex(SceneJson_String(json, "shape"), s_shape_names, PIECE2D_SHAPE_COUNT) : -1;
     if (shape < 0 || !SceneJson_Vec2(json, "offset", &out->offset, ZERO_VECTOR_2D) ||
         !SceneJson_Float(json, "rot", &out->angle, 0.0f))
     {

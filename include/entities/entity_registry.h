@@ -110,188 +110,50 @@ void EntityLifecycle_ApplyAttachedComponent(Newtonoid2d *entity, EntityComponent
 void EntityLifecycle_ApplyDetachedComponent(Newtonoid2d *entity, EntityComponentType type);
 
 // ============================================================================
-// Component Accessors - Rotor Component
+// Typed Component Accessors
 // ============================================================================
 
-// Attach a RotorComponent to an EntityId. Returns false if entity already has a component.
-bool EntityRegistry_AttachRotor(EntityId entity_id, const RotorComponent *rotor);
+// Declares the three typed wrappers of one component type (they forward to the generic table-driven code in
+// entity_registry.c, so callers keep type checking without a cast):
+//   bool  EntityRegistry_Attach<Name>(EntityId, const <Type> *)  Attach a copy. False if the id is inactive, the data is
+//                                                               NULL or invalid, or the type is already attached (or
+//                                                               excluded: see the notes below).
+//   <Type> *EntityRegistry_Get<Name>(EntityId)                  The attached component, or NULL. The pointer is
+//                                                               invalidated by any attach or remove of this type.
+//   bool  EntityRegistry_Remove<Name>(EntityId)                 Remove it (running the type's detach hook). False if
+//                                                               none was attached.
+// Component lifecycle: Rotor, Gear, Portal and Health also sync the owning entity's flags (EntityLifecycle_*; a 3D
+// body takes Portal and Health through World3d_Apply*Component). Mesh and Matter exclude one another on a body. A
+// Matter removal does not free its grid: the caller releases it, or the grid store's collection does. Ambience and Sun
+// belong to a world's id, Mesh and Matter to a 3D body's (see EntityComponent_AppliesTo).
+#define ENTITY_REGISTRY_DECLARE_ACCESSORS(Name, Type)                          \
+    bool EntityRegistry_Attach##Name(EntityId entity_id, const Type *component); \
+    Type *EntityRegistry_Get##Name(EntityId entity_id);                          \
+    bool EntityRegistry_Remove##Name(EntityId entity_id);
 
-// Retrieve the RotorComponent attached to an EntityId, or NULL if not attached.
-RotorComponent *EntityRegistry_GetRotor(EntityId entity_id);
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Rotor, RotorComponent)
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Gear, GearComponent)
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Portal, PortalComponent)
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Relation, RelationComponent)
+ENTITY_REGISTRY_DECLARE_ACCESSORS(World, WorldComponent) // A presence tag marking the id as a world node
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Health, HealthComponent)
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Sprite, SpriteComponent)
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Extrusion, ExtrusionComponent)
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Light, LightComponent)
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Material, MaterialComponent)
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Ambience, AmbienceComponent)
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Sun, SunComponent)
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Mesh, MeshComponent)
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Matter, MatterComponent)
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Damage, DamageComponent)
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Projectile, ProjectileComponent)
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Launcher, LauncherComponent)
 
-// Remove the RotorComponent from an EntityId. Returns false if no rotor was attached.
-bool EntityRegistry_RemoveRotor(EntityId entity_id);
-
-// ============================================================================
-// Component Accessors - Gear Component
-// ============================================================================
-
-// Attach a GearComponent to an EntityId. Returns false if entity already has a component.
-bool EntityRegistry_AttachGear(EntityId entity_id, const GearComponent *gear);
-
-// Retrieve the GearComponent attached to an EntityId, or NULL if not attached.
-GearComponent *EntityRegistry_GetGear(EntityId entity_id);
-
-// Remove the GearComponent from an EntityId. Returns false if no gear was attached.
-bool EntityRegistry_RemoveGear(EntityId entity_id);
-
-// ============================================================================
-// Component Accessors - Portal Component
-// ============================================================================
-
-// Attach a PortalComponent to an EntityId. Returns false if entity already has a component.
-bool EntityRegistry_AttachPortal(EntityId entity_id, const PortalComponent *portal);
-
-// Retrieve the PortalComponent attached to an EntityId, or NULL if not attached.
-PortalComponent *EntityRegistry_GetPortal(EntityId entity_id);
-
-// Remove the PortalComponent from an EntityId. Returns false if no portal was attached.
-bool EntityRegistry_RemovePortal(EntityId entity_id);
-
-// ============================================================================
-// Component Accessors - Relation Component
-// ============================================================================
-
-// Attach a RelationComponent to an EntityId. Returns false if entity already has a component.
-bool EntityRegistry_AttachRelation(EntityId entity_id, const RelationComponent *relation);
-
-// Retrieve the RelationComponent attached to an EntityId, or NULL if not attached.
-RelationComponent *EntityRegistry_GetRelation(EntityId entity_id);
-
-// Remove the RelationComponent from an EntityId. Returns false if no relation was attached.
-bool EntityRegistry_RemoveRelation(EntityId entity_id);
-
-// ============================================================================
-// Component Accessors - World Component
-// ============================================================================
-
-// Attach a WorldComponent (presence tag) to an EntityId. Returns false if already attached.
-bool EntityRegistry_AttachWorld(EntityId entity_id, const WorldComponent *world);
-
-// Retrieve the WorldComponent attached to an EntityId, or NULL if not attached.
-WorldComponent *EntityRegistry_GetWorld(EntityId entity_id);
-
-// Remove the WorldComponent from an EntityId. Returns false if none was attached.
-bool EntityRegistry_RemoveWorld(EntityId entity_id);
-
-// ============================================================================
-// Component Accessors - Health Component
-// ============================================================================
-
-// Attach a HealthComponent to an EntityId. Returns false if invalid or already attached.
-bool EntityRegistry_AttachHealth(EntityId entity_id, const HealthComponent *health);
-
-// Retrieve the HealthComponent attached to an EntityId, or NULL if not attached.
-HealthComponent *EntityRegistry_GetHealth(EntityId entity_id);
-
-// Remove the HealthComponent from an EntityId. Returns false if none was attached.
-bool EntityRegistry_RemoveHealth(EntityId entity_id);
-
-// Attach a SpriteComponent to an EntityId. Returns false if invalid or already attached.
-bool EntityRegistry_AttachSprite(EntityId entity_id, const SpriteComponent *sprite);
-
-// Retrieve the SpriteComponent attached to an EntityId, or NULL if not attached.
-SpriteComponent *EntityRegistry_GetSprite(EntityId entity_id);
-
-// Remove the SpriteComponent from an EntityId. Returns false if none was attached.
-bool EntityRegistry_RemoveSprite(EntityId entity_id);
-
-// Attach an ExtrusionComponent to an EntityId. Returns false if invalid or already attached.
-bool EntityRegistry_AttachExtrusion(EntityId entity_id, const ExtrusionComponent *extrusion);
-
-// Retrieve the ExtrusionComponent attached to an EntityId, or NULL if not attached.
-ExtrusionComponent *EntityRegistry_GetExtrusion(EntityId entity_id);
-
-// Remove the ExtrusionComponent from an EntityId. Returns false if none was attached.
-bool EntityRegistry_RemoveExtrusion(EntityId entity_id);
-
-// Attach a LightComponent to an EntityId. Returns false if invalid or already attached.
-bool EntityRegistry_AttachLight(EntityId entity_id, const LightComponent *light);
-
-// Retrieve the LightComponent attached to an EntityId, or NULL if not attached.
-LightComponent *EntityRegistry_GetLight(EntityId entity_id);
-
-// Remove the LightComponent from an EntityId. Returns false if none was attached.
-bool EntityRegistry_RemoveLight(EntityId entity_id);
-
-// Attach a MaterialComponent to an EntityId. Returns false if invalid or already attached.
-bool EntityRegistry_AttachMaterial(EntityId entity_id, const MaterialComponent *material);
-
-// Retrieve the MaterialComponent attached to an EntityId, or NULL if not attached.
-MaterialComponent *EntityRegistry_GetMaterial(EntityId entity_id);
-
-// Remove the MaterialComponent from an EntityId. Returns false if none was attached.
-bool EntityRegistry_RemoveMaterial(EntityId entity_id);
-
-// Attach an AmbienceComponent to an EntityId (a world's id: see EntityComponent_AppliesTo). Returns false if invalid or
-// already attached.
-bool EntityRegistry_AttachAmbience(EntityId entity_id, const AmbienceComponent *ambience);
-
-// Retrieve the AmbienceComponent attached to an EntityId, or NULL if not attached.
-AmbienceComponent *EntityRegistry_GetAmbience(EntityId entity_id);
-
-// Remove the AmbienceComponent from an EntityId. Returns false if none was attached.
-bool EntityRegistry_RemoveAmbience(EntityId entity_id);
-
-// Attach a SunComponent to an EntityId (a world's id: see EntityComponent_AppliesTo). Returns false if invalid or
-// already attached.
-bool EntityRegistry_AttachSun(EntityId entity_id, const SunComponent *sun);
-
-// Retrieve the SunComponent attached to an EntityId, or NULL if not attached.
-SunComponent *EntityRegistry_GetSun(EntityId entity_id);
-
-// Remove the SunComponent from an EntityId. Returns false if none was attached.
-bool EntityRegistry_RemoveSun(EntityId entity_id);
-// Attach a MeshComponent to an EntityId (a 3D body's id: see EntityComponent_AppliesTo). Returns false if invalid or
-// already attached.
-bool EntityRegistry_AttachMesh(EntityId entity_id, const MeshComponent *mesh);
-
-// Retrieve the MeshComponent attached to an EntityId, or NULL if not attached.
-MeshComponent *EntityRegistry_GetMesh(EntityId entity_id);
-
-// Remove the MeshComponent from an EntityId. Returns false if none was attached.
-bool EntityRegistry_RemoveMesh(EntityId entity_id);
-// Attach a MatterComponent to an EntityId (a 3D body's id). Returns false if invalid, already attached, or the body has a
-// mesh (and EntityRegistry_AttachMesh refuses a body that has this).
-bool EntityRegistry_AttachMatter(EntityId entity_id, const MatterComponent *matter);
-// Retrieve the MatterComponent attached to an EntityId, or NULL if not attached.
-MatterComponent *EntityRegistry_GetMatter(EntityId entity_id);
-// Remove the MatterComponent from an EntityId. Returns false if none was attached. Its grid is left to the caller or the
-// grid store's collection.
-bool EntityRegistry_RemoveMatter(EntityId entity_id);
 // Mark the grid of every matter component as held (between MatterGrid_BeginCollect and MatterGrid_EndCollect).
 void EntityRegistry_MarkMatterGrids(void);
 
 // Copy the ids of every entity carrying a light into out_ids (up to capacity); returns the total count, which can exceed
 // capacity. Used to find the light that applies to a world.
 int EntityRegistry_GetLightEntities(EntityId *out_ids, int capacity);
-
-// Attach a DamageComponent to an EntityId. Returns false if invalid or already attached.
-bool EntityRegistry_AttachDamage(EntityId entity_id, const DamageComponent *damage);
-
-// Retrieve the DamageComponent attached to an EntityId, or NULL if not attached.
-DamageComponent *EntityRegistry_GetDamage(EntityId entity_id);
-
-// Remove the DamageComponent from an EntityId. Returns false if none was attached.
-bool EntityRegistry_RemoveDamage(EntityId entity_id);
-
-// Attach a ProjectileComponent to an EntityId. Returns false if invalid or already attached.
-bool EntityRegistry_AttachProjectile(EntityId entity_id, const ProjectileComponent *projectile);
-
-// Retrieve the ProjectileComponent attached to an EntityId, or NULL if not attached.
-ProjectileComponent *EntityRegistry_GetProjectile(EntityId entity_id);
-
-// Remove the ProjectileComponent from an EntityId. Returns false if none was attached.
-bool EntityRegistry_RemoveProjectile(EntityId entity_id);
-
-// Attach a LauncherComponent to an EntityId. Returns false if invalid or already attached.
-bool EntityRegistry_AttachLauncher(EntityId entity_id, const LauncherComponent *launcher);
-
-// Retrieve the LauncherComponent attached to an EntityId, or NULL if not attached.
-// The pointer is invalidated by any Launcher attach or remove.
-LauncherComponent *EntityRegistry_GetLauncher(EntityId entity_id);
-
-// Remove the LauncherComponent from an EntityId. Returns false if none was attached.
-bool EntityRegistry_RemoveLauncher(EntityId entity_id);
 
 #endif

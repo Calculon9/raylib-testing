@@ -28,7 +28,6 @@ MATTER ENTITY MODULE (implementation)
 #define MATTER_ENTITY_DEBRIS_RISE 0.6f
 // Tolerance when a length divided by a cell size is rounded up to whole cells (as matter_grid.c).
 #define MATTER_CEIL_TOLERANCE 1e-3f
-
 Newtonoid2d *MatterEntity_Get(EntityId id, struct World2d **out_world)
 {
     EntityId world_id = INVALID_ENTITY_ID;
@@ -361,6 +360,29 @@ bool MatterEntity_RefreshMass(Newtonoid2d *entity)
 
 // ---- Conversion and cell size ----------------------------------------------------------------------------------------
 
+// The outlines of an entity's collider pieces (in its own axes), for the conversion to cells.
+typedef struct PieceOutlines
+{
+    Vector2d (*polygons)[COLLIDER2D_MAX_PIECE_POINTS]; // One polygon per piece
+    int counts[MAX_COLLIDER_PIECES];                   // Its point count (under 3: no area, never contains a point)
+    int piece_count;
+} PieceOutlines;
+
+// MatterGrid_FromRegion's test: whether the cell centre (z ignored) is inside any piece's outline.
+static bool OutlinesContain(void *context, Vector3d centre)
+{
+    const PieceOutlines *outlines = (const PieceOutlines *)context;
+    const Vector2d point = {centre.x, centre.y};
+    for (int p = 0; p < outlines->piece_count; p++)
+    {
+        if (outlines->counts[p] >= 3 && IsPointInPolygon(point, outlines->polygons[p], ZERO_VECTOR_2D, outlines->counts[p]))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool MatterEntity_Convert(EntityId id, float cell_size)
 {
     EntityId world_id = INVALID_ENTITY_ID;
@@ -371,55 +393,25 @@ bool MatterEntity_Convert(EntityId id, float cell_size)
     {
         return false;
     }
-    // The lattice: from the minimum corner of the collider's bounds, whole cells to cover them, one cell deep.
-    const Vector2d low = entity->collider.bounds_min, high = entity->collider.bounds_max;
-    const int dim_x = (int)fmaxf(1.0f, ceilf(((high.x - low.x) / cell_size) - MATTER_CEIL_TOLERANCE));
-    const int dim_y = (int)fmaxf(1.0f, ceilf(((high.y - low.y) / cell_size) - MATTER_CEIL_TOLERANCE));
-    if ((long long)dim_x * dim_y > MATTER_MAX_CELLS)
+    // Each piece's outline once (the entity's own axes); a cell holds matter when its centre is inside any.
+    static Vector2d polygons[MAX_COLLIDER_PIECES][COLLIDER2D_MAX_PIECE_POINTS];
+    PieceOutlines outlines = {.polygons = polygons};
+    for (int p = 0; p < entity->collider.piece_count; p++)
     {
-        LOG_WARN("MATTER: %d x %d cells at size %.3f is over the limit of %d; choose a larger cell size\n", dim_x, dim_y,
-                 cell_size, MATTER_MAX_CELLS);
-        return false;
+        outlines.counts[p] = Collider2d_PiecePolygon(&entity->collider, p, polygons[p], COLLIDER2D_MAX_PIECE_POINTS);
     }
-    const MatterGridId grid_id = MatterGrid_Create(dim_x, dim_y, 1, cell_size, (Vector3d){low.x, low.y, 0.0f});
+    outlines.piece_count = entity->collider.piece_count;
+    // The lattice, one cell deep, from the minimum corner of the collider's bounds (the shared conversion, as 3D).
+    const Vector2d low = entity->collider.bounds_min, high = entity->collider.bounds_max;
+    const MatterGridId grid_id = MatterGrid_FromRegion((Vector3d){low.x, low.y, 0.0f}, (Vector3d){high.x, high.y, 0.0f},
+                                                       cell_size, true, OutlinesContain, &outlines);
     MatterGrid *grid = MatterGrid_Get(grid_id);
     if (!grid)
     {
         return false;
     }
-    // Each piece's outline once (the entity's own axes), then a cell holds matter when its centre is inside any.
-    static Vector2d polygons[MAX_COLLIDER_PIECES][COLLIDER2D_MAX_PIECE_POINTS];
-    int counts[MAX_COLLIDER_PIECES];
-    for (int p = 0; p < entity->collider.piece_count; p++)
-    {
-        counts[p] = Collider2d_PiecePolygon(&entity->collider, p, polygons[p], COLLIDER2D_MAX_PIECE_POINTS);
-    }
-    for (int y = 0; y < dim_y; y++)
-    {
-        for (int x = 0; x < dim_x; x++)
-        {
-            const Vector2d centre = {low.x + (cell_size * ((float)x + 0.5f)), low.y + (cell_size * ((float)y + 0.5f))};
-            for (int p = 0; p < entity->collider.piece_count; p++)
-            {
-                if (counts[p] >= 3 && IsPointInPolygon(centre, polygons[p], ZERO_VECTOR_2D, counts[p]))
-                {
-                    MatterGrid_Set(grid, x, y, 0, true);
-                    break;
-                }
-            }
-        }
-    }
-    // Shrink the lattice to the cells that hold matter now (as MatterBody_Convert), so the first break does not pay for
-    // trimming the whole grid.
-    MatterGrid_Trim(grid);
-    // The substance (material 1): the default, with the density that keeps the entity's mass (a static entity keeps
-    // the default).
-    Substance substance = Substance_Default();
-    if (grid->solid_count > 0 && entity->mass > 0.0f)
-    {
-        substance.density = entity->mass / ((float)grid->solid_count * cell_size * cell_size * cell_size);
-    }
-    MatterComponent matter = {.grid = grid_id, .palette = MatterPalette_Single(substance)};
+    // The substance keeps the entity's mass (a static entity keeps the default density).
+    MatterComponent matter = MatterComponent_ForGrid(grid_id, grid, entity->mass);
     if (grid->solid_count > 0 && MatterPalette_IsValid(&matter.palette) && EntityRegistry_AttachMatter(id, &matter))
     {
         if (MatterEntity_Rebuild(world, entity))
@@ -457,6 +449,10 @@ bool MatterEntity_BakeToPieces(EntityId id)
 // A new one-deep grid of the same matter in cells of `new_size`, centred over the old grid's extent (the overshoot of
 // whole new cells split evenly on both sides) and trimmed: a new cell holds matter when the old matter covers at least
 // half its area. MATTER_NO_GRID for a size outside the range, too many cells, no matter left or no memory.
+// Kept apart from MatterGrid_Resample on purpose: it measures in old-cell units against exactly half the area, where the
+// 3D code measures world volume against MATTER_HALF_VOLUME (just under a half) and trims its overlap ranges by a
+// tolerance, so the two round differently on cells that are half covered (common at ratios like 1.5) and a shared
+// version would change existing 2D results.
 static MatterGridId Resample2d(const MatterGrid *grid, float new_size)
 {
     if (!isfinite(new_size) || new_size < MATTER_MIN_CELL_SIZE || new_size > MATTER_MAX_CELL_SIZE)
@@ -587,19 +583,12 @@ static Vector2d PointVelocity(const Newtonoid2d *entity, Vector2d point)
                       entity->velocity.y + (entity->angular_velocity * r.x)};
 }
 
-// The direction debris at `point` flies in: away from the break's `centre`, bent towards `outward` (the sum of the two
-// unit directions, made unit); `outward` alone at the centre (as a 3D body's debris).
+// The direction debris at `point` flies in (MatterBreak_AwayFrom, the same rule as a 3D body's, in the plane: z = 0).
 static Vector2d AwayFrom2d(Vector2d point, Vector2d centre, Vector2d outward)
 {
-    const Vector2d offset = VectorDiff_2d(point, centre);
-    const float distance = VectorMagnitude_2d(offset);
-    if (distance < 1e-5f)
-    {
-        return outward;
-    }
-    const Vector2d sum = VectorSum_2d(VectorScale_2d(offset, 1.0f / distance), outward);
-    const float length = VectorMagnitude_2d(sum);
-    return (length > 1e-5f) ? VectorScale_2d(sum, 1.0f / length) : outward;
+    const Vector3d away = MatterBreak_AwayFrom((Vector3d){point.x, point.y, 0.0f}, (Vector3d){centre.x, centre.y, 0.0f},
+                                               (Vector3d){outward.x, outward.y, 0.0f});
+    return (Vector2d){away.x, away.y};
 }
 
 // The break's sink for a 2D entity (world/matter_break.h): what the pieces of `parent` (a copy, as it stood before the
@@ -751,15 +740,7 @@ void MatterEntity_FinishPending(struct World2d *world)
         context.world = world;
         context.debris = debris;
         const MatterBreakSink sink = {.context = &context, .spawn = EntityBreak_Spawn, .particle = EntityBreak_Particle};
-        EntityId debris_ids[MATTER_MAX_DEBRIS_PER_BREAK];
-        int debris_count = 0;
-        MatterBreak_Fragment(pending.taken, &pending.job, &sink, debris_ids, &debris_count);
-        pending.taken = MATTER_NO_GRID; // Released by the fragmenting
-        MatterDebris_FreePending(&pending);
-        for (int i = 0; i < debris_count; i++)
-        {
-            MatterDebris_PushBody(debris, debris_ids[i]);
-        }
+        MatterDebris_FinishFragments(debris, &pending, &sink);
     }
 }
 

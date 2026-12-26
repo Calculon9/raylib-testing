@@ -13,8 +13,6 @@ MATTER BODY MODULE (implementation)
 #include "world/world3d.h"            // World3d_BodyOfId, World3d_ApplyAttachedComponents
 #include "world/matter_break.h"       // MatterBreak_Apply: the break's rules, shared with 2D matter entities
 
-// Tolerance when a length divided by a cell size is rounded up to whole cells (as matter_grid.c).
-#define MATTER_CEIL_TOLERANCE 1e-3f
 
 // Remake `body` from its cells: its own settings again, with its pieces from the cells and the mass from the matter (a
 // body of mass 0 stays static; the mass is derived, not edited). The pieces are the hull for a matter body (it collides
@@ -80,6 +78,20 @@ bool MatterBody_Rebuild(Body3d *body)
     return RemakeFromCells(body, false);
 }
 
+// MatterGrid_FromRegion's test: whether the cell centre (body axes) is inside any of the body's pieces.
+static bool BodyContains(void *context, Vector3d centre)
+{
+    const Body3d *body = (const Body3d *)context;
+    for (int p = 0; p < body->piece_count; p++)
+    {
+        if (Body3d_PieceContains(&body->pieces[p], centre))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool MatterBody_Convert(EntityId id, float cell_size)
 {
     Body3d *body = World3d_BodyOfId(id, NULL);
@@ -88,55 +100,17 @@ bool MatterBody_Convert(EntityId id, float cell_size)
     {
         return false;
     }
-    // The lattice: from the minimum corner of the pieces' bounds, whole cells to cover them.
+    // The lattice from the minimum corner of the pieces' bounds; a cell holds matter when its centre is inside any piece.
     Vector3d low, high;
     Body3d_LocalBounds(body, &low, &high);
-    const int dim_x = (int)fmaxf(1.0f, ceilf((high.x - low.x) / cell_size - MATTER_CEIL_TOLERANCE));
-    const int dim_y = (int)fmaxf(1.0f, ceilf((high.y - low.y) / cell_size - MATTER_CEIL_TOLERANCE));
-    const int dim_z = (int)fmaxf(1.0f, ceilf((high.z - low.z) / cell_size - MATTER_CEIL_TOLERANCE));
-    if ((long long)dim_x * dim_y * dim_z > MATTER_MAX_CELLS)
-    {
-        LOG_WARN("MATTER: %d x %d x %d cells at size %.3f is over the limit of %d; choose a larger cell size\n", dim_x,
-                 dim_y, dim_z, cell_size, MATTER_MAX_CELLS);
-        return false;
-    }
-    const MatterGridId grid_id = MatterGrid_Create(dim_x, dim_y, dim_z, cell_size, low);
+    const MatterGridId grid_id = MatterGrid_FromRegion(low, high, cell_size, false, BodyContains, body);
     MatterGrid *grid = MatterGrid_Get(grid_id);
     if (!grid)
     {
         return false;
     }
-    // A cell holds matter when its centre is inside any piece.
-    for (int z = 0; z < dim_z; z++)
-    {
-        for (int y = 0; y < dim_y; y++)
-        {
-            for (int x = 0; x < dim_x; x++)
-            {
-                const Vector3d centre = {low.x + cell_size * ((float)x + 0.5f), low.y + cell_size * ((float)y + 0.5f),
-                                         low.z + cell_size * ((float)z + 0.5f)};
-                for (int p = 0; p < body->piece_count; p++)
-                {
-                    if (Body3d_PieceContains(&body->pieces[p], centre))
-                    {
-                        MatterGrid_Set(grid, x, y, z, true);
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    // Shrink the lattice to the cells that hold matter now (the bounds' edge layers can be empty when their centres fall
-    // just outside the pieces), so the first break does not pay for trimming the whole grid.
-    MatterGrid_Trim(grid);
-    // The substance (material 1): the default, with the density that keeps the body's mass (a static body keeps the
-    // default).
-    Substance substance = Substance_Default();
-    if (grid->solid_count > 0 && body->mass > 0.0f)
-    {
-        substance.density = body->mass / ((float)grid->solid_count * cell_size * cell_size * cell_size);
-    }
-    MatterComponent matter = {.grid = grid_id, .palette = MatterPalette_Single(substance)};
+    // The substance keeps the body's mass (a static body keeps the default density).
+    MatterComponent matter = MatterComponent_ForGrid(grid_id, grid, body->mass);
     // The cells are the body's look, so a mesh goes (kept to put back if the conversion fails below).
     MeshComponent *mesh = EntityRegistry_GetMesh(id);
     const bool had_mesh = (mesh != NULL);
@@ -288,20 +262,7 @@ static void EmitParticle(MatterWorld3d *matter, const Body3d *parent, const Matt
     particle.colour = colour;
     MatterDebris_PushParticle(matter, &particle);
 }
-// The direction debris at `point` flies in: away from the break's `centre`, bent towards `outward` (both world-local;
-// the sum of the two unit directions, made unit). `outward` alone when the point is at the centre.
-static Vector3d AwayFrom(Vector3d point, Vector3d centre, Vector3d outward)
-{
-    const Vector3d offset = VectorDiff_3d(point, centre);
-    const float distance = VectorMagnitude_3d(offset);
-    if (distance < 1e-5f)
-    {
-        return outward;
-    }
-    const Vector3d sum = VectorSum_3d(VectorScale_3d(offset, 1.0f / distance), outward);
-    const float length = VectorMagnitude_3d(sum);
-    return (length > 1e-5f) ? VectorScale_3d(sum, 1.0f / length) : outward;
-}
+#define AwayFrom MatterBreak_AwayFrom // Short name for the shared rule (both world-local)
 // Make a new matter body of the cells of grid `grid_id` (in the parent's body axes, as MatterGrid_Extract leaves them),
 // which it takes over. It copies the parent's pose, colours, flags (STATIC and PINNED cleared, so a piece cut from an
 // anchored body falls), friction and the rest, the substance, `break_count`, and `look` (the parent's MaterialComponent, or NULL). It
@@ -435,16 +396,7 @@ void MatterBody_FinishPending(struct World2d *world)
                                    .break_count = saved->break_count, .look = saved->has_look ? &saved->look : NULL,
                                    .centre = saved->centre, .outward = saved->outward};
         const MatterBreakSink sink = {.context = (void *)&context, .spawn = BodyBreak_Spawn, .particle = BodyBreak_Particle};
-        EntityId debris_ids[MATTER_MAX_DEBRIS_PER_BREAK];
-        int debris_count = 0;
-        MatterBreak_Fragment(pending.taken, &pending.job, &sink, debris_ids, &debris_count);
-        pending.taken = MATTER_NO_GRID; // Released by the fragmenting
-        MatterDebris_FreePending(&pending);
-        // Entered in the ring last (its oldest bodies are removed when it is full, which may renumber).
-        for (int i = 0; i < debris_count; i++)
-        {
-            MatterDebris_PushBody(matter, debris_ids[i]);
-        }
+        MatterDebris_FinishFragments(matter, &pending, &sink);
     }
 }
 // Whether the body `id` is the matter body of `world` (so a removal there is valid), with its cells and a copy of its

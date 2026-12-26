@@ -148,6 +148,28 @@ UIElement *PanelShared_Find(UIElement *root, const char *panel_name, const char 
 // precision it wants after loading. A NULL element or one without a binding is ignored.
 void PanelShared_SetPrecision(UIElement *textbox, int precision);
 
+// One row of a field-binding table: the markup id of a textbox, where to store the found element (may be
+// NULL when the caller does not keep it), and how to bind it.
+typedef struct PanelFieldRow
+{
+    UIElement **slot;      // Receives the found element (NULL to not keep it); set even when the id is missing (to NULL)
+    const char *id;        // Markup id of the textbox
+    BindingValueType type; // Value type of the dynamic binding
+    int precision;         // Decimal places shown for a float (0 for non-floats)
+    int key;               // Opaque key passed to the query and write callbacks
+} PanelFieldRow;
+// Find each row's textbox (a miss is logged by PanelShared_Find and the row skipped) and bind it dynamically
+// to `query` / `write` with the row's type, precision and key (BindTextboxDynamic).
+void PanelShared_BindDynamicFields(UIElement *root, const char *panel_name, const PanelFieldRow *rows, size_t count,
+                                   BindingQueryFn query, BindingSinkFn write);
+// One row of a precision table: a textbox id and the decimal places to show.
+typedef struct PanelPrecisionRow
+{
+    const char *id;
+    int precision;
+} PanelPrecisionRow;
+// Find each row's textbox (a miss is logged and skipped) and set its display precision (PanelShared_SetPrecision).
+void PanelShared_SetPrecisions(UIElement *root, const char *panel_name, const PanelPrecisionRow *rows, size_t count);
 // Select `desired` on a selector without losing the remembered tab: ViewHostSystem_SelectView fires
 // the panel's selection callback, which would overwrite `*remembered_tab` with the forced view.
 void PanelShared_SelectViewKeepingTab(ViewSelector *selector, size_t desired, int *remembered_tab);

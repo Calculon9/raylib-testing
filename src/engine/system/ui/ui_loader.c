@@ -414,9 +414,9 @@ static void UILoader_AttachTextboxBinding(UIElement *textbox, Binding *b, DataTy
  * Assembles ONE Binding carrying BOTH halves: a display SOURCE from binding= (resolved
  * via resolve_binding into an address or query source) and a commit SINK from action=
  * (resolved via resolve_action, else the legacy resolve_command, else a direct integer
- * code). A button with only action= is byte-identical to the previous behaviour; a
- * button with only binding= becomes a read-only live label; a button with neither gets
- * no Binding and no click handler.
+ * code). A button with only action= gets a sink-only binding; a button with only
+ * binding= becomes a read-only live label; a button with neither gets no Binding and
+ * no click handler.
  */
 static UIBuildResult BuildButton(mxml_node_t *node, UIElement *parent, const UIPalette *palette,
                                  UILoaderContext *ctx, UICommonAttrs *common)
@@ -437,7 +437,7 @@ static UIBuildResult BuildButton(mxml_node_t *node, UIElement *parent, const UIP
 
     // Assemble a single Binding carrying both a display source (binding=) and a commit
     // sink (action=). have_source/have_sink gate whether a Binding is attached and whether
-    // a click handler is wired, preserving today's "sink => handler" rule.
+    // a click handler is wired (a sink implies a handler).
     Binding b = {0};
     bool have_source = false;
     bool have_sink = false;
@@ -460,7 +460,7 @@ static UIBuildResult BuildButton(mxml_node_t *node, UIElement *parent, const UIP
             }
             else if (action.kind == UI_BIND_SINK_CALLBACK && action.write)
             {
-                // Callback sinks also use UILoader_HandleCommandClick; rename deferred - see design section 7.
+                // Callback sinks also use UILoader_HandleCommandClick (despite its command-only name).
                 b.sink.kind = BIND_SINK_CALLBACK;
                 b.sink.write = action.write;
                 b.sink.write_key = action.write_key;
@@ -499,7 +499,7 @@ static UIBuildResult BuildButton(mxml_node_t *node, UIElement *parent, const UIP
     }
 
     // Attach the generic command handler only when a sink exists; a source-only (read-only
-    // label) or action-less button gets no handler, matching today's command-code != 0 rule.
+    // label) or action-less button gets no handler.
     UIEventHandler handler = have_sink ? UILoader_HandleCommandClick : NULL;
 
     // Size comes from the common pass (seeded with ui_standard_button_size). The button does
@@ -517,7 +517,7 @@ static UIBuildResult BuildButton(mxml_node_t *node, UIElement *parent, const UIP
     }
 
     // Single-element builder: control == outer (bind_target NULL). The skeleton stamps
-    // id/enabled/offset on the button and recurses children into it, exactly as before.
+    // id/enabled/offset on the button and recurses children into it.
     return (UIBuildResult){ .element = button };
 }
 
@@ -589,8 +589,7 @@ static DataType UILoader_ParseFieldDataType(const char *type_attr)
 
 /**
  * Map a <TextField>/<Textbox> io= attribute to the textbox IO element type.
- * Absent => UI_ELEMENT_TEXTBOX_IO (raw), the exact value hardcoded before the common-builder
- * refactor, so existing markup builds unchanged. An unrecognised value falls back to raw and
+ * Absent => UI_ELEMENT_TEXTBOX_IO (raw). An unrecognised value falls back to raw and
  * warns (consistent with BuildViewSelector). Shared by BuildTextField and BuildTextbox so the
  * two stay in lockstep.
  */
@@ -663,22 +662,21 @@ static void UILoader_ApplyFieldValue(mxml_node_t *node, UIElement *textbox,
  *             offset-mode (optional "fixed"/"percent"), enabled (optional),
  *             field-layout (optional: "stack" (default; "stacked" is an alias) / "inline"), unit (optional suffix text).
  * size/width/height and offset/offset-mode default to ui_standard_control_size and a zero
- * fixed offset when absent, so attribute-less markup is unchanged.
+ * fixed offset when absent.
  *
  * field-layout="stack" (the default) is the stacked field layout: the label column is fixed at
  * ui_standard_textfield_label_width (the per-section longest-label pass skips the row; field-layout="inline" opts out) and a
  * type="vector2" field becomes two rows tall (control row + stack gap + control row): the label stays
  * on the first row and the control draws its x and y component boxes one above the other. The
- * control remains ONE textbox (one buffer, binding and hit area), so bindings and editing are
- * unchanged. unit= draws a muted suffix (for example "rad") inside the box, right-aligned.
+ * control remains ONE textbox (one buffer, binding and hit area), so bindings and editing work
+ * as for any field. unit= draws a muted suffix (for example "rad") inside the box, right-aligned.
  *
  * Resolves binding= through ctx->resolve_binding and ATTACHES the result to the created
- * textbox (0.1): an address source becomes a read-only live label (BIND_SRC_ADDRESS, no
- * sink - see design section 1 sink policy); a query source becomes a live display
- * (BIND_SRC_QUERY) that, when the resolver also returns a non-NULL write, becomes editable
- * via a BIND_SINK_CALLBACK (0.2). This mirrors BindTextboxStable / BindTextboxDynamic in
- * integration_system.c. The io= attribute (0.4) selects the textbox IO type, defaulting to
- * UI_ELEMENT_TEXTBOX_IO so existing markup is byte-for-byte unchanged. The loader stays
+ * textbox: an address source becomes a read-only live label (BIND_SRC_ADDRESS, no
+ * sink); a query source becomes a live display (BIND_SRC_QUERY) that, when the resolver
+ * also returns a non-NULL write, becomes editable via a BIND_SINK_CALLBACK. This mirrors
+ * BindTextboxStable / BindTextboxDynamic in integration_system.c. The io= attribute selects
+ * the textbox IO type, defaulting to UI_ELEMENT_TEXTBOX_IO. The loader stays
  * domain-free: it only ever handles function pointers, opaque int keys, and generic types.
  */
 static UIBuildResult BuildTextField(mxml_node_t *node, UIElement *parent, const UIPalette *palette,
@@ -693,7 +691,7 @@ static UIBuildResult BuildTextField(mxml_node_t *node, UIElement *parent, const 
     DataType data_type = UILoader_ParseFieldDataType(mxmlElementGetAttr(node, "type"));
     UIElementType field_type = UILoader_ParseFieldIoType(ctx, mxmlElementGetAttr(node, "io"));
 
-    // 0.1/0.2 - Resolve binding= and assemble a single Binding (shared helper).
+    // Resolve binding= and assemble a single Binding (shared helper).
     Binding b = {0};
     bool have_source = false;
     bool have_sink = false;
@@ -701,8 +699,7 @@ static UIBuildResult BuildTextField(mxml_node_t *node, UIElement *parent, const 
 
     // Size comes from the common pass (seeded with ui_standard_control_size) and is passed as
     // the ROW size. CreateUILabeledFieldDefault builds the UI_ELEMENT_TEXTFIELD row with a
-    // label child and a textbox child and returns the TEXTBOX child (its public return is
-    // kept as the textbox, so it is left unchanged). The row is the OUTER element the
+    // label child and a textbox child and returns the TEXTBOX child. The row is the OUTER element the
     // <TextField> tag represents; the textbox is the inner CONTROL.
     UIElement *textbox = CreateUILabeledFieldDefault(parent, label, field_type,
                                       common->size,
@@ -759,15 +756,15 @@ static UIBuildResult BuildTextField(mxml_node_t *node, UIElement *parent, const 
     // Seed the field from an authored value= (writes the bound data + the display text).
     UILoader_ApplyFieldValue(node, textbox, &b, data_type);
 
-    // id-on-control (design section 7): stamp common.id onto the TEXTBOX (control) here so
-    // FindById(id) returns the textbox exactly as external code (StateManager) expects. The
+    // Stamp common.id onto the TEXTBOX (control) here so FindById(id) returns the textbox, as
+    // external code (StateManager) expects. The
     // skeleton skips id-stamping for composites (control != outer), so the row carries no id.
     safe_strncpy(textbox->id, common->id, MAX_UI_ELEMENT_ID);
 
     // Return the ROW as outer and the TEXTBOX as the control. The skeleton applies
     // offset/enabled to the ROW and recurses children into it, so the textbox KEEPS its
-    // constructor-authored {0.38,0} OFFSET_PERCENT and its AXIS_PERCENT split - the fix that
-    // makes the label visible again. enabled= is applied POST by the skeleton on the row.
+    // constructor-authored {0.38,0} OFFSET_PERCENT and its AXIS_PERCENT split (which leave room
+    // for the label). enabled= is applied POST by the skeleton on the row.
     return (UIBuildResult){ .element = row, .bind_target = textbox };
 }
 
@@ -791,7 +788,7 @@ static UIBuildResult BuildTextbox(mxml_node_t *node, UIElement *parent, const UI
     if (!palette)
         palette = UIPalette_GetActive();
 
-    // Map type= and io= via the shared helpers (identical mapping to BuildTextField).
+    // Map type= and io= via the shared helpers (the same mapping as BuildTextField).
     DataType data_type = UILoader_ParseFieldDataType(mxmlElementGetAttr(node, "type"));
     UIElementType field_type = UILoader_ParseFieldIoType(ctx, mxmlElementGetAttr(node, "io"));
 
@@ -850,8 +847,8 @@ static Layout UILoader_PanelLayout(mxml_node_t *node, Layout resolved)
 /**
  * Create a container from the common attributes. Shared by every container-like builder
  * (Container, View, ViewHost, ViewSelector). Size, offset and enabled come from the common pass;
- * padding is the authored padding= when present, else `default_padding` (the builder's historic
- * inset, so attribute-less markup is unchanged). The offset is passed into the constructor, so it
+ * padding is the authored padding= when present, else `default_padding` (the builder's own
+ * inset). The offset is passed into the constructor, so it
  * is marked consumed (the skeleton must not re-apply it).
  */
 static UIElement *UILoader_CreateContainerFromCommon(UIElement *parent, const UIPalette *palette,
@@ -1014,28 +1011,24 @@ static UIBuildResult BuildViewSelector(mxml_node_t *node, UIElement *parent,
         LOADER_WARNING(ctx, "Unrecognised view selector type; defaulting to enumerate");
     }
 
-    // Size and offset come from the common pass (folded into the common-owns-it model). The
-    // registry seeds common.size with ui_standard_selector_container_size and the skeleton seeds
-    // the zero fixed offset, so attribute-less <ViewSelector> markup is byte-for-byte unchanged.
+    // Size and offset come from the common pass: the registry seeds common.size with
+    // ui_standard_selector_container_size and the skeleton seeds the zero fixed offset.
     //
-    // Child spacing (layout): the selector is AUTHORABLE now. When the markup supplies layout=,
-    // honour the resolved common->layout (e.g. inline_wrap so many tabs wrap onto a second row in
-    // a narrow panel); when layout= is ABSENT, keep the historic hardcoded ui_zero_inline_spacing
-    // (a tight non-wrapping horizontal toggle bar) so every existing selector is unchanged. We
-    // read the raw attribute to distinguish "authored" from "defaulted", because common->layout
-    // defaults to STACK when layout= is absent — using it unconditionally would wrongly flip every
-    // existing horizontal bar to a vertical stack. The transparent surface, zero padding and
-    // colour_border styling are preserved exactly.
+    // Child spacing (layout): when the markup supplies layout=, honour the resolved common->layout
+    // (e.g. inline_wrap so many tabs wrap onto a second row in a narrow panel); when layout= is
+    // ABSENT, use ui_zero_inline_spacing (a tight non-wrapping horizontal toggle bar). The raw
+    // attribute is read to distinguish "authored" from "defaulted", because common->layout
+    // defaults to STACK when layout= is absent, so using it unconditionally would flip every
+    // horizontal bar to a vertical stack.
     const char *layout_attr = mxmlElementGetAttr(node, "layout");
     Layout selector_spacing = layout_attr ? common->layout : ui_zero_inline_spacing;
-    // Padding: authored padding= when present, else the selector's historic zero inset
-    // (so the default is unchanged but a selector can opt into padding).
+    // Padding: authored padding= when present, else a zero inset.
     UIElement *toggle_cont = UILoader_CreateContainerFromCommon(parent, palette, common,
                                 ZERO_VECTOR_2D, UI_PALETTE_SURFACE_TRANSPARENT, selector_spacing);
 
     if (toggle_cont)
     {
-        // No border on the tab bar itself: borders are now drawn whenever their alpha is
+        // No border on the tab bar itself: borders are drawn whenever their alpha is
         // non-zero, so the transparent surface's empty border keeps the bar unboxed.
         // Record the selector container so the post-process pass can locate it.
         g_markup_table.selector_cont = toggle_cont;
@@ -1067,12 +1060,10 @@ static UIBuildResult BuildOption(mxml_node_t *node, UIElement *parent,
         LOADER_WARNING(ctx, "Option missing view target");
     }
 
-    // Size now comes from the common pass (folded into the common-owns-it model). The
-    // registry seeds common.size with ui_standard_selector_button_size, so attribute-less
-    // <Option> markup is byte-for-byte unchanged; only newly-authored size/width/height take
-    // effect. A button takes no offset constructor arg, so offset is applied POST by the
-    // skeleton (offset_consumed left false) - identical to Button/TextField/Label. enabled is
-    // likewise applied POST by the skeleton.
+    // Size comes from the common pass (the registry seeds common.size with
+    // ui_standard_selector_button_size). A button takes no offset constructor arg, so offset is
+    // applied POST by the skeleton (offset_consumed left false), as for Button/TextField/Label.
+    // enabled is likewise applied POST by the skeleton.
     UIElement *button = CreateUIButtonDefault(parent, UI_ELEMENT_BUTTON_ENUMERATE, text,
                                              common->size,
                                              ui_standard_tab_padding, palette,
@@ -1107,8 +1098,8 @@ static UIBuildResult BuildViewHost(mxml_node_t *node, UIElement *parent,
                                    UICommonAttrs *common)
 {
     // id, size, offset, layout and enabled all come from the common pass (size seeded with
-    // ui_fill_container_size), so a bare <ViewHost> keeps its historic behaviour of filling
-    // the application-built root. The offset is consumed at construct time.
+    // ui_fill_container_size), so a bare <ViewHost> fills the application-built root. The
+    // offset is consumed at construct time.
     const char *host_id = common->id;
 
     // Record the initial-view attribute so the owning panel can resolve it to an index.
@@ -1136,12 +1127,11 @@ static UIBuildResult BuildViewHost(mxml_node_t *node, UIElement *parent,
 // Builder Registration
 // ============================================================================
 
+// Register the built-in tag builders (see ui_loader.h).
 void UILoader_RegisterDefaultBuilders(void)
 {
-    // Register all built-in element type builders. Each builder's per-type size default
-    // (the exact constant it previously hardcoded) is seeded into the registry so the
-    // skeleton can place it in common.size before extraction, keeping attribute-less markup
-    // byte-for-byte unchanged.
+    // Register all built-in element type builders. Each builder's per-type size default is
+    // seeded into the registry so the skeleton can place it in common.size before extraction.
     UILoader_RegisterBuilder("ViewHost", BuildViewHost, ui_fill_container_size);
     UILoader_RegisterBuilder("ViewSelector", BuildViewSelector, ui_standard_selector_container_size);
     UILoader_RegisterBuilder("Option", BuildOption, ui_standard_selector_button_size);
@@ -1157,6 +1147,8 @@ void UILoader_RegisterDefaultBuilders(void)
 // Registry Management
 // ============================================================================
 
+// Add a tag builder and its default size to the registry. False when the tag or builder is missing, the registry is
+// full, or the tag is already registered.
 bool UILoader_RegisterBuilder(const char *tag_name, UIElementBuilder builder,
                               Size default_size)
 {
@@ -1175,8 +1167,7 @@ bool UILoader_RegisterBuilder(const char *tag_name, UIElementBuilder builder,
     
     g_builder_registry.entries[g_builder_registry.count].tag_name = tag_name;
     g_builder_registry.entries[g_builder_registry.count].builder = builder;
-    // Store the per-type size default; the skeleton seeds common.size with this before
-    // extraction so attribute-less markup keeps each element's historic default size.
+    // Store the per-type size default; the skeleton seeds common.size with this before extraction.
     g_builder_registry.entries[g_builder_registry.count].default_size = default_size;
     g_builder_registry.count++;
     
@@ -1215,9 +1206,7 @@ static const Layout *UILoader_ParseLayout(const char *layout_str)
     if (!strcmp(layout_str, "stack"))
         return &ui_standard_stack_spacing;
     else if (!strcmp(layout_str, "stacked"))
-        // Alias of "stack". This is a GLOBAL alias in the shared layout parser, so
-        // layout="stacked" now resolves for every element that reads layout=
-        // (previously it silently defaulted to stack anyway).
+        // Alias of "stack"; global, so it applies to every element that reads layout=.
         return &ui_standard_stack_spacing;
     else if (!strcmp(layout_str, "stack_wrap"))
         return &ui_standard_stack_wrap_spacing;
@@ -1583,7 +1572,7 @@ void UILoader_ExtractCommonAttrs(mxml_node_t *node, UILoaderContext *ctx, char *
         // builder-default dimension (e.g. ui_standard_container_size's {1.0, 0.5}) would leak
         // in as an accidental cap and clamp the hug far below its content. So when an axis
         // resolves to AXIS_HUG and no size= was authored, zero that axis's dimension to make
-        // the hug uncapped (matching the old UI_SIZE_HUG_CAPPED(0, ...) width behaviour).
+        // the hug uncapped.
         if (!has_size && size_out->width_mode == AXIS_HUG)
             size_out->dimensions.x = 0.0f;
         if (!has_size && size_out->height_mode == AXIS_HUG)
@@ -1802,12 +1791,11 @@ static UIElement *UILoader_ParseElementNode(mxml_node_t *node, UIElement *parent
     // --- COMMON PRE-EXTRACT (once, for every element) ------------------------
     // Seed the per-type size default from the registry, the universal zero fixed offset
     // default, and the enabled default before extraction. ExtractCommonAttrs then overwrites
-    // only what the markup actually authors (and always populates layout), so attribute-less
-    // markup keeps each element's historic defaults.
+    // only what the markup actually authors (and always populates layout).
     UICommonAttrs common = {0};
     common.enabled = true;                                   // default; ExtractCommonAttrs re-affirms
     common.size    = builder_entry->default_size;            // per-type size default seed
-    common.offset  = (Offset){{0.0f, 0.0f}, OFFSET_FIXED};   // historic universal offset default
+    common.offset  = (Offset){{0.0f, 0.0f}, OFFSET_FIXED};   // universal offset default
     common.offset_consumed = false;
     common.padding = ZERO_VECTOR_2D;                         // safe base; builders apply their own default when not authored
     common.padding_authored = false;                         // set true by extraction only when padding= is present
@@ -1841,8 +1829,8 @@ static UIElement *UILoader_ParseElementNode(mxml_node_t *node, UIElement *parent
     // UILoader_FindById. For a composite (control != outer) the builder has already stamped
     // the id on its control itself (see BuildTextField), so the skeleton must NOT also stamp
     // the row - stamping both would make FindById ambiguous (the ancestor row wins pre-order
-    // and would reintroduce the TextField label bug). This is independent of the
-    // <View>/<Option> side-table recording (still needed for index resolution).
+    // and would hide the textbox). This is independent of the <View>/<Option> side-table
+    // recording (needed for index resolution).
     if (control == outer)
     {
         safe_strncpy(outer->id, common.id, MAX_UI_ELEMENT_ID);

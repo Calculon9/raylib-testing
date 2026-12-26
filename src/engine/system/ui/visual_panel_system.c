@@ -281,13 +281,10 @@ static void Visual_RegisterCameraElements(UIElement *root)
     PanelShared_SetupBoundChip(PanelShared_Find(root, "VisualPanel", "cam_3d"), "3D", Visual_HandleCamera3dClick, NULL,
                                Visual_QueryCamera3d, 0);
 
-    static const struct { const char *id; int precision; } number_fields[] = {
+    static const PanelPrecisionRow number_fields[] = {
         {"cam_zoom", 2}, {"cam_yaw", 1}, {"cam_tilt", 1}, {"cam_distance", 1},
     };
-    for (size_t i = 0; i < ARRAY_COUNT(number_fields); i++)
-    {
-        PanelShared_SetPrecision(PanelShared_Find(root, "VisualPanel", number_fields[i].id), number_fields[i].precision);
-    }
+    PanelShared_SetPrecisions(root, "VisualPanel", number_fields, ARRAY_COUNT(number_fields));
 }
 
 // ----------------------------------------------------------------------------------------

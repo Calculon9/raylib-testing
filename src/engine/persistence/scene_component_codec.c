@@ -859,43 +859,11 @@ static SceneParseResult Scene_ParseSun(SceneLoadCtx *ctx, const cJSON *json, Sce
 // Mesh
 //----------------------------------------------------------------------------------
 
-// Write [x,y,z].
-static void Scene_WriteVec3(SceneWriteCtx *ctx, Vector3d v)
-{
-    SceneWrite_Printf(ctx, "[");
-    SceneWrite_Float(ctx, v.x);
-    SceneWrite_Printf(ctx, ",");
-    SceneWrite_Float(ctx, v.y);
-    SceneWrite_Printf(ctx, ",");
-    SceneWrite_Float(ctx, v.z);
-    SceneWrite_Printf(ctx, "]");
-}
-
 // Read the [x,y,z] member `key` into *out (`fallback` when absent). False when it is present but not three numbers.
+// Lenient about non-finite values (the mode this codec has always had); see SceneJson_Vec3Checked.
 static bool Scene_ReadVec3(const cJSON *json, const char *key, Vector3d *out, Vector3d fallback)
 {
-    const cJSON *item = SceneJson_Item(json, key);
-    if (!item)
-    {
-        *out = fallback;
-        return true;
-    }
-    if (!cJSON_IsArray(item) || cJSON_GetArraySize(item) != 3)
-    {
-        return false;
-    }
-    float v[3];
-    for (int i = 0; i < 3; i++)
-    {
-        const cJSON *number = cJSON_GetArrayItem(item, i);
-        if (!cJSON_IsNumber(number))
-        {
-            return false;
-        }
-        v[i] = (float)number->valuedouble;
-    }
-    *out = (Vector3d){v[0], v[1], v[2]};
-    return true;
+    return SceneJson_Vec3Checked(json, key, out, fallback, false);
 }
 
 // Write a mesh body. Only the mesh's PATH is saved (handles are per run); one with no mesh writes an empty path.
@@ -914,9 +882,9 @@ static void Scene_WriteMesh(SceneWriteCtx *ctx, const void *data)
     SceneWrite_Printf(ctx, "{\"path\":");
     SceneWrite_String(ctx, path);
     SceneWrite_Printf(ctx, ",\"scale\":");
-    Scene_WriteVec3(ctx, mesh->scale);
+    SceneWrite_Vec3(ctx, mesh->scale);
     SceneWrite_Printf(ctx, ",\"offset\":");
-    Scene_WriteVec3(ctx, mesh->offset);
+    SceneWrite_Vec3(ctx, mesh->offset);
     SceneWrite_Printf(ctx, ",\"tint\":");
     SceneWrite_Colour(ctx, mesh->tint);
     SceneWrite_Printf(ctx, ",\"y_up\":%s", SceneBoolText(mesh->y_up));
@@ -1039,7 +1007,7 @@ static void Scene_WriteMatter(SceneWriteCtx *ctx, const void *data)
     SceneWrite_Printf(ctx, "{\"cell_size\":");
     SceneWrite_Float(ctx, grid->cell_size);
     SceneWrite_Printf(ctx, ",\"origin\":");
-    Scene_WriteVec3(ctx, grid->origin);
+    SceneWrite_Vec3(ctx, grid->origin);
     SceneWrite_Printf(ctx, ",\"dims\":[%d,%d,%d],\"cells\":[", grid->dim_x, grid->dim_y, grid->dim_z);
     int run_material = MatterGrid_MaterialAt(grid, 0, 0, 0); // The material the current run holds (0 empty)
     int run_length = 0;

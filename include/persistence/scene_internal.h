@@ -70,6 +70,8 @@ void SceneWrite_Text(SceneWriteCtx *ctx, const char *text, size_t length);
 void SceneWrite_Float(SceneWriteCtx *ctx, float value);
 // [x,y] and [r,g,b,a].
 void SceneWrite_Vec2(SceneWriteCtx *ctx, Vector2d value);
+// [x,y,z].
+void SceneWrite_Vec3(SceneWriteCtx *ctx, Vector3d value);
 void SceneWrite_Colour(SceneWriteCtx *ctx, ColourRgba value);
 // A quoted, escaped JSON string.
 void SceneWrite_String(SceneWriteCtx *ctx, const char *text);

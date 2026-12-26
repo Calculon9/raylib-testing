@@ -132,6 +132,57 @@ static inline bool SceneJson_Vec2(const cJSON *object, const char *key, Vector2d
     return SceneJson_ReadVec2(item, out);
 }
 
+// Read an [x, y, z] member. Absent -> fallback. Present but not exactly three numbers -> false. With `finite_only`, a
+// non-finite component (such as 1e999, which parses to infinity) is also rejected; without it that value is accepted.
+// The 3D body codec reads strictly; the component codec (mesh scale / offset, matter origin) has always been lenient,
+// so both modes are kept to leave what loads today unchanged.
+static inline bool SceneJson_Vec3Checked(const cJSON *object, const char *key, Vector3d *out, Vector3d fallback,
+                                         bool finite_only)
+{
+    const cJSON *item = SceneJson_Item(object, key);
+    if (!item)
+    {
+        *out = fallback;
+        return true;
+    }
+    if (!cJSON_IsArray(item) || cJSON_GetArraySize(item) != 3)
+    {
+        return false;
+    }
+    float v[3];
+    for (int i = 0; i < 3; i++)
+    {
+        const cJSON *number = cJSON_GetArrayItem(item, i);
+        if (!cJSON_IsNumber(number))
+        {
+            return false;
+        }
+        v[i] = (float)number->valuedouble;
+        if (finite_only && !isfinite(v[i]))
+        {
+            return false;
+        }
+    }
+    *out = (Vector3d){v[0], v[1], v[2]};
+    return true;
+}
+// Read an [x, y, z] member of finite numbers (see SceneJson_Vec3Checked).
+static inline bool SceneJson_Vec3(const cJSON *object, const char *key, Vector3d *out, Vector3d fallback)
+{
+    return SceneJson_Vec3Checked(object, key, out, fallback, true);
+}
+// The index of `name` in a table of `count` names, or -1 (also for a NULL name).
+static inline int SceneJson_EnumIndex(const char *name, const char *const *names, int count)
+{
+    for (int i = 0; name && i < count; i++)
+    {
+        if (strcmp(name, names[i]) == 0)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
 // Read an [r, g, b, a] member (each an integer 0..255). Absent -> fallback. Present but malformed -> false.
 static inline bool SceneJson_Colour(const cJSON *object, const char *key, ColourRgba *out, ColourRgba fallback)
 {

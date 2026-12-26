@@ -63,6 +63,19 @@ Vector3d MatterBreak_GridCentroid(const MatterGrid *grid)
                      : MatterBreak_CellCentre(grid, grid->dim_x / 2, grid->dim_y / 2, grid->dim_z / 2);
 }
 
+Vector3d MatterBreak_AwayFrom(Vector3d point, Vector3d centre, Vector3d outward)
+{
+    const Vector3d offset = VectorDiff_3d(point, centre);
+    const float distance = VectorMagnitude_3d(offset);
+    if (distance < 1e-5f)
+    {
+        return outward;
+    }
+    const Vector3d sum = VectorSum_3d(VectorScale_3d(offset, 1.0f / distance), outward);
+    const float length = VectorMagnitude_3d(sum);
+    return (length > 1e-5f) ? VectorScale_3d(sum, 1.0f / length) : outward;
+}
+
 // ---- Local boxes ----------------------------------------------------------------------------------------------------
 // A break only touches the cells near its hit, so its work is done over a box of the grid rather than the whole grid:
 // the scratch arrays are sized to the box (stored x fastest, like a grid) and the loops visit only the box. The cost of a

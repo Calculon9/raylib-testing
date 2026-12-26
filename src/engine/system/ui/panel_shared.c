@@ -553,6 +553,32 @@ void PanelShared_SetPrecision(UIElement *textbox, int precision)
     }
 }
 
+// Bind a table of textboxes dynamically (see panel_shared.h). Every row's slot is written, so a missing id leaves
+// an inert NULL; only found elements are bound.
+void PanelShared_BindDynamicFields(UIElement *root, const char *panel_name, const PanelFieldRow *rows, size_t count,
+                                   BindingQueryFn query, BindingSinkFn write)
+{
+    for (size_t i = 0; i < count; i++)
+    {
+        UIElement *field = PanelShared_Find(root, panel_name, rows[i].id);
+        if (rows[i].slot)
+        {
+            *rows[i].slot = field;
+        }
+        if (field)
+        {
+            BindTextboxDynamic(field, rows[i].type, rows[i].precision, query, write, rows[i].key);
+        }
+    }
+}
+// Set the display precision of a table of textboxes (see panel_shared.h); PanelShared_SetPrecision is null-safe.
+void PanelShared_SetPrecisions(UIElement *root, const char *panel_name, const PanelPrecisionRow *rows, size_t count)
+{
+    for (size_t i = 0; i < count; i++)
+    {
+        PanelShared_SetPrecision(PanelShared_Find(root, panel_name, rows[i].id), rows[i].precision);
+    }
+}
 // Select `desired` on a selector without losing the remembered tab. ViewHostSystem_SelectView fires
 // the panel's selection callback, which records the forced view as the user's tab; saving and
 // restoring the remembered tab around the call keeps the user's choice.

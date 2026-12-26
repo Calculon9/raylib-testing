@@ -75,6 +75,10 @@ float MatterBreak_CellHash(int index, unsigned int salt);
 // the grid's frame.
 Vector3d MatterBreak_CellCentre(const MatterGrid *grid, int x, int y, int z);
 Vector3d MatterBreak_GridCentroid(const MatterGrid *grid);
+// The direction debris at `point` flies in: away from the break's `centre`, bent towards `outward` (all in one frame;
+// the sum of the two unit directions, made unit). `outward` alone when the point is at the centre. A 2D entity's break
+// passes z = 0 for all three.
+Vector3d MatterBreak_AwayFrom(Vector3d point, Vector3d centre, Vector3d outward);
 
 // The substance of the matter a hit at `point` (grid frame) strikes: the material of the matter cell whose centre is
 // nearest it, searched within two cells; material 1 when none is that close. Decides a hit's removal radius (hardness,

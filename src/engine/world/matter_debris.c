@@ -130,6 +130,19 @@ void MatterDebris_FreePending(MatterPendingFragments *pending)
     MatterGrid_Release(pending->taken);
     pending->taken = MATTER_NO_GRID;
 }
+void MatterDebris_FinishFragments(MatterWorld3d *matter, MatterPendingFragments *pending, const MatterBreakSink *sink)
+{
+    EntityId debris_ids[MATTER_MAX_DEBRIS_PER_BREAK];
+    int debris_count = 0;
+    MatterBreak_Fragment(pending->taken, &pending->job, sink, debris_ids, &debris_count);
+    pending->taken = MATTER_NO_GRID; // Released by the fragmenting
+    MatterDebris_FreePending(pending);
+    // Entered in the ring last (its oldest bodies are removed when it is full, which may renumber).
+    for (int i = 0; i < debris_count; i++)
+    {
+        MatterDebris_PushBody(matter, debris_ids[i]);
+    }
+}
 void MatterDebris_ClearPending(MatterWorld3d *matter)
 {
     for (int i = 0; matter && i < matter->pending_count; i++)

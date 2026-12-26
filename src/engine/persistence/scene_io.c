@@ -206,6 +206,18 @@ void SceneWrite_Vec2(SceneWriteCtx *ctx, Vector2d value)
     SceneWrite_Printf(ctx, "]");
 }
 
+// Write a vector3 as [x,y,z].
+void SceneWrite_Vec3(SceneWriteCtx *ctx, Vector3d value)
+{
+    SceneWrite_Printf(ctx, "[");
+    SceneWrite_Float(ctx, value.x);
+    SceneWrite_Printf(ctx, ",");
+    SceneWrite_Float(ctx, value.y);
+    SceneWrite_Printf(ctx, ",");
+    SceneWrite_Float(ctx, value.z);
+    SceneWrite_Printf(ctx, "]");
+}
+
 // Write a colour as [r,g,b,a].
 void SceneWrite_Colour(SceneWriteCtx *ctx, ColourRgba value)
 {

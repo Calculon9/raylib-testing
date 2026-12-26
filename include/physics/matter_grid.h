@@ -237,6 +237,13 @@ MatterGridId MatterGrid_Extract(const MatterGrid *grid, const int *labels, int l
 // a size outside the range, a result over MATTER_MAX_CELLS, a result with no matter, or no memory. A new cell that holds
 // matter takes the material covering most of it (MatterGrid_MajorityMaterial).
 MatterGridId MatterGrid_Resample(const MatterGrid *grid, float new_size);
+// A new grid in cells of `cell_size` (already checked to be in range by the caller) over the box low .. high (the grid's
+// origin is `low`), with matter in each cell whose centre `contains(context, centre)` accepts, trimmed to that matter.
+// `flat` makes it one layer deep (the box's z extent is ignored; `centre.z` is then low.z plus half a cell). Cells are
+// tested in z, y, x order. MATTER_NO_GRID when the lattice would exceed MATTER_MAX_CELLS (logged) or memory runs out.
+// The result can hold no matter (the caller checks solid_count). Shared by the 3D and the 2D conversion to matter.
+MatterGridId MatterGrid_FromRegion(Vector3d low, Vector3d high, float cell_size, bool flat,
+                                   bool (*contains)(void *context, Vector3d centre), void *context);
 // The material with the largest `amount` (indexed by material; entry 0, empty, is ignored), ties going to the lower
 // number; MATTER_NO_MATERIAL when every amount is 0. Shared by the 3D and 2D resampling.
 int MatterGrid_MajorityMaterial(const float amount[MATTER_MAX_MATERIALS + 1]);

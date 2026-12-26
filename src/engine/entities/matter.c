@@ -175,3 +175,13 @@ bool MatterComponent_IsValid(const MatterComponent *component)
 {
     return component && MatterGrid_Get(component->grid) != NULL && MatterPalette_IsValid(&component->palette);
 }
+MatterComponent MatterComponent_ForGrid(MatterGridId id, const MatterGrid *grid, float mass)
+{
+    // The substance (material 1): the default, with the density that keeps the mass.
+    Substance substance = Substance_Default();
+    if (grid->solid_count > 0 && mass > 0.0f)
+    {
+        substance.density = mass / ((float)grid->solid_count * grid->cell_size * grid->cell_size * grid->cell_size);
+    }
+    return (MatterComponent){.grid = id, .palette = MatterPalette_Single(substance)};
+}

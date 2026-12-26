@@ -125,6 +125,10 @@ bool MatterDebris_DeferFragments(MatterWorld3d *matter, MatterGridId taken, cons
 bool MatterDebris_TakeReadyFragments(MatterWorld3d *matter, MatterPendingFragments *out);
 // Free one taken record's context and release its grid.
 void MatterDebris_FreePending(MatterPendingFragments *pending);
+// Finish one taken deferred break: cut its grid into fragments through `sink` (the break's sink, built from the saved
+// context, without `defer`), free the record (its context must not be used afterwards), then enter the debris bodies
+// that were made in the ring of `matter`. Shared by the 3D and 2D worlds' MatterXxx_FinishPending.
+void MatterDebris_FinishFragments(MatterWorld3d *matter, MatterPendingFragments *pending, const MatterBreakSink *sink);
 // Free every deferred break (a world being destroyed): their contexts and grids.
 void MatterDebris_ClearPending(MatterWorld3d *matter);
 // Keep the deferred breaks' grids through the grid store's collection (between MatterGrid_BeginCollect and
