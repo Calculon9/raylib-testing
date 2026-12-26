@@ -2,7 +2,7 @@
 *
 COLLIDER2D JSON
 *
-The "pieces" list of a 2D entity's collider as saved in scenes and prefabs (mirrors the 3D body's "pieces"):
+The "pieces" list of a 2D body's collider as saved in scenes and prefabs (mirrors the 3D body's "pieces"):
   "pieces":[{"shape":"box"|"circle"|"polygon","half":[x,y],"offset":[x,y],"rot":radians,"points":[[x,y],...]},...]
 "half" is a box's half-extents or a circle's radius (both numbers equal); "points" is a polygon piece's convex,
 counter-clockwise corners about its own centre. The list is written ONLY for a custom collider (Collider2d.custom);

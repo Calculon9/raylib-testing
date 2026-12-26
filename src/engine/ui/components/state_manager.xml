@@ -5,10 +5,10 @@
     <!-- worlds and cells are edited in the World Manager (world_manager.xml):                   -->
     <!--  * header (always): title + sub-line for the entity selection; amber in multi-select.   -->
     <!--  * tabs PHYS | FLAGS | COMP | LOOK | COLLIDER | TREE (the last three hidden in multi-select). -->
-    <!--  * no entity selected: header reads NO ENTITY SELECTED; the tabs and views keep their    -->
+    <!--  * no body selected: header reads NO BODY SELECTED; the tabs and views keep their        -->
     <!--    normal structure (the 2D layout) with "-" placeholders, locked fields and no actions (see C). -->
-    <!--  * header title: "2D ENTITY #n" or "3D BODY #n" (MULTIPLE in multi-select).               -->
-    <!--  * PHYS: the same cards for a 2D entity and a 3D body, in one order: PHYSICS (Mass,       -->
+    <!--  * header title: "2D BODY #n" or "3D BODY #n" (MULTIPLE in multi-select).               -->
+    <!--  * PHYS: the same cards for a 2D body and a 3D body, in one order: PHYSICS (Mass,       -->
     <!--    Restitution, Friction, Velocity, Accel., Momentum, Ang. vel., Ang. accel., Grav. scale,  -->
     <!--    State), TRANSFORM (Position, Rotation, Shape, Size, Basis u, Basis v), PREFAB, DELETE.   -->
     <!--    A row that does not apply to the selected kind is hidden. Rows both kinds have are ONE   -->
@@ -86,12 +86,12 @@
             <TextField id="sm_mass" label="Mass" type="float" io="safe" binding="sm.entity.mass" />
             <TextField id="sm_restitution" label="Restitution" type="float" io="safe" binding="sm.entity.restitution" />
             <TextField id="sm_friction" label="Friction" type="float" io="safe" binding="sm.entity.friction" />
-            <!-- Velocity is (x, y, z): z is the vertical speed (a 2D entity's vz, a 3D body's own z). -->
+            <!-- Velocity is (x, y, z): z is the vertical speed (a 2D body's vz, a 3D body's own z). -->
             <TextField id="sm_vel" label="Velocity" type="vector3" io="safe" binding="sm.entity.vel" />
             <!-- 2D only: -->
             <TextField id="sm_accel" label="Accel." type="vector2" io="safe" binding="sm.entity.accel" />
             <TextField id="sm_moment" label="Momentum" type="vector2" io="safe" binding="sm.entity.momentum" />
-            <!-- Ang. vel.: a float for a 2D entity, a vector3 for a 3D body (a row cannot change its width, so two rows). -->
+            <!-- Ang. vel.: a float for a 2D body, a vector3 for a 3D body (a row cannot change its width, so two rows). -->
             <TextField id="sm_angvel" label="Ang. vel." type="float" io="safe" binding="sm.entity.ang_vel" />
             <TextField id="sm_body_angvel" label="Ang. vel." type="vector3" io="safe" binding="sm.body3d.ang_vel" />
             <!-- 2D only: -->
@@ -107,7 +107,7 @@
             <!-- Position is (x, y, z): the anchor point and z, the height above the ground (2.5D: bodies only collide at a -->
             <!-- common height). -->
             <TextField id="sm_anchor" label="Position" type="vector3" io="safe" binding="sm.entity.pos" />
-            <!-- Rotation is in degrees for both kinds: a float for a 2D entity (stored in radians), the turns about x, y and z -->
+            <!-- Rotation is in degrees for both kinds: a float for a 2D body (stored in radians), the turns about x, y and z -->
             <!-- for a 3D body (a row cannot change its width, so two rows). -->
             <TextField id="sm_rotation" label="Rotation" type="float" io="safe" unit="deg" binding="sm.entity.rotation" />
             <TextField id="sm_body_rotation" label="Rotation" type="vector3" io="safe" unit="deg" binding="sm.body3d.rotation" />
@@ -119,7 +119,7 @@
             <TextField id="sm_basis_v" label="Basis v" type="vector2" io="safe" binding="sm.entity.basis_v" />
         </Container>
 
-        <!-- SAVE AS PREFAB: writes the selected 3D body or 2D entity to the prefab folder as 3d_<name> / 2d_<name>. -->
+        <!-- SAVE AS PREFAB: writes the selected 3D body or 2D body to the prefab folder as 3d_<name> / 2d_<name>. -->
         <Container id="prefab_card" style="card">
             <Label text="Prefab" style="title" />
             <TextField id="sm_prefab_name" label="Name" type="text" io="safe" binding="sm.prefab.name" />
@@ -480,7 +480,7 @@
                     <Textbox id="comp_note_mesh" io="readonly" surface="transparent" enabled="false" />
                 </Container>
             </Container>
-            <!-- MATTER (a 2D entity or a 3D body): it is a grid of matter cells; its collider and mass are derived from them. -->
+            <!-- MATTER (a 2D body or a 3D body): it is a grid of matter cells; its collider and mass are derived from them. -->
             <Container id="comp_sec_matter" style="card">
                 <Container id="comp_hdr_matter" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
                     <Button type="simple" id="comp_tgl_matter" text="> MATTER" surface="transparent" width="fill" />
@@ -595,7 +595,7 @@
     <!-- dimmed-cream read-only style from the renderer. The vertex list is hug-height (like PHYS)  -->
     <!-- so the View's own scroll="y" scrolls it; disabled pool rows take no space.                  -->
     <!-- (LOOK tab.) What the entity LOOKS like: the Look card names what is drawn and edits its colours, outline width -->
-    <!-- and glow (both kinds); for a 2D entity the Surface and Vertices cards list its outline (what the geometry     -->
+    <!-- and glow (both kinds); for a 2D body the Surface and Vertices cards list its outline (what the geometry     -->
     <!-- editor drags while this tab is open).                                                                         -->
     <View id="geometry_view" type="STATE_MANAGER_GEOMETRY_VIEW" scroll="y" style="sheet">
         <Container id="sm_look" style="card">
@@ -687,16 +687,16 @@
     </View>
     <!-- ================= COLLIDER view ================= -->
     <!-- What the entity COLLIDES as: its pieces (drawn in the collider colour, world/collider_view.h), in one Collider  -->
-    <!-- pieces card for a 3D body and a 2D entity. The source line says whether they follow the look (fitted) or were   -->
+    <!-- pieces card for a 3D body and a 2D body. The source line says whether they follow the look (fitted) or were   -->
     <!-- edited (custom). The transform tool and the geometry editor work on the chosen piece while this tab is open.    -->
     <!-- The Piece corners card lists the chosen piece's outline corners (a 3D box / hull piece's footprint, a 2D POLYGON  -->
     <!-- piece's corners).                                                                                                -->
     <View id="collider_view" type="STATE_MANAGER_COLLIDER_VIEW" scroll="y" style="sheet">
-        <!-- The pieces of what collides, one card for both kinds (a 3D body's: body3d.h; a 2D entity's: collider2d.h).   -->
+        <!-- The pieces of what collides, one card for both kinds (a 3D body's: body3d.h; a 2D body's: collider2d.h).   -->
         <!-- A chip chooses a piece (only as many chips as it has pieces); the shape chips, Size, Offset (the object's axes,  -->
         <!-- from the centre of mass or the anchor) and Rotation edit it. The geometry editor drags a 3D box / hull piece's   -->
         <!-- outline or convex corners, or a 2D POLYGON piece's corners; the cards below list them. A row or button that      -->
-        <!-- applies to one kind only is hidden for the other (a 2D entity's values are 2D, a 3D body's 3D, so Size, Offset    -->
+        <!-- applies to one kind only is hidden for the other (a 2D body's values are 2D, a 3D body's 3D, so Size, Offset    -->
         <!-- and Rotation are a pair of rows each, as the PHYS Rotation is). With nothing selected the 2D rows show "-".       -->
         <Container id="sm_pieces" style="card" enabled="false">
             <Label text="Collider pieces" style="title" />

@@ -15,7 +15,7 @@ object per line, in body order:
     body whose first piece is convex, or follows a segment, always has the list), its pieces with their rest offsets from the
     centre of mass and their turns in the body; a reader takes it over the single shape keys, which then describe the
     first piece (so an older reader still loads a body, as its first piece);
-  - "mass" 0 is a static body; "sensor" and "sleeping" are written only when true ("sleeping" is the 2D entity key too; files up to schema 3 called
+  - "mass" 0 is a static body; "sensor" and "sleeping" are written only when true ("sleeping" is the 2D body key too; files up to schema 3 called
     it "asleep", renamed on load by scene_migrations.c);
   - a MATTER body (a "matter" component, entities/matter.h) is the exception: its cells are the single source of truth,
     so its record has no "shape", "half", "hull", "pieces" or "mass" (the collider and mass are derived from the cells on
@@ -170,7 +170,7 @@ static void WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
     SceneWrite_Float(ctx, body->restitution);
     SceneWrite_Printf(ctx, ",\"friction\":");
     SceneWrite_Float(ctx, body->friction);
-    // Its flags as a 2D entity's are written (SceneBody2dCodec_Write): the same keys and lower-case names, so a sensor
+    // Its flags as a 2D body's are written (SceneBody2dCodec_Write): the same keys and lower-case names, so a sensor
     // is its SENSOR capability (the older "sensor" key is still read).
     const char *names[16];
     size_t count = EntityRoleFlags_ToNames(body->flags.roles, names, sizeof names / sizeof names[0]);
@@ -390,7 +390,7 @@ static bool ParseBody(SceneLoadCtx *ctx, const cJSON *json, SceneBody3dRecord *o
     p->sensor = sensor; // The older key: adds the SENSOR capability
     p->has_gravity_scale = true; // Read above (absent: 1)
     p->has_line_width = true;    // Read above (absent: the default outline)
-    // Its flags, as a 2D entity's are read (absent: a new body's defaults, so older files load as they did).
+    // Its flags, as a 2D body's are read (absent: a new body's defaults, so older files load as they did).
     unsigned roles = 0, collides_with = 0, capabilities = 0, constraints = 0;
     bool visible = true, selectable = true;
     int unknown = 0;

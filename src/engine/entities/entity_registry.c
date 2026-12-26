@@ -726,7 +726,7 @@ EntityComponentTarget EntityRegistry_TargetOf(EntityId entity_id)
     {
         return COMPONENT_TARGET_WORLD;
     }
-    // A located 3D body, or a placed 2D entity. An id not placed yet (the factory and the scene loader attach before
+    // A located 3D body, or a placed 2D body. An id not placed yet (the factory and the scene loader attach before
     // placing, a body's components included) may become either, so it takes what applies to either kind.
     if (EntityRegistry_GetBody3dLocation(entity_id, NULL, NULL))
     {

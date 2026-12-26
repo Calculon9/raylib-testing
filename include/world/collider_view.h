@@ -2,7 +2,7 @@
 *
 COLLIDER VIEW MODULE
 *
-Every object has a LOOK (what is drawn: a 2D entity's outline, extrusion or sprite; a 3D body's mesh or cells, or its
+Every object has a LOOK (what is drawn: a 2D body's outline, extrusion or sprite; a 3D body's mesh or cells, or its
 pieces when it has neither) and a COLLIDER (the pieces physics uses). This module keeps the two apart on screen:
 *
 - One COLLIDER COLOUR (green) that only colliders are ever drawn in, and a brighter shade for the piece being edited.

@@ -824,7 +824,7 @@ bool Body3dFields_Write(int key, BindingValue value)
         body->emissive = value.as.f;
         return true;
     case BODY3D_FIELD_GRAVITY_SCALE:
-        // Any finite scale, as a 2D entity's (negative reverses the pull); it acts from the next step, so wake it.
+        // Any finite scale, as a 2D body's (negative reverses the pull); it acts from the next step, so wake it.
         if (value.type != BIND_FLOAT || !isfinite(value.as.f))
         {
             return false;

@@ -105,14 +105,14 @@ bool WorldSystem_ArmEntityDragById(EntityId id, bool modified);
 // world with a present cell under the pointer (a hole hands it to the parent), else the root world.
 EntityId WorldSystem_ResolveDropWorld(Vector2d pixel);
 
-// Place 2D entity `entity` of `world` with its anchor at `anchor` (clamped inside the world's grid) through the same
+// Place 2D body `entity` of `world` with its anchor at `anchor` (clamped inside the world's grid) through the same
 // path an entity drag moves it by: its bounds follow, its plane motion is stopped and its space map is kept in step. For
 // tools that set an entity's place or turn directly (the transform tool).
 void WorldSystem_PlaceEntity(Body2d *entity, World2d *world, Vector2d anchor);
 // Switch a world between running and paused (Space in the editor, P in play mode); a world in neither mode is left.
 void TogglePause(World *world);
 // Drop the entity drag's motion snapshots without restoring them (and the multi-move arming): for when the dragged
-// entity no longer exists as a 2D entity (it became a 3D body), so a release must not write to it.
+// entity no longer exists as a 2D body (it became a 3D body), so a release must not write to it.
 void WorldSystem_ForgetDragSnapshots(void);
 // Scene-restore support. Reset clears drag snapshots, multi-move arming and the game drag capture without
 // restoring any entity (never wakes). IsDragActive is true while a drag capture or snapshot exists.

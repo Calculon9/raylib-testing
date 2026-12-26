@@ -2,7 +2,7 @@
 *
 COLLIDER2D MODULE
 *
-A 2D entity's collision shape is a group of 1 .. MAX_COLLIDER_PIECES PIECES (a compound collider), mirroring the
+A 2D body's collision shape is a group of 1 .. MAX_COLLIDER_PIECES PIECES (a compound collider), mirroring the
 3D body's pieces (Body3dPiece). Each piece is a box, a circle or a convex polygon. The entity's outline
 (Body2d.surface) stays what you SEE; the pieces are what COLLIDES.
 *
@@ -56,7 +56,7 @@ typedef struct Piece2d
     float angle;           // The piece's own turn (radians) relative to the entity's axes
     int first, count;      // POLYGON only: its slice of Collider2d.points (convex, counter-clockwise, area centroid at 0,0)
 } Piece2d;
-// A 2D entity's collision shape. Inline and memcpy-safe. A zeroed collider (piece_count 0, custom false) means "not
+// A 2D body's collision shape. Inline and memcpy-safe. A zeroed collider (piece_count 0, custom false) means "not
 // fitted yet: follow the outline".
 typedef struct Collider2d
 {

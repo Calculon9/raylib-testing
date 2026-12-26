@@ -290,7 +290,7 @@ static bool RebuildFromCells(struct World2d *world, Body2d *entity, bool bake, b
     {
         return false;
     }
-    // The anchor goes to the cells' centre (a 2D entity turns about its anchor); the grid's origin moves back by the
+    // The anchor goes to the cells' centre (a 2D body turns about its anchor); the grid's origin moves back by the
     // same amount, so the cells stay where they are in the world. Put back if the rebuild is refused.
     const Vector3d previous_origin = grid->origin;
     // The cells' mass properties (each cell a cube of its own material's density): the anchor goes to their centre of
@@ -597,7 +597,7 @@ static Vector2d AwayFrom2d(Vector2d point, Vector2d centre, Vector2d outward)
     return (Vector2d){away.x, away.y};
 }
 
-// The break's sink for a 2D entity (world/matter_break.h): what the pieces of `parent` (a copy, as it stood before the
+// The break's sink for a 2D body (world/matter_break.h): what the pieces of `parent` (a copy, as it stood before the
 // break) become in `world`.
 typedef struct EntityBreak
 {

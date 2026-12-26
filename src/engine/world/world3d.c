@@ -208,9 +208,9 @@ Body3d *World3d_GetBody(EntityId id, World3d **out_world)
     return FindBody3d(&G_Universe, id, out_world);
 }
 
-// A stand-in 2D entity carrying the body's flags (and id), for the 2D component lifecycle to act on: the lifecycle only
+// A stand-in 2D body carrying the body's flags (and id), for the 2D component lifecycle to act on: the lifecycle only
 // reads and writes an entity's flags, its id and its spin, so running it on this and copying the flags back gives a
-// body exactly the flags a 2D entity would get.
+// body exactly the flags a 2D body would get.
 static Body2d LifecycleStandIn(const Body3d *body)
 {
     Body2d stand_in = {0};
@@ -680,7 +680,7 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
         Body3d *body = &BODIES(w)[i];
         if (IsAwakeDynamic(w, i))
         {
-            // Scaled by the body's own gravity scale, as a 2D entity's pull is.
+            // Scaled by the body's own gravity scale, as a 2D body's pull is.
             body->linear_velocity =
                 VectorSum_3d(body->linear_velocity, VectorScale_3d(gravity, dt * body->gravity_scale));
         }

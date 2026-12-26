@@ -99,19 +99,19 @@ typedef enum EntityComponentType
     ENTITY_COMPONENT_AMBIENCE = 14, // A world's ambient light: darkness and colour (see AmbienceComponent).
     ENTITY_COMPONENT_MESH = 15,     // A 3D body's render mesh, drawn in place of its shape (see MeshComponent).
     ENTITY_COMPONENT_SUN = 16,      // A world's directional light: heading, elevation, strength (see SunComponent).
-    ENTITY_COMPONENT_MATTER = 17    // An object (3D body or 2D entity) made of destructible matter cells; its collider and mass derive from them (see MatterComponent).
+    ENTITY_COMPONENT_MATTER = 17    // An object (3D body or 2D body) made of destructible matter cells; its collider and mass derive from them (see MatterComponent).
 } EntityComponentType;
 
 // Highest valid component type, for iteration bounds (e.g. EntityRegistry_Describe).
 #define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_MATTER
 
-// What a component can be attached to: a plain 2D entity, a world (its EntityId), a 3D body (world3d.h), or a mix.
+// What a component can be attached to: a plain 2D body, a world (its EntityId), a 3D body (world3d.h), or a mix.
 typedef enum EntityComponentTarget
 {
     COMPONENT_TARGET_ENTITY = 1 << 0,
     COMPONENT_TARGET_WORLD = 1 << 1,
     COMPONENT_TARGET_BODY = 1 << 2,
-    COMPONENT_TARGET_OBJECT = COMPONENT_TARGET_ENTITY | COMPONENT_TARGET_BODY, // A 2D entity or a 3D body
+    COMPONENT_TARGET_OBJECT = COMPONENT_TARGET_ENTITY | COMPONENT_TARGET_BODY, // A 2D body or a 3D body
     COMPONENT_TARGET_BOTH = COMPONENT_TARGET_ENTITY | COMPONENT_TARGET_WORLD,
     COMPONENT_TARGET_ALL = COMPONENT_TARGET_OBJECT | COMPONENT_TARGET_WORLD
 } EntityComponentTarget;
@@ -119,12 +119,12 @@ typedef enum EntityComponentTarget
 // Which targets a component type applies to. Worlds are entities too (their id carries the WORLD tag), so a world can
 // hold components; this table keeps each kind to what makes sense for it. SUN is a world's directional light and
 // AMBIENCE its ambient light (worlds only); LIGHT is a point light (entities and bodies only). ROTOR and GEAR are 2D
-// mechanisms, and EXTRUSION is a 2D entity's solid (a body's solid is its own shape, edited as its Size on the PHYS tab), so a
+// mechanisms, and EXTRUSION is a 2D body's solid (a body's solid is its own shape, edited as its Size on the PHYS tab), so a
 // body takes none of them; an EXTRUSION an
 // entity already had stays with its id as data, for when it becomes an entity again. MESH is a 3D body's render mesh
 // (in place of its shape), so only a body takes it; like EXTRUSION, one a body had stays with the id while it is an
-// entity. MATTER is an object's destructible cells (its collider, mass and, for a 2D entity, its outline derive from
-// them): a 3D body (not with a MESH) or a 2D entity (world/matter_body2d.h).
+// entity. MATTER is an object's destructible cells (its collider, mass and, for a 2D body, its outline derive from
+// them): a 3D body (not with a MESH) or a 2D body (world/matter_body2d.h).
 // The COMP views list only what applies to their target (EntityRegistry_TargetOf), and
 // EntityRegistry_AttachComponent refuses the rest.
 static inline EntityComponentTarget EntityComponent_AppliesTo(EntityComponentType type)

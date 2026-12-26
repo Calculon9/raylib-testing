@@ -287,7 +287,7 @@ static bool RemoveRegisteredEntity(World2d *world, EntityId entity_id, bool rele
     return true;
 }
 
-// Move the 2D entity object_id of source_world into the 3D world destination_world as a 3D body standing at the
+// Move the 2D body object_id of source_world into the 3D world destination_world as a 3D body standing at the
 // world-local floor point destination_coords (EntityFactory_Body3dParamsOf): it keeps its id and components; its 2D
 // state is gone. Returns the id, or INVALID_ENTITY_ID (the entity left where it was) when refused. The 3D branch of
 // World_MoveBody, which has already checked the bounds and walls.
@@ -305,7 +305,7 @@ static EntityId World_MoveBodyIntoWorld3d(World2d *source_world, World3d *destin
         LOG_WARN("Cannot move entity %d into a 3D world: it has no usable outline.\n", object_id);
         return INVALID_ENTITY_ID;
     }
-    // Detach the 2D entity, keeping its id and components (release_id false), then give the id to the body. The
+    // Detach the 2D body, keeping its id and components (release_id false), then give the id to the body. The
     // outline is the entity's own heap data and is no longer needed.
     Body2d detached = *entity;
     if (!RemoveRegisteredEntity(source_world, object_id, false))
@@ -442,11 +442,11 @@ static EntityId MoveBodyOutOfWorld3d(World3d *source_world, World *destination, 
         ReapplyComponentLifecycles(placed);
     }
     RefreshWorldSpatialMap(destination_world_2d);
-    LOG_INFO("Moved 3D body %d into world %d as an entity.\n", object_id, destination->grid_space.object.id);
+    LOG_INFO("Moved 3D body %d into world %d as a 2D body.\n", object_id, destination->grid_space.object.id);
     return object_id;
 }
 
-// How many objects a world holds: a 2D world's entities or a 3D world's bodies (a 3D world holds no 2D entities, only bodies).
+// How many objects a world holds: a 2D world's entities or a 3D world's bodies (a 3D world holds no 2D bodies, only bodies).
 int World_BodyCount(const World *world)
 {
     if (!world)

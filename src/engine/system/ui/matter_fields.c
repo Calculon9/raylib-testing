@@ -14,9 +14,9 @@ MATTER FIELDS MODULE (implementation)
 #include "system/texture_registry.h" // A look's texture
 #include "system/ui/body3d_fields.h" // Body3dFields_SelectedBody
 #include "world/matter_body3d.h"       // MatterBody3d_Rebuild / Convert / BakeToPieces / SetCellSize (a 3D body)
-#include "world/matter_body2d.h"     // The same for a 2D entity
+#include "world/matter_body2d.h"     // The same for a 2D body
 #include "world/world3d.h"           // World3d_GetBody
-#include "system/ui/collider2d_fields.h" // Collider2dFields_SelectedBody (a selected 2D entity)
+#include "system/ui/collider2d_fields.h" // Collider2dFields_SelectedBody (a selected 2D body)
 // The fields of the card, as binding keys.
 typedef enum MatterField
 {
@@ -52,7 +52,7 @@ static bool CellSizeInRange(float size)
 {
     return isfinite(size) && size >= MATTER_MIN_CELL_SIZE && size <= MATTER_MAX_CELL_SIZE;
 }
-// The selection's primary object (a 3D body, else a 2D entity), as an id; INVALID_ENTITY_ID for none. `out_is_body`
+// The selection's primary object (a 3D body, else a 2D body), as an id; INVALID_ENTITY_ID for none. `out_is_body`
 // says which kind it is.
 static EntityId SelectedEntity(bool *out_is_body)
 {
@@ -107,7 +107,7 @@ static int CountMaterial(const MatterGrid *grid, int material)
     s_count = count;
     return count;
 }
-// Make the matter object `id` again from its cells (a 3D body or a 2D entity: world/matter_body3d.h, matter_body2d.h).
+// Make the matter object `id` again from its cells (a 3D body or a 2D body: world/matter_body3d.h, matter_body2d.h).
 static bool RebuildEntity(EntityId id, bool is_body)
 {
     if (is_body)

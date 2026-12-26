@@ -103,12 +103,12 @@ bool TilePalette_TypeFromName(const char *name, int *out_type);
 //----------------------------------------------------------------------------------
 // How many objects a world holds: a 2D world's entities, a 3D world's bodies (the World Manager's count).
 int World_BodyCount(const World *world);
-// The 2D entities of a world as an array (Body2d items): a 2D world's own, or an empty one for a 3D world, which holds
-// no 2D entities (only bodies). For kind-neutral code that visits every 2D entity (drawing, shadows, picking) so that it
+// The 2D bodies of a world as an array (Body2d items): a 2D world's own, or an empty one for a 3D world, which holds
+// no 2D bodies (only bodies). For kind-neutral code that visits every 2D body (drawing, shadows, picking) so that it
 // need not branch on the kind. The empty array is shared and must not be written to.
 const LArray *World_Entities2d(const World *world);
 // Move an entity or a 3D body to destination_coords (world-local) in destination_world, keeping its id and
-// components. Across kinds it changes form: a 2D entity moving into a 3D world becomes a 3D body standing there
+// components. Across kinds it changes form: a 2D body moving into a 3D world becomes a 3D body standing there
 // (EntityFactory_Body3dParamsOf), and a 3D body moving into a 2D world becomes an entity (EntityFactory_EntityOfBody3d).
 // Returns the id, or INVALID_ENTITY_ID (it is left where it was) when refused. Defined in world2d_entities.c, beside the
 // 2D half of the move.

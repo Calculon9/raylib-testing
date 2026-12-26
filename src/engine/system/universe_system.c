@@ -108,9 +108,9 @@ typedef struct BodyDrag
     bool turning;
     Quaternion3d start_orientation;
     float start_angle; // Pointer's angle round the centre at the press (radians, world-local)
-    // MULTI-MOVE, as the 2D entity drag does it: the other selected bodies in the dragged body's world follow it by
+    // MULTI-MOVE, as the 2D body drag does it: the other selected bodies in the dragged body's world follow it by
     // the same x/y offset, each from the position it had at the press (the 2D snapshot store's base_anchor). Selected
-    // objects in other worlds (every 2D entity, as no entity lives in a 3D world) stay put, as in 2D.
+    // objects in other worlds (every 2D body, as no entity lives in a 3D world) stay put, as in 2D.
     Vector3d primary_start;                           // The dragged body's position at the press
     int member_count;                                 // Followers held below
     EntityId member_ids[BODY_DRAG_MAX_MEMBERS];       // Followers' ids (re-resolved every frame, so a deleted one is skipped)
@@ -139,7 +139,7 @@ void UniverseSystem_BlastAtPixel(Vector2d pixel)
                            tools[GRAPHICS_TOOL_BLAST_SPEED]);
         return;
     }
-    // No body: a 2D entity under the pointer, blasted at the point of its world's ground under the pointer (at the
+    // No body: a 2D body under the pointer, blasted at the point of its world's ground under the pointer (at the
     // entity's height), in its world (only 2D matter entities lose matter there; the rest are thrown).
     const TargetRef ref = Target_ResolveAtPoint(&G_Universe, ResolvePixelToWorldFrame(&G_Universe.root_world.base, pixel), pixel);
     EntityId world_id = INVALID_ENTITY_ID;
@@ -167,11 +167,11 @@ static bool ArmBodyDrag(EntityId body_id, Vector2d pixel);
 typedef struct MatterStroke
 {
     bool active;
-    EntityId id; // The object being painted (a 3D body or a 2D entity)
+    EntityId id; // The object being painted (a 3D body or a 2D body)
 } MatterStroke;
 static MatterStroke g_matter_stroke = {0};
 
-// The object under `pixel`: a 3D body when the pointer's ray hits one (*out_is_body true), else a 2D entity resolved at
+// The object under `pixel`: a 3D body when the pointer's ray hits one (*out_is_body true), else a 2D body resolved at
 // the pointer, as the Blast tool picks. False when there is neither.
 static bool EntityUnderPixel(Vector2d pixel, EntityId *out_id, bool *out_is_body)
 {
@@ -245,7 +245,7 @@ static bool BeginMatterStroke(Vector2d pixel)
 
 // Gather the followers of the armed body drag: every other selected 3D body in the dragged body's world, with the
 // position it has now. Mirrors the 2D SnapshotSelectionMotion: the dragged body must itself be in the selection, and
-// members in other worlds (every selected 2D entity among them) are skipped.
+// members in other worlds (every selected 2D body among them) are skipped.
 static void CollectBodyDragFollowers(const World3d *world)
 {
     g_body_drag.member_count = 0;
@@ -262,7 +262,7 @@ static void CollectBodyDragFollowers(const World3d *world)
         {
             continue;
         }
-        // Only a 3D body of the same world follows. A 2D entity never lives in a 3D world (World2d_AddBody refuses),
+        // Only a 3D body of the same world follows. A 2D body never lives in a 3D world (World2d_AddBody refuses),
         // so a selected entity is always in another world and, as in 2D, stays where it is.
         const Body3d *member = World3d_GetBody(ref.as.entity, &member_world);
         if (!member || member_world != world)
@@ -1137,7 +1137,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             if (Catalogue_GetBody(active_prefab))
             {
                 // A body prefab (a 3D body) stands on the floor of the 3D world under the pointer; any other world
-                // refuses it (turning it into a 2D entity would drop its pieces, matter and mesh).
+                // refuses it (turning it into a 2D body would drop its pieces, matter and mesh).
                 PointerPick body_pick;
                 Target_PickWorldAtPixel(&G_Universe, mouse_universe_coords, mouse_pixel_coords, &body_pick);
                 const World *pick_world = Universe_GetWorldById(&G_Universe, body_pick.world_id);

@@ -17,15 +17,15 @@ OBJECT FIELDS MODULE (implementation)
 #include "world/target_resolver.h"    // TargetRef
 
 // The fields, as binding keys. The first group exists for both kinds (ENTITY_FIELD_SHARED_COUNT of them, each with a
-// Body3dField in s_body_keys); the rest only for a 2D entity.
+// Body3dField in s_body_keys); the rest only for a 2D body.
 typedef enum EntityField
 {
     ENTITY_FIELD_MASS = 0,
     ENTITY_FIELD_RESTITUTION,
     ENTITY_FIELD_FRICTION,
-    ENTITY_FIELD_VEL,           // (x, y, z): z is the vertical speed (a 2D entity's vz)
+    ENTITY_FIELD_VEL,           // (x, y, z): z is the vertical speed (a 2D body's vz)
     ENTITY_FIELD_GRAVITY_SCALE, // How strongly gravity pulls it (1 normal, 0 none, negative reversed)
-    ENTITY_FIELD_POS,           // (x, y, z): z is the height above the ground (a 2D entity's z)
+    ENTITY_FIELD_POS,           // (x, y, z): z is the height above the ground (a 2D body's z)
     ENTITY_FIELD_FILL,          // LOOK: the fill colour as text ("#RRGGBB" or a name, Colour_ParseText)
     ENTITY_FIELD_LINE,          // LOOK: the edge colour
     ENTITY_FIELD_LINE_WIDTH,    // LOOK: its outline width in pixels
@@ -68,7 +68,7 @@ Body2d *EntityFields_SelectedBody(void)
     return (object && object->id != INVALID_ENTITY_ID) ? object : NULL;
 }
 
-// Read one field of a 2D entity (the Body2d members the rows are shown over).
+// Read one field of a 2D body (the Body2d members the rows are shown over).
 static BindingValue QueryEntity(const Body2d *object, EntityField key)
 {
     switch (key)
@@ -117,8 +117,8 @@ static BindingValue QueryEntity(const Body2d *object, EntityField key)
     }
 }
 
-// Read one field (an EntityField key) of the selection's primary: a 3D body's, a 2D entity's, or "-" with neither.
-// A key only a 2D entity has reads BIND_NONE for a 3D body (the row is hidden then).
+// Read one field (an EntityField key) of the selection's primary: a 3D body's, a 2D body's, or "-" with neither.
+// A key only a 2D body has reads BIND_NONE for a 3D body (the row is hidden then).
 static BindingValue EntityFields_Query(int key)
 {
     if (key < 0 || key > ENTITY_FIELD_BASIS_V)
@@ -138,8 +138,8 @@ static BindingValue EntityFields_Query(int key)
     return QueryEntity(object, (EntityField)key);
 }
 
-// Apply an edit to the selected 2D entity. The plane vectors and their height axis are split back into the two members
-// they are shown over. The number fields take what is typed (as a 2D entity's always have); the vectors must be finite
+// Apply an edit to the selected 2D body. The plane vectors and their height axis are split back into the two members
+// they are shown over. The number fields take what is typed (as a 2D body's always have); the vectors must be finite
 // and the look is clamped or parsed as before. False (the field reverts) for a wrong type, an invalid value or a
 // read-only field.
 static bool WriteEntity(Body2d *object, EntityField key, BindingValue value)
@@ -252,7 +252,7 @@ static bool WriteEntity(Body2d *object, EntityField key, BindingValue value)
 }
 
 // Apply an edit (an EntityField key) to the selection's primary: a 3D body (its own validation, in
-// Body3dFields_Write) or a 2D entity (WriteEntity). False (the field reverts) with neither, or for a key only a 2D
+// Body3dFields_Write) or a 2D body (WriteEntity). False (the field reverts) with neither, or for a key only a 2D
 // entity has when the primary is a 3D body.
 static bool EntityFields_Write(int key, BindingValue value)
 {

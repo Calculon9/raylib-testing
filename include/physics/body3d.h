@@ -7,7 +7,7 @@ linear and angular velocity, and its mass properties. Z is up, as everywhere in 
 their world's World3d (world/world3d.h), which integrates, collides and sleeps them.
 *
 Its collision shape is a group of 1 .. BODY3D_MAX_PIECES PIECES (a compound collider), each a sphere, a box, a convex
-prism (a hull: a convex footprint extruded along the piece's own z, the 3D form of a 2D entity's footprint and
+prism (a hull: a convex footprint extruded along the piece's own z, the 3D form of a 2D body's footprint and
 extrusion height) or any convex solid (CONVEX: the 3D convex hull of up to BODY3D_MAX_CONVEX_POINTS corners), placed in the body's axes by its own offset and orientation. The pieces are the body's collision
 shape only: a body drawn as a render mesh (entities/mesh.h) still collides as its pieces. A body of one piece at its
 centre is the single sphere, box or hull of before. Concave shapes are made of several convex pieces (an L of two
@@ -29,14 +29,14 @@ and the move goes into the piece's offset).
 #include <stdint.h>             // uint32_t (Body3dConvexId)
 #include "common/common.h"     // ColourRgba
 #include "entities/entity_id.h" // EntityId
-#include "entities/entity_flags.h" // The flag sets a body carries, as a 2D entity does
+#include "entities/entity_flags.h" // The flag sets a body carries, as a 2D body does
 #include "math/cvectors3d.h"
 #include "physics/collider_limits.h" // MAX_COLLIDER_PIECES
 
 // Most corners of a hull's footprint (a 16-sided prism is a good cylinder).
 #define BODY3D_MAX_HULL_POINTS 16
 
-// The flags a body carries: the same five sets as a 2D entity (entity_flags.h), with the same meaning, so the FLAGS
+// The flags a body carries: the same five sets as a 2D body (entity_flags.h), with the same meaning, so the FLAGS
 // tab, the conversions and the save file treat both kinds alike. A pair of bodies collides only when each one's
 // collision_role_mask holds the other's roles (sensors are still reported); the static world's walls and blocks count
 // as ENTITY_ROLE_WALL. Some bits have native state on a body, which Body3d_ApplyFlags derives from them: SENSOR or
@@ -51,7 +51,7 @@ typedef struct Body3dFlags
     EntityStatusFlags status_flags;
 } Body3dFlags;
 
-// The flags of a new body when none are given: those of a new 2D entity (a BODY colliding with the default
+// The flags of a new body when none are given: those of a new 2D body (a BODY colliding with the default
 // roles, ALIVE, VISIBLE and SELECTABLE).
 Body3dFlags Body3d_DefaultFlags(void);
 
@@ -189,8 +189,8 @@ typedef struct Body3d
     ColourRgba fill_colour;
     ColourRgba line_colour;
     float emissive;             // Glow (0 .. BODY2D_MAX_EMISSIVE): above 0 it is drawn unlit, in its own colours
-    float gravity_scale;        // How strongly its world's gravity pulls it (1 normal, 0 none, negative reversed), as a 2D entity's
-    float line_width;           // Its outline width in window pixels (0 .. OUTLINE_MAX_LINE_WIDTH), as a 2D entity's
+    float gravity_scale;        // How strongly its world's gravity pulls it (1 normal, 0 none, negative reversed), as a 2D body's
+    float line_width;           // Its outline width in window pixels (0 .. OUTLINE_MAX_LINE_WIDTH), as a 2D body's
     // While `placed`, its pieces collide and draw at `placements` (set each frame by the mesh animation system for a body
     // whose pieces follow its mesh's segments) instead of their rest offsets and orientations. Its mass properties stay
     // those of the rest pose. A new or remade body is not placed until the next frame places it.

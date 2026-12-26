@@ -36,7 +36,7 @@ AncestryNodeKind Ancestry_GetKind(EntityId id)
         return ANCESTRY_KIND_WORLD;
     }
 
-    return ANCESTRY_KIND_ENTITY;
+    return ANCESTRY_KIND_BODY2D;
 }
 
 // Resolve the immediate parent: a 3D body's owning world, else the node's body parent_id. Returns

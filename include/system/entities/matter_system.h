@@ -46,7 +46,7 @@ void MatterSystem_FinishBreaks(struct World *world);
 // flying away from the centre (what is cut off whole still splits off as bodies), and every body in reach (its bounding
 // sphere touches the sphere) is thrown away from the centre at up to `speed`, falling off to nothing at the edge of its
 // reach. Bodies held still (static, pinned) only lose matter. The caller notes the undo step. In a 2D world the same
-// for its 2D entities: matter entities lose the cells in the disc round the centre's x and y (MatterBody2d_RemoveInRadius)
+// for its 2D bodies: matter entities lose the cells in the disc round the centre's x and y (MatterBody2d_RemoveInRadius)
 // and every entity in reach is thrown away from it across the plane.
 void MatterSystem_Blast(struct World *world, Vector3d centre, float radius, float speed);
 // The same destruction step for the 2D MATTER entities of a 2D world (world/matter_body2d.h), in its own two calls:

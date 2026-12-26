@@ -292,7 +292,7 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World *world, bool is_root)
     // Entities, one per line so the file diffs and streams well.
     SceneWrite_Printf(ctx, ",\n\"entities\":[");
     bool first_entity = true;
-    const LArray *world_entities = World_Entities2d(world); // A 3D world holds no 2D entities, only bodies
+    const LArray *world_entities = World_Entities2d(world); // A 3D world holds no 2D bodies, only bodies
     for (int i = 0; i < world_entities->count && !ctx->failed; i++)
     {
         const Body2d *entity = (const Body2d *)LArray_Get((LArray *)world_entities, i);

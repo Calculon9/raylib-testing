@@ -2,7 +2,7 @@
 *
 ENTITY PREFAB WRITER
 *
-Writes a live 2D entity as a prefab file in the format entity_prefab_loader.c reads: the footprint as a polygon
+Writes a live 2D body as a prefab file in the format entity_prefab_loader.c reads: the footprint as a polygon
 (components.physics.shape) with its mass, restitution, friction and gravity scale, the outline width and emissive
 brightness, the flag names, the extrusion (the solid's height and profile) and a material (the entity's own slots, or
 one slot in its fill colour). Sprite, health, light and launcher components are not saved.

@@ -100,7 +100,7 @@ static bool CreateAndBindWorld(Universe *u, WorldKind kind, GridSpace2d space_g,
 }
 
 // Place `requested_count` starter objects (small six-sided bodies with default health, thrown in random directions) at
-// random free spots of a new world: 2D entities in a 2D world, the 3D bodies they map to in a 3D world.
+// random free spots of a new world: 2D bodies in a 2D world, the 3D bodies they map to in a 3D world.
 static void PopulateStarterBodies(World *world, int requested_count)
 {
     World2d *world_2d = World_As2d(world);
@@ -170,7 +170,7 @@ static void PopulateStarterBodies(World *world, int requested_count)
             if (!overlaps_existing && world_3d)
             {
                 // A 3D world: the same object as the 3D body it maps to (as an entity moved into the world becomes),
-                // its id and default health kept. The 2D entity itself is never stored, so its outline is freed here.
+                // its id and default health kept. The 2D body itself is never stored, so its outline is freed here.
                 Body3dParams body_params;
                 Body3d body;
                 if (EntityRegistry_AssignIdWithDefaultHealth(&object))
@@ -826,7 +826,7 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
     // Advance the default spawn so the next world is offset by default.
     u->next_spawn = VectorSum_2d(u->next_spawn, u->spawn_step);
 
-    // The camera marker is a 2D entity: a 3D world has none.
+    // The camera marker is a 2D body: a 3D world has none.
     if (new_world->kind == WORLD_KIND_2D)
     {
         // Place marker in world-local space; world placement is applied by world transforms.
@@ -1840,7 +1840,7 @@ Body2d *Universe_GetBody2d(const Universe *u, EntityId entity_id, EntityId *worl
     return entity;
 }
 
-// A live 2D entity (Universe_GetBody2d), else a live 3D body (Universe_GetBody3d).
+// A live 2D body (Universe_GetBody2d), else a live 3D body (Universe_GetBody3d).
 bool Universe_FindEntity(const Universe *u, EntityId entity_id, EntityId *world_id_out)
 {
     if (!u)

@@ -132,7 +132,7 @@ bool Universe_CellIsHosted(const Universe *u, EntityId world_id, int lx, int ly)
 
 // Create a new ROOT-LEVEL world using the universe creation params at `origin_in_parent` (universe units); returns its
 // id or INVALID_ENTITY_ID on failure. With next_kind WORLD_KIND_3D the world is a 3D world (World3d_Create),
-// made before its starter objects, so it gets none (they are 2D entities). Worlds are nested afterwards by dragging (Universe_ReparentWorld).
+// made before its starter objects, so it gets none (they are 2D bodies). Worlds are nested afterwards by dragging (Universe_ReparentWorld).
 EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba line_colour,
                             ColourRgba camera_marker_colour, Vector2d origin_in_parent);
 
@@ -218,7 +218,7 @@ bool Universe_ReparentWorld(Universe *u, EntityId world_id, EntityId new_parent_
 
 // Find an entity by universal ID and optionally return its owning world id.
 Body2d *Universe_GetBody2d(const Universe *u, EntityId entity_id, EntityId *world_id_out);
-// Whether entity_id names a live object: a 2D entity or a 3D body (both are entity ids with components), optionally
+// Whether entity_id names a live object: a 2D body or a 3D body (both are entity ids with components), optionally
 // returning the id of the world holding it. The kind-neutral lookup for code that works on ids (selection, panels,
 // components); Universe_GetBody2d and World3d_GetBody give the object's data.
 bool Universe_FindEntity(const Universe *u, EntityId entity_id, EntityId *world_id_out);

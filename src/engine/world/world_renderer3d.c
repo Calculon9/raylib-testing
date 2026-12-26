@@ -39,7 +39,7 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "system/ui_system.h"     // SelectionSet_Contains (selected bodies are outlined)
 #include "system/ui/body3d_fields.h" // Body3dFields_ActivePiece (the edited piece's outline)
 #include "world/collider_view.h"     // The collider colour and view (colliders outlined, looks dimmed)
-#include "physics/collider2d.h"      // Collider2d_WorldPiece (a 2D entity's pieces in the collider view)
+#include "physics/collider2d.h"      // Collider2d_WorldPiece (a 2D body's pieces in the collider view)
 #include "system/player_system.h" // Play mode: no outlines, and the played body hidden up close
 
 // A flat body is drawn this far (world-local units) above its height, so it is not hidden by the ground it lies on (the
@@ -470,7 +470,7 @@ static void DrawEntityTop3d(const Body2d *entity, const MaterialComponent *mater
 // view (`camera_right` is the screen's rightward direction in the world's local space), so it faces the screen however
 // the camera orbits. It is lit like a surface facing the camera (upright) or the sky (flat). This is the core, for an
 // object at `anchor` (world-local) on the height `z` whose own x and y axes are `axis_x` and `axis_y` (unit, in the floor
-// plane); DrawSprite3d and DrawBodySprite3d give it a 2D entity's and a 3D body's placement.
+// plane); DrawSprite3d and DrawBodySprite3d give it a 2D body's and a 3D body's placement.
 static void DrawSpriteAt3d(Vector2d anchor, Vector2d axis_x, Vector2d axis_y, float z, const SpriteComponent *sprite,
                            Vector2d camera_right)
 {
@@ -504,14 +504,14 @@ static void DrawSpriteAt3d(Vector2d anchor, Vector2d axis_x, Vector2d axis_y, fl
     Gfx3d_DrawTriangle(sprite->texture_id, &v[0], &v[2], &v[3]);
 }
 
-// A 2D entity's sprite (DrawSpriteAt3d): at its anchor and height, in its own axes.
+// A 2D body's sprite (DrawSpriteAt3d): at its anchor and height, in its own axes.
 static void DrawSprite3d(const Body2d *entity, const SpriteComponent *sprite, Vector2d camera_right)
 {
     DrawSpriteAt3d(entity->anchor_position, entity->local_axis_x, entity->local_axis_y, entity->z, sprite, camera_right);
 }
 
-// A 3D body's sprite (DrawSpriteAt3d), in place of the body as for a 2D entity: at its centre seen from above, on the
-// height of its lowest point (where a 2D entity's sprite stands, its feet on its ground), turned with the body's turn
+// A 3D body's sprite (DrawSpriteAt3d), in place of the body as for a 2D body: at its centre seen from above, on the
+// height of its lowest point (where a 2D body's sprite stands, its feet on its ground), turned with the body's turn
 // about the vertical (its own x axis seen from above; a body tipped with x straight up keeps the world's axes).
 static void DrawBodySprite3d(const Body3d *body, const SpriteComponent *sprite, Vector2d camera_right)
 {
@@ -1291,7 +1291,7 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
     for (int i = 0; i < World3d_BodyCount(world3d); i++)
     {
         const Body3d *body = &World3d_Bodies(world3d)[i];
-        // Its lighting, as a 2D entity's: an emissive body is unlit (its own colours), and one carrying a point light
+        // Its lighting, as a 2D body's: an emissive body is unlit (its own colours), and one carrying a point light
         // is not lit by it (the light sits inside it).
         const SceneLight *body_light = light;
         if (body->emissive > 0.0f)
@@ -1308,7 +1308,7 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
             Gfx3d_SetLight(body_light);
             current = body_light;
         }
-        // A hidden body (VISIBLE cleared) draws nothing, as a hidden 2D entity; it still simulates and can be picked. Nor
+        // A hidden body (VISIBLE cleared) draws nothing, as a hidden 2D body; it still simulates and can be picked. Nor
         // does the played body while the camera is inside or right behind its head (play mode).
         if (!(body->flags.status_flags & ENTITY_STATUS_FLAG_VISIBLE) || PlayerSystem_HidesBody(body->id))
         {
@@ -1323,7 +1323,7 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
         {
             continue;
         }
-        // A sprite with a texture replaces the whole body, as it does a 2D entity's.
+        // A sprite with a texture replaces the whole body, as it does a 2D body's.
         const SpriteComponent *sprite = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(body->id) : NULL;
         if (SpriteComponent_HasTexture(sprite))
         {
@@ -1336,7 +1336,7 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
         // (Play mode shows the scene as the game does: no selection outlines.)
         bool selected = body->id != INVALID_ENTITY_ID && !PlayerSystem_IsActive() &&
                         SelectionSet_Contains((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = body->id});
-        // Its own outline width, as a 2D entity's; a selected one is at least the selection width.
+        // Its own outline width, as a 2D body's; a selected one is at least the selection width.
         float width = selected ? fmaxf(body->line_width, BODY3D_SELECTED_LINE_WIDTH_PX) : body->line_width;
         const ColourRgba body_colour = selected ? body_selection_colour : body->line_colour;
         // A render mesh replaces the pieces' look (the pieces still collide). Selected, the pieces it collides as are
@@ -1912,7 +1912,7 @@ void UniverseRenderer3d_DrawBodies(Universe *universe)
         DrawWorldBlocks3d(world);
         DrawWorldBodies3d(World_As3d(world), &light, CameraRightInWorld(&universe->camera, world));
         // Lit by the shader already, so each drawn body is kept out of the light map (a sprite in its place is a flat
-        // picture, lit by the light map as a 2D entity's sprite is).
+        // picture, lit by the light map as a 2D body's sprite is).
         for (int b = 0; b < World3d_BodyCount(World_As3d(world)); b++)
         {
             const Body3d *body = &World3d_Bodies(World_As3d(world))[b];

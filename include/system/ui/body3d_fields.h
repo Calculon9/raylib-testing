@@ -6,7 +6,7 @@ The Entity Manager's fields of the selected 3D body (world/world3d.h): query sou
 Body3dField, so each frame shows the body's live values and an edit is applied to the body at once. The body is the
 selection's primary entity when that is a 3D body. Editing the size, mass or a material works the mass properties out
 again (Body3d_Make on Body3d_ParamsOf); editing the position or a velocity sets it directly. Every edit wakes the body.
-The fields a 2D entity also has (mass, velocity, look, ...) are reached through the shared "sm.entity.*" names
+The fields a 2D body also has (mass, velocity, look, ...) are reached through the shared "sm.entity.*" names
 (entity_fields.h), which call Query / Write here for a body; the rest are bound by name ("sm.body3d.<field>").
 *
 **********************************************************************************************/
@@ -33,7 +33,7 @@ typedef enum Body3dField
     BODY3D_FIELD_FILL,     // LOOK: the fill colour as text ("#RRGGBB" or a name, Colour_ParseText)
     BODY3D_FIELD_LINE,     // LOOK: the edge colour
     BODY3D_FIELD_EMISSIVE, // LOOK: the glow, 0 .. BODY2D_MAX_EMISSIVE
-    BODY3D_FIELD_GRAVITY_SCALE, // How strongly gravity pulls it (as a 2D entity's Grav. scale)
+    BODY3D_FIELD_GRAVITY_SCALE, // How strongly gravity pulls it (as a 2D body's Grav. scale)
     BODY3D_FIELD_LINE_WIDTH,    // LOOK: its outline width in pixels, 0 .. OUTLINE_MAX_LINE_WIDTH
     BODY3D_FIELD_PIECE,         // COLLIDER tab: which piece is chosen, and its shape ("Piece 2 of 3: box")
     BODY3D_FIELD_PIECE_SIZE,    // The chosen piece's size (as the body's Size for a single shape)

@@ -375,7 +375,7 @@ bool EntityFactory_Body3dParamsOf(const Body2d *entity, Vector2d ground_point, B
     return true;
 }
 
-// Corners of a circle drawn as a polygon when a ball becomes a 2D entity (the size of a round prefab's outline).
+// Corners of a circle drawn as a polygon when a ball becomes a 2D body (the size of a round prefab's outline).
 #define BODY3D_TO_ENTITY_CIRCLE_POINTS 32
 
 Body2d *EntityFactory_EntityOfBody3d(const Body3d *body, Vector2d anchor, ExtrusionComponentParams *out_extrusion)

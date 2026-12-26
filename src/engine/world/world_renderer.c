@@ -459,7 +459,7 @@ static void DrawSunGizmo(const Universe *universe)
 // expose cell geometry; cells still participate in the set and the info-strip count. Unresolved
 // members (deleted entity, invalid world, or invalid bounds) are skipped silently. A selected entity
 // with a Launcher also gets its aim line (see DrawLauncherAimIndicator), and one with a Material its wall numbers.
-// Outline every collider piece of a 2D entity (what COLLIDES, apart from the outline you SEE) in the collider colour
+// Outline every collider piece of a 2D body (what COLLIDES, apart from the outline you SEE) in the collider colour
 // (world/collider_view.h); the piece being edited with the COLLIDER tab open (Collider2dFields_ActivePiece) in its
 // brighter shade. Used for the selection and, in the collider view's BOTH and COLLIDER modes, for every entity.
 static void DrawColliderPieceOutlines(const Body2d *entity, Matrix3x3 space_to_pixel)
@@ -730,7 +730,7 @@ void DrawWorldGround(World *world, Camera2d *universe_camera)
 }
 
 
-// The cells gizmo of one 2D entity (nothing without a MatterComponent): the outline of each of its matter cells, on the
+// The cells gizmo of one 2D body (nothing without a MatterComponent): the outline of each of its matter cells, on the
 // ground, turned with the entity (world/matter_body2d.h: cell (x, y) spans origin + (x, y) * cell_size in its axes).
 static void DrawMatterCells2d(const Body2d *entity, Matrix3x3 space_to_pixel)
 {

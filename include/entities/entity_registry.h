@@ -75,7 +75,7 @@ EntityDescription EntityRegistry_Describe(const Body2d *object);
 bool EntityRegistry_AttachComponent(EntityId entity_id, EntityComponentType type, const void *component_data);
 
 // The kind of target an id is, for EntityComponent_AppliesTo: a WORLD (its id carries the WORLD tag), a located 3D
-// BODY, a placed 2D ENTITY, or OBJECT (either) for an id not yet placed in a world, which the factory and the scene
+// BODY, a placed 2D BODY, or OBJECT (either) for an id not yet placed in a world, which the factory and the scene
 // loader attach components to before placing it.
 EntityComponentTarget EntityRegistry_TargetOf(EntityId entity_id);
 

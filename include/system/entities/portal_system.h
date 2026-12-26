@@ -5,7 +5,7 @@
  * Governs portal entity behaviour, linking, and teleportation mechanics. Portals are
  * entities with sensor collision that can teleport entering entities to linked destinations.
  *
- * Both kinds of object take part: a portal or an entrant may be a 2D entity or a 3D body (world3d.h), as both are
+ * Both kinds of object take part: a portal or an entrant may be a 2D body or a 3D body (world3d.h), as both are
  * entity ids with components. A teleport is a CMD_MOVE_ENTITY, which changes the entrant's form when the destination
  * portal is in a world of the other kind. 2D worlds trigger portals from sensor contacts (world2d_physics.c); 3D worlds
  * from their touch events (PortalSystem_UpdateWorld3d).
@@ -30,7 +30,7 @@ typedef enum PortalTeleportResult
     PORTAL_TELEPORT_QUEUED = 1
 } PortalTeleportResult;
 
-// Link two live portals (2D entities or 3D bodies with a PortalComponent) so each endpoint resolves the other as
+// Link two live portals (2D bodies or 3D bodies with a PortalComponent) so each endpoint resolves the other as
 // destination.
 bool PortalSystem_LinkPair(EntityId first_portal_id, EntityId second_portal_id);
 

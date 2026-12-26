@@ -249,7 +249,7 @@ bool World3d_RemoveBody(EntityId id);
 // first. False when `id` is not a 3D body.
 bool World3d_DetachBody(EntityId id, Body3d *out_body);
 
-// The body side of a component's lifecycle (entity_registry.h: EntityLifecycle_Apply*Component for a 2D entity):
+// The body side of a component's lifecycle (entity_registry.h: EntityLifecycle_Apply*Component for a 2D body):
 // what attaching or removing a component of `type` does to the body itself. Only a PORTAL changes one: it makes the
 // body a sensor and, with its lock_position, holds it in place (no inverse mass or inertia, its mass kept); removing
 // it undoes both. The registry calls these when it attaches to or removes from a located body.
@@ -269,7 +269,7 @@ void World3d_Update(World3d *world, float frame_dt);
 // 3D drawing and 3D picking.
 Matrix4x4 World3d_LocalToRootMatrix(const World3d *world);
 // The same for a world of either kind: a 2D world has no z origin or z multiplier, so it takes the defaults (heights
-// scale as its x axis does, from the root floor). For code that works on 2D entities and 3D bodies alike (the transform tool).
+// scale as its x axis does, from the root floor). For code that works on 2D bodies and 3D bodies alike (the transform tool).
 Matrix4x4 World_LocalToRootMatrix(const World *world);
 // A root-space ray in a world's local space (the placement above inverted); for a world of either kind. See World3d_RayToLocal.
 bool World_RayToLocal(const World *world, Ray3d source_ray, Ray3d *out_local);

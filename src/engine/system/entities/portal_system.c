@@ -10,7 +10,7 @@
 #include "world/universe.h"
 #include "world/world3d.h" // 3D bodies as portals and entrants
 
-// Where a portal or an entrant is, whichever kind of object it is (a 2D entity or a 3D body): what the rules and the
+// Where a portal or an entrant is, whichever kind of object it is (a 2D body or a 3D body): what the rules and the
 // teleport need, so the rest of this module never asks which kind it has.
 typedef struct PortalPlace
 {
@@ -22,7 +22,7 @@ typedef struct PortalPlace
     bool alive;                     // Its ALIVE status flag
 } PortalPlace;
 
-// Find `id` as a 2D entity or a 3D body and fill *out. False when it is neither.
+// Find `id` as a 2D body or a 3D body and fill *out. False when it is neither.
 static bool PortalSystem_Locate(const Universe *universe, EntityId id, PortalPlace *out)
 {
     EntityId world_id = INVALID_ENTITY_ID;
@@ -53,7 +53,7 @@ static bool PortalSystem_Locate(const Universe *universe, EntityId id, PortalPla
     return true;
 }
 
-// The PortalComponent of a live portal (a 2D entity or a 3D body), or NULL.
+// The PortalComponent of a live portal (a 2D body or a 3D body), or NULL.
 static PortalComponent *PortalSystem_LivePortal(EntityId portal_id)
 {
     PortalComponent *portal = EntityRegistry_GetPortal(portal_id);

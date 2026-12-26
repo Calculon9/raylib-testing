@@ -69,7 +69,7 @@ static void Resolve3dHit(EntityId source, EntityId target, EntityId *removals, i
     {
         return;
     }
-    // Only a DAMAGEABLE, ALIVE target loses health (IsDamageable's rule for a 2D entity); the shot is spent either way.
+    // Only a DAMAGEABLE, ALIVE target loses health (IsDamageable's rule for a 2D body); the shot is spent either way.
     const Body3d *target_body = World3d_GetBody(target, NULL);
     const bool damageable = target_body && (target_body->flags.capabilities & ENTITY_CAPABILITY_DAMAGEABLE) &&
                             (target_body->flags.status_flags & ENTITY_STATUS_FLAG_ALIVE);

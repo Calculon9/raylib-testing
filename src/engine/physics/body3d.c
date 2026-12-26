@@ -275,7 +275,7 @@ static bool MakeBody(const Body3dParams *params, Body3d *out, Vector3d *out_cent
     body.fill_colour = params->fill_colour;
     body.line_colour = params->line_colour;
     body.emissive = (isfinite(params->emissive) && params->emissive > 0.0f) ? params->emissive : 0.0f;
-    // A 2D entity's defaults when not given: full gravity, the default outline (a non-finite value also gives them).
+    // A 2D body's defaults when not given: full gravity, the default outline (a non-finite value also gives them).
     body.gravity_scale = (params->has_gravity_scale && isfinite(params->gravity_scale)) ? params->gravity_scale : 1.0f;
     body.line_width = (params->has_line_width && isfinite(params->line_width))
                           ? fminf(fmaxf(params->line_width, 0.0f), OUTLINE_MAX_LINE_WIDTH)

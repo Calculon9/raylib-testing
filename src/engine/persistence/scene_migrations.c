@@ -267,7 +267,7 @@ static bool SceneMigrate_2To3(SceneLoadCtx *ctx, cJSON *root)
     return true;
 }
 
-// Schema 3 -> 4: a 3D body's sleep flag is "sleeping" (the key a 2D entity uses) instead of "asleep". Per world body, the
+// Schema 3 -> 4: a 3D body's sleep flag is "sleeping" (the key a 2D body uses) instead of "asleep". Per world body, the
 // "asleep" member is renamed in place; a record that somehow has both keeps its "sleeping" and loses "asleep". False when
 // memory for a key cannot be allocated.
 static bool SceneMigrate_3To4(cJSON *root)
@@ -350,7 +350,7 @@ static const char *const s_entity_keys[] = {
     "sid",       "parent",   "shape",       "pos",          "vel",         "acc",        "rot",       "ang_vel",
     "mass",      "restitution", "friction", "parent_offset", "line",       "fill",       "roles",     "collides_with",
     "capabilities", "constraints", "visible", "selectable",  "sleeping",   "woken",      "sleep_timer", "vertices",
-    "components", "z",          "vz",       "line_width",  "emissive",   "pieces" /* a 2D entity's custom collider */};
+    "components", "z",          "vz",       "line_width",  "emissive",   "pieces" /* a 2D body's custom collider */};
 
 // Most unknown keys reported per document, so a file of a much newer layout cannot flood the log.
 #define SCENE_UNKNOWN_KEY_LOG_LIMIT 24

@@ -13,8 +13,8 @@
 #include "world/world3d.h"
 #include "world/matter_body2d.h"  // 2D matter entities: their breaks and their world's debris store
 #include "world/contact_cache.h"  // A 2D world's contacts (their closing speeds are the hits)
-#include "world/universe.h"       // A 2D entity by id
-#include "physics/body2d.h"    // Body2d_Wake (a blasted 2D entity)
+#include "world/universe.h"       // A 2D body by id
+#include "physics/body2d.h"    // Body2d_Wake (a blasted 2D body)
 #include "raylib.h"               // GetTime (the hits' time budget)
 static void AgeExemptions(MatterDebrisStore *matter, float dt); // Defined with the 2D step below
 // Whether the body `id` is exempt from damage right now.
@@ -177,7 +177,7 @@ void MatterSystem_UpdateWorld3d(World3d *world, float dt)
 }
 // ---- 2D matter entities (world/matter_body2d.h) --------------------------------------------------------------------
 
-// Record a hit on the 2D entity `id` (when it is matter and not exempt) in `store`: at `point` with `normal` into it.
+// Record a hit on the 2D body `id` (when it is matter and not exempt) in `store`: at `point` with `normal` into it.
 static void AddHit2d(MatterDebrisStore *store, EntityId id, Vector2d point, Vector2d normal, float closing_speed,
                      float inverse_mass_sum)
 {

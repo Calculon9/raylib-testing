@@ -42,7 +42,7 @@ Vector2d ResolvePixelToWorldFrame(const World *active_world, Vector2d pixel_coor
 // The root-space (x, y) under a pixel on `world`'s own floor plane (ResolveWorldFloorHeight), falling back to the ground
 // point. Dragging a world uses it so the world stays under the cursor at its own height.
 Vector2d ResolvePixelToRootOnWorldPlane(const World *world, Vector2d pixel_coords);
-// Resolve a click (world-local) to the closest 2D entity in its grid cell, whatever the kind of the world: the entity (NULL
+// Resolve a click (world-local) to the closest 2D body in its grid cell, whatever the kind of the world: the entity (NULL
 // in a 3D world, which holds none) and, through the optional out-params, the cell and its index (set for either kind).
 // `log` (optional) receives a trace of the cell and its candidates. Defined in system/world_system.c.
 Body2d *World_PickBody(World *active_world, Vector2d click_local_coords,

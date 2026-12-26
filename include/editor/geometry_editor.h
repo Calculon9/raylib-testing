@@ -18,7 +18,7 @@ bool GeometryEditor_ShowsWireframe(const Body2d *entity);
 // its mass is kept), move it in the world's space map and stop its motion: the vertex drag's path, for whole-outline
 // edits such as the transform tool's scale. False (nothing changed) for a count out of range or a missing argument.
 //
-// ADDING AND REMOVING VERTICES (while the geometry editor is on, for a 2D entity's outline and for a selected 3D
+// ADDING AND REMOVING VERTICES (while the geometry editor is on, for a 2D body's outline and for a selected 3D
 // body's chosen piece): a double-click on an edge adds a vertex there and grabs it, so it can be dragged out at once
 // (a 2D outline or a box / hull piece's prism outline: on the edge; a convex piece: anywhere on its surface, the new
 // corner pulled just outside that face). Delete with the pointer over a handle removes that vertex (an outline keeps

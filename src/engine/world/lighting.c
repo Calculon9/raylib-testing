@@ -110,7 +110,7 @@ static void CollectWorldPointLights(EntityId world_id, SceneLight *scene)
         const LightComponent *light = NULL;
         const Body2d *entity = NULL;
         // A 3D body's light shines from its centre, raised or lowered by its anchor (BASE: the bottom of its height,
-        // MIDDLE: its centre, TOP: its top) and the height offset, as a 2D entity's does up its extrusion.
+        // MIDDLE: its centre, TOP: its top) and the height offset, as a 2D body's does up its extrusion.
         World3d *body_world = NULL;
         const Body3d *body = World3d_GetBody(light_entities[i], &body_world);
         if (body)
@@ -248,7 +248,7 @@ static bool ShadowCasterOfBody(const Body3d *body, int piece, Vector2d centre, f
     const Body3dPiecePose pose = Body3d_PiecePose(body, piece);
     Vector2d offset = {pose.position.x - centre.x, pose.position.y - centre.y};
     float reach = radius + Body3d_PieceRadius(&body->pieces[piece]);
-    // A sensor or a hidden body (VISIBLE cleared, as for a 2D entity) casts no shadow.
+    // A sensor or a hidden body (VISIBLE cleared, as for a 2D body) casts no shadow.
     if (body->sensor || !(body->flags.status_flags & ENTITY_STATUS_FLAG_VISIBLE) ||
         (offset.x * offset.x) + (offset.y * offset.y) > reach * reach)
     {

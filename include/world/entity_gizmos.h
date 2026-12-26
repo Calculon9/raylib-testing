@@ -43,7 +43,7 @@ int IsGizmoEnabled(GizmoId gizmo_id);
 ColourRgba Gizmo_MatterCellColour(int material);
 
 // ---- Collision markers in 3D worlds -------------------------------------------------------------------------------
-// A 3D world's touches are not 2D entities, so its markers are kept here instead: a short list of recent touches
+// A 3D world's touches are not 2D bodies, so its markers are kept here instead: a short list of recent touches
 // (a point, the contact normal and an age) that the 3D view draws while GIZMO_COLLISIONS is on.
 #define GIZMO_COLLISION_MARKER_TICKS 120 // How long a marker lasts, in world updates (as a 2D marker entity does)
 #define GIZMO_COLLISION_MARKER_MAX 64    // Most markers alive at once (the oldest is replaced)

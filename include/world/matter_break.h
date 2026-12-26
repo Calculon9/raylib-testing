@@ -20,7 +20,7 @@ bodies or entities, particles) is left to the caller's SINK, so both kinds of ob
    the debris objects and a world's MATTER_MAX_PARTICLES particles are spent; the rest of the removed matter is DUST,
    removed without being cut or shown, so a large blast costs little more than a small one past that point.
 *
-A one-cell-deep grid (a 2D entity's) breaks the same way when the break's centre is at the cells' height: distances are
+A one-cell-deep grid (a 2D body's) breaks the same way when the break's centre is at the cells' height: distances are
 then measured across the plane only.
 *
 **********************************************************************************************/
@@ -76,7 +76,7 @@ float MatterBreak_CellHash(int index, unsigned int salt);
 Vector3d MatterBreak_CellCentre(const MatterGrid *grid, int x, int y, int z);
 Vector3d MatterBreak_GridCentroid(const MatterGrid *grid);
 // The direction debris at `point` flies in: away from the break's `centre`, bent towards `outward` (all in one frame;
-// the sum of the two unit directions, made unit). `outward` alone when the point is at the centre. A 2D entity's break
+// the sum of the two unit directions, made unit). `outward` alone when the point is at the centre. A 2D body's break
 // passes z = 0 for all three.
 Vector3d MatterBreak_AwayFrom(Vector3d point, Vector3d centre, Vector3d outward);
 

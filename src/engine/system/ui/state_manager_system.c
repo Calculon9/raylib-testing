@@ -45,7 +45,7 @@
 // piece size, offset and rotation, locked with them. The fields both kinds have (sm.entity.*) are the s_sm_ui members.
 #define STATE_MANAGER_BODY3D_FIELD_COUNT 12
 
-// The COLLIDER view's Collider pieces card, shared by 3D bodies and 2D entities (and showing "-" placeholders with
+// The COLLIDER view's Collider pieces card, shared by 3D bodies and 2D bodies (and showing "-" placeholders with
 // nothing selected). Its piece chips are shown up to the selected object's piece count; its FIT PIECES TO MESH button
 // (3D, only with a render mesh) and FIT PIECES TO OUTLINE button (2D) each show for their own kind.
 static UIElement *s_sm_pieces_card = NULL;
@@ -64,7 +64,7 @@ static UIElement *s_sm_piece2d_fields[3] = {NULL};
 static UIElement *s_sm_corners_card = NULL;
 static UIElement *s_sm_corner_rows[BODY3D_MAX_CONVEX_POINTS] = {NULL};
 static UIElement *s_sm_vertices_card = NULL;
-// The LOOK view's Surface and Vertices cards (a 2D entity's outline; hidden for a 3D body).
+// The LOOK view's Surface and Vertices cards (a 2D body's outline; hidden for a 3D body).
 static UIElement *s_sm_geo_summary_card = NULL;
 static UIElement *s_sm_look_vertices_card = NULL;
 
@@ -167,7 +167,7 @@ typedef struct StateManagerUI
     UIElement *pos_c_tbox;
     UIElement *vel_tbox;
     UIElement *gravity_scale_tbox;      // How strongly gravity pulls the body (1 = normal)
-    // 2D entity only (sm.entity.*): hidden for a 3D body.
+    // 2D body only (sm.entity.*): hidden for a 3D body.
     UIElement *accel_tbox;
     UIElement *moment_tbox;
     UIElement *angular_velocity_tbox;
@@ -175,7 +175,7 @@ typedef struct StateManagerUI
     UIElement *rotation_tbox;           // In degrees
     UIElement *basis_u_tbox;
     UIElement *basis_v_tbox;
-    // 3D body only (sm.body3d.*): hidden for a 2D entity. Its angular velocity, rotation and size are in body_fields.
+    // 3D body only (sm.body3d.*): hidden for a 2D body. Its angular velocity, rotation and size are in body_fields.
     UIElement *body_state_tbox;
     UIElement *body_shape_tbox;
 
@@ -329,7 +329,7 @@ static EntityId StateManager_AncestryRootId(void)
     }
     return ref.as.entity;
 }
-// The upper-case noun an ancestry node is listed under ("WORLD #3", "2D ENTITY #7", "3D BODY #2"), matching the
+// The upper-case noun an ancestry node is listed under ("WORLD #3", "2D BODY #7", "3D BODY #2"), matching the
 // panel header's title for the same kind.
 static const char *StateManager_AncestryLabel(AncestryNodeKind kind)
 {
@@ -337,8 +337,8 @@ static const char *StateManager_AncestryLabel(AncestryNodeKind kind)
     {
     case ANCESTRY_KIND_WORLD:
         return "WORLD";
-    case ANCESTRY_KIND_ENTITY:
-        return "2D ENTITY";
+    case ANCESTRY_KIND_BODY2D:
+        return "2D BODY";
     case ANCESTRY_KIND_BODY3D:
         return "3D BODY";
     default:
@@ -508,9 +508,9 @@ static BindingValue StateManager_QueryHeader(int key);
 
 // The LOOK and COLLIDER tabs' read-only source lines for the selection's primary (key 0: what it is DRAWN as; key 1:
 // where its COLLIDER comes from), so it is always plain which of the two a view or an edit concerns.
-//   Look: a sprite; a 3D body's mesh, matter cells or its collider pieces (it has no other look); a 2D entity's outline
+//   Look: a sprite; a 3D body's mesh, matter cells or its collider pieces (it has no other look); a 2D body's outline
 //   (raised by an extrusion).
-//   Collider: a 2D entity's pieces fitted to its outline (they follow it) or custom (edited); a 3D body's pieces from
+//   Collider: a 2D body's pieces fitted to its outline (they follow it) or custom (edited); a 3D body's pieces from
 //   its matter cells, fitted to its mesh (every piece follows a mesh segment), custom over a mesh, or its only shape.
 static BindingValue StateManager_QuerySource(int key)
 {
@@ -554,7 +554,7 @@ static BindingValue StateManager_QuerySource(int key)
 }
 
 // The COLLIDER card's Chosen row ("Piece 2 of 3: box"), for whichever kind is selected: a 3D body's from Body3dFields,
-// else a 2D entity's from Collider2dFields (which also gives the "-" placeholder with nothing selected). A string, so
+// else a 2D body's from Collider2dFields (which also gives the "-" placeholder with nothing selected). A string, so
 // one row serves both kinds.
 static BindingValue StateManager_QueryColliderPiece(int unused_key)
 {
@@ -650,7 +650,7 @@ static UIBinding StateManager_ResolveBinding(const char *binding_string, UILoade
         };
     }
 
-    // The PHYS and LOOK fields both kinds have (sm.entity.*): the selection's primary, 2D entity or 3D body (entity_fields.c).
+    // The PHYS and LOOK fields both kinds have (sm.entity.*): the selection's primary, 2D body or 3D body (entity_fields.c).
     if (!strncmp(binding_string, "sm.entity.", 10))
     {
         return EntityFields_ResolveBinding(binding_string);
@@ -732,7 +732,7 @@ static Body2d *StateManager_SelectedBody2d(void)
     return EntityFields_SelectedBody();
 }
 
-// The id of an ENTITY ref when it names a live 2D entity or a live 3D body (Universe_FindEntity), else
+// The id of an ENTITY ref when it names a live 2D body or a live 3D body (Universe_FindEntity), else
 // INVALID_ENTITY_ID. The COMP view works on ids (components are keyed by id), so it serves both kinds.
 static EntityId StateManager_LiveEntityId(TargetRef ref)
 {
@@ -751,7 +751,7 @@ static EntityId StateManager_SelectedId(void)
 // rather than address-bound.
 static PortalComponent *StateManager_SelectedPortal(void)
 {
-    EntityId id = StateManager_SelectedId(); // A 2D entity or a 3D body
+    EntityId id = StateManager_SelectedId(); // A 2D body or a 3D body
     return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetPortal(id) : NULL;
 }
 
@@ -803,7 +803,7 @@ static bool StateManager_WritePortalField(int key, BindingValue value)
 // Re-resolved every call: Launcher attach/remove invalidates the pointer.
 static LauncherComponent *StateManager_SelectedLauncher(void)
 {
-    EntityId id = StateManager_SelectedId(); // A 2D entity or a 3D body
+    EntityId id = StateManager_SelectedId(); // A 2D body or a 3D body
     return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetLauncher(id) : NULL;
 }
 
@@ -995,7 +995,7 @@ static void HandleLauncherModeClick(UIElement *button)
         {
             continue;
         }
-        // By id, so a 3D body's component is edited as a 2D entity's is.
+        // By id, so a 3D body's component is edited as a 2D body's is.
         EntityId id = StateManager_LiveEntityId(ref);
         LauncherComponent *launcher = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetLauncher(id) : NULL;
         if (launcher)
@@ -1008,7 +1008,7 @@ static void HandleLauncherModeClick(UIElement *button)
 // Re-resolved every call: Sprite attach/remove invalidates the pointer.
 static SpriteComponent *StateManager_SelectedSprite(void)
 {
-    EntityId id = StateManager_SelectedId(); // A 2D entity or a 3D body
+    EntityId id = StateManager_SelectedId(); // A 2D body or a 3D body
     return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(id) : NULL;
 }
 
@@ -1126,7 +1126,7 @@ enum
 // The primary entity's material, or NULL when there is no selection or no material.
 static MaterialComponent *StateManager_SelectedMaterial(void)
 {
-    EntityId id = StateManager_SelectedId(); // A 2D entity or a 3D body
+    EntityId id = StateManager_SelectedId(); // A 2D body or a 3D body
     return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetMaterial(id) : NULL;
 }
 
@@ -1369,7 +1369,7 @@ static void HandleMaterialAddSlotClick(UIElement *button)
 // The selected object's attached extrusion, or NULL when there is no selection or no extrusion.
 static ExtrusionComponent *StateManager_SelectedExtrusion(void)
 {
-    EntityId id = StateManager_SelectedId(); // A 2D entity or a 3D body
+    EntityId id = StateManager_SelectedId(); // A 2D body or a 3D body
     return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetExtrusion(id) : NULL;
 }
 
@@ -1467,7 +1467,7 @@ static void HandleExtrusionProfileClick(UIElement *button)
         {
             continue;
         }
-        // By id, so a 3D body's component is edited as a 2D entity's is.
+        // By id, so a 3D body's component is edited as a 2D body's is.
         EntityId id = StateManager_LiveEntityId(ref);
         ExtrusionComponent *extrusion = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetExtrusion(id) : NULL;
         if (extrusion)
@@ -1509,11 +1509,11 @@ static void HandleMeshPlayClick(UIElement *button)
 }
 
 // ---- The COLLIDER card (one card for both kinds) ----------------------------------------------------------------
-// Every chip and button below acts on the selection's primary: a 3D body through Body3dFields, else a 2D entity through
+// Every chip and button below acts on the selection's primary: a 3D body through Body3dFields, else a 2D body through
 // Collider2dFields (each keeps its own chosen piece).
 
 // The shape chips of the card, in markup order. BOX is both kinds' box; SPHERE, HULL and CONVEX exist for 3D bodies
-// only, CIRCLE and POLYGON for 2D entities only.
+// only, CIRCLE and POLYGON for 2D bodies only.
 typedef enum SmPieceShape
 {
     SM_PIECE_SHAPE_SPHERE = 0,
@@ -1570,7 +1570,7 @@ static bool StateManager_ChosenPieceShape(SmPieceShape *out_shape)
     }
 }
 
-// Whether the selected kind has shape chip `shape` (a 3D body: sphere, box, hull, convex; a 2D entity, or nothing
+// Whether the selected kind has shape chip `shape` (a 3D body: sphere, box, hull, convex; a 2D body, or nothing
 // selected: box, circle, polygon).
 static bool StateManager_KindHasPieceShape(bool body, SmPieceShape shape)
 {
@@ -1679,7 +1679,7 @@ static void HandlePieceRemoveClick(UIElement *button)
     }
 }
 
-// Click on FIT PIECES TO OUTLINE (a 2D entity's button; the 3D body's FIT is the mesh one, HandleMeshFitClick).
+// Click on FIT PIECES TO OUTLINE (a 2D body's button; the 3D body's FIT is the mesh one, HandleMeshFitClick).
 static void HandlePieceFitOutlineClick(UIElement *button)
 {
     (void)button;
@@ -1746,7 +1746,7 @@ static void HandleSpriteUprightClick(UIElement *button)
             {
                 continue;
             }
-            // By id, so a 3D body's component is edited as a 2D entity's is.
+            // By id, so a 3D body's component is edited as a 2D body's is.
             EntityId id = StateManager_LiveEntityId(ref);
             SpriteComponent *sprite = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(id) : NULL;
             if (!sprite)
@@ -1786,7 +1786,7 @@ static FlagTally StateManager_TallyComponent(EntityComponentType type)
         {
             continue;
         }
-        EntityId id = StateManager_LiveEntityId(ref); // A 2D entity or a 3D body
+        EntityId id = StateManager_LiveEntityId(ref); // A 2D body or a 3D body
         // Only objects the type applies to count (a body takes no ROTOR, GEAR or EXTRUSION): the cards and the bulk
         // ADD / REMOVE both follow this tally, so neither offers a component to an object that cannot take it.
         if (id == INVALID_ENTITY_ID || !(EntityComponent_AppliesTo(type) & EntityRegistry_TargetOf(id)))
@@ -1803,7 +1803,7 @@ static FlagTally StateManager_TallyComponent(EntityComponentType type)
 }
 
 // Backing buffers for the header title / sub-line (module-owned so the returned pointers outlive
-// the call). Widest title "2D ENTITY #<id>"; the sub-line carries slot/gen/world numbers.
+// the call). Widest title "2D BODY #<id>"; the sub-line carries slot/gen/world numbers.
 static char state_manager_header_title_text[48];
 static char state_manager_header_sub_text[64];
 
@@ -1850,7 +1850,7 @@ static BindingValue StateManager_QueryHeader(int key)
     if (entity_count <= 0 || !PanelShared_PrimaryOfKind(TARGET_KIND_ENTITY, &ref) ||
         (entity_count == 1 && !StateManager_SelectedBody2d()))
     {
-        snprintf(out, out_bytes, "%s", want_sub ? "click an entity" : "NO ENTITY SELECTED");
+        snprintf(out, out_bytes, "%s", want_sub ? "click a body" : "NO BODY SELECTED");
     }
     else if (entity_count > 1)
     {
@@ -1867,7 +1867,7 @@ static BindingValue StateManager_QueryHeader(int key)
     }
     else if (!want_sub)
     {
-        snprintf(out, out_bytes, "2D ENTITY #%d", (int)ref.as.entity);
+        snprintf(out, out_bytes, "2D BODY #%d", (int)ref.as.entity);
     }
     else
     {
@@ -1915,7 +1915,7 @@ static void HandleEntityDeleteClick(UIElement *button)
         EnqueueDeleteEntity(ref.as.entity);
     }
 }
-// SAVE AS PREFAB: write the primary selected 3D body or 2D entity to the prefab folder (prefab_fields.c reports the result).
+// SAVE AS PREFAB: write the primary selected 3D body or 2D body to the prefab folder (prefab_fields.c reports the result).
 static void HandleSavePrefabClick(UIElement *button)
 {
     (void)button;
@@ -1941,7 +1941,7 @@ static void StateManager_ApplyComponentToSelection(EntityComponentType type, boo
         {
             continue;
         }
-        EntityId id = StateManager_LiveEntityId(ref); // A 2D entity or a 3D body
+        EntityId id = StateManager_LiveEntityId(ref); // A 2D body or a 3D body
         if (id == INVALID_ENTITY_ID || !(EntityComponent_AppliesTo(type) & EntityRegistry_TargetOf(id)) ||
             EntityRegistry_HasComponent(id, type) == present)
         {
@@ -2861,7 +2861,7 @@ static void RefreshVertexRows(UIElement *const *rows, int *rows_enabled, const V
     *rows_enabled = verts ? shown : 0;
 }
 
-// Refresh the LOOK view: the Look card (what the entity is drawn as, a bound readout) and, for a 2D entity, its
+// Refresh the LOOK view: the Look card (what the entity is drawn as, a bound readout) and, for a 2D body, its
 // outline: the surface-vector count and each LOCAL vertex (surface.surface_vectors, the same LArray the in-world
 // editor drags while this tab is open). A 3D body has no outline to list, so the Surface and Vertices cards hide.
 static void RefreshLookView(const Body2d *object)
@@ -2878,7 +2878,7 @@ static void RefreshLookView(const Body2d *object)
                       outline ? (const Vector2d *)object->surface.surface_vectors.items : NULL, count);
 }
 
-// Refresh the COLLIDER view: the one Collider pieces card for the selected 3D body or 2D entity (with nothing selected,
+// Refresh the COLLIDER view: the one Collider pieces card for the selected 3D body or 2D body (with nothing selected,
 // "-" placeholders in the 2D rows), with only as many piece chips as it has pieces, and the chosen piece's corners: a
 // convex piece's 3D corners (Corners card), else the Piece corners card lists a 3D box / hull piece's footprint (Body3d_PieceFootprint, the piece's own x, y) or a 2D POLYGON
 // piece's corners (its own axes, from its centre); a piece without outline corners (a sphere, a circle, a box in 2D)
@@ -2886,12 +2886,12 @@ static void RefreshLookView(const Body2d *object)
 static void RefreshColliderView(const Body2d *object)
 {
     const Body3d *body = Body3dFields_SelectedBody();
-    // While a 2D entity's chosen piece is a POLYGON, the vertex rows list that piece's corners (its own axes, from its
+    // While a 2D body's chosen piece is a POLYGON, the vertex rows list that piece's corners (its own axes, from its
     // centre) in place of the outline, as a 3D body's rows list its chosen piece's footprint.
     const bool has_pieces2d = !body && object != NULL && object->id != INVALID_ENTITY_ID && object->collider.piece_count > 0;
     // With nothing selected the card keeps its place with "-" placeholders and locked fields, and no actions.
     const bool nothing_selected = PanelShared_CountKind(TARGET_KIND_ENTITY) == 0;
-    // The one Collider pieces card (a 3D body's, a 2D entity's with pieces, or the placeholders) with only as many
+    // The one Collider pieces card (a 3D body's, a 2D body's with pieces, or the placeholders) with only as many
     // piece chips as the selected object has pieces, its actions only with an object, and the buttons and shape chips
     // of the other kind hidden. FIT PIECES TO MESH shows only for a body with a render mesh.
     const int piece_count = body ? body->piece_count : (has_pieces2d ? object->collider.piece_count : 0);
@@ -2979,7 +2979,7 @@ static void StateManager_ApplyLayout(void)
     int entity_count = PanelShared_CountKind(TARGET_KIND_ENTITY);
     bool multi = entity_count > 1;
     // A live primary entity exists: a stale ref (deleted or destroyed entity) counts as none.
-    bool has_target = StateManager_SelectedId() != INVALID_ENTITY_ID; // A 2D entity or a 3D body
+    bool has_target = StateManager_SelectedId() != INVALID_ENTITY_ID; // A 2D body or a 3D body
     bool body = has_target && Body3dFields_SelectedBody() != NULL;
 
     // Re-apply only when an input changed (this runs every frame while an entity is selected, and
@@ -3099,7 +3099,7 @@ static void RefreshAncestryView(void)
     }
 }
 // Show the rows of the selected kind: a 3D body shows State, Shape, Size and its own Ang. vel. and Rotation rows
-// (vector3), and the COLLIDER card's vector3 Size, Offset and Rotation; a 2D entity (or nothing selected) shows Accel.,
+// (vector3), and the COLLIDER card's vector3 Size, Offset and Rotation; a 2D body (or nothing selected) shows Accel.,
 // Momentum, Ang. vel., Ang. accel., Rotation, Basis u and Basis v, and the COLLIDER card's vector2 Size, Offset and float
 // Rotation. Each row is hidden whole (its label with it) and takes no space while hidden.
 static void StateManager_ShowKindRows(bool body)
@@ -3142,9 +3142,9 @@ void UpdateStateManagerSelectedBody2d(void)
     StateManager_ShowKindRows(Body3dFields_SelectedBody() != NULL);
 
     RefreshPhysView(object);
-    RefreshComponentsView(StateManager_SelectedId()); // A 2D entity or a 3D body
+    RefreshComponentsView(StateManager_SelectedId()); // A 2D body or a 3D body
     // The Target field only means something in TARGET aim mode, so it is shown only then.
-    const LauncherComponent *launcher = StateManager_SelectedLauncher(); // A 2D entity's or a 3D body's
+    const LauncherComponent *launcher = StateManager_SelectedLauncher(); // A 2D body's or a 3D body's
     SetParentEnabledState(s_sm_ui.launcher_target_tbox, launcher && launcher->aim_mode == LAUNCHER_AIM_TARGET);
     RefreshLookView(object);
     RefreshColliderView(object);
@@ -3197,7 +3197,7 @@ void DrawStateManagerSystem(void)
 {
     if (state_manager_panel)
     {
-        // The primary's id, a 2D entity's or a 3D body's: the panel follows ids (components are keyed by id), so a body
+        // The primary's id, a 2D body's or a 3D body's: the panel follows ids (components are keyed by id), so a body
         // refreshes exactly as an entity does.
         EntityId primary_entity = StateManager_SelectedId();
 

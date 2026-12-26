@@ -140,10 +140,10 @@ const World3d *World_AsConst3d(const World *world)
     return (world && world->kind == WORLD_KIND_3D) ? (const World3d *)world : NULL;
 }
 
-// The 2D entities of a world, or a shared empty array for a 3D world (see world.h).
+// The 2D bodies of a world, or a shared empty array for a 3D world (see world.h).
 const LArray *World_Entities2d(const World *world)
 {
-    static const LArray s_no_entities = {0}; // Never written: a 3D world holds no 2D entities
+    static const LArray s_no_entities = {0}; // Never written: a 3D world holds no 2D bodies
     const World2d *world_2d = World_AsConst2d(world);
     return world_2d ? &world_2d->bodies : &s_no_entities;
 }

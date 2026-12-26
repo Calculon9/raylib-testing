@@ -524,7 +524,7 @@ void UIState_ValidateSelectionSet(void)
             switch (member->kind)
             {
                 case TARGET_KIND_ENTITY:
-                    // Drop entities (2D entities or 3D bodies) whose id is no longer live.
+                    // Drop entities (2D bodies or 3D bodies) whose id is no longer live.
                     stale = !EntityRegistry_IsIdActive(member->as.entity) ||
                             !Universe_FindEntity(&G_Universe, member->as.entity, NULL);
                     break;

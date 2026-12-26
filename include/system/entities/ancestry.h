@@ -23,14 +23,14 @@
 typedef enum AncestryNodeKind
 {
     ANCESTRY_KIND_INVALID = 0, // id is not active / does not resolve.
-    ANCESTRY_KIND_ENTITY,      // a plain entity node.
+    ANCESTRY_KIND_BODY2D,      // a 2D body node (a Body2d without the world tag).
     ANCESTRY_KIND_WORLD,       // a world node (carries ENTITY_COMPONENT_WORLD).
     ANCESTRY_KIND_BODY3D       // a 3D body (world/world3d.h); its parent is its owning world.
 } AncestryNodeKind;
 
 // Classify a node by id. Returns ANCESTRY_KIND_INVALID for an inactive/unresolvable id,
 // ANCESTRY_KIND_BODY3D for a live 3D body, ANCESTRY_KIND_WORLD when the id carries the world tag,
-// otherwise ANCESTRY_KIND_ENTITY.
+// otherwise ANCESTRY_KIND_BODY2D.
 AncestryNodeKind Ancestry_GetKind(EntityId id);
 
 // Return the immediate parent of a node: a 3D body's owning world, else the node's body parent_id.

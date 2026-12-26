@@ -16,7 +16,7 @@ static bool DebrisAlive(EntityId id)
     return World3d_GetBody(id, NULL) != NULL || Universe_GetBody2d(&G_Universe, id, NULL) != NULL;
 }
 
-// Remove debris object `id`: a 3D body at once, a 2D entity through the command queue (its world may be updating).
+// Remove debris object `id`: a 3D body at once, a 2D body through the command queue (its world may be updating).
 static void RemoveDebris(EntityId id)
 {
     if (World3d_GetBody(id, NULL))

@@ -88,7 +88,7 @@ static float Stats_BodySpinEnergy(const Body3d *body)
     return 0.5f * ((spin.x * momentum.x) + (spin.y * momentum.y) + (spin.z * momentum.z));
 }
 
-// Fold one 3D body into the running totals, counted as Stats_Accumulate counts a 2D entity (a held body, with no
+// Fold one 3D body into the running totals, counted as Stats_Accumulate counts a 2D body (a held body, with no
 // inverse mass, is static). Its speed is the 3D one, and its vertices are its shape's corners.
 static void Stats_AccumulateBody(const Body3d *body, StatsResult *out, float *speed_sum, float *angular_sum)
 {
@@ -133,7 +133,7 @@ void Stats_Compute(StatsScope scope, StatsResult *out)
             }
             else
             {
-                // Not a 2D entity: a 3D body, when the id names one.
+                // Not a 2D body: a 3D body, when the id names one.
                 const Body3d *body = World3d_GetBody(ref.as.entity, NULL);
                 if (body) Stats_AccumulateBody(body, out, &speed_sum, &angular_sum);
             }

@@ -60,7 +60,7 @@ UIBinding PrefabFields_ResolveBinding(const char *binding_string)
     return (UIBinding){.kind = UI_BIND_SRC_NONE};
 }
 // Write the prefab file for `object` and, when that works, reload the catalogue and select the new prefab. Reports the
-// result on the status line. A 3D body is written by the scene codec, a 2D entity by the entity prefab writer.
+// result on the status line. A 3D body is written by the scene codec, a 2D body by the entity prefab writer.
 static bool WritePrefab(EntityId object, const char *prefab_id, const char *path)
 {
     char status[128];
@@ -119,7 +119,7 @@ bool PrefabFields_SaveSelected(void)
     TargetRef ref;
     if (!PanelShared_PrimaryOfKind(TARGET_KIND_ENTITY, &ref))
     {
-        SceneIO_SetStatus("Prefab not saved: select a 3D body or an entity");
+        SceneIO_SetStatus("Prefab not saved: select a 2D or 3D body");
         return false;
     }
     const EntityId object = ref.as.entity;
@@ -137,7 +137,7 @@ bool PrefabFields_SaveSelected(void)
         SceneIO_SetStatus("Prefab not saved: path too long");
         return false;
     }
-    // A 2D entity that cannot be a plain polygon prefab is refused before any prompt.
+    // A 2D body that cannot be a plain polygon prefab is refused before any prompt.
     if (!is_body)
     {
         const Body2d *entity = PanelShared_ResolveEntityRef(ref);

@@ -115,7 +115,7 @@ static BindingValue InfoStrip_QuerySelectionLabel(int key)
         }
     }
 
-    // Build "Selection: N entities, M worlds, K cells", omitting zero-count kinds and pluralising
+    // Build "Selection: N bodies, M worlds, K cells" (bodies of either kind), omitting zero-count kinds and pluralising
     // per tally. Writes are length-checked so the panel-owned buffer never overflows.
     int offset = 0;
     offset += snprintf(info_strip_selection_text + offset,
@@ -126,7 +126,7 @@ static BindingValue InfoStrip_QuerySelectionLabel(int key)
     {
         offset += snprintf(info_strip_selection_text + offset,
                            sizeof(info_strip_selection_text) - (size_t)offset,
-                           "%d %s", entity_count, entity_count == 1 ? "entity" : "entities");
+                           "%d %s", entity_count, entity_count == 1 ? "body" : "bodies");
         first = false;
     }
     if (world_count > 0 && offset < (int)sizeof(info_strip_selection_text))
@@ -245,7 +245,7 @@ static BindingValue InfoStrip_QueryActiveTile(int key)
 
 // What the editing tools act on now, so LOOK and COLLIDER edits are never mistaken for each other: "Editing: collider
 // piece 2 of 3" while the COLLIDER tab gives the transform tool or geometry editor a chosen piece (a 3D body's geometry
-// editor always edits its chosen piece), "Editing: look outline" for a 2D entity's outline in the geometry editor,
+// editor always edits its chosen piece), "Editing: look outline" for a 2D body's outline in the geometry editor,
 // "Editing: whole object" for the transform tool without a piece. NULL when neither tool is on or nothing is selected.
 static const char *InfoStrip_EditingText(void)
 {

@@ -1403,7 +1403,7 @@ static bool FrameTest_StartCase(int index)
     return made;
 }
 
-// The matter object's place now (a 3D body's centre, a 2D entity's anchor at its height), or false when it is gone.
+// The matter object's place now (a 3D body's centre, a 2D body's anchor at its height), or false when it is gone.
 static bool FrameTest_TargetAt(World *world, Vector3d *out)
 {
     if (world->kind == WORLD_KIND_3D)

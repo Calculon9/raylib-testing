@@ -177,7 +177,7 @@ static bool DeletePressed(const InputFrame *input)
     return input->delete_pressed && !UIState_TextFieldHasFocus();
 }
 
-// The 2D entity's vertex whose handle is under `pixel` (within the handle radius), or -1. The handles sit at the
+// The 2D body's vertex whose handle is under `pixel` (within the handle radius), or -1. The handles sit at the
 // anchor plus each vertex, as they are drawn.
 static int EntityVertexAt(World *world, const Body2d *object, Vector2d pixel)
 {
@@ -194,7 +194,7 @@ static int EntityVertexAt(World *world, const Body2d *object, Vector2d pixel)
     return -1;
 }
 
-// The 2D entity's outline edge nearest `pixel` within the handle radius (the edge from vertex i to i + 1, wrapping),
+// The 2D body's outline edge nearest `pixel` within the handle radius (the edge from vertex i to i + 1, wrapping),
 // or -1; *out_t is how far along it the pointer is.
 static int EntityEdgeAt(World *world, const Body2d *object, Vector2d pixel, float *out_t)
 {
@@ -360,7 +360,7 @@ static bool GeometryEditor_UpdateDrag(World2d *world, Vector2d pixel_coords, Bod
     return true;
 }
 
-// ---- Corner editing of a POLYGON collider piece of a selected 2D entity ----------------------------------------------
+// ---- Corner editing of a POLYGON collider piece of a selected 2D body ----------------------------------------------
 // The editor edits whichever Entity Manager tab is open: with the LOOK tab (or any other but COLLIDER) the outline (the
 // look); with the COLLIDER tab and a POLYGON chosen piece that piece's corners instead: grab and drag, double-click an
 // edge to add one, Delete over one to remove it (a box or circle piece has no corners, so nothing is edited). Each
@@ -518,7 +518,7 @@ static InputRouteResult UpdatePieceEditor(World *world, const InputFrame *input,
 
 // ---- Prism outline editing of a selected 3D body (its box or hull piece's footprint) ----------------------------
 // A box or hull body is a convex footprint stood up along its own z (Body3d_Footprint), so its editable geometry is
-// that footprint's corners, as a 2D entity's is its outline. Each corner has a handle on the bottom and top faces; a
+// that footprint's corners, as a 2D body's is its outline. Each corner has a handle on the bottom and top faces; a
 // drag slides the corner across the grabbed face's plane, the body is made again from its params with the new
 // footprint (a box becomes a hull on its first edit) and its position is shifted by the centroid's move, so every
 // other corner stays where it is in the world. A sphere has no corners and only resizes (its Size field).
@@ -1102,7 +1102,7 @@ InputRouteResult UpdateGeometryEditor(World *world, const InputFrame *input)
         return INPUT_ROUTE_IGNORED;
     }
 
-    // A selected 3D body (no 2D entity is selected then) edits its footprint instead.
+    // A selected 3D body (no 2D body is selected then) edits its footprint instead.
     if (!UIState_GetSelectedBody2d() && GeometryEditor_SelectedFootprintBody(NULL, NULL))
     {
         return UpdateBodyFootprintEditor(input);

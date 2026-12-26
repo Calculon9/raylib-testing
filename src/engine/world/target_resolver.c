@@ -123,18 +123,19 @@ static void Target_ComposeComponents(char *out, size_t out_bytes, EntityId id)
     }
 }
 
-// Build the "Entity #<slot> (<roles>, <components>)" label for an entity ref. The Body2d
+// Build the "2D body #<slot> (<roles>, <components>)" label for an entity ref. The Body2d
 // carries no name string, so the descriptive portion is synthesised purely from role flags and
-// attached components; empty lists show "-" (so a bare entity reads "Entity #3 (-, -)"). A
-// stale id that no longer resolves to a live object is labelled "Entity #<slot> (gone)"; a 3D body reads
-// "3D body #<slot> (<components>)".
+// attached components; empty lists show "-" (so a bare body reads "2D body #3 (-, -)"). A
+// stale id that no longer resolves to a live object is labelled "Entity #<slot> (gone)", as its kind is no
+// longer known; a 3D body reads "3D body #<slot> (<components>)".
 static void Target_DescribeEntity(TargetRef ref, char *out, size_t out_bytes)
 {
     EntityId id = ref.as.entity;
     Body2d *entity = Universe_GetBody2d(&G_Universe, id, NULL);
 
-    // Header "Entity #<slot>" using the id's slot index for a stable, human-friendly number.
-    int header = snprintf(out, out_bytes, "Entity #%u", EntityId_GetSlotIndex(id));
+    // Header using the id's slot index for a stable, human-friendly number: "2D body #<slot>" for a live 2D body,
+    // "Entity #<slot>" for an id that no longer resolves (the 3D case below rewrites the whole label).
+    int header = snprintf(out, out_bytes, entity ? "2D body #%u" : "Entity #%u", EntityId_GetSlotIndex(id));
     if (header < 0)
     {
         if (out_bytes > 0) out[0] = '\0';

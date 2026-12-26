@@ -1511,11 +1511,11 @@ void CreateAddBody2d(int vertice_count, float radius, ShapeBuildType build_type,
                          ENTITY_STATUS_FLAG_ALIVE, COLOUR_GAME_INK_RGBA, colour);
 
         // Allocate the id and attach default health in one step; unwind if the add fails.
-        // A 3D world simulates 3D bodies only: a 2D entity would sit there unsimulated, so the add is refused.
+        // A 3D world simulates 3D bodies only: a 2D body would sit there unsimulated, so the add is refused.
         World2d *active_world_2d = World_As2d(active_world);
         if (!active_world_2d)
         {
-            LOG_WARN("Cannot add a 2D entity to a 3D world.\n");
+            LOG_WARN("Cannot add a 2D body to a 3D world.\n");
         }
         if (EntityRegistry_AssignIdWithDefaultHealth(&new_body) &&
             (!active_world_2d ||

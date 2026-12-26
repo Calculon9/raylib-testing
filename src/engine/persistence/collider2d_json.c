@@ -2,7 +2,7 @@
 *
 COLLIDER2D JSON
 *
-Reads and writes the optional "pieces" list of a 2D entity (see persistence/collider2d_json.h).
+Reads and writes the optional "pieces" list of a 2D body (see persistence/collider2d_json.h).
 *
 **********************************************************************************************/
 #include <math.h>

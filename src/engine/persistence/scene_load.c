@@ -345,7 +345,7 @@ static bool SceneLoad_BuildEntities(SceneLoadCtx *ctx)
     for (int i = 0; i < ctx->world_total; i++)
     {
         World *world = ctx->world_live[i];
-        World2d *world_2d = World_As2d(world); // NULL for a 3D world, which takes no 2D entities
+        World2d *world_2d = World_As2d(world); // NULL for a 3D world, which takes no 2D bodies
         const cJSON *entry = NULL;
         cJSON_ArrayForEach(entry, SceneJson_Item(ctx->world_json[i], "entities"))
         {
@@ -366,7 +366,7 @@ static bool SceneLoad_BuildEntities(SceneLoadCtx *ctx)
             }
             if (!world_2d && id != INVALID_ENTITY_ID)
             {
-                EntityRegistry_ReleaseId(id); // A 2D entity cannot enter a 3D world (the build would be refused)
+                EntityRegistry_ReleaseId(id); // A 2D body cannot enter a 3D world (the build would be refused)
             }
             if (world_2d && SceneBody2dCodec_Build(ctx, world_2d, parent_id, id, record))
             {
@@ -390,7 +390,7 @@ static bool SceneLoad_BuildEntities(SceneLoadCtx *ctx)
 static void SceneLoad_CheckSleeperPlacement(SceneLoadCtx *ctx, World *world)
 {
     int misplaced = 0;
-    const LArray *world_entities = World_Entities2d(world); // A 3D world holds no 2D entities
+    const LArray *world_entities = World_Entities2d(world); // A 3D world holds no 2D bodies
     for (int i = 0; i < world_entities->count; i++)
     {
         const Body2d *entity = (const Body2d *)LArray_Get((LArray *)world_entities, i);

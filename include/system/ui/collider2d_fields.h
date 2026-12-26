@@ -18,13 +18,13 @@ the world's space map and wakes it. The entity's drawn look (its outline) is nev
 #include <stdbool.h>
 #include "physics/body2d.h"
 #include "system/ui/ui_loader.h" // UIBinding
-// The selection's primary 2D entity, or NULL when the primary is not one (or nothing is selected).
+// The selection's primary 2D body, or NULL when the primary is not one (or nothing is selected).
 Body2d *Collider2dFields_SelectedBody(void);
 // Resolve a "sm.piece2d.*" binding name: piece_size, piece_offset and piece_rotation (degrees, relative to the entity).
 // Any other name is UI_BIND_SRC_NONE.
 UIBinding Collider2dFields_ResolveBinding(const char *binding_string);
 // The Chosen row's text for the selected entity ("Piece 2 of 3: box"; "-" with nothing selected; no value for an entity
-// without pieces). The shared card's "sm.collider.piece" binding uses it for a 2D entity (Body3dFields_Query for a body).
+// without pieces). The shared card's "sm.collider.piece" binding uses it for a 2D body (Body3dFields_Query for a body).
 BindingValue Collider2dFields_QueryPiece(void);
 // The chosen piece of the selected entity on the COLLIDER tab (0 .. piece_count - 1), and choosing one (kept for
 // whichever entity is selected, clamped to its pieces when read).

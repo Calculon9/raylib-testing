@@ -14,13 +14,13 @@ TRANSFORM GIZMO MODULE (implementation)
 #include "system/command_system.h"    // EnqueueMoveBody3d
 #include "system/gfx2d.h"             // Gfx2d_DrawLine / Gfx2d_DrawCircle
 #include "editor/undo.h"              // Undo_NoteEdit (a handle drag is an undo step)
-#include "editor/geometry_editor.h"   // GeometryEditor_ReshapeEntity (a 2D entity's scaled outline)
-#include "entities/entity_registry.h" // EntityRegistry_GetExtrusion (a 2D entity's height to scale)
+#include "editor/geometry_editor.h"   // GeometryEditor_ReshapeEntity (a 2D body's scaled outline)
+#include "entities/entity_registry.h" // EntityRegistry_GetExtrusion (a 2D body's height to scale)
 #include "entities/extrusion.h"       // ExtrusionComponent
 #include "math/geometry.h"            // MAX_SHAPE_VERTICES
 #include "system/systems.h"           // WorldSystem_PlaceEntity
 #include "system/ui/body3d_fields.h"  // Body3dFields_SelectedBody
-#include "system/ui/collider2d_fields.h" // Collider2dFields_ActivePiece (a 2D entity's piece, edited on its own)
+#include "system/ui/collider2d_fields.h" // Collider2dFields_ActivePiece (a 2D body's piece, edited on its own)
 #include "world/world2d_internal.h"     // ResolvePixelToWorldFrame (click-to-choose a 2D piece)
 #include "system/ui_system.h"         // UIState_GetSelectedBody2d
 #include "system/viewport_system.h"   // game_viewport
@@ -55,9 +55,9 @@ typedef struct GizmoTarget
     EntityId id;
     World *world;
     Body3d *body;          // A 3D body (is_body)
-    Body2d *entity;   // A 2D entity (!is_body)
+    Body2d *entity;   // A 2D body (!is_body)
     int piece;             // The piece edited on its own (Body3dFields_ / Collider2dFields_ActivePiece), or -1 for the whole object
-    float piece_angle;     // A 2D entity's piece: its turn in the world (radians), else unused
+    float piece_angle;     // A 2D body's piece: its turn in the world (radians), else unused
     Vector3d centre;       // World-local: a body's position (or its piece's centre), an entity's (anchor x, anchor y, height)
     Quaternion3d orientation; // A body's turn (or its piece's, in the world); identity for an entity
     float length;          // The handles' length in world-local units (GIZMO_SCREEN_LENGTH on screen)
@@ -164,7 +164,7 @@ static bool PointerRay(const World *world, Vector2d pixel, Ray3d *out)
                               out);
 }
 
-// The selection's primary object as a target (a 3D body, else a 2D entity), with its centre and handle length; false
+// The selection's primary object as a target (a 3D body, else a 2D body), with its centre and handle length; false
 // when there is none. The handle length is GIZMO_SCREEN_LENGTH pixels at the centre, measured along x and y.
 static bool ResolveTarget(GizmoTarget *out)
 {
@@ -250,14 +250,14 @@ static bool ResolveTarget(GizmoTarget *out)
 }
 
 // Whether axis `axis` has a handle in the current mode for this target: every arrow and the plane square in MOVE; in
-// ROTATE every ring for a body, only z for a 2D entity (it turns only about the up axis); in SCALE every axis and the
-// centre square for a body, and for a 2D entity x, y and the centre square, with z only when it has an extrusion (a
+// ROTATE every ring for a body, only z for a 2D body (it turns only about the up axis); in SCALE every axis and the
+// centre square for a body, and for a 2D body x, y and the centre square, with z only when it has an extrusion (a
 // height to scale).
 static bool HasHandle(const GizmoTarget *target, int handle)
 {
     if (s_mode == TRANSFORM_GIZMO_MOVE)
     {
-        // A 2D entity's piece lies in the plane: no height arrow.
+        // A 2D body's piece lies in the plane: no height arrow.
         return handle >= 0 && handle <= GIZMO_HANDLE_PLANE && (target->is_body || target->piece < 0 || handle != 2);
     }
     if (s_mode == TRANSFORM_GIZMO_SCALE)
@@ -608,7 +608,7 @@ static void PlaceDragPiece(const GizmoTarget *target, Vector3d centre, Quaternio
     }
     else
     {
-        // A 2D entity's piece: the centre's x and y, the turn about z (`angle`, radians in the world) and the size's x
+        // A 2D body's piece: the centre's x and y, the turn about z (`angle`, radians in the world) and the size's x
         // and y (Collider2dFields_PlacePiece).
         Collider2dFields_PlacePiece(target->entity, s_drag.piece, (Vector2d){centre.x, centre.y}, angle,
                                     (Vector2d){size.x, size.y});
@@ -765,7 +765,7 @@ static bool BeginDrag(const GizmoTarget *target, int handle, Vector2d pixel)
     }
     else if (target->piece >= 0)
     {
-        // A 2D entity's piece: its world turn is what a turn drag adds to, its size is x and y.
+        // A 2D body's piece: its world turn is what a turn drag adds to, its size is x and y.
         const Vector2d size = Collider2dFields_PieceSize(target->entity, target->piece);
         drag.start_rotation = target->piece_angle;
         drag.start_size = (Vector3d){size.x, size.y, 0.0f};
@@ -935,7 +935,7 @@ InputRouteResult TransformGizmo_Update(const InputFrame *input)
         }
         else
         {
-            // A 2D entity: the first piece whose outline holds the pointer's point in the world.
+            // A 2D body: the first piece whose outline holds the pointer's point in the world.
             const Vector2d point = ResolvePixelToWorldFrame(target.world, input->pointer_position);
             Vector2d corners[COLLIDER2D_MAX_PIECE_POINTS];
             for (int piece = 0; piece < target.entity->collider.piece_count && hit < 0; piece++)

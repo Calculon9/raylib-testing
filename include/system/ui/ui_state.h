@@ -35,7 +35,7 @@ typedef enum
     // Entity Mgmt components view: the attach/remove component manager (Phase 1). Appended
     // LAST so no existing enumerator value shifts.
     STATE_MANAGER_COMPONENTS_VIEW,
-    // Entity Mgmt geometry view (the LOOK tab): what the entity is drawn as, and a 2D entity's outline (vertex count
+    // Entity Mgmt geometry view (the LOOK tab): what the entity is drawn as, and a 2D body's outline (vertex count
     // + per-vertex local vectors). Appended LAST so no existing enumerator value shifts.
     STATE_MANAGER_GEOMETRY_VIEW,
     // Entity Mgmt collider view (the COLLIDER tab): the pieces the entity collides as. Appended LAST so no existing

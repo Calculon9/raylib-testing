@@ -819,7 +819,7 @@ static void Exec_MoveEntity(const Command *c)
     DragInteractionState *drag = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
     bool drag_follows_entity = drag && drag->has_capture && drag->target_kind == DRAG_TARGET_WORLD_ENTITY &&
                                drag->target && ((Body2d *)drag->target)->id == move->entity_id;
-    // Only a 2D entity has a collision role mask to restore; a 3D body that becomes an entity keeps its new one.
+    // Only a 2D body has a collision role mask to restore; a 3D body that becomes an entity keeps its new one.
     Body2d *moving_entity = Universe_GetBody2d(&G_Universe, move->entity_id, NULL);
     const bool was_entity = moving_entity != NULL;
     // A drag cleared its mask while held: put it back BEFORE the move, as a move into a 3D world turns the entity's

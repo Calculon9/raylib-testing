@@ -2,7 +2,7 @@
 *
 MATTER ENTITY MODULE
 *
-A 2D MATTER entity is a 2D entity (Body2d) that carries a MatterComponent (entities/matter.h), the 2D counterpart
+A 2D MATTER entity is a 2D body (Body2d) that carries a MatterComponent (entities/matter.h), the 2D counterpart
 of a 3D matter body (world/matter_body3d.h). Its cells are a MatterGrid ONE cell deep (dim_z == 1): cell (x, y) is the
 square from origin + (x, y) * cell_size, in the entity's own unturned axes measured from its anchor, and each cell is a
 cube of matter (so a 2D and a 3D body of the same substance and cell size weigh alike).
@@ -16,7 +16,7 @@ The cells are the single source of truth: MatterBody2d_Rebuild derives from them
   straight runs merged, or the same 16-direction hull when the boundary needs more than MAX_SHAPE_VERTICES corners;
 - the MASS (density times the cells' volume; a static entity of mass 0 stays static) and the inertia (from the pieces);
 - the ANCHOR, moved to the cells' centre (the grid's origin moves back by the same amount, so nothing moves in the
-  world), since a 2D entity turns about its anchor.
+  world), since a 2D body turns about its anchor.
 The physics, contacts and drawing therefore see an ordinary entity. Saving needs no special case: the outline, the
 custom pieces and the mass are saved with the entity and the cells with its component, so a loaded matter entity is
 already consistent.
@@ -42,7 +42,7 @@ typedef struct Collider2d Collider2d;
 // grid's frame. False when it spans no area or the limits refuse it. The 2D counterpart of MatterGrid_HullPiece.
 bool MatterBody2d_HullCollider(const MatterGrid *grid, Collider2d *out);
 
-// The 2D matter entity `id` and its world, or NULL (the id is not a 2D entity with a MatterComponent).
+// The 2D matter entity `id` and its world, or NULL (the id is not a 2D body with a MatterComponent).
 Body2d *MatterBody2d_Get(EntityId id, struct World2d **out_world);
 
 // Derive `entity`'s collider, outline, mass and anchor from its cells (see the module comment), keeping its motion.
@@ -53,9 +53,9 @@ bool MatterBody2d_Rebuild(struct World2d *world, Body2d *entity);
 // inertia). False without a matter component or matter.
 bool MatterBody2d_RefreshMass(Body2d *entity);
 
-// Pieces to Matter for a 2D entity: cells of `cell_size` over its collider pieces (a cell holds matter when its centre
+// Pieces to Matter for a 2D body: cells of `cell_size` over its collider pieces (a cell holds matter when its centre
 // is inside a piece), the default substance with the density that keeps the mass (a mass-0 entity keeps the default),
-// then a rebuild. False (nothing changed) for an id that is not a 2D entity or is already matter, a size outside
+// then a rebuild. False (nothing changed) for an id that is not a 2D body or is already matter, a size outside
 // MATTER_MIN_CELL_SIZE .. MATTER_MAX_CELL_SIZE, more than MATTER_MAX_CELLS cells, or no matter.
 bool MatterBody2d_Convert(EntityId id, float cell_size);
 
