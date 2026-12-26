@@ -810,7 +810,7 @@ static LauncherComponent *StateManager_SelectedLauncher(void)
 // Launcher field keys for the shared launcher query/write pair below.
 enum
 {
-    LAUNCHER_FIELD_ANGLE = 0,    // aim_angle (rad)
+    LAUNCHER_FIELD_ANGLE = 0,    // aim_angle, shown in degrees (stored in radians)
     LAUNCHER_FIELD_MUZZLE = 1,   // muzzle_distance (0 = automatic)
     LAUNCHER_FIELD_COOLDOWN = 2, // configured cooldown (s), NOT the runtime cooldown_remaining
     LAUNCHER_FIELD_TEMPLATE = 3, // projectile_type
@@ -835,7 +835,7 @@ static BindingValue StateManager_QueryLauncherField(int key)
     switch (key)
     {
     case LAUNCHER_FIELD_ANGLE:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->aim_angle };
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->aim_angle * DEGREES_PER_RADIAN };
     case LAUNCHER_FIELD_MUZZLE:
         return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->muzzle_distance };
     case LAUNCHER_FIELD_COOLDOWN:
@@ -884,7 +884,7 @@ static bool StateManager_WriteLauncherField(int key, BindingValue value)
         {
             return false;
         }
-        launcher->aim_angle = value.as.f;
+        launcher->aim_angle = value.as.f * RADIANS_PER_DEGREE; // Entered in degrees, stored in radians
         return true;
     case LAUNCHER_FIELD_MUZZLE:
         if (value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f < 0.0f)
@@ -2173,7 +2173,7 @@ static void StateManager_RegisterElements(UIElement *root)
     // Launcher fields: dynamic query/write pairs (the launcher is re-resolved from the selection on
     // every call, and the writes validate), so the binding owns the displayed value.
     static const PanelFieldRow s_launcher_fields[] = {
-        {&s_sm_ui.launcher_angle_tbox, "sm_launcher_angle", BIND_FLOAT, 3, LAUNCHER_FIELD_ANGLE},
+        {&s_sm_ui.launcher_angle_tbox, "sm_launcher_angle", BIND_FLOAT, 1, LAUNCHER_FIELD_ANGLE},
         {&s_sm_ui.launcher_muzzle_tbox, "sm_launcher_muzzle", BIND_FLOAT, 2, LAUNCHER_FIELD_MUZZLE},
         {&s_sm_ui.launcher_cooldown_tbox, "sm_launcher_cooldown", BIND_FLOAT, 2, LAUNCHER_FIELD_COOLDOWN},
         {&s_sm_ui.launcher_recoil_tbox, "sm_launcher_recoil", BIND_FLOAT, 2, LAUNCHER_FIELD_RECOIL},

@@ -283,7 +283,7 @@
                         <Button type="simple" id="sm_launcher_mode_cursor" text="CURSOR" />
                         <Button type="simple" id="sm_launcher_mode_target" text="TARGET" />
                     </Container>
-                    <TextField id="sm_launcher_angle" label="Aim angle" type="float" io="safe" unit="rad" />
+                    <TextField id="sm_launcher_angle" label="Aim angle" type="float" io="safe" unit="deg" />
                     <TextField id="sm_launcher_muzzle" label="Muzzle" type="float" io="safe" />
                     <TextField id="sm_launcher_cooldown" label="Cooldown" type="float" io="safe" unit="s" />
                     <TextField id="sm_launcher_recoil" label="Recoil" type="float" io="safe" />
