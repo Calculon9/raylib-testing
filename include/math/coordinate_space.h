@@ -9,12 +9,11 @@ CIRCLOID MODULE
 #include "math/cvectors.h"
 #include "math/affine_space_ops.h"
 #include "physics/newtonoid.h"
-#include "world/cell_occupancy.h"
 
 //----------------------------------------------------------------------------------
 // Macros and Defines
 //----------------------------------------------------------------------------------
-// MAX_CELL_OCCUPANCY now lives in world/cell_occupancy.h (included above) so existing users still see it.
+// MAX_CELL_OCCUPANCY lives in world/cell_occupancy.h; include that header directly (world/world.h does).
 
 //----------------------------------------------------------------------------------
 // Types and Structures Definition

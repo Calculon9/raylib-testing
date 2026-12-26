@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 #include "cJSON.h"
+#include "common/flag_names.h" // FlagName
 #include "entities/entity_flags.h"
 #include "entities/sprite.h" // SpriteComponentParams
 #include "entities/launcher_component.h" // LauncherAimMode
@@ -29,6 +30,13 @@ bool ReadEntityRoles(const cJSON *array, EntityRoleFlags *out_roles);
 // when the name is known. Shared so prefabs and projectile templates accept exactly the same names.
 bool EntityCapabilityFromName(const char *lower_name, EntityCapabilityFlags *out_bit);
 bool EntityConstraintFromName(const char *lower_name, EntityConstraintFlags *out_bit);
+// The capability and constraint name tables themselves (entities/entity_flag_names.c), for parsing a whole array
+// of names in one pass (the prefab "flags" block). Prefer the *FromName lookups for a single name.
+extern const FlagName g_entity_capability_names[];
+extern const size_t g_entity_capability_name_count;
+extern const FlagName g_entity_constraint_names[];
+extern const size_t g_entity_constraint_name_count;
+// The name tables and lookups below are defined in entities/entity_flag_names.c.
 // Look up one role name ("wall", "newtonoid", "projectile", "effect", "camera"). Returns true and the bit when known.
 bool EntityRoleFromName(const char *lower_name, EntityRoleFlags *out_bit);
 

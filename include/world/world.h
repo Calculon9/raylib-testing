@@ -10,9 +10,10 @@ WORLD MODULE
 #include "math/coordinate_space.h"
 #include "events/events.h"
 #include "system/systems.h"
-#include "world/contact_cache.h" // ContactCache (pure, header-only)
+#include "world/cell_occupancy.h" // CellOccupancy (World2d.cell_occupancy)
+#include "world/contact_cache.h" // ContactCache (pure; the per-frame solver is in world_contact_solver.c)
 #include "world/contact_persist.h" // ContactPersist (pure, header-only): which pairs touched on recent frames
-#include "world/sleep_wake.h" // Static sleepers and event waking (pure, header-only)
+#include "world/sleep_wake.h" // Static sleepers and event waking (pure; the per-frame passes are in world_sleep_wake.c)
 #include "system/texture_registry.h" // TextureId (for TilePalette_TextureForType)
 #include "world/world_kind.h" // WorldKind (World2d.kind)
 

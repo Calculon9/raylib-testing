@@ -116,33 +116,6 @@ bool ParsePrefabPolygon(const cJSON *shape, const char *label, PolygonShape *out
 	return true;
 }
 
-// Role name table: the single source of truth for role names in both directions (prefab/template/scene
-// reading and scene writing).
-static const FlagName s_role_names[] = {
-	{"wall", ENTITY_ROLE_WALL},
-	{"newtonoid", ENTITY_ROLE_NEWTONOID},
-	{"projectile", ENTITY_ROLE_PROJECTILE},
-	{"effect", ENTITY_ROLE_EFFECT},
-	{"camera", ENTITY_ROLE_CAMERA}};
-
-// Look up one role name (case-sensitive, lower-case). Returns true and the bit when known.
-bool EntityRoleFromName(const char *lower_name, EntityRoleFlags *out_bit)
-{
-	int bit = 0;
-	if (!out_bit || !FlagNames_Find(s_role_names, sizeof s_role_names / sizeof s_role_names[0], lower_name, &bit))
-	{
-		return false;
-	}
-	*out_bit = (EntityRoleFlags)bit;
-	return true;
-}
-
-// Write the names of every role bit set in `roles` into out_names; returns the count written.
-size_t EntityRoleFlags_ToNames(EntityRoleFlags roles, const char **out_names, size_t capacity)
-{
-	return FlagNames_Collect(s_role_names, sizeof s_role_names / sizeof s_role_names[0], (int)roles, out_names, capacity);
-}
-
 // Map stable prefab role names to the engine's composable role bits.
 bool ReadEntityRoles(const cJSON *array, EntityRoleFlags *out_roles)
 {
@@ -852,145 +825,6 @@ static bool ParseLauncherComponent(const cJSON *launcher, LauncherComponentParam
 	return true;
 }
 
-// Capability and constraint name tables. One source of truth for the prefab "flags" block and the
-// projectile templates (which read them through EntityCapabilityFromName / EntityConstraintFromName).
-typedef FlagName EntityFlagName; // Shared table row type (common/flag_names.h)
-
-static const EntityFlagName s_capability_names[] = {
-	{"damageable", ENTITY_CAPABILITY_DAMAGEABLE},
-	{"velocity_aligned", ENTITY_CAPABILITY_VELOCITY_ALIGNED},
-	{"affect_owner", ENTITY_CAPABILITY_AFFECT_OWNER},
-	{"sensor", ENTITY_CAPABILITY_SENSOR}};
-
-static const EntityFlagName s_constraint_names[] = {
-	{"pinned", ENTITY_CONSTRAINT_PINNED},
-	{"position_locked", ENTITY_CONSTRAINT_PINNED}, // legacy name for pinned
-	{"static", ENTITY_CONSTRAINT_STATIC},
-	{"no_contact_response", ENTITY_CONSTRAINT_NO_CONTACT_RESPONSE}};
-
-// Look a lower-case name up in a table; returns true and the bit when it is known.
-static bool LookupFlagName(const EntityFlagName *names, size_t count, const char *lower_name, int *out_bit)
-{
-	for (size_t i = 0; lower_name && i < count; i++)
-	{
-		if (strcmp(lower_name, names[i].name) == 0)
-		{
-			*out_bit = names[i].bit;
-			return true;
-		}
-	}
-	return false;
-}
-
-bool EntityCapabilityFromName(const char *lower_name, EntityCapabilityFlags *out_bit)
-{
-	int bit = 0;
-	if (!out_bit || !LookupFlagName(s_capability_names, sizeof s_capability_names / sizeof s_capability_names[0], lower_name, &bit))
-	{
-		return false;
-	}
-	*out_bit = (EntityCapabilityFlags)bit;
-	return true;
-}
-
-bool EntityConstraintFromName(const char *lower_name, EntityConstraintFlags *out_bit)
-{
-	int bit = 0;
-	if (!out_bit || !LookupFlagName(s_constraint_names, sizeof s_constraint_names / sizeof s_constraint_names[0], lower_name, &bit))
-	{
-		return false;
-	}
-	*out_bit = (EntityConstraintFlags)bit;
-	return true;
-}
-
-// Reverse direction for the scene writer: canonical names of the capability / constraint bits set (the legacy
-// "position_locked" alias is never emitted). Return the number of names written (at most `capacity`).
-size_t EntityCapabilityFlags_ToNames(EntityCapabilityFlags flags, const char **out_names, size_t capacity)
-{
-	return FlagNames_Collect(s_capability_names, sizeof s_capability_names / sizeof s_capability_names[0],
-							 (int)flags, out_names, capacity);
-}
-
-size_t EntityConstraintFlags_ToNames(EntityConstraintFlags flags, const char **out_names, size_t capacity)
-{
-	return FlagNames_Collect(s_constraint_names, sizeof s_constraint_names / sizeof s_constraint_names[0],
-							 (int)flags, out_names, capacity);
-}
-
-// Launcher aim mode names ("local" | "cursor" | "target"), one table for the prefab reader and the scene codec.
-static const FlagName s_aim_mode_names[] = {
-	{"local", LAUNCHER_AIM_LOCAL},
-	{"cursor", LAUNCHER_AIM_CURSOR},
-	{"target", LAUNCHER_AIM_TARGET}};
-
-// Name of an aim mode, or NULL when out of range.
-const char *LauncherAimMode_ToName(LauncherAimMode mode)
-{
-	return FlagNames_NameOf(s_aim_mode_names, sizeof s_aim_mode_names / sizeof s_aim_mode_names[0], (int)mode);
-}
-
-// Aim mode from a lower-case name. Returns false for an unknown name.
-bool LauncherAimMode_FromName(const char *lower_name, LauncherAimMode *out_mode)
-{
-	int value = 0;
-	if (!out_mode || !FlagNames_Find(s_aim_mode_names, sizeof s_aim_mode_names / sizeof s_aim_mode_names[0], lower_name, &value))
-	{
-		return false;
-	}
-	*out_mode = (LauncherAimMode)value;
-	return true;
-}
-
-// Damage type names (only PHYSICAL exists today).
-static const FlagName s_damage_type_names[] = {
-	{"physical", DAMAGE_TYPE_PHYSICAL}};
-
-// Name of a damage type, or NULL when out of range.
-const char *DamageType_ToName(DamageType type)
-{
-	return FlagNames_NameOf(s_damage_type_names, sizeof s_damage_type_names / sizeof s_damage_type_names[0], (int)type);
-}
-
-// Damage type from a lower-case name. Returns false for an unknown name.
-bool DamageType_FromName(const char *lower_name, DamageType *out_type)
-{
-	int value = 0;
-	if (!out_type || !FlagNames_Find(s_damage_type_names, sizeof s_damage_type_names / sizeof s_damage_type_names[0], lower_name, &value))
-	{
-		return false;
-	}
-	*out_type = (DamageType)value;
-	return true;
-}
-
-// Relation type names. The scene writer uses these stable lower-case names (RelationType_ToString is a display
-// label and stays as it is).
-static const FlagName s_relation_type_names[] = {
-	{"none", RELATION_NONE},
-	{"portal_linked", RELATION_PORTAL_LINKED},
-	{"gear_meshed", RELATION_GEAR_MESHED},
-	{"parent_child", RELATION_PARENT_CHILD},
-	{"owner", RELATION_OWNER}};
-
-// Name of a relation type, or NULL when out of range.
-const char *RelationType_ToName(RelationType type)
-{
-	return FlagNames_NameOf(s_relation_type_names, sizeof s_relation_type_names / sizeof s_relation_type_names[0], (int)type);
-}
-
-// Relation type from a lower-case name. Returns false for an unknown name.
-bool RelationType_FromName(const char *lower_name, RelationType *out_type)
-{
-	int value = 0;
-	if (!out_type || !FlagNames_Find(s_relation_type_names, sizeof s_relation_type_names / sizeof s_relation_type_names[0], lower_name, &value))
-	{
-		return false;
-	}
-	*out_type = (RelationType)value;
-	return true;
-}
-
 // Read the optional boolean members "visible" and "selectable" of `object`. A member set to false adds the
 // matching bit to *out_status_clear (the flags to CLEAR on the new entity); true or absent changes nothing, as
 // both flags are on by default. A present member that is not a boolean returns false.
@@ -1029,7 +863,7 @@ bool ReadEntityPresentation(const cJSON *object, EntityStatusFlags *out_status_c
 
 // Parse an array of lower-case flag names through a table into a bit mask. An unknown name or a non-string
 // entry fails the whole read (a prefab with a typo in its flags is rejected, like any other malformed block).
-static bool ReadFlagNameArray(const cJSON *array, const EntityFlagName *names, size_t name_count,
+static bool ReadFlagNameArray(const cJSON *array, const FlagName *names, size_t name_count,
 							  const char *label, int *out_flags)
 {
 	if (!cJSON_IsArray(array))
@@ -1044,7 +878,7 @@ static bool ReadFlagNameArray(const cJSON *array, const EntityFlagName *names, s
 		char lower[32];
 		int bit = 0;
 		if (!cJSON_IsString(entry) || !CopyLowercase(entry->valuestring, lower, sizeof lower) ||
-			!LookupFlagName(names, name_count, lower, &bit))
+			!FlagNames_Find(names, name_count, lower, &bit))
 		{
 			LOG_WARN("Prefab flags: unknown %s name.\n", label);
 			return false;
@@ -1095,7 +929,7 @@ static bool ParsePrefabFlags(const cJSON *flags, EntityMetadataParams *out_metad
 	const cJSON *capabilities = cJSON_GetObjectItemCaseSensitive(flags, "capabilities");
 	if (capabilities)
 	{
-		if (!ReadFlagNameArray(capabilities, s_capability_names, sizeof s_capability_names / sizeof s_capability_names[0],
+		if (!ReadFlagNameArray(capabilities, g_entity_capability_names, g_entity_capability_name_count,
 							   "capability", &bits))
 		{
 			return false;
@@ -1106,7 +940,7 @@ static bool ParsePrefabFlags(const cJSON *flags, EntityMetadataParams *out_metad
 	const cJSON *constraints = cJSON_GetObjectItemCaseSensitive(flags, "constraints");
 	if (constraints)
 	{
-		if (!ReadFlagNameArray(constraints, s_constraint_names, sizeof s_constraint_names / sizeof s_constraint_names[0],
+		if (!ReadFlagNameArray(constraints, g_entity_constraint_names, g_entity_constraint_name_count,
 							   "constraint", &bits))
 		{
 			return false;
