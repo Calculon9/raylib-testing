@@ -3,8 +3,8 @@
 WORLD 3D (PRIVATE)
 *
 What the 3D world's implementation files share and nothing else may use: src/engine/world/world3d.c (life cycle,
-detection, broad phase and the step), world3d_solver.c (wake rules, touch events, the solve and sleep islands) and
-world3d_raycast.c (ray casts and picking). It mirrors world_internal.h for the 2D world. The public API is in
+body management, broad phase and the step), world3d_collide.c (collision detection), world3d_solver.c (wake rules,
+touch events, the solve and sleep islands) and world3d_raycast.c (ray casts and picking). It mirrors world_internal.h for the 2D world. The public API is in
 world/world3d.h and is unchanged.
 *
 * The small helpers are static inline here (rather than one copy per file) so the compiler can still inline them into
@@ -152,10 +152,22 @@ typedef struct Polyhedron
     int group_rep[POLY_MAX_EDGES];        // A group's first edge (its direction is the group's)
 } Polyhedron;
 
-// The polyhedron of a placed box, hull or convex piece (world3d.c).
+// The polyhedron of a placed box, hull or convex piece (world3d_collide.c).
 void PolyhedronOfPose(const Body3dPiecePose *pose, Polyhedron *out);
-// The matter cells a body collides by, or NULL for any other body (world3d.c).
+// The matter cells a body collides by, or NULL for any other body (world3d_collide.c).
 MatterGrid *CellsOf(const Body3d *body);
+
+//----------------------------------------------------------------------------------
+// Collision detection in world3d_collide.c, called by the broad phase and the step (world3d.c)
+//----------------------------------------------------------------------------------
+
+// A body's reach for the broad phase and the pair and plane tests: its bounding radius, widened for a matter body to
+// its cells' box.
+float BodyReach(const Body3d *body);
+// Body `index` against the static world (the floor, border walls and blocks), appending its contacts.
+void CollideStatic(World3d *w, const StaticWorld *world, int index);
+// Bodies a and b (a < b) against each other, when their bounding spheres meet, appending their contacts.
+void CollidePair(World3d *w, int a, int b);
 
 //----------------------------------------------------------------------------------
 // The per-step contact handling in world3d_solver.c, called in order by Step (world3d.c)

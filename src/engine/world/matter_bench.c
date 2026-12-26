@@ -21,7 +21,8 @@ MATTER BENCHMARK MODULE (implementation)
 #include "world/matter_entity.h" // MatterEntity_HullCollider (a 2D matter entity's hull)
 #include "world/world_internal.h" // CheckForCollision_SAT (the 2D cell collision check)
 #include "world/world.h"         // World2d (the host of the headless 3D world in the pile test), AddObjectToWorld
-#include "world/universe.h"      // G_Universe (the frame test's worlds)
+#include "world/universe.h"      // G_Universe (the frame test's worlds, and the owner of the 2D pile's world)
+#include "system/systems.h"      // frame_counter (the 2D step's time, set for the 2D pile)
 #include "editor/undo.h"         // Undo_NoteEdit (the frame test blasts as the Blast tool does)
 #include "system/command_system.h"         // EnqueueDeleteEntity (the frame test's clean-up)
 #include "system/entities/matter_system.h" // MatterSystem_Blast
@@ -873,6 +874,35 @@ static void CheckCellCollision2d(void)
     MatterGrid_Release(slab_id);
 }
 
+// The pile timings (3D and 2D) settle 12 bodies in 3 layers of 4 for 300 fixed steps (5 seconds).
+#define PILE_BODIES 12
+#define PILE_STEPS 300
+
+// The wall-clock time of a pile's steps: the total and the slowest, in seconds.
+typedef struct PileTiming
+{
+    double total, slowest;
+} PileTiming;
+
+// Add one step's time to a pile's timing.
+static void PileTiming_Note(PileTiming *timing, double took)
+{
+    timing->total += took;
+    timing->slowest = (took > timing->slowest) ? took : timing->slowest;
+}
+
+// Log a pile's line, the same for the 3D and 2D piles: `what` names the kind of pile, then the bodies and collision
+// boxes, the mean and slowest step in milliseconds, the contacts and sleepers after the last step, and the lowest body
+// centre (a check that nothing sank through the floor).
+static void PrintPileLine(const char *what, int bodies, int boxes, const PileTiming *timing, int contacts, int asleep,
+                          float lowest)
+{
+    BenchPrint("MATTER BENCH: pile of %-7s %d bodies, %d boxes: %.3f ms a step (slowest %.3f), %d contacts, %d asleep, "
+               "lowest centre %.2f\n",
+               what, bodies, boxes, (timing->total * 1000.0) / PILE_STEPS, timing->slowest * 1000.0, contacts, asleep,
+               lowest);
+}
+
 // Time a pile of 12 bodies settling in a headless 3D world (300 steps, 5 seconds): 3 layers of 2 x 2, each layer turned
 // a little and shifted half a body so it lies across the one below. With `ragged`, each body is a 16 x 16 x 8 grid of
 // 0.1 cells with 3 craters, as its matter collider (up to BODY3D_MAX_PIECES boxes); otherwise each is one box of the
@@ -889,9 +919,9 @@ static void TimePile(bool ragged)
     }
     const MatterPalette palette = MatterPalette_Single(Substance_Default());
     const BenchCase block = {"pile block", 16, 16, 8};
-    MatterGridId grids[12] = {MATTER_NO_GRID}; // The matter bodies' cells, released after the world
+    MatterGridId grids[PILE_BODIES] = {MATTER_NO_GRID}; // The matter bodies' cells, released after the world
     int total_boxes = 0;
-    for (int n = 0; n < 12; n++)
+    for (int n = 0; n < PILE_BODIES; n++)
     {
         // Place: layer n / 4, column (n % 4) of a 2 x 2 at 1.7 apart, each layer half a body over and a turn of 0.1.
         const int layer = n / 4;
@@ -934,15 +964,12 @@ static void TimePile(bool ragged)
         }
         total_boxes++;
     }
-    double total = 0.0, slowest = 0.0;
-    const int steps = 300;
-    for (int s = 0; s < steps; s++)
+    PileTiming timing = {0};
+    for (int s = 0; s < PILE_STEPS; s++)
     {
         const double start = GetTime();
         World3d_Update(&host, WORLD3D_FIXED_STEP);
-        const double took = GetTime() - start;
-        total += took;
-        slowest = (took > slowest) ? took : slowest;
+        PileTiming_Note(&timing, GetTime() - start);
     }
     const World3d *w = host.world3d;
     const Body3d *bodies = (const Body3d *)w->bodies.items;
@@ -953,15 +980,99 @@ static void TimePile(bool ragged)
         asleep += bodies[i].asleep ? 1 : 0;
         lowest = fminf(lowest, bodies[i].position.z);
     }
-    BenchPrint("MATTER BENCH: pile of %-7s %d bodies, %d boxes: %.3f ms a step (slowest %.3f), %d contacts, %d asleep, "
-               "lowest centre %.2f\n",
-               ragged ? "matter" : "boxes", w->bodies.count, total_boxes, (total * 1000.0) / steps, slowest * 1000.0,
-               w->contacts.count, asleep, lowest);
+    PrintPileLine(ragged ? "matter" : "boxes", w->bodies.count, total_boxes, &timing, w->contacts.count, asleep, lowest);
     World3d_Destroy(&host.world3d);
-    for (int n = 0; n < 12; n++)
+    for (int n = 0; n < PILE_BODIES; n++)
     {
         MatterGrid_Release(grids[n]);
     }
+}
+
+// Time the same pile in a 2D world, stepped through the normal 2D world step (UpdateWorld: the container and pair
+// detection, then the contact solver and sleep rules of world_contact_solver.c and world_sleep_wake.c): 12 boxes of
+// 0.8 x 0.8 in 3 layers of 4, each layer half a body over, dropped 0.2 above the bottom wall of a 12 x 8 world with
+// gravity 9.8 toward +y. The 2D step reads the frame's time, so it is set to the fixed step (and restored) to make the
+// run the same every time. With `matter`, each box is converted to a 2D matter entity of 0.1 cells (MatterEntity_Convert),
+// which the world collides by its cells' boxes. Logs as TimePile does, except that the contacts are the most any step
+// had (the pile is asleep and holds none at the end); the lowest centre is its height above the bottom wall.
+static void TimePile2d(bool matter)
+{
+    const float columns = 12.0f, rows = 8.0f;
+    GridSpace2d space = NewGridSpace2d(ZERO_VECTOR_2D, (Vector2d){columns, rows}, IDENTITY_BASIS_2D, COLOURLESS_RGBA,
+                                       COLOURLESS_RGBA);
+    space.object.id = INVALID_ENTITY_ID;
+    space.object.constraints = ENTITY_CONSTRAINT_NONE;
+    space.object.status_flags = ENTITY_STATUS_FLAG_ALIVE;
+    space.object.collision_role_mask = ENTITY_DEFAULT_COLLISION_ROLE_MASK;
+    space.object.roles = ENTITY_ROLE_WALL;
+    // A world of the universe (the 2D step finds its entities through the universe), deleted again at the end. It is made
+    // before the game's own worlds exist, as the bench runs at start-up.
+    World2d *world = NULL;
+    // The world's lists are sized from the universe's object count, which start-up sets to 1 only after the bench.
+    const int saved_object_count = G_Universe.next_object_count;
+    G_Universe.next_object_count = 16;
+    const EntityId world_id = Universe_CreateWorldRaw(&G_Universe, &space, 9.8f, INVALID_ENTITY_ID, &world);
+    G_Universe.next_object_count = saved_object_count;
+    if (world_id == INVALID_ENTITY_ID)
+    {
+        BenchPrint("MATTER BENCH: 2D pile: no memory\n");
+        return;
+    }
+    World_RefreshBoundsFromFrame(world);
+    const NewtonoidPrimitiveParams shape = {.dimensions = {0.8f, 0.8f}, .colour = {{200, 90, 60, 255}}};
+    int total_boxes = 0;
+    for (int n = 0; n < PILE_BODIES; n++)
+    {
+        // Place: layer n / 4, column n % 4 at 0.9 apart, each odd layer half a body over, a layer 1.0 above the last.
+        const int layer = n / 4;
+        const float shift = (layer % 2) * 0.45f;
+        const Vector2d at = {4.0f + ((float)(n % 4) * 0.9f) + shift, rows - 0.6f - ((float)layer * 1.0f)};
+        Newtonoid2d box = CreateNewtonoid2d_Primitive(SHAPE_RECTANGLE, shape, 10.0f, at, ZERO_VECTOR_2D, ZERO_VECTOR_2D);
+        Newtonoid_ConfigureMetadata(&box, ENTITY_ROLE_NEWTONOID, ENTITY_DEFAULT_COLLISION_ROLE_MASK, ENTITY_CAPABILITY_NONE,
+                                    ENTITY_CONSTRAINT_NONE, ENTITY_STATUS_FLAG_ALIVE, (ColourRgba){{30, 30, 40, 255}},
+                                    (ColourRgba){{200, 90, 60, 255}});
+        const EntityId id = AddObjectToWorld(world, &box, world_id);
+        if (matter && id != INVALID_ENTITY_ID && MatterEntity_Convert(id, 0.1f))
+        {
+            // Count the collision boxes of its cells, as the 3D matter pile does.
+            const MatterComponent *component = EntityRegistry_GetMatter(id);
+            MatterGrid *grid = component ? MatterGrid_Get(component->grid) : NULL;
+            for (int c = 0; grid && c < MatterGrid_ChunkCount(grid); c++)
+            {
+                int count = 0;
+                MatterGrid_ChunkBoxes(grid, c, &count);
+                total_boxes += count;
+            }
+        }
+        else
+        {
+            total_boxes++;
+        }
+    }
+    const float saved_delta = frame_counter.delta_time;
+    frame_counter.delta_time = WORLD3D_FIXED_STEP; // What WorldPhysicsDeltaTime reads
+    PileTiming timing = {0};
+    int peak_contacts = 0; // The 2D solver keeps no contacts of sleepers, so the last step's count would be 0
+    for (int s = 0; s < PILE_STEPS; s++)
+    {
+        const double start = GetTime();
+        UpdateWorld(world, WORLD3D_FIXED_STEP);
+        PileTiming_Note(&timing, GetTime() - start);
+        peak_contacts = (world->contact_cache.stats.contacts > peak_contacts) ? world->contact_cache.stats.contacts : peak_contacts;
+    }
+    frame_counter.delta_time = saved_delta;
+    int asleep = 0;
+    float lowest = INFINITY;
+    const Newtonoid2d *entities = (const Newtonoid2d *)world->objects.items;
+    for (int i = 0; i < world->objects.count; i++)
+    {
+        asleep += (entities[i].status_flags & ENTITY_STATUS_FLAG_SLEEPING) ? 1 : 0;
+        lowest = fminf(lowest, rows - entities[i].anchor_position.y);
+    }
+    PrintPileLine(matter ? "2D matter" : "2D boxes", world->objects.count, total_boxes, &timing, peak_contacts, asleep,
+                  lowest);
+    Universe_DeleteWorld(&G_Universe, world_id);
+    EntityRegistry_ReleaseId(world_id); // The world's own id, which deleting the world does not release
 }
 
 // Time every operation for one case.
@@ -1069,6 +1180,8 @@ bool MatterBench_RunIfRequested(void)
     CheckCellCollision2d();
     TimePile(true);
     TimePile(false);
+    TimePile2d(true);
+    TimePile2d(false);
     // The whole break path, 8 breaks in a row of each size: impacts (the biggest an impact can make, 12 cells) and blasts.
     static const BenchCase bodies[] = {
         {"cube 32^3", 32, 32, 32},     {"cube 64^3", 64, 64, 64},   {"cube 128^3", 128, 128, 128},
