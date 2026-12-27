@@ -23,8 +23,8 @@ PIECE EDITING: while the Entity Manager's COLLIDER tab is open, the tool works o
 piece (Body3dFields_ActivePiece / Collider2dFields_ActivePiece, drawn in the bright collider colour of
 world/collider_view.h) instead of the whole object: a move or turn places the piece within the object and a scale
 resizes it (Body3dFields_PlacePiece / Collider2dFields_PlacePiece), the other pieces staying where they are. LOCAL axes
-are the piece's own. Clicking a piece of the selected object (not on a handle) chooses it. The rest of the selection is
-not carried.
+are the piece's own. Choosing the piece is the selection gesture's (a click on the selected object, or Alt+click;
+Target_PickPieceAtPixel, universe_system.c), with the tool on or off. The rest of the selection is not carried.
 L switches the handles between WORLD axes and the primary object's LOCAL axes (an arrow then moves along the object's
 own x, y or z, a ring turns it about its own axis, and the square moves it across its own x-y plane).
 SEVERAL OBJECTS: the handles sit on the selection's primary object, and a drag carries every other selected entity or
@@ -68,9 +68,8 @@ bool TransformGizmo_IsLocal(void);
 void TransformGizmo_ToggleSpace(void);
 
 // The tool's input for one frame: a press on a handle grabs it (CAPTURED), holding drags it, the release lets it go
-// (HANDLED). In PIECE EDITING a press on one of the selected body's pieces chooses it (HANDLED). IGNORED when it is
-// off, nothing is selected or the press is not on a handle (or a piece), so selection and the other drags carry on as
-// usual.
+// (HANDLED). IGNORED when it is off, nothing is selected or the press is not on a handle, so selection (which also
+// chooses pieces) and the other drags carry on as usual.
 InputRouteResult TransformGizmo_Update(const InputFrame *input);
 
 // Draw the handles on the selection's primary object (nothing while off or with nothing to transform). The handle

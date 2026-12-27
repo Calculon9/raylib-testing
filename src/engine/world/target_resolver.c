@@ -41,6 +41,7 @@ point is represented as TARGET_KIND_WORLD with world_id == the root world's id, 
 #include "raylib.h" // TraceLog
 #endif
 #include "world/world3d.h"          // World3d_PickBody (3D bodies under the pointer)
+#include "world/piece_pick.h"       // PiecePick_Body2d (the piece of a 2D body under the pointer)
 #include "system/viewport_system.h" // game_viewport (the pixel-to-source matrix of the screen ray)
 
 //----------------------------------------------------------------------------------
@@ -526,6 +527,24 @@ TargetRef Target_ResolveAtPick(const Universe *u, Vector2d pixel_coords, const P
     // Entity-at-point wins. Capture the cell as a fallback for when no entity is hit.
     int cell_index = -1;
     Body2d *entity = World_PickBody(pick_world, pick->local_point, NULL, &cell_index, NULL, 0, NULL);
+    // A body of an enclosing world is drawn over the nested world it overlaps (the renderer draws every world's ground,
+    // then the root world's bodies, then each nested world's bodies, parents before children), so when the picked world
+    // has no body here, walk its parent chain up to the root world: the nearest enclosing body wins over the world/cell.
+    for (EntityId parent_id = pick->world_id; !entity && pick_world != &mutable_u->root_world.base;)
+    {
+        parent_id = Universe_GetWorldParentId(u, parent_id);
+        World *parent = Universe_IsRootWorldId(u, parent_id) ? &mutable_u->root_world.base
+                                                             : Universe_GetWorldById(mutable_u, parent_id);
+        if (!parent)
+        {
+            break;
+        }
+        entity = World_PickBody(parent, ResolvePixelToWorldFrame(parent, pixel_coords), NULL, NULL, NULL, 0, NULL);
+        if (parent == &mutable_u->root_world.base)
+        {
+            break;
+        }
+    }
     if (entity)
     {
         ref.kind = TARGET_KIND_ENTITY;
@@ -699,4 +718,86 @@ void Target_Describe(TargetRef ref, char *out, size_t out_bytes)
         snprintf(out, out_bytes, "None");
         return;
     }
+}
+
+// See target_resolver.h. The world's local-to-root placement takes the point into the root, where the camera projects it.
+bool Target_ProjectWorldPoint(const Universe *u, const World *world, Vector3d point, Vector2d *out_pixel)
+{
+    if (!u || !world || !out_pixel)
+    {
+        return false;
+    }
+    const Vector4d root = Matrix4x4_MultiplyVector(World_LocalToRootMatrix(world), (Vector4d){point.x, point.y, point.z, 1.0f});
+    bool in_front = false;
+    *out_pixel = Camera_ProjectPoint3d(&u->camera, (Vector3d){root.x, root.y, root.z},
+                                       game_viewport.tunnel.source_to_dest_mtx, &in_front);
+    return in_front;
+}
+
+// See target_resolver.h. The pixel box of the posed bounds corners that are in front of the camera.
+bool Target_Body3dPixelBounds(const Universe *u, const World *world, const Body3d *body, Vector2d *out_min,
+                              Vector2d *out_max)
+{
+    if (!body || !out_min || !out_max)
+    {
+        return false;
+    }
+    Vector3d corners[8];
+    Body3d_BoundsCorners(body, corners);
+    bool any = false;
+    for (int i = 0; i < 8; i++)
+    {
+        Vector2d pixel;
+        if (!Target_ProjectWorldPoint(u, world, corners[i], &pixel))
+        {
+            continue; // Behind the camera: it has no place on screen
+        }
+        if (!any)
+        {
+            *out_min = pixel;
+            *out_max = pixel;
+            any = true;
+        }
+        out_min->x = fminf(out_min->x, pixel.x);
+        out_min->y = fminf(out_min->y, pixel.y);
+        out_max->x = fmaxf(out_max->x, pixel.x);
+        out_max->y = fmaxf(out_max->y, pixel.y);
+    }
+    return any;
+}
+
+// See target_resolver.h. A 3D body is cast by the camera's ray in its world's frame; a 2D body is hit-tested through the
+// same matrices its world is drawn with (the ground-to-pixel matrix, raised by z, with walls where it is extruded).
+int Target_PickPieceAtPixel(const Universe *u, EntityId body_id, Vector2d pixel)
+{
+    if (!u)
+    {
+        return -1;
+    }
+    World3d *world3d = NULL;
+    Body3d *body3d = World3d_GetBody(body_id, &world3d);
+    if (body3d && world3d)
+    {
+        Ray3d ray;
+        if (!World_RayToLocal(&world3d->base,
+                              Camera_ScreenRay(&u->camera, pixel, game_viewport.tunnel.dest_to_source_mtx), &ray))
+        {
+            return -1;
+        }
+        return World3d_RayCastPieces(body3d, ray, NULL);
+    }
+    EntityId world_id = INVALID_ENTITY_ID;
+    const Body2d *body2d = Universe_GetBody2d(u, body_id, &world_id);
+    World *world = body2d ? Universe_GetWorldById((Universe *)u, world_id) : NULL; // (Read-only lookup, as above)
+    if (!world)
+    {
+        return -1;
+    }
+    const Matrix3x3 matrix = ResolveWorldToPixelMatrix(world, &u->camera);
+    const Vector3d up_column = HeightColumnForDrawing(matrix, ResolveWorldHeightColumn(world, &u->camera));
+    // Walls only where they are drawn: under the tilted camera, on a body drawn as its polygon (a sprite replaces it).
+    const ExtrusionComponent *extrusion =
+        SpriteComponent_HasTexture(EntityRegistry_GetSprite(body_id)) ? NULL : EntityRegistry_GetExtrusion(body_id);
+    const float wall_height = (extrusion && MatrixIsProjective(matrix)) ? extrusion->height : 0.0f;
+    return PiecePick_Body2d(body2d, matrix, up_column, wall_height, pixel, NULL);
 }

@@ -117,25 +117,29 @@ function Send-QuietMove([int]$processId, [int]$x, [int]$y, [bool]$ctrl = $false,
     Send-QuietMouse $processId 0x0200 $x $y (Get-QuietMouseFlags $false $ctrl $shift)
 }
 
-# Press and release the left button at (x, y); Ctrl and Shift are held as real key messages around it.
-function Send-QuietClick([int]$processId, [int]$x, [int]$y, [bool]$ctrl = $false, [bool]$shift = $false) {
+# Press and release the left button at (x, y); Ctrl, Shift and Alt are held as real key messages around it (Alt is the
+# left Alt, VK_LMENU 0xA4, which a click reads as "also choose the collider piece under the pointer").
+function Send-QuietClick([int]$processId, [int]$x, [int]$y, [bool]$ctrl = $false, [bool]$shift = $false, [bool]$alt = $false) {
     if ($ctrl) { Send-QuietKeyState $processId 0xA2 $true }
     if ($shift) { Send-QuietKeyState $processId 0xA0 $true }
+    if ($alt) { Send-QuietKeyState $processId 0xA4 $true }
     Send-QuietMove $processId $x $y $ctrl $shift
     Start-Sleep -Milliseconds 250                      # Several frames: the game must see the pointer here before the press
     Send-QuietMouse $processId 0x0201 $x $y (Get-QuietMouseFlags $true $ctrl $shift)   # WM_LBUTTONDOWN
     Start-Sleep -Milliseconds 100
     Send-QuietMouse $processId 0x0202 $x $y (Get-QuietMouseFlags $false $ctrl $shift)  # WM_LBUTTONUP
     Start-Sleep -Milliseconds 80
+    if ($alt) { Send-QuietKeyState $processId 0xA4 $false }
     if ($shift) { Send-QuietKeyState $processId 0xA0 $false }
     if ($ctrl) { Send-QuietKeyState $processId 0xA2 $false }
 }
 
 # Drag with the left button from (x1, y1) to (x2, y2) in `steps` moves.
 function Send-QuietDrag([int]$processId, [int]$x1, [int]$y1, [int]$x2, [int]$y2, [int]$steps = 12,
-                        [bool]$ctrl = $false, [bool]$shift = $false) {
+                        [bool]$ctrl = $false, [bool]$shift = $false, [bool]$alt = $false) {
     if ($ctrl) { Send-QuietKeyState $processId 0xA2 $true }
     if ($shift) { Send-QuietKeyState $processId 0xA0 $true }
+    if ($alt) { Send-QuietKeyState $processId 0xA4 $true }
     Send-QuietMove $processId $x1 $y1 $ctrl $shift
     Start-Sleep -Milliseconds 120
     Send-QuietMouse $processId 0x0201 $x1 $y1 (Get-QuietMouseFlags $true $ctrl $shift)
@@ -148,6 +152,7 @@ function Send-QuietDrag([int]$processId, [int]$x1, [int]$y1, [int]$x2, [int]$y2,
     Start-Sleep -Milliseconds 100
     Send-QuietMouse $processId 0x0202 $x2 $y2 (Get-QuietMouseFlags $false $ctrl $shift)
     Start-Sleep -Milliseconds 100
+    if ($alt) { Send-QuietKeyState $processId 0xA4 $false }
     if ($shift) { Send-QuietKeyState $processId 0xA0 $false }
     if ($ctrl) { Send-QuietKeyState $processId 0xA2 $false }
 }

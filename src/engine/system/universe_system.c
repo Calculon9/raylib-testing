@@ -39,6 +39,7 @@ UNIVERSE SYSTEM MODULE
 #include "world/point_shadow.h"     // PointShadow_Verify (start-up self-check)
 #include "editor/undo.h"   // Undo_NoteEdit (a world drag is an undo step)
 #include "system/ui/matter_fields.h" // MatterFields_ActiveMaterial (the material a paint stroke lays down)
+#include "system/ui/panel_shared.h"  // PanelShared_ChoosePiece (a click on a body chooses its piece)
 #include "world/matter_body3d.h"       // MatterBody3d_PaintAt (a stroke on a 3D matter body)
 #include "world/matter_body2d.h"     // MatterBody2d_PaintAt (a stroke on a 2D matter entity)
 
@@ -78,6 +79,9 @@ typedef struct GamePress
     bool      valid;        // True between left_pressed and left_released for a viewport press.
     bool      modified;     // Ctrl/Shift held at press time -> toggle instead of replace on commit.
     bool      armed_move;   // True if the press escalated to a movable, already-selected target and armed a capture.
+    bool      choose_piece; // A click (not a drag) also chooses the collider piece under the press: a plain press on an
+                            // already-selected body, or any unmodified Alt press on a body.
+    Vector2d  pixel;        // Where the press landed (window pixels): the point the chosen piece is picked at.
     // (Whether the press became a drag is the shared pointer's latched flag, game_drag_ctx->pointer_state.dragged.)
 } GamePress;
 
@@ -528,7 +532,7 @@ static TargetRef EscalateDragTarget(TargetRef select_ref, Vector2d pointer_unive
 // set (clear then add); a NONE ref only clears (the empty-space deselect, now on release). A
 // modifier TOGGLES the ref into/out of the set. The context world follows the set's primary, so
 // no separate world state is updated here. The back-compat primary single-fields are re-synced
-// from the set afterwards.
+// from the set afterwards. A press flagged choose_piece (GamePress) also chooses the collider piece under the pointer.
 static void CommitClickSelection(void)
 {
     TargetRef select_ref = g_game_press.select_ref;
@@ -549,6 +553,17 @@ static void CommitClickSelection(void)
     }
 
     UIState_SyncPrimaryFieldsFromSet(); // keep the back-compat primary fields in step
+
+    // PIECE CHOICE (a 2D or 3D body alike): the plain click above has just made the body the whole selection, so it is
+    // the primary even when it was one of several. Choosing a piece is a view setting, not an edit: no undo step.
+    if (g_game_press.choose_piece && select_ref.kind == TARGET_KIND_ENTITY)
+    {
+        const int piece = Target_PickPieceAtPixel(&G_Universe, select_ref.as.entity, g_game_press.pixel);
+        if (piece >= 0)
+        {
+            PanelShared_ChoosePiece(piece);
+        }
+    }
 }
 
 void SyncUniverseCameraToViewport(void)
@@ -896,7 +911,13 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
             .valid        = true,
             .modified     = input->ctrl_down || input->shift_down,
             .armed_move   = false,
+            .pixel        = mouse_pixel_coords,
         };
+        // PIECE CHOICE: an unmodified click on a body chooses the piece under it when the body was already selected
+        // (the first click selects the whole body) or when Alt is held (select and choose in one step). A modified
+        // click is the toggle-click and never chooses.
+        g_game_press.choose_piece = !g_game_press.modified && g_game_press.select_ref.kind == TARGET_KIND_ENTITY &&
+                                    (input->alt_down || SelectionSet_Contains(g_game_press.select_ref));
         g_world_drag_id = INVALID_ENTITY_ID; // A new press starts with no world drag armed.
         g_body_drag.active = false;
 

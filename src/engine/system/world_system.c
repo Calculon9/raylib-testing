@@ -1197,6 +1197,37 @@ static bool PointInQuad(Vector2d point, const Vector2d quad[4])
     return !(any_positive && any_negative);
 }
 
+// Add every 3D body of the 3D world `world` that the marquee overlaps as drawn: a body is hit when the pixel box round its
+// projected bounds (Target_Body3dPixelBounds) overlaps the marquee rectangle, the same overlap rule the 2D bodies use
+// against their bounds (not containment). Only live, selectable bodies count, as in World3d_RayCast. A body is
+// selected by its entity id (TARGET_KIND_ENTITY), like a 2D one.
+static void AddMarqueeBodies3d(const World *world, Vector2d pixel_low, Vector2d pixel_high)
+{
+    const World3d *world3d = World_AsConst3d(world);
+    if (!world3d)
+    {
+        return; // A 2D world holds no 3D bodies
+    }
+    const EntityStatusFlags required = ENTITY_STATUS_FLAG_ALIVE | ENTITY_STATUS_FLAG_SELECTABLE;
+    const int body_count = World3d_BodyCount(world3d);
+    for (int i = 0; i < body_count; i++)
+    {
+        const Body3d *body = &World3d_Bodies(world3d)[i];
+        Vector2d body_low, body_high;
+        if ((body->flags.status_flags & required) != required ||
+            !Target_Body3dPixelBounds(&G_Universe, world, body, &body_low, &body_high))
+        {
+            continue;
+        }
+        // Two boxes overlap unless one is wholly to one side of the other.
+        if (body_low.x <= pixel_high.x && body_high.x >= pixel_low.x &&
+            body_low.y <= pixel_high.y && body_high.y >= pixel_low.y)
+        {
+            SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_ENTITY, .as.entity = body->id });
+        }
+    }
+}
+
 // Commit a marquee box selection into the central Stage 1 SelectionSet. The marquee is captured
 // in screen pixels; both corners are converted through the existing camera matrices to the
 // relevant world/universe frame (dual-space, mirroring Target_ResolveAtPoint / HandleCapturedEntityDrag).
@@ -1289,7 +1320,15 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
     for (int i = 0; i < world_count; i++)
     {
         World *w = Universe_GetWorld(&G_Universe, i);
-        if (!w || !w->bounds_valid)
+        if (!w)
+        {
+            continue;
+        }
+        // The 3D bodies are tested wherever they are drawn, before any world filter below: a tall body stands above its
+        // floor outline, a raised or tilted world's footprint is somewhere else on screen, and the "marquee wholly inside
+        // a world" rule works on ground footprints, which say nothing about what is drawn under the marquee.
+        AddMarqueeBodies3d(w, pixel_low, pixel_high);
+        if (!w->bounds_valid)
         {
             continue;
         }
@@ -1297,6 +1336,7 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
         {
             continue; // The marquee lies inside a world: only that world (and its entities) is selected.
         }
+
         const float floor_z = ResolveWorldFloorHeight(w, &G_Universe.camera);
         if (floor_z != 0.0f)
         {
@@ -1421,34 +1461,33 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
     Vector2d click_pixel_coords = input->pointer_position;
     Vector2d click_world_coords = ResolvePixelToWorldFrame(active_world, click_pixel_coords);
 
-    // Pick root-owned entities in universe coordinates when the pointer is outside nested worlds.
+    // A click re-targets the world stage with the shared resolver's answer (the same decision selection makes): the
+    // world that owns the body it hits (2D or 3D, at any nesting depth), else the world the pick names (the root world
+    // when none). The click point is then read in that world's own frame.
     if (prior_result == INPUT_ROUTE_IGNORED && cursor_in_game_viewport && input->left_down)
     {
-        Vector2d click_universe_coords = ResolvePixelToWorldFrame(&G_Universe.root_world.base,
-                                                                  click_pixel_coords);
-        bool root_entity_hit = World_PickBody(&G_Universe.root_world.base,
-                                                       click_universe_coords,
-                                                       NULL, NULL, NULL, 0, NULL) != NULL;
-        // The shared pick names the world under the click (a raised 3D world where it is drawn); the root world or no
-        // nested world means the root world is active.
         PointerPick pick;
-        Target_PickWorldAtPixel(&G_Universe, click_universe_coords, click_pixel_coords, &pick);
-        World *clicked_world = Universe_IsRootWorldId(&G_Universe, pick.world_id)
-                                     ? NULL
-                                     : Universe_GetWorldById(&G_Universe, pick.world_id);
-        // A root entity wins over the ground path only: a raised world the ray hit is in front of the ground.
-        if ((root_entity_hit && !pick.from_ray) || !clicked_world)
+        Target_PickWorldAtPixel(&G_Universe, ResolvePixelToWorldFrame(&G_Universe.root_world.base, click_pixel_coords),
+                                click_pixel_coords, &pick);
+        const TargetRef resolved = Target_ResolveAtPick(&G_Universe, click_pixel_coords, &pick);
+        EntityId owner_id = pick.world_id;
+        if (resolved.kind == TARGET_KIND_ENTITY)
         {
-            active_world = &G_Universe.root_world.base;
-            click_world_coords = click_universe_coords;
+            // A body hit names its own world (it may be an ancestor of the pick's world, drawn over it).
+            Universe_FindEntity(&G_Universe, resolved.as.entity, &owner_id);
         }
-        else
+        World *owner = Universe_GetWorldById(&G_Universe, owner_id);
+        if (!owner)
         {
-            active_world = clicked_world;
-            click_world_coords = pick.local_point;
+            owner_id = Universe_GetRootWorldId(&G_Universe);
+            owner = &G_Universe.root_world.base;
         }
+        active_world = owner;
+        // The pick's local point is already in its own world's frame (and honours a raised 3D world); any other world
+        // takes the true affine inverse of the pixel.
+        click_world_coords = (owner_id == pick.world_id) ? pick.local_point
+                                                          : ResolvePixelToWorldFrame(owner, click_pixel_coords);
     }
-
     DragInteractionState *game_drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
 
     if (active_world)

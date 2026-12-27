@@ -530,7 +530,8 @@ void UpdateGameplayScreen(void)
         .delete_pressed = IsKeyPressed(KEY_DELETE),
         .wheel_delta = GetMouseWheelMove(),
         .ctrl_down = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL),
-        .shift_down = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)};
+        .shift_down = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT),
+        .alt_down = IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT)};
 
     UpdateInputSystem(&input);
 }

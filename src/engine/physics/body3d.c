@@ -554,6 +554,19 @@ void Body3d_LocalBounds(const Body3d *body, Vector3d *out_min, Vector3d *out_max
     *out_max = high;
 }
 
+// The 8 corners of the local bounds, posed (see body3d.h).
+void Body3d_BoundsCorners(const Body3d *body, Vector3d out_corners[8])
+{
+    Vector3d low, high;
+    Body3d_LocalBounds(body, &low, &high);
+    for (int i = 0; i < 8; i++)
+    {
+        // Bit 0 picks x, bit 1 picks y and bit 2 picks z from the low or high end of the box.
+        const Vector3d local = {(i & 1) ? high.x : low.x, (i & 2) ? high.y : low.y, (i & 4) ? high.z : low.z};
+        out_corners[i] = VectorSum_3d(body->position, Quaternion_RotateVector(body->orientation, local));
+    }
+}
+
 bool Body3d_PieceContains(const Body3dPiece *piece, Vector3d point)
 {
     // The point in the piece's own axes.

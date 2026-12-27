@@ -219,6 +219,57 @@ int main(void)
     Check(!World3d_GroundBlocksHit(false, 0.0f, 6.0f, false), "no ground hit never blocks");
     Check(!World3d_GroundBlocksHit(true, 6.0f, 6.0f, false), "a z = 0 floor (ground t equals hit t) is never blocked");
     Check(!World3d_GroundBlocksHit(true, 8.0f, 6.0f, false), "ground behind the hit does not block");
+    // The piece under a ray (World3d_RayCastPieces, what Target_PickPieceAtPixel uses for a 3D body): of two overlapping
+    // pieces the NEAREST wins, whatever the index. Piece 0 is a big box (half 1, top at z = 3 with the body at z = 2); piece
+    // 1 a small box standing out of its top (top at z = 3.5).
+    {
+        Body3dParams compound = {.piece_count = 2, .position = {0.0f, 0.0f, 2.0f}, .orientation = IDENTITY_QUATERNION,
+                                 .mass = 1.0f, .restitution = 0.3f, .friction = 0.5f};
+        compound.pieces[0] = (Body3dPiece){.shape = BODY3D_SHAPE_BOX, .half_extents = {1.0f, 1.0f, 1.0f},
+                                           .offset = {0.0f, 0.0f, 0.0f}, .orientation = IDENTITY_QUATERNION};
+        compound.pieces[1] = (Body3dPiece){.shape = BODY3D_SHAPE_BOX, .half_extents = {0.3f, 0.3f, 0.3f},
+                                           .offset = {0.0f, 0.0f, 1.2f}, .orientation = IDENTITY_QUATERNION};
+        Body3d body;
+        float hit_t = 0.0f;
+        Check(Body3d_MakeInPlace(&compound, &body), "a two-piece compound body is made");
+        Ray3d over_small = {{0.0f, 0.0f, 10.0f}, {0.0f, 0.0f, -1.0f}};
+        Check(World3d_RayCastPieces(&body, over_small, &hit_t) == 1 && Near(hit_t, 6.5f),
+              "a ray over the small piece hits it first (the nearer piece, though piece 0 is under it)");
+        Ray3d over_big = {{0.8f, 0.0f, 10.0f}, {0.0f, 0.0f, -1.0f}};
+        Check(World3d_RayCastPieces(&body, over_big, &hit_t) == 0 && Near(hit_t, 7.0f),
+              "a ray beside the small piece hits the big one");
+        Ray3d beside_both = {{3.0f, 0.0f, 10.0f}, {0.0f, 0.0f, -1.0f}};
+        Check(World3d_RayCastPieces(&body, beside_both, &hit_t) == -1, "a ray beside every piece misses");
+
+        // The bounds box as the body stands (Body3d_BoundsCorners, projected by the marquee): all 8 corners, moved to
+        // the position, then turned a quarter about z so the x and y extents swap.
+        Vector3d corners[8];
+        Body3d_BoundsCorners(&body, corners);
+        Vector3d low = corners[0], high = corners[0];
+        for (int i = 1; i < 8; i++)
+        {
+            low = (Vector3d){fminf(low.x, corners[i].x), fminf(low.y, corners[i].y), fminf(low.z, corners[i].z)};
+            high = (Vector3d){fmaxf(high.x, corners[i].x), fmaxf(high.y, corners[i].y), fmaxf(high.z, corners[i].z)};
+        }
+        Check(Near(low.x, -1.0f) && Near(high.x, 1.0f) && Near(low.y, -1.0f) && Near(high.y, 1.0f) &&
+                  Near(high.z, 3.5f),
+              "the posed bounds corners span both pieces (z up to the small piece's top)");
+        Body3dParams single = {.shape = BODY3D_SHAPE_BOX, .half_extents = {1.0f, 2.0f, 3.0f}, .position = {5.0f, 0.0f, 0.0f},
+                               .orientation = Quaternion_FromAxisAngle((Vector3d){0.0f, 0.0f, 1.0f}, PI * 0.5f),
+                               .mass = 1.0f, .restitution = 0.3f, .friction = 0.5f};
+        Check(Body3d_Make(&single, &body), "a single box body is made");
+        Body3d_BoundsCorners(&body, corners);
+        low = corners[0];
+        high = corners[0];
+        for (int i = 1; i < 8; i++)
+        {
+            low = (Vector3d){fminf(low.x, corners[i].x), fminf(low.y, corners[i].y), fminf(low.z, corners[i].z)};
+            high = (Vector3d){fmaxf(high.x, corners[i].x), fmaxf(high.y, corners[i].y), fmaxf(high.z, corners[i].z)};
+        }
+        Check(Near(low.x, 3.0f) && Near(high.x, 7.0f) && Near(low.y, -1.0f) && Near(high.y, 1.0f) &&
+                  Near(low.z, -3.0f) && Near(high.z, 3.0f),
+              "a box half (1, 2, 3) turned a quarter about z at x = 5: x 3 .. 7, y -1 .. 1, z -3 .. 3");
+    }
     printf("%s (%d failures)\n", s_failures == 0 ? "ALL PASSED" : "FAILED", s_failures);
     return s_failures == 0 ? 0 : 1;
 }

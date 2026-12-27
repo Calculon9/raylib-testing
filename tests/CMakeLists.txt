@@ -78,6 +78,16 @@ engine_test(test_collider2d_fit collider2d_fit_test.c
     "${ENGINE_ROOT}/src/common/collections/linear_array.c"
     "${ENGINE_ROOT}/src/common/log.c")
 target_link_libraries(test_collider2d_fit PRIVATE cjson)
+# The 2D piece pick (PiecePick_Body2d / PiecePick_HitsPrism): pure matrix maths over a body's collider pieces.
+engine_test(test_piece_pick piece_pick_test.c
+    "${ENGINE_ROOT}/src/engine/world/piece_pick.c"
+    "${ENGINE_ROOT}/src/engine/physics/collider2d.c"
+    "${ENGINE_ROOT}/src/common/math/geometry.c"
+    "${ENGINE_ROOT}/src/common/math/helpers.c"  # GetRandomFloat (geometry.c)
+    "${ENGINE_ROOT}/src/common/math/cvectors2d.c"
+    "${ENGINE_ROOT}/src/common/memory/cmemory.c"
+    "${ENGINE_ROOT}/src/common/collections/linear_array.c"
+    "${ENGINE_ROOT}/src/common/log.c")
 # Gear meshing (GearSystem_Update, GearSystem_AreMeshed: the pair rule the 2D physics skips contact by), registry stubbed.
 engine_test(test_gear_mesh gear_mesh_test.c
     "${ENGINE_ROOT}/src/engine/system/entities/gear_system.c"

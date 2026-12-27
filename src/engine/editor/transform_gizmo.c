@@ -21,10 +21,11 @@ TRANSFORM GIZMO MODULE (implementation)
 #include "system/systems.h"           // WorldSystem_PlaceEntity
 #include "system/ui/body3d_fields.h"  // Body3dFields_SelectedBody
 #include "system/ui/collider2d_fields.h" // Collider2dFields_ActivePiece (a 2D body's piece, edited on its own)
-#include "world/world2d_internal.h"     // ResolvePixelToWorldFrame (click-to-choose a 2D piece)
+#include "world/world2d_internal.h"     // RemapEntityInASpace (a scaled 2D body's cell occupancy)
 #include "system/ui_system.h"         // UIState_GetSelectedBody2d
 #include "system/viewport_system.h"   // game_viewport
 #include "world/universe.h"           // G_Universe, Universe_GetBody2d, Universe_GetWorldById
+#include "world/target_resolver.h"    // Target_ProjectWorldPoint (shared with the marquee)
 #include "world/world3d.h"            // World3d_GetBody, World3d_RayToLocal, World3d_LocalToRootMatrix
 
 // Handle size on screen and how near the pointer must be to grab one (window pixels).
@@ -150,11 +151,7 @@ void TransformGizmo_ToggleSpace(void)
 // The window pixel of world-local point `point` of `world`; false when it is on or behind the camera.
 static bool ProjectPoint(const World *world, Vector3d point, Vector2d *out_pixel)
 {
-    Vector4d root = Matrix4x4_MultiplyVector(World_LocalToRootMatrix(world), (Vector4d){point.x, point.y, point.z, 1.0f});
-    bool in_front = false;
-    *out_pixel = Camera_ProjectPoint3d(&G_Universe.camera, (Vector3d){root.x, root.y, root.z},
-                                       game_viewport.tunnel.source_to_dest_mtx, &in_front);
-    return in_front;
+    return Target_ProjectWorldPoint(&G_Universe, world, point, out_pixel); // The projection the marquee shares
 }
 
 // The pointer's ray at `pixel` in `world`'s local space; false when the world cannot be placed.
@@ -922,41 +919,8 @@ InputRouteResult TransformGizmo_Update(const InputFrame *input)
         return INPUT_ROUTE_IGNORED;
     }
     const int handle = PickHandle(&target, input->pointer_position);
-    if (handle == GIZMO_HANDLE_NONE && target.piece >= 0)
-    {
-        // PIECE EDITING: a press on one of the selected body's pieces (off the handles) chooses it. A press elsewhere
-        // falls through to selection as usual.
-        Ray3d ray;
-        float t = 0.0f;
-        int hit = -1;
-        if (target.is_body)
-        {
-            hit = PointerRay(target.world, input->pointer_position, &ray) ? World3d_RayCastPieces(target.body, ray, &t) : -1;
-        }
-        else
-        {
-            // A 2D body: the first piece whose outline holds the pointer's point in the world.
-            const Vector2d point = ResolvePixelToWorldFrame(target.world, input->pointer_position);
-            Vector2d corners[COLLIDER2D_MAX_PIECE_POINTS];
-            for (int piece = 0; piece < target.entity->collider.piece_count && hit < 0; piece++)
-            {
-                const int count = Collider2d_WorldPiece(target.entity, piece, corners, COLLIDER2D_MAX_PIECE_POINTS);
-                hit = (count >= 3 && InsidePolygon(point, corners, count)) ? piece : -1;
-            }
-        }
-        if (hit >= 0)
-        {
-            if (target.is_body)
-            {
-                Body3dFields_SelectPiece(hit);
-            }
-            else
-            {
-                Collider2dFields_SelectPiece(hit);
-            }
-            return INPUT_ROUTE_HANDLED;
-        }
-    }
+    // A press off every handle is not the gizmo's: choosing a piece by click is the selection gesture's (a plain click
+    // on a selected body, or Alt+click; see universe_system.c), so it works with the gizmo off or on.
     if (handle == GIZMO_HANDLE_NONE || !BeginDrag(&target, handle, input->pointer_position))
     {
         return INPUT_ROUTE_IGNORED;

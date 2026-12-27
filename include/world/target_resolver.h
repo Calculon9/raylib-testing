@@ -25,6 +25,11 @@ so a stored TargetRef stays stale-safe across frames.
 // (or world.h) themselves.
 struct Universe;
 typedef struct Universe Universe;
+// Likewise the world and 3D body types the projection and piece-pick calls take by pointer.
+struct World;
+typedef struct World World;
+struct Body3d;
+typedef struct Body3d Body3d;
 
 //----------------------------------------------------------------------------------
 // Types and Structures Definition
@@ -108,6 +113,19 @@ TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vect
 // point (see Target_ResolveAtPoint).
 bool Target_ResolveCellIndexAtPoint(const Universe *u, Vector2d universe_point, Vector2d pixel_coords,
                                     EntityId *out_world_id, int *out_cell_index);
+// The window pixel of the point `point` (world-local, z up) of `world`, a world of either kind, as the universe camera
+// draws it. False when the point is on or behind the camera. The one projection the transform tool's handles and the
+// marquee share.
+bool Target_ProjectWorldPoint(const Universe *u, const World *world, Vector3d point, Vector2d *out_pixel);
+// The window-pixel box (min = top-left, max = bottom-right) round the 3D body `body` of `world` as drawn: the 8 corners of
+// its bounds (Body3d_BoundsCorners) projected, the ones behind the camera left out. False when none is in front.
+bool Target_Body3dPixelBounds(const Universe *u, const World *world, const Body3d *body, Vector2d *out_min,
+                              Vector2d *out_max);
+// The collider piece of the body `body_id` (a 3D body or a 2D body) under `pixel`, or -1 when the pixel is on none. The
+// pointer's ray is cast against every piece where it is DRAWN and the nearest hit wins: a 3D body through
+// World3d_RayCastPieces, a 2D body through PiecePick_Body2d (its piece prisms raised by z and extruded as drawn). The one
+// "piece under the pointer" for both kinds.
+int Target_PickPieceAtPixel(const Universe *u, EntityId body_id, Vector2d pixel);
 
 // Result of resolving a cell-paint click (see Target_ResolveCellPaintTarget).
 typedef struct CellPaintTarget

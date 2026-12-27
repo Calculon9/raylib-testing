@@ -46,6 +46,7 @@ typedef struct
     float wheel_delta;
     bool ctrl_down;    // Either Ctrl held this frame (selection add/toggle modifier).
     bool shift_down;   // Either Shift held this frame (selection add/toggle modifier).
+    bool alt_down;     // Either Alt held this frame (a click then also chooses the collider piece under the pointer).
 } InputFrame;
 
 void UpdatePointerState(PointerButton button, PointerState *pointer_state, Vector2d pointer_pos);

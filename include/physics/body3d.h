@@ -280,6 +280,9 @@ Vector3d Body3d_ConvexFaceNormal(const Body3dConvex *convex, int face);
 
 // The box round every piece of the body, in its own axes (from its centre of mass).
 void Body3d_LocalBounds(const Body3d *body, Vector3d *out_min, Vector3d *out_max);
+// The 8 corners of Body3d_LocalBounds as the body stands: turned by its orientation and moved to its position (the
+// world-local corners of the box round every piece). Selection by marquee projects these to the screen.
+void Body3d_BoundsCorners(const Body3d *body, Vector3d out_corners[8]);
 
 // Whether `point` (in the body's axes, from its centre of mass) is inside the piece at rest: within a sphere's radius,
 // a box's half extents, a hull's footprint and height, or all the face planes of a convex solid. The edge counts as
