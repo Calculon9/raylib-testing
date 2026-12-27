@@ -81,13 +81,35 @@ target_link_libraries(test_collider2d_fit PRIVATE cjson)
 # Gear meshing (GearSystem_Update, GearSystem_AreMeshed: the pair rule the 2D physics skips contact by), registry stubbed.
 engine_test(test_gear_mesh gear_mesh_test.c
     "${ENGINE_ROOT}/src/engine/system/entities/gear_system.c"
+    "${ENGINE_ROOT}/src/engine/entities/motor.c" # MotorComponent_IsActive (a gear's driver is one with an active motor)
     "${ENGINE_ROOT}/src/common/math/geometry.c"
     "${ENGINE_ROOT}/src/common/math/helpers.c"  # GetRandomFloat (geometry.c)
     "${ENGINE_ROOT}/src/common/math/cvectors2d.c"
     "${ENGINE_ROOT}/src/common/memory/cmemory.c"
     "${ENGINE_ROOT}/src/common/collections/linear_array.c"
     "${ENGINE_ROOT}/src/common/log.c")
-# 3D physics.
+# Motors (MotorComponent, MotorSystem_Update with the real Body2d_Integrate), registry stubbed.
+engine_test(test_motor motor_test.c
+    "${ENGINE_ROOT}/src/engine/entities/motor.c"
+    "${ENGINE_ROOT}/src/engine/system/entities/motor_system.c"
+    "${ENGINE_ROOT}/src/engine/physics/body2d.c"
+    "${ENGINE_ROOT}/src/engine/physics/collider2d.c"
+    "${ENGINE_ROOT}/src/common/math/geometry.c"
+    "${ENGINE_ROOT}/src/common/math/helpers.c"  # GetRandomFloat (geometry.c)
+    "${ENGINE_ROOT}/src/common/math/cvectors2d.c"
+    "${ENGINE_ROOT}/src/common/math/affine_space_ops.c"
+    "${ENGINE_ROOT}/src/common/math/coordinate_space.c" # CalcSnappedAABB_Vertices (Body2d_SnapExtent)
+    "${ENGINE_ROOT}/src/common/collections/dynamic_array.c" # MakeDArray (coordinate_space.c)
+    "${ENGINE_ROOT}/src/common/memory/cmemory.c"
+    "${ENGINE_ROOT}/src/common/collections/linear_array.c"
+    "${ENGINE_ROOT}/src/common/log.c")
+# Scene migration (SceneMigrate, schema 5 -> 6: spin becomes a motor component).
+engine_test(test_scene_migration scene_migration_test.c
+    "${ENGINE_ROOT}/src/engine/persistence/scene_migrations.c"
+    "${ENGINE_ROOT}/src/engine/entities/sun.c" # SunComponent_Initialise (the 2 -> 3 step)
+    "${ENGINE_ROOT}/src/engine/entities/motor.c" # The motor's own validity rules
+    "${ENGINE_ROOT}/src/common/log.c")
+target_link_libraries(test_scene_migration PRIVATE cjson)# 3D physics.
 engine_test(test_world3d_solver world3d_solver_test.c ${ENGINE_3D_CORE})
 engine_test(test_world3d_raypick world3d_raypick_test.c ${ENGINE_3D_CORE})
 # The matter cell walk (MatterGrid_RayCast) against a brute-force reference.

@@ -102,6 +102,7 @@ static void DetailStrip_FormatComponents(const EntityCreateParams *p, char *out,
         { CREATION_COMPONENT_PORTAL, "portal" },
         { CREATION_COMPONENT_ROTOR,  "rotor"  },
         { CREATION_COMPONENT_GEAR,   "gear"   },
+        { CREATION_COMPONENT_MOTOR,  "motor"  },
         { CREATION_COMPONENT_HEALTH, "health" },
     };
 

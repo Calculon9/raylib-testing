@@ -305,6 +305,7 @@ DEFINE_VALIDITY_ADAPTER(AmbienceComponent)
 DEFINE_VALIDITY_ADAPTER(SunComponent)
 DEFINE_VALIDITY_ADAPTER(MeshComponent)
 DEFINE_VALIDITY_ADAPTER(MatterComponent)
+DEFINE_VALIDITY_ADAPTER(MotorComponent)
 
 // Before a portal is removed, clear the other endpoint's destination if it points back at this one.
 static void Portal_ClearPartner(EntityId entity_id)
@@ -323,7 +324,7 @@ static void Portal_ClearPartner(EntityId entity_id)
 // One row per component type, indexed by EntityComponentType (a designated initialiser per row, so row order is free).
 // None of these components owns memory (a matter component's grid is released by its caller or the grid store's
 // collection), so removal needs no free hook: the store just zeroes the slot.
-// - Rotor, Gear: sync a placed entity only (spin and position lock).
+// - Rotor, Gear: sync a placed entity only (position lock). Their spin comes from a Motor, which is plain data.
 // - Portal: also syncs a located 3D body, and clears its partner's destination on removal.
 // - Health: syncs entity or 3D body (DAMAGEABLE); removal does nothing unless a health component is attached.
 // - Mesh and Matter exclude each other: a matter body's look is its cells.
@@ -354,6 +355,7 @@ static const ComponentTypeInfo k_component_types[ENTITY_COMPONENT_MAX + 1] = {
     [ENTITY_COMPONENT_MESH] = {sizeof(MeshComponent), 4, MeshComponent_IsValidErased, ENTITY_COMPONENT_MATTER, 0, NULL},
     [ENTITY_COMPONENT_MATTER] = {sizeof(MatterComponent), 4, MatterComponent_IsValidErased, ENTITY_COMPONENT_MESH, 0,
                                  NULL},
+    [ENTITY_COMPONENT_MOTOR] = {sizeof(MotorComponent), 8, MotorComponent_IsValidErased, ENTITY_COMPONENT_NONE, 0, NULL},
 };
 
 // Return whether a type is one of the real component types (not NONE and not out of range).
@@ -712,6 +714,7 @@ DEFINE_COMPONENT_ACCESSORS(Ambience, AmbienceComponent, ENTITY_COMPONENT_AMBIENC
 DEFINE_COMPONENT_ACCESSORS(Sun, SunComponent, ENTITY_COMPONENT_SUN)
 DEFINE_COMPONENT_ACCESSORS(Mesh, MeshComponent, ENTITY_COMPONENT_MESH)
 DEFINE_COMPONENT_ACCESSORS(Matter, MatterComponent, ENTITY_COMPONENT_MATTER)
+DEFINE_COMPONENT_ACCESSORS(Motor, MotorComponent, ENTITY_COMPONENT_MOTOR)
 DEFINE_COMPONENT_ACCESSORS(Damage, DamageComponent, ENTITY_COMPONENT_DAMAGE)
 DEFINE_COMPONENT_ACCESSORS(Projectile, ProjectileComponent, ENTITY_COMPONENT_PROJECTILE)
 DEFINE_COMPONENT_ACCESSORS(Launcher, LauncherComponent, ENTITY_COMPONENT_LAUNCHER)
@@ -778,9 +781,10 @@ bool EntityRegistry_HasComponent(EntityId entity_id, EntityComponentType type)
 // ============================================================================
 
 // Synchronise an entity's physical state (flags, velocity, sensor rules) when a component is
-// attached. The position-lock and auto-spin side effects are now OPT-IN: they are read from
-// the component's resolved policy (lock_position/auto_spin/spin_rate), which the create/parse
-// path defaults to historic behaviour (locked + spinning) and the attach path may opt out of.
+// attached. The position-lock side effect is OPT-IN: it is read from the component's resolved
+// policy (lock_position), which the create/parse path defaults to historic behaviour (locked)
+// and the attach path may opt out of. Spin is no longer seeded here: a MOTOR component maintains it.
+
 // Portal SENSOR + NO_CONTACT_RESPONSE + role-mask-NONE remain unconditional (a genuine portal
 // behaviour dependency); only the portal's position lock is gated on its policy. Every
 // dereference of component_data is NULL-guarded because the signature permits NULL (in which
@@ -812,30 +816,22 @@ void EntityLifecycle_ApplyAttachedComponent(Body2d *entity, EntityComponentType 
 
     case ENTITY_COMPONENT_ROTOR:
     {
-        // Lock and auto-spin only when the resolved rotor policy opts in.
+        // Lock only when the resolved rotor policy opts in.
         const RotorComponent *rotor = (const RotorComponent *)component_data;
         if (rotor && rotor->lock_position)
         {
             entity->constraints |= ENTITY_CONSTRAINT_PINNED;
-        }
-        if (rotor && rotor->auto_spin && entity->angular_velocity == 0.0f)
-        {
-            entity->angular_velocity = (rotor->spin_rate > 0.0f) ? rotor->spin_rate : 2.0f;
         }
         break;
     }
 
     case ENTITY_COMPONENT_GEAR:
     {
-        // Lock and auto-spin only when the resolved gear policy opts in.
+        // Lock only when the resolved gear policy opts in.
         const GearComponent *gear = (const GearComponent *)component_data;
         if (gear && gear->lock_position)
         {
             entity->constraints |= ENTITY_CONSTRAINT_PINNED;
-        }
-        if (gear && gear->auto_spin && entity->angular_velocity == 0.0f)
-        {
-            entity->angular_velocity = (gear->spin_rate > 0.0f) ? gear->spin_rate : 2.0f;
         }
         break;
     }

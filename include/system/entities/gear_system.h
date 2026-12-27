@@ -8,7 +8,7 @@
  * MESHING is by rule, not by contact: each frame GearSystem_Update finds the gears whose teeth
  * reach into each other (equal modules; centre distance between the summed root radii and the
  * summed tip radii of their outlines), records them in GearComponent.mesh_partners and drives
- * each train from its driver at the tooth ratio. The 2D physics pair filter skips contact
+ * each train from its driver (a gear with an active MOTOR) at the tooth ratio. The 2D physics pair filter skips contact
  * between two meshed gears (GearSystem_AreMeshed), so their teeth never push each other apart;
  * every other body still collides with the teeth.
  *

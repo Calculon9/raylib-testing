@@ -19,6 +19,7 @@
 #include "system/entities/relation_system.h"
 #include "system/entities/rotor_system.h"
 #include "system/entities/gear_system.h"
+#include "system/entities/motor_system.h"
 #include "system/entities/portal_system.h"
 #include "system/entities/launcher_system.h"
 #include "system/entities/projectile_system.h"
@@ -357,6 +358,9 @@ void World2d_Update(World2d *world, float delta_time)
     // Update all systems in order (before physics).
     RelationSystem_Update(world);  // Validate all relations before systems interpret them
     RotorSystem_Update(world);
+    // Motors add their torque for this step (clamped to max_torque), then gears couple to their drivers, then the physics
+    // job integrates; the contact solve below runs after that and so can still resist the motor (see motor_system.h).
+    MotorSystem_Update(world, World2d_PhysicsDeltaTime());
     GearSystem_Update(world);
     PortalSystem_Update(world);
     LauncherSystem_Update(world, delta_time); // Tick launcher cooldowns (seconds; frozen while the world is paused)

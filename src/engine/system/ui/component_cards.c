@@ -84,6 +84,16 @@ bool ComponentCards_BuildDefault(EntityComponentType type, EntityComponent *out)
     case ENTITY_COMPONENT_GEAR:
         memset(&comp.data.gear, 0, sizeof(comp.data.gear));
         break;
+    case ENTITY_COMPONENT_MOTOR:
+    {
+        // 2 rad/s (the old rotor spin) with a torque limit large enough to reach it at once.
+        MotorComponentParams motor_params = MotorComponent_DefaultParams();
+        if (!MotorComponent_Initialise(&comp.data.motor, &motor_params))
+        {
+            return false;
+        }
+        break;
+    }
     case ENTITY_COMPONENT_HEALTH:
         if (!HealthComponent_InitialiseDefault(&comp.data.health))
         {
@@ -221,6 +231,7 @@ const char *ComponentCards_TypeName(EntityComponentType type)
     case ENTITY_COMPONENT_PORTAL: return "PORTAL";
     case ENTITY_COMPONENT_ROTOR: return "ROTOR";
     case ENTITY_COMPONENT_GEAR: return "GEAR";
+    case ENTITY_COMPONENT_MOTOR: return "MOTOR";
     case ENTITY_COMPONENT_RELATION: return "RELATION";
     case ENTITY_COMPONENT_HEALTH: return "HEALTH";
     case ENTITY_COMPONENT_DAMAGE: return "DAMAGE";

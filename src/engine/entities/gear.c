@@ -63,8 +63,6 @@ bool GearComponent_Initialise(GearComponent *component, const GearComponentParam
     *component = (GearComponent){
         .tooth_count = params->tooth_count,
         .module = params->module,
-        .is_driver = params->is_driver,
-        .drive_angular_velocity = params->drive_angular_velocity,
         // pitch_radius = module * tooth_count / 2 (standard gear geometry).
         .pitch_radius = params->module * (float)params->tooth_count * 0.5f,
         // Runtime engagement state starts empty; the gear system fills it each frame.
@@ -73,8 +71,6 @@ bool GearComponent_Initialise(GearComponent *component, const GearComponentParam
         .mesh_partners = {0},
         // Resolved physics-flag policy; defaulting happens at the param-construction/parse
         // sites, so copy the caller's choice verbatim here.
-        .lock_position = params->lock_position,
-        .auto_spin = params->auto_spin,
-        .spin_rate = params->spin_rate};
+        .lock_position = params->lock_position};
     return true;
 }

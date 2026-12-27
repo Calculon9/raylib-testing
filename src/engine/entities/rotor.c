@@ -47,7 +47,7 @@ Body2d *RotorEntity_Create(const Body2dParams *params)
 }
 
 // Initialise rotor component state from caller/prefab-configurable values. Seeds the
-// resolved physics-flag policy (position lock + auto-spin) so the attach lifecycle hook
+// resolved physics-flag policy (position lock) so the attach lifecycle hook
 // and detach release rule read a single resolved source. Mirrors GearComponent_Initialise.
 bool RotorComponent_Initialise(RotorComponent *component, const RotorComponentParams *params)
 {
@@ -57,8 +57,6 @@ bool RotorComponent_Initialise(RotorComponent *component, const RotorComponentPa
     }
 
     *component = (RotorComponent){
-        .lock_position = params->lock_position,
-        .auto_spin = params->auto_spin,
-        .spin_rate = params->spin_rate};
+        .lock_position = params->lock_position};
     return true;
 }

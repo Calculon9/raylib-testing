@@ -7,9 +7,11 @@
   "components": {
     "gear": {
       "tooth_count": 12,
-      "module": 0.1,
-      "is_driver": true,
-      "drive_angular_velocity": 1.5
+      "module": 0.1
+    },
+    "motor": {
+      "speed": 1.5,
+      "max_torque": 1000.0
     },
     "physics": {
       "width": 1.0,

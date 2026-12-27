@@ -296,10 +296,10 @@ static bool ParsePortalComponent(const cJSON *portal, PortalComponentParams *out
 	return true;
 }
 
-// Parse rotor component from prefab JSON. The rotor has no authored behaviour data yet, so
-// this only seeds the historic physics-flag policy (lock_position=true, auto_spin=true,
-// spin_rate=0 => historic 2.0f) explicitly so the create path keeps today's locked+spinning
-// rotor. The prefab JSON schema is unchanged (no new keys read here).
+// Parse rotor component from prefab JSON. The rotor has no authored behaviour data, so this only
+// seeds the historic physics-flag policy (lock_position=true) explicitly so the create path keeps
+// today's locked rotor. What keeps it turning is a motor (a "motor" block, or the default one
+// ResolvePrefabMotor gives a rotor prefab that has none).
 static bool ParseRotorComponent(const cJSON *rotor, RotorComponentParams *out_params)
 {
 	if (!cJSON_IsObject(rotor) || !out_params)
@@ -309,18 +309,15 @@ static bool ParseRotorComponent(const cJSON *rotor, RotorComponentParams *out_pa
 
 	// Historic defaults applied explicitly (C zero-inits omitted fields to false).
 	*out_params = (RotorComponentParams){
-		.lock_position = true,
-		.auto_spin = true,
-		.spin_rate = 0.0f};
+		.lock_position = true};
 	return true;
 }
 
-// Parse gear component from prefab JSON. The gear carries its meshing identity (teeth,
-// module) plus driver configuration; runtime engagement state is derived in
-// GearComponent_Initialise. drive_angular_velocity is optional (defaults to 0 = driven).
-// Also seeds the historic physics-flag policy (lock_position=true, auto_spin=true,
-// spin_rate=0 => historic 2.0f) explicitly so the create path keeps today's locked+spinning
-// gear. The prefab JSON schema is unchanged (no new keys read here).
+// Parse gear component from prefab JSON. The gear carries its meshing identity (teeth, module);
+// runtime engagement state is derived in GearComponent_Initialise. Also seeds the historic
+// physics-flag policy (lock_position=true) explicitly so the create path keeps today's locked
+// gear. The old driver keys (is_driver, drive_angular_velocity) are not read here: they are
+// converted to a motor by ResolvePrefabMotor.
 static bool ParseGearComponent(const cJSON *gear, GearComponentParams *out_params)
 {
 	if (!cJSON_IsObject(gear) || !out_params)
@@ -330,10 +327,8 @@ static bool ParseGearComponent(const cJSON *gear, GearComponentParams *out_param
 
 	GearComponentParams result = {0};
 
-	// Historic defaults applied explicitly (C zero-inits omitted fields to false).
+	// Historic default applied explicitly (C zero-inits omitted fields to false).
 	result.lock_position = true;
-	result.auto_spin = true;
-	result.spin_rate = 0.0f;
 
 	// Required: positive tooth count and positive module (both needed to form gear ratios).
 	if (!ReadPrefabPositiveInt(gear, "tooth_count", &result.tooth_count) ||
@@ -343,23 +338,101 @@ static bool ParseGearComponent(const cJSON *gear, GearComponentParams *out_param
 		return false;
 	}
 
-	// Optional: is_driver (default false) and drive_angular_velocity (default 0.0).
-	const cJSON *is_driver = cJSON_GetObjectItemCaseSensitive(gear, "is_driver");
-	if (cJSON_IsBool(is_driver))
+	*out_params = result;
+	return true;
+}
+
+// Parse a prefab "motor" block: optional "speed" (target angular velocity, rad/s, default
+// MOTOR_DEFAULT_SPEED) and optional "max_torque" (N m, default MOTOR_DEFAULT_MAX_TORQUE). A wrong
+// type or a value MotorComponent_Initialise refuses invalidates the block.
+static bool ParseMotorComponent(const cJSON *motor, MotorComponentParams *out_params)
+{
+	if (!cJSON_IsObject(motor) || !out_params)
 	{
-		result.is_driver = cJSON_IsTrue(is_driver);
+		return false;
 	}
-	// drive_angular_velocity is optional; absence leaves it 0 (a driven, non-source gear).
-	if (cJSON_GetObjectItemCaseSensitive(gear, "drive_angular_velocity"))
+
+	MotorComponentParams result = MotorComponent_DefaultParams();
+	if ((cJSON_GetObjectItemCaseSensitive(motor, "speed") &&
+		 !ReadPrefabFloatMember(motor, "speed", -MOTOR_MAX_SPEED, MOTOR_MAX_SPEED, &result.speed)) ||
+		(cJSON_GetObjectItemCaseSensitive(motor, "max_torque") &&
+		 !ReadPrefabFloatMember(motor, "max_torque", 0.0, MOTOR_MAX_TORQUE, &result.max_torque)))
 	{
-		if (!ReadPrefabFloatMember(gear, "drive_angular_velocity", -FLT_MAX, FLT_MAX,
-								   &result.drive_angular_velocity))
-		{
-			return false;
-		}
+		return false;
+	}
+
+	// Validate through the component's own rules, so the prefab and the scene cannot disagree.
+	MotorComponent probe;
+	if (!MotorComponent_Initialise(&probe, &result))
+	{
+		return false;
 	}
 
 	*out_params = result;
+	return true;
+}
+
+// Decide the motor a prefab gets, so a prefab written before motors existed behaves as it did:
+//  - an explicit "motor" block is read as written;
+//  - an old gear's is_driver true becomes a motor at its drive_angular_velocity (the historic
+//    2 rad/s spin when that is 0), with the default torque limit. The old keys are deprecated, so
+//    a warning names the replacement; a gear that was not a driver gets no motor;
+//  - a rotor with no motor block gets the default motor, as a rotor used to spin by default.
+// Sets *out_has_motor and fills *out_params when a motor is wanted. False when a "motor" block or an
+// old gear key is invalid (the prefab is rejected).
+static bool ResolvePrefabMotor(const cJSON *components, const char *prefab_id, bool has_rotor, bool has_gear,
+							   MotorComponentParams *out_params, bool *out_has_motor)
+{
+	*out_has_motor = false;
+
+	// An explicit motor block wins over everything else.
+	const cJSON *motor = cJSON_GetObjectItemCaseSensitive(components, "motor");
+	if (motor)
+	{
+		if (!ParseMotorComponent(motor, out_params))
+		{
+			LOG_WARN("Prefab '%s': invalid motor block; prefab rejected.\n", prefab_id);
+			return false;
+		}
+		*out_has_motor = true;
+		return true;
+	}
+
+	// Old gear driver keys: convert, with a warning that names the replacement.
+	const cJSON *gear = cJSON_GetObjectItemCaseSensitive(components, "gear");
+	if (has_gear && (cJSON_GetObjectItemCaseSensitive(gear, "is_driver") ||
+					 cJSON_GetObjectItemCaseSensitive(gear, "drive_angular_velocity")))
+	{
+		LOG_WARN("Prefab '%s': gear keys is_driver / drive_angular_velocity are deprecated; read as a motor "
+				 "(use a \"motor\" block with speed and max_torque).\n", prefab_id);
+		const cJSON *is_driver = cJSON_GetObjectItemCaseSensitive(gear, "is_driver");
+		float drive = 0.0f;
+		if (cJSON_GetObjectItemCaseSensitive(gear, "drive_angular_velocity") &&
+			!ReadPrefabFloatMember(gear, "drive_angular_velocity", -FLT_MAX, FLT_MAX, &drive))
+		{
+			return false;
+		}
+		if (cJSON_IsTrue(is_driver))
+		{
+			*out_params = MotorComponent_DefaultParams();
+			if (drive != 0.0f)
+			{
+				out_params->speed = drive;
+			}
+			// The old value must still be one a motor accepts (a speed beyond MOTOR_MAX_SPEED rejects the prefab).
+			MotorComponent probe;
+			*out_has_motor = MotorComponent_Initialise(&probe, out_params);
+			return *out_has_motor;
+		}
+		return true; // Not a driver: meshing drives it, as before
+	}
+
+	// A rotor with no motor block spins by default, as it always did.
+	if (has_rotor)
+	{
+		*out_params = MotorComponent_DefaultParams();
+		*out_has_motor = true;
+	}
 	return true;
 }
 
@@ -1057,6 +1130,18 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 			return false;
 		}
 		params.component_flags |= CREATION_COMPONENT_GEAR;
+	}
+
+	// Motor: an explicit block, an old gear's driver keys, or the default a rotor always had.
+	bool has_motor = false;
+	if (!ResolvePrefabMotor(components, prefab_id->valuestring, (params.component_flags & CREATION_COMPONENT_ROTOR) != 0,
+						   (params.component_flags & CREATION_COMPONENT_GEAR) != 0, &params.motor_params, &has_motor))
+	{
+		return false;
+	}
+	if (has_motor)
+	{
+		params.component_flags |= CREATION_COMPONENT_MOTOR;
 	}
 
 	// Portal, rotor and gear build their own geometry and would ignore an authored polygon, so reject the mix.

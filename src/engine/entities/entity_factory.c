@@ -143,6 +143,14 @@ Body2d *EntityFactory_Create(const EntityCreateParams *params)
         }
     }
 
+    if (component_attached && (params->component_flags & CREATION_COMPONENT_MOTOR))
+    {
+        // A motor is plain data (no lifecycle hook): MotorSystem_Update reads it each physics step.
+        MotorComponent motor = {0};
+        component_attached = MotorComponent_Initialise(&motor, &params->motor_params) &&
+                             EntityRegistry_AttachMotor(id, &motor);
+    }
+
     if (component_attached && (params->component_flags & CREATION_COMPONENT_HEALTH))
     {
         HealthComponent health = {0};

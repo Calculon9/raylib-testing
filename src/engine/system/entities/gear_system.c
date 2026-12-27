@@ -76,13 +76,17 @@ static void AddMeshPartner(GearComponent *gear, EntityId partner)
         gear->mesh_partners[gear->mesh_partner_count++] = partner;
     }
 }
-// Update all gear entities in a world each frame: find which gears mesh, then drive each gear train from its source.
+// Update all gear entities in a world each frame: find which gears mesh, then drive each gear train from its source (a gear
+// with an active MOTOR: MotorComponent_IsActive).
 //   1. Engagement: every pair of gears (O(g^2) over the world's gears) is tested by GearsEngage and recorded in both
 //      components' mesh_partners. The physics pair filter (GearSystem_AreMeshed) reads that list, so meshed gears do
 //      not collide tooth against tooth; the ratio below keeps them turning together instead.
 //   2. Drive: a breadth-first walk from each driver gear not yet reached sets every gear it reaches to the train's speed,
 //      w_driven = -w_driving * (teeth_driving / teeth_driven), alternating rotation_sign. A rigid train has one speed,
-//      so a second driver reached by the walk follows the first (in body order) rather than fighting it.
+//      so a second driver (a motor on a driven gear) reached by the walk follows the first (in body order) rather than
+//      fighting it. The coupling is kinematic: a load on a driven gear does not back-drive the driver's motor or slow
+//      the train, so torque-sharing trains are not modelled. The driver's own speed is whatever its motor and contacts
+//      leave it (the motor runs before the gears each step, see motor_system.h).
 void GearSystem_Update(World2d *world)
 {
     if (!world)
@@ -126,7 +130,8 @@ void GearSystem_Update(World2d *world)
     int queue[GEAR_SYSTEM_MAX_GEARS];
     for (int source = 0; source < gear_count; source++)
     {
-        if (reached[source] || !gears[source].gear->is_driver || gears[source].gear->mesh_partner_count == 0)
+        if (reached[source] || !MotorComponent_IsActive(EntityRegistry_GetMotor(gears[source].body->id)) ||
+            gears[source].gear->mesh_partner_count == 0)
         {
             continue;
         }

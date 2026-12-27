@@ -237,6 +237,19 @@
                     <Button type="simple" id="comp_btn_gear" text="REMOVE" surface="danger" size="action-remove" />
                 </Container>
             </Container>
+            <Container id="comp_sec_motor" style="card">
+                <Container id="comp_hdr_motor" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                    <Button type="simple" id="comp_tgl_motor" text="> MOTOR" surface="transparent" width="fill" />
+                    <Button type="simple" id="comp_btn_motor" text="REMOVE" surface="danger" size="action-remove" />
+                </Container>
+                <Container id="comp_body_motor" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
+                    <!-- Turns a 2D body towards Speed (entered in degrees per second, stored in radians) with at most  -->
+                    <!-- Max torque (N m). 0 torque = not driving. A gear with a motor drives the gears meshed to it.   -->
+                    <TextField id="sm_motor_speed" label="Speed" type="float" io="safe" unit="deg/s" />
+                    <TextField id="sm_motor_max_torque" label="Max torque" type="float" io="safe" unit="N m" />
+                    <Textbox id="comp_note_motor" io="readonly" surface="transparent" enabled="false" />
+                </Container>
+            </Container>
             <Container id="comp_sec_health" style="card">
                 <Container id="comp_hdr_health" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
                     <Button type="simple" id="comp_tgl_health" text="> HEALTH" surface="transparent" width="fill" />
@@ -535,6 +548,10 @@
             <Container id="comp_avail_gear" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
                 <Label id="comp_avail_name_gear" text="  GEAR" padding="0" width="fill" />
                 <Button type="simple" id="comp_avail_btn_gear" text="ADD" surface="button" size="action-add" />
+            </Container>
+            <Container id="comp_avail_motor" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
+                <Label id="comp_avail_name_motor" text="  MOTOR" padding="0" width="fill" />
+                <Button type="simple" id="comp_avail_btn_motor" text="ADD" surface="button" size="action-add" />
             </Container>
             <Container id="comp_avail_health" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
                 <Label id="comp_avail_name_health" text="  HEALTH" padding="0" width="fill" />

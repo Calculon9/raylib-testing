@@ -8,11 +8,11 @@
  * texture path). Parsing never touches live state, so validation can run it before a load commits.
  *
  * Only authored state and the runtime fields that matter after a load are saved (lifetime_remaining,
- * cooldown_remaining, auto-spin settings). Transient state is reset: portal cooldown entity, gear
+ * cooldown_remaining). Transient state is reset: portal cooldown entity, gear
  * mesh partners (GearSystem_Update rebuilds them), projectile recent hits.
  *
  * Components are attached BEFORE the entity is registered in its world, because
- * EntityRegistry_AttachComponent only runs a lifecycle hook (auto-spin seeding, PINNED, portal
+ * EntityRegistry_AttachComponent only runs a lifecycle hook (PINNED, portal
  * sensor mask) once the entity has a location. The loader restores the already-resolved flags and
  * velocities instead, so no hook may fire.
  *
@@ -33,8 +33,8 @@
 // A field added to a component must also be added to its codec below. These sizes (measured with the debug
 // build's compiler) make the build fail when a component changes, so the codec cannot silently fall behind.
 _Static_assert(sizeof(PortalComponent) == 28, "PortalComponent changed: update the scene codec");
-_Static_assert(sizeof(RotorComponent) == 8, "RotorComponent changed: update the scene codec");
-_Static_assert(sizeof(GearComponent) == 60, "GearComponent changed: update the scene codec");
+_Static_assert(sizeof(RotorComponent) == 1, "RotorComponent changed: update the scene codec");
+_Static_assert(sizeof(GearComponent) == 48, "GearComponent changed: update the scene codec");
 _Static_assert(sizeof(RelationComponent) == 12, "RelationComponent changed: update the scene codec");
 _Static_assert(sizeof(HealthComponent) == 8, "HealthComponent changed: update the scene codec");
 _Static_assert(sizeof(SpriteComponent) == 28, "SpriteComponent changed: update the scene codec");
@@ -49,6 +49,7 @@ _Static_assert(sizeof(AmbienceComponent) == 8, "AmbienceComponent changed: updat
 _Static_assert(sizeof(SunComponent) == 16, "SunComponent changed: update the scene codec");
 _Static_assert(sizeof(MeshComponent) == 48, "MeshComponent changed: update the scene codec");
 _Static_assert(sizeof(MatterComponent) == 672, "MatterComponent changed: update the scene codec");
+_Static_assert(sizeof(MotorComponent) == 8, "MotorComponent changed: update the scene codec");
 
 // Outcome of parsing one component object.
 typedef enum SceneParseResult
@@ -165,22 +166,17 @@ static bool Scene_BindPortal(SceneLoadCtx *ctx, SceneComponentSet *set, EntityCo
 static void Scene_WriteRotor(SceneWriteCtx *ctx, const void *data)
 {
     const RotorComponent *rotor = (const RotorComponent *)data;
-    SceneWrite_Printf(ctx, "{\"lock_position\":%s,\"auto_spin\":%s,\"spin_rate\":", SceneBoolText(rotor->lock_position),
-                      SceneBoolText(rotor->auto_spin));
-    SceneWrite_Float(ctx, rotor->spin_rate);
-    SceneWrite_Printf(ctx, "}");
+    SceneWrite_Printf(ctx, "{\"lock_position\":%s}", SceneBoolText(rotor->lock_position));
 }
 
-// Parse a rotor. The saved auto_spin / spin_rate are restored as saved and never re-seeded.
+// Parse a rotor. (Schema 5 files' auto_spin / spin_rate keys are turned into a motor by the migration before this runs.)
 static SceneParseResult Scene_ParseRotor(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
                                          EntityComponent *out)
 {
     (void)ctx;
     (void)set;
-    RotorComponentParams params = {.lock_position = true, .auto_spin = true, .spin_rate = 0.0f};
+    RotorComponentParams params = {.lock_position = true};
     SCENE_REQUIRE(SceneJson_Bool(json, "lock_position", &params.lock_position, true));
-    SCENE_REQUIRE(SceneJson_Bool(json, "auto_spin", &params.auto_spin, true));
-    SCENE_REQUIRE(SceneJson_Float(json, "spin_rate", &params.spin_rate, 0.0f));
     return RotorComponent_Initialise(&out->data.rotor, &params) ? SCENE_PARSE_OK : SCENE_PARSE_DROP;
 }
 
@@ -194,12 +190,8 @@ static void Scene_WriteGear(SceneWriteCtx *ctx, const void *data)
     const GearComponent *gear = (const GearComponent *)data;
     SceneWrite_Printf(ctx, "{\"tooth_count\":%d,\"module\":", gear->tooth_count);
     SceneWrite_Float(ctx, gear->module);
-    SceneWrite_Printf(ctx, ",\"is_driver\":%s,\"drive_angular_velocity\":", SceneBoolText(gear->is_driver));
-    SceneWrite_Float(ctx, gear->drive_angular_velocity);
-    SceneWrite_Printf(ctx, ",\"lock_position\":%s,\"auto_spin\":%s,\"spin_rate\":", SceneBoolText(gear->lock_position),
-                      SceneBoolText(gear->auto_spin));
-    SceneWrite_Float(ctx, gear->spin_rate);
-    SceneWrite_Printf(ctx, ",\"rotation_sign\":%d}", gear->rotation_sign < 0 ? -1 : 1);
+    SceneWrite_Printf(ctx, ",\"lock_position\":%s,\"rotation_sign\":%d}", SceneBoolText(gear->lock_position),
+                      gear->rotation_sign < 0 ? -1 : 1);
 }
 
 // Parse a gear: authored identity through GearComponent_Initialise (which derives pitch_radius and clears the
@@ -209,15 +201,11 @@ static SceneParseResult Scene_ParseGear(SceneLoadCtx *ctx, const cJSON *json, Sc
 {
     (void)ctx;
     (void)set;
-    GearComponentParams params = {.lock_position = true, .auto_spin = true};
+    GearComponentParams params = {.lock_position = true};
     int rotation_sign = 1;
     SCENE_REQUIRE(SceneJson_Int(json, "tooth_count", &params.tooth_count, 0, 0, 100000));
     SCENE_REQUIRE(SceneJson_Float(json, "module", &params.module, 0.0f));
-    SCENE_REQUIRE(SceneJson_Bool(json, "is_driver", &params.is_driver, false));
-    SCENE_REQUIRE(SceneJson_Float(json, "drive_angular_velocity", &params.drive_angular_velocity, 0.0f));
     SCENE_REQUIRE(SceneJson_Bool(json, "lock_position", &params.lock_position, true));
-    SCENE_REQUIRE(SceneJson_Bool(json, "auto_spin", &params.auto_spin, true));
-    SCENE_REQUIRE(SceneJson_Float(json, "spin_rate", &params.spin_rate, 0.0f));
     SCENE_REQUIRE(SceneJson_Int(json, "rotation_sign", &rotation_sign, 1, -1, 1));
     if (!GearComponent_Initialise(&out->data.gear, &params))
     {
@@ -1300,6 +1288,34 @@ static bool Scene_BindMatter(SceneLoadCtx *ctx, SceneComponentSet *set, EntityCo
     return true;
 }
 //----------------------------------------------------------------------------------
+// Motor
+//----------------------------------------------------------------------------------
+
+// Write a motor body: the target speed (rad/s) and the torque limit (N m).
+static void Scene_WriteMotor(SceneWriteCtx *ctx, const void *data)
+{
+    const MotorComponent *motor = (const MotorComponent *)data;
+    SceneWrite_Printf(ctx, "{\"speed\":");
+    SceneWrite_Float(ctx, motor->speed);
+    SceneWrite_Printf(ctx, ",\"max_torque\":");
+    SceneWrite_Float(ctx, motor->max_torque);
+    SceneWrite_Printf(ctx, "}");
+}
+
+// Parse a motor. A missing key takes the new-motor default; a value out of range drops the component (the warning
+// comes from the caller).
+static SceneParseResult Scene_ParseMotor(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
+                                        EntityComponent *out)
+{
+    (void)ctx;
+    (void)set;
+    MotorComponentParams params = MotorComponent_DefaultParams();
+    SCENE_REQUIRE(SceneJson_Float(json, "speed", &params.speed, params.speed));
+    SCENE_REQUIRE(SceneJson_Float(json, "max_torque", &params.max_torque, params.max_torque));
+    return MotorComponent_Initialise(&out->data.motor, &params) ? SCENE_PARSE_OK : SCENE_PARSE_DROP;
+}
+
+//----------------------------------------------------------------------------------
 // Table
 //----------------------------------------------------------------------------------
 
@@ -1324,6 +1340,7 @@ static const SceneComponentCodec s_codecs[] = {
     [ENTITY_COMPONENT_MESH] = {"mesh", Scene_WriteMesh, Scene_ParseMesh, Scene_BindMesh},
     [ENTITY_COMPONENT_SUN] = {"sun", Scene_WriteSun, Scene_ParseSun, NULL},
     [ENTITY_COMPONENT_MATTER] = {"matter", Scene_WriteMatter, Scene_ParseMatter, Scene_BindMatter},
+    [ENTITY_COMPONENT_MOTOR] = {"motor", Scene_WriteMotor, Scene_ParseMotor, NULL},
 };
 // Every component type needs a row (a new type added to the enum fails the build here until it has one).
 _Static_assert(sizeof(s_codecs) / sizeof(s_codecs[0]) == ENTITY_COMPONENT_MAX + 1,

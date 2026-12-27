@@ -96,7 +96,7 @@ static void Target_ComposeRoles(char *out, size_t out_bytes, EntityRoleFlags rol
 }
 
 // Compose the component portion of an entity label ("ROTOR", "GEAR", ...) from the registry
-// into out as a "/"-joined list. Only ROTOR/GEAR/PORTAL/HEALTH/DAMAGE/PROJECTILE/LAUNCHER are surfaced; writes "-" when
+// into out as a "/"-joined list. Only ROTOR/GEAR/MOTOR/PORTAL/HEALTH/DAMAGE/PROJECTILE/LAUNCHER are surfaced; writes "-" when
 // none are present (locked label form).
 static void Target_ComposeComponents(char *out, size_t out_bytes, EntityId id)
 {
@@ -104,6 +104,7 @@ static void Target_ComposeComponents(char *out, size_t out_bytes, EntityId id)
     bool written = false;
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_ROTOR))  Target_AppendToken(out, out_bytes, &used, &written, "ROTOR");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_GEAR))   Target_AppendToken(out, out_bytes, &used, &written, "GEAR");
+    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_MOTOR))  Target_AppendToken(out, out_bytes, &used, &written, "MOTOR");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_PORTAL)) Target_AppendToken(out, out_bytes, &used, &written, "PORTAL");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_HEALTH)) Target_AppendToken(out, out_bytes, &used, &written, "HEALTH");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_DAMAGE)) Target_AppendToken(out, out_bytes, &used, &written, "DAMAGE");

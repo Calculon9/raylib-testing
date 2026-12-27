@@ -131,7 +131,7 @@ typedef struct StateManagerComponentSection
 } StateManagerComponentSection;
 
 // Number of attachable component types listed in the COMP view.
-#define SM_COMP_SECTION_COUNT 13
+#define SM_COMP_SECTION_COUNT 14
 
 // Fixed GEOMETRY-view vertex-row slot count. One row per potential surface vector, so a selection
 // with more than this many vertices is capped (rows beyond the pool are not shown); matches the
@@ -149,7 +149,7 @@ static int s_sm_look_rows_enabled = STATE_MANAGER_GEOMETRY_ROW_COUNT;
 
 typedef struct StateManagerUI
 {
-    // COMP view: one entry per attachable type in fixed order (PORTAL, ROTOR, GEAR, HEALTH, DAMAGE, PROJECTILE, LAUNCHER), plus
+    // COMP view: one entry per attachable type in fixed order (PORTAL, ROTOR, GEAR, MOTOR, HEALTH, DAMAGE, PROJECTILE, LAUNCHER), plus
     // the empty-state lines of the two halves. The refresh shows/hides these elements.
     StateManagerComponentSection comp_sections[SM_COMP_SECTION_COUNT];
     UIElement *comp_attached_empty; // "none attached" line in the Attached half
@@ -204,6 +204,10 @@ typedef struct StateManagerUI
     UIElement *launcher_template_name_tbox; // Read-only name of the selected template
     UIElement *launcher_target_tbox;    // Target entity id (shown only in TARGET mode)
     UIElement *launcher_elevation_tbox; // Launch elevation above the ground (degrees; 0 = flat)
+
+    // Motor fields (MOTOR body of the COMP view); binding-owned (dynamic query/write)
+    UIElement *motor_speed_tbox;        // Target speed (shown in degrees per second)
+    UIElement *motor_torque_tbox;       // Maximum torque (N m; 0 = not driving)
 
     // Sprite fields (SPRITE body of the COMP view); binding-owned (dynamic query/write)
     UIElement *sprite_size_tbox;        // Sprite size in world units (width, height)
@@ -950,6 +954,70 @@ static bool StateManager_WriteLauncherField(int key, BindingValue value)
     }
 }
 
+// The selected object's attached motor, or NULL when there is no selection or no motor.
+// Re-resolved every call: Motor attach/remove invalidates the pointer.
+static MotorComponent *StateManager_SelectedMotor(void)
+{
+    EntityId id = StateManager_SelectedId();
+    return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetMotor(id) : NULL;
+}
+
+// Motor field keys for the shared motor query/write pair below.
+enum
+{
+    MOTOR_FIELD_SPEED = 0,      // target speed, shown in degrees per second (stored in radians per second)
+    MOTOR_FIELD_MAX_TORQUE = 1, // torque limit in N m (0 = not driving)
+};
+
+// DYNAMIC read for one field of the selected object's motor. Returns BIND_NONE when there is no selection or no motor.
+static BindingValue StateManager_QueryMotorField(int key)
+{
+    const MotorComponent *motor = StateManager_SelectedMotor();
+    if (!motor)
+    {
+        return (BindingValue){ .type = BIND_NONE };
+    }
+    switch (key)
+    {
+    case MOTOR_FIELD_SPEED:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = motor->speed * DEGREES_PER_RADIAN };
+    case MOTOR_FIELD_MAX_TORQUE:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = motor->max_torque };
+    default:
+        return (BindingValue){ .type = BIND_NONE };
+    }
+}
+
+// DYNAMIC write for one field of the selected object's motor. The speed is entered in degrees per second and stored in
+// radians per second. Rejects (false, the field reverts) a missing motor, a wrong type, a non-finite number, or a value
+// the component refuses (MotorComponent_IsValid: a speed beyond MOTOR_MAX_SPEED, a torque outside 0 .. MOTOR_MAX_TORQUE).
+static bool StateManager_WriteMotorField(int key, BindingValue value)
+{
+    MotorComponent *motor = StateManager_SelectedMotor();
+    if (!motor || value.type != BIND_FLOAT || !isfinite(value.as.f))
+    {
+        return false;
+    }
+    // Build the candidate and keep it only when the whole component stays valid, so the limits live in one place.
+    MotorComponent candidate = *motor;
+    switch (key)
+    {
+    case MOTOR_FIELD_SPEED:
+        candidate.speed = value.as.f * RADIANS_PER_DEGREE;
+        break;
+    case MOTOR_FIELD_MAX_TORQUE:
+        candidate.max_torque = value.as.f;
+        break;
+    default:
+        return false;
+    }
+    if (!MotorComponent_IsValid(&candidate))
+    {
+        return false;
+    }
+    *motor = candidate;
+    return true;
+}
 // DYNAMIC read of the selected projectile's template name (key unused). Returns BIND_NONE when there is no
 // selection or no projectile component. The string points into the template table (valid for the run).
 static BindingValue StateManager_QueryProjectileTemplate(int key)
@@ -2052,6 +2120,7 @@ static void StateManager_RegisterComponentSections(UIElement *root)
         {ENTITY_COMPONENT_PORTAL, "portal", true},
         {ENTITY_COMPONENT_ROTOR, "rotor", false}, // ROTOR fields will go here: set has_fields once the markup has a body
         {ENTITY_COMPONENT_GEAR, "gear", false},   // GEAR fields will go here: set has_fields once the markup has a body
+        {ENTITY_COMPONENT_MOTOR, "motor", true},
         {ENTITY_COMPONENT_HEALTH, "health", true},
         {ENTITY_COMPONENT_DAMAGE, "damage", true},
         {ENTITY_COMPONENT_PROJECTILE, "projectile", true},
@@ -2186,6 +2255,14 @@ static void StateManager_RegisterElements(UIElement *root)
     };
     PanelShared_BindDynamicFields(root, "StateManager", s_launcher_fields, ARRAY_COUNT(s_launcher_fields),
                                   StateManager_QueryLauncherField, StateManager_WriteLauncherField);
+
+    // Motor fields: the speed (deg/s) and torque limit (N m), two decimals each (binding-owned like the launcher's).
+    static const PanelFieldRow s_motor_fields[] = {
+        {&s_sm_ui.motor_speed_tbox, "sm_motor_speed", BIND_FLOAT, 2, MOTOR_FIELD_SPEED},
+        {&s_sm_ui.motor_torque_tbox, "sm_motor_max_torque", BIND_FLOAT, 2, MOTOR_FIELD_MAX_TORQUE},
+    };
+    PanelShared_BindDynamicFields(root, "StateManager", s_motor_fields, ARRAY_COUNT(s_motor_fields),
+                                  StateManager_QueryMotorField, StateManager_WriteMotorField);
 
     // Sprite fields: query/write pairs over the selected object's sprite (size and offset are vector2).
     static const PanelFieldRow s_sprite_fields[] = {
@@ -2670,6 +2747,8 @@ static void RefreshPhysView(Body2d *object)
         {
             WriteTextboxText(launcher_fields[i], UI_NO_VALUE_TEXT);
         }
+        WriteTextboxText(s_sm_ui.motor_speed_tbox, UI_NO_VALUE_TEXT);
+        WriteTextboxText(s_sm_ui.motor_torque_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.sprite_size_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.sprite_offset_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.sprite_texture_tbox, UI_NO_VALUE_TEXT);
@@ -3034,6 +3113,7 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.launcher_angle_tbox, s_sm_ui.launcher_muzzle_tbox, s_sm_ui.launcher_cooldown_tbox,
         s_sm_ui.launcher_recoil_tbox, s_sm_ui.launcher_energy_tbox, s_sm_ui.launcher_speed_tbox,
         s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_target_tbox, s_sm_ui.launcher_elevation_tbox,
+        s_sm_ui.motor_speed_tbox, s_sm_ui.motor_torque_tbox,
         s_sm_ui.sprite_size_tbox, s_sm_ui.sprite_offset_tbox, s_sm_ui.sprite_texture_tbox,
         s_sm_ui.material_texture_tbox[0], s_sm_ui.material_texture_tbox[1], s_sm_ui.material_texture_tbox[2],
         s_sm_ui.material_texture_tbox[3], s_sm_ui.material_tile_size_tbox[0], s_sm_ui.material_tile_size_tbox[1],

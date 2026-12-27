@@ -12,7 +12,10 @@
  * neighbouring gears and propagates rotation through the resulting gear train at a ratio
  * set by the engaged gears' tooth counts. Continuous rotation itself is stored in the base
  * body's Body2d.angular_velocity; this component holds the meshing/ratio state that
- * GearSystem_Update reads to detect engagement and synchronise driven gears.
+ * GearSystem_Update reads to detect engagement and synchronise driven gears. A gear does not turn by itself: its DRIVER
+ * is a gear that carries a MOTOR (MotorComponent, max_torque > 0), and the gears meshed to it follow at the tooth ratio.
+ * Torque-sharing gear trains (a load back-driving the motor, or several motors on one train) are not modelled: driven
+ * gears are coupled kinematically to their driver, and a second motor in the same train follows the first.
  *
  * NOTE: tooth_count is the MESHING tooth count (gear-ratio maths), which is distinct from
  * the base body's vertice_count (the number of visual facets CreateVertices_Gear draws).
@@ -30,8 +33,6 @@ typedef struct GearComponent
     // --- Authored meshing identity (seeded from GearComponentParams) ---
     int tooth_count;              // Number of meshing teeth; drives gear ratios (ratio = t_a / t_b).
     float module;                 // Gear module (tooth pitch). Two gears mesh only when modules match.
-    bool is_driver;               // true: torque source (externally driven); false: driven by meshing.
-    float drive_angular_velocity; // Driver spin rate in rad/s; seeds the base body for drivers.
 
     // --- Derived cache ---
     float pitch_radius;           // module * tooth_count / 2. Centre distance for meshing detection.
@@ -44,10 +45,8 @@ typedef struct GearComponent
     // --- Resolved physics-flag policy (opt-in; copied from GearComponentParams) ---
     // Held on the component so the attach/detach lifecycle hooks read a single resolved
     // source rather than re-deriving. The create/parse path defaults these to historic
-    // behaviour (lock_position=true, auto_spin=true); the attach path may opt out.
+    // behaviour (lock_position=true); the attach path may opt out.
     bool lock_position;           // true: attach locks the body in place (PINNED).
-    bool auto_spin;               // true: attach seeds angular_velocity when the body is still.
-    float spin_rate;              // Auto-spin seed in rad/s; <= 0 means "use the historic 2.0f default".
 } GearComponent;
 
 // Configurable gear component values supplied by a prefab or caller. Only the authored
@@ -57,15 +56,11 @@ typedef struct GearComponentParams
 {
     int tooth_count;              // Meshing teeth; must be > 0.
     float module;                 // Gear module (tooth pitch); must be > 0.
-    bool is_driver;               // Whether this gear is a torque source.
-    float drive_angular_velocity; // Initial driver spin rate (rad/s); 0 for driven gears.
 
     // --- Opt-in physics-flag policy (default to historic behaviour on the create path) ---
-    // The create/parse path must set lock_position=true and auto_spin=true explicitly (C
-    // zero-initialises omitted fields to false), preserving today's locked+spinning gear.
+    // The create/parse path must set lock_position=true explicitly (C zero-initialises omitted
+    // fields to false), preserving today's locked gear.
     bool lock_position;           // true: attaching the gear locks the body's position.
-    bool auto_spin;               // true: attaching seeds angular_velocity when the body is still.
-    float spin_rate;              // Auto-spin seed in rad/s; <= 0 means "use the historic 2.0f default".
 } GearComponentParams;
 
 // Create an allocated gear entity from the supplied creation parameters.

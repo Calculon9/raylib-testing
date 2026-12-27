@@ -134,14 +134,14 @@ static void HandlePopupCreateClick(UIElement *button)
     }
 
     // Handle rotor: set vertex count and seed the historic physics-flag policy so a
-    // popup-created rotor stays locked + spinning (lock_position/auto_spin true, spin_rate
-    // 0 => historic 2.0f). Set explicitly because C zero-inits omitted fields to false.
+    // popup-created rotor stays locked (lock_position true) and spinning (it gets a default motor,
+    // the historic 2 rad/s spin, added to the flags below). Set explicitly because C zero-inits
+    // omitted fields to false.
     if (action->component_flags & CREATION_COMPONENT_ROTOR)
     {
         G_UIState.entity_create_params->physics.vertice_count = 4;
         G_UIState.entity_create_params->rotor_params.lock_position = true;
-        G_UIState.entity_create_params->rotor_params.auto_spin = true;
-        G_UIState.entity_create_params->rotor_params.spin_rate = 0.0f;
+        G_UIState.entity_create_params->motor_params = MotorComponent_DefaultParams();
     }
     // Handle gear: load from prefab and return.
     else if (action->component_flags & CREATION_COMPONENT_GEAR)
@@ -200,7 +200,8 @@ static void HandlePopupCreateClick(UIElement *button)
 
     G_UIState.entity_create_params->physics.shape_type =
         (action->component_flags & (CREATION_COMPONENT_ROTOR | CREATION_COMPONENT_GEAR)) ? SHAPE_AUTO : action->shape;
-    G_UIState.entity_create_params->component_flags = action->component_flags;
+    G_UIState.entity_create_params->component_flags =
+        action->component_flags | ((action->component_flags & CREATION_COMPONENT_ROTOR) ? CREATION_COMPONENT_MOTOR : 0);
     G_UIState.entity_create_params->physics.anchor_position = popup_spawn_position;
     EnqueueCreateBody2d(G_UIState.entity_create_params);
     HidePopupMenu();

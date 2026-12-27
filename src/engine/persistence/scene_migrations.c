@@ -14,6 +14,7 @@
 
 #include <string.h>
 #include "common/common.h"
+#include "entities/motor.h" // MOTOR_DEFAULT_SPEED / MOTOR_DEFAULT_MAX_TORQUE (the schema 5 -> 6 step)
 #include "persistence/scene_internal.h"
 
 //----------------------------------------------------------------------------------
@@ -299,6 +300,83 @@ static bool SceneMigrate_3To4(cJSON *root)
     return true;
 }
 
+// The number held by member `key` of `object`, or `fallback` when it is missing or not a number.
+static double SceneMigrate_NumberOr(const cJSON *object, const char *key, double fallback)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, key);
+    return cJSON_IsNumber(item) ? item->valuedouble : fallback;
+}
+// The boolean held by member `key` of `object`, or `fallback` when it is missing or not a boolean.
+static bool SceneMigrate_BoolOr(const cJSON *object, const char *key, bool fallback)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, key);
+    return cJSON_IsBool(item) ? cJSON_IsTrue(item) : fallback;
+}
+// Give the "components" object of an entity record a "motor" of the given speed (rad/s) and the default torque limit.
+// False when memory ran out.
+static bool SceneMigrate_AddMotor(cJSON *components, double speed)
+{
+    cJSON *motor = cJSON_AddObjectToObject(components, "motor");
+    return motor && cJSON_AddNumberToObject(motor, "speed", speed) &&
+           cJSON_AddNumberToObject(motor, "max_torque", (double)MOTOR_DEFAULT_MAX_TORQUE);
+}
+// Schema 5 -> 6: spin became a MOTOR component. Per entity record, in file order:
+//  - a "gear" with "is_driver": true becomes a motor whose speed is its "drive_angular_velocity" (its "spin_rate", else
+//    the historic 2.0 rad/s spin seed, when that is 0, as the old attach seeded a still gear); a gear that was not a
+//    driver gets no motor and is driven by meshing as before;
+//  - a "rotor" whose "auto_spin" is true (the old default when absent) becomes a motor whose speed is its "spin_rate"
+//    (2.0 rad/s when that is not positive, the old default);
+//  - the keys is_driver, drive_angular_velocity, auto_spin and spin_rate are removed from both.
+// The motor's max_torque is MOTOR_DEFAULT_MAX_TORQUE (see motor.h for why that value brings a normal body to speed as
+// fast as the old instant seed did). An entity that is both a gear and a rotor gets one motor, the gear's taking
+// precedence. False when memory for a key cannot be allocated.
+static bool SceneMigrate_5To6(cJSON *root)
+{
+    cJSON *world = NULL;
+    cJSON_ArrayForEach(world, cJSON_GetObjectItemCaseSensitive(root, "worlds"))
+    {
+        cJSON *entity = NULL;
+        cJSON_ArrayForEach(entity, cJSON_GetObjectItemCaseSensitive(world, "entities"))
+        {
+            cJSON *components = cJSON_GetObjectItemCaseSensitive(entity, "components");
+            cJSON *gear = cJSON_GetObjectItemCaseSensitive(components, "gear");
+            cJSON *rotor = cJSON_GetObjectItemCaseSensitive(components, "rotor");
+            bool has_motor = cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(components, "motor"));
+            if (cJSON_IsObject(gear))
+            {
+                if (!has_motor && SceneMigrate_BoolOr(gear, "is_driver", false))
+                {
+                    const double drive = SceneMigrate_NumberOr(gear, "drive_angular_velocity", 0.0);
+                    const double seed = SceneMigrate_NumberOr(gear, "spin_rate", 0.0);
+                    const double fallback = seed > 0.0 ? seed : (double)MOTOR_DEFAULT_SPEED;
+                    if (!SceneMigrate_AddMotor(components, drive != 0.0 ? drive : fallback))
+                    {
+                        return false;
+                    }
+                    has_motor = true;
+                }
+                cJSON_DeleteItemFromObjectCaseSensitive(gear, "is_driver");
+                cJSON_DeleteItemFromObjectCaseSensitive(gear, "drive_angular_velocity");
+                cJSON_DeleteItemFromObjectCaseSensitive(gear, "auto_spin");
+                cJSON_DeleteItemFromObjectCaseSensitive(gear, "spin_rate");
+            }
+            if (cJSON_IsObject(rotor))
+            {
+                if (!has_motor && SceneMigrate_BoolOr(rotor, "auto_spin", true))
+                {
+                    const double rate = SceneMigrate_NumberOr(rotor, "spin_rate", 0.0);
+                    if (!SceneMigrate_AddMotor(components, rate > 0.0 ? rate : (double)MOTOR_DEFAULT_SPEED))
+                    {
+                        return false;
+                    }
+                }
+                cJSON_DeleteItemFromObjectCaseSensitive(rotor, "auto_spin");
+                cJSON_DeleteItemFromObjectCaseSensitive(rotor, "spin_rate");
+            }
+        }
+    }
+    return true;
+}
 // Upgrade a parsed document of schema `from_version` to SCENE_SCHEMA_CURRENT in place: each step rewrites layout N to
 // N + 1 and falls through to the next. Returns false (with ctx->error set) when a step cannot be applied.
 bool SceneMigrate(SceneLoadCtx *ctx, cJSON *root, int from_version)
@@ -321,6 +399,15 @@ bool SceneMigrate(SceneLoadCtx *ctx, cJSON *root, int from_version)
         if (!SceneMigrate_3To4(root))
         {
             return SceneLoad_Fail(ctx, "Cannot upgrade the scene from schema 3");
+        }
+        // fall through
+    case 4:
+        // Schema 4 -> 5 (the role name "newtonoid" became "body") needs no rewrite: the old name is still read.
+        // fall through
+    case 5:
+        if (!SceneMigrate_5To6(root))
+        {
+            return SceneLoad_Fail(ctx, "Cannot upgrade the scene from schema 5");
         }
         // fall through
     default:

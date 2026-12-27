@@ -17,6 +17,7 @@
 #include "entities/sun.h"
 #include "entities/mesh.h"
 #include "entities/matter.h"
+#include "entities/motor.h"
 #include "entities/entity_id.h"
 
 // ============================================================================
@@ -99,11 +100,12 @@ typedef enum EntityComponentType
     ENTITY_COMPONENT_AMBIENCE = 14, // A world's ambient light: darkness and colour (see AmbienceComponent).
     ENTITY_COMPONENT_MESH = 15,     // A 3D body's render mesh, drawn in place of its shape (see MeshComponent).
     ENTITY_COMPONENT_SUN = 16,      // A world's directional light: heading, elevation, strength (see SunComponent).
-    ENTITY_COMPONENT_MATTER = 17    // An object (3D body or 2D body) made of destructible matter cells; its collider and mass derive from them (see MatterComponent).
+    ENTITY_COMPONENT_MATTER = 17,   // An object (3D body or 2D body) made of destructible matter cells; its collider and mass derive from them (see MatterComponent).
+    ENTITY_COMPONENT_MOTOR = 18     // Turns a 2D body towards a target angular velocity with a torque limit (see MotorComponent).
 } EntityComponentType;
 
 // Highest valid component type, for iteration bounds (e.g. EntityRegistry_Describe).
-#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_MATTER
+#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_MOTOR
 
 // What a component can be attached to: a plain 2D body, a world (its EntityId), a 3D body (world3d.h), or a mix.
 typedef enum EntityComponentTarget
@@ -118,8 +120,8 @@ typedef enum EntityComponentTarget
 
 // Which targets a component type applies to. Worlds are entities too (their id carries the WORLD tag), so a world can
 // hold components; this table keeps each kind to what makes sense for it. SUN is a world's directional light and
-// AMBIENCE its ambient light (worlds only); LIGHT is a point light (entities and bodies only). ROTOR and GEAR are 2D
-// mechanisms, and EXTRUSION is a 2D body's solid (a body's solid is its own shape, edited as its Size on the PHYS tab), so a
+// AMBIENCE its ambient light (worlds only); LIGHT is a point light (entities and bodies only). ROTOR, GEAR and MOTOR are 2D
+// mechanisms (the motor system drives 2D bodies only), and EXTRUSION is a 2D body's solid (a body's solid is its own shape, edited as its Size on the PHYS tab), so a
 // body takes none of them; an EXTRUSION an
 // entity already had stays with its id as data, for when it becomes an entity again. MESH is a 3D body's render mesh
 // (in place of its shape), so only a body takes it; like EXTRUSION, one a body had stays with the id while it is an
@@ -139,6 +141,7 @@ static inline EntityComponentTarget EntityComponent_AppliesTo(EntityComponentTyp
         return COMPONENT_TARGET_BODY;
     case ENTITY_COMPONENT_ROTOR:
     case ENTITY_COMPONENT_GEAR:
+    case ENTITY_COMPONENT_MOTOR:
     case ENTITY_COMPONENT_EXTRUSION:
         return COMPONENT_TARGET_ENTITY;
     default:
@@ -169,6 +172,7 @@ typedef struct EntityComponent
         SunComponent sun;
         MeshComponent mesh;
         MatterComponent matter;
+        MotorComponent motor;
     } data;
 } EntityComponent;
 
