@@ -3325,6 +3325,19 @@ UIElement *GetStateManagerRoot(void)
     return state_manager_panel ? state_manager_panel->root : NULL;
 }
 
+// Append the panel's rendered state as text: header title and sub-line, the active tab and the COLLIDER chosen-piece
+// line, so an agent can read the UI without a screenshot (see Diagnostics hotkey Pause). Writes at most `bytes` bytes.
+void StateManager_DescribeUiState(char *out, size_t bytes)
+{
+    static const char *const tab_names[] = {"PHYS", "FLAGS", "COMP", "LOOK", "COLLIDER", "TREE"};
+    const int tab = s_sm_selector ? (int)s_sm_selector->active_index : s_sm_entity_tab;
+    const char *tab_name = (tab >= 0 && tab < 6) ? tab_names[tab] : "?";
+    const char *piece = StateManager_QueryColliderPiece(0).as.s;
+    // The header query fills two separate module buffers, so both strings stay valid for the one snprintf.
+    const char *title = StateManager_QueryHeader(HEADER_KEY_TITLE).as.s;
+    const char *sub = StateManager_QueryHeader(HEADER_KEY_SUB).as.s;
+    snprintf(out, bytes, "header='%s' sub='%s' tab=%s chosen_piece='%s'", title, sub, tab_name, piece ? piece : "");
+}
 bool StateManager_IsColliderViewActive(void)
 {
     const View *view = state_manager_panel ? ViewHostSystem_GetActiveView(state_manager_panel) : NULL;

@@ -291,6 +291,14 @@ static BindingValue InfoStrip_QueryStatus(int key)
     return (BindingValue){ .type = BIND_STRING, .as.s = editing ? editing : "" };
 }
 
+// Write the strip's rendered text (selection, hover and status labels) as one text line, for the UI-state log hotkey.
+void InfoStrip_DescribeUiState(char *out, size_t bytes)
+{
+    const char *selection = InfoStrip_QuerySelectionLabel(0).as.s;
+    const char *hover = InfoStrip_QueryHoverLabel(0).as.s;
+    const char *status = InfoStrip_QueryStatus(0).as.s;
+    snprintf(out, bytes, "selection='%s' hover='%s' status='%s'", selection, hover, status);
+}
 // ============================================================================
 // UI loader resolvers (application-specific)
 // ============================================================================

@@ -8,7 +8,7 @@ in C.
 
 It is a companion to [UI_STYLE_GUIDE.md](UI_STYLE_GUIDE.md), which says which roles, titles, fields and chips to author
 (this file only says what the attributes mean), and to the sizing model in
-[`REPOSITORY_GUIDE.md`](REPOSITORY_GUIDE.md) ("UI Size Modes") — read that for the
+[`guide/ui-layout-and-style.md`](guide/ui-layout-and-style.md) ("UI Size Modes") — read that for the
 per-axis sizing semantics this document references.
 
 ---

@@ -212,21 +212,55 @@ function Send-QuietText([int]$processId, [string]$text) {
     }
 }
 
-# Save the window's own picture (PrintWindow, full content), whole window as labtools' shots are.
-function Save-QuietShot([int]$processId, [string]$name) {
+# Named window-coordinate regions (x, y, w, h) for cheap cropped shots: Save-QuietShot -Region <name>.
+$script:QuietRegions = @{
+    LeftPanelHeader = @(8, 30, 290, 105)     # Entity Manager header block + tabs
+    LeftPanel       = @(8, 30, 290, 530)
+    RightPanel      = @(1628, 30, 290, 530)
+    StatusBar       = @(358, 28, 1257, 24)
+    Viewport        = @(350, 60, 1275, 1005)
+}
+# Save the window's own picture (PrintWindow, full content). With no options it is the whole window as labtools' shots
+# are; -Region (a name from $QuietRegions) or -Rect x,y,w,h (window coordinates) crops it, and -Scale (e.g. 0.5) shrinks the
+# result, so an agent can look at one area cheaply.
+function Save-QuietShot([int]$processId, [string]$name, [string]$Region = "", [int[]]$Rect = $null, [double]$Scale = 1.0) {
     $handle = Get-QuietWindow $processId
-    $rect = New-Object QuietHost+RECT
-    [QuietHost]::GetWindowRect($handle, [ref]$rect) | Out-Null
-    $bitmap = New-Object System.Drawing.Bitmap ($rect.R - $rect.L), ($rect.B - $rect.T)
+    $winRect = New-Object QuietHost+RECT
+    [QuietHost]::GetWindowRect($handle, [ref]$winRect) | Out-Null
+    $bitmap = New-Object System.Drawing.Bitmap ($winRect.R - $winRect.L), ($winRect.B - $winRect.T)
     $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
     $hdc = $graphics.GetHdc()
     [QuietHost]::PrintWindow($handle, $hdc, 2) | Out-Null     # PW_RENDERFULLCONTENT: the composed picture, even when covered
     $graphics.ReleaseHdc($hdc)
+    $graphics.Dispose()
+    if ($Region -ne "") { $Rect = $script:QuietRegions[$Region] }
+    if ($Rect -or $Scale -ne 1.0) {
+        if (-not $Rect) { $Rect = @(0, 0, $bitmap.Width, $bitmap.Height) }
+        # Clamp the crop to the window, then draw it (scaled) into a new bitmap of the output size.
+        $x = [Math]::Max(0, $Rect[0]); $y = [Math]::Max(0, $Rect[1])
+        $w = [Math]::Min($Rect[2], $bitmap.Width - $x); $h = [Math]::Min($Rect[3], $bitmap.Height - $y)
+        $outW = [Math]::Max(1, [int]($w * $Scale)); $outH = [Math]::Max(1, [int]($h * $Scale))
+        $cropped = New-Object System.Drawing.Bitmap $outW, $outH
+        $g = [System.Drawing.Graphics]::FromImage($cropped)
+        $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $g.DrawImage($bitmap, (New-Object System.Drawing.Rectangle 0, 0, $outW, $outH),
+                     (New-Object System.Drawing.Rectangle $x, $y, $w, $h), [System.Drawing.GraphicsUnit]::Pixel)
+        $g.Dispose(); $bitmap.Dispose(); $bitmap = $cropped
+    }
     $bitmap.Save("$script:QuietShots\$name.png")
-    $graphics.Dispose(); $bitmap.Dispose()
+    $bitmap.Dispose()
 }
-
-# The user's cursor position and foreground window now, to prove a test left them alone.
+# The game's UI state as text (cheaper than a screenshot): presses Ctrl+F12, which logs one "UI STATE: header='..' sub='..'
+# tab=.. chosen_piece='..' selection='..' hover='..' status='..'" line, and returns the newest such line from the log.
+function Get-QuietUiState([int]$processId) {
+    $log = Join-Path $script:QuietRoot "build\quiet_log.txt"
+    Send-QuietKey $processId 0x7B $true                    # Ctrl+F12 (VK_F12)
+    for ($i = 0; $i -lt 20; $i++) {
+        Start-Sleep -Milliseconds 100
+        $line = @(Select-String -Path $log -Pattern "UI STATE:" -SimpleMatch -ErrorAction SilentlyContinue)[-1]
+        if ($line) { return $line.Line.Substring($line.Line.IndexOf("UI STATE:")) }
+    }
+}# The user's cursor position and foreground window now, to prove a test left them alone.
 function Get-QuietUserState {
     $p = New-Object QuietHost+POINT
     [QuietHost]::GetCursorPos([ref]$p) | Out-Null

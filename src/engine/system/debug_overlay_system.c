@@ -14,6 +14,8 @@
 #include "world/entity_gizmos.h"
 #include "system/viewport_system.h"
 #include "system/shaders.h" // Shaders_RecompileAll (F5)
+#include "system/ui/state_manager_system.h" // StateManager_DescribeUiState (Ctrl+F12)
+#include "system/ui/info_strip_system.h"    // InfoStrip_DescribeUiState (Ctrl+F12)
 
 // World grid (world_grid_mode) and universe grid labels (universe_grid_labels_enabled)
 // are view/display settings now owned by the world layer (world_system.c); the DEBUG_WORLD_GRID
@@ -222,7 +224,18 @@ static void HandleDebugToggleHotkeys(void)
         Shaders_RecompileAll();
     }
 
-    if (IsKeyPressed(KEY_F12))
+    // Ctrl+F12 logs the rendered UI state as text (panel header, tab, chosen piece, info strip), a cheap alternative to a
+    // screenshot for agents: tools\labquiet.ps1 Get-QuietUiState reads the block back from the log.
+    if (IsKeyPressed(KEY_F12) && ctrl_down)
+    {
+        char panel[256];
+        char strip[384];
+        StateManager_DescribeUiState(panel, sizeof panel);
+        InfoStrip_DescribeUiState(strip, sizeof strip);
+        LOG_INFO("UI STATE: %s %s\n", panel, strip);
+        fflush(stdout); // A redirected log is block-buffered: flush so the reader sees the line now
+    }
+    if (IsKeyPressed(KEY_F12) && !ctrl_down)
     {
         if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))
         {
