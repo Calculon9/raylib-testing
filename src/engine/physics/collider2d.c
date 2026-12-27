@@ -261,13 +261,15 @@ static bool AppendDecomposedPieces(Collider2d *collider, const Vector2d *outline
     }
     return true;
 }
-// A concave (or too complex) outline's fit: convex pieces by decomposition, else the convex hull. Two decompositions
-// compete and the one with fewer pieces wins:
-//   - Hertel-Mehlhorn over a triangulation: exact (the pieces cover the outline and nothing else), any simple outline.
-//   - Centre wedges: for an outline star-shaped from its origin (the anchor), one wedge per edge merged into runs. It
-//     finds one piece per tooth or blade of a gear or rotor, where Hertel-Mehlhorn leaves the hub in many pieces, at
-//     the price of a sliver of overfill (POLYGON_WEDGE_OVERFILL).
-// On a tie the exact one wins. Returns false only for an outline with no area.
+// A concave (or too complex) outline's fit: convex pieces by decomposition, else the convex hull. In order:
+//   - The exact decomposition (Polygon_ConvexDecompose: the better of Hertel-Mehlhorn and the chain cut, which gives a
+//     toothed or bladed outline one hub piece plus one piece per tooth or blade). The pieces cover the outline and
+//     nothing else, so a gear's tooth gaps stay open for a mating tooth. Used whenever it fits the piece cap.
+//   - Centre wedges: for an outline star-shaped from its origin (the anchor), one wedge per edge merged into runs.
+//     Fewer pieces (no hub piece, the hub shared out between the teeth or blades) at the price of overfill
+//     (POLYGON_WEDGE_OVERFILL, more for a sliver), which can partly fill a tooth gap, so only when the exact fit
+//     needs more pieces than the cap.
+// Returns false only for an outline with no area.
 static bool FitConvexPieces(Collider2d *collider, const Vector2d *outline, int outline_count)
 {
     if (fabsf(Polygon_SignedArea(outline, outline_count)) <= COLLIDER2D_MIN_AREA)
@@ -283,10 +285,12 @@ static bool FitConvexPieces(Collider2d *collider, const Vector2d *outline, int o
     int exact_count = Polygon_ConvexDecompose(outline, outline_count, COLLIDER2D_MAX_PIECES, exact_sizes, exact_indices);
     int wedge_sizes[COLLIDER2D_MAX_PIECES];
     int wedge_indices[COLLIDER2D_MAX_POINTS];
-    int wedge_count = Polygon_ConvexDecomposeFromCentre(outline, outline_count, ZERO_VECTOR_2D, COLLIDER2D_MAX_PIECES,
-                                                        wedge_sizes, wedge_indices);
-    // 0 means "no fit within the cap" for either, so a wedge fit wins only when it exists and beats the exact one.
-    const bool use_wedges = wedge_count > 0 && (exact_count == 0 || wedge_count < exact_count);
+    // 0 means "no fit within the cap", so the wedge fit is only tried (and used) when the exact one does not fit.
+    int wedge_count = exact_count > 0 ? 0
+                                      : Polygon_ConvexDecomposeFromCentre(outline, outline_count, ZERO_VECTOR_2D,
+                                                                          COLLIDER2D_MAX_PIECES, wedge_sizes,
+                                                                          wedge_indices);
+    const bool use_wedges = wedge_count > 0;
     const int pieces = use_wedges ? wedge_count : exact_count;
     if (pieces > 0 && AppendDecomposedPieces(collider, outline, pieces, use_wedges ? wedge_sizes : exact_sizes,
                                              use_wedges ? wedge_indices : exact_indices))

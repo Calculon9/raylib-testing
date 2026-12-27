@@ -119,7 +119,27 @@ LArray CreateVertices_Rotor(int blade_count, float radius_x, float radius_y)
     return points;
 }
 
-// Create a centred gear outline by alternating between root and tip radii.
+// Distance along a straight tooth flank to where it first crosses a circle of the given radius. The
+// flank starts at `pitch_point` and runs along `direction` (unit length); the crossings are the roots
+// of |pitch_point + t * direction|^2 = radius^2. Walking OUT from inside the tip circle there is one
+// crossing ahead (the larger root). Walking IN from outside the root circle the line enters the
+// circle at the smaller root and leaves it again on the far side at the larger one, so the nearer
+// (smaller) root is the flank's root corner.
+static float GearFlankDistanceToRadius(Vector2d pitch_point, Vector2d direction, float radius)
+{
+    // Quadratic t^2 + 2*b*t + c = 0 with b = P.d and c = |P|^2 - r^2 (c > 0: P is outside the circle).
+    float b = (pitch_point.x * direction.x) + (pitch_point.y * direction.y);
+    float c = (pitch_point.x * pitch_point.x) + (pitch_point.y * pitch_point.y) - (radius * radius);
+    float root = sqrtf(fmaxf((b * b) - c, 0.0f));
+    return c > 0.0f ? -b - root : -b + root;
+}
+
+// Create a centred gear outline: trapezoid teeth with a flat root land between them, built from
+// the module proportions in geometry.h (radius_x / radius_y are the tip radius). Every tooth is
+// GEAR_POINTS_PER_TOOTH (4) points, wound counter-clockwise: root (rising flank), tip, tip, root
+// (falling flank). The root points of neighbouring teeth are joined by the straight root land, so
+// every gap has a flat bottom. The outline is built on a unit tip circle and then scaled per axis,
+// so a non-square body stretches the whole gear (pitch, root and tip together).
 LArray CreateVertices_Gear(int tooth_count, float radius_x, float radius_y)
 {
     const int minimum_teeth = GEAR_MIN_TEETH;
@@ -140,28 +160,75 @@ LArray CreateVertices_Gear(int tooth_count, float radius_x, float radius_y)
     }
 
     Vector2d *vert_ptr = (Vector2d *)points.items;
-    float tooth_step = (2.0f * PI) / (float)tooth_count;
-    float tip_span = tooth_step * 0.18f;
-    float root_scale = 0.78f;
-    float tip_scale = 1.0f;
+    const float tooth_step = (2.0f * PI) / (float)tooth_count;
+    const float pressure_angle = GEAR_PRESSURE_ANGLE_DEGREES * (PI / 180.0f);
+    // Circle radii on the unit tip circle (tip = 1). The module follows from tip = m * (teeth / 2 + addendum);
+    // the pitch circle is m * teeth / 2 and the root land sits one dedendum below it.
+    const float tip_radius = 1.0f;
+    const float module = tip_radius / ((0.5f * (float)tooth_count) + GEAR_ADDENDUM_MODULES);
+    const float pitch_radius = 0.5f * module * (float)tooth_count;
+    const float root_radius = pitch_radius - (module * GEAR_DEDENDUM_MODULES);
+    // Local frame of tooth 0: +x along the tooth axis, +y tangential. Tooth and gap are equal arcs on the
+    // pitch circle, so the upper flank crosses it a quarter of a step from the axis (the gap's centre line
+    // is half a step from it). The lower flank is the mirror image (y negated).
+    const float pitch_angle = tooth_step * 0.25f;
+    const Vector2d pitch_point = {pitch_radius * cosf(pitch_angle), pitch_radius * sinf(pitch_angle)};
+    // The pressure angle is measured from the radial line through the pitch point: walking outwards the flank
+    // turns towards the tooth axis by that angle, so the tooth narrows towards the tip.
+    Vector2d outward = {cosf(pitch_angle - pressure_angle), sinf(pitch_angle - pressure_angle)};
+    Vector2d inward = {-outward.x, -outward.y};
+    float root_distance = GearFlankDistanceToRadius(pitch_point, inward, root_radius);
+    // With few teeth (deep teeth on a small hub) the two flanks of a gap close in before the root circle.
+    // Their distance from the gap's centre line shrinks linearly along the flank (both are straight lines), so
+    // stop the flank where half the root land, GEAR_MIN_ROOT_LAND_MODULES / 2, is left. cross(gap, X) is the
+    // signed distance of X from the gap's centre line (negative on the tooth's side).
+    const Vector2d gap_axis = {cosf(tooth_step * 0.5f), sinf(tooth_step * 0.5f)};
+    const float pitch_offset = (gap_axis.x * pitch_point.y) - (gap_axis.y * pitch_point.x);
+    const float approach = (gap_axis.x * inward.y) - (gap_axis.y * inward.x); // Change of the offset per unit walked
+    const float half_land = 0.5f * module * GEAR_MIN_ROOT_LAND_MODULES;
+    // The raised land must still pass under a mating tip: it may rise no higher than the minimum-clearance circle.
+    const float clearance_radius = pitch_radius - (module * (GEAR_ADDENDUM_MODULES + GEAR_MIN_CLEARANCE_MODULES));
+    const float land_distance = approach > 0.0f ? (-pitch_offset - half_land) / approach : root_distance;
+    if (land_distance < root_distance)
+    {
+        root_distance = land_distance;
+        if (GearFlankDistanceToRadius(pitch_point, inward, clearance_radius) > land_distance)
+        {
+            // Even there the 20 degree flanks leave less than the minimum land (3, 4 teeth): steepen the flank so it
+            // runs from the pitch point to the land corner on the minimum-clearance circle, half a land from the
+            // gap's centre line (angle asin(half_land / r) short of it). Tooth and gap stay equal at the pitch circle.
+            const float corner_angle = (tooth_step * 0.5f) - asinf(fminf(half_land / clearance_radius, 1.0f));
+            const Vector2d corner = {clearance_radius * cosf(corner_angle), clearance_radius * sinf(corner_angle)};
+            const Vector2d to_pitch = {pitch_point.x - corner.x, pitch_point.y - corner.y};
+            const float length = sqrtf((to_pitch.x * to_pitch.x) + (to_pitch.y * to_pitch.y));
+            outward = (Vector2d){to_pitch.x / length, to_pitch.y / length};
+            inward = (Vector2d){-outward.x, -outward.y};
+            root_distance = length;
+        }
+    }
+    const float tip_distance = GearFlankDistanceToRadius(pitch_point, outward, tip_radius);
+    const Vector2d tip_half = {pitch_point.x + (tip_distance * outward.x), pitch_point.y + (tip_distance * outward.y)};
+    const Vector2d root_half = {pitch_point.x + (root_distance * inward.x), pitch_point.y + (root_distance * inward.y)};
 
     int write_index = 0;
     for (int tooth_index = 0; tooth_index < tooth_count; tooth_index++)
     {
-        float center_angle = (float)tooth_index * tooth_step;
-        float root_angle = center_angle - (tooth_step * 0.5f);
-        float tip_start_angle = center_angle - tip_span;
-        float tip_end_angle = center_angle + tip_span;
-
-        vert_ptr[write_index++] = (Vector2d){
-            radius_x * root_scale * cosf(root_angle),
-            radius_y * root_scale * sinf(root_angle)};
-        vert_ptr[write_index++] = (Vector2d){
-            radius_x * tip_scale * cosf(tip_start_angle),
-            radius_y * tip_scale * sinf(tip_start_angle)};
-        vert_ptr[write_index++] = (Vector2d){
-            radius_x * tip_scale * cosf(tip_end_angle),
-            radius_y * tip_scale * sinf(tip_end_angle)};
+        float axis_angle = (float)tooth_index * tooth_step;
+        float cos_axis = cosf(axis_angle);
+        float sin_axis = sinf(axis_angle);
+        // Local (x along axis, y tangential) points in counter-clockwise order.
+        const Vector2d local[GEAR_POINTS_PER_TOOTH] = {
+            {root_half.x, -root_half.y},
+            {tip_half.x, -tip_half.y},
+            {tip_half.x, tip_half.y},
+            {root_half.x, root_half.y}};
+        for (int point_index = 0; point_index < GEAR_POINTS_PER_TOOTH; point_index++)
+        {
+            // Rotate onto this tooth's axis, then scale to the body's radii.
+            float world_x = (local[point_index].x * cos_axis) - (local[point_index].y * sin_axis);
+            float world_y = (local[point_index].x * sin_axis) + (local[point_index].y * cos_axis);
+            vert_ptr[write_index++] = (Vector2d){radius_x * world_x, radius_y * world_y};
+        }
     }
 
     points.count = write_index;
@@ -804,8 +871,8 @@ static bool TryMergeRings(const Vector2d *vertices, const int *ring_a, int count
     return false;
 }
 // Triangulate, then merge neighbouring triangles greedily while the union stays convex (Hertel-Mehlhorn).
-int Polygon_ConvexDecompose(const Vector2d *vertices, int vertex_count, int max_pieces, int *out_piece_sizes,
-                            int *out_indices)
+static int HertelMehlhornDecompose(const Vector2d *vertices, int vertex_count, int max_pieces, int *out_piece_sizes,
+                                   int *out_indices)
 {
     if (!vertices || !out_piece_sizes || !out_indices || max_pieces < 1 || vertex_count < 3 ||
         vertex_count > MAX_SHAPE_VERTICES)
@@ -872,6 +939,181 @@ int Polygon_ConvexDecompose(const Vector2d *vertices, int vertex_count, int max_
         write_index += ring_sizes[k];
     }
     return piece_count;
+}
+// Whether the corners ring[first .. last] (positions in the ring, wrapping, at least three) form a convex piece wound
+// with the polygon (winding_sign) that no other ring corner lies in or on. A convex piece cut off along its chord
+// ring[last] -> ring[first] whose other sides are outline edges is then a valid cut: an outline edge crossing the chord
+// would have to end inside the piece (it cannot cross the piece's outline sides), and no corner lies there.
+static bool IsConvexChainCut(const Vector2d *vertices, const int *ring, int ring_count, int first, int last,
+                             float winding_sign)
+{
+    Vector2d piece[MAX_SHAPE_VERTICES];
+    int piece_count = 0;
+    for (int position = first;; position = (position + 1) % ring_count)
+    {
+        piece[piece_count++] = vertices[ring[position]];
+        if (position == last)
+        {
+            break;
+        }
+    }
+    if (piece_count < 3 || piece_count >= ring_count || !Polygon_IsConvex(piece, piece_count) ||
+        Polygon_SignedArea(piece, piece_count) * winding_sign <= 0.0f)
+    {
+        return false;
+    }
+    // Every other remaining corner must be strictly outside: on the piece's left of every side (for its winding),
+    // with a small tolerance so a corner touching the chord also blocks the cut.
+    const float epsilon = 0.000001f;
+    for (int position = (last + 1) % ring_count; position != first; position = (position + 1) % ring_count)
+    {
+        const Vector2d p = vertices[ring[position]];
+        bool inside = true;
+        for (int k = 0; k < piece_count && inside; k++)
+        {
+            inside = CrossOfThree(piece[k], piece[(k + 1) % piece_count], p) * winding_sign >= -epsilon;
+        }
+        if (inside)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+// Chain-cut decomposition. A toothed or lobed outline (a gear, a rotor, a cross) is a convex core with convex bumps
+// on it; each bump is the run of convex corners between two neighbouring reflex corners. Repeatedly cut off the first
+// such run (with its two reflex ends) that forms a convex piece holding no other corner (IsConvexChainCut), which can
+// turn the reflex ends convex in what is left; stop when the remainder is convex (one more piece) or no run can be cut,
+// when Hertel-Mehlhorn finishes the remainder. Exact like Hertel-Mehlhorn (every cut is an interior diagonal), and it
+// finds the core + one piece per bump that the greedy triangle merge misses. Same contract as Polygon_ConvexDecompose.
+static int ChainCutDecompose(const Vector2d *vertices, int vertex_count, int max_pieces, int *out_piece_sizes,
+                             int *out_indices)
+{
+    const float epsilon = 0.000001f;
+    const float signed_area = Polygon_SignedArea(vertices, vertex_count);
+    if (fabsf(signed_area) <= epsilon)
+    {
+        return 0;
+    }
+    const float winding_sign = signed_area > 0.0f ? 1.0f : -1.0f;
+    // The remaining polygon, as indices into vertices in outline order.
+    int ring[MAX_SHAPE_VERTICES];
+    int ring_count = vertex_count;
+    for (int i = 0; i < vertex_count; i++)
+    {
+        ring[i] = i;
+    }
+    int piece_count = 0;
+    int write_index = 0;
+    bool cut_any = true;
+    while (cut_any)
+    {
+        cut_any = false;
+        // Reflex corners of the remainder: they turn against the winding (collinear corners are not reflex).
+        int reflex[MAX_SHAPE_VERTICES];
+        int reflex_count = 0;
+        for (int position = 0; position < ring_count; position++)
+        {
+            const Vector2d previous = vertices[ring[(position + ring_count - 1) % ring_count]];
+            const Vector2d next = vertices[ring[(position + 1) % ring_count]];
+            if (CrossOfThree(previous, vertices[ring[position]], next) * winding_sign < -epsilon)
+            {
+                reflex[reflex_count++] = position;
+            }
+        }
+        if (reflex_count == 0)
+        {
+            break; // Convex: the remainder is the last piece
+        }
+        // Try each run from a reflex corner to the next one round the ring; a run needs a corner between its ends.
+        for (int r = 0; r < reflex_count && !cut_any; r++)
+        {
+            const int first = reflex[r];
+            const int last = reflex[(r + 1) % reflex_count];
+            const int span = (last - first + ring_count) % ring_count; // Edges in the run (0 when one reflex corner)
+            if (span < 2 || !IsConvexChainCut(vertices, ring, ring_count, first, last, winding_sign))
+            {
+                continue;
+            }
+            if (piece_count >= max_pieces)
+            {
+                return 0;
+            }
+            // Emit the run as a piece, then drop its inner corners from the ring (its ends stay, joined by the chord).
+            for (int k = 0; k <= span; k++)
+            {
+                out_indices[write_index++] = ring[(first + k) % ring_count];
+            }
+            out_piece_sizes[piece_count++] = span + 1;
+            int kept[MAX_SHAPE_VERTICES];
+            int kept_count = 0;
+            for (int k = 0; k < ring_count; k++)
+            {
+                const int offset = (k - first + ring_count) % ring_count; // Position relative to the run's start
+                if (offset == 0 || offset >= span)
+                {
+                    kept[kept_count++] = ring[k];
+                }
+            }
+            memcpy(ring, kept, (size_t)kept_count * sizeof(int));
+            ring_count = kept_count;
+            cut_any = true;
+        }
+    }
+    // Finish the remainder: Hertel-Mehlhorn over its corners (one piece when it is convex), indices mapped back.
+    Vector2d remainder[MAX_SHAPE_VERTICES];
+    for (int k = 0; k < ring_count; k++)
+    {
+        remainder[k] = vertices[ring[k]];
+    }
+    int rest_sizes[MAX_SHAPE_VERTICES];
+    int rest_indices[3 * MAX_SHAPE_VERTICES];
+    const int rest_count = HertelMehlhornDecompose(remainder, ring_count, max_pieces - piece_count, rest_sizes,
+                                                   rest_indices);
+    if (rest_count == 0)
+    {
+        return 0; // Over the piece cap (or a malformed remainder)
+    }
+    int read_index = 0;
+    for (int piece = 0; piece < rest_count; piece++)
+    {
+        for (int k = 0; k < rest_sizes[piece]; k++)
+        {
+            out_indices[write_index++] = ring[rest_indices[read_index++]];
+        }
+        out_piece_sizes[piece_count++] = rest_sizes[piece];
+    }
+    return piece_count;
+}
+// Exact convex decomposition: both Hertel-Mehlhorn and the chain cut, keeping the one with fewer pieces (a tie keeps
+// Hertel-Mehlhorn, so outlines it already splits well, an L, U or C, are unchanged).
+int Polygon_ConvexDecompose(const Vector2d *vertices, int vertex_count, int max_pieces, int *out_piece_sizes,
+                            int *out_indices)
+{
+    if (!vertices || !out_piece_sizes || !out_indices || max_pieces < 1 || vertex_count < 3 ||
+        vertex_count > MAX_SHAPE_VERTICES)
+    {
+        return 0;
+    }
+    // Any decomposition by diagonals has at most vertex_count - 2 pieces and vertex_count + 2 * (pieces - 1) corners,
+    // so these buffers hold either result without the caller's capacities.
+    int chain_sizes[MAX_SHAPE_VERTICES];
+    int chain_indices[3 * MAX_SHAPE_VERTICES];
+    const int cap = max_pieces < MAX_SHAPE_VERTICES ? max_pieces : MAX_SHAPE_VERTICES;
+    const int chain_count = ChainCutDecompose(vertices, vertex_count, cap, chain_sizes, chain_indices);
+    const int exact_count = HertelMehlhornDecompose(vertices, vertex_count, max_pieces, out_piece_sizes, out_indices);
+    if (chain_count > 0 && (exact_count == 0 || chain_count < exact_count))
+    {
+        int total = 0;
+        for (int piece = 0; piece < chain_count; piece++)
+        {
+            out_piece_sizes[piece] = chain_sizes[piece];
+            total += chain_sizes[piece];
+        }
+        memcpy(out_indices, chain_indices, (size_t)total * sizeof(int));
+        return chain_count;
+    }
+    return exact_count;
 }
 // Whether the wedges start .. start + length - 1 (ring positions, wrapping) fit in one convex piece: the convex hull of
 // the centre and the run's corners adds at most POLYGON_WEDGE_OVERFILL of the run's own area (or the larger

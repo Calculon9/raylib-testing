@@ -1,7 +1,8 @@
 // 2D collider fit check: Collider2d_FitToOutline's piece counts and coverage for rotors, gears and ordinary shapes.
-//   - Rotor 2..10 blades: one piece per blade, each convex, nothing of the outline missed, at most 8% overfill (the hub
-//     notch between blades; a gear's teeth need the strict 2%, see geometry.h), every outline point inside some piece.
-//   - Gear 3..21 teeth under the 16 piece cap: one piece per tooth where the centre-wedge fit finds it, else the hull.
+//   - Rotor 2..10 blades: one hub piece plus one piece per blade (the exact chain cut), each convex, nothing of the
+//     outline missed and no overfill, every outline point inside some piece.
+//   - Gear outline 3..16 teeth (trapezoid teeth, flat root lands): counter-clockwise, simple, tooth = gap at the pitch\r\n//     circle, 20 degree flanks, root land and clearance; its fit is a hub plus one piece per tooth (teeth + 1) under the
+//     16 piece cap (3..15 teeth); 16 teeth (17 pieces) get the convex hull.
 //   - Convex outlines stay one piece; concave outlines the centre cannot see all of (an L, a U, a C) give exactly the
 //     Hertel-Mehlhorn result.
 // Built and run by CMake/CTest (tests/CMakeLists.txt, target test_collider2d_fit; see tools/run_tests.ps1).
@@ -159,7 +160,7 @@ static Collider2d Fit(const Vector2d *outline, int count)
     Collider2d_FitToOutline(&collider, outline, count);
     return collider;
 }
-// Rotors of 2..10 blades: one piece per blade, tight to the outline.
+// Rotors of 2..10 blades: the exact chain-cut fit, one hub piece plus one piece per blade, tight to the outline.
 static void TestRotors(void)
 {
     printf("rotor blades -> pieces (overfill %%, missed %%)\n");
@@ -172,44 +173,196 @@ static void TestRotors(void)
         const Coverage c = MeasureCoverage(&collider, points, count);
         printf("  %2d -> %2d  (%.2f, %.2f)\n", blades, collider.piece_count, 100.0f * c.overfill_area / c.outline_area,
                100.0f * c.missed_area / c.outline_area);
-        CHECK_CASE(collider.piece_count == blades, "rotor blades", blades);
+        CHECK_CASE(collider.piece_count == blades + 1, "rotor blades", blades);
         CheckPieces(&collider, points, count, "rotor blades", blades);
-        // A blade's hub sliver is taken into the blade at up to POLYGON_WEDGE_SLIVER_OVERFILL (3 - 7.3% of a blade, the notch
-        // between two blades near the hub), so the union is a little over the outline's area, and covers all of it.
-        CHECK_CASE(c.overfill_area <= 0.08f * c.outline_area, "rotor overfill", blades);
+        // Exact pieces: the hub notches between blades stay open (the wedge fit took them in at 3 - 7.3% overfill).
+        CHECK_CASE(c.overfill_area <= 0.002f * c.outline_area, "rotor overfill", blades);
         CHECK_CASE(c.missed_area <= 0.005f * c.outline_area, "rotor missed", blades);
         ClearLArray(&outline);
     }
 }
-// Gears of 3..21 teeth: one piece per tooth while the cap allows, else the one hull.
+// Whether segments ab and cd cross (proper crossing; shared endpoints are not tested by the caller).
+static bool SegmentsCross(Vector2d a, Vector2d b, Vector2d c, Vector2d d)
+{
+    const float d1 = ((b.x - a.x) * (c.y - a.y)) - ((b.y - a.y) * (c.x - a.x));
+    const float d2 = ((b.x - a.x) * (d.y - a.y)) - ((b.y - a.y) * (d.x - a.x));
+    const float d3 = ((d.x - c.x) * (a.y - c.y)) - ((d.y - c.y) * (a.x - c.x));
+    const float d4 = ((d.x - c.x) * (b.y - c.y)) - ((d.y - c.y) * (b.x - c.x));
+    return ((d1 > 0.0f) != (d2 > 0.0f)) && ((d3 > 0.0f) != (d4 > 0.0f));
+}
+// Angle (radians, 0 .. 2 pi) of p about the centre.
+static float AngleAbout(Vector2d centre, Vector2d p)
+{
+    float angle = atan2f(p.y - centre.y, p.x - centre.x);
+    return angle < 0.0f ? angle + (2.0f * PI) : angle;
+}
+// Angle of the point where the edge a -> b crosses the circle of the given radius about the centre (bisection on the
+// edge, whose distance from the centre changes monotonically across a tooth flank).
+static float AngleAtRadius(Vector2d centre, Vector2d a, Vector2d b, float radius)
+{
+    const bool a_inside = hypotf(a.x - centre.x, a.y - centre.y) < radius;
+    float low = 0.0f, high = 1.0f;
+    for (int i = 0; i < 40; i++)
+    {
+        const float mid = 0.5f * (low + high);
+        const Vector2d p = {a.x + (mid * (b.x - a.x)), a.y + (mid * (b.y - a.y))};
+        const bool inside = hypotf(p.x - centre.x, p.y - centre.y) < radius;
+        if (inside == a_inside)
+        {
+            low = mid;
+        }
+        else
+        {
+            high = mid;
+        }
+    }
+    const float t = 0.5f * (low + high);
+    return AngleAbout(centre, (Vector2d){a.x + (t * (b.x - a.x)), a.y + (t * (b.y - a.y))});
+}
+// Gear outlines of 3..16 teeth (tip radius 1): counter-clockwise, simple, root / pitch / tip radii from the module
+// proportions, a root land between teeth,
+// tooth and gap equal on the pitch circle, and flanks at the pressure angle from the radial line where they cross it.
+static void TestGearOutline(void)
+{
+    printf("gear outline: teeth -> area, tooth / gap at the pitch circle (deg), flank angle (deg)\n");
+    for (int teeth = GEAR_MIN_TEETH; teeth <= MAX_SHAPE_VERTICES / GEAR_POINTS_PER_TOOTH; teeth++)
+    {
+        // The circles the outline is built on (geometry.h): module from the tip radius 1, then pitch and root.
+        const float module = 1.0f / ((0.5f * (float)teeth) + GEAR_ADDENDUM_MODULES);
+        const float pitch_radius = 0.5f * module * (float)teeth;
+        const float root_radius = pitch_radius - (module * GEAR_DEDENDUM_MODULES);
+        LArray outline = CreateVertices_Gear(teeth, 1.0f, 1.0f);
+        const Vector2d *p = (const Vector2d *)outline.items;
+        const int count = (int)outline.count;
+        CHECK_CASE(count == teeth * GEAR_POINTS_PER_TOOTH, "gear point count", teeth);
+        CHECK_CASE(Polygon_SignedArea(p, count) > 0.0f, "gear counter-clockwise", teeth);
+        // Simple: no two non-adjacent edges cross.
+        bool simple = true;
+        for (int i = 0; i < count; i++)
+        {
+            for (int j = i + 2; j < count; j++)
+            {
+                if (i == 0 && j == count - 1)
+                {
+                    continue; // Adjacent round the ring
+                }
+                simple = simple && !SegmentsCross(p[i], p[(i + 1) % count], p[j], p[(j + 1) % count]);
+            }
+        }
+        CHECK_CASE(simple, "gear simple", teeth);
+        // The outline is centred on its extents; the mean of the points is the rotation centre (n-fold symmetry).
+        Vector2d centre = {0.0f, 0.0f};
+        for (int i = 0; i < count; i++)
+        {
+            centre.x += p[i].x / (float)count;
+            centre.y += p[i].y / (float)count;
+        }
+        float worst_flank = 0.0f, worst_width = 0.0f;
+        float tooth_deg = 0.0f, gap_deg = 0.0f, flank_deg = 0.0f, land_radius = 0.0f;
+        float land_deg = 0.0f, clearance = 0.0f; // Land width and tip clearance, in modules
+        for (int k = 0; k < teeth; k++)
+        {
+            const Vector2d root_a = p[(k * 4)], tip_a = p[(k * 4) + 1], tip_b = p[(k * 4) + 2], root_b = p[(k * 4) + 3];
+            const Vector2d next_root = p[((k + 1) % teeth) * 4];
+            // Radii: tips on the tip circle; both root corners on one circle, the dedendum circle unless the land was
+            // raised to keep its minimum width (few teeth).
+            land_radius = hypotf(root_a.x - centre.x, root_a.y - centre.y);
+            CHECK_CASE(land_radius > root_radius - 1e-4f &&
+                           fabsf(hypotf(root_b.x - centre.x, root_b.y - centre.y) - land_radius) < 1e-4f &&
+                           fabsf(hypotf(tip_a.x - centre.x, tip_a.y - centre.y) - 1.0f) < 1e-4f &&
+                           fabsf(hypotf(tip_b.x - centre.x, tip_b.y - centre.y) - 1.0f) < 1e-4f,
+                       "gear radii", teeth);
+            // Flank order: each flank runs from its root corner through the pitch circle to its tip corner, so the
+            // root corners are angularly wider than the tips (a trapezoid narrowing outwards).
+            const float axis_angle = AngleAbout(centre, (Vector2d){0.5f * (tip_a.x + tip_b.x), 0.5f * (tip_a.y + tip_b.y)});
+            float root_offset = AngleAbout(centre, root_b) - axis_angle;
+            float tip_offset = AngleAbout(centre, tip_b) - axis_angle;
+            root_offset += root_offset < -PI ? 2.0f * PI : (root_offset > PI ? -2.0f * PI : 0.0f);
+            tip_offset += tip_offset < -PI ? 2.0f * PI : (tip_offset > PI ? -2.0f * PI : 0.0f);
+            const float step = 2.0f * PI / (float)teeth;
+            CHECK_CASE(tip_offset > 0.0f && tip_offset < 0.25f * step && root_offset > 0.25f * step &&
+                           root_offset < 0.5f * step,
+                       "gear trapezoid tooth", teeth);
+            // Root land: a flat edge between this tooth's last root point and the next tooth's first, at least the
+            // minimum land width.
+            const float land_width = hypotf(next_root.x - root_b.x, next_root.y - root_b.y);
+            const float clearance_radius =
+                pitch_radius - (module * (GEAR_ADDENDUM_MODULES + GEAR_MIN_CLEARANCE_MODULES));
+            const bool at_clearance = fabsf(land_radius - clearance_radius) < 1e-4f;
+            CHECK_CASE(land_width > (module * GEAR_MIN_ROOT_LAND_MODULES) - 1e-4f, "gear root land", teeth);
+            land_deg = land_width / module;
+            // Root clearance: a mating gear of the same module, its pitch circle on this one's, reaches one addendum
+            // inside this pitch circle; the land (its midpoint is its nearest point to the centre) lies deeper.
+            const Vector2d land_middle = {0.5f * (root_b.x + next_root.x) - centre.x, 0.5f * (root_b.y + next_root.y) - centre.y};
+            clearance = (pitch_radius - (module * GEAR_ADDENDUM_MODULES) - hypotf(land_middle.x, land_middle.y)) / module;
+            CHECK_CASE(clearance >= GEAR_MIN_CLEARANCE_MODULES - 1e-3f, "gear root clearance", teeth);
+            // Tooth and gap arcs where the flanks cross the pitch circle.
+            const float rise = AngleAtRadius(centre, root_a, tip_a, pitch_radius);
+            const float fall = AngleAtRadius(centre, tip_b, root_b, pitch_radius);
+            const float next_rise = AngleAtRadius(centre, next_root, p[(((k + 1) % teeth) * 4) + 1], pitch_radius);
+            float tooth = fall - rise, gap = next_rise - fall;
+            tooth += tooth < 0.0f ? 2.0f * PI : 0.0f;
+            gap += gap < 0.0f ? 2.0f * PI : 0.0f;
+            worst_width = fmaxf(worst_width, fabsf(tooth - gap));
+            tooth_deg = tooth * (180.0f / PI);
+            gap_deg = gap * (180.0f / PI);
+            // Flank lean from the radial line through the point where the rising flank crosses the pitch circle.
+            const Vector2d radial = {cosf(rise), sinf(rise)};
+            const Vector2d flank = {tip_a.x - root_a.x, tip_a.y - root_a.y};
+            const float cosine = ((radial.x * flank.x) + (radial.y * flank.y)) / hypotf(flank.x, flank.y);
+            flank_deg = acosf(cosine) * (180.0f / PI);
+            // 20 degrees, except where the land sits on the minimum-clearance circle with 20 degree flanks too close
+            // together there (3, 4 teeth): steeper, never shallower.
+            worst_flank = fmaxf(worst_flank, at_clearance ? fmaxf(flank_deg - GEAR_PRESSURE_ANGLE_DEGREES, 0.0f)
+                                                          : fabsf(flank_deg - GEAR_PRESSURE_ANGLE_DEGREES));
+        }
+        printf("  %2d -> %.3f, %.3f / %.3f, %.2f  (module %.3f, pitch %.3f, root land %.3f: %.2f m wide, %.2f m "
+               "clearance)\n",
+               teeth, Polygon_SignedArea(p, count), tooth_deg, gap_deg, flank_deg, module, pitch_radius, land_radius,
+               land_deg, clearance);
+        CHECK_CASE(worst_width < 1e-3f, "gear tooth equals gap at pitch circle", teeth);
+        CHECK_CASE(worst_flank < 0.1f, "gear pressure angle", teeth);
+        ClearLArray(&outline);
+    }
+}
+// Gears of 3..16 teeth: hub + one piece per tooth (teeth + 1 pieces) while the piece cap allows (3..15), else the
+// convex hull (16).
 static void TestGears(void)
 {
     printf("gear teeth -> pieces (overfill %%, missed %%)\n");
-    for (int teeth = 3; teeth <= 21; teeth++)
+    for (int teeth = GEAR_MIN_TEETH; teeth <= MAX_SHAPE_VERTICES / GEAR_POINTS_PER_TOOTH; teeth++)
     {
         LArray outline = CreateVertices_Gear(teeth, 0.5f, 0.5f);
         const Vector2d *points = (const Vector2d *)outline.items;
         const int count = (int)outline.count;
         Collider2d collider = Fit(points, count);
         const Coverage c = MeasureCoverage(&collider, points, count);
-        printf("  %2d -> %2d  (%.2f, %.2f)\n", teeth, collider.piece_count, 100.0f * c.overfill_area / c.outline_area,
-               100.0f * c.missed_area / c.outline_area);
+        // The two decompositions' own piece counts with no cap, to show which one the fit took.
+        int sizes[MAX_SHAPE_VERTICES];
+        int indices[3 * MAX_SHAPE_VERTICES];
+        const int exact = Polygon_ConvexDecompose(points, count, MAX_SHAPE_VERTICES, sizes, indices);
+        const int wedges = Polygon_ConvexDecomposeFromCentre(points, count, ZERO_VECTOR_2D, MAX_SHAPE_VERTICES, sizes,
+                                                             indices);
+        printf("  %2d -> %2d  (%.2f, %.2f)  [exact %d, centre wedges %d]\n", teeth, collider.piece_count,
+               100.0f * c.overfill_area / c.outline_area, 100.0f * c.missed_area / c.outline_area, exact, wedges);
         CheckPieces(&collider, points, count, "gear teeth", teeth);
-        if (teeth <= COLLIDER2D_MAX_PIECES)
+        if (teeth + 1 <= COLLIDER2D_MAX_PIECES)
         {
-            CHECK_CASE(collider.piece_count == teeth, "gear pieces", teeth);
-            CHECK_CASE(fabsf(c.union_area - c.outline_area) <= 0.02f * c.outline_area, "gear area", teeth);
-            CHECK_CASE(c.missed_area <= 0.005f * c.outline_area, "gear missed", teeth);
+            // Hub (the root lands, one convex polygon) plus one piece per tooth, exactly the outline.
+            CHECK_CASE(collider.piece_count == teeth + 1, "gear pieces", teeth);
+            CHECK_CASE(c.overfill_area <= 0.002f * c.outline_area, "gear overfill", teeth);
+            CHECK_CASE(c.missed_area <= 0.002f * c.outline_area, "gear missed", teeth);
         }
         else
         {
-            CHECK_CASE(collider.piece_count == 1, "gear hull", teeth); // Too many pieces: the hull
+            // Hub + teeth is over the cap (16 teeth: 17 pieces) and the centre wedges of a tooth and its root land
+            // overfill more than 2% (32 wedges), so the fit is the outline's convex hull.
+            CHECK_CASE(collider.piece_count == 1, "gear hull", teeth);
             CHECK_CASE(c.missed_area <= 0.005f * c.outline_area, "gear hull missed", teeth);
         }
         ClearLArray(&outline);
     }
-}
-// Fit and check an ordinary convex outline: one piece covering it exactly.
+}// Fit and check an ordinary convex outline: one piece covering it exactly.
 static void CheckConvexShape(const char *label, const Vector2d *points, int count)
 {
     Collider2d collider = Fit(points, count);
@@ -384,15 +537,16 @@ static void TestSaveLoad(int teeth, bool rotor)
     printf("sizeof Piece2d %zu, Collider2d %zu (max %d pieces, %d points)\n", sizeof(Piece2d), sizeof(Collider2d),
            COLLIDER2D_MAX_PIECES, COLLIDER2D_MAX_POINTS);
     TestRotors();
+    TestGearOutline();
     TestGears();
     TestPrefabShapes();
     TestConcaveShapes();
     TestWedgeContract();
     printf("save and load\n");
-    TestSaveLoad(16, false); // 16 pieces (over the old cap of 8)
-    TestSaveLoad(12, false); // 12 pieces (the shipped gear prefab)
-    TestSaveLoad(8, true);   // 8 pieces (the old cap)
-    TestSaveLoad(3, true);   // 3 pieces
+    TestSaveLoad(15, false); // 16 pieces (over the old cap of 8)
+    TestSaveLoad(11, false); // 12 pieces
+    TestSaveLoad(7, true);   // 8 pieces (the old cap)
+    TestSaveLoad(2, true);   // 3 pieces
     if (s_failures == 0)
     {
         printf("collider2d fit: all checks passed\n");

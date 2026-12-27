@@ -10,9 +10,9 @@ static bool ValidateGearParams(const Body2dParams *params)
         return false;
     }
 
-    // Gear geometry (CreateVertices_Gear) emits points_per_tooth=3 vertices per tooth, so the
+    // Gear geometry (CreateVertices_Gear) emits GEAR_POINTS_PER_TOOTH (4) vertices per tooth, so the
     // base body's vertice_count is the TOOTH count and must match that function's accepted
-    // range: at least GEAR_MIN_TEETH, at most MAX_SHAPE_VERTICES/3 (the vertex-budget cap).
+    // range: at least GEAR_MIN_TEETH, at most MAX_SHAPE_VERTICES/GEAR_POINTS_PER_TOOTH (the vertex-budget cap).
     if (params->vertice_count < GEAR_MIN_TEETH ||
         params->vertice_count > MAX_SHAPE_VERTICES / GEAR_POINTS_PER_TOOTH)
     {

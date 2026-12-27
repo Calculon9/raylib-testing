@@ -16,11 +16,35 @@ GEOMETRY MODULE
                                // allow higher gear tooth counts (teeth * GEAR_POINTS_PER_TOOTH).
 
 // Gear geometry contract (shared by CreateVertices_Gear and gear entity validation).
-// A gear outline emits GEAR_POINTS_PER_TOOTH vertices per tooth, so the maximum tooth
-// count is MAX_SHAPE_VERTICES / GEAR_POINTS_PER_TOOTH.
-#define GEAR_POINTS_PER_TOOTH 3
+// A gear outline emits GEAR_POINTS_PER_TOOTH vertices per tooth (root, tip, tip, root: a
+// trapezoid tooth with a flat root land between neighbours), so the maximum tooth count is
+// MAX_SHAPE_VERTICES / GEAR_POINTS_PER_TOOTH (16).
+#define GEAR_POINTS_PER_TOOTH 4
 #define GEAR_MIN_TEETH 3
-//----------------------------------------------------------------------------------
+// Tooth proportions in MODULES, the standard gear unit: module m = 2 * pitch radius / teeth, so
+// the circular pitch (tooth + gap along the pitch circle) is pi * m. The proportions are the 20
+// degree STUB tooth (addendum 0.8 m, dedendum 1.0 m): full-depth teeth (1.0 m / 1.25 m) leave no
+// room for a root land under a mating tip below 6 teeth (stub teeth: below 5). The body's size stays the TIP radius
+// (width / 2, height / 2, as before), which fixes the drawn module for a tooth count:
+//   tip radius   = m * (teeth / 2 + GEAR_ADDENDUM_MODULES)   ->  m = tip / (teeth / 2 + 0.8)
+//   pitch radius = m * teeth / 2                             ->  tip * teeth / (teeth + 1.6)
+//   root radius  = pitch - m * GEAR_DEDENDUM_MODULES         ->  tip * (teeth - 2) / (teeth + 1.6)
+// e.g. 12 teeth: module 0.147, pitch 0.882, root 0.735 tip radii; 16 teeth: 0.114, 0.909, 0.795.
+// Gears drawn with the same module (sizes in the ratio teeth + 1.6) have identical teeth, and a
+// mating tip (0.8 m out) stops GEAR_CLEARANCE_MODULES short of the root land (1.0 m in).
+// Flanks are straight, crossing the pitch circle at the pressure angle from the radial line there,
+// and tooth and gap are equal arcs on the pitch circle. With few teeth the two flanks of a gap
+// close in before the root circle, so the land is raised to stay GEAR_MIN_ROOT_LAND_MODULES wide
+// (5 teeth), but never above GEAR_MIN_CLEARANCE_MODULES below a mating tip; where 20 degree flanks
+// would need it higher (3 and 4 teeth) the flanks are steepened instead (11.3 and 17.8 degrees).
+// GearComponent.module / pitch_radius (module * teeth / 2) are the authored meshing values; the
+// outline is sized by the body, not by them.
+#define GEAR_ADDENDUM_MODULES 0.8f        // Tip circle above the pitch circle
+#define GEAR_CLEARANCE_MODULES 0.2f       // Mating tip to root land, on the root circle
+#define GEAR_DEDENDUM_MODULES (GEAR_ADDENDUM_MODULES + GEAR_CLEARANCE_MODULES) // Root circle below the pitch circle
+#define GEAR_PRESSURE_ANGLE_DEGREES 20.0f // Flank lean from the radial line at the pitch circle (standard 20)
+#define GEAR_MIN_ROOT_LAND_MODULES 0.25f  // Narrowest flat gap bottom, where the clearance allows
+#define GEAR_MIN_CLEARANCE_MODULES 0.1f   // Least clearance kept when the land is raised//----------------------------------------------------------------------------------
 // Types and Structures Definition
 //----------------------------------------------------------------------------------
 // typedef struct {
@@ -104,8 +128,12 @@ int Polygon_Triangulate(const Vector2d *vertices, int vertex_count, int *out_ind
 // Whether a simple polygon is convex: every corner turns the same way (either winding; collinear corners are allowed).
 // Needs at least 3 vertices. Assumes the polygon does not cross itself.
 bool Polygon_IsConvex(const Vector2d *vertices, int vertex_count);
-// Split a simple polygon (up to MAX_SHAPE_VERTICES) into at most max_pieces convex pieces: ear clipping, then
-// Hertel-Mehlhorn merging of neighbouring triangles while their union stays convex. Piece k's corners are the vertex
+// Split a simple polygon (up to MAX_SHAPE_VERTICES) into at most max_pieces convex pieces, exactly (cut along interior
+// diagonals). Two methods run and the one with fewer pieces is kept (a tie keeps Hertel-Mehlhorn): Hertel-Mehlhorn
+// (ear clipping, then merging neighbouring triangles while their union stays convex) and the chain cut (repeatedly cut
+// off the run of corners between two neighbouring reflex corners when it is a convex piece holding no other corner,
+// then Hertel-Mehlhorn on what is left), which gives a toothed or bladed outline one hub piece plus one piece per tooth
+// or blade where the greedy triangle merge leaves about two pieces per tooth. Piece k's corners are the vertex
 // indices out_indices[start_k .. start_k + out_piece_sizes[k] - 1] (start_k = sum of the earlier sizes), wound like the
 // polygon. Capacities: out_piece_sizes >= max_pieces, out_indices >= vertex_count + 2 * (max_pieces - 1) (each cut
 // diagonal adds two corners). Returns the piece count, or 0 when the polygon is invalid or needs more than max_pieces.
@@ -114,15 +142,15 @@ int Polygon_ConvexDecompose(const Vector2d *vertices, int vertex_count, int max_
 // The corner index Polygon_ConvexDecomposeFromCentre writes for the centre point (which is not one of the polygon's corners).
 #define POLYGON_CENTRE_INDEX (-1)
 // Overfill tolerance of the centre-wedge decomposition: neighbouring wedges merge into one convex piece (their hull) when
-// the hull adds at most this fraction of the merged region's own area. 2% keeps the gaps of a toothed outline: the
-// hull of two neighbouring teeth of a 5-tooth gear already adds 2.1%.
+// the hull adds at most this fraction of the merged region's own area. 2% keeps two neighbouring teeth of a toothed
+// outline apart (their hull would fill the gap between them).
 #define POLYGON_WEDGE_OVERFILL 0.02f
 // A SLIVER is an end wedge of a run no larger than this fraction of the rest of the run (a rotor's hub wedge between two
 // blades is about 5% of a blade). A sliver may be taken in at the larger overfill POLYGON_WEDGE_SLIVER_OVERFILL, so a
 // blade stays one piece instead of leaving its hub sliver as a piece of its own. No 2% rule can do this: a blade piece
 // that covers any share of the hub notch (all of it, or half from each side) overfills 3.0% (2 blades) to 7.3%
-// (10 blades), while the blade alone is exact but leaves the notch uncovered. A gear's wedges are never slivers (its fit
-// is the same with or without this rule), so its teeth keep the strict tolerance.
+// (10 blades), while the blade alone is exact but leaves the notch uncovered. The 2D collider fit only uses the wedges
+// when the exact decomposition needs more pieces than its cap (a 16-tooth gear: hub + 16 teeth = 17).
 #define POLYGON_WEDGE_SLIVER_AREA 0.10f
 #define POLYGON_WEDGE_SLIVER_OVERFILL 0.10f
 // Split a polygon that is star-shaped from `centre` (every edge seen counter-clockwise from it, so the wedges

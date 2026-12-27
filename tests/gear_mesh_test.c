@@ -58,11 +58,11 @@ static Body2d MakeGear(EntityId id, int teeth, Vector2d position, bool is_driver
 }
 int main(void)
 {
-    // Body 1 drives (12 teeth, 2 rad/s); body 2 (18 teeth) sits where the teeth reach into each other (tip radii sum to
-    // 1.0, root radii to 0.78); body 3 (12 teeth) sits too far from both; body 4 is a plain body.
+    // Body 1 drives (12 teeth, 2 rad/s); body 2 (16 teeth) sits where the teeth reach into each other (tip radii sum to
+    // 1.0, root radii to 0.77, pitch radii to 0.90); body 3 (12 teeth) sits too far from both; body 4 is a plain body.
     Body2d bodies[TEST_BODIES];
     bodies[0] = MakeGear(1, 12, (Vector2d){0.0f, 0.0f}, true, 2.0f);
-    bodies[1] = MakeGear(2, 18, (Vector2d){0.9f, 0.0f}, false, 0.0f);
+    bodies[1] = MakeGear(2, 16, (Vector2d){0.9f, 0.0f}, false, 0.0f);
     bodies[2] = MakeGear(3, 12, (Vector2d){0.0f, 3.0f}, false, 0.5f);
     bodies[3] = (Body2d){.id = 4, .anchor_position = {0.5f, 0.0f}};
     World2d world;
@@ -74,8 +74,8 @@ int main(void)
     CHECK(GearSystem_AreMeshed(1, 2) && GearSystem_AreMeshed(2, 1));
     CHECK(!GearSystem_AreMeshed(1, 3) && !GearSystem_AreMeshed(3, 1) && !GearSystem_AreMeshed(2, 3));
     CHECK(!GearSystem_AreMeshed(1, 4) && !GearSystem_AreMeshed(4, 1));
-    // The driven gear turns the other way at the tooth ratio (12 / 18); the unmeshed one keeps its own spin.
-    CHECK(fabsf(bodies[1].angular_velocity - (-2.0f * 12.0f / 18.0f)) < 1e-5f);
+    // The driven gear turns the other way at the tooth ratio (12 / 16); the unmeshed one keeps its own spin.
+    CHECK(fabsf(bodies[1].angular_velocity - (-2.0f * 12.0f / 16.0f)) < 1e-5f);
     CHECK(s_gears[1].rotation_sign == -1);
     CHECK(fabsf(bodies[2].angular_velocity - 0.5f) < 1e-5f);
     // With no motor on the driver, nothing drives the train: the driven gear keeps whatever spin it had.
@@ -91,7 +91,7 @@ int main(void)
     // Restoring the motor's torque makes the gear the driver again.
     s_motors[0].max_torque = MOTOR_DEFAULT_MAX_TORQUE;
     GearSystem_Update(&world);
-    CHECK(fabsf(bodies[1].angular_velocity - (-2.0f * 12.0f / 18.0f)) < 1e-5f);
+    CHECK(fabsf(bodies[1].angular_velocity - (-2.0f * 12.0f / 16.0f)) < 1e-5f);
     // Hubs overlapping (centres closer than the summed root radii): jammed, not meshed, so they collide as bodies.
     bodies[1].anchor_position = (Vector2d){0.5f, 0.0f};
     GearSystem_Update(&world);
