@@ -304,3 +304,22 @@ broad phase's sweep did not gain from packing, integration and sleep cost about 
 pieces themselves wherever they are stored. A slimmer `Body3d` would still make whole-body copies (add, spawn, detach, undo
 snapshots) cheaper and is a reasonable clean-up for its own sake, but not a performance step. The broad phase's 0.08 ms is
 more likely `BodyReach` (a registry and grid lookup and a loop over the pieces, per body per step) and the two sorts.
+
+## 12. Simple colliders for tiny debris (step D): measured, not pursued
+
+The debris in the reported scene is small: of its 177 matter bodies, 108 have a cell box of 64 cells or fewer, all with
+0.02-unit cells. A temporary benchmark (since removed) dropped 48 such pieces (4 x 4 x 3 cells, two corners gone, 46 cells)
+onto each other for 300 steps, colliding them three ways, all with the cells' mass. Release:
+
+| Collider | ms a step (slowest) | Contacts at the end | Asleep |
+|---|---|---|---|
+| Their cells, as now (4 boxes each) | 0.134 (0.960) | 265 | 48 of 48 |
+| One box the size of the cells' box | 0.106 (1.544) | 252 | 48 of 48 |
+| One sphere of the cells' volume | 0.042 (0.157) | 48 | 0 of 48 |
+
+- A box is only about 1.3 times cheaper, short of the 3 times the plan asked for. Tiny debris already collides by only a
+  few boxes (the cells merge into about 4), so there is little left to save.
+- A sphere is cheaper only because the spheres roll apart and never come to rest (each ends with one contact, on the
+  floor, and none sleeps). That changes how debris behaves, so it is not a like-for-like saving.
+- Not pursued. The cost that remains with debris awake is spread over every step's phases rather than in one place, and
+  the next real gain is the parallel narrow phase (step C, which needs a thread pool).
