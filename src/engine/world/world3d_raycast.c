@@ -204,10 +204,8 @@ static bool RayHitsCells(const Body3d *body, const MatterGrid *grid, Ray3d ray, 
     const Basis3d axes = Quaternion_ToBasis(body->orientation);
     const Vector3d from_body = VectorDiff_3d(ray.origin, body->position);
     // Projecting onto the orthonormal axes turns both vectors without scaling them, so t keeps its meaning.
-    const Vector3d origin = {VectorDot_3d(from_body, axes.basis_u), VectorDot_3d(from_body, axes.basis_v),
-                             VectorDot_3d(from_body, axes.basis_w)};
-    const Vector3d direction = {VectorDot_3d(ray.direction, axes.basis_u), VectorDot_3d(ray.direction, axes.basis_v),
-                                VectorDot_3d(ray.direction, axes.basis_w)};
+    const Vector3d origin = Basis3d_TransposeMultiplyVector(axes, from_body);
+    const Vector3d direction = Basis3d_TransposeMultiplyVector(axes, ray.direction);
     return MatterGrid_RayCast(grid, origin, direction, INFINITY, out_t);
 }
 

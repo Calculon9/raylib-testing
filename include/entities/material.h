@@ -103,10 +103,6 @@ typedef enum MaterialSurface
 // covering slot wins. A returned slot may have no texture; the caller then draws the plain fill colour.
 const MaterialSlot *Material_SlotForSurface(const MaterialComponent *component, MaterialSurface surface, int wall_index);
 
-// Whether the component textures anything at all (some slot has a texture). Lets the renderer skip the material
-// path for a blank MATERIAL.
-bool Material_HasAnyTexture(const MaterialComponent *component);
-
 // Whether a slot changes how its surfaces look: it has a texture, or a colour (alpha above zero).
 bool MaterialSlot_HasLook(const MaterialSlot *slot);
 

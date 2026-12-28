@@ -3,7 +3,7 @@
 PIECE PICK MODULE (the 2D half of "which collider piece is under the pointer")
 *
 A 2D body is drawn through a 3x3 matrix (ResolveWorldToPixelMatrix) that maps its world's ground plane to the screen,
-raised by the body's height z (RaiseMatrix) and, under the tilted camera, extruded into walls. So a piece is picked where it
+raised by the body's height z (MatrixRaise_3x3) and, under the tilted camera, extruded into walls. So a piece is picked where it
 is DRAWN: its outline as a prism, from the body's base z up to z + the wall height, projected with those same matrices.
 Each face the pixel lies on gives a depth (the matrix's w, smaller = nearer) and the nearest piece wins, as a ray cast
 returns the first piece it enters. A 3D body's pieces are picked by World3d_RayCastPieces; Target_PickPieceAtPixel

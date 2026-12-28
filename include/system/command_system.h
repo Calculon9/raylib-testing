@@ -196,10 +196,6 @@ bool EnqueueMoveBody2d(EntityId entity_id, EntityId source_world_id,
 bool EnqueueAttachComponent(EntityId entity_id, const EntityComponent *component);
 // Enqueue detaching a component from an existing entity.
 bool EnqueueRemoveComponent(EntityId entity_id, EntityComponentType component_type);
-// Enqueue adding a body to the 3D world `world_id` (refused at drain time when the world is not 3D or the params are
-// invalid). False when the queue is full. A 2D body enters a 3D world through EnqueueMoveBody2d instead.
-bool EnqueueCreateBody3d(EntityId world_id, const Body3dParams *params);
-
 // Enqueue standing the catalogue body prefab `prefab_id` on the floor of the 3D world `world_id` at `floor_point` (dropped
 // at drain time when the world is not 3D or the prefab is gone). False for an invalid id or a full queue.
 bool EnqueueSpawnBodyPrefab(EntityId world_id, const char *prefab_id, Vector2d floor_point);

@@ -30,10 +30,6 @@ typedef enum PortalTeleportResult
     PORTAL_TELEPORT_QUEUED = 1
 } PortalTeleportResult;
 
-// Link two live portals (2D bodies or 3D bodies with a PortalComponent) so each endpoint resolves the other as
-// destination.
-bool PortalSystem_LinkPair(EntityId first_portal_id, EntityId second_portal_id);
-
 // Check the portal and entrant rules that are independent of world ownership: the entrant is a live object other
 // than the portal, is not itself a portal, is not on the portal's cooldown, and has one of the portal's entrant roles
 // (a 3D body's roles are its own flags, as an entity's are).

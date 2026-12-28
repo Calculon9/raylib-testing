@@ -17,7 +17,6 @@ and picking. Code that needs the entities or the bodies asks for the typed conta
 #include "common/common.h"
 #include "physics/physics.h"
 #include "math/coordinate_space.h"
-#include "events/events.h"
 #include "system/systems.h"
 #include "system/texture_registry.h" // TextureId (for TilePalette_TextureForType)
 #include "world/world_kind.h" // WorldKind (World.kind)

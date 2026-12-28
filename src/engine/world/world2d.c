@@ -246,7 +246,7 @@ static void RecoverEntitiesFromAbsentCells(World2d *world, CellOccupancy *occupa
 
         // Remove only the velocity component heading back towards the wall it came from.
         Vector2d to_wall = VectorDiff_2d(old_centre, entity->anchor_position);
-        float wall_dist = sqrtf(to_wall.x * to_wall.x + to_wall.y * to_wall.y);
+        float wall_dist = VectorMagnitude_2d(to_wall);
         if (wall_dist > 0.0f)
         {
             Vector2d n = {to_wall.x / wall_dist, to_wall.y / wall_dist};

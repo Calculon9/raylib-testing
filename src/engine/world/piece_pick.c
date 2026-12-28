@@ -12,16 +12,6 @@ PIECE PICK MODULE (implementation; see world/piece_pick.h)
 // A face nearer than this (the matrix's w) is on or behind the camera and cannot be hit.
 #define PIECE_PICK_MIN_DEPTH 0.0001f
 
-// `matrix` with every point raised by `height`: the translation column gains height * up_column (the same step as
-// RaiseMatrix in draw_extrusion.c, repeated here so this module needs no drawing code and can be tested without it).
-static Matrix3x3 RaisedMatrix(Matrix3x3 matrix, Vector3d up_column, float height)
-{
-    matrix.col3.x += up_column.x * height;
-    matrix.col3.y += up_column.y * height;
-    matrix.col3.z += up_column.z * height;
-    return matrix;
-}
-
 // Whether `pixel` is on the flat polygon `corners` drawn at `height` through `matrix` (a cap of the prism). The pixel is
 // taken back through the inverse of the raised matrix to the point of that plane under it, and tested against the
 // polygon there; the depth is that point's w. A homogeneous pixel (x, y, 1) maps back to (q, 1) / w, so w = 1 / z of the
@@ -29,7 +19,7 @@ static Matrix3x3 RaisedMatrix(Matrix3x3 matrix, Vector3d up_column, float height
 static bool HitsCap(const Vector2d *corners, int count, Matrix3x3 matrix, Vector3d up_column, float height,
                     Vector2d pixel, float *out_depth)
 {
-    const Matrix3x3 inverse = MatrixInvert_3x3(RaisedMatrix(matrix, up_column, height));
+    const Matrix3x3 inverse = MatrixInvert_3x3(MatrixRaise_3x3(matrix, up_column, height));
     const float x = (inverse.col1.x * pixel.x) + (inverse.col2.x * pixel.y) + inverse.col3.x;
     const float y = (inverse.col1.y * pixel.x) + (inverse.col2.y * pixel.y) + inverse.col3.y;
     const float z = (inverse.col1.z * pixel.x) + (inverse.col2.z * pixel.y) + inverse.col3.z;
@@ -93,8 +83,8 @@ bool PiecePick_HitsPrism(const Vector2d *corners, int count, Matrix3x3 matrix, V
     // The walls: only a body with height has them (the caller passes 0 where they are not drawn).
     if (wall_height > 0.0f)
     {
-        const Matrix3x3 bottom = RaisedMatrix(matrix, up_column, z);
-        const Matrix3x3 top = RaisedMatrix(matrix, up_column, z + wall_height);
+        const Matrix3x3 bottom = MatrixRaise_3x3(matrix, up_column, z);
+        const Matrix3x3 top = MatrixRaise_3x3(matrix, up_column, z + wall_height);
         for (int i = 0; i < count; i++)
         {
             if (HitsWall(corners[i], corners[(i + 1) % count], bottom, top, pixel, &depth) && depth < best)

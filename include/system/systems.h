@@ -135,19 +135,11 @@ void BindTextboxStable(UIElement *textbox, DataType type, void *address, int pre
 // panel owns the "which address now / selected / clear-when-none" policy. No-op on NULL textbox.
 void BindTextboxDynamic(UIElement *textbox, BindingValueType type, int precision,
                         BindingQueryFn query, BindingSinkFn write, int key);
-// Detach and free a textbox's binding and NULL the slot. No-op on NULL textbox or NULL binding.
-void ClearTextboxBinding(UIElement *textbox);
-void BindTextboxGroup(UIElement **textboxes, void **bindings, size_t count);
 void ClearTextbox(UIElement *textbox);
 void ClearAndUnbindTextbox(UIElement *textbox);
-void ClearAndUnbindTextboxGroup(UIElement **textboxes, size_t count);
 void WriteTextboxText(UIElement *textbox, const char *value);
-void WriteTextboxInt(UIElement *textbox, int value);
 void WriteTextboxFloat(UIElement *textbox, float value, int precision);
 void WriteTextboxVector(Vector2d value, UIElement *textbox);
-void WriteTextboxVectorPair(UIElement *textbox, Vector2d value);
-void WriteTextboxNumberIfUnfocused(UIElement *textbox, float value, int precision);
-void WriteTextboxVectorIfUnfocused(UIElement *textbox, Vector2d value);
 void RefreshTextboxFields(const TextboxField *fields, size_t count);
 
 //----------------------------------------------------------------------------------

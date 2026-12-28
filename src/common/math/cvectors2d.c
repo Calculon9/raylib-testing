@@ -241,6 +241,14 @@ Vector2d MatrixMultiply_3x3_Vector2d(Matrix3x3 A, Vector2d v)
     return result;
 }
 
+Matrix3x3 MatrixRaise_3x3(Matrix3x3 matrix, Vector3d up_column, float height)
+{
+    matrix.col3.x += up_column.x * height;
+    matrix.col3.y += up_column.y * height;
+    matrix.col3.z += up_column.z * height;
+    return matrix;
+}
+
 Matrix3x3 MatrixInvert_3x3(Matrix3x3 M)
 {
     float a = M.col1.x, b = M.col2.x, c = M.col3.x;

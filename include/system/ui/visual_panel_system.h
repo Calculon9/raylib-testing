@@ -15,7 +15,4 @@ void DrawVisualPanel(void);
 
 UIElement *GetVisualPanelRoot(void);
 
-// Get the panel system instance.
-struct ViewHostSystem *GetVisualPanelViewHost(void);
-
 #endif

@@ -661,7 +661,7 @@ static bool RestingPosesSame(const World3dRestingPair *entry, const Body3d *body
 static float TurnAngle(Quaternion3d from, Quaternion3d to)
 {
     const Quaternion3d turn = Quaternion_Multiply(to, Quaternion_Conjugate(from));
-    return 2.0f * sqrtf((turn.x * turn.x) + (turn.y * turn.y) + (turn.z * turn.z));
+    return 2.0f * sqrtf((turn.x * turn.x) + (turn.y * turn.y) + (turn.z * turn.z)); // The vector part's length
 }
 
 // An upper bound on how far any point of either body can have moved relative to the other since `entry` was detected:

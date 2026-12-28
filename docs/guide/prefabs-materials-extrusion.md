@@ -92,7 +92,7 @@ With Geometry Edit on, the selected solid also shows its full ring mesh as a cya
 
 `ExtrudedProfileHitTest` picks exactly the drawn shape (roof and front faces). Limits: there is no depth buffer, so two solids that interpenetrate overlap in draw order instead of cutting into each other; concave footprints can show a back wall through a front notch.
 
-The camera lifts a point with a `height column` (`Camera_GetHeightColumn` in view units, scaled per world by `ResolveWorldHeightColumn`): a point of height h projects from `M * (x, y, 1) + h * column` followed by the usual divide, so raising a whole ring is just adding `h * column` to the matrix's translation column (`RaiseMatrix`).
+The camera lifts a point with a `height column` (`Camera_GetHeightColumn` in view units, scaled per world by `ResolveWorldHeightColumn`): a point of height h projects from `M * (x, y, 1) + h * column` followed by the usual divide, so raising a whole ring is just adding `h * column` to the matrix's translation column (`MatrixRaise_3x3`).
 
 An entity with a textured sprite keeps drawing its sprite; extrusion applies to entities drawn as their polygon.
 

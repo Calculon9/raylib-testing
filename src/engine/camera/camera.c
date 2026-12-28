@@ -412,7 +412,7 @@ Vector2d Camera_Heading(const Camera2d *cam)
         return (Vector2d){0.0f, 1.0f};
     }
     Vector2d heading = {basis.v.x / det, -basis.u.x / det}; // Inverse * (0, -1): (-v.x * -1, u.x * -1) / det
-    float length = sqrtf((heading.x * heading.x) + (heading.y * heading.y));
+    float length = VectorMagnitude_2d(heading);
     return (Vector2d){heading.x / length, heading.y / length};
 }
 

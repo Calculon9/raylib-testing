@@ -63,10 +63,6 @@ void DrawTexturedPolygonInWorld(TextureId texture_id, const Vector2d *world_vert
 // A footprint polygon drawn as a solid under a tilted (projective) camera. `up_column` is the world's height column
 // (ResolveWorldHeightColumn); with it, a point lifted by h projects from  M*(x, y, 1) + h * up_column.
 
-// `matrix` with every point raised by `height` (world-local units): the translation column gains height * up_column.
-// Drawing the flat footprint with the raised matrix draws the ROOF.
-Matrix3x3 RaiseMatrix(Matrix3x3 matrix, Vector3d up_column, float height);
-
 // The up column to raise things with under `matrix`: the camera's `height_column` under a tilted (projective) camera, and
 // straight up the screen by one world unit's length in pixels under a flat top-down one (the Isaac-style view, where a
 // raised body is drawn above its shadow). Used to draw airborne bodies (z > 0) under either camera.

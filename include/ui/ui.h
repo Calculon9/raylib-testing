@@ -362,7 +362,6 @@ UIBox ResolveElementBox(UIElement *element, UIBox parent_box);
 const char *GetElementTypeName(UIElementType type);
 UIElement *GetLastChild(UIElement *e);
 void AddElementToTree(UIElement *element, UIElement *parent);
-UIElement *GetPreviousSibling(UIElement *element);
 UIElement *GetElementAt(UIElement *e, Vector2d pixel_coords);
 // Append one printf-formatted segment to a hint string, inserting a " | " separator when the
 // buffer already holds text. Output is bounded by `cap`: on overflow the tail is replaced with

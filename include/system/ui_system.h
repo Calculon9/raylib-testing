@@ -99,12 +99,9 @@ void UIState_ValidateSelectionSet(void);
 Body2d *UIState_GetSelectedBody2d(void);
 EntityId UIState_GetSelectedEntityId(void);
 void UIState_SetSelectedCell(Cell *cell, int cell_index);
-void UIState_ClearSelectedCell(void);
 Cell *UIState_GetSelectedCell(void);
-int UIState_GetSelectedCellIndex(void);
 int UIState_GetCellIndexForRef(TargetRef ref);     // Live dense index of any CELL ref (-1 if not a cell / unresolved).
 int UIState_GetCellOccupancyForRef(TargetRef ref); // Occupancy count of any CELL ref (0 if not a cell / unresolved).
-int UIState_GetSelectedCellOccupancy(void); // Entities listed in the selected cell's occupancy store entry (0 if none).
 
 // Central mixed SelectionSet operations. The set (TargetRef entries owned in G_UIState) is the
 // source of truth for multi-selection; the single-valued getters above mirror its primary member.
@@ -170,8 +167,6 @@ int  UIState_CycleActivePrefab(void);
 // editor's single enable gate reads it together with a non-NULL selection.
 // Report whether the geometry editor is currently active.
 bool UIState_IsGeometryEditActive(void);
-// Set the geometry-editor active state explicitly (independent of the active tool).
-void UIState_SetGeometryEditActive(bool active);
 // Flip the geometry-editor active state (driven by the toolbar toggle); returns the new state.
 bool UIState_ToggleGeometryEdit(void);
 //----------------------------------------------------------------------------------

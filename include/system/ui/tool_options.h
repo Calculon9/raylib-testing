@@ -26,8 +26,6 @@ typedef enum ToolOptionsSection
 // open on that button (a second right-click toggles it).
 void ToolOptions_Open(UIElement *anchor, ToolOptionsSection section);
 
-// True while the card is open, and whether `pixel` is over it (input there belongs to the UI).
-bool ToolOptions_IsOpen(void);
 bool ToolOptions_ContainsPixel(Vector2d pixel);
 
 // Per-frame input, before the UI's own: close on Esc or a press outside the card. Call from the UI update.

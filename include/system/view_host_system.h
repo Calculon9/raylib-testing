@@ -86,36 +86,11 @@ void ViewHostSystem_InitRoot(ViewHostSystem *panel);
 // Initialize the views array
 void ViewHostSystem_InitViews(ViewHostSystem *panel, size_t view_count);
 
-// Create a View struct with its container UIElement.
-// Independent of any panel; can be used standalone or registered with a panel later.
-View *View_Create(UIElement *parent, const UIPalette *palette, ViewType type);
-
 // Create a standard view container, allocate its View, register it, and return the panel-owned View.
 View *ViewHostSystem_CreateView(ViewHostSystem *panel, ViewType view_type);
 
-// Configure vertical scrollability for a view.
-void View_SetScrollableY(View *view, bool is_scrollable);
-
 // Configure horizontal scrollability for a view.
 void View_SetScrollableX(View *view, bool is_scrollable);
-
-// Set the horizontal scroll offset directly, clamped to [0, max_scroll_x].
-void View_SetScrollX(View *view, float scroll_x);
-
-// Scroll the view horizontally by a delta in local units, clamped to [0, max_scroll_x].
-void View_ScrollX(View *view, float delta);
-
-// Retrieve the current horizontal scroll offset.
-float View_GetScrollX(const View *view);
-
-// Set the vertical scroll offset directly, clamped to [0, max_scroll_y].
-void View_SetScrollY(View *view, float scroll_y);
-
-// Scroll the view vertically by a delta in local units, clamped to [0, max_scroll_y].
-void View_ScrollY(View *view, float delta);
-
-// Retrieve the current vertical scroll offset.
-float View_GetScrollY(const View *view);
 
 // Recompute content height, max scroll bounds, and clamp current scroll offset.
 void View_UpdateScrollBounds(View *view);

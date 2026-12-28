@@ -1220,34 +1220,6 @@ UIElement *GetLastChild(UIElement *e)
     return next_child;
 }
 
-UIElement *GetPreviousSibling(UIElement *e)
-{
-    if (!e)
-    {
-        return NULL;
-    }
-    UIElement *p = e->parent;
-    if (!p)
-    {
-        return NULL;
-    }
-
-    UIElement *prev_child = p->first_child;
-    UIElement *next_child = prev_child;
-    while (next_child && next_child != e)
-    {
-        prev_child = next_child;
-        next_child = next_child->next_sibling;
-    }
-
-    if (next_child != e)
-    {
-        return NULL;
-    }
-
-    return prev_child;
-}
-
 // Resolve boxes and distribute children after the subtree has been measured.
 // This needs to be called BEFORE the child's box is resolved, so that the child can use the parent's child_spacing to determine its position
 // Purpose: Distribute the children of a parent container according to its configured spacing rules. This function modifies the parent_offset of each child based on the parent's child_spacing settings.

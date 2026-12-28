@@ -129,18 +129,6 @@ const MaterialSlot *Material_SlotForSurface(const MaterialComponent *component, 
     return NULL;
 }
 
-bool Material_HasAnyTexture(const MaterialComponent *component)
-{
-    for (int i = 0; component && i < component->slot_count; i++)
-    {
-        if (component->slots[i].texture_id != INVALID_TEXTURE_ID)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 bool MaterialSlot_HasLook(const MaterialSlot *slot)
 {
     return slot && (slot->texture_id != INVALID_TEXTURE_ID || slot->colour.a > 0);

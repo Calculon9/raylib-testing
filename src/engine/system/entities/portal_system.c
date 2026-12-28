@@ -94,39 +94,6 @@ static void PortalSystem_TickCooldown(PortalComponent *portal)
     }
 }
 
-// Link two registered portal entities so each endpoint resolves the other as destination.
-bool PortalSystem_LinkPair(EntityId first_portal_id, EntityId second_portal_id)
-{
-    if (first_portal_id == INVALID_ENTITY_ID || second_portal_id == INVALID_ENTITY_ID || first_portal_id == second_portal_id)
-    {
-        return false;
-    }
-
-    PortalComponent *first_component = PortalSystem_LivePortal(first_portal_id);
-    PortalComponent *second_component = PortalSystem_LivePortal(second_portal_id);
-    if (!first_component || !second_component)
-    {
-        return false;
-    }
-
-    if ((first_component->portal_destination_id != INVALID_ENTITY_ID &&
-         first_component->portal_destination_id != second_portal_id) ||
-        (second_component->portal_destination_id != INVALID_ENTITY_ID &&
-         second_component->portal_destination_id != first_portal_id))
-    {
-        return false;
-    }
-
-    // Store the pair on the portal components and reset both cooldowns.
-    first_component->portal_destination_id = second_portal_id;
-    second_component->portal_destination_id = first_portal_id;
-    first_component->cooldown_entity_id = INVALID_ENTITY_ID;
-    second_component->cooldown_entity_id = INVALID_ENTITY_ID;
-    first_component->cooldown_frames_remaining = 0;
-    second_component->cooldown_frames_remaining = 0;
-    return true;
-}
-
 // Check the portal and entity rules.
 bool PortalSystem_IsEntityEligible(EntityId portal_id, EntityId entrant_id)
 {

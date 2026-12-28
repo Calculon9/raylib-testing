@@ -217,7 +217,7 @@ static Body2d *PickUprightSpriteAt(Universe *u, Vector2d pixel_coords)
             // An airborne entity is drawn raised by its z, so it is picked where it is drawn.
             Vector3d height_column = ResolveWorldHeightColumn(world, &u->camera);
             Matrix3x3 entity_to_pixel = (entity->z > 0.0f)
-                                            ? RaiseMatrix(world_to_pixel, HeightColumnForDrawing(world_to_pixel, height_column), entity->z)
+                                            ? MatrixRaise_3x3(world_to_pixel, HeightColumnForDrawing(world_to_pixel, height_column), entity->z)
                                             : world_to_pixel;
             const SpriteComponent *sprite = EntityRegistry_GetSprite(entity->id);
             bool has_sprite = SpriteComponent_HasTexture(sprite); // A textured sprite replaces the polygon (and any solid)
@@ -582,31 +582,6 @@ TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vect
     PointerPick pick;
     Target_PickWorldAtPixel(u, universe_point, pixel_coords, &pick);
     return Target_ResolveAtPick(u, pixel_coords, &pick);
-}
-// Resolve a universe-space point to the owning world and the dense cell index under it, IGNORING
-// presence: the pick's world and cell, so a carved (absent) cell is still addressable.
-bool Target_ResolveCellIndexAtPoint(const Universe *u, Vector2d universe_point, Vector2d pixel_coords,
-                                    EntityId *out_world_id, int *out_cell_index)
-{
-    if (!u)
-    {
-        return false;
-    }
-    PointerPick pick;
-    Target_PickWorldAtPixel(u, universe_point, pixel_coords, &pick);
-    if (pick.cell_index < 0)
-    {
-        return false; // Point missed the rectangle: no cell slot under it.
-    }
-    if (out_world_id)
-    {
-        *out_world_id = pick.world_id;
-    }
-    if (out_cell_index)
-    {
-        *out_cell_index = pick.cell_index;
-    }
-    return true;
 }
 // Resolve a cell-paint click (see header). Step 1 keeps the old inside-bounds behaviour exactly; step 2
 // finds which nested world would grow: scan from the top-most drawn world down, take the first whose grid

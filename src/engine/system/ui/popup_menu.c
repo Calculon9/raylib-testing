@@ -536,11 +536,6 @@ UIElement *GetPopupMenuRoot(void)
     return popup_menu ? popup_menu->root : NULL;
 }
 
-ViewHostSystem *GetPopupMenuViewHost(void)
-{
-    return popup_menu;
-}
-
 // Destroy the popup panel and clear its cached UI references.
 void DestroyPopupMenu(void)
 {

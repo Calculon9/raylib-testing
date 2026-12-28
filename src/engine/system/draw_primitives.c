@@ -636,6 +636,6 @@ bool GetUprightSpriteScreenRect(Vector2d ground_position, Vector2d world_size, M
     return true;
 }
 
-// The extruded-polygon renderer (RaiseMatrix to ExtrudedProfileHitTest, DrawPolygonOutline and AddEmissiveMask)
+// The extruded-polygon renderer (MatrixRaise_3x3 to ExtrudedProfileHitTest, DrawPolygonOutline and AddEmissiveMask)
 // lives in system/draw_extrusion.c.
 

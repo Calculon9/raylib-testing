@@ -14,19 +14,6 @@ static Basis3d DiagonalBasis(Vector3d d)
     return (Basis3d){{d.x, 0.0f, 0.0f}, {0.0f, d.y, 0.0f}, {0.0f, 0.0f, d.z}};
 }
 
-// The sum of two 3x3 matrices.
-static Basis3d BasisSum(Basis3d a, Basis3d b)
-{
-    return (Basis3d){VectorSum_3d(a.basis_u, b.basis_u), VectorSum_3d(a.basis_v, b.basis_v),
-                     VectorSum_3d(a.basis_w, b.basis_w)};
-}
-
-// A 3x3 matrix scaled by s.
-static Basis3d BasisScale(Basis3d a, float s)
-{
-    return (Basis3d){VectorScale_3d(a.basis_u, s), VectorScale_3d(a.basis_v, s), VectorScale_3d(a.basis_w, s)};
-}
-
 // The parallel-axis term of a unit mass at offset d from the centre: |d|^2 E - d d^T (columns are basis_u, v, w).
 static Basis3d ParallelAxisTerm(Vector3d d)
 {
@@ -258,7 +245,7 @@ static bool MakeBody(const Body3dParams *params, Body3d *out, Vector3d *out_cent
         const Basis3d r = Quaternion_ToBasis(piece->orientation);
         const Basis3d own = Basis3d_Multiply(Basis3d_Multiply(r, unit_inertia[i]), Basis3d_Transpose(r));
         const float piece_mass = m * (volume[i] / total_volume);
-        inertia = BasisSum(inertia, BasisScale(BasisSum(own, ParallelAxisTerm(piece->offset)), piece_mass));
+        inertia = Basis3d_Sum(inertia, Basis3d_Scale(Basis3d_Sum(own, ParallelAxisTerm(piece->offset)), piece_mass));
     }
 
     body.position = params->position;
@@ -570,8 +557,7 @@ void Body3d_BoundsCorners(const Body3d *body, Vector3d out_corners[8])
 bool Body3d_PieceContains(const Body3dPiece *piece, Vector3d point)
 {
     // The point in the piece's own axes.
-    const Vector3d local = Quaternion_RotateVector(Quaternion_Conjugate(piece->orientation),
-                                                   VectorDiff_3d(point, piece->offset));
+    const Vector3d local = Quaternion_RotateVectorInverse(piece->orientation, VectorDiff_3d(point, piece->offset));
     const Vector3d h = piece->half_extents;
     switch (piece->shape)
     {
@@ -621,7 +607,7 @@ bool Body3d_PieceContains(const Body3dPiece *piece, Vector3d point)
 Vector3d Body3d_CentreShift(const Body3dParams *params, const Body3d *made)
 {
     // The body moved by the shift in the world; turned back through its orientation that is the shift in its axes.
-    return Quaternion_RotateVector(Quaternion_Conjugate(made->orientation), VectorDiff_3d(made->position, params->position));
+    return Quaternion_RotateVectorInverse(made->orientation, VectorDiff_3d(made->position, params->position));
 }
 
 bool Body3d_ScaleParams(Body3dParams *params, Vector3d scale)
@@ -710,19 +696,6 @@ Vector3d Body3d_PointVelocity(const Body3d *body, Vector3d point)
 {
     Vector3d arm = VectorDiff_3d(point, body->position);
     return VectorSum_3d(body->linear_velocity, VectorCross_3d(body->angular_velocity, arm));
-}
-
-void Body3d_ApplyImpulse(Body3d *body, Vector3d impulse, Vector3d point, const Basis3d *world_inv_inertia)
-{
-    if (body->inv_mass <= 0.0f)
-    {
-        return;
-    }
-    // Linear: dv = J / m. Angular: dw = I^-1 (r x J).
-    Vector3d arm = VectorDiff_3d(point, body->position);
-    body->linear_velocity = VectorSum_3d(body->linear_velocity, VectorScale_3d(impulse, body->inv_mass));
-    body->angular_velocity =
-        VectorSum_3d(body->angular_velocity, Basis3d_MultiplyVector(*world_inv_inertia, VectorCross_3d(arm, impulse)));
 }
 
 void Body3d_Wake(Body3d *body)

@@ -212,7 +212,7 @@ void MeshComponent_PlacePiece(const MeshComponent *component, const MeshSegmentP
     // The mesh point under the piece's centre, in the file's axes at rest: undo the offset, the scale and the turn.
     const Vector3d unscaled = {(rest_offset.x - component->offset.x) / scale.x, (rest_offset.y - component->offset.y) / scale.y,
                                (rest_offset.z - component->offset.z) / scale.z};
-    const Vector3d file_point = Quaternion_RotateVector(Quaternion_Conjugate(file_to_body), unscaled);
+    const Vector3d file_point = Quaternion_RotateVectorInverse(file_to_body, unscaled);
     // Posed by the segment, then back into the body as the mesh is drawn (turned, scaled, offset).
     const Vector3d posed = VectorSum_3d(Quaternion_RotateVector(pose->rotation, file_point), pose->translation);
     const Vector3d turned = MeshComponent_FileToBody(component, posed);

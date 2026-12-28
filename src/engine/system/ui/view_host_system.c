@@ -294,59 +294,6 @@ void ViewHostSystem_InitViews(ViewHostSystem *panel, size_t view_count)
     panel->views = MakeLArray(view_count, sizeof(View *));
 }
 
-// Create a View struct with its container UIElement.
-// The View is independent of any panel system.
-View *View_Create(UIElement *parent, const UIPalette *palette, ViewType type)
-{
-    if (!parent)
-    {
-        return NULL;
-    }
-
-    if (!palette)
-    {
-        palette = UIPalette_GetActive();
-    }
-
-    // Create container UIElement
-    UIElement *container = CreateUIContainer(
-        parent,
-        ui_fill_container_size,
-        (Offset){{0, 0}, OFFSET_FIXED},
-        ui_host_padding,          // root 5 + 1 = 6 px panel inset
-        palette,
-        UI_PALETTE_SURFACE_PANEL, // dark panel background, no border
-        ui_view_stack_spacing,    // 6 px between top-level sections
-        false,  // Not draggable
-        true    // Enabled by default
-    );
-
-    if (!container)
-    {
-        return NULL;
-    }
-
-    // Create View struct wrapping the container
-    View *view = AllocateBytes(sizeof(View));
-    if (!view)
-    {
-        return NULL;
-    }
-
-    view->container = container;
-    view->type = type;
-    view->scroll_x = 0.0f;
-    view->max_scroll_x = 0.0f;
-    view->content_width = 0.0f;
-    view->scroll_y = 0.0f;
-    view->max_scroll_y = 0.0f;
-    view->content_height = 0.0f;
-    view->is_scrollable_x = false;
-    view->is_scrollable_y = false;
-
-    return view;
-}
-
 // Create a visible standard View surface and register it with the panel.
 View *ViewHostSystem_CreateView(ViewHostSystem *panel, ViewType view_type)
 {
@@ -414,29 +361,6 @@ void View_SetScrollableX(View *view, bool is_scrollable)
     }
 }
 
-// Configure vertical scrollability for a view container.
-void View_SetScrollableY(View *view, bool is_scrollable)
-{
-    if (!view)
-    {
-        return;
-    }
-
-    view->is_scrollable_y = is_scrollable;
-    if (view->container)
-    {
-        view->container->is_scrollable_y = is_scrollable;
-    }
-    if (!is_scrollable)
-    {
-        view->scroll_y = 0.0f;
-        if (view->container)
-        {
-            view->container->scroll_offset.y = 0.0f;
-        }
-    }
-}
-
 // Recompute content height, max scroll bounds, and clamp current scroll offset.
 void View_UpdateScrollBounds(View *view)
 {
@@ -477,82 +401,6 @@ void View_UpdateScrollBounds(View *view)
 
     view->container->scroll_offset.x = view->scroll_x;
     view->container->scroll_offset.y = view->scroll_y;
-}
-
-// Set the horizontal scroll offset directly, clamped to [0, max_scroll_x].
-void View_SetScrollX(View *view, float scroll_x)
-{
-    if (!view)
-    {
-        return;
-    }
-
-    view->scroll_x = scroll_x;
-    if (view->container)
-    {
-        view->container->scroll_offset.x = scroll_x;
-    }
-    View_UpdateScrollBounds(view);
-}
-
-// Scroll the view horizontally by a delta in local units, clamped to [0, max_scroll_x].
-void View_ScrollX(View *view, float delta)
-{
-    if (!view)
-    {
-        return;
-    }
-
-    view->scroll_x += delta;
-    if (view->container)
-    {
-        view->container->scroll_offset.x = view->scroll_x;
-    }
-    View_UpdateScrollBounds(view);
-}
-
-// Retrieve the current horizontal scroll offset.
-float View_GetScrollX(const View *view)
-{
-    return view ? view->scroll_x : 0.0f;
-}
-
-// Set the vertical scroll offset directly, clamped to [0, max_scroll_y].
-void View_SetScrollY(View *view, float scroll_y)
-{
-    if (!view)
-    {
-        return;
-    }
-
-    view->scroll_y = scroll_y;
-    if (view->container)
-    {
-        view->container->scroll_offset.y = scroll_y;
-    }
-    View_UpdateScrollBounds(view);
-}
-
-// Scroll the view vertically by a delta in local units, clamped to [0, max_scroll_y].
-void View_ScrollY(View *view, float delta)
-{
-    if (!view)
-    {
-        return;
-    }
-
-    view->scroll_y += delta;
-    if (view->container)
-    {
-        view->container->scroll_offset.y = view->scroll_y;
-    }
-    View_UpdateScrollBounds(view);
-}
-
-// Retrieve the current vertical scroll offset.
-float View_GetScrollY(const View *view)
-{
-    return view ? view->scroll_y : 0.0f;
 }
 
 // Retrieve the currently active view in a panel system (the first enabled view container).

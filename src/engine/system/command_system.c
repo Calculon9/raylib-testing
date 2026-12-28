@@ -985,17 +985,6 @@ void ProcessCommandQueue(void)
     }
 }
 
-// Enqueue adding a body to a 3D world (validated at drain time).
-bool EnqueueCreateBody3d(EntityId world_id, const Body3dParams *params)
-{
-    if (world_id == INVALID_ENTITY_ID || !params)
-    {
-        return false;
-    }
-    CreateBody3dCommand payload = {.world_id = world_id, .params = *params};
-    return EnqueueCommandWithQueueLog(CMD_CREATE_BODY3D, &payload, sizeof(payload), "CMD_CREATE_BODY3D");
-}
-
 // Enqueue placing a 3D body and setting its motion.
 bool EnqueueMoveBody3d(const MoveBody3dCommand *move)
 {

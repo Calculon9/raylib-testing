@@ -30,14 +30,6 @@ DRAW EXTRUSION MODULE
 // matrix that projects every point at that height, so the roof of a building is just the flat footprint drawn with a
 // raised matrix, and the walls join the ground and roof projections of each footprint edge.
 
-Matrix3x3 RaiseMatrix(Matrix3x3 matrix, Vector3d up_column, float height)
-{
-    matrix.col3.x += up_column.x * height;
-    matrix.col3.y += up_column.y * height;
-    matrix.col3.z += up_column.z * height;
-    return matrix;
-}
-
 Vector3d HeightColumnForDrawing(Matrix3x3 matrix, Vector3d height_column)
 {
     if (MatrixIsProjective(matrix))
@@ -146,7 +138,7 @@ static bool BuildProfileMesh(ProfileMesh *mesh, const Vector2d *vertices, int co
     mesh->centre = Polygon_AreaCentroid(vertices, count);
     for (int r = 0; r < ring_count; r++)
     {
-        mesh->ring_matrix[r] = RaiseMatrix(matrix, up_column, rings[r].height);
+        mesh->ring_matrix[r] = MatrixRaise_3x3(matrix, up_column, rings[r].height);
         mesh->height[r] = rings[r].height;
         for (int i = 0; i < count; i++)
         {
@@ -239,7 +231,7 @@ static void DrawTexturedProfileFace(const ExtrusionFace *texture, const Vector2d
             Vector2d point = {(world[0].x * wa) + (world[1].x * wb) + (world[2].x * wc) + (world[3].x * wd),
                               (world[0].y * wa) + (world[1].y * wb) + (world[2].y * wc) + (world[3].y * wd)};
             float height = (heights[0] * wa) + (heights[1] * wb) + (heights[2] * wc) + (heights[3] * wd);
-            pixels[row][col] = TransformCoordinates(RaiseMatrix(matrix, up_column, height), point);
+            pixels[row][col] = TransformCoordinates(MatrixRaise_3x3(matrix, up_column, height), point);
             coords[row][col] = (Vector2d){(uv[0].x * wa) + (uv[1].x * wb) + (uv[2].x * wc) + (uv[3].x * wd),
                                           (uv[0].y * wa) + (uv[1].y * wb) + (uv[2].y * wc) + (uv[3].y * wd)};
         }
@@ -323,7 +315,7 @@ static Vector3d ProfileFaceNormal(const ProfileMesh *mesh, int r, int i)
     {
         normal = (Vector3d){-normal.x, -normal.y, -normal.z};
     }
-    float length = sqrtf((normal.x * normal.x) + (normal.y * normal.y) + (normal.z * normal.z));
+    float length = VectorMagnitude_3d(normal);
     return length > 0.000001f ? (Vector3d){normal.x / length, normal.y / length, normal.z / length} : normal;
 }
 
@@ -351,7 +343,7 @@ static Vector3d ProfileEdgeNormal(const ProfileMesh *mesh, int r_a, int i_a, int
     Vector3d a = ProfileFaceNormal(mesh, r_a, i_a);
     Vector3d b = (r_b >= 0) ? ProfileFaceNormal(mesh, r_b, i_b) : (Vector3d){0.0f, 0.0f, 0.0f};
     Vector3d sum = {a.x + b.x, a.y + b.y, a.z + b.z};
-    float length = sqrtf((sum.x * sum.x) + (sum.y * sum.y) + (sum.z * sum.z));
+    float length = VectorMagnitude_3d(sum);
     return length > 0.000001f ? (Vector3d){sum.x / length, sum.y / length, sum.z / length} : a;
 }
 
@@ -399,7 +391,7 @@ static void DrawLitProfileFace(const ProfileMesh *mesh, int r, int i, TextureId 
             Vector2d point = {(a->x * wa) + (b->x * wb) + (c->x * wc) + (d->x * wd),
                               (a->y * wa) + (b->y * wb) + (c->y * wc) + (d->y * wd)};
             float height = (mesh->height[r] * (wa + wb)) + (mesh->height[r + 1] * (wc + wd));
-            Matrix3x3 raised = RaiseMatrix(matrix, up_column, height);
+            Matrix3x3 raised = MatrixRaise_3x3(matrix, up_column, height);
             grid[row][col] = (GfxLitVertex){
                 .pixel = TransformCoordinates(raised, point),
                 .w = MatrixW_3x3_Vector2d(raised, point),

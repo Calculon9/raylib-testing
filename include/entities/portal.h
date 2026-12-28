@@ -47,13 +47,7 @@ Body2d *PortalEntity_Create(const Body2dParams *params);
 // Initialise runtime component state from prefab-configurable values.
 bool PortalComponent_Initialise(PortalComponent *component, const PortalComponentParams *params);
 
-// Resolve a transient view from the registry; do not retain across storage changes.
-PortalEntity PortalEntity_GetView(EntityId entity_id);
-
 // Return whether portal component cooldown values are valid.
 bool PortalComponent_IsValid(const PortalComponent *component);
-
-// Return whether the portal state contains the minimum values required by mechanics.
-bool PortalEntity_IsValid(const PortalEntity *portal);
 
 #endif

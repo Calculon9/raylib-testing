@@ -20,7 +20,4 @@ void DrawPopupMenu(void);
 
 UIElement *GetPopupMenuRoot(void);
 
-// Get the panel system instance.
-struct ViewHostSystem *GetPopupMenuViewHost(void);
-
 #endif

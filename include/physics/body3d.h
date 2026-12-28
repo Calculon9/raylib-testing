@@ -319,9 +319,6 @@ float Body3d_BoundingRadius(const Body3d *body);
 // Velocity of the body's material at the world-local point `point` (linear plus angular x arm).
 Vector3d Body3d_PointVelocity(const Body3d *body, Vector3d point);
 
-// Apply the impulse `impulse` at the world-local point `point` (no effect on a static body).
-void Body3d_ApplyImpulse(Body3d *body, Vector3d impulse, Vector3d point, const Basis3d *world_inv_inertia);
-
 // The params that make `body` again (Body3d_Make(Body3d_ParamsOf(b)) gives the same body, id and sleep state aside),
 // in the pieces form: for changing a size, mass, material or piece and having the mass properties worked out again.
 Body3dParams Body3d_ParamsOf(const Body3d *body);
