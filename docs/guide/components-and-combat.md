@@ -4,7 +4,7 @@ Part of the repository guide; see [../REPOSITORY_GUIDE.md](../../REPOSITORY_GUID
 
 ## Components, Damage and Projectiles
 
-Components live in sparse-set stores in `entity_registry.c`, keyed by `EntityId`, one store per `EntityComponentType` (the enum in `entity_components.h`: PORTAL, ROTOR, GEAR, RELATION, HEALTH, WORLD, SPRITE, DAMAGE, PROJECTILE, LAUNCHER, EXTRUSION, LIGHT, MATERIAL, AMBIENCE, MESH, SUN, MATTER, MOTOR) in `registry.stores[type]`.
+Components live in sparse-set stores in `entity_registry.c`, keyed by `EntityId`, one store per `EntityComponentType` (the enum in `entity_components.h`: PORTAL, ROTOR, GEAR, HEALTH, WORLD, SPRITE, DAMAGE, PROJECTILE, LAUNCHER, EXTRUSION, LIGHT, MATERIAL, AMBIENCE, MESH, SUN, MATTER, MOTOR) in `registry.stores[type]`.
 
 What differs per type sits in one row of the `k_component_types` table: element size, initial capacity, validity check, an excluding type (MESH and MATTER exclude each other), lifecycle flags (sync a placed entity, and a 3D body, through `EntityLifecycle_Apply*Component` / `World3d_Apply*Component`) and an optional clean-up before removal (a portal clears its partner).
 

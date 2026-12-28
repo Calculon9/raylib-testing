@@ -41,7 +41,7 @@ An undo restores everything, so simulation progress since the step is undone too
   (speed = `spin_rate`, 2 rad/s when not positive), both with `max_torque` 1000 N m, and removes the keys `is_driver`, `drive_angular_velocity`, `auto_spin` and `spin_rate`; a gear that was not a driver and a rotor with `auto_spin` false get no motor.
   A file saved by this build (schema 3) is refused by an older build ("Saved by a newer version"); older files load and render as before.
 
-**Ids.** Saved ids ("sid") are dense: root world 1, nested worlds in `Universe.worlds[]` order, then each world's entities in `objects` order. Every cross reference (parent, portal destination, relation target, projectile owner, launcher target) is stored as a sid and remapped on load. Live ids are allocated fresh with `EntityRegistry_AllocateId`; the registry is never re-initialised.
+**Ids.** Saved ids ("sid") are dense: root world 1, nested worlds in `Universe.worlds[]` order, then each world's entities in `objects` order. Every cross reference (parent, portal destination, projectile owner, launcher target) is stored as a sid and remapped on load. Live ids are allocated fresh with `EntityRegistry_AllocateId`; the registry is never re-initialised.
 
 **Load phases.** A parse, migrate and validate everything (a bad file changes nothing). B snapshot the live scene to memory. C clear transient input, selection and drag snapshots, then `Universe_Reset`. D create worlds and allocate ids. E build and register each entity. F link worlds, rebuild spatial maps, seed sleep records, restore the camera.
 

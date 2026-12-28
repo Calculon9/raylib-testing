@@ -16,7 +16,6 @@
 #include "system/entities/matter_system.h" // MatterSystem_ReadHits2d (2D matter entities' impacts, before the solve)
 #include "memory/cmemory.h" // Deallocate
 #include "physics/physics.h"
-#include "system/entities/relation_system.h"
 #include "system/entities/rotor_system.h"
 #include "system/entities/gear_system.h"
 #include "system/entities/motor_system.h"
@@ -356,7 +355,6 @@ void World2d_Update(World2d *world, float delta_time)
     RunScheduledWorldCmds(scheduled_world_cmds, world);
 
     // Update all systems in order (before physics).
-    RelationSystem_Update(world);  // Validate all relations before systems interpret them
     RotorSystem_Update(world);
     // Motors add their torque for this step (clamped to max_torque), then gears couple to their drivers, then the physics
     // job integrates; the contact solve below runs after that and so can still resist the motor (see motor_system.h).

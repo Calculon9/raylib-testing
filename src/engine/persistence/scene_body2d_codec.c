@@ -164,7 +164,7 @@ void SceneBody2dCodec_Write(SceneWriteCtx *ctx, const Body2d *entity, int sid, i
 
     // Collider pieces: only an edited (custom) collider is written; otherwise the loader fits them from the outline.
     Collider2dJson_WriteScene(ctx, &entity->collider);
-    // Components (portal, rotor, gear, relation, health, sprite, damage, projectile, launcher, extrusion).
+    // Components (portal, rotor, gear, health, sprite, damage, projectile, launcher, extrusion).
     SceneComponentCodec_Write(ctx, entity->id);
     SceneWrite_Printf(ctx, "}");
 }

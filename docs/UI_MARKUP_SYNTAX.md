@@ -290,7 +290,7 @@ sugar for a label + input laid out side by side. Roughly equivalent to:
 | `io` | `readonly` \| `safe` \| `raw` (default) | Input editability. |
 | `binding` | resolver name | Value source (and optional write sink). |
 | `value` | string | Optional initial value. Parsed per `type` and seeded into the bound target (when the binding has a writable address) and shown in the field. |
-| `field-layout` | `stack` (default; `stacked` is a silent alias) \| `inline` | Every field is stacked unless it opts out with `inline` (label beside the input, column sized by the longest-label pass; used by the State Manager Relation row). |
+| `field-layout` | `stack` (default; `stacked` is a silent alias) \| `inline` | Every field is stacked unless it opts out with `inline` (label beside the input, column sized by the longest-label pass). |
 | `unit` | string (max 7 chars) | Optional suffix (for example `rad`) drawn inside the field, right-aligned, in the muted palette colour (`muted_text`). |
 
 Stacked field layout (the default): the label column is fixed at

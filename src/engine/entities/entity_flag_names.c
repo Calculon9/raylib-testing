@@ -1,5 +1,5 @@
 // Name tables for the entity flag and enum types (roles, capabilities, constraints, launcher aim mode, damage
-// type, relation type). Each table is the single source of truth for its type's stable lower-case names in both
+// type). Each table is the single source of truth for its type's stable lower-case names in both
 // directions: the prefab loader, projectile templates and scene codec read names through the *FromName
 // functions, and the scene writer emits them through *ToName / *Flags_ToNames. The lookup helpers come from
 // common/flag_names.h. Declarations live in entities/prefab_json.h.
@@ -153,32 +153,5 @@ bool DamageType_FromName(const char *lower_name, DamageType *out_type)
 		return false;
 	}
 	*out_type = (DamageType)value;
-	return true;
-}
-
-// Relation type names. The scene writer uses these stable lower-case names (RelationType_ToString is a display
-// label and stays as it is).
-static const FlagName s_relation_type_names[] = {
-	{"none", RELATION_NONE},
-	{"portal_linked", RELATION_PORTAL_LINKED},
-	{"gear_meshed", RELATION_GEAR_MESHED},
-	{"parent_child", RELATION_PARENT_CHILD},
-	{"owner", RELATION_OWNER}};
-
-// Name of a relation type, or NULL when out of range.
-const char *RelationType_ToName(RelationType type)
-{
-	return FlagNames_NameOf(s_relation_type_names, sizeof s_relation_type_names / sizeof s_relation_type_names[0], (int)type);
-}
-
-// Relation type from a lower-case name. Returns false for an unknown name.
-bool RelationType_FromName(const char *lower_name, RelationType *out_type)
-{
-	int value = 0;
-	if (!out_type || !FlagNames_Find(s_relation_type_names, sizeof s_relation_type_names / sizeof s_relation_type_names[0], lower_name, &value))
-	{
-		return false;
-	}
-	*out_type = (RelationType)value;
 	return true;
 }

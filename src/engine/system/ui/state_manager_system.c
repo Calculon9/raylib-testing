@@ -27,7 +27,6 @@
 #include "entities/projectile_component.h"
 #include "entities/launcher_component.h"
 #include "system/entities/ancestry.h"          // Ancestry_WalkUp / Ancestry_GetKind
-#include "system/entities/relation_system.h"   // RelationSystem_GetRelation
 #include "entities/entity_id.h"                 // EntityId_GetSlotIndex / INVALID_ENTITY_ID
 #include "world/target_resolver.h"              // TargetRef (primary selection payload)
 #include "ui/binding.h"                          // BindingValue / BIND_STRING
@@ -241,13 +240,11 @@ typedef struct StateManagerUI
     // size, angular velocity, rotation, then the MESH card's six fields, then the chosen piece's size, offset, rotation
     UIElement *body_fields[STATE_MANAGER_BODY3D_FIELD_COUNT];
 
-    // Component readouts (portal fields live in the PORTAL body; the relation line is in the TREE view)
+    // Component readouts (portal fields live in the PORTAL body)
     UIElement *comp_portal_cooldown_tbox;   // Editable; binding-owned, no String64
     UIElement *comp_portal_target_tbox;   // Portal Dest. field (editable; binding-owned, no String64)
     UIElement *comp_portal_entrant_roles_tbox;
     String64 *comp_portal_entrant_roles_str;
-    UIElement *comp_relation_type_tbox;
-    String64 *comp_relation_type_str;
 
     // LOOK view: the outline's vertex-count readout + fixed readonly vertex-row pool (look_vertexN).
     UIElement *geo_vertex_count_tbox;
@@ -314,10 +311,9 @@ static StateManagerFlags s_sm_flags = {
 // Panel-owned backing buffers for the ancestry view's read-only BIND_STRING labels. The binding
 // core copies value.as.s into each textbox's own text buffer during the per-frame refresh, but
 // the returned pointer must stay valid for the duration of that call, so storage is module-owned
-// (never a stack local). One buffer per line slot, plus the header and relation summaries.
+// (never a stack local). One buffer per line slot, plus the header.
 static char state_manager_ancestry_line_text[STATE_MANAGER_ANCESTRY_LINE_COUNT][96]; // One per ancestry line.
 static char state_manager_ancestry_selected_text[96];                               // Header naming the rooted node.
-static char state_manager_ancestry_relation_text[128];                              // Direct-relation summary.
 
 /**
  * Resolve the EntityId the ancestry walk should root on, from the primary ENTITY of the current
@@ -420,43 +416,6 @@ static BindingValue StateManager_QueryAncestrySelected(int key)
              "Selected: %s #%u", StateManager_AncestryLabel(Ancestry_GetKind(root)), EntityId_GetSlotIndex(root));
 
     return (BindingValue){ .type = BIND_STRING, .as.s = state_manager_ancestry_selected_text };
-}
-
-/**
- * Query shim for the direct-relation summary line. Reads the rooted node's relation fresh each
- * frame (never caching the RelationComponent* across frames): "Relation: -" when nothing is
- * selected, "Relation: none" when the node has no relation, otherwise
- * "Relation: <type> -> #<target slot>" with an " (inactive)" suffix when the relation is dormant.
- * Returns BIND_STRING pointing at the panel-owned relation buffer.
- */
-static BindingValue StateManager_QueryAncestryRelation(int key)
-{
-    (void)key; // Single relation source; key is unused.
-
-    EntityId root = StateManager_AncestryRootId();
-    if (root == INVALID_ENTITY_ID)
-    {
-        // Neutral empty state (nothing selected).
-        snprintf(state_manager_ancestry_relation_text, sizeof(state_manager_ancestry_relation_text),
-                 "Relation: %s", UI_NO_VALUE_TEXT);
-        return (BindingValue){ .type = BIND_STRING, .as.s = state_manager_ancestry_relation_text };
-    }
-
-    RelationComponent *rel = RelationSystem_GetRelation(root);
-    if (!rel)
-    {
-        // Node exists but carries no relation.
-        snprintf(state_manager_ancestry_relation_text, sizeof(state_manager_ancestry_relation_text),
-                 "Relation: none");
-        return (BindingValue){ .type = BIND_STRING, .as.s = state_manager_ancestry_relation_text };
-    }
-
-    // Describe the relation by type and target slot; flag an inactive relation for honesty.
-    snprintf(state_manager_ancestry_relation_text, sizeof(state_manager_ancestry_relation_text),
-             "Relation: %s -> #%u%s", RelationType_ToString(rel->type),
-             EntityId_GetSlotIndex(rel->target_entity), rel->is_active ? "" : " (inactive)");
-
-    return (BindingValue){ .type = BIND_STRING, .as.s = state_manager_ancestry_relation_text };
 }
 
 // ============================================================================
@@ -581,22 +540,12 @@ static UIBinding StateManager_ResolveBinding(const char *binding_string, UILoade
     }
 
     // Ancestry view read-only labels: each maps to a BIND_STRING query source over the ancestry
-    // shims. A header, a relation summary, and
-    // six line slots keyed 0..5 by the trailing digit.
+    // shims. A header and six line slots keyed 0..5 by the trailing digit.
     if (!strcmp(binding_string, "ancestry.selected"))
     {
         return (UIBinding){
             .kind = UI_BIND_SRC_QUERY,
             .query = StateManager_QueryAncestrySelected,
-            .query_key = 0,
-            .value_type = BIND_STRING,
-        };
-    }
-    if (!strcmp(binding_string, "ancestry.relation"))
-    {
-        return (UIBinding){
-            .kind = UI_BIND_SRC_QUERY,
-            .query = StateManager_QueryAncestryRelation,
             .query_key = 0,
             .value_type = BIND_STRING,
         };
@@ -2676,11 +2625,6 @@ static void StateManager_RegisterElements(UIElement *root)
     {
         s_sm_ui.comp_portal_entrant_roles_str = &s_sm_ui.comp_portal_entrant_roles_tbox->data.textbox.text;
     }
-    s_sm_ui.comp_relation_type_tbox = StateManager_Find(root, "sm_relation_type");
-    if (s_sm_ui.comp_relation_type_tbox)
-    {
-        s_sm_ui.comp_relation_type_str = &s_sm_ui.comp_relation_type_tbox->data.textbox.text;
-    }
 
     // --- COMP view: sections, bodies and Available rows, found through the id family table ---
     StateManager_RegisterComponentSections(root);
@@ -2733,8 +2677,8 @@ static void StateManager_RegisterElements(UIElement *root)
 // (The views come from state_manager.xml; the pointers/handlers are re-acquired in
 // StateManager_RegisterElements.)
 
-// Populate the portal and relation value fields from the primary entity. Portal field visibility is
-// owned by the PORTAL body of the COMP view; the relation line (TREE view) hides itself when absent.
+// Populate the portal value fields from the primary entity. Portal field visibility is owned by the PORTAL body of
+// the COMP view.
 static void RefreshComponentsSection(const Body2d *object)
 {
     bool is_valid = (object != NULL && object->id != INVALID_ENTITY_ID);
@@ -2742,9 +2686,6 @@ static void RefreshComponentsSection(const Body2d *object)
     if (!is_valid)
     {
         ClearString64(s_sm_ui.comp_portal_entrant_roles_str);
-        ClearString64(s_sm_ui.comp_relation_type_str);
-        // The TREE "Relation: -" line covers the empty state, so hide the relation row.
-        SetParentEnabledState(s_sm_ui.comp_relation_type_tbox, false);
         return; // No components to populate.
     }
 
@@ -2762,24 +2703,6 @@ static void RefreshComponentsSection(const Body2d *object)
     else
     {
         ClearString64(s_sm_ui.comp_portal_entrant_roles_str);
-    }
-
-    // Toggle Relation property field row visibility
-    bool has_relation = (desc.components[ENTITY_COMPONENT_RELATION] != NULL);
-    SetParentEnabledState(s_sm_ui.comp_relation_type_tbox, has_relation);
-
-    // Populate relation component fields if attached.
-    RelationComponent *relation = (RelationComponent *)desc.components[ENTITY_COMPONENT_RELATION];
-    if (relation)
-    {
-        if (s_sm_ui.comp_relation_type_str)
-        {
-            UpdateString64(s_sm_ui.comp_relation_type_str->string, "%s", RelationType_ToString(relation->type));
-        }
-    }
-    else
-    {
-        ClearString64(s_sm_ui.comp_relation_type_str);
     }
 }
 
@@ -2868,7 +2791,7 @@ static void RefreshPhysView(Body2d *object)
     }
     SetEnabledState(s_sm_ui.material_add_button, material && material_slots < MATERIAL_MAX_SLOTS);
 
-    // Refresh the component value fields (portal, relation).
+    // Refresh the component value fields (portal).
     RefreshComponentsSection(object);
 }
 

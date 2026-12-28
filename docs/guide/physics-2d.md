@@ -66,7 +66,7 @@ Before the chain cut, the wedge fit won on fewer pieces: rotors were one piece p
 
 ### Polygon hit-boxes (authored vertices)
 
-The role, capability, constraint, launcher-aim, damage-type and relation-type name tables (via `common/flag_names.h`) are in `src/engine/entities/entity_flag_names.c`, declared in `prefab_json.h`.
+The role, capability, constraint, launcher-aim and damage-type name tables (via `common/flag_names.h`) are in `src/engine/entities/entity_flag_names.c`, declared in `prefab_json.h`.
 
 The extruded-polygon renderer (`DrawExtrudedProfile`, `ExtrudedProfileHitTest`, `ExtrusionTexCoords_*`, `DrawPolygonOutline`, `AddEmissiveMask`) is `src/engine/system/draw_extrusion.c`, declared in `draw_primitives.h` with the flat primitives of `draw_primitives.c`.
 

@@ -878,7 +878,6 @@ static const void *AttachPayload(const EntityComponent *component)
     case ENTITY_COMPONENT_ROTOR:
     case ENTITY_COMPONENT_GEAR:
     case ENTITY_COMPONENT_PORTAL:
-    case ENTITY_COMPONENT_RELATION:
     case ENTITY_COMPONENT_HEALTH:
     case ENTITY_COMPONENT_DAMAGE:
     case ENTITY_COMPONENT_PROJECTILE:

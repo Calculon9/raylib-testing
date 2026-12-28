@@ -330,7 +330,7 @@ static Vector2d MeasureLeafLabelContent(const UIElement *element)
 }
 
 // NOTE: stacked is now the default field layout, so this pass only serves the rows that opt out with
-// field-layout="inline" (today the single State Manager Relation row). It is kept, not removed, for that case.
+// field-layout="inline" (no shipped markup uses it today). It is kept as part of the markup syntax.
 // Give every text-field row directly under `parent` one shared label column, sized to the
 // longest label among those rows (the "longest label" rule of style v2), so no label is
 // truncated and every input starts at the same x within a section.
