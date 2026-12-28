@@ -161,6 +161,7 @@ typedef struct World3d
     Basis3d *inv_inertia;      // Per body, for this step: world-space inverse inertia
     Vector3d *position_delta;  // Per body, for this step: the position phase's correction
     int *island;               // Per body, for this step: union-find parent (sleeping islands)
+    uint64_t *shape_key;       // Per body, for this step: its ShapeKey (taken once, for every entry it is in)
     int scratch_capacity;      // Of the three per-body arrays above, which grow together
     float accumulator;         // Seconds of simulation owed (less than one step after a frame)
     float restitution;         // The static world's material (floor, walls and blocks)

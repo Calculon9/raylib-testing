@@ -1109,6 +1109,25 @@ static float SampleAgainstCells(const Body3d *target, Basis3d axes, const Matter
     return best * s;
 }
 
+// Whether a ball of `radius` at world-local `centre` reaches the box of `grid`'s cells (the target `body`'s, whose axes are
+// `axes`): the distance from the centre to that box, measured in the body's own axes, is at most the radius. A ball that does
+// not reach it cannot touch a cell of the grid, so the samples and boxes of the other body far from it are skipped.
+static bool ReachesCellsBox(const Body3d *body, Basis3d axes, const MatterGrid *grid, Vector3d centre, float radius)
+{
+    const Vector3d from = VectorDiff_3d(centre, body->position);
+    const float local[3] = {VectorDot_3d(from, axes.basis_u), VectorDot_3d(from, axes.basis_v),
+                            VectorDot_3d(from, axes.basis_w)};
+    const float lo[3] = {grid->origin.x, grid->origin.y, grid->origin.z};
+    const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
+    float outside = 0.0f; // Squared distance from the box, axis by axis
+    for (int a = 0; a < 3; a++)
+    {
+        const float hi = lo[a] + (grid->cell_size * (float)dims[a]);
+        const float gap = (local[a] < lo[a]) ? lo[a] - local[a] : (local[a] > hi ? local[a] - hi : 0.0f);
+        outside += gap * gap;
+    }
+    return outside <= radius * radius;
+}
 // The pair a < b of matter bodies by sampled surface cells (see above): `sampler` (a or b, cells `samples`) against
 // `target` (the other, cells `cells`). Contacts keep the pair's order (A the lower index, the normal from B toward A).
 static void CollideSampledCells(World3d *w, int a, int sampler, MatterGrid *samples, int target, MatterGrid *cells,
@@ -1133,7 +1152,8 @@ static void CollideSampledCells(World3d *w, int a, int sampler, MatterGrid *samp
         const MatterCellBox whole = {.lo = {0, 0, 0}, .hi = {MATTER_CHUNK_MASK, MATTER_CHUNK_MASK, MATTER_CHUNK_MASK}};
         const Body3dPiecePose chunk_pose = CellBoxPose(body_s, axes_s, samples, c, &whole);
         const Vector3d chunk_gap = VectorDiff_3d(chunk_pose.position, body_t->position);
-        if (VectorDot_3d(chunk_gap, chunk_gap) >= (chunk_reach + reach_t) * (chunk_reach + reach_t))
+        if (VectorDot_3d(chunk_gap, chunk_gap) >= (chunk_reach + reach_t) * (chunk_reach + reach_t) ||
+            !ReachesCellsBox(body_t, axes_t, cells, chunk_pose.position, chunk_reach))
         {
             continue;
         }
@@ -1147,7 +1167,8 @@ static void CollideSampledCells(World3d *w, int a, int sampler, MatterGrid *samp
             const Body3dPiecePose pose = CellBoxPose(body_s, axes_s, samples, c, box);
             const float box_reach = VectorMagnitude_3d(pose.half_extents) + radius;
             const Vector3d gap = VectorDiff_3d(pose.position, body_t->position);
-            if (VectorDot_3d(gap, gap) >= (box_reach + reach_t) * (box_reach + reach_t))
+            if (VectorDot_3d(gap, gap) >= (box_reach + reach_t) * (box_reach + reach_t) ||
+                !ReachesCellsBox(body_t, axes_t, cells, pose.position, box_reach))
             {
                 continue;
             }
@@ -1187,6 +1208,10 @@ static void CollideSampledCells(World3d *w, int a, int sampler, MatterGrid *samp
                                          VectorSum_3d(VectorSum_3d(VectorScale_3d(axes_s.basis_u, local.x),
                                                                    VectorScale_3d(axes_s.basis_v, local.y)),
                                                       VectorScale_3d(axes_s.basis_w, local.z)));
+                        if (!ReachesCellsBox(body_t, axes_t, cells, centre, radius))
+                        {
+                            continue; // Clear of the target's cells altogether: it cannot touch one
+                        }
                         Vector3d normal; // The target's outward normal: from the target toward the sampler
                         const float depth = SampleAgainstCells(body_t, axes_t, cells, centre, radius, &normal);
                         if (depth <= 0.0f)

@@ -124,7 +124,7 @@ static void LogReport(void)
     LOG_PROFILE("cells=%ld present=%ld fps=%d frames=%d cellpx=%.2f", snapshot.cells, snapshot.cells_present, GetFPS(),
                 snapshot.frames, last_cell_px);
     // Build line 2 in a buffer so it reaches the logger as one message (snprintf stays within the buffer).
-    char phases[512];
+    char phases[32 * PROF_COUNT + 32]; // About 30 characters a phase
     size_t used = (size_t)snprintf(phases, sizeof(phases), "ms avg/max:");
     for (int p = 0; p < PROF_COUNT && used < sizeof(phases); p++)
     {

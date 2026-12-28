@@ -116,6 +116,7 @@ void World3d_Destroy(World3d *world)
     FreeArray((void **)&w->inv_inertia, w->scratch_capacity, sizeof(Basis3d));
     FreeArray((void **)&w->position_delta, w->scratch_capacity, sizeof(Vector3d));
     FreeArray((void **)&w->island, w->scratch_capacity, sizeof(int));
+    FreeArray((void **)&w->shape_key, w->scratch_capacity, sizeof(uint64_t));
     ClearDArray(&w->base.grid_space.space.cells); // The world's grid, as World2d_Destroy frees it
     MemorySet(w, 0, sizeof(*w));
 }
@@ -359,19 +360,23 @@ static bool GrowScratch(World3d *w, int count)
     Basis3d *inertia = (Basis3d *)TryAllocateBytes((size_t)capacity * sizeof(Basis3d));
     Vector3d *deltas = (Vector3d *)TryAllocateBytes((size_t)capacity * sizeof(Vector3d));
     int *islands = (int *)TryAllocateBytes((size_t)capacity * sizeof(int));
-    if (!inertia || !deltas || !islands)
+    uint64_t *shape_keys = (uint64_t *)TryAllocateBytes((size_t)capacity * sizeof(uint64_t));
+    if (!inertia || !deltas || !islands || !shape_keys)
     {
         FreeArray((void **)&inertia, capacity, sizeof(Basis3d));
         FreeArray((void **)&deltas, capacity, sizeof(Vector3d));
         FreeArray((void **)&islands, capacity, sizeof(int));
+        FreeArray((void **)&shape_keys, capacity, sizeof(uint64_t));
         return false;
     }
     FreeArray((void **)&w->inv_inertia, w->scratch_capacity, sizeof(Basis3d));
     FreeArray((void **)&w->position_delta, w->scratch_capacity, sizeof(Vector3d));
     FreeArray((void **)&w->island, w->scratch_capacity, sizeof(int));
+    FreeArray((void **)&w->shape_key, w->scratch_capacity, sizeof(uint64_t));
     w->inv_inertia = inertia;
     w->position_delta = deltas;
     w->island = islands;
+    w->shape_key = shape_keys;
     w->scratch_capacity = capacity;
     return true;
 }
@@ -780,8 +785,8 @@ static void DetectPair(World3d *w, int a, int b, int *cursor)
     const Body3d *body_a = &BODIES(w)[a];
     const Body3d *body_b = &BODIES(w)[b];
     const int before = w->contacts.count;
-    const uint64_t shape_a = ShapeKey(body_a);
-    const uint64_t shape_b = ShapeKey(body_b);
+    const uint64_t shape_a = w->shape_key[a];
+    const uint64_t shape_b = w->shape_key[b];
     const World3dRestingPair *entry = FindResting(w, pair, cursor, body_a, body_b, shape_a, shape_b);
     const bool resting = !IsAwakeDynamic(w, a) && !IsAwakeDynamic(w, b);
     const ReuseKind reuse = entry ? ClassifyReuse(entry, body_a, body_b, resting) : REUSE_NONE;
@@ -816,7 +821,7 @@ static void DetectStatic(World3d *w, const StaticWorld *world, int index, int *c
     const Body3d *body = &BODIES(w)[index];
     const uint64_t pair = (uint64_t)index << 32;
     const int before = w->contacts.count;
-    const uint64_t shape = ShapeKey(body);
+    const uint64_t shape = w->shape_key[index];
     const uint64_t world_key = StaticWorldKey(world, body);
     const World3dRestingPair *entry = FindResting(w, pair, cursor, body, body, shape, world_key);
     const ReuseKind reuse = entry ? ClassifyReuse(entry, body, body, !IsAwakeDynamic(w, index)) : REUSE_NONE;
@@ -868,6 +873,10 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
     // gave them. Should the broad phase run out of memory, every pair is tested as before.
     w->contacts.count = 0;
     w->resting_next.count = 0; // This step's resting pairs, for the next (DetectPair)
+    for (int i = 0; i < count; i++)
+    {
+        w->shape_key[i] = ShapeKey(&BODIES(w)[i]); // Once per body: each is in its static entry and several pairs
+    }
     w->resting_contacts_next.count = 0;
     int resting_cursor = 0;
     PROFILE_BEGIN(PROF_3D_BROAD);
