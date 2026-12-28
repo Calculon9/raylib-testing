@@ -217,6 +217,14 @@ typedef struct World3d
     LArray resting_contacts;   // Contact3d: each resting pair's contacts, at its `first`
     LArray resting_next;
     LArray resting_contacts_next;
+    // SEAMS (world3d_seams.c): which faces of the static bodies' pieces lie against other static pieces or the floor
+    // (CLOSED, as a block's face against another block), found once per static layout and kept across steps.
+    int *seam_first;           // Per body: the index in seam_masks of its first piece's closed faces, or -1 (none closed)
+    int seam_capacity;         // Of seam_first
+    LArray seam_masks;         // uint64_t: per piece of a body with closed faces, bit f set when its face f is closed
+    uint64_t seam_key;         // The static layout the masks were found for
+    int seam_body_count;       // Bodies when they were found
+    bool seam_valid;           // Whether the masks are for this world's bodies (false: not found yet, or out of memory)
     // Vertical placement in root units (the xy placement is the world's 2D basis and origin). See
     // World3d_LocalToRootMatrix. Set only through World3d_SetOriginZ / World3d_SetScaleZ.
     float origin_z;            // Root height of local z = 0 (negative: sunken below the root floor); default 0

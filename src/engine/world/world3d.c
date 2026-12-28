@@ -75,6 +75,7 @@ bool World3d_InitEngine(World3d *world3d)
     world3d->resting_contacts = MakeLArray(64, sizeof(Contact3d));
     world3d->resting_next = MakeLArray(16, sizeof(World3dRestingPair));
     world3d->resting_contacts_next = MakeLArray(64, sizeof(Contact3d));
+    world3d->seam_masks = MakeLArray(16, sizeof(uint64_t));
     // Vertical placement: on the root floor, heights scaled as the x axis is (today's placement).
     world3d->origin_z = WORLD3D_ORIGIN_Z_DEFAULT;
     world3d->scale_z = WORLD3D_SCALE_Z_DEFAULT;
@@ -121,6 +122,7 @@ void World3d_Destroy(World3d *world)
     FreeArray((void **)&w->shape_key, w->scratch_capacity, sizeof(uint64_t));
     FreeArray((void **)&w->solver_bodies, w->scratch_capacity + 1, sizeof(World3dSolverBody));
     FreeArray((void **)&w->island_change, w->scratch_capacity, sizeof(float));
+    World3dSeams_Free(w);
     ClearLArray(&w->contact_rows);
     ClearDArray(&w->base.grid_space.space.cells); // The world's grid, as World2d_Destroy frees it
     MemorySet(w, 0, sizeof(*w));
@@ -882,6 +884,7 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
     {
         w->shape_key[i] = ShapeKey(&BODIES(w)[i]); // Once per body: each is in its static entry and several pairs
     }
+    World3dSeams_Update(w); // The static bodies' closed faces (which also go into their shape keys)
     w->resting_contacts_next.count = 0;
     int resting_cursor = 0;
     PROFILE_BEGIN(PROF_3D_BROAD);

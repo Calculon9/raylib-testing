@@ -878,5 +878,51 @@ int main(void)
         World3d_Destroy(&old_scene);
     }
     printf(sleep_failures ? "SLEEP ROUND TRIP FAILED\n" : "sleep round trip ok\n");
-    return sleep_failures ? 1 : 0;
+
+    // 17. Seams (a hard check). Four static floor tiles laid edge to edge along x, every other one raised a hair (0.4 mm,
+    // as placing by hand leaves them; world3d_seams.c closes the faces they share): a box slid across them without friction keeps its speed and stays on top, and a ball rolled across them
+    // is not thrown up at the joins. Without the seams the box catches on a tile's side face and the ball hops.
+    int seam_failures = 0;
+    printf("17. Seams: a box slid and a ball rolled slowly across four static tiles laid edge to edge:\n");
+    for (int kind = 0; kind < 2; kind++)
+    {
+        MakeWorld(&world);
+        for (int t = 0; t < 4; t++)
+        {
+            Body3dParams tile = {.shape = BODY3D_SHAPE_BOX, .half_extents = {0.5f, 0.5f, 0.1f},
+                                 .position = {1.5f + (float)t, 10.5f, 0.2f + ((t & 1) ? 4e-4f : 0.0f)}, .orientation = IDENTITY_QUATERNION,
+                                 .mass = 0.0f, .restitution = 0.0f, .friction = 0.0f};
+            Body3d body;
+            Body3d_Make(&tile, &body);
+            World3d_AddBody(&world, &body);
+        }
+        const bool ball = kind == 1;
+        const Vector3d half = ball ? (Vector3d){0.2f, 0.0f, 0.0f} : (Vector3d){0.3f, 0.3f, 0.2f};
+        Body3dParams mover = {.shape = ball ? BODY3D_SHAPE_SPHERE : BODY3D_SHAPE_BOX, .half_extents = half,
+                              .position = {1.3f, 10.5f, 0.3f + (ball ? half.x : half.z)},
+                              .orientation = IDENTITY_QUATERNION, .mass = 1.0f, .restitution = 0.0f, .friction = 0.0f};
+        Body3d body;
+        Body3d_Make(&mover, &body);
+        const int index = World3d_AddBody(&world, &body);
+        // Settled first, so it rests a hair into the tile (the solver's slop), as a body on a floor does; then pushed.
+        Run(&world, 0.25f);
+        World3d_Bodies(&world)[index].linear_velocity = (Vector3d){0.6f, 0.0f, 0.0f};
+        World3d_Bodies(&world)[index].asleep = false;
+        float slowest = INFINITY, fastest_up = 0.0f;
+        for (int f = 0; f < 180; f++) // 3 s: across the joins at x 2 and 3
+        {
+            World3d_Update(&world, 1.0f / 60.0f + 1e-6f);
+            const Body3d *moving = &World3d_Bodies(&world)[index];
+            slowest = fminf(slowest, moving->linear_velocity.x);
+            fastest_up = fmaxf(fastest_up, moving->linear_velocity.z);
+        }
+        const Body3d *moving = &World3d_Bodies(&world)[index];
+        const bool ok = moving->position.x > 2.9f && slowest > 0.55f && fastest_up < 0.1f;
+        printf("  (%c) %s: x %.3f (expect > 2.9), slowest x speed %.3f (expect > 0.55), fastest up %.3f (expect < 0.1): %s\n",
+               'a' + kind, ball ? "ball" : "box", moving->position.x, slowest, fastest_up, ok ? "ok" : "FAILED");
+        seam_failures += ok ? 0 : 1;
+        World3d_Destroy(&world);
+    }
+    printf(seam_failures ? "SEAMS FAILED\n" : "seams ok\n");
+    return (sleep_failures || seam_failures) ? 1 : 0;
 }

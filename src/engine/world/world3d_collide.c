@@ -556,12 +556,37 @@ static bool PushLeavesOpenFace(const Polyhedron *b, Vector3d push)
     return true;
 }
 
+// Whether any face of `p` is closed.
+static bool HasClosedFace(const Polyhedron *p)
+{
+    for (int f = 0; f < p->face_count; f++)
+    {
+        if (!p->face_open[f])
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a contact that pushes A along `push` (from B toward A) keeps to both solids' open faces: B is left by an open
+// face (PushLeavesOpenFace), and A is not pushed so that B comes out through one of A's closed faces (B moves along
+// -push relative to A). Either side may have closed faces: a block, a matter cell box, or a static piece against its
+// neighbours (SEAMS, world3d_seams.c). `a_closed` / `b_closed` say whether each has any, to skip the scan when not.
+static bool PushKeepsToOpenFaces(const Polyhedron *a, const Polyhedron *b, bool a_closed, bool b_closed, Vector3d push)
+{
+    return (!b_closed || PushLeavesOpenFace(b, push)) && (!a_closed || PushLeavesOpenFace(a, VectorScale_3d(push, -1.0f)));
+}
+
 // Solid A (body_a) against solid B (body_b, or the static world when < 0), with contacts keyed from `key_base`. Edge
-// contacts are used only when `edges` is set (a block's edges meet other blocks or the floor).
+// contacts are used only when `edges` is set (a block's edges meet other blocks or the floor). No contact may push
+// either solid out through a closed face (PushKeepsToOpenFaces), and only open faces may be the contact face.
 static void CollidePolyhedra(World3d *w, int body_a, int body_b, const Polyhedron *a, const Polyhedron *b, bool edges,
                              uint64_t key_base)
 {
     const Vector3d between = VectorDiff_3d(b->centre, a->centre); // From A toward B
+    const bool a_closed = HasClosedFace(a);
+    const bool b_closed = HasClosedFace(b);
     float best_face_a = INFINITY, best_face_b = INFINITY, best_edge = INFINITY;
     int face_a = -1, face_b = -1, edge_a = -1, edge_b = -1;
     Vector3d edge_axis = {0};
@@ -576,7 +601,8 @@ static void CollidePolyhedra(World3d *w, int body_a, int body_b, const Polyhedro
         {
             return;
         }
-        if (overlap < best_face_a && PushLeavesOpenFace(b, VectorScale_3d(a->face_normal[f], -1.0f)))
+        if (overlap < best_face_a &&
+            PushKeepsToOpenFaces(a, b, a_closed, b_closed, VectorScale_3d(a->face_normal[f], -1.0f)))
         {
             best_face_a = overlap;
             face_a = f;
@@ -592,7 +618,7 @@ static void CollidePolyhedra(World3d *w, int body_a, int body_b, const Polyhedro
         {
             return;
         }
-        if (b->face_open[f] && overlap < best_face_b)
+        if (b->face_open[f] && overlap < best_face_b && PushKeepsToOpenFaces(a, b, a_closed, b_closed, b->face_normal[f]))
         {
             best_face_b = overlap;
             face_b = f;
@@ -624,7 +650,8 @@ static void CollidePolyhedra(World3d *w, int body_a, int body_b, const Polyhedro
             {
                 return;
             }
-            if (!edges || overlap >= best_edge)
+            if (!edges || overlap >= best_edge ||
+                !PushKeepsToOpenFaces(a, b, a_closed, b_closed, VectorScale_3d(l, -1.0f)))
             {
                 continue;
             }
@@ -1504,8 +1531,55 @@ static bool SphereConvexContact(const Body3dPiecePose *s, const Body3dPiecePose 
     return true;
 }
 
+// Mark the faces of `p` whose bits are set in `closed` closed (SEAMS: a static piece's faces against its neighbours).
+static void CloseFaces(Polyhedron *p, uint64_t closed)
+{
+    for (int f = 0; f < p->face_count && f < 64; f++)
+    {
+        if (closed & (1ull << f))
+        {
+            p->face_open[f] = false;
+        }
+    }
+}
+
+// A sphere's contact with a solid that has closed faces (SEAMS), whose nearest point lies on one: the normal (from the
+// solid toward the sphere) loses its part out through each closed face it lies on, so a ball rolling over the join of
+// two static tiles is pushed up off the shared surface, not sideways off the tile's edge. The depth is measured again
+// along the new normal. False when nothing of the contact is left.
+static bool KeepSphereOffClosedFaces(const Polyhedron *solid, uint64_t closed, Vector3d centre, float radius,
+                                     Vector3d point, Vector3d *normal, float *depth)
+{
+    Vector3d n = *normal;
+    for (int f = 0; f < solid->face_count && f < 64; f++)
+    {
+        const float along = VectorDot_3d(n, solid->face_normal[f]);
+        if ((closed & (1ull << f)) && along > 0.0f &&
+            fabsf(VectorDot_3d(solid->face_normal[f], point) - solid->face_offset[f]) <= 1e-4f)
+        {
+            n = VectorDiff_3d(n, VectorScale_3d(solid->face_normal[f], along));
+        }
+    }
+    const float length = VectorMagnitude_3d(n);
+    if (length < 1e-6f)
+    {
+        return false;
+    }
+    n = VectorScale_3d(n, 1.0f / length);
+    const float d = radius - VectorDot_3d(VectorDiff_3d(centre, point), n);
+    if (d <= 0.0f)
+    {
+        return false;
+    }
+    *normal = n;
+    *depth = d;
+    return true;
+}
+
 // Piece `pa` (placed) of body a against piece `pb` of body b, with `pair` the key of the two bodies and pieces.
-static void CollidePieces(World3d *w, int a, int b, const Body3dPiecePose *pa, const Body3dPiecePose *pb, uint64_t pair)
+// `closed_a` / `closed_b` are each piece's closed faces (SEAMS; 0 for a piece with none).
+static void CollidePieces(World3d *w, int a, int b, const Body3dPiecePose *pa, const Body3dPiecePose *pb, uint64_t pair,
+                          uint64_t closed_a, uint64_t closed_b)
 {
     if (pa->shape == BODY3D_SHAPE_SPHERE && pb->shape == BODY3D_SHAPE_SPHERE)
     {
@@ -1532,6 +1606,14 @@ static void CollidePieces(World3d *w, int a, int b, const Body3dPiecePose *pa, c
         bool touching = (solid->shape == BODY3D_SHAPE_CONVEX)
                             ? SphereConvexContact(sphere, solid, &normal, &point, &depth)
                             : SphereSolidContact(sphere, solid, &normal, &point, &depth);
+        const uint64_t solid_closed = a_is_sphere ? closed_b : closed_a;
+        if (touching && solid_closed != 0)
+        {
+            Polyhedron solid_faces;
+            PolyhedronOfPose(solid, &solid_faces);
+            touching = KeepSphereOffClosedFaces(&solid_faces, solid_closed, sphere->position, sphere->half_extents.x,
+                                                point, &normal, &depth);
+        }
         if (touching)
         {
             EmitContact(w, a, b, a_is_sphere ? normal : VectorScale_3d(normal, -1.0f), point, depth, pair | FEATURE_SPHERE);
@@ -1539,10 +1621,12 @@ static void CollidePieces(World3d *w, int a, int b, const Body3dPiecePose *pa, c
         return;
     }
 
-    // Two solids, every face and edge allowed.
+    // Two solids, every face and edge allowed but a static piece's closed faces.
     Polyhedron solid_a, solid_b;
     PolyhedronOfPose(pa, &solid_a);
     PolyhedronOfPose(pb, &solid_b);
+    CloseFaces(&solid_a, closed_a);
+    CloseFaces(&solid_b, closed_b);
     CollidePolyhedra(w, a, b, &solid_a, &solid_b, true, pair);
 }
 
@@ -1585,7 +1669,8 @@ void CollidePair(World3d *w, int a, int b)
             {
                 continue;
             }
-            CollidePieces(w, a, b, &pose_a, &pose_b, ContactKey3d(KEY_KIND_PAIR, a, b, 0) | PieceBits(pa, pb));
+            CollidePieces(w, a, b, &pose_a, &pose_b, ContactKey3d(KEY_KIND_PAIR, a, b, 0) | PieceBits(pa, pb),
+                          World3dSeams_ClosedFaces(w, a, pa), World3dSeams_ClosedFaces(w, b, pb));
         }
     }
 }
