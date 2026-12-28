@@ -61,7 +61,8 @@ engine_test(test_light_cone light_cone_test.c "${ENGINE_ROOT}/src/engine/entitie
 engine_test(test_player_camera player_camera_controller_test.c
     "${ENGINE_ROOT}/src/engine/camera/player_camera_controller.c"
     "${ENGINE_ROOT}/src/common/math/cvectors3d.c"
-    "${ENGINE_ROOT}/src/common/math/cvectors2d.c")
+    "${ENGINE_ROOT}/src/common/math/cvectors2d.c"
+    "${ENGINE_ROOT}/src/common/math/helpers.c") # ClampFloat
 engine_test(test_log_format log_format_test.c "${ENGINE_ROOT}/src/common/log.c")
 engine_test(test_convex_store convex_store_test.c
     "${ENGINE_ROOT}/src/engine/physics/body3d.c"
@@ -125,6 +126,7 @@ engine_test(test_scene_migration scene_migration_test.c
     "${ENGINE_ROOT}/src/engine/persistence/scene_migrations.c"
     "${ENGINE_ROOT}/src/engine/entities/sun.c" # SunComponent_Initialise (the 2 -> 3 step)
     "${ENGINE_ROOT}/src/engine/entities/motor.c" # The motor's own validity rules
+    "${ENGINE_ROOT}/src/common/math/helpers.c" # ClampFloat (the motor's rules)
     "${ENGINE_ROOT}/src/common/log.c")
 target_link_libraries(test_scene_migration PRIVATE cjson)# 3D physics.
 engine_test(test_world3d_solver world3d_solver_test.c ${ENGINE_3D_CORE})

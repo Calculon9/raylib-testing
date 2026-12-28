@@ -742,9 +742,9 @@ static void DrawSliderBarClipped(const UIElement *e, UIClipRect clip)
     {
         return;
     }
-    float at_value = left + (width * fminf(fmaxf((number - slider->minimum) / range, 0.0f), 1.0f));
+    float at_value = left + (width * ClampFloat((number - slider->minimum) / range, 0.0f, 1.0f));
     float from = slider->toggle ? slider->neutral : slider->minimum; // A shaping value fills from the start
-    float at_from = left + (width * fminf(fmaxf((from - slider->minimum) / range, 0.0f), 1.0f));
+    float at_from = left + (width * ClampFloat((from - slider->minimum) / range, 0.0f, 1.0f));
     bool on = slider->toggle && number != slider->neutral;
     ColourRgba band = on ? s_ui_palette->button_fill : s_ui_palette->readonly_fill;
     if (e->data.textbox.dimmed)
@@ -755,7 +755,7 @@ static void DrawSliderBarClipped(const UIElement *e, UIClipRect clip)
     // The band, clipped to the current clip rectangle (the value text is drawn over it; ink on amber reads clearly).
     float x0 = fmaxf(fminf(at_from, at_value), clip.min.x);
     float y0 = fmaxf(top, clip.min.y);
-    float x1 = fminf(fmaxf(at_from, at_value), clip.max.x);
+    float x1 = ClampFloat(at_from, at_value, clip.max.x);
     float y1 = fminf(top + height, clip.max.y);
     if (x1 > x0 && y1 > y0)
     {

@@ -133,8 +133,8 @@ static bool HitBox(const MatterGrid *grid, float brittleness, Vector3d centre, f
         // Clamped as floats first, so a far-off centre cannot overflow the conversion to int.
         const float lowest = (centre_axis[a] - reach - origin_axis[a]) / grid->cell_size;
         const float highest = (centre_axis[a] + reach - origin_axis[a]) / grid->cell_size;
-        out->lo[a] = (int)floorf(fminf(fmaxf(lowest, 0.0f), (float)dims[a]));
-        out->hi[a] = (int)floorf(fminf(fmaxf(highest, -1.0f), (float)(dims[a] - 1)));
+        out->lo[a] = (int)floorf(ClampFloat(lowest, 0.0f, (float)dims[a]));
+        out->hi[a] = (int)floorf(ClampFloat(highest, -1.0f, (float)(dims[a] - 1)));
         if (out->hi[a] < out->lo[a])
         {
             return false;
@@ -861,8 +861,8 @@ const Substance *MatterBreak_StruckSubstance(const MatterGrid *grid, const Matte
     for (int a = 0; a < 3; a++)
     {
         const float cell = (at[a] - origin[a]) / grid->cell_size;
-        lo[a] = (int)floorf(fminf(fmaxf(cell - 2.0f, 0.0f), (float)dims[a]));
-        hi[a] = (int)floorf(fminf(fmaxf(cell + 2.0f, -1.0f), (float)(dims[a] - 1)));
+        lo[a] = (int)floorf(ClampFloat(cell - 2.0f, 0.0f, (float)dims[a]));
+        hi[a] = (int)floorf(ClampFloat(cell + 2.0f, -1.0f, (float)(dims[a] - 1)));
     }
     int best = MATTER_NO_MATERIAL;
     float best_distance = INFINITY;

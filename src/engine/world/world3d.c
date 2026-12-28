@@ -1007,7 +1007,7 @@ float World3d_ClampScaleZ(float scale_z)
     {
         return WORLD3D_SCALE_Z_DEFAULT;
     }
-    return fminf(fmaxf(scale_z, WORLD3D_SCALE_Z_MIN), WORLD3D_SCALE_Z_MAX);
+    return ClampFloat(scale_z, WORLD3D_SCALE_Z_MIN, WORLD3D_SCALE_Z_MAX);
 }
 bool World3d_SetOriginZ(World3d *world, float origin_z)
 {
@@ -1024,7 +1024,7 @@ float World3d_ClampGravityX(float gravity_x)
     {
         return WORLD3D_GRAVITY_X_DEFAULT;
     }
-    return fminf(fmaxf(gravity_x, -WORLD3D_GRAVITY_X_MAX), WORLD3D_GRAVITY_X_MAX);
+    return ClampFloat(gravity_x, -WORLD3D_GRAVITY_X_MAX, WORLD3D_GRAVITY_X_MAX);
 }
 bool World3d_SetGravityX(World3d *world, float gravity_x)
 {

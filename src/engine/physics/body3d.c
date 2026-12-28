@@ -265,7 +265,7 @@ static bool MakeBody(const Body3dParams *params, Body3d *out, Vector3d *out_cent
     // A 2D body's defaults when not given: full gravity, the default outline (a non-finite value also gives them).
     body.gravity_scale = (params->has_gravity_scale && isfinite(params->gravity_scale)) ? params->gravity_scale : 1.0f;
     body.line_width = (params->has_line_width && isfinite(params->line_width))
-                          ? fminf(fmaxf(params->line_width, 0.0f), OUTLINE_MAX_LINE_WIDTH)
+                          ? ClampFloat(params->line_width, 0.0f, OUTLINE_MAX_LINE_WIDTH)
                           : OUTLINE_DEFAULT_LINE_WIDTH;
     body.mass = m;
 

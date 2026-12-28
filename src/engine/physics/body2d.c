@@ -985,11 +985,11 @@ float Body2d_ClampLineWidth(float line_width)
    {
       return OUTLINE_DEFAULT_LINE_WIDTH;
    }
-   return fminf(fmaxf(line_width, 0.0f), OUTLINE_MAX_LINE_WIDTH);
+   return ClampFloat(line_width, 0.0f, OUTLINE_MAX_LINE_WIDTH);
 }
 
 // Clamp an emissive brightness into [0, BODY2D_MAX_EMISSIVE]; a non-finite value (a bad file or field) gives 0 (off).
 float Body2d_ClampEmissive(float emissive)
 {
-   return isfinite(emissive) ? fminf(fmaxf(emissive, 0.0f), BODY2D_MAX_EMISSIVE) : 0.0f;
+   return isfinite(emissive) ? ClampFloat(emissive, 0.0f, BODY2D_MAX_EMISSIVE) : 0.0f;
 }

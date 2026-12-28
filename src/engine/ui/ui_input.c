@@ -119,7 +119,7 @@ static void Slider_WriteValue(const UIElement *e, float value)
     {
         return;
     }
-    value = fminf(fmaxf(value, slider->minimum), slider->maximum);
+    value = ClampFloat(value, slider->minimum, slider->maximum);
     if (slider->whole)
     {
         value = roundf(value);

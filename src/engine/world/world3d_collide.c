@@ -130,7 +130,7 @@ static bool SphereSolidContact(const Body3dPiecePose *s, const Body3dPiecePose *
     if (x->shape == BODY3D_SHAPE_BOX)
     {
         inside_across = fabsf(local.x) < h.x && fabsf(local.y) < h.y;
-        across = (Vector2d){fminf(fmaxf(local.x, -h.x), h.x), fminf(fmaxf(local.y, -h.y), h.y)};
+        across = (Vector2d){ClampFloat(local.x, -h.x, h.x), ClampFloat(local.y, -h.y, h.y)};
         bool by_x = (h.x - fabsf(local.x)) < (h.y - fabsf(local.y));
         inside_depth = by_x ? h.x - fabsf(local.x) : h.y - fabsf(local.y);
         inside_normal = by_x ? (Vector2d){SignOf(local.x), 0.0f} : (Vector2d){0.0f, SignOf(local.y)};
@@ -160,7 +160,7 @@ static bool SphereSolidContact(const Body3dPiecePose *s, const Body3dPiecePose *
                 inside_normal = outward;
             }
             // The nearest point of this edge to the centre (kept when it is the nearest of all edges).
-            float t = fminf(fmaxf((((local.x - a.x) * edge.x) + ((local.y - a.y) * edge.y)) / (length * length), 0.0f), 1.0f);
+            float t = ClampFloat((((local.x - a.x) * edge.x) + ((local.y - a.y) * edge.y)) / (length * length), 0.0f, 1.0f);
             Vector2d on_edge = {a.x + (edge.x * t), a.y + (edge.y * t)};
             float gap_sq = ((local.x - on_edge.x) * (local.x - on_edge.x)) + ((local.y - on_edge.y) * (local.y - on_edge.y));
             if (gap_sq < best_outside)
@@ -178,7 +178,7 @@ static bool SphereSolidContact(const Body3dPiecePose *s, const Body3dPiecePose *
         }
     }
 
-    Vector3d nearest = {across.x, across.y, fminf(fmaxf(local.z, -h.z), h.z)};
+    Vector3d nearest = {across.x, across.y, ClampFloat(local.z, -h.z, h.z)};
     Vector3d gap = VectorDiff_3d(local, nearest);
     float distance = VectorMagnitude_3d(gap);
     Vector3d normal_local;
@@ -503,17 +503,17 @@ static void ClosestPointsOfSegments(Vector3d p0, Vector3d p1, Vector3d q0, Vecto
         float b = VectorDot_3d(d1, d2);
         float c = VectorDot_3d(d1, r);
         float denominator = (a * e) - (b * b);
-        s = (denominator > 1e-12f) ? fminf(fmaxf(((b * f) - (c * e)) / denominator, 0.0f), 1.0f) : 0.0f;
+        s = (denominator > 1e-12f) ? ClampFloat(((b * f) - (c * e)) / denominator, 0.0f, 1.0f) : 0.0f;
         t = ((b * s) + f) / e;
         if (t < 0.0f)
         {
             t = 0.0f;
-            s = fminf(fmaxf(-c / a, 0.0f), 1.0f);
+            s = ClampFloat(-c / a, 0.0f, 1.0f);
         }
         else if (t > 1.0f)
         {
             t = 1.0f;
-            s = fminf(fmaxf((b - c) / a, 0.0f), 1.0f);
+            s = ClampFloat((b - c) / a, 0.0f, 1.0f);
         }
     }
     *out_p = VectorSum_3d(p0, VectorScale_3d(d1, s));
@@ -756,7 +756,7 @@ static void CollideBlock(World3d *w, const StaticWorld *world, int index, int co
         const uint64_t key = ContactKey3d(KEY_KIND_BLOCK, index, cell, 0) | PieceBits(p, 0);
         // The piece's nearest point of the block's box: none of it can touch when that is beyond its reach.
         const Vector3d c = pose.position;
-        Vector3d nearest = {fminf(fmaxf(c.x, min.x), max.x), fminf(fmaxf(c.y, min.y), max.y), fminf(fmaxf(c.z, min.z), max.z)};
+        Vector3d nearest = {ClampFloat(c.x, min.x, max.x), ClampFloat(c.y, min.y, max.y), ClampFloat(c.z, min.z, max.z)};
         Vector3d gap = VectorDiff_3d(c, nearest);
         float distance = VectorMagnitude_3d(gap);
         if (distance >= Body3d_PieceRadius(&body->pieces[p]))
@@ -1080,7 +1080,7 @@ static float SampleAgainstCells(const Body3d *target, Basis3d axes, const Matter
                     float *components[3] = {&away.x, &away.y, &away.z};
                     for (int a = 0; a < 3; a++)
                     {
-                        const float nearest = fminf(fmaxf(q[a], (float)cell[a]), (float)(cell[a] + 1));
+                        const float nearest = ClampFloat(q[a], (float)cell[a], (float)(cell[a] + 1));
                         *components[a] = q[a] - nearest;
                     }
                     const float distance = sqrtf(VectorDot_3d(away, away));
@@ -1416,7 +1416,7 @@ static Vector3d NearestOnSegment(Vector3d p, Vector3d a, Vector3d b)
 {
     Vector3d ab = VectorDiff_3d(b, a);
     float length_sq = VectorDot_3d(ab, ab);
-    float t = (length_sq > 1e-12f) ? fminf(fmaxf(VectorDot_3d(VectorDiff_3d(p, a), ab) / length_sq, 0.0f), 1.0f) : 0.0f;
+    float t = (length_sq > 1e-12f) ? ClampFloat(VectorDot_3d(VectorDiff_3d(p, a), ab) / length_sq, 0.0f, 1.0f) : 0.0f;
     return VectorSum_3d(a, VectorScale_3d(ab, t));
 }
 

@@ -517,7 +517,7 @@ bool SceneBody2dCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_i
         // The upper bound is the largest float strictly below the shared sleep threshold (the engine sleeps a body
         // when its timer reaches it), so every timer that could be saved from an awake body, e.g. 0.2999, survives
         // the round trip unchanged and the self-check cannot differ.
-        entity.sleep_timer = fminf(fmaxf(record->sleep_timer, 0.0f), nextafterf(BODY2D_TIME_TO_SLEEP, 0.0f));
+        entity.sleep_timer = ClampFloat(record->sleep_timer, 0.0f, nextafterf(BODY2D_TIME_TO_SLEEP, 0.0f));
         entity.momentum = (Vector2d){entity.mass * entity.velocity.x, entity.mass * entity.velocity.y};
     }
 

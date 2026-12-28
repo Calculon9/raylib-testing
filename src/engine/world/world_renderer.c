@@ -1262,10 +1262,10 @@ static void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
     if (view.valid)
     {
         // The view box is in local space; subtract grid_origin to get index space before clamping.
-        col_min = (int)floorf(fminf(fmaxf(view.min.x - gox, 0.0f), (float)columns));
-        col_max = (int)floorf(fminf(fmaxf(view.max.x - gox, -1.0f), (float)columns));
-        row_min = (int)floorf(fminf(fmaxf(view.min.y - goy, 0.0f), (float)rows));
-        row_max = (int)floorf(fminf(fmaxf(view.max.y - goy, -1.0f), (float)rows));
+        col_min = (int)floorf(ClampFloat(view.min.x - gox, 0.0f, (float)columns));
+        col_max = (int)floorf(ClampFloat(view.max.x - gox, -1.0f, (float)columns));
+        row_min = (int)floorf(ClampFloat(view.min.y - goy, 0.0f, (float)rows));
+        row_max = (int)floorf(ClampFloat(view.max.y - goy, -1.0f, (float)rows));
         if (col_max > columns - 1) col_max = columns - 1;
         if (row_max > rows - 1) row_max = rows - 1;
     }

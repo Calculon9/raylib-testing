@@ -166,7 +166,7 @@ static float SegmentDistance(Vector2d p, Vector2d a, Vector2d b, float *out_t)
     const Vector2d ab = VectorDiff_2d(b, a);
     const float length_sq = (ab.x * ab.x) + (ab.y * ab.y);
     float t = (length_sq > 1e-9f) ? (((p.x - a.x) * ab.x) + ((p.y - a.y) * ab.y)) / length_sq : 0.0f;
-    t = fminf(fmaxf(t, 0.0f), 1.0f);
+    t = ClampFloat(t, 0.0f, 1.0f);
     *out_t = t;
     return VectorMagnitude_2d(VectorDiff_2d(p, (Vector2d){a.x + (ab.x * t), a.y + (ab.y * t)}));
 }

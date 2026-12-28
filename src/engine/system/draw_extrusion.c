@@ -287,7 +287,7 @@ static float ProfileFaceShade(Vector3d normal, const SceneLight *light)
     if (light->shade_bands >= 2 && range > 0.0001f)
     {
         int bands = light->shade_bands;
-        float position = fminf(fmaxf((shade - light->ambient) / range, 0.0f), 1.0f); // 0 darkest .. 1 brightest
+        float position = ClampFloat((shade - light->ambient) / range, 0.0f, 1.0f); // 0 darkest .. 1 brightest
         int band = (int)(position * (float)bands);
         band = band >= bands ? bands - 1 : band;
         shade = light->ambient + (range * ((float)band / (float)(bands - 1)));

@@ -919,7 +919,7 @@ static bool StateManager_WriteLauncherField(int key, BindingValue value)
         {
             return false;
         }
-        launcher->recoil_factor = fminf(fmaxf(value.as.f, 0.0f), 1.0f);
+        launcher->recoil_factor = ClampFloat(value.as.f, 0.0f, 1.0f);
         return true;
     case LAUNCHER_FIELD_ENERGY:
         // Launch speed is sqrt(2E / m), so zero, negative or non-finite energy has no valid speed: revert.
@@ -954,7 +954,7 @@ static bool StateManager_WriteLauncherField(int key, BindingValue value)
             return false;
         }
         float elevation = value.as.f * RADIANS_PER_DEGREE;
-        launcher->elevation = fminf(fmaxf(elevation, 0.0f), LAUNCHER_MAX_ELEVATION);
+        launcher->elevation = ClampFloat(elevation, 0.0f, LAUNCHER_MAX_ELEVATION);
         return true;
     }
     case LAUNCHER_FIELD_PITCH_LIMIT:
@@ -964,7 +964,7 @@ static bool StateManager_WriteLauncherField(int key, BindingValue value)
         {
             return false;
         }
-        launcher->pitch_limit = fminf(fmaxf(value.as.f * RADIANS_PER_DEGREE, 0.0f), LAUNCHER_MAX_ELEVATION);
+        launcher->pitch_limit = ClampFloat(value.as.f * RADIANS_PER_DEGREE, 0.0f, LAUNCHER_MAX_ELEVATION);
         return true;
     }
     case LAUNCHER_FIELD_MUZZLE_OFFSET:

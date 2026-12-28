@@ -73,7 +73,7 @@ static float ResolveAxisExtent(AxisSizeMode mode, float authored_dimension,
         return fmaxf(0.0f, parent_extent);
     case AXIS_HUG:
         if (authored_dimension > 0.0f) // > 0 == MAX cap
-            return fminf(fmaxf(0.0f, measured_content), authored_dimension);
+            return ClampFloat(0.0f, measured_content, authored_dimension);
         return fmaxf(0.0f, measured_content); // uncapped
     case AXIS_FIXED:
     default:

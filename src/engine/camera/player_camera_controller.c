@@ -99,7 +99,7 @@ void PlayerController_Place(PlayerCameraController *ctrl, const PlayerCameraRig 
         return;
     }
     // Pulled in at once (never through a wall), let out gently.
-    const float limit = fminf(fmaxf(0.0f, allowed_distance), ctrl->target_distance);
+    const float limit = ClampFloat(0.0f, allowed_distance, ctrl->target_distance);
     if (limit < ctrl->shown_distance)
     {
         ctrl->shown_distance = limit;
