@@ -106,6 +106,9 @@ typedef struct GizmoDrag
     float last_angle;               // ROTATE: the pointer's angle round the ring last frame
     float swept;                    // ROTATE: the angle swept since the grab (unwrapped, so it can pass a half turn)
     Vector3d axes[3];               // The handles' axes at the grab (the drag measures along these)
+    bool has_bounds;                // Whether start_low / start_high hold the primary's bounds (a whole object, not a piece)
+    Vector3d start_low;             // The primary's world-local bounds at the grab (the box aligned with the world's axes),
+    Vector3d start_high;            // which cell snapping puts on the cell lines
     World *world;                 // The primary's world (only members in it are carried along)
     GizmoMember members[GIZMO_MAX_MEMBERS]; // The primary first, then the rest of the selection in that world
     int member_count;
@@ -530,6 +533,70 @@ static float ScaleSnapStep(void)
     return GraphicsSettings_Get()->tools[GRAPHICS_TOOL_TRANSFORM_SCALE_SNAP];
 }
 
+// Whether a snapped move goes to the world's cells (the CELLS option) rather than by the move snap step.
+static bool SnapToCells(void)
+{
+    return GraphicsSettings_Get()->tools[GRAPHICS_TOOL_TRANSFORM_CELLS] >= 0.5f;
+}
+
+// The world-local box round a whole object, aligned with the world's axes: a 3D body's box round every piece as it
+// stands (Body3d_BoundsCorners), a 2D body's outline bounds from its height up to its extrusion's top. False for a
+// piece edited on its own (its move snaps by the step).
+static bool TargetBounds(const GizmoTarget *target, Vector3d *out_low, Vector3d *out_high)
+{
+    if (target->piece >= 0)
+    {
+        return false;
+    }
+    if (target->is_body)
+    {
+        Vector3d corners[8];
+        Body3d_BoundsCorners(target->body, corners);
+        Vector3d low = corners[0];
+        Vector3d high = corners[0];
+        for (int i = 1; i < 8; i++)
+        {
+            low = (Vector3d){fminf(low.x, corners[i].x), fminf(low.y, corners[i].y), fminf(low.z, corners[i].z)};
+            high = (Vector3d){fmaxf(high.x, corners[i].x), fmaxf(high.y, corners[i].y), fmaxf(high.z, corners[i].z)};
+        }
+        *out_low = low;
+        *out_high = high;
+        return true;
+    }
+    const Body2d *entity = target->entity;
+    const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(entity->id);
+    *out_low = (Vector3d){entity->bounds_origin.x, entity->bounds_origin.y, entity->z};
+    *out_high = (Vector3d){entity->bounds_origin.x + entity->bounds_size.x, entity->bounds_origin.y + entity->bounds_size.y,
+                           entity->z + (extrusion ? extrusion->height : 0.0f)};
+    return true;
+}
+
+// CELL SNAPPING: the move `distance` along world axis `axis` (0 x, 1 y, 2 z) adjusted so the primary's side nearer to a
+// cell line lands on it. A world's cells are one local unit across (lattice cell (i, j) spans [i, i + 1]), and its
+// layers one unit tall, so the cell lines are the whole numbers. Whichever of the low and high sides needs the smaller
+// correction wins, so a thin wall goes flush against a line from either side.
+static float SnapAlongToCells(int axis, float distance)
+{
+    const float low = VectorComponent_3d(s_drag.start_low, axis) + distance;
+    const float high = VectorComponent_3d(s_drag.start_high, axis) + distance;
+    const float to_low = roundf(low) - low;
+    const float to_high = roundf(high) - high;
+    return distance + ((fabsf(to_low) <= fabsf(to_high)) ? to_low : to_high);
+}
+
+// A snapped move's distance along handle axis `handle`: to the cells when the CELLS option is on and the axis is one of
+// the world's (with LOCAL axes turned, or a piece on its own, it snaps by the step instead), else by the step.
+static float SnapMove(int handle, float distance)
+{
+    const Vector3d axis = s_drag.axes[handle];
+    const bool world_axis = VectorDot_3d(axis, s_axes[handle]) > 0.9999f;
+    if (SnapToCells() && s_drag.has_bounds && world_axis)
+    {
+        return SnapAlongToCells(handle, distance);
+    }
+    return Snap(distance, MoveSnapStep());
+}
+
 // Whether a drag snaps: Ctrl snaps, unless the SNAP option is on, which snaps always and lets Ctrl turn it off.
 static bool SnapActive(bool ctrl_down)
 {
@@ -835,6 +902,7 @@ static bool BeginDrag(const GizmoTarget *target, int handle, Vector2d pixel)
     {
         drag.axes[a] = target->axes[a];
     }
+    drag.has_bounds = TargetBounds(target, &drag.start_low, &drag.start_high);
     bool ok = false;
     if (s_mode == TRANSFORM_GIZMO_SCALE && handle == GIZMO_HANDLE_CENTRE)
     {
@@ -899,8 +967,8 @@ static bool UpdateDrag(const GizmoTarget *target, Vector2d pixel, bool snap)
             float along_y = VectorDot_3d(moved, s_drag.axes[1]);
             if (snap)
             {
-                along_x = Snap(along_x, MoveSnapStep());
-                along_y = Snap(along_y, MoveSnapStep());
+                along_x = SnapMove(0, along_x);
+                along_y = SnapMove(1, along_y);
             }
             offset = VectorSum_3d(VectorScale_3d(s_drag.axes[0], along_x), VectorScale_3d(s_drag.axes[1], along_y));
         }
@@ -912,7 +980,7 @@ static bool UpdateDrag(const GizmoTarget *target, Vector2d pixel, bool snap)
                 return true;
             }
             float distance = along - s_drag.grab_along;
-            distance = snap ? Snap(distance, MoveSnapStep()) : distance;
+            distance = snap ? SnapMove(s_drag.handle, distance) : distance;
             offset = VectorScale_3d(s_drag.axes[s_drag.handle], distance);
         }
         if (s_drag.piece >= 0)

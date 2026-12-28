@@ -88,6 +88,11 @@ static inline float VectorDot_3d(Vector3d a, Vector3d b)
 {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
+// Component xis of v (0 x, 1 y, 2 z; anything else z), for code that works along one axis at a time.
+static inline float VectorComponent_3d(Vector3d v, int axis)
+{
+    return (axis == 0) ? v.x : ((axis == 1) ? v.y : v.z);
+}
 
 // The cross product a x b (right-handed: x cross y is z).
 static inline Vector3d VectorCross_3d(Vector3d a, Vector3d b)

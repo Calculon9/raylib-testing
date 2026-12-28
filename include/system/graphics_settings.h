@@ -53,6 +53,7 @@ GRAPHICS_TOOL_TRANSFORM_TURN_SNAP, // Transform tool: the step a snapped turn ro
 GRAPHICS_TOOL_TRANSFORM_SCALE_SNAP, // Transform tool: the step a snapped scale ratio rounds to
 GRAPHICS_TOOL_TRANSFORM_SNAP,     // Transform tool: 1: drags snap without Ctrl (Ctrl then turns snapping off); 0: Ctrl snaps
 GRAPHICS_TOOL_TRANSFORM_MEDIAN,   // Transform tool: 1: a group turns and scales about its median; 0: about the primary object
+GRAPHICS_TOOL_TRANSFORM_CELLS,    // Transform tool: 1: a snapped move puts the object's bounds on the world's cell lines; 0: moves by the move snap step
 GRAPHICS_TOOL_SETTING_COUNT
 } GraphicsToolSetting;
 // One tool setting's settings-file key, range and default.

@@ -235,6 +235,7 @@ void Universe_Init(Universe *u, Vector2d default_spawn, Vector2d default_new_wor
     u->next_kind = WORLD_KIND_2D;
     u->next_origin_z = WORLD3D_ORIGIN_Z_DEFAULT;
     u->next_scale_z = WORLD3D_SCALE_Z_DEFAULT;
+    u->next_layers = WORLD3D_LAYERS_DEFAULT;
     // A new 3D world falls straight down (z = -height gravity); the 2D chip's plane gravity is not its y.
     u->next_gravity3 = (Vector3d){WORLD3D_GRAVITY_X_DEFAULT, 0.0f, -BODY2D_HEIGHT_GRAVITY};
 
@@ -284,6 +285,7 @@ void Universe_Reset(Universe *u)
     WorldKind saved_kind = u->next_kind;
     float saved_origin_z = u->next_origin_z;
     float saved_scale_z = u->next_scale_z;
+    int saved_layers = u->next_layers;
     Vector3d saved_gravity3 = u->next_gravity3;
 
     for (int world_index = 0; world_index < u->world_count; world_index++)
@@ -302,6 +304,7 @@ void Universe_Reset(Universe *u)
     u->next_kind = saved_kind;
     u->next_origin_z = saved_origin_z;
     u->next_scale_z = saved_scale_z;
+    u->next_layers = saved_layers;
     u->next_gravity3 = saved_gravity3;
     u->next_height_gravity = saved_height_gravity;
 }
@@ -810,6 +813,8 @@ EntityId Universe_CreateWorld(Universe *u, ColourRgba fill_colour, ColourRgba li
         World3d_SetOriginZ(new_world_3d, u->next_origin_z);
         World3d_SetScaleZ(new_world_3d, u->next_scale_z);
         u->next_scale_z = new_world_3d->scale_z;
+        World3d_SetLayers(new_world_3d, u->next_layers);
+        u->next_layers = new_world_3d->layers; // The resolved (clamped) height is written back
         // Its gravity from the vector: x on the 3D world, y the in-plane pull, z the height pull (stored positive for
         // down). This replaces the 2D chip's single next_gravity, which CreateAndBindWorld stored as the y pull above.
         World3d_SetGravityX(new_world_3d, u->next_gravity3.x);

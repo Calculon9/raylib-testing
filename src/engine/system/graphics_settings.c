@@ -50,6 +50,7 @@ static const GraphicsToolSettingInfo s_tool_settings[GRAPHICS_TOOL_SETTING_COUNT
     [GRAPHICS_TOOL_TRANSFORM_SCALE_SNAP] = {"transform_scale_snap", 0.01f, 1.0f, 0.1f},
     [GRAPHICS_TOOL_TRANSFORM_SNAP] = {"transform_snap", 0.0f, 1.0f, 0.0f},
     [GRAPHICS_TOOL_TRANSFORM_MEDIAN] = {"transform_median", 0.0f, 1.0f, 0.0f},
+    [GRAPHICS_TOOL_TRANSFORM_CELLS] = {"transform_cells", 0.0f, 1.0f, 0.0f},
 };
 #define KEY_WINDOW "window"
 

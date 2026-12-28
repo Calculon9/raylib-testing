@@ -79,6 +79,7 @@ bool World3d_InitEngine(World3d *world3d)
     world3d->origin_z = WORLD3D_ORIGIN_Z_DEFAULT;
     world3d->scale_z = WORLD3D_SCALE_Z_DEFAULT;
     world3d->gravity_x = WORLD3D_GRAVITY_X_DEFAULT; // No sideways pull until the world is given one
+    world3d->layers = WORLD3D_LAYERS_DEFAULT;
     return true;
 }
 
@@ -1033,6 +1034,19 @@ bool World3d_SetGravityX(World3d *world, float gravity_x)
         return false;
     }
     world->gravity_x = World3d_ClampGravityX(gravity_x);
+    return true;
+}
+int World3d_ClampLayers(int layers)
+{
+    return layers < 1 ? 1 : (layers > WORLD3D_LAYERS_MAX ? WORLD3D_LAYERS_MAX : layers);
+}
+bool World3d_SetLayers(World3d *world, int layers)
+{
+    if (!world)
+    {
+        return false;
+    }
+    world->layers = World3d_ClampLayers(layers);
     return true;
 }
 bool World3d_SetScaleZ(World3d *world, float scale_z)

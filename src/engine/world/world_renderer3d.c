@@ -33,6 +33,7 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "system/world_system.h"  // WorldGridMode, world_grid_mode, the grid labels setting
 #include "world/world_renderer.h" // WorldRenderer_LookSlotForSurface / TopTextureCoords / FaceFromSlot (materials)
 #include "world/world3d.h"        // 3D worlds: their bodies and blocks
+#include "world/universe.h"       // Universe_IsRootWorldId (the root's axes are the universe's)
 #include "world/sun_shadow.h"     // The sun's shadow map: fitting its view and who shares it
 #include "world/point_shadow.h"   // The point lights' shadow atlas: face views and culling
 #include "system/mesh_registry.h" // RenderMesh bounds (a mesh body's reach, for the shadow map's height)
@@ -1405,14 +1406,14 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
 // Line widths (window pixels) of the gizmos: the outlines and the axis arrows.
 #define GIZMO_LINE_WIDTH_PX 1.0f
 #define GIZMO_AXIS_WIDTH_PX 2.0f
-// The z axis colour, beside the x and y axis colours of the 2D view (COLOUR_GAME_AXIS_X_RGBA / _Y_RGBA).
-#define COLOUR_GAME_AXIS_Z_RGBA (ColourRgba){96, 128, 218, 220}
+
 // An axis arrow's head: its length as a fraction of the arrow, and its barbs' spread.
 #define GIZMO_ARROW_HEAD_FRACTION 0.2f
 
-// An arrow from `from` to `to`: the shaft and two barbs back from the tip, in the plane of the shaft and the world z axis
-// (the world x axis for a shaft that runs along z).
-static void DrawGizmoArrow3d(Vector3d from, Vector3d to, ColourRgba colour)
+// An arrow from `from` to `to` whose head is at most `max_head` long (world-local units): the shaft and two barbs back
+// from the tip, in the plane of the shaft and the world z axis (the world x axis for a shaft that runs along z). The
+// head is a fifth of the arrow up to that cap, so a long arrow keeps a head of a readable size.
+static void DrawGizmoArrowCapped3d(Vector3d from, Vector3d to, float max_head, ColourRgba colour)
 {
     Gfx3d_DrawLine(from, to, GIZMO_AXIS_WIDTH_PX, colour);
     const Vector3d shaft = VectorDiff_3d(to, from);
@@ -1425,10 +1426,42 @@ static void DrawGizmoArrow3d(Vector3d from, Vector3d to, ColourRgba colour)
     const Vector3d reference = (fabsf(direction.z) > 0.9f) ? (Vector3d){1.0f, 0.0f, 0.0f} : (Vector3d){0.0f, 0.0f, 1.0f};
     // The barb direction: at right angles to the shaft, in the plane the reference spans with it.
     const Vector3d side = VectorNormalize_3d(VectorCross_3d(VectorCross_3d(direction, reference), direction));
-    const float head = length * GIZMO_ARROW_HEAD_FRACTION;
+    const float head = fminf(length * GIZMO_ARROW_HEAD_FRACTION, max_head);
     const Vector3d back = VectorDiff_3d(to, VectorScale_3d(direction, head));
     Gfx3d_DrawLine(to, VectorSum_3d(back, VectorScale_3d(side, head * 0.5f)), GIZMO_AXIS_WIDTH_PX, colour);
     Gfx3d_DrawLine(to, VectorDiff_3d(back, VectorScale_3d(side, head * 0.5f)), GIZMO_AXIS_WIDTH_PX, colour);
+}
+
+// An arrow from `from` to `to` with a head a fifth of its length (an object's axes).
+static void DrawGizmoArrow3d(Vector3d from, Vector3d to, ColourRgba colour)
+{
+    DrawGizmoArrowCapped3d(from, to, INFINITY, colour);
+}
+
+// The longest head a world's axis arrow has (world-local units: half a cell).
+#define WORLD_AXIS_HEAD_MAX 0.5f
+// A nested world's axes, showing its extents: along x and y from the grid's first to its last cell line through the
+// world's origin, and for a 3D world up z from the floor to its height (its layers), each with its head at the far end.
+// The root world's axes are the universe axes, drawn with the universe grid.
+static void DrawWorldAxes3d(const World *world)
+{
+    if (Universe_IsRootWorldId(world->universe, world->grid_space.object.id))
+    {
+        return;
+    }
+    const Space2d *space = &world->grid_space.space;
+    const Vector2d low = space->grid_origin;
+    const Vector2d high = {low.x + (float)space->columns, low.y + (float)space->rows};
+    DrawGizmoArrowCapped3d((Vector3d){low.x, 0.0f, 0.0f}, (Vector3d){high.x, 0.0f, 0.0f}, WORLD_AXIS_HEAD_MAX,
+                           COLOUR_GAME_AXIS_X_RGBA);
+    DrawGizmoArrowCapped3d((Vector3d){0.0f, low.y, 0.0f}, (Vector3d){0.0f, high.y, 0.0f}, WORLD_AXIS_HEAD_MAX,
+                           COLOUR_GAME_AXIS_Y_RGBA);
+    const World3d *world_3d = World_AsConst3d(world);
+    if (world_3d)
+    {
+        DrawGizmoArrowCapped3d(ZERO_VECTOR_3D, (Vector3d){0.0f, 0.0f, (float)world_3d->layers}, WORLD_AXIS_HEAD_MAX,
+                               COLOUR_GAME_AXIS_Z_RGBA);
+    }
 }
 
 // The twelve edges of the axis-aligned box `min` .. `max`.
@@ -1608,7 +1641,7 @@ static void DrawCollisionMarkers3d(const World *world)
     }
 }
 // Every object of a world and the gizmos the toolbar has on, in the 3D view (not in play mode, which shows the scene as
-// the game does). The cells gizmo outlines the cells of the SELECTED matter bodies only, so a scene of debris stays
+// the game does). The axes gizmo also draws a nested world's own axes, out to its extents. The cells gizmo outlines the cells of the SELECTED matter bodies only, so a scene of debris stays
 // readable. Also the world's collision markers: a small cross and the contact normal at each recent touch, fading
 // as the marker ages (entity_gizmos.h).
 static void DrawWorldGizmos3d(World *world)
@@ -1618,6 +1651,10 @@ static void DrawWorldGizmos3d(World *world)
                                     !IsGizmoEnabled(GIZMO_CELLS)))
     {
         return;
+    }
+    if (IsGizmoEnabled(GIZMO_AXES))
+    {
+        DrawWorldAxes3d(world);
     }
     Body2d *entity;
     LArray_ForEach((LArray *)World_Entities2d(world), Body2d *, entity)

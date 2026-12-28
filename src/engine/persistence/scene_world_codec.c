@@ -278,7 +278,13 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World *world, bool is_root)
     SceneWrite_Vec2(ctx, space->frame.local_max);
     SceneWrite_Printf(ctx, "},\n\"grid\":{\"origin\":");
     SceneWrite_Vec2(ctx, space->grid_origin);
-    SceneWrite_Printf(ctx, ",\"columns\":%d,\"rows\":%d}", space->columns, space->rows);
+    SceneWrite_Printf(ctx, ",\"columns\":%d,\"rows\":%d", space->columns, space->rows);
+    // A 3D world's z resolution (an older file has none: the default then).
+    if (World_AsConst3d(world))
+    {
+        SceneWrite_Printf(ctx, ",\"layers\":%d", World_AsConst3d(world)->layers);
+    }
+    SceneWrite_Printf(ctx, "}");
 
     // Container body material (the rest of the container body is derived on load).
     SceneWrite_Printf(ctx, ",\n\"container\":{\"restitution\":");
@@ -592,6 +598,13 @@ bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool i
     {
         return SceneLoad_Fail(ctx, "World %d is larger than %d cells on a side", sid, SCENE_MAX_NESTED_GRID_SIDE);
     }
+    // A 3D world's z resolution, beside its columns and rows (absent in older files: the default).
+    int layers = WORLD3D_LAYERS_DEFAULT;
+    if (!SceneJson_Int(SceneJson_Item(world_json, "grid"), "layers", &layers, WORLD3D_LAYERS_DEFAULT, 1,
+                       WORLD3D_LAYERS_MAX))
+    {
+        return SceneLoad_Fail(ctx, "World %d has an invalid frame or grid", sid);
+    }
 
     float restitution = 0.0f, friction = 0.0f;
     const cJSON *container = SceneJson_Item(world_json, "container");
@@ -838,6 +851,10 @@ bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World **
         float gravity_x = WORLD3D_GRAVITY_X_DEFAULT;
         SceneJson_Float(world_json, "gravity_x", &gravity_x, WORLD3D_GRAVITY_X_DEFAULT);
         World3d_SetGravityX(created_3d, gravity_x);
+        // Its z resolution (validated with the grid; an older file has none, so the default).
+        int layers = WORLD3D_LAYERS_DEFAULT;
+        SceneJson_Int(SceneJson_Item(world_json, "grid"), "layers", &layers, WORLD3D_LAYERS_DEFAULT, 1, WORLD3D_LAYERS_MAX);
+        World3d_SetLayers(created_3d, layers);
     }
     *out_world = world;
     return true;

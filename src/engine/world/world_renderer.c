@@ -21,6 +21,7 @@
 #include "system/world_system.h" // WorldGridMode, world_grid_mode, the grid labels setting
 #include "world/tile_catalogue.h" // TilePalette_TextureForType (texture accessor)
 #include "world/world2d_internal.h"
+#include "world/world3d.h"               // A 3D world's layers (its height, drawn by the axes gizmo)
 #include "world/entity_gizmos.h"
 #include "world/universe.h"
 #include "world/universe_renderer.h"
@@ -992,6 +993,43 @@ static void DrawMatterParticles2d(const World *world, Matrix3x3 space_to_pixel, 
     }
 }
 
+// A nested world's axes while the axes gizmo is on (not in play mode), showing its extents as the 3D view's do: along x
+// and y from the grid's first to its last cell line through the world's origin, and for a 3D world up from the origin
+// to its height (its layers; under a tilted camera only, as a flat one has no up). The heads are sized in pixels. The
+// root world's axes are the universe axes.
+static void DrawWorldAxes2d(const World *world, Matrix3x3 space_to_pixel, Vector3d height_column)
+{
+    if (!IsGizmoEnabled(GIZMO_AXES) || PlayerSystem_HidesGizmos() ||
+        Universe_IsRootWorldId(world->universe, world->grid_space.object.id))
+    {
+        return;
+    }
+    const Space2d *space = &world->grid_space.space;
+    const Vector2d low = space->grid_origin;
+    const Vector2d high = {low.x + (float)space->columns, low.y + (float)space->rows};
+    DrawTransformedArrowV((Vector2d){low.x, 0.0f}, (Vector2d){high.x, 0.0f}, space_to_pixel, COLOUR_GAME_AXIS_X_RGBA);
+    DrawTransformedArrowV((Vector2d){0.0f, low.y}, (Vector2d){0.0f, high.y}, space_to_pixel, COLOUR_GAME_AXIS_Y_RGBA);
+    const World3d *world_3d = World_AsConst3d(world);
+    if (!world_3d)
+    {
+        return;
+    }
+    // The height: the origin on the ground and raised to the top, both in front of the camera, joined in pixels.
+    const Matrix3x3 raised = MatrixRaise_3x3(space_to_pixel, HeightColumnForDrawing(space_to_pixel, height_column),
+                                             (float)world_3d->layers);
+    if (MatrixW_3x3_Vector2d(space_to_pixel, ZERO_VECTOR_2D) < CAMERA_NEAR_DEPTH_RATIO ||
+        MatrixW_3x3_Vector2d(raised, ZERO_VECTOR_2D) < CAMERA_NEAR_DEPTH_RATIO)
+    {
+        return;
+    }
+    const Vector2d base = TransformCoordinates(space_to_pixel, ZERO_VECTOR_2D);
+    const Vector2d top = TransformCoordinates(raised, ZERO_VECTOR_2D);
+    if (VectorMagnitude_2d(VectorDiff_2d(top, base)) >= 1.0f)
+    {
+        DrawTransformedArrowV(base, top, IDENTITY_MATRIX_3x3, COLOUR_GAME_AXIS_Z_RGBA);
+    }
+}
+
 void DrawWorldEntities(World *world, Camera2d *universe_camera)
 {
     PROFILE_BEGIN(PROF_WORLDREGION);
@@ -1001,6 +1039,7 @@ void DrawWorldEntities(World *world, Camera2d *universe_camera)
     ColliderView_DimLight(&world_light);               // The collider view's COLLIDER mode draws looks dimmed
     const Vector3d height_column = ResolveWorldHeightColumn(world, universe_camera);
     DrawBodies2d((LArray *)World_Entities2d(world), world_to_pixel_mtx, height_column, &world_light);
+    DrawWorldAxes2d(world, world_to_pixel_mtx, height_column);
     DrawCollisionMarkers2d(world, world_to_pixel_mtx);
     DrawMatterParticles2d(world, world_to_pixel_mtx, height_column);
     GeometryEditor_DrawHandles(world, universe_camera);

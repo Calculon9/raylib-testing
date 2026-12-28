@@ -11,6 +11,8 @@ and the step, the drawing and the bodies dispatch on the kind.
 THE WORLD AROUND THE BODIES (all static, from the world's own grid, world-local units, z up):
   - the floor: the plane z = 0 under the whole grid;
   - the walls: the grid's border, as four upright planes of unlimited height (bodies stay in their world);
+  - the height: the grid's z resolution (layers, in cells) is the world's nominal extent upwards. The top is open (no
+    ceiling): it is shown by the world's axes gizmo and used by tools such as cell snapping, not by the physics;
   - blocks: every solid cell (tile behaviour SOLID) and every absent cell is a block one cell across and
     WORLD3D_BLOCK_HEIGHT tall standing on the floor (absent cells are solid in the 2D engine too). A block face that
     meets another block (or the border) is inside the solid and never pushes, so a body slides across a row of
@@ -54,6 +56,7 @@ contact's key names both pieces, so warm starting follows each piece while a tou
 #include "world/world.h" // World (the kind-neutral base of the container)
 #include "world/contact_cache.h" // ContactSolverConfig (the settings shared with the 2D solver)
 #include "math/coordinate_space.h" // Space2d (the grid the static world is built from)
+#include "world/world_growth.h" // MAX_WORLD_GRID_DIMENSION (the z resolution's limit, as the grid's)
 #include "collections/linear_array.h" // LArray (bodies, contacts, touches, events)
 #include "entities/entity_components.h" // EntityComponentType (the body side of component lifecycles)
 #include "world/matter_debris.h" // MatterDebrisStore (the destructible matter bodies' particles, debris and hits)
@@ -219,6 +222,7 @@ typedef struct World3d
     float origin_z;            // Root height of local z = 0 (negative: sunken below the root floor); default 0
     float scale_z;             // Multiplier on |basis u| for heights (effective z scale = |u| * scale_z); default 1
     float gravity_x;           // The x component of this world's gravity (the 2D world has none); default 0. Set only through World3d_SetGravityX
+    int layers;                // The grid's z resolution: how many cells tall the world is, from the floor up (local z 0 .. layers). The top is open: it bounds nothing physically. Set only through World3d_SetLayers
     MatterDebrisStore *matter; // Debris particles, debris bodies and the destruction step's hits (world/matter_debris.h). Heap, made by World3d_Create (it is far larger than the rest of the world, and worlds sit in the universe's slot array by value)
 } World3d;
 // The limits World3d_SetScaleZ clamps to (a z scale outside them is not a sensible placement).
@@ -230,6 +234,9 @@ typedef struct World3d
 // The x gravity's default (none) and the magnitude World3d_SetGravityX clamps to (a pull beyond it is not a sensible world).
 #define WORLD3D_GRAVITY_X_DEFAULT 0.0f
 #define WORLD3D_GRAVITY_X_MAX 1000.0f
+// The z resolution's default and largest value (cells), the same limit as a grid's columns and rows (world_growth.h).
+#define WORLD3D_LAYERS_DEFAULT 5
+#define WORLD3D_LAYERS_MAX MAX_WORLD_GRID_DIMENSION
 
 // A 3D world's bodies as an array (valid until a body is added or removed), and how many there are.
 static inline Body3d *World3d_Bodies(const World3d *world3d)
@@ -331,6 +338,10 @@ bool World3d_SetGravityX(World3d *world, float gravity_x);
 // Clamp a requested x gravity into the allowed range (non-finite -> the default). For callers that hold the value before a
 // world exists (creation params, the scene loader's validation).
 float World3d_ClampGravityX(float gravity_x);
+// Set a 3D world's z resolution (cells), clamped to [1, WORLD3D_LAYERS_MAX]. False when the world is not 3D.
+bool World3d_SetLayers(World3d *world, int layers);
+// Clamp a requested z resolution into the allowed range. For callers that hold the value before a world exists.
+int World3d_ClampLayers(int layers);
 
 // The first body the ray `ray` (world-local; its direction need not be unit) passes into, at origin + t * direction
 // with t >= 0: returns its index and writes t, or -1 when it misses every body. Bodies lacking any status bit of
