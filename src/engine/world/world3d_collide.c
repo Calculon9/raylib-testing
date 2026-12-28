@@ -1357,13 +1357,10 @@ static bool BlockRange(const StaticWorld *world, const Body3d *body, int *col_mi
 // is unchanged, a resting body's contacts with the static world are the same as last step's (see DetectStatic).
 uint64_t StaticWorldKey(const StaticWorld *world, const Body3d *body)
 {
-    uint64_t h = 1469598103934665603ull;
-    const uint32_t words[4] = {*(const uint32_t *)&world->origin_x, *(const uint32_t *)&world->origin_y,
-                               (uint32_t)world->space->columns, (uint32_t)world->space->rows};
-    for (int i = 0; i < 4; i++)
-    {
-        h = (h ^ words[i]) * 1099511628211ull;
-    }
+    uint64_t h = Hash_Fnv1a64(HASH_FNV1A64_SEED, &world->origin_x, sizeof(world->origin_x));
+    h = Hash_Fnv1a64(h, &world->origin_y, sizeof(world->origin_y));
+    h = Hash_Fnv1a64(h, &world->space->columns, sizeof(world->space->columns));
+    h = Hash_Fnv1a64(h, &world->space->rows, sizeof(world->space->rows));
     int col_min, col_max, row_min, row_max;
     if (BlockRange(world, body, &col_min, &col_max, &row_min, &row_max))
     {
@@ -1371,7 +1368,8 @@ uint64_t StaticWorldKey(const StaticWorld *world, const Body3d *body)
         {
             for (int col = col_min; col <= col_max; col++)
             {
-                h = (h ^ (World3d_IsBlockCell(world->space, col, row) ? 2u : 1u)) * 1099511628211ull;
+                const unsigned char block = World3d_IsBlockCell(world->space, col, row) ? 2u : 1u;
+                h = Hash_Fnv1a64(h, &block, sizeof(block));
             }
         }
     }

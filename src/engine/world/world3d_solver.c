@@ -265,13 +265,6 @@ static void TangentsOf(Vector3d n, Vector3d *out_t1, Vector3d *out_t2)
     *out_t2 = VectorCross_3d(n, *out_t1);
 }
 
-// The inverse mass and inverse inertia a body has in the solve: none for a sleeper (it is not moved), as for slot 0
-// in the 2D solver.
-static float SolveInverseMass(const World3d *w, int i)
-{
-    return IsAwakeDynamic(w, i) ? BODIES(w)[i].inv_mass : 0.0f;
-}
-
 // Copy into World3d.solver_bodies what the velocity passes read and write (SOLVER BODIES AND ROWS, world3d.h): every
 // body's velocities, and the inverse mass and inertia of those solved this step (zero for the rest, so their velocity is
 // read but never changed); the static world, after the bodies, is still and immovable.
@@ -505,8 +498,8 @@ static float SpeedChange(float delta, float mass)
 }
 
 // Put each solved contact in its island for this step (SETTLED ISLANDS, world3d.h): the solved bodies joined by solved
-// contacts (union-find in World3d.island, which the sleeping rebuilds afterwards), each contact under the root of its
-// solved body. Every island starts unsettled.
+// contacts (union-find in World3d.island, which the sleeping reuses afterwards: SleepIslands), each contact under the
+// root of its solved body. Every island starts unsettled.
 static void GroupSolverIslands(World3d *w, World3dContactRows *rows)
 {
     for (int i = 0; i < w->bodies.count; i++)
@@ -604,17 +597,21 @@ void VelocityIterations(World3d *w)
 
 // The position iterations (NGS, as in the 2D solver): each contact's remaining overlap is tracked by projection
 // (depth now = depth at detection - n . (dp_a - dp_b)), and a fraction of what is above the slop is removed by moving
-// the bodies apart in proportion to their inverse masses (no speed is added, so no energy is injected).
+// the bodies apart in proportion to their inverse masses (no speed is added, so no energy is injected). The inverse masses
+// are the solver bodies' (PackSolverBodies), read through each contact's rows.
 void PositionIterations(World3d *w)
 {
+    const World3dContactRows *rows = (const World3dContactRows *)w->contact_rows.items;
     const ContactSolverConfig *config = &w->config;
     for (int iteration = 0; iteration < config->position_iterations; iteration++)
     {
         for (int i = 0; i < w->active_count; i++)
         {
             const Contact3d *k = &CONTACTS(w)[i];
-            const float inv_a = SolveInverseMass(w, k->body_a);
-            const float inv_b = SolveInverseMass(w, k->body_b);
+            // The inverse masses the velocity passes used (0 for a body that is not solved, and for the static world).
+            const World3dContactRows *row = &rows[i];
+            const float inv_a = w->solver_bodies[row->body_a].inv_mass;
+            const float inv_b = w->solver_bodies[row->body_b].inv_mass;
             const float weights = inv_a + inv_b;
             if (weights <= 0.0f)
             {
@@ -658,7 +655,8 @@ static int IslandRoot(int *parent, int i)
 }
 
 // Sleep timers and islands: an awake body slower than the sleep speeds gains time, any other restarts; the awake
-// bodies joined by solved contacts form islands, and an island whose every body has been slow for the time to sleep
+// bodies joined by solved contacts form islands (World3d.island, grouped by the velocity passes this step: call after
+// VelocityIterations), and an island whose every body has been slow for the time to sleep
 // falls asleep together (velocities zeroed), so nothing sleeps while something it rests on or holds up still moves.
 void SleepIslands(World3d *w, float dt)
 {
@@ -666,7 +664,6 @@ void SleepIslands(World3d *w, float dt)
     for (int i = 0; i < count; i++)
     {
         Body3d *body = &BODIES(w)[i];
-        w->island[i] = i;
         if (!IsAwakeDynamic(w, i))
         {
             continue;
@@ -676,19 +673,8 @@ void SleepIslands(World3d *w, float dt)
         bool slow = surface_speed < WORLD3D_SLEEP_SPEED;
         body->sleep_timer = slow ? body->sleep_timer + dt : 0.0f;
     }
-    for (int i = 0; i < w->active_count; i++)
-    {
-        const Contact3d *k = &CONTACTS(w)[i];
-        if (IsAwakeDynamic(w, k->body_a) && IsAwakeDynamic(w, k->body_b))
-        {
-            int ra = IslandRoot(w->island, k->body_a);
-            int rb = IslandRoot(w->island, k->body_b);
-            if (ra != rb)
-            {
-                w->island[ra] = rb;
-            }
-        }
-    }
+    // The islands are those the velocity passes grouped this step (GroupSolverIslands): the same solved bodies joined by
+    // the same solved contacts, so they are not built again.
     // Each island's least sleep time, kept at its root (in the position deltas' x, free after integration).
     for (int i = 0; i < count; i++)
     {

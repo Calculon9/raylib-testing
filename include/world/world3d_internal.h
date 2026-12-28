@@ -18,6 +18,7 @@ world/world3d.h and is unchanged.
 
 #include <math.h>
 #include <stdlib.h> // qsort (the broad phase)
+#include "common/hash.h"       // Hash_Fnv1a64 (shape keys and the static world's key)
 #include "common/log.h"
 #include "math/coordinate_space.h" // Space2d, Cell, Cell_IsPresent, CELL_FLAG_SOLID
 #include "memory/cmemory.h"

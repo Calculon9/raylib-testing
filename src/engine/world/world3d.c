@@ -605,22 +605,12 @@ static void ReduceContacts(World3d *w, int first, int limit)
 // with. A body edited, or a matter body broken, in place gets a new one.
 static uint64_t ShapeKey(const Body3d *body)
 {
-    uint64_t h = 1469598103934665603ull;
-    const unsigned char *bytes = (const unsigned char *)body->pieces;
-    const size_t piece_bytes = (size_t)body->piece_count * sizeof(body->pieces[0]);
-    for (size_t i = 0; i < piece_bytes; i++)
-    {
-        h = (h ^ bytes[i]) * 1099511628211ull;
-    }
-    const unsigned char *flags = (const unsigned char *)&body->flags;
-    for (size_t i = 0; i < sizeof(body->flags); i++)
-    {
-        h = (h ^ flags[i]) * 1099511628211ull;
-    }
+    uint64_t h = Hash_Fnv1a64(HASH_FNV1A64_SEED, body->pieces, (size_t)body->piece_count * sizeof(body->pieces[0]));
+    h = Hash_Fnv1a64(h, &body->flags, sizeof(body->flags));
     const MatterGrid *cells = CellsOf(body);
     const uint64_t extra = ((uint64_t)(unsigned int)body->piece_count << 33) | ((uint64_t)(body->sensor ? 1u : 0u) << 32) |
                            (uint64_t)(cells ? cells->revision : 0u);
-    return (h ^ extra) * 1099511628211ull;
+    return Hash_Fnv1a64(h, &extra, sizeof(extra));
 }
 
 // CONTACT REUSE. Detecting a pair's contacts is the most expensive part of a step, so a pair's contacts are kept (as an
