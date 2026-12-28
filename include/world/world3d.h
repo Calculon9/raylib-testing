@@ -94,6 +94,27 @@ typedef struct Contact3d
     uint64_t key;         // Pair and feature (never 0)
 } Contact3d;
 
+// SOLVER BODIES AND ROWS. The velocity passes (world3d_solver.c) touch each contact's two bodies many times a step, so
+// they work on copies packed for them: World3dSolverBody holds only what they read and write, one per body (the same
+// index) plus one for the static world after them, and World3dContactRows holds each solved contact's three rows (normal,
+// then the two tangents) worked out once a step. For a row along direction d, `ang` is r x d (r the contact's arm) and
+// `turn` is the body's inverse inertia times it: the row's relative speed is d . (v_a - v_b) + ang_a . w_a - ang_b . w_b,
+// and an impulse j changes v_a by d * inv_mass_a * j and w_a by turn_a * j. A body that is not solved (static, held,
+// asleep) has a zero inverse mass and inertia there, so it keeps its velocity (which still counts, as a rotor's surface
+// does).
+typedef struct World3dSolverBody
+{
+    Vector3d linear_velocity;
+    Vector3d angular_velocity;
+    float inv_mass;      // 0 when the body is not solved this step
+    Basis3d inv_inertia; // World-space; zero when the body is not solved this step
+} World3dSolverBody;
+typedef struct World3dContactRows
+{
+    int body_a, body_b;            // Indices into World3d.solver_bodies (the static world is the one after the bodies)
+    Vector3d ang_a[3], ang_b[3];   // r x d for each row (normal, tangent 1, tangent 2)
+    Vector3d turn_a[3], turn_b[3]; // Inverse inertia times ang, for each row
+} World3dContactRows;
 // A resting pair's contacts kept for the next step (World3d.resting): the pair (as World3d.pairs), the two bodies' ids
 // and poses when they were detected, and where its contacts are in resting_contacts.
 typedef struct World3dRestingPair
@@ -162,7 +183,9 @@ typedef struct World3d
     Vector3d *position_delta;  // Per body, for this step: the position phase's correction
     int *island;               // Per body, for this step: union-find parent (sleeping islands)
     uint64_t *shape_key;       // Per body, for this step: its ShapeKey (taken once, for every entry it is in)
-    int scratch_capacity;      // Of the three per-body arrays above, which grow together
+    World3dSolverBody *solver_bodies; // Per body plus one for the static world (scratch_capacity + 1), for the velocity passes
+    int scratch_capacity;      // Of the per-body arrays above, which grow together
+    LArray contact_rows;       // World3dContactRows: the solved contacts' rows, in the order of `contacts`
     float accumulator;         // Seconds of simulation owed (less than one step after a frame)
     float restitution;         // The static world's material (floor, walls and blocks)
     float friction;
