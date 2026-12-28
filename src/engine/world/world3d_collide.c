@@ -1306,6 +1306,52 @@ static void CollidePlaneOf(World3d *w, int index, MatterGrid *cells, Vector3d n,
     }
 }
 
+// The grid cells (columns col_min .. col_max, rows row_min .. row_max, clipped to the grid) under `body`'s bounding sphere,
+// when it reaches down into the blocks' height; false when it is wholly above them. The one range CollideStatic tests the
+// blocks over and StaticWorldKey hashes.
+static bool BlockRange(const StaticWorld *world, const Body3d *body, int *col_min, int *col_max, int *row_min, int *row_max)
+{
+    const Space2d *space = world->space;
+    const float reach = BodyReach(body);
+    if (body->position.z - reach >= WORLD3D_BLOCK_HEIGHT)
+    {
+        return false;
+    }
+    *col_min = (int)floorf(body->position.x - reach - world->origin_x);
+    *col_max = (int)floorf(body->position.x + reach - world->origin_x);
+    *row_min = (int)floorf(body->position.y - reach - world->origin_y);
+    *row_max = (int)floorf(body->position.y + reach - world->origin_y);
+    *col_min = *col_min < 0 ? 0 : *col_min;
+    *row_min = *row_min < 0 ? 0 : *row_min;
+    *col_max = *col_max >= space->columns ? space->columns - 1 : *col_max;
+    *row_max = *row_max >= space->rows ? space->rows - 1 : *row_max;
+    return true;
+}
+// A hash (FNV-1a) of everything about the static world that body `body`'s static contacts depend on besides its own
+// pose and shape: the grid's corner and size (the walls) and which cells of the BlockRange under it are blocks. While it
+// is unchanged, a resting body's contacts with the static world are the same as last step's (see DetectStatic).
+uint64_t StaticWorldKey(const StaticWorld *world, const Body3d *body)
+{
+    uint64_t h = 1469598103934665603ull;
+    const uint32_t words[4] = {*(const uint32_t *)&world->origin_x, *(const uint32_t *)&world->origin_y,
+                               (uint32_t)world->space->columns, (uint32_t)world->space->rows};
+    for (int i = 0; i < 4; i++)
+    {
+        h = (h ^ words[i]) * 1099511628211ull;
+    }
+    int col_min, col_max, row_min, row_max;
+    if (BlockRange(world, body, &col_min, &col_max, &row_min, &row_max))
+    {
+        for (int row = row_min; row <= row_max; row++)
+        {
+            for (int col = col_min; col <= col_max; col++)
+            {
+                h = (h ^ (World3d_IsBlockCell(world->space, col, row) ? 2u : 1u)) * 1099511628211ull;
+            }
+        }
+    }
+    return h;
+}
 // Body `index` against the static world: the floor, the four border walls, and the blocks its bounds overlap. A matter
 // body meets the floor and walls by its cells, and the blocks by its pieces.
 void CollideStatic(World3d *w, const StaticWorld *world, int index)
@@ -1332,19 +1378,11 @@ void CollideStatic(World3d *w, const StaticWorld *world, int index)
     CollidePlaneOf(w, index, cells, (Vector3d){0.0f, -1.0f, 0.0f}, -y1, KEY_KIND_WALL, 3);
 
     // Blocks: the cells under the body's bounding sphere, when it reaches down into the blocks' height.
-    const float reach = BodyReach(body);
-    if (body->position.z - reach >= WORLD3D_BLOCK_HEIGHT)
+    int col_min, col_max, row_min, row_max;
+    if (!BlockRange(world, body, &col_min, &col_max, &row_min, &row_max))
     {
         return;
     }
-    int col_min = (int)floorf(body->position.x - reach - x0);
-    int col_max = (int)floorf(body->position.x + reach - x0);
-    int row_min = (int)floorf(body->position.y - reach - y0);
-    int row_max = (int)floorf(body->position.y + reach - y0);
-    col_min = col_min < 0 ? 0 : col_min;
-    row_min = row_min < 0 ? 0 : row_min;
-    col_max = col_max >= space->columns ? space->columns - 1 : col_max;
-    row_max = row_max >= space->rows ? space->rows - 1 : row_max;
     for (int row = row_min; row <= row_max; row++)
     {
         for (int col = col_min; col <= col_max; col++)

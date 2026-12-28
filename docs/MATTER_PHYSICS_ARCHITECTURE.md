@@ -1,0 +1,236 @@
+# Matter and debris physics: investigation and proposed architecture
+
+Written after a report that firing at a matter body, with 70 or more debris bodies awake, drops the frame rate to 30 fps or
+lower and recovers when everything sleeps. Everything under "Measured" was taken in this repository with the STATS tab's
+profiler cards (see the Frame profiler paragraph in `guide/build-and-layout.md`). Everything under "Inferred" is reasoning
+from the code and has not been proven by a test. "Proposed" items are designs, not changes.
+
+## 1. Summary
+
+- The slowdown is real but mostly a Debug-build effect. With all of the scene's debris awake, 3D physics costs about 9.4 ms
+  in the old Debug build (`-O0`), 5.1 ms at `-Og`, and 2.6 to 3 ms in Release. The Debug preset now uses `-Og`.
+- Inside the 3D step, contact detection between awake bodies is the largest part, then the solver iterations. Resting
+  bodies were already cheap because resting pairs reuse their contacts; resting bodies' contacts with the floor and walls
+  were not, and now are.
+- The structural cause is that every piece of debris is a full matter body with its own cell grid and about 70 collision
+  boxes, so a debris pile costs about 13 times a pile of ordinary boxes (benchmark, section 3), and that cost is paid again
+  every fixed step for any body that is awake, however slowly it moves.
+- A natural fix, giving small debris a single convex hull as its collider, was tried as an experiment and made detection
+  about six times slower (section 3). Convex hulls are not cheap in this engine, so the fixes below avoid them.
+- Recommended order: contact recycling for slow pairs, a better sleep speed measure, a deterministic parallel narrow phase,
+  then an experiment with primitive collider proxies for tiny debris. Section 6 has the plan and the numbers each step has
+  to meet.
+
+## 2. How the pipeline works today
+
+One fixed step of a 3D world (`world3d.c`, `Step`):
+
+1. Gravity and world inverse inertia for awake bodies.
+2. Broad phase (`FindCandidatePairs`): sort bodies on one axis by their bounding spheres (a matter body's reaches its cell
+   box), sweep, then filter by the other axis and height. Pairs are sorted.
+3. Detect: `DetectStatic` (floor, four walls, blocks) for every dynamic body, then `DetectPair` for each candidate pair.
+   Resting pairs, and now resting static contacts, are reused when both bodies are bit for bit where they were and their
+   shape key (pieces, flags, matter cell revision) is unchanged.
+4. Wake, touch events, and which contacts are solved.
+5. Prepare (warm start) and the velocity and position iterations.
+6. Integrate, store impulses, and put islands to sleep.
+
+A matter body (`matter.h`, `matter_grid.h`, `world3d_collide.c`) keeps its cells in a grid. Collision uses each chunk's
+cached boxes (`MatterGrid_ChunkBoxes`), a greedy merge of the cells. The grid also derives one convex hull piece (the hull
+of the cells' extreme corners in 14 directions) for the broad phase, the blocks, shadows and ray casts. When a break leaves
+islands of 4 or more cells, each becomes a new matter body; smaller ones become particles. A break creates at most 12
+debris bodies, but the debris of repeated breaks, and the island splits themselves, add up (your scene had about 200).
+
+Sleeping (`SleepIslands`): a body is slow below 0.05 u/s and 0.05 rad/s, each body keeps a timer, awake bodies joined by
+solved contacts form islands (union-find, rebuilt every step), and an island sleeps only when every body in it has been
+slow for 0.3 s. Detection of a sleeper against an awake body still runs, to wake it.
+
+## 3. Measured
+
+Scene: `build\raylib-game\saves\quicksave.json` (world 5: about 205 bodies, about 990 contacts a step). All times are
+averages over one second.
+
+| Build | Frame | Update | 3D physics | Draw |
+|---|---|---|---|---|
+| Debug `-O0`, debris awake | 24.7 ms (32 worst) | 10.1 | 9.4 (16.8 worst) | 14.4 |
+| Debug `-Og`, debris awake | 17.0 ms (24.8 worst) | 5.8 | 5.1 (10.5 worst) | 9.4 |
+| Release, debris awake | 16.7 ms | about 3 | 2.6 to 3.0 | about 5 |
+| Release, all asleep | 16.7 ms | about 1 | 0.49 to 0.52 | about 5 |
+
+Release, 3D step by phase:
+
+| Phase | Awake | Asleep, before the static fix | Asleep, after |
+|---|---|---|---|
+| Broad | 0.10 | 0.12 | 0.08 to 0.10 |
+| Detect | 1.0 to 1.3 | 0.52 | 0.33 |
+| of which static (floor, walls, blocks) | 0.25 to 0.33 | 0.33 | 0.11 |
+| Prepare | 0.44 to 0.47 | 0.02 | 0.01 |
+| Iterate | 0.98 to 0.99 | 0.00 | 0.00 |
+
+- Contacts stay at 975 to 1000 a step in every state, about five per body, because the limit is 4 per pair and the debris is
+  densely packed.
+- The matter benchmark (`tools\run_matter_bench.ps1`): a pile of 12 matter bodies with 812 boxes costs 0.907 ms a step; a
+  pile of 12 plain boxes costs 0.071 ms. That is 12.8 times, with the same contacts to within ten percent (64 against 56).
+  This is the clearest single number for the cost of the cell-box collider.
+- Experiment, reverted: making matter bodies below 1,500 cells collide by their derived hull piece instead of their cell
+  boxes raised Detect from 1.3 to 7.8 to 8.0 ms in Release. The convex path (`BODY3D_SHAPE_CONVEX`, separating axes with
+  edge pairs and clipping) is much slower than box against box with early-outs. This matches the performance note in
+  Bepu's documentation that spheres and capsules are fastest, then boxes, with convex hulls last
+  ([Bepu performance tips](https://github.com/Yellow-Dog-Man/bepuphysics2/blob/master/Documentation/PerformanceTips.md)).
+- Break cost: a break measured 0.5 ms in the Matter row (Release). It is not what makes frames slow.
+
+## 4. Diagnosis
+
+Ranked by how much each is likely to cost. "Confidence" is how sure I am that the cause is real, not how large the gain is.
+
+1. **Awake pairs are re-detected from scratch every step (high confidence).** Reuse needs both bodies asleep and a bit-exact
+   pose. A debris pile that is nearly settled but still has a few slow bodies has every pair re-detected every step. This is
+   where Detect's 1.0 ms goes when awake.
+2. **Sleep is all or nothing per island (high confidence).** One body jittering keeps every body it touches awake. Speed is
+   compared with fixed thresholds and angular speed is not scaled by the body's size, so a long thin or large piece is
+   judged differently from a compact one. Box2D computes the largest point speed as linear speed plus angular speed times
+   the body's extent, which treats all shapes alike
+   ([Box2D contact recycling](https://box2d.org/posts/2026/10/contact-recycling/)).
+3. **The cell-box collider is expensive per pair (high confidence, measured by the 12.8 times benchmark).** Each debris body
+   has about 70 boxes; a pair can test many box pairs, build a pose for each box on demand, and generate contacts that
+   `ReduceContacts` then cuts to 4.
+4. **The solver does a lot of work on settled contacts (medium).** Iterate is about 1 ms for 1,000 contacts, all warm
+   started. Many of those contacts barely change step to step.
+5. **Detection is single threaded (high confidence it is possible, not measured).** The 2D world already uses `ExecuteJobs`.
+6. **Small costs repeated everywhere (medium).** `CellsOf` does an entity-registry lookup and a grid-store lookup on every
+   call, and it is called from the broad phase, `ShapeKey`, `BodyReach` and every narrow-phase entry.
+7. **Debug builds were slow (fixed).** `-O0` doubled the cost of everything.
+
+## 5. What other engines do
+
+(Content was rephrased for compliance with licensing restrictions.)
+
+- **Box2D v3 and Box3D: contact recycling.** When bodies in a stack move little relative to each other, the manifold from
+  an earlier step is reused. Relative movement is bounded with the conservative-advancement expression (linear plus
+  angular speed times extent), the cached normal and anchors stay fixed in world space, and each contact's separation is
+  updated from the bodies' movement since the manifold was computed. The author reports that this makes computing contact
+  points almost free and improves stability, and that Rapier and Avian have adopted it. The post's own motivation is our
+  situation: part of a stack moves and keeps the whole island awake while the rest sits still. See
+  [Contact Recycling](https://box2d.org/posts/2026/10/contact-recycling/).
+- **Box2D v3: islands.** Sleeping must be decided per island, not per body, or shapes overlap and joints come apart.
+  Islands can also be built as persistent structures, not rebuilt each step, and simulated on separate threads. A large
+  single island limits multithreading. See [Simulation Islands](https://box2d.org/posts/2023/10/simulation-islands/). Jolt
+  uses a parallel union-find (GDC 2022); Box2D found that its atomics made the constraint order non-deterministic, which hurts
+  a Gauss-Seidel solver with warm starting, so the order has to be restored.
+- **Box2D v3: SIMD and substepping.** The solver is organised for SIMD and uses soft constraints with substeps in place of
+  many iterations ([SIMD Matters](https://box2d.org/posts/2024/08/simd-matters/)). Bepu also offers substepping
+  ([Substepping](https://github.com/bepu/bepuphysics2/blob/master/Documentation/Substepping.md)).
+- **Teardown.** Every object is a voxel volume on a regular grid, so physics and rendering both work on the volume, not a
+  surface mesh. Its author rewrote collision detection for voxels, found it cheaper than expected, then optimised it with
+  SIMD and multithreading over a long period, and multiplayer relies on deterministic destruction commands because the
+  voxel data is too large to send. See the
+  [80.lv interview](https://80.lv/articles/teardown-developer-breaks-down-multiplayer-and-voxel-destruction-tech). This
+  engine's grid-as-truth design is the same family, and the same lesson applies: the cost is in the voxel collision, and it
+  is attacked with SIMD and threads.
+- **Unreal Chaos destruction.** Pieces are organised in clusters that break in levels, so fewer collisions are live at a
+  time ([clustering](https://dev.epicgames.com/documentation/en-us/unreal-engine/cluster-geometry-collections-user-guide-in-unreal-engine)),
+  and fragments can be removed when they sleep or after a lifetime. Community reports describe that stopping a piece's
+  physics without removing it still leaves it in the scene, which is why removal and shrinking exist.
+- **NVIDIA APEX destruction.** Chunks stay fixed while a path of connected chunks leads to a support chunk; otherwise they
+  become dynamic ([APEX destruction](https://archive.docs.nvidia.com/gameworks/content/gameworkslibrary/physx/apexsdk/APEX_Destruction/Destruction_Module.html)).
+  This engine already has the equivalent (cohesion pass and island split).
+- **Common themes.** Reuse work for things that barely move (recycling, sleeping, clustering). Prefer simple shapes in the
+  narrow phase. Keep a deterministic constraint order if the solver is sequential. Parallelise by islands or by independent
+  narrow-phase pairs.
+
+## 6. Proposed architecture
+
+Name: **settle tiers with contact recycling.** The idea is that a debris body's cost should fall as it settles, in steps,
+instead of dropping to zero only when its whole island is quiet.
+
+### 6.1 Tier model
+
+| Tier | Meaning | Detection | Solver |
+|---|---|---|---|
+| 0 Live | Moving, or touched recently | Full | Full |
+| 1 Settling | Slow for a short time (about 0.1 s) | Contacts recycled while relative motion is small | Full, fewer iterations |
+| 2 Asleep | The whole island has been slow for 0.3 s (as now) | Reused while bit-exact (as now) | None |
+
+Tier 1 is new. It captures the awake-but-nearly-still bodies that cost the most now. The grid remains the single source of
+truth; nothing here changes saved data.
+
+### 6.2 Steps, in order of value and risk
+
+**A. Contact recycling for slow pairs (generalise `FindResting`).**
+- Cache each pair's manifold with the two bodies' poses at detection, as the resting entries do now.
+- Reuse the manifold while the relative movement bound is below a tolerance, using the same extent-scaled expression as
+  Box2D. Update each contact's depth from the bodies' movement since detection, and keep the cached normal and anchors.
+- Never refresh the cache while recycling (the post warns this makes drift). Invalidate on any shape, flag or matter
+  revision change, which `ShapeKey` already hashes.
+- Contact keys stay the same, so warm starting is unaffected.
+- Expected: most of the 1.0 ms awake pair cost for settled debris. (An estimate; the step must be measured.)
+- Risk: jitter if the tolerance is too loose. Mitigate with a small tolerance first and the existing stacking tests plus a
+  new matter-pile case.
+
+**B. Sleep measure and thresholds.**
+- Replace the two separate speed tests with one: linear speed plus angular speed times the body's extent, against one
+  threshold. Large and small bodies then sleep consistently.
+- Keep island sleeping (as the Box2D article requires). Optionally add a per-substance threshold for debris.
+- Risk: low, and it changes when things sleep, so the saved-scene self-check and the sleep tests must still pass.
+
+**C. Deterministic parallel narrow phase.**
+- Detection of each candidate pair is independent. Run pairs through `ExecuteJobs`, each job writing its contacts to its own
+  slot, then concatenate in pair order, so the contact order is the same as today and warm starting is unchanged.
+- The static contacts (per body) are parallel the same way.
+- Expected: Detect divided by the core count for awake-heavy frames, with no change to results.
+- Risk: allocation inside narrow-phase code (`LArray_Push`) needs per-job buffers; the profiler's counters are already
+  atomic.
+
+**D. Primitive collider proxies for tiny debris (experiment first).**
+- For debris below a size, collide as a sphere or a single oriented box fitted to the cells, derived data like the hull is.
+  Restore the exact cell-box collider when the body is hit hard or when it breaks, since the grid is the source of truth.
+- The experiment in section 3 shows hulls are not the right proxy. Spheres and boxes are what other engines find cheapest.
+- Must be measured with a micro-benchmark before building (cost per pair for sphere, box and cell-box pairs of the same
+  debris), because the first guess was wrong once already.
+- Risk: pieces look like they rest slightly off, and a piece resting on a proxy can sink or float by up to a cell. Only
+  tiny debris would use it.
+
+**E. Cheap structural wins.**
+- Store the matter grid handle in the body, so `CellsOf` stops going through the registry on every call.
+- Stop generating contacts past the cap: keep the best 4 as they are found, not after hundreds have been produced.
+- Cache each box's pose within a step, not rebuilding it for every query.
+
+**F. Per-body freezing inside an island (research; not recommended yet).** A settled body could be treated as static for
+its neighbours and woken by contact impulse above its supported weight. This is the natural next idea after tiers, but the
+Box2D author's warning applies: sleeping a body without its island produces overlaps and dislodged joints. Try it only
+after A to C, behind a switch, with the stacking tests as the gate.
+
+### 6.3 What I do not recommend
+
+- Hull proxies for debris (measured slower).
+- A GPU rigid-body path (very large effort for this engine's scale).
+- A new solver (soft-step with substeps) as a first move. It is a valid long-term direction, but the measured cost is in
+  detection first, so solver work comes after A to C.
+
+## 7. Plan and acceptance checks
+
+| Step | Gate (Release, your scene, debris awake) |
+|---|---|
+| A recycling | Detect (pairs) at least halves; Contacts, Warm hits unchanged within 5 percent; tests and bench checks pass |
+| B sleep measure | All asleep within the same time or sooner; no body sleeps in mid air; saved-scene self-check passes |
+| C parallel narrow phase | Same contact order (a test that compares the contact list with the serial path); Detect scales with cores |
+| D proxies | Micro-benchmark shows at least 3 times cheaper per pair before any code is written |
+| E | No change in contacts; Detect improves |
+
+Each step is verified with the Debug and Release builds, `tools\run_tests.ps1`, the matter benchmark (11 checks and the pile
+counts: 64, 56, 16, 16 contacts with 12 asleep) and the STATS cards: "3D step ms" for the phases and "Physics ms" for
+Contacts 3D and Warm hits. The profiler's worst-frame column is the gate for spikes.
+
+## 8. Open questions
+
+1. Is the target 60 fps in Debug as well? If so, `-Og` is not enough on this scene and steps A and C matter more.
+2. How many awake debris bodies should one break be able to produce before quality is reduced?
+3. Is a slight visible difference for tiny debris (step D) acceptable?
+
+## 9. Status (branch `feature/matter-physics-perf`)
+
+- **Done: static contact reuse** for resting bodies (Static part 0.33 to 0.11 ms with everything asleep).
+- **Done: step A, contact recycling** for awake pairs and static contacts (`RecycleResting`). On the debris scene in Release the 3D step went from 2.6 to 3.0 ms (awake) to 1.8 ms while the bodies were waking, Detect from 1.0 to 1.3 ms to 0.64 ms, with contacts and warm hits unchanged (about 990) and 58 percent of the pairs reused in that second. Asleep it is 0.5 ms as before.
+- **Done: step B, sleep measure** (`WORLD3D_SLEEP_SPEED`, linear plus angular times reach).
+- **Changed:** the matter benchmark's final pile contact counts moved from 64 / 56 to 65 / 60 (12 asleep and the lowest centre are unchanged, all 11 checks pass). With the tolerance set to 0 the counts return to 64 / 56, so the difference is the recycled contacts and the new sleep rule changing the simulation slightly, not a defect in the bookkeeping.
+- **Not started:** C (parallel narrow phase), D (primitive proxies), E (cheap wins).

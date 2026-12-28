@@ -532,8 +532,9 @@ void SleepIslands(World3d *w, float dt)
         {
             continue;
         }
-        bool slow = VectorMagnitude_3d(body->linear_velocity) < WORLD3D_SLEEP_LINEAR_SPEED &&
-                    VectorMagnitude_3d(body->angular_velocity) < WORLD3D_SLEEP_ANGULAR_SPEED;
+        const float surface_speed = VectorMagnitude_3d(body->linear_velocity) +
+                                    (VectorMagnitude_3d(body->angular_velocity) * BodyReach(body));
+        bool slow = surface_speed < WORLD3D_SLEEP_SPEED;
         body->sleep_timer = slow ? body->sleep_timer + dt : 0.0f;
     }
     for (int i = 0; i < w->active_count; i++)

@@ -9,6 +9,7 @@ and ray casts and picking in world3d_raycast.c (all declared in world3d_internal
 world_internal.h).
 *
 **********************************************************************************************/
+#include "system/frame_profiler.h" // PROFILE_BEGIN / PROFILE_END (the step phases; tests link a no-op stub)
 #include "world/world3d_internal.h" // The shared includes, key helpers and types (also used by world3d_collide.c, world3d_solver.c, world3d_raycast.c)
 
 //----------------------------------------------------------------------------------
@@ -603,68 +604,242 @@ static uint64_t ShapeKey(const Body3d *body)
     return (h ^ extra) * 1099511628211ull;
 }
 
-// RESTING PAIRS. A pair in which neither body is awake and dynamic (sleepers, or a sleeper and a static body) does not
-// move, so while both bodies are exactly where they were, with the same shape, their contacts are the same as last
-// step's: those are reused instead of detected again (a sleeping pile of matter debris no longer costs its box tests
-// every step). They still take part in waking and the touch events as before. `cursor` walks last step's resting pairs,
-// which are sorted by pair as the candidate pairs are.
+// CONTACT REUSE. Detecting a pair's contacts is the most expensive part of a step, so a pair's contacts are kept (as an
+// entry of World3d.resting, with the two bodies' poses when they were detected) and used again on the next step when they
+// still hold, in two cases:
+//  - the pair rests: neither body is awake and dynamic, and both are bit for bit where they were. The contacts are used
+//    as they were (a sleeping pile of matter debris costs no box tests).
+//  - the pair is RECYCLED: both bodies have moved only a little, so the contact points are the same apart from how far
+//    they have moved. Each contact's point and depth are brought up to date from the bodies' movement and its normal is
+//    kept (the technique of Box2D v3's contact recycling). Used for awake pairs too, such as a pile that has nearly
+//    settled, where each pair's contacts are re-found every step for nothing.
+// An entry is valid only while both bodies are the same (ids), with the same shape (pieces, flags, matter cell revision) and,
+// for a body against the static world, the same static world around it (see DetectStatic). An entry is never refreshed
+// while it is recycled, only when contacts are detected afresh, or the movement since then would add up.
+// A body against the static world is an entry of its own: its `pair` is its index in the high half and 0 below, so it
+// falls before that body's pairs, and both bodies of the entry are the same one. `cursor` walks last step's entries, which
+// are sorted by `pair` as the candidate pairs are.
+
+// Last step's entry for `pair`, when there is one and it describes these two bodies (ids and shapes; not their poses).
+// For a body's static entry both are the same body, with `shape_b` its StaticWorldKey.
+static const World3dRestingPair *FindResting(World3d *w, uint64_t pair, int *cursor, const Body3d *body_a,
+                                             const Body3d *body_b, uint64_t shape_a, uint64_t shape_b)
+{
+    const World3dRestingPair *last = (const World3dRestingPair *)w->resting.items;
+    while (*cursor < w->resting.count && last[*cursor].pair < pair)
+    {
+        (*cursor)++;
+    }
+    const World3dRestingPair *entry = (*cursor < w->resting.count && last[*cursor].pair == pair) ? &last[*cursor] : NULL;
+    if (entry && entry->id_a == body_a->id && entry->id_b == body_b->id && entry->shape_a == shape_a &&
+        entry->shape_b == shape_b)
+    {
+        return entry;
+    }
+    return NULL;
+}
+
+// Whether both bodies are bit for bit where `entry` found them.
+static bool RestingPosesSame(const World3dRestingPair *entry, const Body3d *body_a, const Body3d *body_b)
+{
+    return memcmp(&entry->position_a, &body_a->position, sizeof(Vector3d)) == 0 &&
+           memcmp(&entry->position_b, &body_b->position, sizeof(Vector3d)) == 0 &&
+           memcmp(&entry->orientation_a, &body_a->orientation, sizeof(Quaternion3d)) == 0 &&
+           memcmp(&entry->orientation_b, &body_b->orientation, sizeof(Quaternion3d)) == 0;
+}
+
+// The angle (radians, small-angle) between orientation `from` and `to`: twice the vector part of the turn between them.
+static float TurnAngle(Quaternion3d from, Quaternion3d to)
+{
+    const Quaternion3d turn = Quaternion_Multiply(to, Quaternion_Conjugate(from));
+    return 2.0f * sqrtf((turn.x * turn.x) + (turn.y * turn.y) + (turn.z * turn.z));
+}
+
+// An upper bound on how far any point of either body can have moved relative to the other since `entry` was detected:
+// the bodies' relative translation, plus each body's turn times how far its points reach from its centre. For a static
+// entry (`body_b` is NULL) only body A moves.
+static float RelativeMovement(const World3dRestingPair *entry, const Body3d *body_a, const Body3d *body_b)
+{
+    Vector3d moved = VectorDiff_3d(body_a->position, entry->position_a);
+    float turned = TurnAngle(entry->orientation_a, body_a->orientation) * BodyReach(body_a);
+    if (body_b)
+    {
+        moved = VectorDiff_3d(moved, VectorDiff_3d(body_b->position, entry->position_b));
+        turned += TurnAngle(entry->orientation_b, body_b->orientation) * BodyReach(body_b);
+    }
+    return VectorMagnitude_3d(moved) + turned;
+}
+
+// Append last step's contacts of `entry` to this step's, as they were.
+static void ReuseResting(World3d *w, const World3dRestingPair *entry)
+{
+    const Contact3d *contacts = (const Contact3d *)w->resting_contacts.items;
+    for (int k = 0; k < entry->count; k++)
+    {
+        LArray_Push(&w->contacts, (void *)&contacts[entry->first + k]);
+    }
+}
+
+// Append `entry`'s contacts to this step's brought up to date for the bodies' movement since they were detected
+// (`body_b` is NULL against the static world). Each contact point is carried with the bodies: its offset from each body's
+// centre turns with that body, the point is put between the two carried positions, and its depth changes by how far they
+// moved apart along the normal (which is kept). One that no longer overlaps is dropped.
+static void RecycleResting(World3d *w, const World3dRestingPair *entry, const Body3d *body_a, const Body3d *body_b)
+{
+    const Contact3d *contacts = (const Contact3d *)w->resting_contacts.items;
+    const Quaternion3d turn_a = Quaternion_Multiply(body_a->orientation, Quaternion_Conjugate(entry->orientation_a));
+    const Quaternion3d turn_b = body_b ? Quaternion_Multiply(body_b->orientation, Quaternion_Conjugate(entry->orientation_b))
+                                       : IDENTITY_QUATERNION;
+    for (int k = 0; k < entry->count; k++)
+    {
+        Contact3d contact = contacts[entry->first + k];
+        const Vector3d on_a = VectorSum_3d(body_a->position,
+                                           Quaternion_RotateVector(turn_a, VectorDiff_3d(contact.point, entry->position_a)));
+        const Vector3d moved_a = VectorDiff_3d(on_a, contact.point);
+        Vector3d moved_b = ZERO_VECTOR_3D;
+        if (body_b)
+        {
+            const Vector3d on_b = VectorSum_3d(
+                body_b->position, Quaternion_RotateVector(turn_b, VectorDiff_3d(contact.point, entry->position_b)));
+            moved_b = VectorDiff_3d(on_b, contact.point);
+        }
+        // The normal points from B toward A: A moving along it opens the contact, B moving along it closes it.
+        contact.depth0 += VectorDot_3d(contact.normal, VectorDiff_3d(moved_b, moved_a));
+        if (contact.depth0 <= 0.0f)
+        {
+            continue;
+        }
+        contact.point = VectorSum_3d(contact.point, VectorScale_3d(VectorSum_3d(moved_a, moved_b), 0.5f));
+        LArray_Push(&w->contacts, (void *)&contact);
+    }
+}
+
+// Keep the contacts this step found from `before` on (the new ones, reused or detected) as the entry of `pair` for the
+// next step to find, with the bodies' poses as they are now.
+static void KeepResting(World3d *w, uint64_t pair, const Body3d *body_a, const Body3d *body_b, uint64_t shape_a,
+                        uint64_t shape_b, int before)
+{
+    // (no contacts is kept too: a near miss between sleepers is not tested again either)
+    const World3dRestingPair entry = {.pair = pair, .id_a = body_a->id, .id_b = body_b->id, .shape_a = shape_a,
+                                      .shape_b = shape_b, .position_a = body_a->position,
+                                      .position_b = body_b->position, .orientation_a = body_a->orientation,
+                                      .orientation_b = body_b->orientation,
+                                      .first = w->resting_contacts_next.count, .count = w->contacts.count - before};
+    LArray_Push(&w->resting_next, (void *)&entry);
+    for (int k = before; k < w->contacts.count; k++)
+    {
+        LArray_Push(&w->resting_contacts_next, (void *)&CONTACTS(w)[k]);
+    }
+}
+
+// Keep a recycled `entry` for the next step exactly as it was found (its poses and contacts of the step it was detected),
+// so the movement is always measured from there and never adds up unseen.
+static void CarryResting(World3d *w, const World3dRestingPair *entry)
+{
+    World3dRestingPair carried = *entry;
+    carried.first = w->resting_contacts_next.count;
+    carried.recycled = entry->recycled + 1;
+    LArray_Push(&w->resting_next, (void *)&carried);
+    const Contact3d *contacts = (const Contact3d *)w->resting_contacts.items;
+    for (int k = 0; k < entry->count; k++)
+    {
+        LArray_Push(&w->resting_contacts_next, (void *)&contacts[entry->first + k]);
+    }
+}
+
+// How a pair or a static entry is settled this step: contacts used as they were, brought up to date, or found afresh.
+typedef enum
+{
+    REUSE_NONE,     // Detect afresh
+    REUSE_SAME,     // Neither body moved: use the contacts as they were
+    REUSE_RECYCLED, // Bodies moved a little: bring the contacts up to date
+} ReuseKind;
+
+// Whether `entry` can stand in for detection now: the bodies are where it found them, or have moved little enough
+// (WORLD3D_RECYCLE_TOLERANCE) that its contacts, brought up to date, still hold. A recycled entry needs a contact to bring
+// up to date (a near miss could start touching), is used for at most WORLD3D_RECYCLE_MAX_STEPS steps in a row, and only
+// while a body is awake: a pair that has come to rest is detected once at the pose it rests in, which is then kept.
+static ReuseKind ClassifyReuse(const World3dRestingPair *entry, const Body3d *body_a, const Body3d *body_b, bool resting)
+{
+    if (RestingPosesSame(entry, body_a, body_b))
+    {
+        return REUSE_SAME;
+    }
+    if (!resting && entry->count > 0 && entry->recycled < WORLD3D_RECYCLE_MAX_STEPS && RelativeMovement(entry, body_a, body_b == body_a ? NULL : body_b) < WORLD3D_RECYCLE_TOLERANCE)
+    {
+        return REUSE_RECYCLED;
+    }
+    return REUSE_NONE;
+}
+
+// Bodies a and b (a < b) against each other: contacts used as they were or brought up to date when the entry allows
+// (above), else detected afresh.
 static void DetectPair(World3d *w, int a, int b, int *cursor)
 {
     const uint64_t pair = ((uint64_t)a << 32) | (uint64_t)b;
     const Body3d *body_a = &BODIES(w)[a];
     const Body3d *body_b = &BODIES(w)[b];
-    const bool resting = !IsAwakeDynamic(w, a) && !IsAwakeDynamic(w, b);
     const int before = w->contacts.count;
-    const uint64_t shape_a = resting ? ShapeKey(body_a) : 0u;
-    const uint64_t shape_b = resting ? ShapeKey(body_b) : 0u;
-    bool reused = false;
-    if (resting)
+    const uint64_t shape_a = ShapeKey(body_a);
+    const uint64_t shape_b = ShapeKey(body_b);
+    const World3dRestingPair *entry = FindResting(w, pair, cursor, body_a, body_b, shape_a, shape_b);
+    const bool resting = !IsAwakeDynamic(w, a) && !IsAwakeDynamic(w, b);
+    const ReuseKind reuse = entry ? ClassifyReuse(entry, body_a, body_b, resting) : REUSE_NONE;
+    if (reuse == REUSE_RECYCLED)
     {
-        const World3dRestingPair *last = (const World3dRestingPair *)w->resting.items;
-        while (*cursor < w->resting.count && last[*cursor].pair < pair)
-        {
-            (*cursor)++;
-        }
-        const World3dRestingPair *entry = (*cursor < w->resting.count && last[*cursor].pair == pair) ? &last[*cursor] : NULL;
-        if (entry && entry->id_a == body_a->id && entry->id_b == body_b->id && entry->shape_a == shape_a &&
-            entry->shape_b == shape_b && memcmp(&entry->position_a, &body_a->position, sizeof(Vector3d)) == 0 &&
-            memcmp(&entry->position_b, &body_b->position, sizeof(Vector3d)) == 0 &&
-            memcmp(&entry->orientation_a, &body_a->orientation, sizeof(Quaternion3d)) == 0 &&
-            memcmp(&entry->orientation_b, &body_b->orientation, sizeof(Quaternion3d)) == 0)
-        {
-            const Contact3d *contacts = (const Contact3d *)w->resting_contacts.items;
-            for (int k = 0; k < entry->count; k++)
-            {
-                LArray_Push(&w->contacts, (void *)&contacts[entry->first + k]);
-            }
-            reused = true;
-        }
+        RecycleResting(w, entry, body_a, body_b);
+        CarryResting(w, entry);
+        PROFILE_COUNT_ADD(PROFC_PAIRS_REUSED_3D, 1);
+        return;
     }
-    if (!reused)
+    if (reuse == REUSE_SAME)
+    {
+        ReuseResting(w, entry);
+        PROFILE_COUNT_ADD(PROFC_PAIRS_REUSED_3D, 1);
+    }
+    else
     {
         CollidePair(w, a, b);
         if (CellsOf(body_a) || CellsOf(body_b))
         {
             ReduceContacts(w, before, MATTER_CONTACT_LIMIT);
         }
+        PROFILE_COUNT_ADD(PROFC_PAIRS_DETECTED_3D, 1);
     }
-    if (resting)
-    {
-        // Kept for the next step (no contacts is kept too: a near miss between sleepers is not tested again either).
-        const World3dRestingPair entry = {.pair = pair, .id_a = body_a->id, .id_b = body_b->id, .shape_a = shape_a,
-                                          .shape_b = shape_b, .position_a = body_a->position,
-                                          .position_b = body_b->position, .orientation_a = body_a->orientation,
-                                          .orientation_b = body_b->orientation,
-                                          .first = w->resting_contacts_next.count, .count = w->contacts.count - before};
-        LArray_Push(&w->resting_next, (void *)&entry);
-        for (int k = before; k < w->contacts.count; k++)
-        {
-            LArray_Push(&w->resting_contacts_next, (void *)&CONTACTS(w)[k]);
-        }
-    }
+    KeepResting(w, pair, body_a, body_b, shape_a, shape_b, before);
 }
 
-// One fixed step of the whole world (see world3d.h).
+// Body `index` (dynamic) against the static world: contacts used as they were or brought up to date when the entry allows,
+// else detected afresh. The entry is valid only while the static world around the body is unchanged (StaticWorldKey).
+static void DetectStatic(World3d *w, const StaticWorld *world, int index, int *cursor)
+{
+    const Body3d *body = &BODIES(w)[index];
+    const uint64_t pair = (uint64_t)index << 32;
+    const int before = w->contacts.count;
+    const uint64_t shape = ShapeKey(body);
+    const uint64_t world_key = StaticWorldKey(world, body);
+    const World3dRestingPair *entry = FindResting(w, pair, cursor, body, body, shape, world_key);
+    const ReuseKind reuse = entry ? ClassifyReuse(entry, body, body, !IsAwakeDynamic(w, index)) : REUSE_NONE;
+    if (reuse == REUSE_RECYCLED)
+    {
+        RecycleResting(w, entry, body, NULL);
+        CarryResting(w, entry);
+        return;
+    }
+    if (reuse == REUSE_SAME)
+    {
+        ReuseResting(w, entry);
+    }
+    else
+    {
+        CollideStatic(w, world, index);
+        if (CellsOf(body))
+        {
+            ReduceContacts(w, before, MATTER_CONTACT_LIMIT); // A matter body on the floor touches by every box
+        }
+    }
+    KeepResting(w, pair, body, body, shape, world_key, before);
+}// One fixed step of the whole world (see world3d.h).
 static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float dt)
 {
     const int count = w->bodies.count;
@@ -695,19 +870,19 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
     w->resting_next.count = 0; // This step's resting pairs, for the next (DetectPair)
     w->resting_contacts_next.count = 0;
     int resting_cursor = 0;
+    PROFILE_BEGIN(PROF_3D_BROAD);
     const bool swept = FindCandidatePairs(w, count);
+    PROFILE_END(PROF_3D_BROAD);
     const uint64_t *pairs = (const uint64_t *)w->pairs.items;
     int next_pair = 0;
+    PROFILE_BEGIN(PROF_3D_DETECT);
     for (int i = 0; i < count; i++)
     {
         if (BODIES(w)[i].inv_mass > 0.0f)
         {
-            const int before = w->contacts.count;
-            CollideStatic(w, world, i);
-            if (CellsOf(&BODIES(w)[i]))
-            {
-                ReduceContacts(w, before, MATTER_CONTACT_LIMIT); // A matter body on the floor touches by every box
-            }
+            PROFILE_BEGIN(PROF_3D_STATIC);
+            DetectStatic(w, world, i, &resting_cursor);
+            PROFILE_END(PROF_3D_STATIC);
         }
         if (swept)
         {
@@ -725,6 +900,7 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
             }
         }
     }
+    PROFILE_END(PROF_3D_DETECT);
     // This step's resting pairs become the ones the next step looks up (swap, so neither list is reallocated).
     LArray swap_pairs = w->resting;
     w->resting = w->resting_next;
@@ -734,17 +910,24 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
     w->resting_contacts_next = swap_contacts;
 
     // 3 and 4. Wake, events, and which contacts are solved.
+    PROFILE_BEGIN(PROF_3D_EVENTS);
     WakeSleepers(w);
     UpdateTouches(w);
     PartitionActiveContacts(w);
+    PROFILE_END(PROF_3D_EVENTS);
 
     // 5. Warm start, velocity iterations, position iterations.
     w->warm_hits = 0;
+    PROFILE_BEGIN(PROF_3D_PREPARE);
     PrepareContacts(w, world);
+    PROFILE_END(PROF_3D_PREPARE);
+    PROFILE_BEGIN(PROF_3D_ITERATE);
     VelocityIterations(w);
     PositionIterations(w);
+    PROFILE_END(PROF_3D_ITERATE);
 
     // 6. Integrate the awake bodies, with the position phase's correction; keep the impulses; sleep the quiet islands.
+    PROFILE_BEGIN(PROF_3D_SLEEP);
     for (int i = 0; i < count; i++)
     {
         Body3d *body = &BODIES(w)[i];
@@ -758,6 +941,7 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
     }
     StoreWarm(w);
     SleepIslands(w, dt);
+    PROFILE_END(PROF_3D_SLEEP);
 }
 
 void World3d_Update(World3d *world, float frame_dt)

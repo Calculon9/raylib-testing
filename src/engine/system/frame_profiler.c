@@ -11,8 +11,8 @@
 static const char *const phase_names[PROF_COUNT] = {
     "frame", "update", "draw", "enddraw", "cmds", "reset", "physics", "remap", "solid",
     "pairs", "solve", "gridfill", "gridlines", "gridlabels", "worldregion", "physics3d", "matter", "shadows",
-    "lightmap", "postfx", "ui"};
-static const char *const counter_names[PROFC_COUNT] = {"pairs2d", "contacts3d", "warm3d"};
+    "lightmap", "postfx", "ui", "3d_broad", "3d_detect", "3d_static", "3d_events", "3d_prepare", "3d_iterate", "3d_sleep"};
+static const char *const counter_names[PROFC_COUNT] = {"pairs2d", "contacts3d", "warm3d", "pairs_new3d", "pairs_reused3d"};
 
 const char *FrameProfiler_PhaseName(ProfilePhase phase)
 {

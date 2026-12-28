@@ -42,6 +42,13 @@ typedef enum
     PROF_LIGHTMAP,  // The 2D light map: ambience, point lights and their shadows
     PROF_POSTFX,    // PostFX_EndScene: the scene layers, light map multiply, look and dither
     PROF_UI,        // DrawUI: every panel
+    PROF_3D_BROAD,   // A 3D step: the sweep that finds candidate pairs
+    PROF_3D_DETECT,  // A 3D step: contact detection against the static world and each candidate pair
+    PROF_3D_STATIC,  // Of that, the part against the static world (the floor, walls and blocks)
+    PROF_3D_EVENTS,  // A 3D step: waking, touch events and which contacts are solved
+    PROF_3D_PREPARE, // A 3D step: contact set-up and warm start
+    PROF_3D_ITERATE, // A 3D step: the velocity and position iterations
+    PROF_3D_SLEEP,   // A 3D step: integration, keeping impulses and putting quiet islands to sleep
     PROF_COUNT
 } ProfilePhase;
 
@@ -51,6 +58,8 @@ typedef enum
     PROFC_PAIRS_2D = 0, // Entity pairs the 2D broad phase handed to detection
     PROFC_CONTACTS_3D,  // Contacts the 3D worlds' steps found
     PROFC_WARM_HITS_3D, // Of those, the ones that found the last step's impulses
+    PROFC_PAIRS_DETECTED_3D, // 3D body pairs whose contacts were detected afresh
+    PROFC_PAIRS_REUSED_3D,   // 3D body pairs whose contacts were used again (unchanged, or brought up to date)
     PROFC_COUNT
 } ProfileCounter;
 

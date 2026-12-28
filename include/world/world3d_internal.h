@@ -167,6 +167,9 @@ MatterGrid *CellsOf(const Body3d *body);
 float BodyReach(const Body3d *body);
 // Body `index` against the static world (the floor, border walls and blocks), appending its contacts.
 void CollideStatic(World3d *w, const StaticWorld *world, int index);
+// A hash of what the static world contributes to `body`'s static contacts (the grid's corner and size, and the block
+// cells under it), to tell whether last step's contacts still hold.
+uint64_t StaticWorldKey(const StaticWorld *world, const Body3d *body);
 // Bodies a and b (a < b) against each other, when their bounding spheres meet, appending their contacts.
 void CollidePair(World3d *w, int a, int b);
 

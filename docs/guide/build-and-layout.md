@@ -33,7 +33,7 @@ CMake recursively includes `.c` files under `src/`, excluding generated `CMakeFi
 
 ## Build and Debug
 
-From a terminal (and in Kiro) use the CMake presets in `CMakePresets.json` (MSYS2 UCRT64 gcc and Ninja): `cmake --preset debug` then `cmake --build --preset debug` (or `release`), which writes `build/Debug/raylib-game/raylib-game.exe` (or `build/Release/...`). In VS Code the task `Build (PATH)` configures Debug output in `build/Debug` and then builds it:
+From a terminal (and in Kiro) use the CMake presets in `CMakePresets.json` (MSYS2 UCRT64 gcc and Ninja): `cmake --preset debug` then `cmake --build --preset debug` (or `release`), which writes `build/Debug/raylib-game/raylib-game.exe` (or `build/Release/...`). The Debug preset compiles with `-g -Og` (debug symbols, light optimisation: the simulation runs about twice as fast as with no optimisation, and gdb still works with a few variables shown as optimised out); Release uses `-O3 -DNDEBUG`. In VS Code the task `Build (PATH)` configures Debug output in `build/Debug` and then builds it:
 
 ```text
 cmake -DCMAKE_BUILD_TYPE=Debug -S . -B build/Debug

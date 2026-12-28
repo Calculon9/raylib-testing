@@ -14,6 +14,7 @@
             "binaryDir": "${sourceDir}/build/Debug",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug",
+                "CMAKE_C_FLAGS_DEBUG": "-g -Og",
                 "CMAKE_C_COMPILER": "C:/Tools/msys64/ucrt64/bin/cc.exe",
                 "CMAKE_CXX_COMPILER": "C:/Tools/msys64/ucrt64/bin/c++.exe",
                 "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
