@@ -18,6 +18,7 @@ world/world3d.h and is unchanged.
 
 #include <math.h>
 #include <stdlib.h> // qsort (the broad phase)
+#include "common/hash.h"       // Hash_Fnv1a64 (shape keys and the static world's key)
 #include "common/log.h"
 #include "math/coordinate_space.h" // Space2d, Cell, Cell_IsPresent, CELL_FLAG_SOLID
 #include "memory/cmemory.h"
@@ -167,6 +168,9 @@ MatterGrid *CellsOf(const Body3d *body);
 float BodyReach(const Body3d *body);
 // Body `index` against the static world (the floor, border walls and blocks), appending its contacts.
 void CollideStatic(World3d *w, const StaticWorld *world, int index);
+// A hash of what the static world contributes to `body`'s static contacts (the grid's corner and size, and the block
+// cells under it), to tell whether last step's contacts still hold.
+uint64_t StaticWorldKey(const StaticWorld *world, const Body3d *body);
 // Bodies a and b (a < b) against each other, when their bounding spheres meet, appending their contacts.
 void CollidePair(World3d *w, int a, int b);
 

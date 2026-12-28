@@ -12,6 +12,7 @@ through Body3dConvex_Store and Body3d_ConvexMassProperties (body3d_internal.h).
 #include <math.h>
 #include <string.h>            // memcmp (the store's lookups)
 #include "memory/cmemory.h"    // TryAllocateBytes / Deallocate / MemorySet (the store)
+#include "common/hash.h"       // Hash_Fnv1a32 (the store's hash table)
 
 // ---- Convex pieces: the 3D convex hull and its mass properties ------------------------------------------------------
 
@@ -360,15 +361,8 @@ static int s_convex_table_capacity = 0;
 // FNV-1a over a solid's corner count and corners, as bytes (equal corners hash equal).
 static uint32_t ConvexHash(const Body3dConvex *convex)
 {
-    uint32_t hash = 2166136261u;
-    const unsigned char *bytes = (const unsigned char *)convex->points;
-    const size_t length = (size_t)convex->point_count * sizeof(Vector3d);
-    hash = (hash ^ (uint32_t)convex->point_count) * 16777619u;
-    for (size_t i = 0; i < length; i++)
-    {
-        hash = (hash ^ bytes[i]) * 16777619u;
-    }
-    return hash;
+    uint32_t hash = Hash_Fnv1a32(HASH_FNV1A32_SEED, &convex->point_count, sizeof(convex->point_count));
+    return Hash_Fnv1a32(hash, convex->points, (size_t)convex->point_count * sizeof(Vector3d));
 }
 
 // Put id `id` (with hash `hash`) into the hash table, which has room.

@@ -82,6 +82,16 @@ typedef enum UtilityStatsField
     UTILITY_STATS_UI,
     UTILITY_STATS_GRID,
     UTILITY_STATS_CELLS,
+    UTILITY_STATS_PAIRS_NEW,
+    UTILITY_STATS_PAIRS_REUSED,
+    UTILITY_STATS_SOLVES,
+    UTILITY_STATS_3D_BROAD,
+    UTILITY_STATS_3D_DETECT,
+    UTILITY_STATS_3D_STATIC,
+    UTILITY_STATS_3D_EVENTS,
+    UTILITY_STATS_3D_PREPARE,
+    UTILITY_STATS_3D_ITERATE,
+    UTILITY_STATS_3D_SLEEP,
     UTILITY_STATS_FIELD_COUNT
 } UtilityStatsField;
 // Which profiler phase or counter each profiler field shows (a field with neither is not in these tables).
@@ -97,6 +107,10 @@ static const struct
     {UTILITY_STATS_MATTER_TIME, PROF_MATTER},  {UTILITY_STATS_WORLDS, PROF_WORLDREGION},
     {UTILITY_STATS_SHADOWS, PROF_SHADOWS},     {UTILITY_STATS_LIGHTMAP, PROF_LIGHTMAP},
     {UTILITY_STATS_POSTFX, PROF_POSTFX},       {UTILITY_STATS_UI, PROF_UI},
+    {UTILITY_STATS_3D_BROAD, PROF_3D_BROAD},   {UTILITY_STATS_3D_DETECT, PROF_3D_DETECT},
+    {UTILITY_STATS_3D_STATIC, PROF_3D_STATIC},
+    {UTILITY_STATS_3D_EVENTS, PROF_3D_EVENTS}, {UTILITY_STATS_3D_PREPARE, PROF_3D_PREPARE},
+    {UTILITY_STATS_3D_ITERATE, PROF_3D_ITERATE}, {UTILITY_STATS_3D_SLEEP, PROF_3D_SLEEP},
 };
 static const struct
 {
@@ -106,6 +120,9 @@ static const struct
     {UTILITY_STATS_PAIRS_COUNT, PROFC_PAIRS_2D},
     {UTILITY_STATS_CONTACTS_3D, PROFC_CONTACTS_3D},
     {UTILITY_STATS_WARM_3D, PROFC_WARM_HITS_3D},
+    {UTILITY_STATS_PAIRS_NEW, PROFC_PAIRS_DETECTED_3D},
+    {UTILITY_STATS_PAIRS_REUSED, PROFC_PAIRS_REUSED_3D},
+    {UTILITY_STATS_SOLVES, PROFC_CONTACT_SOLVES_3D},
 };
 static char utility_stats_text[UTILITY_STATS_FIELD_COUNT][32];
 static UIElement *utility_stats_view = NULL; // The STATS view container (enabled only while shown)
@@ -288,7 +305,8 @@ static UIBinding Utility_ResolveBinding(const char *binding_string, UILoaderCont
             "stats.frame", "stats.update", "stats.draw", "stats.wait", "stats.physics_2d", "stats.pairs_time",
             "stats.solve", "stats.physics_3d", "stats.matter_time", "stats.pairs", "stats.contacts_3d",
             "stats.warm_3d", "stats.worlds", "stats.shadows", "stats.lightmap", "stats.postfx", "stats.ui",
-            "stats.grid", "stats.cells",
+            "stats.grid", "stats.cells", "stats.pairs_new", "stats.pairs_reused", "stats.solves", "stats.3d_broad", "stats.3d_detect", "stats.3d_static", "stats.3d_events", "stats.3d_prepare",
+            "stats.3d_iterate", "stats.3d_sleep",
         };
         for (int i = 0; i < UTILITY_STATS_FIELD_COUNT; i++)
         {

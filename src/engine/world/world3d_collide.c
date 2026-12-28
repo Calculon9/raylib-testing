@@ -1109,6 +1109,25 @@ static float SampleAgainstCells(const Body3d *target, Basis3d axes, const Matter
     return best * s;
 }
 
+// Whether a ball of `radius` at world-local `centre` reaches the box of `grid`'s cells (the target `body`'s, whose axes are
+// `axes`): the distance from the centre to that box, measured in the body's own axes, is at most the radius. A ball that does
+// not reach it cannot touch a cell of the grid, so the samples and boxes of the other body far from it are skipped.
+static bool ReachesCellsBox(const Body3d *body, Basis3d axes, const MatterGrid *grid, Vector3d centre, float radius)
+{
+    const Vector3d from = VectorDiff_3d(centre, body->position);
+    const float local[3] = {VectorDot_3d(from, axes.basis_u), VectorDot_3d(from, axes.basis_v),
+                            VectorDot_3d(from, axes.basis_w)};
+    const float lo[3] = {grid->origin.x, grid->origin.y, grid->origin.z};
+    const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
+    float outside = 0.0f; // Squared distance from the box, axis by axis
+    for (int a = 0; a < 3; a++)
+    {
+        const float hi = lo[a] + (grid->cell_size * (float)dims[a]);
+        const float gap = (local[a] < lo[a]) ? lo[a] - local[a] : (local[a] > hi ? local[a] - hi : 0.0f);
+        outside += gap * gap;
+    }
+    return outside <= radius * radius;
+}
 // The pair a < b of matter bodies by sampled surface cells (see above): `sampler` (a or b, cells `samples`) against
 // `target` (the other, cells `cells`). Contacts keep the pair's order (A the lower index, the normal from B toward A).
 static void CollideSampledCells(World3d *w, int a, int sampler, MatterGrid *samples, int target, MatterGrid *cells,
@@ -1133,7 +1152,8 @@ static void CollideSampledCells(World3d *w, int a, int sampler, MatterGrid *samp
         const MatterCellBox whole = {.lo = {0, 0, 0}, .hi = {MATTER_CHUNK_MASK, MATTER_CHUNK_MASK, MATTER_CHUNK_MASK}};
         const Body3dPiecePose chunk_pose = CellBoxPose(body_s, axes_s, samples, c, &whole);
         const Vector3d chunk_gap = VectorDiff_3d(chunk_pose.position, body_t->position);
-        if (VectorDot_3d(chunk_gap, chunk_gap) >= (chunk_reach + reach_t) * (chunk_reach + reach_t))
+        if (VectorDot_3d(chunk_gap, chunk_gap) >= (chunk_reach + reach_t) * (chunk_reach + reach_t) ||
+            !ReachesCellsBox(body_t, axes_t, cells, chunk_pose.position, chunk_reach))
         {
             continue;
         }
@@ -1147,7 +1167,8 @@ static void CollideSampledCells(World3d *w, int a, int sampler, MatterGrid *samp
             const Body3dPiecePose pose = CellBoxPose(body_s, axes_s, samples, c, box);
             const float box_reach = VectorMagnitude_3d(pose.half_extents) + radius;
             const Vector3d gap = VectorDiff_3d(pose.position, body_t->position);
-            if (VectorDot_3d(gap, gap) >= (box_reach + reach_t) * (box_reach + reach_t))
+            if (VectorDot_3d(gap, gap) >= (box_reach + reach_t) * (box_reach + reach_t) ||
+                !ReachesCellsBox(body_t, axes_t, cells, pose.position, box_reach))
             {
                 continue;
             }
@@ -1187,6 +1208,10 @@ static void CollideSampledCells(World3d *w, int a, int sampler, MatterGrid *samp
                                          VectorSum_3d(VectorSum_3d(VectorScale_3d(axes_s.basis_u, local.x),
                                                                    VectorScale_3d(axes_s.basis_v, local.y)),
                                                       VectorScale_3d(axes_s.basis_w, local.z)));
+                        if (!ReachesCellsBox(body_t, axes_t, cells, centre, radius))
+                        {
+                            continue; // Clear of the target's cells altogether: it cannot touch one
+                        }
                         Vector3d normal; // The target's outward normal: from the target toward the sampler
                         const float depth = SampleAgainstCells(body_t, axes_t, cells, centre, radius, &normal);
                         if (depth <= 0.0f)
@@ -1306,6 +1331,50 @@ static void CollidePlaneOf(World3d *w, int index, MatterGrid *cells, Vector3d n,
     }
 }
 
+// The grid cells (columns col_min .. col_max, rows row_min .. row_max, clipped to the grid) under `body`'s bounding sphere,
+// when it reaches down into the blocks' height; false when it is wholly above them. The one range CollideStatic tests the
+// blocks over and StaticWorldKey hashes.
+static bool BlockRange(const StaticWorld *world, const Body3d *body, int *col_min, int *col_max, int *row_min, int *row_max)
+{
+    const Space2d *space = world->space;
+    const float reach = BodyReach(body);
+    if (body->position.z - reach >= WORLD3D_BLOCK_HEIGHT)
+    {
+        return false;
+    }
+    *col_min = (int)floorf(body->position.x - reach - world->origin_x);
+    *col_max = (int)floorf(body->position.x + reach - world->origin_x);
+    *row_min = (int)floorf(body->position.y - reach - world->origin_y);
+    *row_max = (int)floorf(body->position.y + reach - world->origin_y);
+    *col_min = *col_min < 0 ? 0 : *col_min;
+    *row_min = *row_min < 0 ? 0 : *row_min;
+    *col_max = *col_max >= space->columns ? space->columns - 1 : *col_max;
+    *row_max = *row_max >= space->rows ? space->rows - 1 : *row_max;
+    return true;
+}
+// A hash (FNV-1a) of everything about the static world that body `body`'s static contacts depend on besides its own
+// pose and shape: the grid's corner and size (the walls) and which cells of the BlockRange under it are blocks. While it
+// is unchanged, a resting body's contacts with the static world are the same as last step's (see DetectStatic).
+uint64_t StaticWorldKey(const StaticWorld *world, const Body3d *body)
+{
+    uint64_t h = Hash_Fnv1a64(HASH_FNV1A64_SEED, &world->origin_x, sizeof(world->origin_x));
+    h = Hash_Fnv1a64(h, &world->origin_y, sizeof(world->origin_y));
+    h = Hash_Fnv1a64(h, &world->space->columns, sizeof(world->space->columns));
+    h = Hash_Fnv1a64(h, &world->space->rows, sizeof(world->space->rows));
+    int col_min, col_max, row_min, row_max;
+    if (BlockRange(world, body, &col_min, &col_max, &row_min, &row_max))
+    {
+        for (int row = row_min; row <= row_max; row++)
+        {
+            for (int col = col_min; col <= col_max; col++)
+            {
+                const unsigned char block = World3d_IsBlockCell(world->space, col, row) ? 2u : 1u;
+                h = Hash_Fnv1a64(h, &block, sizeof(block));
+            }
+        }
+    }
+    return h;
+}
 // Body `index` against the static world: the floor, the four border walls, and the blocks its bounds overlap. A matter
 // body meets the floor and walls by its cells, and the blocks by its pieces.
 void CollideStatic(World3d *w, const StaticWorld *world, int index)
@@ -1332,19 +1401,11 @@ void CollideStatic(World3d *w, const StaticWorld *world, int index)
     CollidePlaneOf(w, index, cells, (Vector3d){0.0f, -1.0f, 0.0f}, -y1, KEY_KIND_WALL, 3);
 
     // Blocks: the cells under the body's bounding sphere, when it reaches down into the blocks' height.
-    const float reach = BodyReach(body);
-    if (body->position.z - reach >= WORLD3D_BLOCK_HEIGHT)
+    int col_min, col_max, row_min, row_max;
+    if (!BlockRange(world, body, &col_min, &col_max, &row_min, &row_max))
     {
         return;
     }
-    int col_min = (int)floorf(body->position.x - reach - x0);
-    int col_max = (int)floorf(body->position.x + reach - x0);
-    int row_min = (int)floorf(body->position.y - reach - y0);
-    int row_max = (int)floorf(body->position.y + reach - y0);
-    col_min = col_min < 0 ? 0 : col_min;
-    row_min = row_min < 0 ? 0 : row_min;
-    col_max = col_max >= space->columns ? space->columns - 1 : col_max;
-    row_max = row_max >= space->rows ? space->rows - 1 : row_max;
     for (int row = row_min; row <= row_max; row++)
     {
         for (int col = col_min; col <= col_max; col++)

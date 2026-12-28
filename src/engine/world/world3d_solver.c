@@ -9,6 +9,7 @@ world/world3d_internal.h.
 *
 **********************************************************************************************/
 #include "world/world3d_internal.h"
+#include "system/frame_profiler.h" // PROFILE_COUNT_ADD (contact solves; the tests link a no-op stub)
 
 //----------------------------------------------------------------------------------
 // Wake, events, sensors
@@ -264,54 +265,84 @@ static void TangentsOf(Vector3d n, Vector3d *out_t1, Vector3d *out_t2)
     *out_t2 = VectorCross_3d(n, *out_t1);
 }
 
-// The inverse mass and inverse inertia a body has in the solve: none for a sleeper (it is not moved), as for slot 0
-// in the 2D solver.
-static float SolveInverseMass(const World3d *w, int i)
+// Copy into World3d.solver_bodies what the velocity passes read and write (SOLVER BODIES AND ROWS, world3d.h): every
+// body's velocities, and the inverse mass and inertia of those solved this step (zero for the rest, so their velocity is
+// read but never changed); the static world, after the bodies, is still and immovable.
+static void PackSolverBodies(World3d *w)
 {
-    return IsAwakeDynamic(w, i) ? BODIES(w)[i].inv_mass : 0.0f;
+    const int count = w->bodies.count;
+    for (int i = 0; i < count; i++)
+    {
+        const Body3d *body = &BODIES(w)[i];
+        const bool solved = IsAwakeDynamic(w, i);
+        w->solver_bodies[i] = (World3dSolverBody){.linear_velocity = body->linear_velocity,
+                                                  .angular_velocity = body->angular_velocity,
+                                                  .inv_mass = solved ? body->inv_mass : 0.0f,
+                                                  .inv_inertia = solved ? w->inv_inertia[i] : (Basis3d){0}};
+    }
+    w->solver_bodies[count] = (World3dSolverBody){0};
 }
 
-// 1 / the effective mass of the contact along direction `dir`: how much the bodies' relative speed along it changes
-// per unit impulse (inverse masses plus the turning each arm adds). 0 when nothing can move.
-static float InverseEffectiveMass(const World3d *w, const Contact3d *k, Vector3d dir)
+// Give the solved bodies their velocities from the solver bodies, once the velocity passes are done.
+static void UnpackSolverBodies(World3d *w)
 {
-    float sum = 0.0f;
-    if (IsAwakeDynamic(w, k->body_a))
+    for (int i = 0; i < w->bodies.count; i++)
     {
-        sum += BODIES(w)[k->body_a].inv_mass +
-               VectorDot_3d(dir, VectorCross_3d(Basis3d_MultiplyVector(w->inv_inertia[k->body_a], VectorCross_3d(k->arm_a, dir)),
-                                                k->arm_a));
+        if (IsAwakeDynamic(w, i))
+        {
+            BODIES(w)[i].linear_velocity = w->solver_bodies[i].linear_velocity;
+            BODIES(w)[i].angular_velocity = w->solver_bodies[i].angular_velocity;
+        }
     }
-    if (IsAwakeDynamic(w, k->body_b))
-    {
-        sum += BODIES(w)[k->body_b].inv_mass +
-               VectorDot_3d(dir, VectorCross_3d(Basis3d_MultiplyVector(w->inv_inertia[k->body_b], VectorCross_3d(k->arm_b, dir)),
-                                                k->arm_b));
-    }
-    return (sum > 1e-9f) ? 1.0f / sum : 0.0f;
 }
 
-// The relative velocity of A against B at the contact.
-static Vector3d RelativeVelocity(const World3d *w, const Contact3d *k)
+// Row `r`'s direction of contact `k`: 0 the normal, 1 and 2 the tangents.
+static Vector3d RowDirection(const Contact3d *k, int r)
 {
-    Vector3d v = Body3d_PointVelocity(&BODIES(w)[k->body_a], k->point);
-    if (k->body_b >= 0)
-    {
-        v = VectorDiff_3d(v, Body3d_PointVelocity(&BODIES(w)[k->body_b], k->point));
-    }
-    return v;
+    return (r == 0) ? k->normal : (r == 1 ? k->tangent1 : k->tangent2);
 }
 
-// Apply impulse `p` at the contact: + to A, - to B (only to awake dynamic bodies).
-static void ApplyContactImpulse(World3d *w, const Contact3d *k, Vector3d p)
+// The velocity of A against B along row `r` of contact `k` (its rows `rows`), from the solver bodies.
+static float RowSpeed(const World3d *w, const Contact3d *k, const World3dContactRows *rows, int r)
 {
-    if (IsAwakeDynamic(w, k->body_a))
+    const World3dSolverBody *a = &w->solver_bodies[rows->body_a];
+    const World3dSolverBody *b = &w->solver_bodies[rows->body_b];
+    return VectorDot_3d(RowDirection(k, r), VectorDiff_3d(a->linear_velocity, b->linear_velocity)) +
+           VectorDot_3d(rows->ang_a[r], a->angular_velocity) - VectorDot_3d(rows->ang_b[r], b->angular_velocity);
+}
+
+// Apply impulse `j` along row `r` of contact `k`: + to A, - to B. A body that is not solved has no inverse mass or
+// inertia in its solver body, so it is left as it is.
+static void ApplyRowImpulse(World3d *w, const Contact3d *k, const World3dContactRows *rows, int r, float j)
+{
+    const Vector3d d = RowDirection(k, r);
+    World3dSolverBody *a = &w->solver_bodies[rows->body_a];
+    World3dSolverBody *b = &w->solver_bodies[rows->body_b];
+    a->linear_velocity = VectorSum_3d(a->linear_velocity, VectorScale_3d(d, a->inv_mass * j));
+    a->angular_velocity = VectorSum_3d(a->angular_velocity, VectorScale_3d(rows->turn_a[r], j));
+    b->linear_velocity = VectorDiff_3d(b->linear_velocity, VectorScale_3d(d, b->inv_mass * j));
+    b->angular_velocity = VectorDiff_3d(b->angular_velocity, VectorScale_3d(rows->turn_b[r], j));
+}
+
+// Work out contact `k`'s rows (its arms and tangents are set): for the normal and each tangent, r x d and the inverse
+// inertia times it for both bodies, and each row's effective mass (1 / how much the relative speed along it changes per
+// unit impulse; 0 when nothing can move) into `out_mass`.
+static void MakeRows(const World3d *w, const Contact3d *k, World3dContactRows *rows, float out_mass[3])
+{
+    rows->body_a = k->body_a;
+    rows->body_b = (k->body_b >= 0) ? k->body_b : w->bodies.count; // The static world's solver body
+    const World3dSolverBody *a = &w->solver_bodies[rows->body_a];
+    const World3dSolverBody *b = &w->solver_bodies[rows->body_b];
+    for (int r = 0; r < 3; r++)
     {
-        Body3d_ApplyImpulse(&BODIES(w)[k->body_a], p, k->point, &w->inv_inertia[k->body_a]);
-    }
-    if (IsAwakeDynamic(w, k->body_b))
-    {
-        Body3d_ApplyImpulse(&BODIES(w)[k->body_b], VectorScale_3d(p, -1.0f), k->point, &w->inv_inertia[k->body_b]);
+        const Vector3d d = RowDirection(k, r);
+        rows->ang_a[r] = VectorCross_3d(k->arm_a, d);
+        rows->ang_b[r] = VectorCross_3d(k->arm_b, d);
+        rows->turn_a[r] = Basis3d_MultiplyVector(a->inv_inertia, rows->ang_a[r]);
+        rows->turn_b[r] = Basis3d_MultiplyVector(b->inv_inertia, rows->ang_b[r]);
+        const float sum = a->inv_mass + b->inv_mass + VectorDot_3d(rows->ang_a[r], rows->turn_a[r]) +
+                          VectorDot_3d(rows->ang_b[r], rows->turn_b[r]);
+        out_mass[r] = (sum > 1e-9f) ? 1.0f / sum : 0.0f;
     }
 }
 
@@ -375,11 +406,16 @@ void StoreWarm(World3d *w)
     }
 }
 
-// Work out each solved contact's arms, tangents, effective masses, material and bounce target, then warm start them;
-// the contacts that are not solved only pick up their stored impulses (kept for when they are solved again).
+// Work out each solved contact's arms, tangents, rows (World3dContactRows), effective masses, material and bounce target,
+// then warm start them; the contacts that are not solved only pick up their stored impulses (kept for when they are
+// solved again). The velocities are packed into the solver bodies first, where the warm start and the velocity passes
+// work (VelocityIterations gives them back). Should memory for the rows run out, the contacts past the last row are not
+// solved this step.
 void PrepareContacts(World3d *w, const StaticWorld *world)
 {
     const ContactSolverConfig *config = &w->config;
+    PackSolverBodies(w);
+    w->contact_rows.count = 0;
     for (int i = 0; i < w->active_count; i++)
     {
         Contact3d *k = &CONTACTS(w)[i];
@@ -388,9 +424,17 @@ void PrepareContacts(World3d *w, const StaticWorld *world)
         k->arm_a = VectorDiff_3d(k->point, a->position);
         k->arm_b = b ? VectorDiff_3d(k->point, b->position) : ZERO_VECTOR_3D;
         TangentsOf(k->normal, &k->tangent1, &k->tangent2);
-        k->mass_n = InverseEffectiveMass(w, k, k->normal);
-        k->mass_t1 = InverseEffectiveMass(w, k, k->tangent1);
-        k->mass_t2 = InverseEffectiveMass(w, k, k->tangent2);
+        World3dContactRows rows;
+        float mass[3];
+        MakeRows(w, k, &rows, mass);
+        if (!LArray_Push(&w->contact_rows, &rows))
+        {
+            w->active_count = i;
+            break;
+        }
+        k->mass_n = mass[0];
+        k->mass_t1 = mass[1];
+        k->mass_t2 = mass[2];
 
         // Materials combine by geometric mean, as in the 2D engine (a 0.9 body on a 0.4 wall bounces at about 0.6). A
         // matter body's own values are first scaled by the surface of the cell the contact touches (its material's grip
@@ -407,12 +451,13 @@ void PrepareContacts(World3d *w, const StaticWorld *world)
         // Bounce only above the restitution threshold, so resting contacts (about g * dt of closing speed) stay still.
         // Measured here, before any contact is warm started, so the bounce answers the bodies' own approach and not
         // another contact's stored push.
-        float closing = VectorDot_3d(k->normal, RelativeVelocity(w, k));
+        float closing = RowSpeed(w, k, &rows, 0);
         k->bias = (closing < -config->restitution_threshold) ? -restitution * closing : 0.0f;
     }
 
     // Warm start: last step's impulses for each contact, applied now (solved ones only); the iterations only correct
     // the change.
+    const World3dContactRows *rows = (const World3dContactRows *)w->contact_rows.items;
     for (int i = 0; i < w->contacts.count; i++)
     {
         Contact3d *k = &CONTACTS(w)[i];
@@ -423,59 +468,150 @@ void PrepareContacts(World3d *w, const StaticWorld *world)
         k->lambda_t2 = warm ? warm->lambda_t2 : 0.0f;
         if (warm && i < w->active_count)
         {
-            Vector3d p = VectorSum_3d(VectorScale_3d(k->normal, k->lambda_n),
-                                      VectorSum_3d(VectorScale_3d(k->tangent1, k->lambda_t1),
-                                                   VectorScale_3d(k->tangent2, k->lambda_t2)));
-            ApplyContactImpulse(w, k, p);
+            ApplyRowImpulse(w, k, &rows[i], 0, k->lambda_n);
+            ApplyRowImpulse(w, k, &rows[i], 1, k->lambda_t1);
+            ApplyRowImpulse(w, k, &rows[i], 2, k->lambda_t2);
         }
     }
 }
 
-// One contact's friction along a tangent: the impulse that stops sliding along it, the accumulated total clamped to
-// the Coulomb limit (friction x the normal impulse).
-static void SolveFriction(World3d *w, Contact3d *k, Vector3d tangent, float mass, float *lambda)
+// One contact's friction along tangent row `r` (1 or 2): the impulse that stops sliding along it, the accumulated total
+// clamped to the Coulomb limit (friction x the normal impulse). Returns the impulse applied.
+static float SolveFriction(World3d *w, Contact3d *k, const World3dContactRows *rows, int r, float mass, float *lambda)
 {
-    float speed = VectorDot_3d(tangent, RelativeVelocity(w, k));
+    float speed = RowSpeed(w, k, rows, r);
     float limit = k->friction * k->lambda_n;
     float total = fminf(fmaxf(*lambda - (speed * mass), -limit), limit);
     float delta = total - *lambda;
     *lambda = total;
-    ApplyContactImpulse(w, k, VectorScale_3d(tangent, delta));
+    ApplyRowImpulse(w, k, rows, r, delta);
+    return delta;
+}
+
+static int IslandRoot(int *parent, int i); // The union-find root (with the sleeping, below)
+
+// How much impulse `delta` along a row of effective mass `mass` changed the relative speed along it (0 when nothing can
+// move).
+static float SpeedChange(float delta, float mass)
+{
+    return (mass > 0.0f) ? fabsf(delta) / mass : 0.0f;
+}
+
+// Put each solved contact in its island for this step (SETTLED ISLANDS, world3d.h): the solved bodies joined by solved
+// contacts (union-find in World3d.island, which the sleeping reuses afterwards: SleepIslands), each contact under the
+// root of its solved body. Every island starts unsettled.
+static void GroupSolverIslands(World3d *w, World3dContactRows *rows)
+{
+    for (int i = 0; i < w->bodies.count; i++)
+    {
+        w->island[i] = i;
+        w->island_change[i] = 0.0f;
+    }
+    for (int i = 0; i < w->active_count; i++)
+    {
+        const Contact3d *k = &CONTACTS(w)[i];
+        if (IsAwakeDynamic(w, k->body_a) && IsAwakeDynamic(w, k->body_b))
+        {
+            const int ra = IslandRoot(w->island, k->body_a);
+            const int rb = IslandRoot(w->island, k->body_b);
+            if (ra != rb)
+            {
+                w->island[ra] = rb;
+            }
+        }
+    }
+    for (int i = 0; i < w->active_count; i++)
+    {
+        const Contact3d *k = &CONTACTS(w)[i];
+        rows[i].island = IslandRoot(w->island, IsAwakeDynamic(w, k->body_a) ? k->body_a : k->body_b);
+    }
+}
+
+// After a pass: every island whose largest change stayed below WORLD3D_SOLVER_SETTLE_SPEED has settled (marked below 0);
+// the others start the next pass from 0. False when no island is left to solve.
+static bool SettleIslands(World3d *w)
+{
+    bool unsettled = false;
+    for (int i = 0; i < w->bodies.count; i++)
+    {
+        if (w->island_change[i] < 0.0f)
+        {
+            continue;
+        }
+        if (w->island_change[i] < WORLD3D_SOLVER_SETTLE_SPEED)
+        {
+            w->island_change[i] = -1.0f;
+            continue;
+        }
+        w->island_change[i] = 0.0f;
+        unsettled = true;
+    }
+    return unsettled;
 }
 
 // The velocity iterations: friction, then the normal impulse that removes the closing speed (or reaches the bounce
-// target), its accumulated total kept >= 0 (a contact pushes, never pulls).
+// target), its accumulated total kept >= 0 (a contact pushes, never pulls). They work on the solver bodies and the rows
+// PrepareContacts made, and give the solved bodies their velocities back at the end. An island stops early once a pass
+// changes none of its contacts by more than the settle speed (SETTLED ISLANDS), after the least number of passes.
 void VelocityIterations(World3d *w)
 {
+    World3dContactRows *rows = (World3dContactRows *)w->contact_rows.items;
+    GroupSolverIslands(w, rows);
+    long solves = 0;
     for (int iteration = 0; iteration < w->config.velocity_iterations; iteration++)
     {
         for (int i = 0; i < w->active_count; i++)
         {
+            float *change = &w->island_change[rows[i].island];
+            if (*change < 0.0f)
+            {
+                continue; // Its island has settled
+            }
             Contact3d *k = &CONTACTS(w)[i];
-            SolveFriction(w, k, k->tangent1, k->mass_t1, &k->lambda_t1);
-            SolveFriction(w, k, k->tangent2, k->mass_t2, &k->lambda_t2);
-            float speed = VectorDot_3d(k->normal, RelativeVelocity(w, k));
+            const float t1 = SolveFriction(w, k, &rows[i], 1, k->mass_t1, &k->lambda_t1);
+            const float t2 = SolveFriction(w, k, &rows[i], 2, k->mass_t2, &k->lambda_t2);
+            float speed = RowSpeed(w, k, &rows[i], 0);
             float total = fmaxf(k->lambda_n - ((speed - k->bias) * k->mass_n), 0.0f);
             float delta = total - k->lambda_n;
             k->lambda_n = total;
-            ApplyContactImpulse(w, k, VectorScale_3d(k->normal, delta));
+            ApplyRowImpulse(w, k, &rows[i], 0, delta);
+            const float moved = SpeedChange(delta, k->mass_n) + SpeedChange(t1, k->mass_t1) + SpeedChange(t2, k->mass_t2);
+            *change = fmaxf(*change, moved);
+            solves++;
+        }
+        if (iteration + 1 >= WORLD3D_SOLVER_MIN_PASSES && !SettleIslands(w))
+        {
+            break;
+        }
+        if (iteration + 1 < WORLD3D_SOLVER_MIN_PASSES)
+        {
+            for (int b = 0; b < w->bodies.count; b++)
+            {
+                w->island_change[b] = 0.0f; // Too early to settle: start the next pass afresh
+            }
         }
     }
+    PROFILE_COUNT_ADD(PROFC_CONTACT_SOLVES_3D, solves);
+    UnpackSolverBodies(w);
 }
 
 // The position iterations (NGS, as in the 2D solver): each contact's remaining overlap is tracked by projection
 // (depth now = depth at detection - n . (dp_a - dp_b)), and a fraction of what is above the slop is removed by moving
-// the bodies apart in proportion to their inverse masses (no speed is added, so no energy is injected).
+// the bodies apart in proportion to their inverse masses (no speed is added, so no energy is injected). The inverse masses
+// are the solver bodies' (PackSolverBodies), read through each contact's rows.
 void PositionIterations(World3d *w)
 {
+    const World3dContactRows *rows = (const World3dContactRows *)w->contact_rows.items;
     const ContactSolverConfig *config = &w->config;
     for (int iteration = 0; iteration < config->position_iterations; iteration++)
     {
         for (int i = 0; i < w->active_count; i++)
         {
             const Contact3d *k = &CONTACTS(w)[i];
-            const float inv_a = SolveInverseMass(w, k->body_a);
-            const float inv_b = SolveInverseMass(w, k->body_b);
+            // The inverse masses the velocity passes used (0 for a body that is not solved, and for the static world).
+            const World3dContactRows *row = &rows[i];
+            const float inv_a = w->solver_bodies[row->body_a].inv_mass;
+            const float inv_b = w->solver_bodies[row->body_b].inv_mass;
             const float weights = inv_a + inv_b;
             if (weights <= 0.0f)
             {
@@ -519,7 +655,8 @@ static int IslandRoot(int *parent, int i)
 }
 
 // Sleep timers and islands: an awake body slower than the sleep speeds gains time, any other restarts; the awake
-// bodies joined by solved contacts form islands, and an island whose every body has been slow for the time to sleep
+// bodies joined by solved contacts form islands (World3d.island, grouped by the velocity passes this step: call after
+// VelocityIterations), and an island whose every body has been slow for the time to sleep
 // falls asleep together (velocities zeroed), so nothing sleeps while something it rests on or holds up still moves.
 void SleepIslands(World3d *w, float dt)
 {
@@ -527,28 +664,17 @@ void SleepIslands(World3d *w, float dt)
     for (int i = 0; i < count; i++)
     {
         Body3d *body = &BODIES(w)[i];
-        w->island[i] = i;
         if (!IsAwakeDynamic(w, i))
         {
             continue;
         }
-        bool slow = VectorMagnitude_3d(body->linear_velocity) < WORLD3D_SLEEP_LINEAR_SPEED &&
-                    VectorMagnitude_3d(body->angular_velocity) < WORLD3D_SLEEP_ANGULAR_SPEED;
+        const float surface_speed = VectorMagnitude_3d(body->linear_velocity) +
+                                    (VectorMagnitude_3d(body->angular_velocity) * BodyReach(body));
+        bool slow = surface_speed < WORLD3D_SLEEP_SPEED;
         body->sleep_timer = slow ? body->sleep_timer + dt : 0.0f;
     }
-    for (int i = 0; i < w->active_count; i++)
-    {
-        const Contact3d *k = &CONTACTS(w)[i];
-        if (IsAwakeDynamic(w, k->body_a) && IsAwakeDynamic(w, k->body_b))
-        {
-            int ra = IslandRoot(w->island, k->body_a);
-            int rb = IslandRoot(w->island, k->body_b);
-            if (ra != rb)
-            {
-                w->island[ra] = rb;
-            }
-        }
-    }
+    // The islands are those the velocity passes grouped this step (GroupSolverIslands): the same solved bodies joined by
+    // the same solved contacts, so they are not built again.
     // Each island's least sleep time, kept at its root (in the position deltas' x, free after integration).
     for (int i = 0; i < count; i++)
     {

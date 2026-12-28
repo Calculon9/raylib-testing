@@ -5,6 +5,7 @@
 #include "physics/matter_grid.h"
 #include "world/matter_body3d.h"
 #include "world/matter_debris.h"
+#include "system/frame_profiler.h"
 
 // No body in these tests has a matter component.
 MatterComponent *EntityRegistry_GetMatter(EntityId id)
@@ -84,4 +85,19 @@ bool World_InitCommon(World *out_world, WorldKind kind, GridSpace2d space_obj, f
 void World_ReleaseCommon(World *world)
 {
     (void)world;
+}
+
+// The step's profiler phases (world3d.c): the tests measure nothing.
+void FrameProfiler_Begin(ProfilePhase phase)
+{
+    (void)phase;
+}
+void FrameProfiler_End(ProfilePhase phase)
+{
+    (void)phase;
+}
+void FrameProfiler_Add(ProfileCounter counter, long amount)
+{
+    (void)counter;
+    (void)amount;
 }

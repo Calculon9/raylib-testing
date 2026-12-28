@@ -46,3 +46,4 @@ Neither debris ring is saved: after a load, debris bodies are ordinary matter bo
 
 (2097152); the world's blocks, shadows and ray casts see the hull (dents filled); a break with many new bodies costs a frame spike.
 
+Performance of large piles of debris (measurements, diagnosis, industry comparison and a proposed architecture): [../MATTER_PHYSICS_ARCHITECTURE.md](../MATTER_PHYSICS_ARCHITECTURE.md).

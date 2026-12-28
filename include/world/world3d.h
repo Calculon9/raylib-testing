@@ -64,10 +64,24 @@ struct Universe;
 #define WORLD3D_MAX_STEPS 4               // Steps one frame may run (a slower frame runs the world slower)
 #define WORLD3D_BLOCK_HEIGHT 1.0f         // Height of a solid or absent cell's block (world-local units)
 #define WORLD3D_MAX_BODIES 4096
-// A body is slow enough to sleep below these speeds (units / s, rad / s). Lower than the 2D engine's 0.6 units / s:
-// a 3D body rolls and topples, and a ball rolling at half a cell a second must not freeze mid-roll.
-#define WORLD3D_SLEEP_LINEAR_SPEED 0.05f
-#define WORLD3D_SLEEP_ANGULAR_SPEED 0.05f
+// A body is slow enough to sleep below this speed (units / s): the fastest any point of it moves, its linear speed plus its
+// angular speed times how far its points reach from its centre, so a big body that turns a little and a tiny piece that
+// spins fast are judged by the same thing, how far their surface moves. Lower than the 2D engine's 0.6 units / s: a 3D
+// body rolls and topples, and a ball rolling at half a cell a second must not freeze mid-roll.
+#define WORLD3D_SLEEP_SPEED 0.05f
+// A pair's contacts are brought up to date and used again, not detected afresh, while the bodies have moved relative to each
+// other by less than this since they were detected (world-local units; see CONTACT REUSE in world3d.c). A turn counts as
+// the angle times how far the body's points reach, so a large body that turns a little is held to the same distance.
+#define WORLD3D_RECYCLE_TOLERANCE 0.01f
+// The most steps in a row a pair's contacts are brought up to date, before they are detected afresh. A new touch point
+// that opens up within the tolerance (another corner of a face coming into contact) is found then, at the latest.
+#define WORLD3D_RECYCLE_MAX_STEPS 16
+// SETTLED ISLANDS. The velocity passes stop early for an island (bodies joined by solved contacts) once a whole pass
+// changes no contact of it by more than WORLD3D_SOLVER_SETTLE_SPEED (units / s of relative speed), after at least
+// WORLD3D_SOLVER_MIN_PASSES passes. Islands share no moving body, so stopping one does not change the others. A busy
+// island (a tall stack still being held up) gets every pass; a settled part of a pile stops after a few.
+#define WORLD3D_SOLVER_MIN_PASSES 2
+#define WORLD3D_SOLVER_SETTLE_SPEED 0.00001f
 
 // One contact of a step: body A against body B, or against the static world (body_b < 0).
 typedef struct Contact3d
@@ -86,6 +100,28 @@ typedef struct Contact3d
     uint64_t key;         // Pair and feature (never 0)
 } Contact3d;
 
+// SOLVER BODIES AND ROWS. The velocity passes (world3d_solver.c) touch each contact's two bodies many times a step, so
+// they work on copies packed for them: World3dSolverBody holds only what they read and write, one per body (the same
+// index) plus one for the static world after them, and World3dContactRows holds each solved contact's three rows (normal,
+// then the two tangents) worked out once a step. For a row along direction d, `ang` is r x d (r the contact's arm) and
+// `turn` is the body's inverse inertia times it: the row's relative speed is d . (v_a - v_b) + ang_a . w_a - ang_b . w_b,
+// and an impulse j changes v_a by d * inv_mass_a * j and w_a by turn_a * j. A body that is not solved (static, held,
+// asleep) has a zero inverse mass and inertia there, so it keeps its velocity (which still counts, as a rotor's surface
+// does).
+typedef struct World3dSolverBody
+{
+    Vector3d linear_velocity;
+    Vector3d angular_velocity;
+    float inv_mass;      // 0 when the body is not solved this step
+    Basis3d inv_inertia; // World-space; zero when the body is not solved this step
+} World3dSolverBody;
+typedef struct World3dContactRows
+{
+    int body_a, body_b;            // Indices into World3d.solver_bodies (the static world is the one after the bodies)
+    int island;                    // The contact's island this step (SETTLED ISLANDS): its root body's index
+    Vector3d ang_a[3], ang_b[3];   // r x d for each row (normal, tangent 1, tangent 2)
+    Vector3d turn_a[3], turn_b[3]; // Inverse inertia times ang, for each row
+} World3dContactRows;
 // A resting pair's contacts kept for the next step (World3d.resting): the pair (as World3d.pairs), the two bodies' ids
 // and poses when they were detected, and where its contacts are in resting_contacts.
 typedef struct World3dRestingPair
@@ -96,6 +132,7 @@ typedef struct World3dRestingPair
     Vector3d position_a, position_b;
     Quaternion3d orientation_a, orientation_b;
     int first, count;
+    int recycled; // Steps in a row these contacts have been brought up to date and used again, not detected afresh
 } World3dRestingPair;
 // One stored impulse set for warm starting (key 0 = empty slot).
 typedef struct World3dWarm
@@ -152,7 +189,12 @@ typedef struct World3d
     Basis3d *inv_inertia;      // Per body, for this step: world-space inverse inertia
     Vector3d *position_delta;  // Per body, for this step: the position phase's correction
     int *island;               // Per body, for this step: union-find parent (sleeping islands)
-    int scratch_capacity;      // Of the three per-body arrays above, which grow together
+    uint64_t *shape_key;       // Per body, for this step: its ShapeKey (taken once, for every entry it is in)
+    World3dSolverBody *solver_bodies; // Per body plus one for the static world (scratch_capacity + 1), for the velocity passes
+    float *island_change;      // Per body, for the velocity passes: at an island's root, its largest change this pass
+                               // (relative speed); below 0 once the island has settled (SETTLED ISLANDS)
+    int scratch_capacity;      // Of the per-body arrays above, which grow together
+    LArray contact_rows;       // World3dContactRows: the solved contacts' rows, in the order of `contacts`
     float accumulator;         // Seconds of simulation owed (less than one step after a frame)
     float restitution;         // The static world's material (floor, walls and blocks)
     float friction;

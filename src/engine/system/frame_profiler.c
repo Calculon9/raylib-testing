@@ -8,11 +8,14 @@
 #include "world/universe.h"
 
 // Short labels used in the report and the STATS tab, indexed by ProfilePhase / ProfileCounter.
-static const char *const phase_names[PROF_COUNT] = {
+static const char *const phase_names[] = {
     "frame", "update", "draw", "enddraw", "cmds", "reset", "physics", "remap", "solid",
     "pairs", "solve", "gridfill", "gridlines", "gridlabels", "worldregion", "physics3d", "matter", "shadows",
-    "lightmap", "postfx", "ui"};
-static const char *const counter_names[PROFC_COUNT] = {"pairs2d", "contacts3d", "warm3d"};
+    "lightmap", "postfx", "ui", "3d_broad", "3d_detect", "3d_static", "3d_events", "3d_prepare", "3d_iterate", "3d_sleep"};
+static const char *const counter_names[] = {"pairs2d", "contacts3d", "warm3d", "pairs_new3d", "pairs_reused3d", "solves3d"};
+// One name per phase and counter: a phase or counter added without its name fails to build here.
+_Static_assert(ARRAY_COUNT(phase_names) == PROF_COUNT, "phase_names needs one name per ProfilePhase");
+_Static_assert(ARRAY_COUNT(counter_names) == PROFC_COUNT, "counter_names needs one name per ProfileCounter");
 
 const char *FrameProfiler_PhaseName(ProfilePhase phase)
 {
@@ -124,7 +127,7 @@ static void LogReport(void)
     LOG_PROFILE("cells=%ld present=%ld fps=%d frames=%d cellpx=%.2f", snapshot.cells, snapshot.cells_present, GetFPS(),
                 snapshot.frames, last_cell_px);
     // Build line 2 in a buffer so it reaches the logger as one message (snprintf stays within the buffer).
-    char phases[512];
+    char phases[32 * PROF_COUNT + 32]; // About 30 characters a phase
     size_t used = (size_t)snprintf(phases, sizeof(phases), "ms avg/max:");
     for (int p = 0; p < PROF_COUNT && used < sizeof(phases); p++)
     {
