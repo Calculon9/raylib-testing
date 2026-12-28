@@ -286,3 +286,21 @@ impulse at the end of a step was 2.20. The summed change in impulse in each pass
 3. **Substepping (soft step) or a block solver** for face contacts. Both are solver rewrites. Box2D v3 and Bepu use
    substepping in place of many iterations.
 4. **Fewer contacts per pair** (the cap is 4). Iterate scales with the contact count, but stacking may get less stable.
+
+## 11. Slimming Body3d: measured, not pursued
+
+A `Body3d` is about 1.9 KB, of which about 1.5 KB is its 8 inline pieces and about 220 bytes their placements; the pose,
+velocity, mass and flags are about 150 to 200 bytes. The idea was to move the pieces behind a handle (as convex solids
+already are, `Body3dConvexId`) so the loops that walk every body read about 200 bytes a body instead of 1.9 KB. The pieces
+are read or written in 319 places across 31 files, so it was measured first.
+
+**Test.** The broad phase's sweep was changed to read only its own packed entries (each entry given the body's centre and
+whether it is dynamic) instead of going back to `Body3d` for every candidate pair, which is the access pattern a slimmer
+body would speed up. Release, the debris scene: Broad stayed at 0.08 ms a step, asleep and awake, the same as before. The
+change was reverted.
+
+**Conclusion.** The large struct is not what costs time now. The solver already works on packed copies (section 10), the
+broad phase's sweep did not gain from packing, integration and sleep cost about 0.01 to 0.03 ms, and detection needs the
+pieces themselves wherever they are stored. A slimmer `Body3d` would still make whole-body copies (add, spawn, detach, undo
+snapshots) cheaper and is a reasonable clean-up for its own sake, but not a performance step. The broad phase's 0.08 ms is
+more likely `BodyReach` (a registry and grid lookup and a loop over the pieces, per body per step) and the two sorts.
