@@ -83,6 +83,9 @@ endif()
 # Our Project
 add_executable(${PROJECT_NAME})
 add_subdirectory(src)
+# Warnings for the game's own sources (raylib, cJSON and Mini-XML are separate targets and keep theirs). Missing braces
+# is left off: it only asks for extra braces in nested initialisers such as the palette tables.
+target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wno-missing-braces)
 # Headless regression tests (tests/), opt in with -DBUILD_TESTS=ON or the "debug-tests" preset. The game target is unchanged.
 option(BUILD_TESTS "Build the headless engine tests in tests/ (run with ctest)" OFF)
 if(BUILD_TESTS)

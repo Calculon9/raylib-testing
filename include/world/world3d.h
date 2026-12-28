@@ -346,7 +346,7 @@ int World3d_RayCastPieces(const Body3d *body, Ray3d ray, float *out_t);
 
 // Free the shared convex solids (physics/body3d.h) that no body of any 3D world in `u` uses any more, when enough have
 // been made since the last time for it to be worth it. Call only where nothing else holds a solid's id: at the scene
-// service point, with the command queue empty (a queued CMD_CREATE_BODY3D's params hold ids).
+// service point, with the command queue empty.
 void World3d_CollectConvexSolids(const struct Universe *u);
 
 // Where the ray `ray` (world-local; its direction need not be unit) first meets the static world's walls or blocks

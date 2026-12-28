@@ -302,11 +302,6 @@ void ToolOptions_Open(UIElement *anchor, ToolOptionsSection section)
     SetExitKey(KEY_NULL); // Esc closes the card while it is open, not the game
 }
 
-bool ToolOptions_IsOpen(void)
-{
-    return s_anchor != NULL;
-}
-
 bool ToolOptions_ContainsPixel(Vector2d pixel)
 {
     if (!s_anchor || !s_card)

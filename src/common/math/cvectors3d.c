@@ -49,6 +49,22 @@ Basis3d Basis3d_Transpose(Basis3d m)
                      (Vector3d){m.basis_u.z, m.basis_v.z, m.basis_w.z}};
 }
 
+Vector3d Basis3d_TransposeMultiplyVector(Basis3d m, Vector3d v)
+{
+    return (Vector3d){VectorDot_3d(m.basis_u, v), VectorDot_3d(m.basis_v, v), VectorDot_3d(m.basis_w, v)};
+}
+
+Basis3d Basis3d_Sum(Basis3d a, Basis3d b)
+{
+    return (Basis3d){VectorSum_3d(a.basis_u, b.basis_u), VectorSum_3d(a.basis_v, b.basis_v),
+                     VectorSum_3d(a.basis_w, b.basis_w)};
+}
+
+Basis3d Basis3d_Scale(Basis3d a, float s)
+{
+    return (Basis3d){VectorScale_3d(a.basis_u, s), VectorScale_3d(a.basis_v, s), VectorScale_3d(a.basis_w, s)};
+}
+
 bool Basis3d_Invert(Basis3d m, Basis3d *out)
 {
     // The inverse's rows are the cross products of pairs of columns over the determinant (the adjugate).
@@ -111,6 +127,11 @@ Vector3d Quaternion_RotateVector(Quaternion3d q, Vector3d v)
     Vector3d u = {q.x, q.y, q.z};
     Vector3d t = VectorScale_3d(VectorCross_3d(u, v), 2.0f);
     return VectorSum_3d(VectorSum_3d(v, VectorScale_3d(t, q.w)), VectorCross_3d(u, t));
+}
+
+Vector3d Quaternion_RotateVectorInverse(Quaternion3d q, Vector3d v)
+{
+    return Quaternion_RotateVector(Quaternion_Conjugate(q), v);
 }
 
 Basis3d Quaternion_ToBasis(Quaternion3d q)

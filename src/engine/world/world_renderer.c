@@ -127,7 +127,7 @@ static bool Body2dIsPotentiallyVisible(const Body2d *body, const SpriteComponent
     Vector2d view_max = view->max;
     if (top_height > 0.0f)
     {
-        Matrix3x3 raised = RaiseMatrix(space_to_pixel_mtx, HeightColumnForDrawing(space_to_pixel_mtx, height_column),
+        Matrix3x3 raised = MatrixRaise_3x3(space_to_pixel_mtx, HeightColumnForDrawing(space_to_pixel_mtx, height_column),
                                        top_height);
         LocalViewBounds raised_view = ResolveLocalViewBounds(raised);
         if (!raised_view.valid)
@@ -242,7 +242,7 @@ static void DrawMaterialWallNumbers(const Body2d *entity, const World *owning_wo
     if (lift > 0.0f)
     {
         Vector3d height_column = ResolveWorldHeightColumn(owning_world, camera);
-        label_mtx = RaiseMatrix(space_to_pixel, HeightColumnForDrawing(space_to_pixel, height_column), lift);
+        label_mtx = MatrixRaise_3x3(space_to_pixel, HeightColumnForDrawing(space_to_pixel, height_column), lift);
     }
 
     Vector2d footprint[MAX_SHAPE_VERTICES];
@@ -393,7 +393,7 @@ static void DrawSunGizmo(const Universe *universe)
         const Vector2d root_start = TransformCoordinates(to_root, start);
         const Vector2d root_toward_point = TransformCoordinates(to_root, (Vector2d){start.x + toward.x, start.y + toward.y});
         Vector2d flat = {root_toward_point.x - root_start.x, root_toward_point.y - root_start.y};
-        const float flat_length = sqrtf((flat.x * flat.x) + (flat.y * flat.y));
+        const float flat_length = VectorMagnitude_2d(flat);
         if (flat_length < 1e-6f)
         {
             return;
@@ -424,7 +424,7 @@ static void DrawSunGizmo(const Universe *universe)
         direction_pixel = (Vector2d){toward_pixel.x - base_pixel.x, toward_pixel.y - base_pixel.y};
         length_px *= SUN_GIZMO_FLAT_MIN_FRACTION + ((1.0f - SUN_GIZMO_FLAT_MIN_FRACTION) * cosf(sun->elevation));
     }
-    const float direction_length = sqrtf((direction_pixel.x * direction_pixel.x) + (direction_pixel.y * direction_pixel.y));
+    const float direction_length = VectorMagnitude_2d(direction_pixel);
     if (direction_length < 1e-3f)
     {
         return; // Pointing straight at or away from the camera: nothing to draw a line along
@@ -909,7 +909,7 @@ static int WallMaterial(const MatterGrid *grid, Vector2d a, Vector2d b)
 {
     const float s = grid->cell_size;
     const Vector2d d = {b.x - a.x, b.y - a.y};
-    const float length = sqrtf((d.x * d.x) + (d.y * d.y));
+    const float length = VectorMagnitude_2d(d);
     if (!(length > 0.0f))
     {
         return 1;
@@ -988,7 +988,7 @@ static void DrawMatterParticles2d(const World *world, Matrix3x3 space_to_pixel, 
         const float h = particle->half_size;
         const Vector2d at = {particle->position.x, particle->position.y};
         Vector2d square[4] = {{at.x - h, at.y - h}, {at.x + h, at.y - h}, {at.x + h, at.y + h}, {at.x - h, at.y + h}};
-        DrawPolygonFill(square, 4, RaiseMatrix(space_to_pixel, column, particle->position.z), colour);
+        DrawPolygonFill(square, 4, MatrixRaise_3x3(space_to_pixel, column, particle->position.z), colour);
     }
 }
 
@@ -1005,7 +1005,6 @@ void DrawWorldEntities(World *world, Camera2d *universe_camera)
     DrawMatterParticles2d(world, world_to_pixel_mtx, height_column);
     GeometryEditor_DrawHandles(world, universe_camera);
     PROFILE_END(PROF_WORLDREGION);
-    // DrawCollisions(&world->collisions, world_to_pixel_mtx);
 }
 
 // Grid on-screen size thresholds, in pixels per cell (the smaller of the two cell axes).
@@ -1262,10 +1261,10 @@ static void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
     if (view.valid)
     {
         // The view box is in local space; subtract grid_origin to get index space before clamping.
-        col_min = (int)floorf(fminf(fmaxf(view.min.x - gox, 0.0f), (float)columns));
-        col_max = (int)floorf(fminf(fmaxf(view.max.x - gox, -1.0f), (float)columns));
-        row_min = (int)floorf(fminf(fmaxf(view.min.y - goy, 0.0f), (float)rows));
-        row_max = (int)floorf(fminf(fmaxf(view.max.y - goy, -1.0f), (float)rows));
+        col_min = (int)floorf(ClampFloat(view.min.x - gox, 0.0f, (float)columns));
+        col_max = (int)floorf(ClampFloat(view.max.x - gox, -1.0f, (float)columns));
+        row_min = (int)floorf(ClampFloat(view.min.y - goy, 0.0f, (float)rows));
+        row_max = (int)floorf(ClampFloat(view.max.y - goy, -1.0f, (float)rows));
         if (col_max > columns - 1) col_max = columns - 1;
         if (row_max > rows - 1) row_max = rows - 1;
     }
@@ -1763,7 +1762,7 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
     Matrix3x3 body_mtx = space_to_pixel_mtx;
     if (item->z > 0.0f)
     {
-        body_mtx = RaiseMatrix(space_to_pixel_mtx, HeightColumnForDrawing(space_to_pixel_mtx, height_column), item->z);
+        body_mtx = MatrixRaise_3x3(space_to_pixel_mtx, HeightColumnForDrawing(space_to_pixel_mtx, height_column), item->z);
     }
     float line_width = EntityLineWidthOnScreen(entity->line_width, entity, body_mtx);
 
@@ -1836,7 +1835,7 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
         const ExtrusionRing *top = &rings[ring_count - 1];
         if (top->scale > 0.0f)
         {
-            Matrix3x3 roof_mtx = RaiseMatrix(body_mtx, height_column, top->height);
+            Matrix3x3 roof_mtx = MatrixRaise_3x3(body_mtx, height_column, top->height);
             // A matter entity's full-size roof is its cells' top (its holes show), outlined; a tapered roof is smaller
             // than the cells, so it stays the footprint, as does any other entity's.
             if (top->scale >= 0.999f && DrawMatterLook2d(entity, roof_mtx))
@@ -1947,7 +1946,7 @@ static void DrawEntityGizmos(const Body2d *body, Matrix3x3 space_to_pixel_mtx, V
             DrawTransformedLineV(p0, p1, space_to_pixel_mtx, reach_colour);
         }
         // The height line: from the ground under the light up to it (nothing under a flat camera, which has no up).
-        Matrix3x3 raised = RaiseMatrix(space_to_pixel_mtx, HeightColumnForDrawing(space_to_pixel_mtx, height_column),
+        Matrix3x3 raised = MatrixRaise_3x3(space_to_pixel_mtx, HeightColumnForDrawing(space_to_pixel_mtx, height_column),
                                        height);
         if (height > 0.0f && MatrixW_3x3_Vector2d(raised, body->anchor_position) >= CAMERA_NEAR_DEPTH_RATIO &&
             MatrixW_3x3_Vector2d(space_to_pixel_mtx, body->anchor_position) >= CAMERA_NEAR_DEPTH_RATIO)

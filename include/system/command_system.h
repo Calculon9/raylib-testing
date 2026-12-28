@@ -4,7 +4,7 @@
 #include "entities/entity_flags.h"
 #include "entities/entity_factory.h"
 #include "system/systems.h"
-#include "physics/body3d.h" // Body3dParams (CMD_CREATE_BODY3D)
+#include "physics/body3d.h" // The 3D body types the 3D commands carry
 #include "entities/entity_catalogue.h" // CATALOGUE_PREFAB_ID_MAX (CMD_SPAWN_BODY_PREFAB)
 
 typedef enum
@@ -20,7 +20,6 @@ typedef enum
     CMD_ADD_CELL = 9,
     CMD_DELETE_CELL = 10,
     CMD_REPARENT_WORLD = 11, // Move a world (and its subtree) under another world or the root (drag to nest / un-nest)
-    CMD_CREATE_BODY3D = 12,  // Add a body to a 3D world (CreateBody3dCommand)
     CMD_MOVE_BODY3D = 13,    // Place a 3D body and set its motion (MoveBody3dCommand). Deleting one is CMD_DELETE_ENTITY.
     CMD_SPAWN_BODY_PREFAB = 14, // Stand a catalogue body prefab on the floor of a 3D world (SpawnBodyPrefabCommand)
     
@@ -118,12 +117,7 @@ typedef struct
     Matrix3x3 world_to_root;
 } ReparentWorldCommand;
 
-// Payload for CMD_CREATE_BODY3D: a new body (made by Body3d_Make at drain time) in the 3D world `world_id`.
-typedef struct
-{
-    EntityId world_id;
-    Body3dParams params;
-} CreateBody3dCommand;
+
 
 // Payload for CMD_MOVE_BODY3D: place a 3D body (by id, resolved at drain time) and set its motion; it is woken.
 typedef struct
@@ -148,7 +142,6 @@ typedef struct
     CommandType type;
     union
     {
-        CreateBody3dCommand create_body3d; // CMD_CREATE_BODY3D
         MoveBody3dCommand move_body3d;     // CMD_MOVE_BODY3D
         SpawnBodyPrefabCommand spawn_body_prefab; // CMD_SPAWN_BODY_PREFAB
         EntityCreateParams create_entity;
@@ -196,10 +189,6 @@ bool EnqueueMoveBody2d(EntityId entity_id, EntityId source_world_id,
 bool EnqueueAttachComponent(EntityId entity_id, const EntityComponent *component);
 // Enqueue detaching a component from an existing entity.
 bool EnqueueRemoveComponent(EntityId entity_id, EntityComponentType component_type);
-// Enqueue adding a body to the 3D world `world_id` (refused at drain time when the world is not 3D or the params are
-// invalid). False when the queue is full. A 2D body enters a 3D world through EnqueueMoveBody2d instead.
-bool EnqueueCreateBody3d(EntityId world_id, const Body3dParams *params);
-
 // Enqueue standing the catalogue body prefab `prefab_id` on the floor of the 3D world `world_id` at `floor_point` (dropped
 // at drain time when the world is not 3D or the prefab is gone). False for an invalid id or a full queue.
 bool EnqueueSpawnBodyPrefab(EntityId world_id, const char *prefab_id, Vector2d floor_point);

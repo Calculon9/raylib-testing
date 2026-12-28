@@ -35,7 +35,6 @@
 _Static_assert(sizeof(PortalComponent) == 28, "PortalComponent changed: update the scene codec");
 _Static_assert(sizeof(RotorComponent) == 1, "RotorComponent changed: update the scene codec");
 _Static_assert(sizeof(GearComponent) == 48, "GearComponent changed: update the scene codec");
-_Static_assert(sizeof(RelationComponent) == 12, "RelationComponent changed: update the scene codec");
 _Static_assert(sizeof(HealthComponent) == 8, "HealthComponent changed: update the scene codec");
 _Static_assert(sizeof(SpriteComponent) == 28, "SpriteComponent changed: update the scene codec");
 _Static_assert(sizeof(DamageComponent) == 8, "DamageComponent changed: update the scene codec");
@@ -213,59 +212,6 @@ static SceneParseResult Scene_ParseGear(SceneLoadCtx *ctx, const cJSON *json, Sc
     }
     out->data.gear.rotation_sign = rotation_sign < 0 ? -1 : 1;
     return SCENE_PARSE_OK;
-}
-
-//----------------------------------------------------------------------------------
-// Relation
-//----------------------------------------------------------------------------------
-
-// Write a relation body.
-static void Scene_WriteRelation(SceneWriteCtx *ctx, const void *data)
-{
-    const RelationComponent *relation = (const RelationComponent *)data;
-    const char *type_name = RelationType_ToName(relation->type);
-    SceneWrite_Printf(ctx, "{\"type\":");
-    SceneWrite_String(ctx, type_name ? type_name : "none");
-    SceneWrite_Printf(ctx, ",\"target\":%d,\"active\":%s}", SceneSid_Of(ctx, relation->target_entity),
-                      SceneBoolText(relation->is_active));
-}
-
-// Parse a relation. The target stays a SAVED id until bound.
-static SceneParseResult Scene_ParseRelation(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
-                                            EntityComponent *out)
-{
-    (void)set;
-    RelationComponent *relation = &out->data.relation;
-    int target = 0;
-    bool active = false;
-    SCENE_REQUIRE(SceneJson_Int(json, "target", &target, 0, 0, SCENE_MAX_SID));
-    SCENE_REQUIRE(SceneJson_Bool(json, "active", &active, false));
-    const cJSON *type_item = SceneJson_Item(json, "type");
-    SCENE_REQUIRE(type_item == NULL || cJSON_IsString(type_item));
-
-    relation->type = RELATION_NONE;
-    if (type_item && !RelationType_FromName(type_item->valuestring, &relation->type))
-    {
-        SceneLoad_Warn(ctx, "Unknown relation type '%s'", type_item->valuestring);
-        relation->type = RELATION_NONE;
-        active = false;
-    }
-    relation->target_entity = (EntityId)target;
-    relation->is_active = active;
-    return SCENE_PARSE_OK;
-}
-
-// Remap a relation's target. An unresolved target deactivates the relation (RelationSystem would drop it anyway).
-static bool Scene_BindRelation(SceneLoadCtx *ctx, SceneComponentSet *set, EntityComponent *component)
-{
-    (void)set;
-    RelationComponent *relation = &component->data.relation;
-    relation->target_entity = SceneRemap(ctx, relation->target_entity);
-    if (relation->target_entity == INVALID_ENTITY_ID)
-    {
-        relation->is_active = false;
-    }
-    return true;
 }
 
 //----------------------------------------------------------------------------------
@@ -1364,7 +1310,6 @@ static const SceneComponentCodec s_codecs[] = {
     [ENTITY_COMPONENT_PORTAL] = {"portal", Scene_WritePortal, Scene_ParsePortal, Scene_BindPortal},
     [ENTITY_COMPONENT_ROTOR] = {"rotor", Scene_WriteRotor, Scene_ParseRotor, NULL},
     [ENTITY_COMPONENT_GEAR] = {"gear", Scene_WriteGear, Scene_ParseGear, NULL},
-    [ENTITY_COMPONENT_RELATION] = {"relation", Scene_WriteRelation, Scene_ParseRelation, Scene_BindRelation},
     [ENTITY_COMPONENT_HEALTH] = {"health", Scene_WriteHealth, Scene_ParseHealth, NULL},
     [ENTITY_COMPONENT_WORLD] = {NULL, NULL, NULL, NULL},
     [ENTITY_COMPONENT_SPRITE] = {"sprite", Scene_WriteSprite, Scene_ParseSprite, Scene_BindSprite},
@@ -1400,7 +1345,7 @@ void SceneComponentCodec_Write(SceneWriteCtx *ctx, EntityId id)
             continue;
         }
         // A prefab is a template: components that hold the ids of other objects have no meaning outside the scene.
-        if (ctx->prefab && (type == ENTITY_COMPONENT_RELATION || type == ENTITY_COMPONENT_PROJECTILE))
+        if (ctx->prefab && type == ENTITY_COMPONENT_PROJECTILE)
         {
             continue;
         }
@@ -1420,7 +1365,8 @@ void SceneComponentCodec_Write(SceneWriteCtx *ctx, EntityId id)
 }
 
 // Parse the "components" object of an entity. A missing object means "no components". Unknown keys are ignored so
-// a newer file still loads. Returns false only for malformed JSON.
+// a newer file still loads, and so does an older one holding a retired component (the removed "relation").
+// Returns false only for malformed JSON.
 bool SceneComponentCodec_Parse(SceneLoadCtx *ctx, const cJSON *components, SceneComponentSet *out)
 {
     memset(out, 0, sizeof *out);

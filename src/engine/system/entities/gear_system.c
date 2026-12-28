@@ -46,7 +46,7 @@ static bool OutlineRadii(const Body2d *body, float *out_tip, float *out_root)
     float root = INFINITY;
     for (int i = 0; i < count; i++)
     {
-        const float distance = sqrtf((points[i].x * points[i].x) + (points[i].y * points[i].y));
+        const float distance = VectorMagnitude_2d(points[i]);
         tip = fmaxf(tip, distance);
         root = fminf(root, distance);
     }
@@ -64,7 +64,7 @@ static bool GearsEngage(const GearEntry *a, const GearEntry *b)
         return false;
     }
     const Vector2d offset = VectorDiff_2d(b->body->anchor_position, a->body->anchor_position);
-    const float distance = sqrtf((offset.x * offset.x) + (offset.y * offset.y));
+    const float distance = VectorMagnitude_2d(offset);
     const float reach = (a->tip_radius + b->tip_radius) * (1.0f + GEAR_MESH_REACH_SLACK);
     return distance <= reach && distance >= a->root_radius + b->root_radius;
 }

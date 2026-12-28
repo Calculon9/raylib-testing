@@ -10,7 +10,6 @@
 #include "entities/sprite.h" // SpriteComponentParams
 #include "entities/launcher_component.h" // LauncherAimMode
 #include "entities/damage.h" // DamageType
-#include "entities/entity_components.h" // RelationType
 #include "math/geometry.h"   // PolygonShape
 
 // JSON reading helpers shared by the prefab loader (entities/entity_prefab_loader.c) and the projectile
@@ -54,9 +53,6 @@ const char *LauncherFireMode_ToName(LauncherFireMode mode);
 bool LauncherFireMode_FromName(const char *lower_name, LauncherFireMode *out_mode);
 const char *DamageType_ToName(DamageType type);
 bool DamageType_FromName(const char *lower_name, DamageType *out_type);
-// Stable lower-case relation names for saves (RelationType_ToString stays the upper-case display label).
-const char *RelationType_ToName(RelationType type);
-bool RelationType_FromName(const char *lower_name, RelationType *out_type);
 
 // Read the optional booleans "visible" and "selectable" of a JSON object. A member set to false ORs its status bit
 // (ENTITY_STATUS_FLAG_VISIBLE / _SELECTABLE) into *out_status_clear, the flags to clear on the new entity; true or

@@ -878,8 +878,8 @@
         </Container>
     </View>
     <!-- ================= ANCESTRY view ================= -->
-    <!-- Read-only display of the primary selection's ancestry chain and relation, migrated from -->
-    <!-- the former left panel. All rows are readonly <Textbox> controls carrying binding= (a    -->
+    <!-- Read-only display of the primary selection's ancestry chain, migrated from the former  -->
+    <!-- left panel. All rows are readonly <Textbox> controls carrying binding= (a            -->
     <!-- value SOURCE only); the binding core refreshes each per frame from its BIND_STRING query -->
     <!-- shim. Six pre-declared line slots cover the chain; lines beyond its length render blank. -->
     <View id="ancestry_view" type="STATE_MANAGER_ANCESTRY_VIEW" enabled="false" scroll="y" style="sheet">
@@ -892,9 +892,6 @@
             <Textbox id="ancestry_line3" io="readonly" binding="ancestry.line3" width="fill" height="fixed" />
             <Textbox id="ancestry_line4" io="readonly" binding="ancestry.line4" width="fill" height="fixed" />
             <Textbox id="ancestry_line5" io="readonly" binding="ancestry.line5" width="fill" height="fixed" />
-            <Textbox id="ancestry_relation" io="readonly" binding="ancestry.relation" width="fill" height="fixed" />
-            <!-- RELATION is not a toggleable component, so its readonly type line lives here. -->
-            <TextField id="sm_relation_type" label="Relation" type="integer" io="readonly" field-layout="inline" />
         </Container>
     </View>
 </ViewHost>

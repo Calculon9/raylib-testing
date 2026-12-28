@@ -57,7 +57,5 @@ bool FlatMapInt_DeactivateSlot(FlatMapInt *m, EntityId key);
 void DisposeFlatMapInt(FlatMapInt *m);
 void ClearFlatMapInt(FlatMapInt *m);
 void ResetFlatMapInt(FlatMapInt *m);
-// void* Enumerate(DynamicArray *da);
-// void* ResetEnumerator(DynamicArray *da);
 
 #endif

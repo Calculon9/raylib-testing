@@ -232,10 +232,10 @@ static void SceneLoad_RestoreCamera(SceneLoadCtx *ctx)
         camera.zoom = 1.0f;
     }
     // SetCameraState writes tilt and distance directly, so apply the same limits OrbitController_SetTilt/SetDistance use.
-    camera.tilt = fminf(fmaxf(camera.tilt, 0.0f), CAMERA_MAX_TILT);
+    camera.tilt = ClampFloat(camera.tilt, 0.0f, CAMERA_MAX_TILT);
     if (camera.distance > 0.0f)
     {
-        camera.distance = fminf(fmaxf(camera.distance, CAMERA_MIN_DISTANCE), CAMERA_MAX_DISTANCE);
+        camera.distance = ClampFloat(camera.distance, CAMERA_MIN_DISTANCE, CAMERA_MAX_DISTANCE);
     }
     UniverseSystem_SetCameraState(&camera);
 }
@@ -580,7 +580,7 @@ SceneIOResult SceneIO_LoadText(const char *text, bool allow_rollback)
                 // snapshot back. Without one (or if it fails too) leave a fresh empty root, never a half-built scene.
                 SceneLoad_ReleaseUnbuiltIds(&ctx); // Before the rollback allocates its own ids.
                 char reason[100]; // Short enough that "Load failed: <reason> (<outcome>)" fits the 160-byte message.
-                snprintf(reason, sizeof reason, "%s", ctx.error);
+                snprintf(reason, sizeof reason, "%.*s", (int)sizeof reason - 1, ctx.error);
                 LOG_ERROR("Scene load failed part-way: %s\n", reason);
                 const char *outcome = "scene cleared";
                 if (snapshot.text)

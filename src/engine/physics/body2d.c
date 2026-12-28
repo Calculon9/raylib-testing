@@ -907,53 +907,11 @@ Matrix2x2 Body2d_SnappedWorldExtent(const Body2d *object)
 // Legacy Utility Functions - do not delete
 //----------------------------------------------------------------------------------
 
-// Configure an entity to accept collisions with every defined entity role.
-// void Body2d_ConfigureUniversalCollisionMask(Body2d *object)
-// {
-//    if (!object)
-//    {
-//       return;
-//    }
-
 //    object->collision_role_mask = ENTITY_ROLE_WALL | ENTITY_ROLE_BODY |
 //                                  ENTITY_ROLE_PROJECTILE | ENTITY_ROLE_EFFECT |
 //                                  ENTITY_ROLE_CAMERA;
 // }
 
-// void RotateEntity(Body2d *entity, float radians)
-// {
-//    // Update the entity's rotation angle
-//    entity->rotation += radians;
-
-//    rotated.x = local_vertex.x * local_axis.x - local_vertex.y * local_axis.y;
-//    rotated.y = local_vertex.x * local_axis.y + local_vertex.y * local_axis.x;
-//    return rotated;
-// }
-
-
-// Returns the boxed coords from a collection of vertice vectors (must all be relative to the associated object's coords)
-// Matrix2x2 FindBoxedCoords(DArray vertices)
-// {
-//    Matrix2x2 box_coords = {0};
-//    if (vertices.count < 2)
-//    {
-//       return box_coords;
-//    }
-//    Vector2d *pts = vertices.items;
-
-//    // Must initialise with one of the provided vertices rather than all 0s because 0 could be the largest or smallest value compared to the provided vertices
-//    box_coords.col1 = pts[0];
-//    box_coords.col2 = pts[0];
-//    Vector2d vertice = {0};
-//    for (size_t i = 1; i < vertices.count; i++)
-//    {
-//       vertice = pts[i];
-
-//       box_coords.col1.x = fminf(box_coords.col1.x, vertice.x);
-//       box_coords.col2.x = fmaxf(box_coords.col2.x, vertice.x);
-
-//       box_coords.col1.y = fminf(box_coords.col1.y, vertice.y);
-//       box_coords.col2.y = fmaxf(box_coords.col2.y, vertice.y);
 
 //       // // Check if x is a min or max
 //       // if (vertice.x > box_coords.col2.x)
@@ -985,11 +943,11 @@ float Body2d_ClampLineWidth(float line_width)
    {
       return OUTLINE_DEFAULT_LINE_WIDTH;
    }
-   return fminf(fmaxf(line_width, 0.0f), OUTLINE_MAX_LINE_WIDTH);
+   return ClampFloat(line_width, 0.0f, OUTLINE_MAX_LINE_WIDTH);
 }
 
 // Clamp an emissive brightness into [0, BODY2D_MAX_EMISSIVE]; a non-finite value (a bad file or field) gives 0 (off).
 float Body2d_ClampEmissive(float emissive)
 {
-   return isfinite(emissive) ? fminf(fmaxf(emissive, 0.0f), BODY2D_MAX_EMISSIVE) : 0.0f;
+   return isfinite(emissive) ? ClampFloat(emissive, 0.0f, BODY2D_MAX_EMISSIVE) : 0.0f;
 }

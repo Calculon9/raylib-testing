@@ -6,7 +6,7 @@ Part of the repository guide; see [../REPOSITORY_GUIDE.md](../../REPOSITORY_GUID
 
 A prefab file with a top-level `"body"` object (and no `components`) is a 3D body prefab: `{"schema_version":1,"prefab_id":"3d_x","body":{<scene body record>}}`, the record `scene_body3d_codec.c` writes for a body in a scene (`SceneBodyPrefab_Validate` / `Spawn` / `Save` in `persistence/scene_body_prefab.h`).
 
-The Entity Manager PHYS view has a Prefab card (`prefab_fields.c`, bindings `sm.prefab.name`): SAVE AS PREFAB writes the selected 3D body as `3d_<name>.json` (pose, motion and sleep reset; relation and projectile components left out) or the selected 2D body as `2d_<name>.json`
+The Entity Manager PHYS view has a Prefab card (`prefab_fields.c`, bindings `sm.prefab.name`): SAVE AS PREFAB writes the selected 3D body as `3d_<name>.json` (pose, motion and sleep reset; projectile components left out) or the selected 2D body as `2d_<name>.json`
 
 (`EntityPrefab_SaveEntity` in `entity_prefab_writer.c`: polygon footprint, mass, restitution, friction, gravity scale, line width, emissive, flags, extrusion and a material; sprite, health, light and launcher are not saved; portal, rotor and gear entities are refused). The name is lower-cased, spaces become `_`, and the `2d_` / `3d_` prefix is added automatically.
 
@@ -92,7 +92,7 @@ With Geometry Edit on, the selected solid also shows its full ring mesh as a cya
 
 `ExtrudedProfileHitTest` picks exactly the drawn shape (roof and front faces). Limits: there is no depth buffer, so two solids that interpenetrate overlap in draw order instead of cutting into each other; concave footprints can show a back wall through a front notch.
 
-The camera lifts a point with a `height column` (`Camera_GetHeightColumn` in view units, scaled per world by `ResolveWorldHeightColumn`): a point of height h projects from `M * (x, y, 1) + h * column` followed by the usual divide, so raising a whole ring is just adding `h * column` to the matrix's translation column (`RaiseMatrix`).
+The camera lifts a point with a `height column` (`Camera_GetHeightColumn` in view units, scaled per world by `ResolveWorldHeightColumn`): a point of height h projects from `M * (x, y, 1) + h * column` followed by the usual divide, so raising a whole ring is just adding `h * column` to the matrix's translation column (`MatrixRaise_3x3`).
 
 An entity with a textured sprite keeps drawing its sprite; extrusion applies to entities drawn as their polygon.
 

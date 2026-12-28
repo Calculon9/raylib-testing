@@ -134,7 +134,6 @@ void EntityLifecycle_ApplyDetachedComponent(Body2d *entity, EntityComponentType 
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Rotor, RotorComponent)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Gear, GearComponent)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Portal, PortalComponent)
-ENTITY_REGISTRY_DECLARE_ACCESSORS(Relation, RelationComponent)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(World, WorldComponent) // A presence tag marking the id as a world node
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Health, HealthComponent)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Sprite, SpriteComponent)

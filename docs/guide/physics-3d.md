@@ -85,7 +85,7 @@ The Entity Manager's COMP view works on the selected id, so components can be ad
 
 `World3d_GetBody` resolves it), so components attach to it like any entity's; `EntityRegistry_GetEntity` returns NULL for it (it is not a `Body2d`), so every 2D path skips it. `World3d_RemoveBody` moves the last body into the gap (and updates its location), releases the id with its components, and starts the next step cold (warm starts and touches name indices).
 
-A world's destruction releases its bodies' ids. **Commands:** `CMD_CREATE_BODY3D` (`EnqueueCreateBody3d`: world id and `Body3dParams`, made by `Body3d_Make` at the drain), `CMD_MOVE_BODY3D` (`EnqueueMoveBody3d`: position, orientation and motion; wakes the body), and `CMD_DELETE_ENTITY` deletes a body too. **Damage**
+A world's destruction releases its bodies' ids. **Commands:** `CMD_MOVE_BODY3D` (`EnqueueMoveBody3d`: position, orientation and motion; wakes the body), and `CMD_DELETE_ENTITY` deletes a body too. **Damage**
 
 (`DamageSystem_UpdateWorld3d`, after `World3d_Update`): the 2D rules' id-level parts are shared (`DamageRules_OwnerAllows`, `DamageRules_ApplyToHealth`); a body with a ProjectileComponent is a dealer: a touch it begins with another body hurts that body by its DamageComponent amount unless it is its owner (a defeated body is removed) and consumes the dealer; touching a wall or
 
@@ -153,7 +153,7 @@ Ang. vel. and Rotation are a float row for a 2D body and a vector3 row (`sm.body
 
 Size is the full size (a sphere's diameter, a hull's footprint scaled); edits rebuild the body (`Body3d_Make` on `Body3d_ParamsOf`) and wake it. A 3D scene is built through the UI: a world made 3D by the World Manager's NEW 3D chip, then prefabs (the `3d_` solids such as `3d_crate`, `3d_cone`, `3d_sphere`, and the rest) spawned and dragged in. Prefab names say what a shape is:
 
-`2d_` is a flat shape (no extrusion: drawn flat in the 3D view), `3d_` a solid (extruded); every prefab works in both kinds of world. `CMD_CREATE_BODY3D` adds a body from raw `Body3dParams`. **Launch features.** Launchers: F fires every selected body that has a LauncherComponent (`Launcher_FireBody3d`, the 2D rules in 3D:
+`2d_` is a flat shape (no extrusion: drawn flat in the 3D view), `3d_` a solid (extruded); every prefab works in both kinds of world. **Launch features.** Launchers: F fires every selected body that has a LauncherComponent (`Launcher_FireBody3d`, the 2D rules in 3D:
 
 LOCAL is the body's x axis seen from above, CURSOR the pointer's floor point, TARGET a target body; `aim_angle` turns about z and `elevation` raises the shot; launch speed from the muzzle energy, the shooter's velocity added, recoil, cooldown).
 
@@ -239,7 +239,7 @@ Benchmark (`tests/world3d_broad_phase_bench.c`, built as `bench_world3d_broad_ph
 
 `Body3d_Make` shares a solid that is already centred on its centre of mass and otherwise stores the moved copy (faces and edges carry over by corner index), so remaking a body from its params makes nothing new. Unused solids are freed by `World3d_CollectConvexSolids` at the service point in `UpdateWorldSimulation`
 
-(after the command drain, with the queue empty, since a queued CMD_CREATE_BODY3D's params hold ids): once the store holds more than twice what was in use after the last collection plus 64, it marks every live body's convex pieces and frees the rest, reusing their slots. The save file still writes each convex piece's corners, and the loader makes its solid from them.
+(after the command drain, with the queue empty): once the store holds more than twice what was in use after the last collection plus 64, it marks every live body's convex pieces and frees the rest, reusing their slots. The save file still writes each convex piece's corners, and the loader makes its solid from them.
 
 `Body3dConvex_Shutdown` frees the store at exit. Checked by `tests/convex_store_test.c` (de-duplication, collection, slot reuse) and the solver test (identical output).
 

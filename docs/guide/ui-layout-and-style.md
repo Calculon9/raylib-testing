@@ -111,7 +111,7 @@ content width), so labels such as "Restitution" are never truncated. Text runs a
 UI pixels directly, so the column is exact from the first layout; `ui_standard_textfield_label_width`
 (118 px) is only the constructor's initial value. The stacked field layout is the default
 (`TextBoxData.stacked_field`): those rows are skipped by the pass and keep exactly that 118 px column,
-so the pass now only serves rows that opt out with `field-layout="inline"` (the State Manager Relation row). A stacked `vector2` row is two control rows + the 3 px stack gap tall; its single
+so the pass now only serves rows that opt out with `field-layout="inline"` (none in the shipped markup today). A stacked `vector2` row is two control rows + the 3 px stack gap tall; its single
 textbox (`stacked_vector`) is drawn by `DrawStackedVectorClipped` in `ui_renderer.c` as two x / y
 component boxes, so the buffer, binding and editing path are unchanged (see `UI_MARKUP_SYNTAX.md`).
 

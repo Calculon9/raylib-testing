@@ -155,8 +155,7 @@ int MatterBody3d_PaintAt(EntityId id, Vector3d point, Vector3d direction, float 
     const float length = VectorMagnitude_3d(direction);
     const Vector3d step = (length > 0.0f) ? VectorScale_3d(direction, grid->cell_size * fmaxf(depth_cells, 0.0f) / length)
                                           : ZERO_VECTOR_3D;
-    const Vector3d centre = Quaternion_RotateVector(Quaternion_Conjugate(body->orientation),
-                                                    VectorDiff_3d(VectorSum_3d(point, step), body->position));
+    const Vector3d centre = Quaternion_RotateVectorInverse(body->orientation, VectorDiff_3d(VectorSum_3d(point, step), body->position));
     const int changed = MatterGrid_PaintSphere(grid, centre, radius_cells * grid->cell_size, material, surface_only);
     if (changed > 0 && !MatterBody3d_Rebuild(body))
     {
@@ -184,7 +183,7 @@ void MatterBody3d_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip,
         return;
     }
     // The point in the body's axes, where its cells are.
-    const Vector3d local = Quaternion_RotateVector(Quaternion_Conjugate(body->orientation), VectorDiff_3d(point, body->position));
+    const Vector3d local = Quaternion_RotateVectorInverse(body->orientation, VectorDiff_3d(point, body->position));
     const Substance *touched = MatterBreak_StruckSubstance(grid, &matter->palette, local);
     *out_grip = touched->grip;
     *out_bounce = touched->bounce;
@@ -463,8 +462,7 @@ int MatterBody3d_RemoveInRadius(struct World3d *world, EntityId id, Vector3d cen
     // same break of the same body lays its fragments out the same way, after an undo too.
     const Body3d parent = *body;
     const uint32_t break_count = EntityRegistry_GetMatter(id)->break_count;
-    const Vector3d local_centre = Quaternion_RotateVector(Quaternion_Conjugate(parent.orientation),
-                                                          VectorDiff_3d(centre, parent.position));
+    const Vector3d local_centre = Quaternion_RotateVectorInverse(parent.orientation, VectorDiff_3d(centre, parent.position));
     const Substance *struck = MatterBreak_StruckSubstance(grid, &palette, local_centre);
     const unsigned int seed = ((struck->variation > 0.0f ? break_count : 0u) * 0x9E3779B9u) ^ (unsigned int)grid->solid_count;
     MaterialComponent look_copy;

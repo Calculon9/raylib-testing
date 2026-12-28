@@ -17,16 +17,6 @@ static const char *const counter_names[] = {"pairs2d", "contacts3d", "warm3d", "
 _Static_assert(ARRAY_COUNT(phase_names) == PROF_COUNT, "phase_names needs one name per ProfilePhase");
 _Static_assert(ARRAY_COUNT(counter_names) == PROFC_COUNT, "counter_names needs one name per ProfileCounter");
 
-const char *FrameProfiler_PhaseName(ProfilePhase phase)
-{
-    return ((int)phase >= 0 && phase < PROF_COUNT) ? phase_names[phase] : "?";
-}
-
-const char *FrameProfiler_CounterName(ProfileCounter counter)
-{
-    return ((int)counter >= 0 && counter < PROFC_COUNT) ? counter_names[counter] : "?";
-}
-
 #if FRAME_PROFILER_ENABLED
 // Per-phase state: start time, this frame's running total, and the one-second aggregates.
 static double phase_start[PROF_COUNT];

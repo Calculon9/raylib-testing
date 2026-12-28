@@ -321,11 +321,7 @@ void ResetFlatMapInt(FlatMapInt *m)
             slots[i].state = FLAT_MAP_SLOT_EMPTY;
         }
 
-        // size_t total_slots_bytes = m->capacity * sizeof(FlatMapIntEntry);
-        // Deallocate((void **)&m->slots, total_slots_bytes);
-        // m->slots = NULL;
     }
 
     m->count = 0;
-    // m->capacity = 0;
 }

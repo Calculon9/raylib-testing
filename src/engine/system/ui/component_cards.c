@@ -213,10 +213,9 @@ bool ComponentCards_BuildDefault(EntityComponentType type, EntityComponent *out)
     case ENTITY_COMPONENT_MATTER:
         // MATTER is made from the body's pieces (MatterFields_ConvertSelected), not from pure defaults: refuse it here.
         return false;
-    case ENTITY_COMPONENT_RELATION:
     case ENTITY_COMPONENT_NONE:
     default:
-        // RELATION / WORLD / NONE are not attachable with pure defaults: refuse so ADD can never fabricate them.
+        // WORLD / NONE are not attachable with pure defaults: refuse so ADD can never fabricate them.
         return false;
     }
 
@@ -232,7 +231,6 @@ const char *ComponentCards_TypeName(EntityComponentType type)
     case ENTITY_COMPONENT_ROTOR: return "ROTOR";
     case ENTITY_COMPONENT_GEAR: return "GEAR";
     case ENTITY_COMPONENT_MOTOR: return "MOTOR";
-    case ENTITY_COMPONENT_RELATION: return "RELATION";
     case ENTITY_COMPONENT_HEALTH: return "HEALTH";
     case ENTITY_COMPONENT_DAMAGE: return "DAMAGE";
     case ENTITY_COMPONENT_PROJECTILE: return "PROJECTILE";

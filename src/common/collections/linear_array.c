@@ -118,16 +118,6 @@ void *LArray_Get(LArray *a, int index)
     return (char *)a->items + (index * a->elem_bytes);
 }
 
-// void *LArray_GetCircular(LArray *a, int *index_tracker)
-// {
-//     if (a == NULL || a->count == 0 || index_tracker == NULL) return NULL;
-
-//     void *item = (char *)a->items + ((*index_tracker) * a->elem_bytes);
-//     *index_tracker = (*index_tracker + 1) % a->count;
-
-//     return item;
-// }
-
 bool LArray_RemoveAt(LArray *a, int index)
 {
     if (a == NULL)
@@ -252,17 +242,6 @@ bool LArray_Reset(LArray *a)
     return true;
 }
 
-// Queue *pop(Queue *q, void *outItem)
-// {
-//     if (q == NULL || q->count <= 0)
-//     {
-//         fprintf(stderr, "Queue is empty! Cannot pop item.\n");
-//         return q;
-//     }
-//     // Calcuate the address of the front item
-//     void *source = (char *)q->items; // Front item is always at the start of the block
-//     memcpy(outItem, source, q->elemSize);
-
 //     // Shift remaining items forward to fill the gap left by the popped item
 //     //--void *memmove(void *dest, const void *src, size_t n)--
 //     // dest: Where you want the data to go.
@@ -270,42 +249,9 @@ bool LArray_Reset(LArray *a)
 //     // n: How many bytes to move
 //     //memmove(q->items, (char *)q->items + q->elemSize, (q->count - 1) * q->elemSize);
 
-//     q->front = (q->front + 1) % q->capacity; // Update front index for circuar buffer
-//     q->count--;
-
-//     return q;
-// }
-
-//
-// void *Enumerate(DynamicArray *da)
-// {
-//     // Rear points to the next empty slot where data will be written, so we want to stop enumerating once we hit rear, not capacity
-//     if (da == NULL) return NULL;
-//     if (da->enumeratorIndex == da->rear)
-//     {
-//         ResetEnumerator(da); // Reset enumerator for the next time we want to enumerate
-//         return NULL;
-//     }
-
 //     // Calcuate the address of the current enumerator index
 //     void *item = (char *)da->items + (da->enumeratorIndex * da->elemSize);
 
 //     // Move the enumerator index to the next item for the next call
 //     da->enumeratorIndex = (da->enumeratorIndex + 1) % da->capacity;
 
-//     return item;
-// }
-
-// void *ResetEnumerator(DynamicArray *da) {
-//     // Reset enumerator to the front
-//     if (da != NULL) {
-//         da->enumeratorIndex = da->front;
-//     }
-// }
-
-// // Get the current number of elements in the array
-// size_t GetElementCount(DynamicArray *da)
-// {
-//     if (da == NULL) return 0;
-//     return da->count;
-// }

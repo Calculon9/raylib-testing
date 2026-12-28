@@ -2,7 +2,7 @@
 *
 TILE CATALOGUE MODULE (implementation)
 *
-Enumerates tiles/*.json once at boot and parses each file into a flat LArray of TileDefinition
+Enumerates the .json files in tiles/ once at boot and parses each file into a flat LArray of TileDefinition
 value structs. Index 0 is a reserved grid-default sentinel (BLANK fill, no texture) so the public
 palette accessors keep the historic "tile_type 0 => use the grid's own colour_fill" contract
 bit-for-bit; authored tile files load from index 1 upward. Storage is a single file-local value

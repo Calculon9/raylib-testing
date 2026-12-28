@@ -1121,13 +1121,8 @@ static void DrawMeshBody3d(const Body3d *body, const MeshComponent *mesh, const 
                 Vector3d normal = MeshComponent_FileToBody(mesh, Quaternion_RotateVector(pose->rotation, source->normal));
                 normal = (Vector3d){normal.x / scale.x, normal.y / scale.y, normal.z / scale.z};
                 // Into the world: the body's own axes (columns of its rotation) times the local coordinates.
-                Vector3d world_point = VectorSum_3d(
-                    body->position,
-                    VectorSum_3d(VectorSum_3d(VectorScale_3d(axes.basis_u, local.x), VectorScale_3d(axes.basis_v, local.y)),
-                                 VectorScale_3d(axes.basis_w, local.z)));
-                Vector3d world_normal = VectorNormalize_3d(
-                    VectorSum_3d(VectorSum_3d(VectorScale_3d(axes.basis_u, normal.x), VectorScale_3d(axes.basis_v, normal.y)),
-                                 VectorScale_3d(axes.basis_w, normal.z)));
+                Vector3d world_point = VectorSum_3d(body->position, Basis3d_MultiplyVector(axes, local));
+                Vector3d world_normal = VectorNormalize_3d(Basis3d_MultiplyVector(axes, normal));
                 corners[k] = (Gfx3dVertex){world_point, world_normal, colour, source->uv};
             }
             Gfx3d_DrawTriangle(part->texture, &corners[0], &corners[1], &corners[2]);
@@ -1159,9 +1154,7 @@ static void MatterRectCorners(const Body3d *body, const MatterGrid *grid, const 
     // The normal in the body's axes, then in the world's.
     float local_normal[3] = {0.0f, 0.0f, 0.0f};
     local_normal[axis] = sign;
-    *out_normal = VectorSum_3d(
-        VectorSum_3d(VectorScale_3d(axes->basis_u, local_normal[0]), VectorScale_3d(axes->basis_v, local_normal[1])),
-        VectorScale_3d(axes->basis_w, local_normal[2]));
+    *out_normal = Basis3d_MultiplyVector(*axes, (Vector3d){local_normal[0], local_normal[1], local_normal[2]});
     for (int k = 0; k < 4; k++)
     {
         // The corner in cell units: on the face's plane along its axis, at the quad's corner along the others.
@@ -1171,10 +1164,7 @@ static void MatterRectCorners(const Body3d *body, const MatterGrid *grid, const 
         point[axis_v] = (float)(cell[axis_v] + (corner_v[k] * size_v));
         const Vector3d local = {origin[0] + (point[0] * grid->cell_size), origin[1] + (point[1] * grid->cell_size),
                                 origin[2] + (point[2] * grid->cell_size)};
-        out_corners[k] = VectorSum_3d(
-            body->position,
-            VectorSum_3d(VectorSum_3d(VectorScale_3d(axes->basis_u, local.x), VectorScale_3d(axes->basis_v, local.y)),
-                         VectorScale_3d(axes->basis_w, local.z)));
+        out_corners[k] = VectorSum_3d(body->position, Basis3d_MultiplyVector(*axes, local));
     }
 }
 // The four corners of one exposed cell face (a 1 x 1 rectangle), for the cells gizmo.

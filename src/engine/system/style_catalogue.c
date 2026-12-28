@@ -168,7 +168,7 @@ static bool ReadFields(const cJSON *entry, const PostFxField *fields, int field_
             {
                 return false;
             }
-            *(float *)(base + field->offset) = fminf(fmaxf((float)item->valuedouble, field->minimum), field->maximum);
+            *(float *)(base + field->offset) = ClampFloat((float)item->valuedouble, field->minimum, field->maximum);
         }
         else if (field->kind == POSTFX_FIELD_CHOICE)
         {

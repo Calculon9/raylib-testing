@@ -29,8 +29,8 @@ typedef enum
     STATE_MANAGER_ATTRIBUTES_VIEW,
     POPUP_MENU_CREATE_VIEW,
     POPUP_MENU_RECENT_VIEW,
-    // Entity Mgmt ancestry view: the state-manager's own read-only ancestry chain and
-    // relation display (the fifth view). Appended LAST so no existing enumerator value shifts.
+    // Entity Mgmt ancestry view: the state-manager's own read-only ancestry chain display
+    // (the fifth view). Appended LAST so no existing enumerator value shifts.
     STATE_MANAGER_ANCESTRY_VIEW,
     // Entity Mgmt components view: the attach/remove component manager (Phase 1). Appended
     // LAST so no existing enumerator value shifts.
@@ -59,7 +59,6 @@ typedef struct
     String64 *create_id_str;
     String64 *create_edges_str;
     String64 *create_mass_str;
-    // String64 *create_pos_tl_str;
     String64 *create_pos_c_str;
     String64 *create_vel_str;
     String64 *create_accel_str;

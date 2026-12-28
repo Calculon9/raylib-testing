@@ -101,9 +101,6 @@ LArray CreateVertices_Rotor(int blade_count, float radius_x, float radius_y)
             // Normalize t from -1.0 (left edge of blade) to +1.0 (right edge of blade)
             float t = -1.0f + (2.0f * (float)point_index / (float)(points_per_blade - 1));
 
-            // Curve the radius outwards toward the center tip of the blade (t = 0)
-            // Float rounding can make the endpoint cosine slightly negative;
-            // clamp it before applying a fractional power to keep vertices finite.
             float blade_lobe = fmaxf(cosf(t * (PI * 0.5f)), 0.0f);
             float radius_scale = 0.25f + (0.75f * powf(blade_lobe, 1.5f));
 
@@ -325,7 +322,7 @@ Surface2d CreateSurface_FromPolygon(const PolygonShape *polygon)
     }
     return surf;
 }
-void CalcBoxVertices(Vector2d dimensions, Vector2d anchor_position, Vector2d *out_vertices)
+void CalcBoxVertices(Vector2d dimensions, Vector2d anchor_position, Vector2d out_vertices[4])
 {
     // A centred box has corners at centre +/- half of each dimension.
     float hx = dimensions.x / 2.0f;
@@ -595,71 +592,8 @@ Vector2d CalcGeometricCentre_FromBox(Matrix2x2 box_coords)
     return mid;
 }
 
-// Returns true if shape1 fits within shape2
-// float ShapeOverlapWithShape(LArray *shape1_vertices, LArray *shape2_vertices, Vector2d shape1_vertice_offset, Vector2d shape2_vertice_offset)
-// {
-//     if (shape1_vertices->count < 2 && shape2_vertices->count < 2)
-//     {
-//         return false;
-//     }
-//     Vector2d *pts1 = shape1_vertices->items;
-//     Vector2d *pts2 = shape2_vertices->items;
-
-//     // Must initialise with one of the provided vertices rather than all 0s because 0 could be the largest or smallest value compared to the provided vertices
-//     Matrix2x2 box1_coords = CalcAABBCoords_Tight(shape1_vertices, shape1_vertice_offset);
-//     Matrix2x2 box2_coords = CalcAABBCoords_Tight(shape2_vertices, shape2_vertice_offset);
-
-//     // Check if box1 is completely contained within box2
-//     if (BoxFitsWithinBox(box1_coords, box2_coords))
-//     {
-//         return true;
-//     }
-//     return false;
-// }
-
-// Returns the Surface chunks of Shape A, including the first Shape A points lying outside Shape B, until the first point of Shape A that lies back inside Shape B.
-// This gives us the vertices of the section of Shape A that is spanning outside Shape B, which we can use to calculate the area of this section and therefore how much of Shape A is spanning outside Shape B.
-// LArray ShapeAVerticesInShapeB(LArray *shape1_vertices, LArray *shape2_vertices, Vector2d shape1_vertice_offset, Vector2d shape2_vertice_offset)
-// {
-//     if (shape1_vertices->count < 1 && shape2_vertices->count < 1)
-//     {
-//         return MakeLArray(0, sizeof(Vector2d));
-//     }
-//     Vector2d *pts1 = shape1_vertices->items;
-//     Vector2d *pts2 = shape2_vertices->items;
-
-//     Matrix2x2 box1_coords = CalcAABBCoords_Tight(shape1_vertices, shape1_vertice_offset);
-//     Matrix2x2 box2_coords = CalcAABBCoords_Tight(shape2_vertices, shape2_vertice_offset);
-
 //     // Get the segment (another box) of box A that is overlapping with box B
 //     Matrix2x2 box_coords_overlap = CalcBoxOverlapWithBox(box1_coords, box2_coords);
-
-//     // Get the dimensions to determine if the returned box is non-zero
-//     Vector2d overlap_dims = (Vector2d){(box_coords_overlap.col2.x - box_coords_overlap.col1.x), (box_coords_overlap.col2.y - box_coords_overlap.col1.y)};
-//     LArray shape1_vertices_in_overlap = MakeLArray(shape1_vertices->count, sizeof(Vector2d));
-//     if (overlap_dims.x * overlap_dims.y > 0)
-//     {
-//         Vector2d box_coords_overlap_center = CalcGeometricCentre_FromBox(box_coords_overlap);
-//         Surface2d box_overlap_surface = CreateSurface_Rectangular(overlap_dims, box_coords_overlap_center);
-//         for (size_t i = 0; i < shape1_vertices->count; i++)
-//         {
-//             Vector2d shape1_point = VectorSum_2d(((Vector2d *)shape1_vertices->items)[i], shape2_vertice_offset);
-//             if (IsPointInPolygon(shape1_point, (Vector2d *)box_overlap_surface.surface_vectors.items, box_coords_overlap_center, box_overlap_surface.surface_vectors.count))
-//             {
-//                 LArray_Push(&shape1_vertices_in_overlap, &shape1_point);
-//             }
-//         }
-//     }
-
-//     return shape1_vertices_in_overlap;
-//     // Loop through Shape B vertices & find Shape A chunks within Shape B
-//     // Surface2d shape_a_chunk = {0};
-//     // bool first_before_in = false;
-//     // bool first_after_out = false;
-//     // for (size_t i = 0; i < shape2_vertices->count; i++)
-//     // {
-//     // }
-// }
 
 //----------------------------------------------------------------------------------
 // Authored polygon hit-boxes (area, centroid, convex hull, clean-up)

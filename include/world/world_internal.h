@@ -29,7 +29,7 @@ Matrix3x3 ResolveWorldToPixelMatrix(const World *world, const Camera2d *universe
 
 // The pixel-space column that raises a point of this world by one WORLD-LOCAL unit of height (the camera's
 // Camera_GetHeightColumn scaled by this world's view scale: camera zoom times the world's local-to-root scale).
-// Zero under a flat top-down camera. Pair it with the world-to-pixel matrix in DrawExtrudedWalls / RaiseMatrix.
+// Zero under a flat top-down camera. Pair it with the world-to-pixel matrix in DrawExtrudedWalls / MatrixRaise_3x3.
 Vector3d ResolveWorldHeightColumn(const World *world, const Camera2d *universe_camera);
 Matrix3x3 ResolvePixelToWorldMatrix(const World *world, const Camera2d *universe_camera);
 // The root height of the horizontal plane a pointer on this world lies on: the world's z origin for a 3D world in the

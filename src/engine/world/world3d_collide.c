@@ -117,7 +117,7 @@ static bool SphereSolidContact(const Body3dPiecePose *s, const Body3dPiecePose *
 {
     Basis3d r = Quaternion_ToBasis(x->orientation);
     Vector3d d = VectorDiff_3d(s->position, x->position);
-    Vector3d local = {VectorDot_3d(d, r.basis_u), VectorDot_3d(d, r.basis_v), VectorDot_3d(d, r.basis_w)};
+    Vector3d local = Basis3d_TransposeMultiplyVector(r, d);
     const Vector3d h = x->half_extents;
     const float radius = s->half_extents.x;
 
@@ -130,7 +130,7 @@ static bool SphereSolidContact(const Body3dPiecePose *s, const Body3dPiecePose *
     if (x->shape == BODY3D_SHAPE_BOX)
     {
         inside_across = fabsf(local.x) < h.x && fabsf(local.y) < h.y;
-        across = (Vector2d){fminf(fmaxf(local.x, -h.x), h.x), fminf(fmaxf(local.y, -h.y), h.y)};
+        across = (Vector2d){ClampFloat(local.x, -h.x, h.x), ClampFloat(local.y, -h.y, h.y)};
         bool by_x = (h.x - fabsf(local.x)) < (h.y - fabsf(local.y));
         inside_depth = by_x ? h.x - fabsf(local.x) : h.y - fabsf(local.y);
         inside_normal = by_x ? (Vector2d){SignOf(local.x), 0.0f} : (Vector2d){0.0f, SignOf(local.y)};
@@ -160,7 +160,7 @@ static bool SphereSolidContact(const Body3dPiecePose *s, const Body3dPiecePose *
                 inside_normal = outward;
             }
             // The nearest point of this edge to the centre (kept when it is the nearest of all edges).
-            float t = fminf(fmaxf((((local.x - a.x) * edge.x) + ((local.y - a.y) * edge.y)) / (length * length), 0.0f), 1.0f);
+            float t = ClampFloat((((local.x - a.x) * edge.x) + ((local.y - a.y) * edge.y)) / (length * length), 0.0f, 1.0f);
             Vector2d on_edge = {a.x + (edge.x * t), a.y + (edge.y * t)};
             float gap_sq = ((local.x - on_edge.x) * (local.x - on_edge.x)) + ((local.y - on_edge.y) * (local.y - on_edge.y));
             if (gap_sq < best_outside)
@@ -178,7 +178,7 @@ static bool SphereSolidContact(const Body3dPiecePose *s, const Body3dPiecePose *
         }
     }
 
-    Vector3d nearest = {across.x, across.y, fminf(fmaxf(local.z, -h.z), h.z)};
+    Vector3d nearest = {across.x, across.y, ClampFloat(local.z, -h.z, h.z)};
     Vector3d gap = VectorDiff_3d(local, nearest);
     float distance = VectorMagnitude_3d(gap);
     Vector3d normal_local;
@@ -503,17 +503,17 @@ static void ClosestPointsOfSegments(Vector3d p0, Vector3d p1, Vector3d q0, Vecto
         float b = VectorDot_3d(d1, d2);
         float c = VectorDot_3d(d1, r);
         float denominator = (a * e) - (b * b);
-        s = (denominator > 1e-12f) ? fminf(fmaxf(((b * f) - (c * e)) / denominator, 0.0f), 1.0f) : 0.0f;
+        s = (denominator > 1e-12f) ? ClampFloat(((b * f) - (c * e)) / denominator, 0.0f, 1.0f) : 0.0f;
         t = ((b * s) + f) / e;
         if (t < 0.0f)
         {
             t = 0.0f;
-            s = fminf(fmaxf(-c / a, 0.0f), 1.0f);
+            s = ClampFloat(-c / a, 0.0f, 1.0f);
         }
         else if (t > 1.0f)
         {
             t = 1.0f;
-            s = fminf(fmaxf((b - c) / a, 0.0f), 1.0f);
+            s = ClampFloat((b - c) / a, 0.0f, 1.0f);
         }
     }
     *out_p = VectorSum_3d(p0, VectorScale_3d(d1, s));
@@ -756,7 +756,7 @@ static void CollideBlock(World3d *w, const StaticWorld *world, int index, int co
         const uint64_t key = ContactKey3d(KEY_KIND_BLOCK, index, cell, 0) | PieceBits(p, 0);
         // The piece's nearest point of the block's box: none of it can touch when that is beyond its reach.
         const Vector3d c = pose.position;
-        Vector3d nearest = {fminf(fmaxf(c.x, min.x), max.x), fminf(fmaxf(c.y, min.y), max.y), fminf(fmaxf(c.z, min.z), max.z)};
+        Vector3d nearest = {ClampFloat(c.x, min.x, max.x), ClampFloat(c.y, min.y, max.y), ClampFloat(c.z, min.z, max.z)};
         Vector3d gap = VectorDiff_3d(c, nearest);
         float distance = VectorMagnitude_3d(gap);
         if (distance >= Body3d_PieceRadius(&body->pieces[p]))
@@ -875,8 +875,7 @@ static Body3dPiecePose CellBoxPose(const Body3d *body, Basis3d axes, const Matte
     const Vector3d local = {grid->origin.x + (s * 0.5f * (float)((2 * first[0]) + box->lo[0] + box->hi[0] + 1)),
                             grid->origin.y + (s * 0.5f * (float)((2 * first[1]) + box->lo[1] + box->hi[1] + 1)),
                             grid->origin.z + (s * 0.5f * (float)((2 * first[2]) + box->lo[2] + box->hi[2] + 1))};
-    const Vector3d offset = VectorSum_3d(VectorSum_3d(VectorScale_3d(axes.basis_u, local.x), VectorScale_3d(axes.basis_v, local.y)),
-                                         VectorScale_3d(axes.basis_w, local.z));
+    const Vector3d offset = Basis3d_MultiplyVector(axes, local);
     Body3dPiecePose pose = {0};
     pose.shape = BODY3D_SHAPE_BOX;
     pose.position = VectorSum_3d(body->position, offset);
@@ -915,8 +914,8 @@ static void CollidePieceWithCells(World3d *w, int other, const Body3dPiecePose *
     const Basis3d axes = Quaternion_ToBasis(body->orientation);
     // The piece's centre in the body's axes, then the cells its bounding box covers.
     const Vector3d from_body = VectorDiff_3d(pose->position, body->position);
-    const float local[3] = {VectorDot_3d(from_body, axes.basis_u), VectorDot_3d(from_body, axes.basis_v),
-                            VectorDot_3d(from_body, axes.basis_w)};
+    const Vector3d in_body = Basis3d_TransposeMultiplyVector(axes, from_body);
+    const float local[3] = {in_body.x, in_body.y, in_body.z};
     const float origin[3] = {grid->origin.x, grid->origin.y, grid->origin.z};
     const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
     const float s = grid->cell_size;
@@ -1024,9 +1023,9 @@ static float SampleAgainstCells(const Body3d *target, Basis3d axes, const Matter
     // The centre in the target's cells, in cell units from cell (0, 0, 0)'s minimum corner.
     const Vector3d from = VectorDiff_3d(centre, target->position);
     const float s = grid->cell_size;
-    const float q[3] = {(VectorDot_3d(from, axes.basis_u) - grid->origin.x) / s,
-                        (VectorDot_3d(from, axes.basis_v) - grid->origin.y) / s,
-                        (VectorDot_3d(from, axes.basis_w) - grid->origin.z) / s};
+    const Vector3d in_body = Basis3d_TransposeMultiplyVector(axes, from);
+    const float q[3] = {(in_body.x - grid->origin.x) / s, (in_body.y - grid->origin.y) / s,
+                        (in_body.z - grid->origin.z) / s};
     const int c[3] = {(int)floorf(q[0]), (int)floorf(q[1]), (int)floorf(q[2])};
     const float r = radius / s; // The radius in the target's cells
     float best = 0.0f;
@@ -1081,7 +1080,7 @@ static float SampleAgainstCells(const Body3d *target, Basis3d axes, const Matter
                     float *components[3] = {&away.x, &away.y, &away.z};
                     for (int a = 0; a < 3; a++)
                     {
-                        const float nearest = fminf(fmaxf(q[a], (float)cell[a]), (float)(cell[a] + 1));
+                        const float nearest = ClampFloat(q[a], (float)cell[a], (float)(cell[a] + 1));
                         *components[a] = q[a] - nearest;
                     }
                     const float distance = sqrtf(VectorDot_3d(away, away));
@@ -1104,8 +1103,7 @@ static float SampleAgainstCells(const Body3d *target, Basis3d axes, const Matter
     {
         return 0.0f;
     }
-    *out_normal = VectorSum_3d(VectorSum_3d(VectorScale_3d(axes.basis_u, best_normal.x), VectorScale_3d(axes.basis_v, best_normal.y)),
-                               VectorScale_3d(axes.basis_w, best_normal.z));
+    *out_normal = Basis3d_MultiplyVector(axes, best_normal);
     return best * s;
 }
 
@@ -1114,9 +1112,8 @@ static float SampleAgainstCells(const Body3d *target, Basis3d axes, const Matter
 // not reach it cannot touch a cell of the grid, so the samples and boxes of the other body far from it are skipped.
 static bool ReachesCellsBox(const Body3d *body, Basis3d axes, const MatterGrid *grid, Vector3d centre, float radius)
 {
-    const Vector3d from = VectorDiff_3d(centre, body->position);
-    const float local[3] = {VectorDot_3d(from, axes.basis_u), VectorDot_3d(from, axes.basis_v),
-                            VectorDot_3d(from, axes.basis_w)};
+    const Vector3d in_body = Basis3d_TransposeMultiplyVector(axes, VectorDiff_3d(centre, body->position));
+    const float local[3] = {in_body.x, in_body.y, in_body.z};
     const float lo[3] = {grid->origin.x, grid->origin.y, grid->origin.z};
     const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
     float outside = 0.0f; // Squared distance from the box, axis by axis
@@ -1203,11 +1200,7 @@ static void CollideSampledCells(World3d *w, int a, int sampler, MatterGrid *samp
                         const Vector3d local = {samples->origin.x + (s * ((float)x + 0.5f)),
                                                 samples->origin.y + (s * ((float)y + 0.5f)),
                                                 samples->origin.z + (s * ((float)z + 0.5f))};
-                        const Vector3d centre =
-                            VectorSum_3d(body_s->position,
-                                         VectorSum_3d(VectorSum_3d(VectorScale_3d(axes_s.basis_u, local.x),
-                                                                   VectorScale_3d(axes_s.basis_v, local.y)),
-                                                      VectorScale_3d(axes_s.basis_w, local.z)));
+                        const Vector3d centre = VectorSum_3d(body_s->position, Basis3d_MultiplyVector(axes_s, local));
                         if (!ReachesCellsBox(body_t, axes_t, cells, centre, radius))
                         {
                             continue; // Clear of the target's cells altogether: it cannot touch one
@@ -1423,7 +1416,7 @@ static Vector3d NearestOnSegment(Vector3d p, Vector3d a, Vector3d b)
 {
     Vector3d ab = VectorDiff_3d(b, a);
     float length_sq = VectorDot_3d(ab, ab);
-    float t = (length_sq > 1e-12f) ? fminf(fmaxf(VectorDot_3d(VectorDiff_3d(p, a), ab) / length_sq, 0.0f), 1.0f) : 0.0f;
+    float t = (length_sq > 1e-12f) ? ClampFloat(VectorDot_3d(VectorDiff_3d(p, a), ab) / length_sq, 0.0f, 1.0f) : 0.0f;
     return VectorSum_3d(a, VectorScale_3d(ab, t));
 }
 

@@ -274,7 +274,7 @@ static bool RemoveRegisteredEntity(World2d *world, EntityId entity_id, bool rele
         }
         else
         {
-            LOG_WARN("World2d_DeregisterBody: last entity lookup failed (last_idx=%zu, count=%d).\n", last_idx, world_objects->count);
+            LOG_WARN("World2d_DeregisterBody: last entity lookup failed (last_idx=%d, count=%d).\n", last_idx, world_objects->count);
         }
     }
 
@@ -575,18 +575,6 @@ void World2d_DeregisterBody(World2d *world, EntityId entity_id)
     }
 }
 
-void World2d_StickBody(World2d *world, Body2d *child, Body2d *parent)
-{
-    if (!child || !parent)
-        return;
-
-    child->parent_id = parent->id;
-    child->parent_offset.x = child->anchor_position.x - parent->anchor_position.x;
-    child->parent_offset.y = child->anchor_position.y - parent->anchor_position.y;
-    child->velocity.x = 0;
-    child->velocity.y = 0;
-}
-
 // The 2D body `entity_id` of `world`, or NULL when the id is invalid or the body belongs to another world.
 Body2d *World2d_GetBody(World2d *world, EntityId entity_id)
 {
@@ -601,28 +589,6 @@ Body2d *World2d_GetBody(World2d *world, EntityId entity_id)
     }
 
     return EntityRegistry_GetEntity(entity_id);
-}
-
-void ScheduleEntityFlagSet(LArray *scheduled_events, EntityId object_id, int flag_to_set, int initial_frame_delay, int interval_frames, int run_limit)
-{
-    EnqueueWorldCommand(scheduled_events,
-                        CMD_SET_BODY_FLAG,
-                        object_id,
-                        flag_to_set,
-                        initial_frame_delay,
-                        interval_frames,
-                        run_limit);
-}
-
-void ScheduleEntityFlagClear(LArray *scheduled_events, EntityId object_id, int flag_to_set, int initial_frame_delay, int interval_frames, int run_limit)
-{
-    EnqueueWorldCommand(scheduled_events,
-                        CMD_CLEAR_BODY_FLAG,
-                        object_id,
-                        flag_to_set,
-                        initial_frame_delay,
-                        interval_frames,
-                        run_limit);
 }
 
 void ScheduleEntityDeletion(LArray *scheduled_events, EntityId object_id, int flag_to_set, int initial_frame_delay, int interval_frames, int run_limit)

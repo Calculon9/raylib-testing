@@ -220,16 +220,6 @@ void Dropdown_Open(const DropdownDesc *desc)
     SetExitKey(KEY_NULL); // Esc closes the list while it is open, not the game
 }
 
-void Dropdown_Cancel(void)
-{
-    Dropdown_Close(-1);
-}
-
-bool Dropdown_IsOpen(void)
-{
-    return s_open;
-}
-
 bool Dropdown_ContainsPixel(Vector2d pixel)
 {
     if (!s_open || !s_list)

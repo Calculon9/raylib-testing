@@ -13,7 +13,7 @@
 #define PLAYER_CAMERA_BLEND_DISTANCE 1.5f // The pivot's rise and shoulder, and the tilt limit, are fully third person by here
 // The lens: a 70 degree horizontal field of view, its orbit focus 1 unit ahead of the eye (so its near plane, a tenth of
 // that, is close enough for the inside of a room) and its far limit 400 of those (400 units away).
-#define PLAYER_CAMERA_FOV (70.0f * PI / 180.0f)
+#define PLAYER_CAMERA_FOV (70.0f * RADIANS_PER_DEGREE)
 #define PLAYER_CAMERA_FOCUS_DISTANCE 1.0f
 #define PLAYER_CAMERA_FAR_RATIO 400.0f
 #define PLAYER_CAMERA_LET_OUT_RATE 8.0f // How fast the arm lengthens after an obstacle clears (per second)
@@ -99,7 +99,7 @@ void PlayerController_Place(PlayerCameraController *ctrl, const PlayerCameraRig 
         return;
     }
     // Pulled in at once (never through a wall), let out gently.
-    const float limit = fminf(fmaxf(0.0f, allowed_distance), ctrl->target_distance);
+    const float limit = ClampFloat(0.0f, allowed_distance, ctrl->target_distance);
     if (limit < ctrl->shown_distance)
     {
         ctrl->shown_distance = limit;

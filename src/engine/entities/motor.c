@@ -1,5 +1,6 @@
 #include <math.h>
 #include "entities/motor.h"
+#include "math/helpers.h" // ClampFloat
 // The values a new motor starts with.
 MotorComponentParams MotorComponent_DefaultParams(void)
 {
@@ -43,5 +44,5 @@ float MotorComponent_StepTorque(const MotorComponent *component, float angular_v
         return 0.0f;
     }
     const float wanted = (inertia * (component->speed - angular_velocity) / dt) - external_torque;
-    return fminf(fmaxf(wanted, -component->max_torque), component->max_torque);
+    return ClampFloat(wanted, -component->max_torque, component->max_torque);
 }

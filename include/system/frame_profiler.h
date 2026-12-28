@@ -76,10 +76,6 @@ typedef struct FrameProfileSnapshot
     long cells_present;              // Of those, the ones that exist
 } FrameProfileSnapshot;
 
-// The short label of a phase or counter (for reports and the STATS tab).
-const char *FrameProfiler_PhaseName(ProfilePhase phase);
-const char *FrameProfiler_CounterName(ProfileCounter counter);
-
 #if FRAME_PROFILER_ENABLED
 // Start timing a phase (stores the start time; phases must not nest with themselves).
 void FrameProfiler_Begin(ProfilePhase phase);

@@ -31,7 +31,7 @@ typedef EntityId (*ComponentCardTargetFn)(void);
 int ComponentCards_AddTarget(ComponentCardTargetFn target);
 
 // Build the payload a COMP ADD button attaches: the component's default values. False for a type that cannot be added
-// with defaults (NONE, WORLD, RELATION).
+// with defaults (NONE, WORLD, MATTER).
 bool ComponentCards_BuildDefault(EntityComponentType type, EntityComponent *out);
 
 // The all-caps display name of a component type ("LIGHT", "AMBIENCE" ...).

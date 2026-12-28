@@ -48,11 +48,8 @@ void HandleHoverItem(UIElement *target);
 void HandleUIDragging(UIElement *e, Vector2d mouse_coords);
 //void HandleFocusSwitch(UIElement *curr_focus, UIElement *prev_focus);
 void HandleTextCommit(UIElement *element, Text_64_IOState *tbox_buffers);
-// Vector2d CalculateDragOffset(UIElement *target, Vector2d mouse_coords);
 void UpdateTextIO(void);
 void RevertTextChanges(UIElement *tbox, Text_64_IOState *t_bufs);
-// bool IsMouseDragged(MouseDownState mouse_down_state);
-// bool IsMouseClicked(MouseDownState mouse_down_state);
 void InitTextBuffers(UIElement *e, Text_64_IOState *t_bufs);
 UIElement *ResolveUIRootTarget(Vector2d mouse_coords);
 Vector2d ResolvePixelToLocalDragScale(UIElement *element);
@@ -60,7 +57,6 @@ bool ResolvePointerLocalCoords(UIElement *element, Vector2d mouse_pixel_coords, 
 void UpdateUIFocus(UIElement *element);
 void UpdateDragFocus(UIElement *element, Vector2d mouse_coords);
 void ClearUIFocus(void);
-// void ResetDragState(void);
 
 static DragInteractionState *GetUIDragContext(void)
 {
@@ -119,7 +115,7 @@ static void Slider_WriteValue(const UIElement *e, float value)
     {
         return;
     }
-    value = fminf(fmaxf(value, slider->minimum), slider->maximum);
+    value = ClampFloat(value, slider->minimum, slider->maximum);
     if (slider->whole)
     {
         value = roundf(value);
@@ -728,17 +724,6 @@ void HandleTextBoxClick(UIElement *clicked)
     // If we clicked the same element that already has focus, do nothing
     if (G_UIState.focused_element == clicked)
         return;
-
-    // 2. Clear focus from the previous element (if any)
-    // if (G_UIState.focused_element != NULL)
-    // {
-    //     G_UIState.focused_element->is_focused = false;
-    //     // Optional: Trigger an "OnBlur" event here if needed
-    // }
-
-    // Assign focus to the new element
-    // G_UIState.focused_element = clicked;
-    // clicked->is_focused = true;
 
     // Move the cursor to the end of the text string
     // This allows the user to start typing immediately after what's already there

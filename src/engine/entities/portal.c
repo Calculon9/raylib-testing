@@ -52,31 +52,9 @@ bool PortalComponent_Initialise(PortalComponent *component, const PortalComponen
     return true;
 }
 
-// Resolve a transient portal view from the base-entity and component registries.
-PortalEntity PortalEntity_GetView(EntityId entity_id)
-{
-    Body2d *base = EntityRegistry_GetEntity(entity_id);
-    PortalComponent *portal_component = EntityRegistry_GetPortal(entity_id);
-    if (!base || !portal_component)
-    {
-        return (PortalEntity){0};
-    }
-
-    return (PortalEntity){
-        .base = base,
-        .portal_component = portal_component};
-}
-
 // Check the component's configured and mutable cooldown values.
 bool PortalComponent_IsValid(const PortalComponent *component)
 {
     return component && component->cooldown_frames >= 0 &&
            component->cooldown_frames_remaining >= 0;
-}
-
-// Check both references in a resolved portal view and its component state.
-bool PortalEntity_IsValid(const PortalEntity *portal)
-{
-    return portal && portal->base &&
-           PortalComponent_IsValid(portal->portal_component);
 }

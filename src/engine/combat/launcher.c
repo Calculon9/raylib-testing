@@ -391,9 +391,9 @@ bool Launcher_ResolveFireDirectionBody3d(const World3d *world, const Body3d *sho
     // The pitch limit bounds how far the aim may tilt; aim_angle then turns the heading and elevation raises the shot,
     // both additive in every mode (elevation after the limit, so a flat-aimed launcher can still arc).
     const float limit = launcher->pitch_limit;
-    const float pitch = fminf(fmaxf(atan2f(base.z, horizontal), -limit), limit);
+    const float pitch = ClampFloat(atan2f(base.z, horizontal), -limit, limit);
     heading = VectorNormalize_2d(Launcher_RotateVector(heading, launcher->aim_angle));
-    const float shot_pitch = fminf(fmaxf(pitch + launcher->elevation, -LAUNCHER_MAX_ELEVATION), LAUNCHER_MAX_ELEVATION);
+    const float shot_pitch = ClampFloat(pitch + launcher->elevation, -LAUNCHER_MAX_ELEVATION, LAUNCHER_MAX_ELEVATION);
     *out_dir = (Vector3d){heading.x * cosf(shot_pitch), heading.y * cosf(shot_pitch), sinf(shot_pitch)};
     return true;
 }

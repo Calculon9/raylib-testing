@@ -166,7 +166,7 @@ static float SegmentDistance(Vector2d p, Vector2d a, Vector2d b, float *out_t)
     const Vector2d ab = VectorDiff_2d(b, a);
     const float length_sq = (ab.x * ab.x) + (ab.y * ab.y);
     float t = (length_sq > 1e-9f) ? (((p.x - a.x) * ab.x) + ((p.y - a.y) * ab.y)) / length_sq : 0.0f;
-    t = fminf(fmaxf(t, 0.0f), 1.0f);
+    t = ClampFloat(t, 0.0f, 1.0f);
     *out_t = t;
     return VectorMagnitude_2d(VectorDiff_2d(p, (Vector2d){a.x + (ab.x * t), a.y + (ab.y * t)}));
 }
@@ -269,7 +269,7 @@ static bool InsertEntityVertex(World2d *world, Body2d *object, int edge, float t
         {
             // The new vertex goes between the edge's two ends, so the outline's order (and winding) is kept.
             const Vector2d a = vertices[i], b = vertices[(i + 1) % count];
-            grown[grown_count++] = (Vector2d){a.x + ((b.x - a.x) * t), a.y + ((b.y - a.y) * t)};
+            grown[grown_count++] = VectorLerp_2d(a, b, t);
         }
     }
     Undo_NoteEdit();
@@ -504,7 +504,7 @@ static InputRouteResult UpdatePieceEditor(World *world, const InputFrame *input,
             const Piece2d *source = &entity->collider.pieces[piece];
             const Vector2d a = entity->collider.points[source->first + edge];
             const Vector2d b = entity->collider.points[source->first + ((edge + 1) % source->count)];
-            const Vector2d added = {a.x + ((b.x - a.x) * t), a.y + ((b.y - a.y) * t)};
+            const Vector2d added = VectorLerp_2d(a, b, t);
             if (NoteEdgePress(pixel) && Collider2dFields_InsertPolygonPoint(entity, piece, edge, added))
             {
                 CapturePieceCorner(entity, piece, edge + 1);
@@ -887,7 +887,7 @@ static bool GeometryEditor_UpdateCornerDrag(const InputFrame *input)
         target = (Vector3d){corner.x, corner.y, target.z}; // Up and down only
     }
     // Into the piece's own axes, from its centre, and applied (refused when it would not stay a corner).
-    const Vector3d local = Quaternion_RotateVector(Quaternion_Conjugate(pose.orientation), VectorDiff_3d(target, pose.position));
+    const Vector3d local = Quaternion_RotateVectorInverse(pose.orientation, VectorDiff_3d(target, pose.position));
     Body3dFields_SetCorner(body, piece, footprint_handle_target.corner, local);
     return true;
 }
@@ -984,8 +984,7 @@ static InputRouteResult PressOffBodyHandles(Vector2d pixel)
             return INPUT_ROUTE_IGNORED;
         }
         // The hit on its surface, in the piece's own axes from its centre.
-        const Vector3d local = Quaternion_RotateVector(Quaternion_Conjugate(pose.orientation),
-                                                       VectorDiff_3d(Ray3d_PointAt(ray, t), pose.position));
+        const Vector3d local = Quaternion_RotateVectorInverse(pose.orientation, VectorDiff_3d(Ray3d_PointAt(ray, t), pose.position));
         Undo_NoteEdit();
         const int corner = Body3dFields_AddCornerAt(body, piece, local);
         return (corner >= 0 && CaptureConvexCorner(world, body, piece, corner, pixel)) ? INPUT_ROUTE_CAPTURED

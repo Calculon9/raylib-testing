@@ -11,19 +11,15 @@
 
 // Screen-partition layout configuration. Gathers ALL of the hard-coded screen-partition
 // literals that were previously scattered through InitViewportLayout (and the clamp bounds in
-// SetViewportTargetLogicalHeight / SetViewportPanelRatios) into one declared data struct. This
+// SetViewportTargetLogicalHeight) into one declared data struct. This
 // is a pure extraction of magic numbers: every field below holds exactly the literal it
 // replaces, so the computed viewport regions are byte-identical to before. The relative math,
 // region order and clamp semantics are unchanged; only the SOURCE of each number moved here.
 typedef struct ViewportLayoutConfig
 {
-    float default_left_panel_ratio;    // Initial left-panel width as a fraction of logical width (was 0.175f).
-    float default_right_panel_ratio;   // Initial right-panel width as a fraction of logical width (was 0.175f).
+    float left_panel_ratio;            // Left-panel width as a fraction of logical width (the right panel mirrors it).
     float min_target_logical_height;   // Lower clamp on the target game logical height (was 8.0f).
     float max_target_logical_height;   // Upper clamp on the target game logical height (was 400.0f).
-    float min_panel_ratio;             // Lower clamp on each individual panel ratio (was 0.05f).
-    float max_panel_ratio;             // Upper clamp on each individual panel ratio (was 0.45f).
-    float max_combined_panel_ratio;    // Upper clamp on the combined left+right panel ratio (was 0.90f).
     float info_strip_logical_height;   // Logical (game-unit) height of the top info-strip band (was 0.9f).
     float toolbar_logical_width;   // Logical (game-unit) height of the top info-strip band (was 0.9f).
     float utility_panel_height_factor; // Right-column PERF/STATS/LOG host height as a fraction of logical height (World Manager takes the rest).
@@ -35,13 +31,9 @@ typedef struct ViewportLayoutConfig
 // Single file-scope instance of the layout configuration. Values confirmed against the former
 // inline literals; see the field comments above for the one-to-one mapping.
 static ViewportLayoutConfig g_viewport_layout_config = {
-    .default_left_panel_ratio   = 0.175f,
-    .default_right_panel_ratio  = 0.175f,
+    .left_panel_ratio           = 0.175f,
     .min_target_logical_height  = 8.0f,
     .max_target_logical_height  = 400.0f,
-    .min_panel_ratio            = 0.05f,
-    .max_panel_ratio            = 0.45f,
-    .max_combined_panel_ratio   = 0.90f,
     .info_strip_logical_height  = 0.7f,
     .toolbar_logical_width      = 0.8f,
     .utility_panel_height_factor = 0.5f, // Each side column is split evenly between its two hosts
@@ -50,11 +42,6 @@ static ViewportLayoutConfig g_viewport_layout_config = {
     .band_edge_gap_logical      = 1.0f,
 };
 
-// Live, user-adjustable panel ratios (runtime state mutated by SetViewportPanelRatios). They are
-// initialised from the config defaults; InitViewportLayout reads the CURRENT values, not the
-// defaults.
-static float left_panel_ratio = 0.175f;
-static float right_panel_ratio = 0.175f;
 static float target_game_logical_height = 9.0f;
 // UI pixel scale: one UI unit (one UI pixel) is drawn as this many screen pixels. 0 = automatic
 // (derived from the screen height); a positive value is an explicit override (F9/F10).
@@ -319,27 +306,6 @@ int GetViewportUIPixelScale(void)
     return ui_pixel_scale;
 }
 
-void SetViewportPanelRatios(float left_panel_ratio, float right_panel_ratio)
-{
-    float left = ClampFloat(left_panel_ratio,
-                            g_viewport_layout_config.min_panel_ratio,
-                            g_viewport_layout_config.max_panel_ratio);
-    float right = ClampFloat(right_panel_ratio,
-                             g_viewport_layout_config.min_panel_ratio,
-                             g_viewport_layout_config.max_panel_ratio);
-
-    // Keep enough width for the world region.
-    if ((left + right) > g_viewport_layout_config.max_combined_panel_ratio)
-    {
-        float scale = g_viewport_layout_config.max_combined_panel_ratio / (left + right);
-        left *= scale;
-        right *= scale;
-    }
-
-    left_panel_ratio = left;
-    right_panel_ratio = right;
-}
-
 bool ViewportRegion_ContainsPixel(const ViewportRegion *region, Vector2d pixel_coords)
 {
     if (!region)
@@ -480,10 +446,10 @@ static void SolveDockLayout(const DockRow *rows, int row_count,
     float visual_top = logical_screen.y - fmaxf(cfg->min_band_logical, floorf(logical_screen.y * cfg->visual_panel_height_factor));
     DOCK_WRITE_REGION(DOCK_REGION_STATE_MANAGER,
                       ZERO_VECTOR_2D,
-                      ((Vector2d){floorf(left_panel_ratio * logical_screen.x), visual_top}));
+                      ((Vector2d){floorf(cfg->left_panel_ratio * logical_screen.x), visual_top}));
 
     // Step 2 - RPANEL (SCREEN / RIGHT): mirror of the left panel at the right edge. Its width is
-    // the SOLVED left-panel resolution (not right_panel_ratio * width), exactly as before.
+    // the SOLVED left-panel resolution, exactly as before.
     // Its bottom edge stops at `utility_top`, where the PERF / STATS / LOG host begins.
     float utility_top = logical_screen.y - fmaxf(cfg->min_band_logical, floorf(logical_screen.y * cfg->utility_panel_height_factor));
     DOCK_WRITE_REGION(DOCK_REGION_RPANEL,
@@ -606,7 +572,7 @@ void InitViewportLayout(int screen_width, int screen_height, int game_pixels_per
     // row schema and the per-region descriptor table.
     DockRow dock_rows[DOCK_REGION_COUNT] = {
         // STATE_MANAGER: left edge of the screen, width = left_panel_ratio * logical width.
-        {DOCK_REGION_STATE_MANAGER, DOCK_EDGE_LEFT, DOCK_SIZE_RATIO, DOCK_REF_SCREEN_WIDTH, left_panel_ratio, DOCK_WITHIN_SCREEN},
+        {DOCK_REGION_STATE_MANAGER, DOCK_EDGE_LEFT, DOCK_SIZE_RATIO, DOCK_REF_SCREEN_WIDTH, cfg->left_panel_ratio, DOCK_WITHIN_SCREEN},
         // RPANEL: right edge of the screen; width MIRRORS the solved left-panel width.
         {DOCK_REGION_RPANEL, DOCK_EDGE_RIGHT, DOCK_SIZE_LOGICAL, DOCK_REF_SCREEN_WIDTH, 0.0f, DOCK_WITHIN_SCREEN},
         // TOOLBAR: left edge of the central column.

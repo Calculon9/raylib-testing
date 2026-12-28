@@ -167,31 +167,6 @@ void BindTextboxDynamic(UIElement *textbox, BindingValueType type, int precision
     }
 }
 
-// Detach and free a textbox's binding, NULLing the slot. No-op on a NULL textbox or a textbox
-// that carries no binding. Provided for completeness; neither live proof needs detach.
-void ClearTextboxBinding(UIElement *textbox)
-{
-    if (!textbox || !textbox->data.textbox.binding)
-    {
-        return;
-    }
-
-    Binding_Destroy(&textbox->data.textbox.binding);
-}
-
-void BindTextboxGroup(UIElement **textboxes, void **bindings, size_t count)
-{
-    if (!textboxes || !bindings)
-    {
-        return;
-    }
-
-    for (size_t i = 0; i < count; i++)
-    {
-        BindTextbox(textboxes[i], bindings[i]);
-    }
-}
-
 void ClearTextbox(UIElement *textbox)
 {
     if (!textbox)
@@ -208,19 +183,6 @@ void ClearAndUnbindTextbox(UIElement *textbox)
     BindTextbox(textbox, NULL);
 }
 
-void ClearAndUnbindTextboxGroup(UIElement **textboxes, size_t count)
-{
-    if (!textboxes)
-    {
-        return;
-    }
-
-    for (size_t i = 0; i < count; i++)
-    {
-        ClearAndUnbindTextbox(textboxes[i]);
-    }
-}
-
 void WriteTextboxText(UIElement *textbox, const char *value)
 {
     if (!textbox || !value)
@@ -229,16 +191,6 @@ void WriteTextboxText(UIElement *textbox, const char *value)
     }
 
     safe_strncpy(textbox->data.textbox.text.string, value, MAX_LABEL_CHARS);
-}
-
-void WriteTextboxInt(UIElement *textbox, int value)
-{
-    if (!textbox)
-    {
-        return;
-    }
-
-    UpdateString64(textbox->data.textbox.text.string, "%d", value);
 }
 
 void WriteTextboxFloat(UIElement *textbox, float value, int precision)
@@ -259,36 +211,6 @@ void WriteTextboxVector(Vector2d value, UIElement *textbox)
     }
 
     PipelineVectorToText(value, textbox->data.textbox.text.string, sizeof(String64));
-}
-
-void WriteTextboxVectorPair(UIElement *textbox, Vector2d value)
-{
-    if (!textbox)
-    {
-        return;
-    }
-
-    UpdateString64(textbox->data.textbox.text.string, "(%.2f,%.2f)", value.x, value.y);
-}
-
-void WriteTextboxNumberIfUnfocused(UIElement *textbox, float value, int precision)
-{
-    if (!textbox || textbox->is_focused)
-    {
-        return;
-    }
-
-    WriteTextboxFloat(textbox, value, precision);
-}
-
-void WriteTextboxVectorIfUnfocused(UIElement *textbox, Vector2d value)
-{
-    if (!textbox || textbox->is_focused)
-    {
-        return;
-    }
-
-    WriteTextboxVector(value, textbox);
 }
 
 void RefreshTextboxFields(const TextboxField *fields, size_t count)

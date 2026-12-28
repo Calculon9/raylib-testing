@@ -180,7 +180,7 @@ static int ReadFloats(const char *text, float *out, int count)
 // A 0 .. 1 channel as a byte.
 static unsigned char ChannelByte(float value)
 {
-    return (unsigned char)(fminf(fmaxf(value, 0.0f), 1.0f) * 255.0f + 0.5f);
+    return (unsigned char)(ClampFloat(value, 0.0f, 1.0f) * 255.0f + 0.5f);
 }
 
 // ============================================================================

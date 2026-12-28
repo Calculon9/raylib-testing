@@ -39,7 +39,7 @@ static void Stats_AccumulateSize(EntityId id, int vertices, int pieces, StatsRes
 // averages once the whole scope has been visited.
 static void Stats_Accumulate(const Body2d *entity, StatsResult *out, float *speed_sum, float *angular_sum)
 {
-    float speed = sqrtf(entity->velocity.x*entity->velocity.x + entity->velocity.y*entity->velocity.y);
+    float speed = VectorMagnitude_2d(entity->velocity);
 
     out->total++;
     out->bodies_2d++;
@@ -115,7 +115,7 @@ static float Stats_BodySpinEnergy(const Body3d *body)
 static void Stats_AccumulateBody(const Body3d *body, StatsResult *out, float *speed_sum, float *angular_sum)
 {
     const Vector3d v = body->linear_velocity;
-    const float speed = sqrtf((v.x * v.x) + (v.y * v.y) + (v.z * v.z));
+    const float speed = VectorMagnitude_3d(v);
     const Vector3d w = body->angular_velocity;
 
     out->total++;
@@ -123,7 +123,7 @@ static void Stats_AccumulateBody(const Body3d *body, StatsResult *out, float *sp
     Stats_AccumulateSize(body->id, Stats_BodyVertexCount(body), body->piece_count, out);
     if (body->asleep) out->sleeping++;
     *speed_sum += speed;
-    *angular_sum += sqrtf((w.x * w.x) + (w.y * w.y) + (w.z * w.z));
+    *angular_sum += VectorMagnitude_3d(w);
     if (speed > out->max_speed) out->max_speed = speed;
 
     if (body->inv_mass == 0.0f)

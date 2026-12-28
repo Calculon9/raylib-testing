@@ -241,7 +241,6 @@ static void UILoader_LogError(UILoaderContext *ctx, const char *msg, const char 
 // ============================================================================
 
 /**
-/**
  * Command-dispatch adapter matching BindingCommandFn (void(int, const void *)).
  *
  * The binding core is intentionally free of any command-system dependency: it stores a command

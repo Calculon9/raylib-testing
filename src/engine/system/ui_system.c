@@ -591,11 +591,6 @@ void UIState_SetSelectedCell(Cell *cell, int cell_index)
     UIState_SetSelection(G_UIState.selected_body, cell, cell_index);
 }
 
-void UIState_ClearSelectedCell(void)
-{
-    UIState_SetSelectedCell(NULL, -1);
-}
-
 // Resolve the currently-selected cell LIVE from the central SelectionSet's primary member each
 // call. The clicked cell is already recorded as a TARGET_KIND_CELL ref (world_id + lattice coordinate)
 // by Target_ResolveAtPoint / CommitClickSelection, so this derives the selected cell from that
@@ -643,12 +638,6 @@ int UIState_GetCellIndexForRef(TargetRef ref)
     World *world = Universe_GetWorldById(&G_Universe, ref.as.cell.world_id);
     return world ? Space_IndexFromLattice(&world->grid_space.space, ref.as.cell.lattice_x, ref.as.cell.lattice_y) : -1;
 }
-// Report the selected cell's index from the SelectionSet primary, or -1 when the primary is not a
-// cell. Mirrors UIState_GetSelectedCell's single-source-of-truth derivation.
-int UIState_GetSelectedCellIndex(void)
-{
-    return UIState_GetCellIndexForRef(SelectionSet_Primary());
-}
 // Report how many entities any CELL ref currently lists in its world's occupancy store (the previous
 // tick's mapping), or 0 when the ref is not a cell or does not resolve.
 int UIState_GetCellOccupancyForRef(TargetRef ref)
@@ -657,12 +646,8 @@ int UIState_GetCellOccupancyForRef(TargetRef ref)
     World2d *world = (index >= 0) ? Universe_GetWorld2dById(&G_Universe, ref.as.cell.world_id) : NULL; // A 3D world tracks no 2D occupancy
     return world ? CellOccupancy_Count(&world->cell_occupancy, index) : 0;
 }
-// Report how many entities the selected cell currently lists in its world's occupancy store, or 0
-// when the primary is not a cell or the cell does not resolve.
-int UIState_GetSelectedCellOccupancy(void)
-{
-    return UIState_GetCellOccupancyForRef(SelectionSet_Primary());
-}// Return the currently active tool (TOOL_NONE when none is active).
+
+// Return the currently active tool (TOOL_NONE when none is active).
 ActiveTool UIState_GetActiveTool(void)
 {
     return g_active_tool;
@@ -754,12 +739,6 @@ int UIState_CycleActivePrefab(void)
 bool UIState_IsGeometryEditActive(void)
 {
     return g_geometry_edit_active;
-}
-
-// Set the geometry-editor active state explicitly (independent of the active tool).
-void UIState_SetGeometryEditActive(bool active)
-{
-    g_geometry_edit_active = active;
 }
 
 // Flip the geometry-editor active state; returns the new state. Driven by the toolbar toggle

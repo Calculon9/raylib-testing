@@ -215,12 +215,10 @@ typedef union
     TextBoxData textbox;
     LabelData label;
     ButtonData button;
-    // UIImageData image;
 } UIElementData;
 
 typedef struct
 {
-    // int coords_x, coords_y, width, height;
     Vector2d coords;
     Vector2d dimensions;
 } UIBox;
@@ -237,7 +235,6 @@ typedef struct UIClipRect
 typedef struct UIElement UIElement;
 typedef struct UIElement
 {
-    // LArray children;
     Offset resolved_offset;
     Offset authored_offset;
     Layout child_spacing;
@@ -333,10 +330,6 @@ typedef struct View
 
 typedef struct Pool Pool;
 
-// typedef struct {
-//     Texture *texture;
-// } UIImageData;
-
 //----------------------------------------------------------------------------------
 // Global Variables Declaration (shared by several modules)
 //----------------------------------------------------------------------------------
@@ -362,7 +355,6 @@ UIBox ResolveElementBox(UIElement *element, UIBox parent_box);
 const char *GetElementTypeName(UIElementType type);
 UIElement *GetLastChild(UIElement *e);
 void AddElementToTree(UIElement *element, UIElement *parent);
-UIElement *GetPreviousSibling(UIElement *element);
 UIElement *GetElementAt(UIElement *e, Vector2d pixel_coords);
 // Append one printf-formatted segment to a hint string, inserting a " | " separator when the
 // buffer already holds text. Output is bounded by `cap`: on overflow the tail is replaced with

@@ -31,8 +31,6 @@ typedef struct
 
 
 
-//extern Bitmap_Font default_font;
-
 //----------------------------------------------------------------------------------
 // Global Variables Declaration (shared by several modules)
 //----------------------------------------------------------------------------------

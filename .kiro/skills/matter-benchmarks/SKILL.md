@@ -14,8 +14,8 @@ powershell -File tools\run_matter_bench.ps1 -Config Release   # or -Config Debug
   `MATTER GRID: 0 self-check(s) failed`.
 - Count failures: `Select-String -Path build\bench_release_log.txt -Pattern 'check: (?!ok)'`.
 - The pile lines must keep their counts. Current values: 2D piles `12 bodies, 12 boxes, 16 contacts, 12 asleep,
-  lowest centre 0.40`; 3D `pile of matter ... 64 contacts, 12 asleep, lowest centre 0.34` and
-  `pile of boxes ... 56 contacts, 12 asleep, lowest centre 0.39`. Timings vary about 20% between runs.
+  lowest centre 0.40`; 3D `pile of matter ... 67 contacts, 12 asleep, lowest centre 0.34` and
+  `pile of boxes ... 60 contacts, 12 asleep, lowest centre 0.39`. Timings vary about 20% between runs.
 - To compare before and after, copy the log first (e.g. `build\bench_before.txt`) and compare the check and count
   lines with the timings ignored.
 

@@ -104,15 +104,6 @@ TargetRef Target_ResolveAtPick(const Universe *u, Vector2d pixel_coords, const P
 // sheared/scaled/rotated world basis.)
 TargetRef Target_ResolveAtPoint(const Universe *u, Vector2d universe_point, Vector2d pixel_coords);
 
-// Resolve a universe-space point to the owning world and the dense cell index under it, IGNORING
-// presence (so an absent/carved cell still resolves — needed by the cell-paint ADD tool to fill an
-// empty slot). Returns true and fills *out_world_id (the root or a nested world's id)
-// and *out_cell_index (>= 0) when the point lands on a cell slot; returns false otherwise. Reuses
-// the same world-pick + true-inverse local point as Target_ResolveAtPoint so the logic lives in
-// one place. `pixel_coords` is the raw screen pixel used for the basis-correct per-world local
-// point (see Target_ResolveAtPoint).
-bool Target_ResolveCellIndexAtPoint(const Universe *u, Vector2d universe_point, Vector2d pixel_coords,
-                                    EntityId *out_world_id, int *out_cell_index);
 // The window pixel of the point `point` (world-local, z up) of `world`, a world of either kind, as the universe camera
 // draws it. False when the point is on or behind the camera. The one projection the transform tool's handles and the
 // marquee share.

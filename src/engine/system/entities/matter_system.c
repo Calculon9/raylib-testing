@@ -97,7 +97,7 @@ static void ApplyHit(World *world_base, const MatterHit *hit)
     // Half a cell into the body from the contact point (the normal points into it), so the surface cells are caught.
     const Vector3d centre = VectorSum_3d(hit->point, VectorScale_3d(hit->normal, cell_size * 0.5f));
     // The substance struck: that of the cell nearest the hit, in the body's axes.
-    const Vector3d local = Quaternion_RotateVector(Quaternion_Conjugate(body->orientation), VectorDiff_3d(centre, body->position));
+    const Vector3d local = Quaternion_RotateVectorInverse(body->orientation, VectorDiff_3d(centre, body->position));
     const Substance substance = *MatterBreak_StruckSubstance(grid, &matter->palette, local);
     // Energy of the touch, in cells' worth of matter (a cell takes hardness * its volume to remove).
     const float energy = 0.5f * hit->effective_mass * hit->impact_speed * hit->impact_speed;

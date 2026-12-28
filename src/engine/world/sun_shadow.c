@@ -45,7 +45,7 @@ bool SunShadow_Fit(Vector2d toward_sun, float elevation, Vector2d min, Vector2d 
     {
         return false;
     }
-    float heading_length = sqrtf((toward_sun.x * toward_sun.x) + (toward_sun.y * toward_sun.y));
+    float heading_length = VectorMagnitude_2d(toward_sun);
     if (heading_length < 1e-6f)
     {
         return false; // No direction to the sun
@@ -55,7 +55,7 @@ bool SunShadow_Fit(Vector2d toward_sun, float elevation, Vector2d min, Vector2d 
         max_height = SUN_SHADOW_MAX_HEIGHT;
     }
     // The lowest receiver: never above the ground (the ground itself always receives), and no lower than the cap.
-    min_height = fminf(fmaxf(min_height, -SUN_SHADOW_MAX_HEIGHT), 0.0f);
+    min_height = ClampFloat(min_height, -SUN_SHADOW_MAX_HEIGHT, 0.0f);
     const float tx = toward_sun.x / heading_length;
     const float ty = toward_sun.y / heading_length;
     const float cos_e = cosf(elevation);

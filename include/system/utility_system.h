@@ -82,17 +82,8 @@ static inline void ClearString64(String64 *value)
         value->string[0] = '\0';
 }
 
-//----------------------------------------------------------------------------------
-// Module Functions Declaration
-//----------------------------------------------------------------------------------
-// void UpdateFps();
-// void InitFps();
-// //void CalculateFps();
-// //float GetFps();
 double GetPreciseTime();
 size_t GetCurrentMemoryAllocated();
 void UpdateFrameCounter(FrameCounter *fc);
-//Vector3 vector3_sum_array (Vector3 *array, size_t count);
-//Vector3* vector3_sum_array_dynamic(Vector3 *array, size_t count);
 
 #endif

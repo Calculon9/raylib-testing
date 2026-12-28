@@ -15,16 +15,9 @@ float GetRandomFloat(float min, float max)
     return r;
 }
 
+// `value` kept within min_value .. max_value. As fminf(fmaxf(value, min), max), so a NaN gives min_value (fmaxf ignores
+// it) and the many clamps the engine wrote that way give the same results through this.
 float ClampFloat(float value, float min_value, float max_value)
 {
-    if (value < min_value)
-    {
-        return min_value;
-    }
-    if (value > max_value)
-    {
-        return max_value;
-    }
-
-    return value;
+    return fminf(fmaxf(value, min_value), max_value);
 }

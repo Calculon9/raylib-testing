@@ -334,7 +334,6 @@ static const ComponentTypeInfo k_component_types[ENTITY_COMPONENT_MAX + 1] = {
                                  LIFECYCLE_ENTITY | LIFECYCLE_BODY3D, Portal_ClearPartner},
     [ENTITY_COMPONENT_ROTOR] = {sizeof(RotorComponent), 8, NULL, ENTITY_COMPONENT_NONE, LIFECYCLE_ENTITY, NULL},
     [ENTITY_COMPONENT_GEAR] = {sizeof(GearComponent), 8, NULL, ENTITY_COMPONENT_NONE, LIFECYCLE_ENTITY, NULL},
-    [ENTITY_COMPONENT_RELATION] = {sizeof(RelationComponent), 8, NULL, ENTITY_COMPONENT_NONE, 0, NULL},
     [ENTITY_COMPONENT_HEALTH] = {sizeof(HealthComponent), 8, HealthComponent_IsValidErased, ENTITY_COMPONENT_NONE,
                                  LIFECYCLE_ENTITY | LIFECYCLE_BODY3D | LIFECYCLE_DETACH_IF_PRESENT, NULL},
     [ENTITY_COMPONENT_WORLD] = {sizeof(WorldComponent), 8, NULL, ENTITY_COMPONENT_NONE, 0, NULL},
@@ -703,7 +702,6 @@ static bool Component_Remove(EntityComponentType type, EntityId entity_id)
 DEFINE_COMPONENT_ACCESSORS(Rotor, RotorComponent, ENTITY_COMPONENT_ROTOR)
 DEFINE_COMPONENT_ACCESSORS(Gear, GearComponent, ENTITY_COMPONENT_GEAR)
 DEFINE_COMPONENT_ACCESSORS(Portal, PortalComponent, ENTITY_COMPONENT_PORTAL)
-DEFINE_COMPONENT_ACCESSORS(Relation, RelationComponent, ENTITY_COMPONENT_RELATION)
 DEFINE_COMPONENT_ACCESSORS(World, WorldComponent, ENTITY_COMPONENT_WORLD)
 DEFINE_COMPONENT_ACCESSORS(Health, HealthComponent, ENTITY_COMPONENT_HEALTH)
 DEFINE_COMPONENT_ACCESSORS(Sprite, SpriteComponent, ENTITY_COMPONENT_SPRITE)
@@ -840,7 +838,6 @@ void EntityLifecycle_ApplyAttachedComponent(Body2d *entity, EntityComponentType 
         entity->capabilities |= ENTITY_CAPABILITY_DAMAGEABLE;
         break;
 
-    case ENTITY_COMPONENT_RELATION:
     case ENTITY_COMPONENT_NONE:
     default:
         break;
@@ -935,7 +932,6 @@ void EntityLifecycle_ApplyDetachedComponent(Body2d *entity, EntityComponentType 
         entity->capabilities &= ~ENTITY_CAPABILITY_DAMAGEABLE;
         break;
 
-    case ENTITY_COMPONENT_RELATION:
     case ENTITY_COMPONENT_NONE:
     default:
         break;

@@ -201,8 +201,6 @@ void InitUnitCells(Space2d *space)
    int count = 0;
    for (int k = 0; k < columns * rows; k++)
    {
-      int i = k / columns; // Row index (based on horizontal lines)
-      int j = k % columns; // Column index (based on vertical lines)
 
       Cell cell = {0}; // Create a new cell and initialize it to zero
 
@@ -319,13 +317,6 @@ Cell *Space_GetCellAtLattice(Space2d *space, int lx, int ly)
    return &((Cell *)space->cells.items)[index];
 }
 
-// Apply a resize plan (growth OR trim) to a space. ORDER (so the commit cannot half-resize the space):
-//   1. validate the plan against the live space;
-//   2. TryAllocateBytes the fresh buffer (NULL -> log, return false, NOTHING modified);
-//   3. WorldGrowth_CopyCells into the fresh buffer (cannot fail; drops old cells outside a shrunk grid);
-//   4. COMMIT: swap cells.items, set count/capacity, columns, rows, grid_origin, frame.local_min/max;
-//   5. free the old buffer (the caller then rebuilds the per-world occupancy store via RefreshWorldSpatialMap).
-// Steps 4-6 contain no failing operation. Pointers into the old cells buffer are invalid afterwards.
 bool Space_ResizeCells(Space2d *space, const struct GridGrowthPlan *plan)
 {
    if (!space || !plan || !space->cells.items)
@@ -490,19 +481,6 @@ Cell *GetCellFromCoords(Space2d *space, Vector2d local_coords)
 }
 
 
-// Matrix2x2 CalcSpaceAABB(Space2d *space)
-// {
-//    Matrix2x2 u_v_extents = CalcSpaceExtents_2d(space);
-//    Matrix2x2 aabb_box = {0};
-//    aabb_box.col1.x = fminf(u_v_extents.col1.x, u_v_extents.col2.x);
-//    aabb_box.col2.x = fmaxf(u_v_extents.col1.x, u_v_extents.col2.x);
-
-//    aabb_box.col1.y = fminf(u_v_extents.col1.y, u_v_extents.col2.y);
-//    aabb_box.col2.y = fmaxf(u_v_extents.col1.y, u_v_extents.col2.y);
-
-//    return aabb_box;
-// }
-
 // Compute the 4 corners of the integer cell rectangle (in absolute world-local
 // units) covering an object's world-local AABB. This emits the covered-cell span
 // in the SAME units GetIndexFromCoords consumes: one raw local unit = one cell.
@@ -561,66 +539,9 @@ void CalcSnappedAABB_Vertices(Vector2d *object_surface_vertices, int object_surf
    out_vertices[3] = (Vector2d){start_cell_x, end_cell_y};   // Top-Left Cell Boundary
 }
 
-// bool VectorIsInSpace_2d(Vector2d vector, Space2d *space)
-// {
-//    // Check if the vector is within the bounds of the coordinate space defined by its origin and the extents of its basis vectors multiplied by their respective steps
-//    Matrix2x2 extents = CalcSpaceExtents_2d(space);
-//    Vector2d origin = space->system.origin_in_parent;
-//    float min_x = origin.x;
-//    float max_x = origin.x + extents.col1.x + extents.col2.x;
-//    float min_y = origin.y;
-//    float max_y = origin.y + extents.col1.y + extents.col2.y;
-
-//    return (vector.x >= min_x && vector.x < max_x && vector.y >= min_y && vector.y < max_y);
-// }
-
 // This function calculates the spatial extents of a coordinate space based on its origin and the extents of its basis vectors multiplied by their respective steps.
 // It returns a 2x2 matrix where col1 is the vector from the origin to the far corner along the u direction, and col2 is the vector from the origin to the far corner along the v direction.
 //    int cols = coordinate_space->columns;
-
-//    // 1. Correct the counts
-//    int numHorizontalLines = rows + 1;
-//    int numVerticalLines = cols + 1;
-
-//    coordinate_space->lineSegments_u = *NewDynamicArray(numHorizontalLines, sizeof(LineSegment2d));
-//    coordinate_space->lineSegments_v = *NewDynamicArray(numVerticalLines, sizeof(LineSegment2d));
-
-//    // 2. Generate Horizontal-ish Lines (spanning the width)
-//    for (int r = 0; r < numHorizontalLines; r++)
-//    {
-//       LineSegment2d segment;
-//       // Start at origin, step DOWN 'r' times using Basis V
-//       segment.start.x = space_coords.x + r * coordinate_space->basis.v.x;
-//       segment.start.y = space_coords.y + r * coordinate_space->basis.v.y;
-
-//       // Extend across the whole width (cols) using Basis U
-//       segment.end.x = segment.start.x + cols * coordinate_space->basis.u.x;
-//       segment.end.y = segment.start.y + cols * coordinate_space->basis.u.y;
-
-//       Array_Push(&coordinate_space->lineSegments_u, &segment);
-//    }
-
-//    // 3. Generate Vertical-ish Lines (spanning the height)
-//    for (int c = 0; c < numVerticalLines; c++)
-//    {
-//       LineSegment2d segment;
-//       // Start at origin, step RIGHT 'c' times using Basis U
-//       segment.start.x = space_coords.x + c * coordinate_space->basis.u.x;
-//       segment.start.y = space_coords.y + c * coordinate_space->basis.u.y;
-
-//       // Extend down the whole height (rows) using Basis V
-//       segment.end.x = segment.start.x + rows * coordinate_space->basis.v.x;
-//       segment.end.y = segment.start.y + rows * coordinate_space->basis.v.y;
-
-//       Array_Push(&coordinate_space->lineSegments_v, &segment);
-//    }
-//}
-
-// Update the values of all cells in the field according to object interactions with them
-// void UpdateCellValue(Cell *cell)
-// {
-//    // Positional
-// }
 
 // Update the values of all cells in the field according to object interactions with them
 // void FindCellsWithCollisions(Field *field)
@@ -629,17 +550,6 @@ void CalcSnappedAABB_Vertices(Vector2d *object_surface_vertices, int object_surf
 //    // If there are more cells than objects, iterate through the objects and check for collisions with the cell they are in
 // }
 
-// NOT DONE
-// Vector2d GetCellCoordinates(Field field, Vector2d objectPos)
-// {
-//    Vector2d origin = field.shape.object.position;
-//    Vector2d u = field.coordinateSpace.basis.u;
-//    Vector2d v = field.coordinateSpace.basis.v;
-
-//    // // Get position relative to the grid origin
-//    // float px = objectPos.x - origin.x;
-//    // float py = objectPos.y - origin.y;
-
 //    // // Calculate the Determinant
 //    // float det = (u.x * v.y) - (u.y * v.x);
 
@@ -647,36 +557,7 @@ void CalcSnappedAABB_Vertices(Vector2d *object_surface_vertices, int object_surf
 //    // if (fabs(det) < 0.0001f)
 //    //    return (Vector2d){-1, -1};
 
-//    // // Solve for Grid Coordinates (c, r) using the Inverse Matrix logic
-//    // float c = (px * v.y - py * v.x) / det;
-//    // float r = (py * u.x - px * u.y) / det;
-
-//    // // Use floor() to get the integer index of the cell
-//    // return (Vector2d){floorf(c), floorf(r)};
-// }
-
-// Update the values of all cells in the field according to object interactions with them
-// Field UpdateCellValues(Field field)
-// {
-//    Collection *cells = &field.coordinateSpace.cells.coll;
-//    Collection *objects = &field.items.coll;
-
 //    // Goal = Adjust cell value if the cell's surface has some overlap with the surface that an object's contact vectors create
-
-//    // If there are more cells than objects, iterate through the objects and increment the value for the all cells the object occupies
-//    for (size_t i = 0; i < objects->count; i++)
-//    {
-//       Circloid *circloid_i = (Circloid *)((char *)objects + (i * objects->elemSize));
-//       Collection *vertices = &circloid_i->object.surface.surface_vectors.coll;
-
-//       DynamicArray *vector_indices = NewDynamicArray(vertices->count, vertices->elemSize);
-//       // Get the surface vectors of the object and find the corresponding cell indices
-//       for (size_t i = 0; i < vertices->count; i++)
-//       {
-//          // Calculate cell indices
-//          Vector2d indices = GetCellIndicesFromCoordinates(field.shape.object.position, ((Vector2d*)vertices->items)[i], field.coordinateSpace.basis);
-//          Array_Push(vector_indices, &indices);
-//       }
 
 //    }
 //    // if (cells->count >= objects->count)
@@ -685,7 +566,4 @@ void CalcSnappedAABB_Vertices(Vector2d *object_surface_vertices, int object_surf
 
 //    // If there are more objects than cells, iterate through the cells and check for collisions if the cell has occupancy > 1
 //    // field.
-
-//    return field;
-// }
 

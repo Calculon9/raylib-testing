@@ -103,7 +103,7 @@ static float ClampRenderScale(float render_scale)
     {
         return 1.0f;
     }
-    return fminf(fmaxf(render_scale, POSTFX_MIN_RENDER_SCALE), POSTFX_MAX_RENDER_SCALE);
+    return ClampFloat(render_scale, POSTFX_MIN_RENDER_SCALE, POSTFX_MAX_RENDER_SCALE);
 }
 
 // Clamp the minimum outline width into [MIN, MAX]; a non-number gives the minimum.
@@ -113,7 +113,7 @@ static float ClampMinLineWidth(float min_line_width)
     {
         return GRAPHICS_MIN_LINE_WIDTH_MIN;
     }
-    return fminf(fmaxf(min_line_width, GRAPHICS_MIN_LINE_WIDTH_MIN), GRAPHICS_MIN_LINE_WIDTH_MAX);
+    return ClampFloat(min_line_width, GRAPHICS_MIN_LINE_WIDTH_MIN, GRAPHICS_MIN_LINE_WIDTH_MAX);
 }
 
 // Clamp the look speed into [MIN, MAX]; a non-number gives 1 (the base rate).
@@ -123,7 +123,7 @@ static float ClampLookSpeed(float look_speed)
     {
         return 1.0f;
     }
-    return fminf(fmaxf(look_speed, GRAPHICS_LOOK_SPEED_MIN), GRAPHICS_LOOK_SPEED_MAX);
+    return ClampFloat(look_speed, GRAPHICS_LOOK_SPEED_MIN, GRAPHICS_LOOK_SPEED_MAX);
 }
 // Clamp a tool setting into its range; a non-number gives its default.
 static float ClampToolSetting(GraphicsToolSetting setting, float value)
@@ -133,7 +133,7 @@ static float ClampToolSetting(GraphicsToolSetting setting, float value)
     {
         return info->default_value;
     }
-    return fminf(fmaxf(value, info->minimum), info->maximum);
+    return ClampFloat(value, info->minimum, info->maximum);
 }
 
 // Apply the live effects for the chosen style: the style's own preset when it names one, else the chosen preset.

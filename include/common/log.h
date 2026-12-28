@@ -23,7 +23,11 @@ LOG MODULE - rate-limited, single-line logging behind the LOG_* macros (implemen
 #define LOG_LINE_CAPACITY 1024
 
 // Let GCC/Clang check the caller's format string against its arguments, as direct printf calls would be.
-#if defined(__GNUC__)
+// MinGW's gcc checks "printf" formats against the old Microsoft runtime (no %zu); the UCRT this project builds with
+// formats as C99 does, so its formats are checked as GNU (C99) ones.
+#if defined(__MINGW32__)
+    #define LOG_PRINTF_CHECK(fmt_index, first_arg) __attribute__((format(gnu_printf, fmt_index, first_arg)))
+#elif defined(__GNUC__)
     #define LOG_PRINTF_CHECK(fmt_index, first_arg) __attribute__((format(printf, fmt_index, first_arg)))
 #else
     #define LOG_PRINTF_CHECK(fmt_index, first_arg)

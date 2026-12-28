@@ -65,37 +65,36 @@ void DisposeLArray(LArray *la);
 void ClearLArray(LArray *la);
 bool LArray_Reset(LArray *a);
 bool LArray_ResizeAndReset(LArray *a, int new_capacity);
-// void* Enumerate(DynamicArray *da);
-// void* ResetEnumerator(DynamicArray *da);
-// size_t GetElementCount(DynamicArray *da);
-// void DisposeArray(DynamicArray *da);
-
-// Vector3 vector3_sum_array (Vector3 *array, size_t count);
-// Vector3* vector3_sum_array_dynamic(Vector3 *array, size_t count);
 
 //----------------------------------------------------------------------------------
 // Iterator Macros
 //----------------------------------------------------------------------------------
 
+// Whether  names an array (not NULL). A function rather than a bare test, so the macros below can be given
+// &some_global without a warning that the address is never NULL.
+static inline bool LArray_Exists(const LArray *a)
+{
+    return a != NULL;
+}
 // Iterate over all elements in an LArray with automatic bounds checking and null safety.
 // Usage: LArray_ForEach(array, ItemType*, item_ptr) { /* use item_ptr */ }
 #define LArray_ForEach(arr, item_type, item_name) \
     for (int _i##item_name = 0; \
-         (arr) && _i##item_name < (arr)->count && ((item_name) = (item_type)LArray_Get((arr), _i##item_name)); \
+         LArray_Exists(arr) && _i##item_name < (arr)->count && ((item_name) = (item_type)LArray_Get((arr), _i##item_name)); \
          _i##item_name++)
 
 // Iterate over unique pairs in an LArray (i, j) where j > i.
 // Usage: LArray_ForEachPair(array, i, j) { ItemType* a = LArray_Get(array, i); ItemType* b = LArray_Get(array, j); }
 #define LArray_ForEachPair(arr, i_name, j_name) \
-    for (int i_name = 0; (arr) && i_name < (arr)->count; i_name++) \
+    for (int i_name = 0; LArray_Exists(arr) && i_name < (arr)->count; i_name++) \
         for (int j_name = i_name + 1; j_name < (arr)->count; j_name++)
 
 // Check if array is valid and non-empty.
 // Usage: if (LArray_IsValid(array)) { /* proceed */ }
-#define LArray_IsValid(arr) ((arr) && (arr)->count > 0)
+#define LArray_IsValid(arr) (LArray_Exists(arr) && (arr)->count > 0)
 
 // Get element count safely (returns 0 if array is null).
 // Usage: int count = LArray_Count(array);
-#define LArray_Count(arr) ((arr) ? (arr)->count : 0)
+#define LArray_Count(arr) (LArray_Exists(arr) ? (arr)->count : 0)
 
 #endif

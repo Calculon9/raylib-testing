@@ -443,8 +443,8 @@ int MatterGrid_PaintSphere(MatterGrid *grid, Vector3d centre, float radius, int 
     int lo[3], hi[3];
     for (int a = 0; a < 3; a++)
     {
-        lo[a] = (int)floorf(fminf(fmaxf((at[a] - radius - origin[a]) / grid->cell_size, 0.0f), (float)dims[a]));
-        hi[a] = (int)floorf(fminf(fmaxf((at[a] + radius - origin[a]) / grid->cell_size, -1.0f), (float)(dims[a] - 1)));
+        lo[a] = (int)floorf(ClampFloat((at[a] - radius - origin[a]) / grid->cell_size, 0.0f, (float)dims[a]));
+        hi[a] = (int)floorf(ClampFloat((at[a] + radius - origin[a]) / grid->cell_size, -1.0f, (float)(dims[a] - 1)));
     }
     const float radius_squared = radius * radius;
     int changed = 0;

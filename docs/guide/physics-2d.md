@@ -34,7 +34,7 @@ Collision stays 2D on the footprint polygons. Each body also has a height: `Body
 
 `mortar_0` is a static launcher firing bolts at 45 degrees (about 6.5 units of range at the default energy).
 
-**Drawing.** An airborne body (`z > 0`) draws its footprint as a translucent shadow on the ground, then its polygon or sprite raised by `z`: `RaiseMatrix` with `HeightColumnForDrawing`, which is the camera's height column under a tilted camera and straight up the screen under a flat one.
+**Drawing.** An airborne body (`z > 0`) draws its footprint as a translucent shadow on the ground, then its polygon or sprite raised by `z`: `MatrixRaise_3x3` with `HeightColumnForDrawing`, which is the camera's height column under a tilted camera and straight up the screen under a flat one.
 
 Every airborne body (any kind: polygon, flat or standing sprite, building) joins the depth-sorted queue with the standing sprites and buildings (`EntityDrawItem` in `world_renderer.c`), so it draws over the ground and in depth order with them; top-down, equal depths sort by height.
 
@@ -66,7 +66,7 @@ Before the chain cut, the wedge fit won on fewer pieces: rotors were one piece p
 
 ### Polygon hit-boxes (authored vertices)
 
-The role, capability, constraint, launcher-aim, damage-type and relation-type name tables (via `common/flag_names.h`) are in `src/engine/entities/entity_flag_names.c`, declared in `prefab_json.h`.
+The role, capability, constraint, launcher-aim and damage-type name tables (via `common/flag_names.h`) are in `src/engine/entities/entity_flag_names.c`, declared in `prefab_json.h`.
 
 The extruded-polygon renderer (`DrawExtrudedProfile`, `ExtrudedProfileHitTest`, `ExtrusionTexCoords_*`, `DrawPolygonOutline`, `AddEmissiveMask`) is `src/engine/system/draw_extrusion.c`, declared in `draw_primitives.h` with the flat primitives of `draw_primitives.c`.
 

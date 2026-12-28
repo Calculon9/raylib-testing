@@ -69,8 +69,7 @@ GameScreen currentScreen = GAMEPLAY;
 FrameCounter frame_counter = {0};
 size_t memory_allocated = 0.0f;
 Font font = {0};
-Music music = {0};
-Sound fxCoin = {0};
+
 // The window's size in pixels: set once in main from the saved window mode (GRAPHICS tab) after InitWindow, then
 // read-only. The values here are the default 1800 x 900 window.
 int screenWidth = 1800;
@@ -279,11 +278,6 @@ int main(void)
 
     // Load global data (assets that must be available in all screens, i.e. font)
     font = LoadFont("resources/mecha.png");
-    // music = LoadMusicStream("resources/ambient.ogg"); // TODO: Load music
-    fxCoin = LoadSound("resources/coin.wav");
-
-    SetMusicVolume(music, 1.0f);
-    PlayMusicStream(music);
 
     // Setup and init first screen
     currentScreen = GAMEPLAY;
@@ -296,10 +290,6 @@ int main(void)
 
     // Seed the random number generator using the current time
     srand(time(NULL));
-
-    // Setup and init first screen
-    // currentScreen = LOGO;
-    // InitLogoScreen();
 
 #if defined(PLATFORM_WEB)
     emscripten_set_main_loop(UpdateDrawFrame, 60, 1);
@@ -328,8 +318,7 @@ int main(void)
     Gfx2d_ShutdownLitSolids();
     Gfx3d_Shutdown();
     UnloadFont(font);
-    UnloadMusicStream(music);
-    UnloadSound(fxCoin);
+
 
     CloseAudioDevice(); // Close audio context
 
@@ -404,7 +393,7 @@ static void UpdateDrawFrame(void)
     memory_allocated = GetCurrentMemoryAllocated();
     // Update
     //----------------------------------------------------------------------------------
-    // UpdateMusicStream(music);       // NOTE: Music keeps playing between screens
+
 
     PROFILE_BEGIN(PROF_UPDATE);
     if (!transition_state.active)
@@ -432,8 +421,6 @@ static void UpdateDrawFrame(void)
     // Draw full screen rectangle in front of everything
     if (transition_state.active)
         DrawTransition();
-
-    // DrawFPS(10, 10);
 
     PROFILE_END(PROF_DRAW);
     PROFILE_BEGIN(PROF_ENDDRAW);

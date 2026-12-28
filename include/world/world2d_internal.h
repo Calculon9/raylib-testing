@@ -26,16 +26,12 @@ EntityId World2d_RegisterBody(World2d *world, Body2d *entity);
 // Scene-restore add: no quiet wake, no absent-cell refusal (see world2d_entities.c).
 EntityId World2d_AddBodyRestore(World2d *world, Body2d *object, EntityId parent_id);
 void World2d_DeregisterBody(World2d *world, EntityId object_id);
-void World2d_StickBody(World2d *world, Body2d *child, Body2d *parent);
 void World2d_SetBodyFlag(World2d *world, EntityId object_id, int flag_to_update);
 void World2d_ClearBodyFlag(World2d *world, EntityId object_id, int flag_to_update);
 // The 2D body `entity_id` of `world`, or NULL when it is not one of that world's bodies (the 2D twin of World3d_GetBody).
 Body2d *World2d_GetBody(World2d *world, EntityId entity_id);
 
 
-// Scheduled world command helpers
-void ScheduleEntityFlagSet(LArray *scheduled_events, EntityId object_id, int flag_to_set, int initial_frame_delay, int interval_frames, int run_limit);
-void ScheduleEntityFlagClear(LArray *scheduled_events, EntityId object_id, int flag_to_set, int initial_frame_delay, int interval_frames, int run_limit);
 void ScheduleEntityDeletion(LArray *scheduled_events, EntityId object_id, int flag_to_set, int initial_frame_delay, int interval_frames, int run_limit);
 void RunScheduledWorldCmds(LArray *scheduled_cmds, World2d *world);
 

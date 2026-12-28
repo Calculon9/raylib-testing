@@ -43,8 +43,10 @@ COMMON MODULE
     #define LOG_INFO(fmt, ...) LOG_EMIT_(LOG_LEVEL_INFO, LOG_USE_DEFAULT, 0.0f, fmt, ##__VA_ARGS__)
     #define LOG_INFO_LIMIT(burst, rate_per_sec, fmt, ...) LOG_EMIT_(LOG_LEVEL_INFO, burst, rate_per_sec, fmt, ##__VA_ARGS__)
 #else
-    #define LOG_INFO(fmt, ...) ((void)0)
-    #define LOG_INFO_LIMIT(burst, rate_per_sec, fmt, ...) ((void)0)
+    // Compiled out, but the arguments are still checked against the format and count as used (if (0) is removed by the
+    // compiler), so a variable kept only for a log line does not warn as unused in Release.
+    #define LOG_INFO(fmt, ...) do { if (0) { LOG_EMIT_(LOG_LEVEL_INFO, LOG_USE_DEFAULT, 0.0f, fmt, ##__VA_ARGS__); } } while (0)
+    #define LOG_INFO_LIMIT(burst, rate_per_sec, fmt, ...) do { if (0) { LOG_EMIT_(LOG_LEVEL_INFO, burst, rate_per_sec, fmt, ##__VA_ARGS__); } } while (0)
 #endif
 // Global Math Constants
 #ifndef PI

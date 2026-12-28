@@ -670,8 +670,3 @@ UIElement *GetVisualPanelRoot(void)
 {
     return visual_panel ? visual_panel->root : NULL;
 }
-
-ViewHostSystem *GetVisualPanelViewHost(void)
-{
-    return visual_panel;
-}

@@ -446,8 +446,3 @@ UIElement *GetUtilityPanelRoot(void)
 {
     return utility_panel ? utility_panel->root : NULL;
 }
-
-ViewHostSystem *GetUtilityPanelViewHost(void)
-{
-    return utility_panel;
-}

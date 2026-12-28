@@ -295,7 +295,7 @@ void PostFX_ClampFields(const PostFxField *fields, int count, void *values)
         if (field->kind == POSTFX_FIELD_NUMBER)
         {
             float *value = (float *)(base + field->offset);
-            float clamped = isfinite(*value) ? fminf(fmaxf(*value, field->minimum), field->maximum) : field->minimum;
+            float clamped = isfinite(*value) ? ClampFloat(*value, field->minimum, field->maximum) : field->minimum;
             *value = field->whole ? floorf(clamped + 0.5f) : clamped;
             if (field->power_of_two && *value > 0.0f)
             {
@@ -313,7 +313,7 @@ void PostFX_ClampFields(const PostFxField *fields, int count, void *values)
             float *rgb = (float *)(base + field->offset);
             for (int c = 0; c < 3; c++)
             {
-                rgb[c] = isfinite(rgb[c]) ? fminf(fmaxf(rgb[c], 0.0f), 1.0f) : 0.0f;
+                rgb[c] = isfinite(rgb[c]) ? ClampFloat(rgb[c], 0.0f, 1.0f) : 0.0f;
             }
         }
     }

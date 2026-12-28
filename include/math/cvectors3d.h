@@ -109,6 +109,12 @@ Vector3d Basis3d_MultiplyVector(Basis3d m, Vector3d v);
 Basis3d Basis3d_Multiply(Basis3d a, Basis3d b);
 // The transpose (the inverse of a rotation).
 Basis3d Basis3d_Transpose(Basis3d m);
+// The transpose times v: v measured along each of m's columns (v . u, v . v, v . w). For a rotation, v taken into its
+// axes, without building the transpose.
+Vector3d Basis3d_TransposeMultiplyVector(Basis3d m, Vector3d v);
+// a + b and a * s, column by column.
+Basis3d Basis3d_Sum(Basis3d a, Basis3d b);
+Basis3d Basis3d_Scale(Basis3d a, float s);
 // The inverse; false (and *out untouched) when m is singular.
 bool Basis3d_Invert(Basis3d m, Basis3d *out);
 
@@ -124,6 +130,8 @@ Quaternion3d Quaternion_Normalize(Quaternion3d q);
 Quaternion3d Quaternion_Conjugate(Quaternion3d q);
 // v rotated by the unit quaternion q.
 Vector3d Quaternion_RotateVector(Quaternion3d q, Vector3d v);
+// v rotated back by the unit quaternion q (by its inverse, the conjugate): a world direction into q's own axes.
+Vector3d Quaternion_RotateVectorInverse(Quaternion3d q, Vector3d v);
 // The rotation matrix of the unit quaternion q (columns are the rotated x, y and z axes).
 Basis3d Quaternion_ToBasis(Quaternion3d q);
 // The rotation of turns about the fixed x, y and z axes (radians: roll x, then pitch y, then yaw z; z up), and back.

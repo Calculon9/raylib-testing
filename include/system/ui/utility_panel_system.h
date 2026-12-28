@@ -10,7 +10,4 @@ void DestroyUtilityPanel(void);
 void DrawUtilityPanel(void);
 UIElement *GetUtilityPanelRoot(void);
 
-// Get the panel system instance.
-struct ViewHostSystem *GetUtilityPanelViewHost(void);
-
 #endif

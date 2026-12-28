@@ -2,7 +2,7 @@
  *
  * PROJECTILE TEMPLATE TABLE
  *
- * Data-oriented projectile templates. projectiles/*.json is read ONCE at start-up into a
+ * Data-oriented projectile templates. Every .json in projectiles/ is read ONCE at start-up into a
  * fixed-size in-memory table of ProjectileDefinition, so firing is a bounds-checked array lookup
  * with no file, string or allocation work. Index 0 is always the compiled-in bolt (so firing works
  * when the folder is missing or broken; a bolt.json overrides its values). The other templates

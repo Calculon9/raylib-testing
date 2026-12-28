@@ -135,7 +135,7 @@ void World2d_EmitStaticContact(World2d *world, Body2d *entity, ContactKind kind,
 // the wall into the legal region. The tolerance is relative to the penetration and the entity's AABB half-diagonal.
 Vector2d StaticContactPoint(const Body2d *entity, const Vector2d *vertices, size_t count, Vector2d inward, float depth)
 {
-    float extent = 0.5f * sqrtf(entity->bounds_size.x * entity->bounds_size.x + entity->bounds_size.y * entity->bounds_size.y);
+    float extent = 0.5f * VectorMagnitude_2d(entity->bounds_size);
     return FindDeepestSupportInterval(vertices, count, inward, ContactPoint_FaceTolerance(depth, extent), NULL, NULL);
 }
 

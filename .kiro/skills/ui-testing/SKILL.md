@@ -8,6 +8,7 @@ description: Run the game quietly in the background and check UI behaviour, sele
 ```powershell
 . .\tools\labquiet.ps1
 $p = @(Start-QuietGame)[-1]        # Debug build, launched behind other windows; returns the process id
+# @(Start-QuietGame -Config Release)[-1] runs the Release build (for timings; its saves are in build\Release\...)
 # ... checks ...
 Get-Process raylib-game -ErrorAction SilentlyContinue | Stop-Process
 ```

@@ -481,7 +481,7 @@ static float SolveFriction(World3d *w, Contact3d *k, const World3dContactRows *r
 {
     float speed = RowSpeed(w, k, rows, r);
     float limit = k->friction * k->lambda_n;
-    float total = fminf(fmaxf(*lambda - (speed * mass), -limit), limit);
+    float total = ClampFloat(*lambda - (speed * mass), -limit, limit);
     float delta = total - *lambda;
     *lambda = total;
     ApplyRowImpulse(w, k, rows, r, delta);

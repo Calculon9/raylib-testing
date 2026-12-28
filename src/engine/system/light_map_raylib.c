@@ -160,7 +160,7 @@ void LightMap_AddMask(const Vector2d *points, int count, float brightness)
         return;
     }
     // The brightness at the map's half scale (1 -> 128, 2 -> 255), kept within what the map can store.
-    float level = isfinite(brightness) ? fminf(fmaxf(brightness * LIGHT_MAP_SCALE * 255.0f, 0.0f), 255.0f) : 128.0f;
+    float level = isfinite(brightness) ? ClampFloat(brightness * LIGHT_MAP_SCALE * 255.0f, 0.0f, 255.0f) : 128.0f;
     s_masks[s_mask_count++] =
         (LightMapMask){.first = s_mask_point_count, .count = count, .level = (unsigned char)(level + 0.5f)};
     for (int i = 0; i < count; i++)

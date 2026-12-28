@@ -1472,9 +1472,10 @@ static bool FrameTest_SolidAt(const Body3d *body, const MatterGrid *grid, Vector
     const Basis3d axes = Quaternion_ToBasis(body->orientation);
     const Vector3d from_body = VectorDiff_3d(point, body->position);
     const float s = grid->cell_size;
-    const int x = (int)floorf((VectorDot_3d(from_body, axes.basis_u) - grid->origin.x) / s);
-    const int y = (int)floorf((VectorDot_3d(from_body, axes.basis_v) - grid->origin.y) / s);
-    const int z = (int)floorf((VectorDot_3d(from_body, axes.basis_w) - grid->origin.z) / s);
+    const Vector3d in_body = Basis3d_TransposeMultiplyVector(axes, from_body);
+    const int x = (int)floorf((in_body.x - grid->origin.x) / s);
+    const int y = (int)floorf((in_body.y - grid->origin.y) / s);
+    const int z = (int)floorf((in_body.z - grid->origin.z) / s);
     return MatterGrid_IsSolid(grid, x, y, z);
 }
 
@@ -1491,9 +1492,7 @@ static bool FrameTest_SolidNear(const Body3d *body, const MatterGrid *grid, Vect
         const float su = (corner & 1) ? reach : -reach;
         const float sv = (corner & 2) ? reach : -reach;
         const float sw = (corner & 4) ? reach : -reach;
-        const Vector3d moved = VectorSum_3d(point, VectorSum_3d(VectorScale_3d(axes.basis_u, su),
-                                                                 VectorSum_3d(VectorScale_3d(axes.basis_v, sv),
-                                                                              VectorScale_3d(axes.basis_w, sw))));
+        const Vector3d moved = VectorSum_3d(point, Basis3d_MultiplyVector(axes, (Vector3d){su, sv, sw}));
         if (FrameTest_SolidAt(body, grid, moved))
         {
             return true;

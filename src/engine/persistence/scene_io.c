@@ -689,7 +689,7 @@ static void SceneIO_RunSelfCheck(void)
         SceneLoadStats stats = SceneLoad_GetLastStats();
         if (!loaded.ok)
         {
-            snprintf(verdict, sizeof verdict, "Self-check FAIL: load: %s", loaded.message);
+            snprintf(verdict, sizeof verdict, "Self-check FAIL: load: %.*s", (int)sizeof verdict - 24, loaded.message);
         }
         else if (!SceneIO_SaveToMemory(&second))
         {

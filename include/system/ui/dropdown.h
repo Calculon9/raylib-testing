@@ -35,12 +35,6 @@ void Dropdown_MarkButton(UIElement *button);
 // dropdown button toggles it), without a pick.
 void Dropdown_Open(const DropdownDesc *desc);
 
-// Close the list without a pick (on_cancel runs). Nothing happens when it is closed.
-void Dropdown_Cancel(void);
-
-// True while the list is open.
-bool Dropdown_IsOpen(void);
-
 // True while the list is open and `pixel` is over it (input there belongs to the UI).
 bool Dropdown_ContainsPixel(Vector2d pixel);
 

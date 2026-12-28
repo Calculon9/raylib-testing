@@ -28,7 +28,6 @@ void UpdateFrameCounter(FrameCounter *fc) {
     fc->frame_count_this_second++;
 
     if (fc->timer >= 1.0) {
-        //printf("FPS: %d\n", fc->frame_count_this_second);
         fc->frame_count_this_second = 0;
         fc->timer = 0.0;
     }
@@ -37,9 +36,7 @@ void UpdateFrameCounter(FrameCounter *fc) {
 
 FrameCounter InitFrameCounter()
 {
-    // TODO: Initialize GAMEPLAY screen variables here!
     FrameCounter fc = {0};
-    //frameTimes = NEW_QUEUE(32, double); // Queue to hold timestamps of previous frames
     fc.last_time = GetPreciseTime();
 
     return fc;
@@ -61,8 +58,3 @@ size_t GetCurrentMemoryAllocated()
     return CurrBytesAllocated();
 }
 
-// void Concatenate(char *dest, size_t dest_size, const char *src) {
-//     // This finds the current end of the string and appends src
-//     // while ensuring we never exceed dest_size.
-//     snprintf(dest + strlen(dest), dest_size - strlen(dest), "%s", src);
-// }

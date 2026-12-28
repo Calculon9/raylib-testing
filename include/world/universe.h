@@ -239,11 +239,6 @@ EntityId Universe_GetWorldIdByIndex(const Universe *u, int index);
 // Display ordinal only: nested array index of `world_id`, or -1 for the root, unknown or invalid ids. Never use as identity.
 int Universe_GetWorldIndexById(const Universe *u, EntityId world_id);
 
-// --- Camera control ---
-// void Universe_ZoomCamera(Universe *u, float factor);
-// void Universe_PanCamera(Universe *u, Vector2d delta);
-// void Universe_RotateCamera(Universe *u, float angle_delta);
-
 // --- Accessors ---
 int Universe_GetWorldCount(const Universe *u);
 // Resolves a nested world loop index (0..world_count-1), else NULL. Use only for loops inside one function;

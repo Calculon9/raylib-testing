@@ -73,7 +73,7 @@ static float ResolveAxisExtent(AxisSizeMode mode, float authored_dimension,
         return fmaxf(0.0f, parent_extent);
     case AXIS_HUG:
         if (authored_dimension > 0.0f) // > 0 == MAX cap
-            return fminf(fmaxf(0.0f, measured_content), authored_dimension);
+            return ClampFloat(0.0f, measured_content, authored_dimension);
         return fmaxf(0.0f, measured_content); // uncapped
     case AXIS_FIXED:
     default:
@@ -330,7 +330,7 @@ static Vector2d MeasureLeafLabelContent(const UIElement *element)
 }
 
 // NOTE: stacked is now the default field layout, so this pass only serves the rows that opt out with
-// field-layout="inline" (today the single State Manager Relation row). It is kept, not removed, for that case.
+// field-layout="inline" (no shipped markup uses it today). It is kept as part of the markup syntax.
 // Give every text-field row directly under `parent` one shared label column, sized to the
 // longest label among those rows (the "longest label" rule of style v2), so no label is
 // truncated and every input starts at the same x within a section.
@@ -609,10 +609,6 @@ static Vector2d MeasureElementContent(UIElement *element, float parent_content_w
     {
         measured = MeasureWrapContent(element, content_width, content_height, true);
     }
-    // else if (element->child_spacing.flow == FLOW_STACKED_SMART_WRAP)
-    // {
-    //     Implement a "Claimed Space" system where you have allocated, claimed & unclaimed. If there's unclaimed space then another element can go there (if it fits).
-    // }
     else if (child_count > 1 && element->child_spacing.flow == FLOW_INLINE)
     {
         measured.x += gap_x * (child_count - 1);
@@ -1220,34 +1216,6 @@ UIElement *GetLastChild(UIElement *e)
     return next_child;
 }
 
-UIElement *GetPreviousSibling(UIElement *e)
-{
-    if (!e)
-    {
-        return NULL;
-    }
-    UIElement *p = e->parent;
-    if (!p)
-    {
-        return NULL;
-    }
-
-    UIElement *prev_child = p->first_child;
-    UIElement *next_child = prev_child;
-    while (next_child && next_child != e)
-    {
-        prev_child = next_child;
-        next_child = next_child->next_sibling;
-    }
-
-    if (next_child != e)
-    {
-        return NULL;
-    }
-
-    return prev_child;
-}
-
 // Resolve boxes and distribute children after the subtree has been measured.
 // This needs to be called BEFORE the child's box is resolved, so that the child can use the parent's child_spacing to determine its position
 // Purpose: Distribute the children of a parent container according to its configured spacing rules. This function modifies the parent_offset of each child based on the parent's child_spacing settings.
@@ -1657,7 +1625,7 @@ void UIElement_RefreshBinding(UIElement *e, const UIPalette *palette)
             // count and show the OFF fill (a click sets everything ON). snprintf truncates safely
             // if the label is long.
             snprintf(e->data.button.display_text.string, sizeof(e->data.button.display_text.string),
-                     "%s: %d/%d", e->data.button.text.string,
+                     "%.*s: %d/%d", (int)sizeof(e->data.button.display_text.string) - 16, e->data.button.text.string,
                      BIND_TOGGLE_ON(value.as.i), BIND_TOGGLE_TOTAL(value.as.i));
             // MIXED uses the inactive pair (OFF fill + light ink).
             UIElement_ApplyRoleColours(e, palette, UI_ROLE_INACTIVE);
@@ -1709,8 +1677,6 @@ UIBox ResolveElementBox(UIElement *element, UIBox parent_box)
 
     UIBox box;
     box.coords = parent_box.coords; // Start at parent origin
-    float p_mid_x = parent_box.dimensions.x / 2;
-    float p_mid_y = parent_box.dimensions.y / 2;
 
     // Calculate the available content area inside the parent
     float content_area_w = parent_box.dimensions.x;

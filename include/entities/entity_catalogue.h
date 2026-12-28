@@ -3,7 +3,7 @@
 ENTITY CATALOGUE MODULE
 *
 A data-driven catalogue of spawnable entity prefabs. At boot the module enumerates the
-prefabs/*.json files once and parses each into a flat array of {prefab id, creation params}
+prefab .json files (prefabs/) once and parses each into a flat array of {prefab id, creation params}
 entries. It is the single source of truth for "which prefabs can be spawned": the active-prefab
 selecter clamps against Catalogue_Count(), the spawn tool copies a Catalogue_GetParams() entry,
 and the detail strip reports the active entry's details. The catalogue is additive — it does NOT

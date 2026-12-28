@@ -122,10 +122,17 @@ float VectorRadians_2d(Vector2d vector);
 Vector2d VectorComponents_2d(float magnitude, float radians);
 Vector3d VectorSumArray_3d(Vector3d *array, size_t count);
 Vector2d VectorMultiply_2d(Vector2d a, Vector2d b);
-// Matrix3x3 VectorTransform_Scale_Rotate_2d(Vector2d origin, float scale_u, float scale_v, float radians_u, float radians_v);
+// The point a fraction t of the way from a to b (t 0 gives a, 1 gives b; outside 0 .. 1 it carries on along the line).
+static inline Vector2d VectorLerp_2d(Vector2d a, Vector2d b, float t)
+{
+    return (Vector2d){a.x + ((b.x - a.x) * t), a.y + ((b.y - a.y) * t)};
+}
 
 Matrix3x3 MatrixMultiply_3x3_3x3(Matrix3x3 A, Matrix3x3 B);
 Matrix3x3 MatrixInvert_3x3(Matrix3x3 M);
+// `matrix` (a world-to-pixel matrix) raised by `height` along `up_column` (the pixel step of one unit up, Vector3d with
+// the homogeneous w in z; zero under a flat camera): points on the ground then land where points `height` up would.
+Matrix3x3 MatrixRaise_3x3(Matrix3x3 matrix, Vector3d up_column, float height);
 // Transform a point by a 3x3 matrix. An affine matrix (bottom row 0, 0, k) behaves exactly as it
 // always has: the result is just the first two rows. A PROJECTIVE matrix (a non-zero bottom row
 // entry under the x or y column, e.g. a perspective ground camera) also divides by the homogeneous
@@ -141,9 +148,5 @@ bool MatrixIsProjective(Matrix3x3 A);
 // measured in camera-distance units: > 0 in front of the camera, <= 0 on or behind it.
 float MatrixW_3x3_Vector2d(Matrix3x3 A, Vector2d v);
 Matrix2x2 MatrixMultiply_2x2_2x2(Matrix2x2 A, Matrix2x2 B);
-// Matrix3x3 FrameTransform_2d(Frame2d source, Frame2d destination);
-// Matrix3x3 FrameChainTransform_2d(Frame2d source, Frame2d middle, Frame2d destination);
-// Vector2d BasisTransform_2d_Scale(Basis2d source, Basis2d destination);
-//bool IsPointInPolygon(Vector2d point, Vector2d *vertices, Vector2d vertice_offset, int vertice_count);
 #endif
 
