@@ -4,7 +4,7 @@
 #include "entities/entity_flags.h"
 #include "entities/entity_factory.h"
 #include "system/systems.h"
-#include "physics/body3d.h" // Body3dParams (CMD_CREATE_BODY3D)
+#include "physics/body3d.h" // The 3D body types the 3D commands carry
 #include "entities/entity_catalogue.h" // CATALOGUE_PREFAB_ID_MAX (CMD_SPAWN_BODY_PREFAB)
 
 typedef enum
@@ -20,7 +20,6 @@ typedef enum
     CMD_ADD_CELL = 9,
     CMD_DELETE_CELL = 10,
     CMD_REPARENT_WORLD = 11, // Move a world (and its subtree) under another world or the root (drag to nest / un-nest)
-    CMD_CREATE_BODY3D = 12,  // Add a body to a 3D world (CreateBody3dCommand)
     CMD_MOVE_BODY3D = 13,    // Place a 3D body and set its motion (MoveBody3dCommand). Deleting one is CMD_DELETE_ENTITY.
     CMD_SPAWN_BODY_PREFAB = 14, // Stand a catalogue body prefab on the floor of a 3D world (SpawnBodyPrefabCommand)
     
@@ -118,12 +117,7 @@ typedef struct
     Matrix3x3 world_to_root;
 } ReparentWorldCommand;
 
-// Payload for CMD_CREATE_BODY3D: a new body (made by Body3d_Make at drain time) in the 3D world `world_id`.
-typedef struct
-{
-    EntityId world_id;
-    Body3dParams params;
-} CreateBody3dCommand;
+
 
 // Payload for CMD_MOVE_BODY3D: place a 3D body (by id, resolved at drain time) and set its motion; it is woken.
 typedef struct
@@ -148,7 +142,6 @@ typedef struct
     CommandType type;
     union
     {
-        CreateBody3dCommand create_body3d; // CMD_CREATE_BODY3D
         MoveBody3dCommand move_body3d;     // CMD_MOVE_BODY3D
         SpawnBodyPrefabCommand spawn_body_prefab; // CMD_SPAWN_BODY_PREFAB
         EntityCreateParams create_entity;

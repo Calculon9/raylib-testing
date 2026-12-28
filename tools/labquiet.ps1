@@ -63,9 +63,10 @@ function Get-QuietOffset([IntPtr]$handle) {
 }
 
 # Start a test instance without taking focus: launched minimised (so it never activates), then shown without activation
-# and sent to the bottom of the window order, behind everything. Returns the process id.
-function Start-QuietGame {
-    $exe = Join-Path $script:QuietRoot "build\Debug\raylib-game\raylib-game.exe"
+# and sent to the bottom of the window order, behind everything. Returns the process id. -Config Release runs the Release
+# build instead of the Debug one (its saves folder is build\Release\raylib-game\saves).
+function Start-QuietGame([ValidateSet("Debug", "Release")][string]$Config = "Debug") {
+    $exe = Join-Path $script:QuietRoot "build\$Config\raylib-game\raylib-game.exe"
     $log = Join-Path $script:QuietRoot "build\quiet_log.txt"
     $err = Join-Path $script:QuietRoot "build\quiet_err.txt"
     $foreground = [QuietHost]::GetForegroundWindow()     # The window the user has, to give the foreground back to

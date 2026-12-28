@@ -55,7 +55,6 @@ static bool EnqueueCommand(CommandType type, const void *payload, size_t payload
     case CMD_ADD_CELL:
     case CMD_DELETE_CELL:
     case CMD_REPARENT_WORLD:
-    case CMD_CREATE_BODY3D:
     case CMD_MOVE_BODY3D:
     case CMD_SPAWN_BODY_PREFAB:
         Undo_NoteEdit();
@@ -519,23 +518,7 @@ static void Exec_CreateEntity(const Command *c)
     }
 }
 
-// Add a body to a 3D world: made from its params here, at the drain, so a world deleted in between drops it.
-static void Exec_CreateBody3d(const Command *c)
-{
-    const CreateBody3dCommand *create = &c->data.create_body3d;
-    World3d *world = Universe_GetWorld3dById(&G_Universe, create->world_id);
-    Body3d body;
-    if (!world || !Body3d_Make(&create->params, &body))
-    {
-        LOG_WARN("CMD_CREATE_BODY3D dropped: world %d is not a 3D world, or the body is invalid.\n", create->world_id);
-        return;
-    }
-    EntityId id = World3d_SpawnBody(world, &body);
-    if (id == INVALID_ENTITY_ID)
-    {
-        LOG_WARN("CMD_CREATE_BODY3D dropped: world %d could not take the body.\n", create->world_id);
-    }
-}
+
 
 // Place a 3D body and set its motion, waking it (what rested on it wakes through the solver's wake rules).
 static void Exec_MoveBody3d(const Command *c)
@@ -950,7 +933,6 @@ static void ExecuteCommandInternal(Command *c)
     {
     case CMD_CREATE_ENTITY:    Exec_CreateEntity(c); break;
     case CMD_DELETE_ENTITY:    Exec_DeleteEntity(c); break;
-    case CMD_CREATE_BODY3D:    Exec_CreateBody3d(c); break;
     case CMD_MOVE_BODY3D:      Exec_MoveBody3d(c); break;
     case CMD_SPAWN_BODY_PREFAB: Exec_SpawnBodyPrefab(c); break;
     case CMD_ADD_CELL:
