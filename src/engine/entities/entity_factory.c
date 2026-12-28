@@ -324,8 +324,8 @@ bool EntityFactory_Body3dParamsOf(const Body2d *entity, Vector2d ground_point, B
         // Every (count / corners)-th vertex, so a 32-sided circle becomes an even 16-sided one.
         const Vector2d p = *(const Vector2d *)LArray_Get((LArray *)outline, (int)(((long)i * count) / corners));
         params.hull_points[i] = p;
-        low = (Vector2d){fminf(low.x, p.x), fminf(low.y, p.y)};
-        high = (Vector2d){fmaxf(high.x, p.x), fmaxf(high.y, p.y)};
+        low = VectorMin_2d(low, p);
+        high = VectorMax_2d(high, p);
     }
     params.hull_count = corners;
     const Vector2d extent = VectorDiff_2d(high, low);
@@ -449,8 +449,8 @@ Body2d *EntityFactory_EntityOfBody3d(const Body3d *body, Vector2d anchor, Extrus
     for (int i = 0; i < physics.hitbox.count; i++)
     {
         const Vector2d p = physics.hitbox.vertices[i];
-        low = (Vector2d){fminf(low.x, p.x), fminf(low.y, p.y)};
-        high = (Vector2d){fmaxf(high.x, p.x), fmaxf(high.y, p.y)};
+        low = VectorMin_2d(low, p);
+        high = VectorMax_2d(high, p);
     }
     physics.width = high.x - low.x;
     physics.height = high.y - low.y;

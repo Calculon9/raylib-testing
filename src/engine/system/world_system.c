@@ -1247,8 +1247,8 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
     // the outline it is drawn with, not on the ground under its footprint, which is somewhere else on screen.
     const Vector2d pixel_a = ctx->pointer_state.initial_pos;
     const Vector2d pixel_b = ctx->pointer_state.current_pos;
-    const Vector2d pixel_low = {fminf(pixel_a.x, pixel_b.x), fminf(pixel_a.y, pixel_b.y)};
-    const Vector2d pixel_high = {fmaxf(pixel_a.x, pixel_b.x), fmaxf(pixel_a.y, pixel_b.y)};
+    const Vector2d pixel_low = VectorMin_2d(pixel_a, pixel_b);
+    const Vector2d pixel_high = VectorMax_2d(pixel_a, pixel_b);
     const Vector2d pixel_corners[4] = {pixel_low, {pixel_high.x, pixel_low.y}, pixel_high, {pixel_low.x, pixel_high.y}};
     EntityId inner_id = INVALID_ENTITY_ID;
     int inner_depth = 1; // Nested worlds are depth 1 or more; a broken chain (-1) never wins.

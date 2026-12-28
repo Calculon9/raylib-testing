@@ -475,7 +475,7 @@ static bool ArrowPlane(const World *world, Vector2d pixel, Vector3d axis, Vector
         return false;
     }
     const Vector3d d = VectorNormalize_3d(ray.direction);
-    const Vector3d n = VectorDiff_3d(d, VectorScale_3d(axis, VectorDot_3d(d, axis)));
+    const Vector3d n = VectorReject_3d(d, axis);
     if (VectorMagnitude_3d(n) < 1e-3f)
     {
         return false;
@@ -556,8 +556,8 @@ static bool TargetBounds(const GizmoTarget *target, Vector3d *out_low, Vector3d 
         Vector3d high = corners[0];
         for (int i = 1; i < 8; i++)
         {
-            low = (Vector3d){fminf(low.x, corners[i].x), fminf(low.y, corners[i].y), fminf(low.z, corners[i].z)};
-            high = (Vector3d){fmaxf(high.x, corners[i].x), fmaxf(high.y, corners[i].y), fmaxf(high.z, corners[i].z)};
+            low = VectorMin_3d(low, corners[i]);
+            high = VectorMax_3d(high, corners[i]);
         }
         *out_low = low;
         *out_high = high;

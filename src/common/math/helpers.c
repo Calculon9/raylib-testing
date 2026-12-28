@@ -21,3 +21,9 @@ float ClampFloat(float value, float min_value, float max_value)
 {
     return fminf(fmaxf(value, min_value), max_value);
 }
+
+// `value` kept within min_value .. max_value (min_value wins should the range be empty).
+int ClampInt(int value, int min_value, int max_value)
+{
+    return (value > max_value) ? ((max_value < min_value) ? min_value : max_value) : ((value < min_value) ? min_value : value);
+}

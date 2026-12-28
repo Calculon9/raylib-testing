@@ -122,6 +122,16 @@ float VectorRadians_2d(Vector2d vector);
 Vector2d VectorComponents_2d(float magnitude, float radians);
 Vector3d VectorSumArray_3d(Vector3d *array, size_t count);
 Vector2d VectorMultiply_2d(Vector2d a, Vector2d b);
+// The smaller of a and b on each axis (with VectorMax_2d, the corners of a box round points).
+static inline Vector2d VectorMin_2d(Vector2d a, Vector2d b)
+{
+    return (Vector2d){fminf(a.x, b.x), fminf(a.y, b.y)};
+}
+// The larger of a and b on each axis.
+static inline Vector2d VectorMax_2d(Vector2d a, Vector2d b)
+{
+    return (Vector2d){fmaxf(a.x, b.x), fmaxf(a.y, b.y)};
+}
 // The point a fraction t of the way from a to b (t 0 gives a, 1 gives b; outside 0 .. 1 it carries on along the line).
 static inline Vector2d VectorLerp_2d(Vector2d a, Vector2d b, float t)
 {

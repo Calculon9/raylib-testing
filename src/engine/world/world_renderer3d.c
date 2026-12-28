@@ -1504,8 +1504,8 @@ static void BodyWorldBounds3d(const Body3d *body, Vector3d *out_min, Vector3d *o
         }
         for (int i = 0; i < count; i++)
         {
-            min = (Vector3d){fminf(min.x, corners[i].x), fminf(min.y, corners[i].y), fminf(min.z, corners[i].z)};
-            max = (Vector3d){fmaxf(max.x, corners[i].x), fmaxf(max.y, corners[i].y), fmaxf(max.z, corners[i].z)};
+            min = VectorMin_3d(min, corners[i]);
+            max = VectorMax_3d(max, corners[i]);
         }
     }
     *out_min = min;

@@ -1041,7 +1041,7 @@ bool World3d_SetGravityX(World3d *world, float gravity_x)
 }
 int World3d_ClampLayers(int layers)
 {
-    return layers < 1 ? 1 : (layers > WORLD3D_LAYERS_MAX ? WORLD3D_LAYERS_MAX : layers);
+    return ClampInt(layers, 1, WORLD3D_LAYERS_MAX);
 }
 bool World3d_SetLayers(World3d *world, int layers)
 {

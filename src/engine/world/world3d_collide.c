@@ -1557,7 +1557,7 @@ static bool KeepSphereOffClosedFaces(const Polyhedron *solid, uint64_t closed, V
         if ((closed & (1ull << f)) && along > 0.0f &&
             fabsf(VectorDot_3d(solid->face_normal[f], point) - solid->face_offset[f]) <= 1e-4f)
         {
-            n = VectorDiff_3d(n, VectorScale_3d(solid->face_normal[f], along));
+            n = VectorReject_3d(n, solid->face_normal[f]);
         }
     }
     const float length = VectorMagnitude_3d(n);

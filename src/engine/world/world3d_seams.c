@@ -22,6 +22,7 @@ So a long wall panel against two short ones is closed, and a face with a gap bes
 *
 **********************************************************************************************/
 #include "world/world3d_internal.h"
+#include "math/geometry.h" // Polygon_SignedArea, Polygon_ClipHalfPlane (a face's leftover as it is cut)
 
 // Two faces lie against each other when their planes are this close (world-local units) and their normals opposite to
 // within about half a degree. Cell snapping (the transform tool) puts them exactly together.
@@ -62,41 +63,13 @@ static uint64_t LayoutKey(const World3d *w)
     return key;
 }
 
-// Twice the signed area of a 2D polygon (positive counter-clockwise).
-static float PolygonArea2(const Vector2d *p, int n)
-{
-    float sum = 0.0f;
-    for (int i = 0; i < n; i++)
-    {
-        const Vector2d a = p[i];
-        const Vector2d b = p[(i + 1) % n];
-        sum += (a.x * b.y) - (b.x * a.y);
-    }
-    return sum;
-}
-
-// Clip convex polygon `in` to the left of the line a -> b (Sutherland-Hodgman, one plane); returns the corner count.
+// Clip convex polygon `in` to the left of the line a -> b (the inside of a counter-clockwise polygon's edge a -> b);
+// returns the corner count.
 static int ClipLeft(const Vector2d *in, int n, Vector2d a, Vector2d b, Vector2d *out)
 {
     const Vector2d edge = VectorDiff_2d(b, a);
-    int count = 0;
-    for (int i = 0; i < n && count < SEAM_MAX_POLYGON - 1; i++)
-    {
-        const Vector2d p = in[i];
-        const Vector2d q = in[(i + 1) % n];
-        const float sp = (edge.x * (p.y - a.y)) - (edge.y * (p.x - a.x)); // > 0: left of the line
-        const float sq = (edge.x * (q.y - a.y)) - (edge.y * (q.x - a.x));
-        if (sp >= 0.0f)
-        {
-            out[count++] = p;
-        }
-        if ((sp >= 0.0f) != (sq >= 0.0f))
-        {
-            const float t = sp / (sp - sq);
-            out[count++] = VectorLerp_2d(p, q, t);
-        }
-    }
-    return count;
+    const Vector2d normal = {-edge.y, edge.x}; // Points left of a -> b
+    return Polygon_ClipHalfPlane(in, n, normal, -((normal.x * a.x) + (normal.y * a.y)), out, SEAM_MAX_POLYGON);
 }
 
 // One face that may cover another, in the covered face's plane (counter-clockwise there).
@@ -116,7 +89,7 @@ static bool Covered(const Vector2d *poly, int n, const SeamCover *covers, int fi
     }
     // Nothing left of any size: no area, or a strip thinner than the plane tolerance (its area over its longest side),
     // such as the lip a tile raised by a fraction of a millimetre leaves along its neighbour.
-    const float area = fabsf(PolygonArea2(poly, n)) * 0.5f;
+    const float area = fabsf(Polygon_SignedArea(poly, n));
     float longest = 0.0f;
     for (int i = 0; i < n; i++)
     {

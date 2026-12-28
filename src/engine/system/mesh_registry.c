@@ -820,8 +820,8 @@ static bool LoadObj(const char *path, MeshRecord *out)
     for (int i = 1; i < reader.vertices.count; i++)
     {
         Vector3d p = vertices[i].position;
-        low = (Vector3d){fminf(low.x, p.x), fminf(low.y, p.y), fminf(low.z, p.z)};
-        high = (Vector3d){fmaxf(high.x, p.x), fmaxf(high.y, p.y), fmaxf(high.z, p.z)};
+        low = VectorMin_3d(low, p);
+        high = VectorMax_3d(high, p);
     }
     *out = (MeshRecord){.vertices = reader.vertices,
                         .parts = reader.parts,
