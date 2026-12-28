@@ -175,6 +175,14 @@ void MatterBody3d_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip,
     {
         return;
     }
+    // One material (debris is nearly always): every cell is that substance, so the nearest-cell search below would only
+    // find it again (MatterPalette_Substance gives entry 1 for any material then).
+    if (matter->palette.count <= 1)
+    {
+        *out_grip = matter->palette.entries[0].grip;
+        *out_bounce = matter->palette.entries[0].bounce;
+        return;
+    }
     // The point in the body's axes, where its cells are.
     const Vector3d local = Quaternion_RotateVector(Quaternion_Conjugate(body->orientation), VectorDiff_3d(point, body->position));
     const Substance *touched = MatterBreak_StruckSubstance(grid, &matter->palette, local);
