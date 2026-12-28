@@ -481,7 +481,7 @@ void World2d_Update(World2d *world, float delta_time)
                 for (int n = m + 1; n < cell_occ; n++)
                 {
                     World2d_DetectPair(world, ids[m], ids[n], cell_i,
-                                        resolved_collisions, scheduled_world_cmds);
+                                        resolved_collisions);
                 }
             }
         }

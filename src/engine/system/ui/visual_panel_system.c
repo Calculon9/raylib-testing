@@ -51,14 +51,16 @@ static ViewHostSystem *visual_panel = NULL;
 // CAMERA tab
 // ----------------------------------------------------------------------------------------
 
-// Keys carried by the cam.* bindings. The first four are editable numbers; the rest are read-only text.
+// Keys carried by the cam.* bindings. The first four are editable numbers; focus and eye are read-only vectors; the
+// rest are read-only text.
 typedef enum VisualCameraField
 {
     VISUAL_CAM_ZOOM,       // rw float: camera zoom (view units per world unit)
     VISUAL_CAM_YAW,        // rw float: camera rotation in degrees
     VISUAL_CAM_TILT,       // rw float: tilt in degrees (0 = flat top-down)
     VISUAL_CAM_DISTANCE,   // rw float: camera distance from the focus, in view units
-    VISUAL_CAM_FOCUS,      // ro text: focus point in universe units
+    VISUAL_CAM_FOCUS,      // ro vector3: the point looked at (x, y, and its height), in universe units
+    VISUAL_CAM_EYE,        // ro vector3: where the view is taken from, in universe units
     VISUAL_CAM_MODE,       // ro text: FLAT or PERSPECTIVE
     VISUAL_CAM_HORIZON,    // ro text: where the horizon falls on screen
     VISUAL_CAM_FAR,        // ro text: far culling limit in view units
@@ -77,18 +79,18 @@ static UIElement *visual_camera_view = NULL;                // The CAMERA view (
 static void Visual_HandleCameraFlatClick(UIElement *chip)
 {
     (void)chip;
-    Controller_SetTilt(GetUniverseCameraController(), 0.0f);
+    OrbitController_SetTilt(GetUniverseOrbitCameraController(), 0.0f);
 }
 
 static void Visual_HandleCameraResetClick(UIElement *chip)
 {
     (void)chip;
-    CameraController *ctrl = GetUniverseCameraController();
-    Controller_FollowTarget(ctrl, ZERO_VECTOR_2D);
-    Controller_SetZoom(ctrl, 1.0f);
-    Controller_SetRotation(ctrl, 0.0f);
-    Controller_SetDistance(ctrl, CAMERA_DEFAULT_DISTANCE);
-    Controller_SetTilt(ctrl, 0.0f);
+    OrbitCameraController *ctrl = GetUniverseOrbitCameraController();
+    OrbitController_FollowTarget(ctrl, ZERO_VECTOR_2D);
+    OrbitController_SetZoom(ctrl, 1.0f);
+    OrbitController_SetRotation(ctrl, 0.0f);
+    OrbitController_SetDistance(ctrl, CAMERA_DEFAULT_DISTANCE);
+    OrbitController_SetTilt(ctrl, 0.0f);
 }
 
 // The 3D chip was clicked: switch between the 2D view and the 3D view (the same camera, simulation and editing; only how
@@ -96,7 +98,7 @@ static void Visual_HandleCameraResetClick(UIElement *chip)
 static void Visual_HandleCamera3dClick(UIElement *chip)
 {
     (void)chip;
-    CameraController *ctrl = GetUniverseCameraController();
+    OrbitCameraController *ctrl = GetUniverseOrbitCameraController();
     if (ctrl && ctrl->camera)
     {
         ctrl->camera->view_3d = !ctrl->camera->view_3d;
@@ -107,7 +109,7 @@ static void Visual_HandleCamera3dClick(UIElement *chip)
 static BindingValue Visual_QueryCamera3d(int key)
 {
     (void)key;
-    const CameraController *ctrl = GetUniverseCameraController();
+    const OrbitCameraController *ctrl = GetUniverseOrbitCameraController();
     bool on = ctrl && ctrl->camera && ctrl->camera->view_3d;
     return (BindingValue){ .type = BIND_INT, .as.i = on ? 1 : 0 };
 }
@@ -116,7 +118,7 @@ static BindingValue Visual_QueryCamera3d(int key)
 // return the text Visual_RefreshCamera last formatted.
 static BindingValue Visual_QueryCamera(int key)
 {
-    const CameraController *ctrl = GetUniverseCameraController();
+    const OrbitCameraController *ctrl = GetUniverseOrbitCameraController();
     const Camera2d *camera = ctrl ? ctrl->camera : NULL;
     if (!camera)
     {
@@ -133,6 +135,12 @@ static BindingValue Visual_QueryCamera(int key)
     case VISUAL_CAM_DISTANCE:
         return (BindingValue){ .type = BIND_FLOAT,
                                .as.f = camera->distance > 0.0f ? camera->distance : CAMERA_DEFAULT_DISTANCE };
+    case VISUAL_CAM_FOCUS:
+        return (BindingValue){ .type = BIND_VECTOR3D,
+                               .as.v3 = {camera->source_focus_coords.x, camera->source_focus_coords.y,
+                                         camera->focus_height} };
+    case VISUAL_CAM_EYE:
+        return (BindingValue){ .type = BIND_VECTOR3D, .as.v3 = Camera_EyePosition(camera) };
     default:
         return (BindingValue){ .type = BIND_STRING, .as.s = visual_camera_text[key] };
     }
@@ -142,7 +150,7 @@ static BindingValue Visual_QueryCamera(int key)
 // rebuilds the matrices). A non-number reverts the field.
 static bool Visual_WriteCamera(int key, BindingValue value)
 {
-    CameraController *ctrl = GetUniverseCameraController();
+    OrbitCameraController *ctrl = GetUniverseOrbitCameraController();
     if (!ctrl || !ctrl->camera || value.type != BIND_FLOAT || !isfinite(value.as.f))
     {
         return false;
@@ -154,16 +162,16 @@ static bool Visual_WriteCamera(int key, BindingValue value)
         {
             return false;
         }
-        Controller_SetZoom(ctrl, value.as.f);
+        OrbitController_SetZoom(ctrl, value.as.f);
         return true;
     case VISUAL_CAM_YAW:
-        Controller_SetRotation(ctrl, value.as.f / DEGREES_PER_RADIAN);
+        OrbitController_SetRotation(ctrl, value.as.f / DEGREES_PER_RADIAN);
         return true;
     case VISUAL_CAM_TILT:
-        Controller_SetTilt(ctrl, value.as.f / DEGREES_PER_RADIAN);
+        OrbitController_SetTilt(ctrl, value.as.f / DEGREES_PER_RADIAN);
         return true;
     case VISUAL_CAM_DISTANCE:
-        Controller_SetDistance(ctrl, value.as.f);
+        OrbitController_SetDistance(ctrl, value.as.f);
         return true;
     default:
         return false;
@@ -174,7 +182,7 @@ static bool Visual_WriteCamera(int key, BindingValue value)
 // per-frame cost is a handful of snprintf calls and one matrix inversion.
 static void Visual_RefreshCamera(void)
 {
-    const CameraController *ctrl = GetUniverseCameraController();
+    const OrbitCameraController *ctrl = GetUniverseOrbitCameraController();
     const Camera2d *camera = ctrl ? ctrl->camera : NULL;
     if (!camera || !UIElement_IsEnabled(visual_camera_view))
     {
@@ -184,8 +192,6 @@ static void Visual_RefreshCamera(void)
     float distance = camera->distance > 0.0f ? camera->distance : CAMERA_DEFAULT_DISTANCE;
     bool tilted = camera->tilt > CAMERA_TILT_EPSILON;
 
-    snprintf(t[VISUAL_CAM_FOCUS], 48, "%.2f, %.2f", (double)camera->source_focus_coords.x,
-             (double)camera->source_focus_coords.y);
     snprintf(t[VISUAL_CAM_MODE], 48, "%s", tilted ? "PERSPECTIVE" : "FLAT");
 
     // Horizon: in view space it sits -d / tan(tilt) above the focus, which is the viewport centre. Report
@@ -501,19 +507,20 @@ static void Visual_RefreshRestartNote(void)
 static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderContext *ctx)
 {
     (void)ctx;
-    static const struct { const char *name; VisualCameraField key; bool writable; } camera_sources[] = {
-        {"cam.zoom", VISUAL_CAM_ZOOM, true},
-        {"cam.yaw", VISUAL_CAM_YAW, true},
-        {"cam.tilt", VISUAL_CAM_TILT, true},
-        {"cam.distance", VISUAL_CAM_DISTANCE, true},
-        {"cam.focus", VISUAL_CAM_FOCUS, false},
-        {"cam.mode", VISUAL_CAM_MODE, false},
-        {"cam.horizon", VISUAL_CAM_HORIZON, false},
-        {"cam.far", VISUAL_CAM_FAR, false},
-        {"cam.visible_min", VISUAL_CAM_VISIBLE_MIN, false},
-        {"cam.visible_max", VISUAL_CAM_VISIBLE_MAX, false},
-        {"cam.pointer", VISUAL_CAM_POINTER, false},
-        {"cam.depth", VISUAL_CAM_DEPTH, false},
+    static const struct { const char *name; VisualCameraField key; bool writable; BindingValueType type; } camera_sources[] = {
+        {"cam.zoom", VISUAL_CAM_ZOOM, true, BIND_FLOAT},
+        {"cam.yaw", VISUAL_CAM_YAW, true, BIND_FLOAT},
+        {"cam.tilt", VISUAL_CAM_TILT, true, BIND_FLOAT},
+        {"cam.distance", VISUAL_CAM_DISTANCE, true, BIND_FLOAT},
+        {"cam.focus", VISUAL_CAM_FOCUS, false, BIND_VECTOR3D},
+        {"cam.eye", VISUAL_CAM_EYE, false, BIND_VECTOR3D},
+        {"cam.mode", VISUAL_CAM_MODE, false, BIND_STRING},
+        {"cam.horizon", VISUAL_CAM_HORIZON, false, BIND_STRING},
+        {"cam.far", VISUAL_CAM_FAR, false, BIND_STRING},
+        {"cam.visible_min", VISUAL_CAM_VISIBLE_MIN, false, BIND_STRING},
+        {"cam.visible_max", VISUAL_CAM_VISIBLE_MAX, false, BIND_STRING},
+        {"cam.pointer", VISUAL_CAM_POINTER, false, BIND_STRING},
+        {"cam.depth", VISUAL_CAM_DEPTH, false, BIND_STRING},
     };
     static const struct { const char *name; int key; BindingQueryFn query; } chip_sources[] = {
         {"gfx.window.0", VISUAL_GFX_WINDOW_FIRST + GRAPHICS_WINDOW_1800X900, Visual_QueryGraphicsChip},
@@ -587,7 +594,7 @@ static UIBinding Visual_ResolveBinding(const char *binding_string, UILoaderConte
                     .kind = UI_BIND_SRC_QUERY,
                     .query = Visual_QueryCamera,
                     .query_key = (int)camera_sources[i].key,
-                    .value_type = camera_sources[i].writable ? BIND_FLOAT : BIND_STRING,
+                    .value_type = camera_sources[i].type,
                     .write = camera_sources[i].writable ? Visual_WriteCamera : NULL,
                     .write_key = (int)camera_sources[i].key,
                 };

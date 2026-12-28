@@ -50,6 +50,13 @@ static InputRouteResult RouteWorldInput(const InputFrame *input, InputRouteResul
     return UpdateWorldSystem(input, prior_result);
 }
 
+// Play mode's chain (system/player_system.h): the same handler shape, run while a body is possessed instead of the editor's.
+static const InputRouteHandler play_route_chain[] = {
+    PlayerSystem_RouteSession,
+    PlayerSystem_RouteLook,
+    PlayerSystem_RouteWalk,
+    PlayerSystem_RouteFire,
+};
 static const InputRouteHandler input_route_chain[] = {
     RouteUIInput,
     RouteGeometryEditorInput,
@@ -78,12 +85,16 @@ InputRouteResult UpdateInputSystem(const InputFrame *input)
         return modal_result;
     }
 
-    // Play mode gate (system/player_system.h): the player owns the frame. Its input first (look, walk), then the
-    // simulation as usual (the world runs or stays paused as it was), then the camera on the body where it has moved to.
-    // None of the editor's route chain runs, so no panel, tool, selection or editor hotkey sees the frame.
+    // Play mode gate (system/player_system.h): the player owns the frame. Its own route chain first (session, look, walk,
+    // fire), then the simulation as usual (the world runs or stays paused as it was), then the camera on the body where
+    // it has moved to. None of the editor's route chain runs, so no panel, tool, selection or editor hotkey sees the frame.
     if (PlayerSystem_IsActive())
     {
-        PlayerSystem_UpdateInput(input);
+        InputRouteResult play_result = INPUT_ROUTE_IGNORED;
+        for (size_t i = 0; i < ARRAY_COUNT(play_route_chain); i++)
+        {
+            play_result = play_route_chain[i](input, play_result);
+        }
         WorldSystem_TickSimulation();
         PlayerSystem_PlaceCamera();
         return INPUT_ROUTE_HANDLED;

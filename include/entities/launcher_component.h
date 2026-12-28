@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include "combat/projectile.h"
 #include "entities/entity_id.h"
+#include "math/cvectors3d.h" // Vector3d (the muzzle offset)
 
 // How a launcher chooses the direction of the next shot.
 typedef enum LauncherAimMode
@@ -14,6 +15,18 @@ typedef enum LauncherAimMode
     LAUNCHER_AIM_MODE_COUNT
 } LauncherAimMode;
 
+// How the trigger works: what a pull of it asks of the launcher. The launcher decides, so an entity fires the same way
+// whoever pulls the trigger, the editor's F key or play mode.
+typedef enum LauncherFireMode
+{
+    LAUNCHER_FIRE_SINGLE = 0, // One shot per pull: held down, it fires once
+    LAUNCHER_FIRE_AUTOMATIC,  // Repeats while the trigger is held, as often as the cooldown allows (at least
+                              // LAUNCHER_AUTOMATIC_MIN_INTERVAL apart, so a cooldown of 0 does not fire every frame)
+    LAUNCHER_FIRE_MODE_COUNT
+} LauncherFireMode;
+// The shortest time between shots of an AUTOMATIC launcher (seconds), whatever its cooldown: a shot per frame would
+// overlap the one before it, and two shots that touch consume each other.
+#define LAUNCHER_AUTOMATIC_MIN_INTERVAL 0.05f
 // Default recoil factor: full physical recoil (momentum conserving).
 #define LAUNCHER_DEFAULT_RECOIL_FACTOR 1.0f
 
@@ -37,6 +50,9 @@ typedef struct LauncherComponent
     float muzzle_energy;           // Joules (> 0, finite) given to each projectile: launch speed = sqrt(2 * muzzle_energy / projectile mass)
     EntityId target_id;            // TARGET mode: the entity aimed at (INVALID_ENTITY_ID = none)
     float elevation;               // Radians above the ground plane, 0 .. LAUNCHER_MAX_ELEVATION. 0 = a flat shot (as before); > 0 = an arcing shot
+    float pitch_limit;             // 3D shooters: most the aim may tilt above or below the horizontal when it follows a pointer, a target or the body's axis (radians, 0 .. LAUNCHER_MAX_ELEVATION; 0 = flat). Elevation is added after it
+    LauncherFireMode fire_mode;    // What a trigger pull asks for (default SINGLE)
+    Vector3d muzzle_offset;        // Where shots leave from, relative to the shooter's position, in its own axes (turns with it). (0, 0, 0) = from the position itself. A 2D shooter uses x and y (its shots start at its own height)
 } LauncherComponent;
 
 typedef struct LauncherComponentParams
@@ -50,6 +66,9 @@ typedef struct LauncherComponentParams
     float muzzle_energy; // Joules, > 0 and finite; use LAUNCHER_DEFAULT_MUZZLE_ENERGY for the original bolt speed
     EntityId target_id;
     float elevation;     // Radians, 0 .. LAUNCHER_MAX_ELEVATION (0 = flat)
+    float pitch_limit;   // Radians, 0 .. LAUNCHER_MAX_ELEVATION (the default LAUNCHER_MAX_ELEVATION aims freely)
+    LauncherFireMode fire_mode; // Default SINGLE
+    Vector3d muzzle_offset;     // Default (0, 0, 0)
 } LauncherComponentParams;
 
 // Return the single source of default launcher params (LOCAL aim, no offset, automatic muzzle, bolt,

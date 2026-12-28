@@ -145,6 +145,7 @@ typedef struct World3d
     LArray touches;            // uint64_t: this step's touches (contact keys without their feature), sorted
     LArray touches_previous;   // uint64_t: last step's
     LArray events;             // World3dEvent: the touch events of the last World3d_Update
+    int steps_last_update;     // Fixed steps the last World3d_Update ran (0 when it ran none)
     World3dWarm *warm;         // Open-addressed table (power of two), rebuilt each step
     int warm_capacity;
     int warm_log2;
@@ -294,6 +295,9 @@ float World3d_ClampGravityX(float gravity_x);
 // `required_status` are passed through (0: none are). Sphere: the quadratic; box and hull: the ray clipped by each
 // face plane of the prism.
 int World3d_RayCast(const World3d *world3d, Ray3d ray, EntityStatusFlags required_status, float *out_t);
+// As World3d_RayCast, passing through the body at index `skip_index` (-1: none), for a ray that starts at or looks past
+// a body of its own (an aim ray, which must not hit its shooter).
+int World3d_RayCastExcept(const World3d *world3d, Ray3d ray, EntityStatusFlags required_status, int skip_index, float *out_t);
 // The piece of `body` the ray `ray` (world-local) first passes into: its index with t written to *out_t (may be NULL),
 // or -1 when it misses every piece. The same tests as World3d_RayCast, which uses it.
 int World3d_RayCastPieces(const Body3d *body, Ray3d ray, float *out_t);

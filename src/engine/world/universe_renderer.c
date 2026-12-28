@@ -187,6 +187,7 @@ static void DrawUniverseWorlds(Universe *u)
     SceneLight root_light = Lighting_ResolveForWorld(u, &u->root_world.base);
     root_light.shade_bands = PostFX_ActiveCelBands(); // Cel shading effect (0 = smooth)
     DrawBodies2d(&u->root_world.bodies, universe_to_pixel_mtx, ResolveWorldHeightColumn(&u->root_world.base, &u->camera), &root_light);
+    DrawCollisionMarkers2d(&u->root_world.base, universe_to_pixel_mtx);
     GeometryEditor_DrawHandles(&u->root_world.base, &u->camera);
     for (int i = 0; i < world_count; i++)
     {
@@ -285,6 +286,65 @@ static void DrawPointLight(Matrix3x3 world_to_pixel, Vector2d centre, float heig
                                     levels[r + 1]);
             Gfx2d_DrawTriangleColours(rings[r][i], rings[r + 1][next], rings[r][next], levels[r], levels[r + 1],
                                     levels[r]);
+        }
+    }
+}
+
+#define SPOT_DISC_SEGMENTS 64 // Edges around a spot light's disc
+#define SPOT_DISC_RINGS 16    // Evenly spaced rings from its centre to its rim
+
+// Add one spot light to the light map. It covers the same disc on the ground as a point light (DrawPointLight), but the
+// brightness is set per vertex on a polar grid (SPOT_DISC_SEGMENTS by SPOT_DISC_RINGS): LightGroundReach times
+// LightCone_Factor of the angle between the light's direction and the line from the light to that vertex, the same
+// rule the lit-solid shader applies to walls. The cone edge is only as sharp as the grid, so it reads slightly soft.
+// Skipped like a point light when its disc reaches behind the camera or the light is too high to reach the ground.
+static void DrawSpotLight(Matrix3x3 world_to_pixel, const ScenePointLight *spot, const LightComponent *light)
+{
+    const float height = spot->height;
+    float ground = (height < light->radius) ? sqrtf((light->radius * light->radius) - (height * height)) : 0.0f;
+    if (ground <= 0.0f)
+    {
+        return;
+    }
+    Vector2d pixels[SPOT_DISC_RINGS + 1][SPOT_DISC_SEGMENTS];
+    ColourRgba colours[SPOT_DISC_RINGS + 1][SPOT_DISC_SEGMENTS];
+    for (int r = 0; r <= SPOT_DISC_RINGS; r++)
+    {
+        const float distance = ground * ((float)r / (float)SPOT_DISC_RINGS);
+        const float reach = LightGroundReach(distance, height, light->radius, light->falloff);
+        for (int i = 0; i < SPOT_DISC_SEGMENTS; i++)
+        {
+            float angle = ((2.0f * PI) * (float)i) / (float)SPOT_DISC_SEGMENTS;
+            Vector2d offset = {cosf(angle) * distance, sinf(angle) * distance};
+            Vector2d point = {spot->position.x + offset.x, spot->position.y + offset.y};
+            if (r == SPOT_DISC_RINGS && MatrixW_3x3_Vector2d(world_to_pixel, point) < CAMERA_NEAR_DEPTH_RATIO)
+            {
+                return; // Part of the disc is behind the camera
+            }
+            pixels[r][i] = TransformCoordinates(world_to_pixel, point);
+            // The ground point sits `height` below the light; cosine of its angle from the cone's axis.
+            const float length = sqrtf((distance * distance) + (height * height));
+            float cos_angle = 1.0f;
+            if (length > 0.0f)
+            {
+                cos_angle = ((offset.x * spot->direction.x) + (offset.y * spot->direction.y) -
+                             (height * spot->direction.z)) / length;
+            }
+            float scale = light->intensity * LIGHT_MAP_SCALE * reach *
+                          LightCone_Factor(spot->cone_outer_cos, spot->cone_inner_cos, cos_angle);
+            colours[r][i] = (ColourRgba){LightChannel(light->colour.r, scale), LightChannel(light->colour.g, scale),
+                                         LightChannel(light->colour.b, scale), 255};
+        }
+    }
+    for (int r = 0; r < SPOT_DISC_RINGS; r++)
+    {
+        for (int i = 0; i < SPOT_DISC_SEGMENTS; i++)
+        {
+            int next = (i + 1) % SPOT_DISC_SEGMENTS;
+            Gfx2d_DrawTriangleColours(pixels[r][i], pixels[r + 1][i], pixels[r + 1][next], colours[r][i],
+                                      colours[r + 1][i], colours[r + 1][next]);
+            Gfx2d_DrawTriangleColours(pixels[r][i], pixels[r + 1][next], pixels[r][next], colours[r][i],
+                                      colours[r + 1][next], colours[r][next]);
         }
     }
 }
@@ -440,7 +500,17 @@ void UniverseRenderer_DrawLighting(Universe *u)
         {
             LightMap_BeginShadowedLight();
         }
-        DrawPointLight(world_to_pixel, centre, height, light);
+        if (LightComponent_IsSpot(light))
+        {
+            // A spot light's cone direction comes from its entity, through the same rule as the wall shading.
+            ScenePointLight spot = {.position = centre, .height = height};
+            Lighting_SetSpotCone2d(&spot, light, EntityRegistry_GetEntity(light_ids[i]));
+            DrawSpotLight(world_to_pixel, &spot, light);
+        }
+        else
+        {
+            DrawPointLight(world_to_pixel, centre, height, light);
+        }
         if (shadowed)
         {
             Lighting_ForEachShadowRegion(world, centre, height, light->radius, FillShadowRegion, &world_to_pixel);

@@ -204,6 +204,8 @@ typedef struct StateManagerUI
     UIElement *launcher_template_name_tbox; // Read-only name of the selected template
     UIElement *launcher_target_tbox;    // Target entity id (shown only in TARGET mode)
     UIElement *launcher_elevation_tbox; // Launch elevation above the ground (degrees; 0 = flat)
+    UIElement *launcher_pitch_limit_tbox; // The most the aim may tilt up or down (degrees; 0 = flat)
+    UIElement *launcher_muzzle_offset_tbox; // Where shots leave from, in the shooter's own axes (vector3)
 
     // Motor fields (MOTOR body of the COMP view); binding-owned (dynamic query/write)
     UIElement *motor_speed_tbox;        // Target speed (shown in degrees per second)
@@ -824,6 +826,8 @@ enum
     LAUNCHER_FIELD_SPEED = 7,    // derived launch speed sqrt(2E / m) of the current template (read-only)
     LAUNCHER_FIELD_TEMPLATE_NAME = 8, // name of the current template (read-only text)
     LAUNCHER_FIELD_ELEVATION = 9, // elevation, shown in degrees (stored in radians), 0 .. LAUNCHER_MAX_ELEVATION
+    LAUNCHER_FIELD_PITCH_LIMIT = 10, // pitch_limit, shown in degrees, 0 .. LAUNCHER_MAX_ELEVATION
+    LAUNCHER_FIELD_MUZZLE_OFFSET = 11, // muzzle_offset, a vector3 in the shooter's own axes
 };
 
 // DYNAMIC read for one field of the selected object's launcher. Returns BIND_NONE when there is no
@@ -862,6 +866,10 @@ static BindingValue StateManager_QueryLauncherField(int key)
         return (BindingValue){ .type = BIND_INT, .as.i = (int)launcher->target_id };
     case LAUNCHER_FIELD_ELEVATION:
         return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->elevation * DEGREES_PER_RADIAN };
+    case LAUNCHER_FIELD_PITCH_LIMIT:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->pitch_limit * DEGREES_PER_RADIAN };
+    case LAUNCHER_FIELD_MUZZLE_OFFSET:
+        return (BindingValue){ .type = BIND_VECTOR3D, .as.v3 = launcher->muzzle_offset };
     default:
         return (BindingValue){ .type = BIND_NONE };
     }
@@ -949,6 +957,25 @@ static bool StateManager_WriteLauncherField(int key, BindingValue value)
         launcher->elevation = fminf(fmaxf(elevation, 0.0f), LAUNCHER_MAX_ELEVATION);
         return true;
     }
+    case LAUNCHER_FIELD_PITCH_LIMIT:
+    {
+        // Entered in degrees and clamped into the valid range (0 = flat aim); non-finite input reverts.
+        if (value.type != BIND_FLOAT || !isfinite(value.as.f))
+        {
+            return false;
+        }
+        launcher->pitch_limit = fminf(fmaxf(value.as.f * RADIANS_PER_DEGREE, 0.0f), LAUNCHER_MAX_ELEVATION);
+        return true;
+    }
+    case LAUNCHER_FIELD_MUZZLE_OFFSET:
+        // A finite vector; anything else reverts the field.
+        if (value.type != BIND_VECTOR3D || !isfinite(value.as.v3.x) || !isfinite(value.as.v3.y) ||
+            !isfinite(value.as.v3.z))
+        {
+            return false;
+        }
+        launcher->muzzle_offset = value.as.v3;
+        return true;
     default:
         return false;
     }
@@ -1069,6 +1096,40 @@ static void HandleLauncherModeClick(UIElement *button)
         if (launcher)
         {
             launcher->aim_mode = mode;
+        }
+    }
+}
+// DYNAMIC read for one fire-mode chip (key = LauncherFireMode): 1 when the primary entity's launcher uses that mode.
+static BindingValue StateManager_QueryLauncherFireMode(int mode_key)
+{
+    const LauncherComponent *launcher = StateManager_SelectedLauncher();
+    return (BindingValue){ .type = BIND_INT, .as.i = (launcher && (int)launcher->fire_mode == mode_key) ? 1 : 0 };
+}
+// Click on a fire-mode chip: set that mode on every selected entity that has a launcher, as the aim-mode chips do.
+static void HandleLauncherFireModeClick(UIElement *button)
+{
+    if (!button)
+    {
+        return;
+    }
+    LauncherFireMode mode = (LauncherFireMode)(intptr_t)button->interaction_user_data;
+    if (mode < 0 || mode >= LAUNCHER_FIRE_MODE_COUNT)
+    {
+        return;
+    }
+    int count = SelectionSet_Count();
+    for (int i = 0; i < count; i++)
+    {
+        TargetRef ref;
+        if (!SelectionSet_Get(i, &ref) || ref.kind != TARGET_KIND_ENTITY)
+        {
+            continue;
+        }
+        EntityId id = StateManager_LiveEntityId(ref);
+        LauncherComponent *launcher = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetLauncher(id) : NULL;
+        if (launcher)
+        {
+            launcher->fire_mode = mode;
         }
     }
 }
@@ -2252,6 +2313,8 @@ static void StateManager_RegisterElements(UIElement *root)
         {&s_sm_ui.launcher_template_name_tbox, "sm_launcher_template_name", BIND_STRING, 0, LAUNCHER_FIELD_TEMPLATE_NAME},
         {&s_sm_ui.launcher_target_tbox, "sm_launcher_target", BIND_INT, 0, LAUNCHER_FIELD_TARGET},
         {&s_sm_ui.launcher_elevation_tbox, "sm_launcher_elevation", BIND_FLOAT, 1, LAUNCHER_FIELD_ELEVATION},
+    {&s_sm_ui.launcher_pitch_limit_tbox, "sm_launcher_pitch_limit", BIND_FLOAT, 1, LAUNCHER_FIELD_PITCH_LIMIT},
+    {&s_sm_ui.launcher_muzzle_offset_tbox, "sm_launcher_muzzle_offset", BIND_VECTOR3D, 2, LAUNCHER_FIELD_MUZZLE_OFFSET},
     };
     PanelShared_BindDynamicFields(root, "StateManager", s_launcher_fields, ARRAY_COUNT(s_launcher_fields),
                                   StateManager_QueryLauncherField, StateManager_WriteLauncherField);
@@ -2565,6 +2628,32 @@ static void StateManager_RegisterElements(UIElement *root)
         chip->data.button.binding = Binding_Create(binding);
     }
 
+    // Fire-mode chips (SINGLE / AUTOMATIC), wired as the aim-mode chips are.
+    static const struct
+    {
+        const char *id;
+        LauncherFireMode mode;
+    } s_launcher_fire_chips[] = {
+        {"sm_launcher_fire_single", LAUNCHER_FIRE_SINGLE},
+        {"sm_launcher_fire_automatic", LAUNCHER_FIRE_AUTOMATIC},
+    };
+    for (size_t i = 0; i < ARRAY_COUNT(s_launcher_fire_chips); i++)
+    {
+        UIElement *chip = StateManager_Find(root, s_launcher_fire_chips[i].id);
+        if (!chip)
+        {
+            continue;
+        }
+        chip->on_click = HandleLauncherFireModeClick;
+        chip->interaction_user_data = (void *)(intptr_t)s_launcher_fire_chips[i].mode;
+        Binding binding = {
+            .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT,
+                        .query = StateManager_QueryLauncherFireMode,
+                        .query_key = (int)s_launcher_fire_chips[i].mode},
+        };
+        chip->data.button.binding = Binding_Create(binding);
+    }
+
     // --- Component property textboxes + their String64 display buffers ---
     // The String64 is the inline data.textbox.text buffer the field draws; the former
     // field-spec out-param captured exactly that address.
@@ -2742,7 +2831,8 @@ static void RefreshPhysView(Body2d *object)
             s_sm_ui.launcher_angle_tbox, s_sm_ui.launcher_muzzle_tbox, s_sm_ui.launcher_cooldown_tbox,
             s_sm_ui.launcher_recoil_tbox, s_sm_ui.launcher_energy_tbox, s_sm_ui.launcher_speed_tbox,
             s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_template_name_tbox, s_sm_ui.launcher_target_tbox,
-            s_sm_ui.launcher_elevation_tbox};
+            s_sm_ui.launcher_elevation_tbox, s_sm_ui.launcher_pitch_limit_tbox,
+            s_sm_ui.launcher_muzzle_offset_tbox};
         for (size_t i = 0; i < ARRAY_COUNT(launcher_fields); i++)
         {
             WriteTextboxText(launcher_fields[i], UI_NO_VALUE_TEXT);
@@ -3113,6 +3203,7 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.launcher_angle_tbox, s_sm_ui.launcher_muzzle_tbox, s_sm_ui.launcher_cooldown_tbox,
         s_sm_ui.launcher_recoil_tbox, s_sm_ui.launcher_energy_tbox, s_sm_ui.launcher_speed_tbox,
         s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_target_tbox, s_sm_ui.launcher_elevation_tbox,
+        s_sm_ui.launcher_pitch_limit_tbox, s_sm_ui.launcher_muzzle_offset_tbox,
         s_sm_ui.motor_speed_tbox, s_sm_ui.motor_torque_tbox,
         s_sm_ui.sprite_size_tbox, s_sm_ui.sprite_offset_tbox, s_sm_ui.sprite_texture_tbox,
         s_sm_ui.material_texture_tbox[0], s_sm_ui.material_texture_tbox[1], s_sm_ui.material_texture_tbox[2],
@@ -3125,7 +3216,8 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.look_line_width_tbox, s_sm_ui.look_emissive_tbox,
         s_sm_ui.extrusion_height_tbox, s_sm_ui.extrusion_top_scale_tbox, s_sm_ui.extrusion_segments_tbox,
         s_sm_ui.light_fields[0], s_sm_ui.light_fields[1], s_sm_ui.light_fields[2], s_sm_ui.light_fields[3],
-        s_sm_ui.light_fields[4],
+        s_sm_ui.light_fields[4], s_sm_ui.light_fields[5], s_sm_ui.light_fields[6], s_sm_ui.light_fields[7],
+        s_sm_ui.light_fields[8],
         // The fields only a 3D body has follow the same rule: they show the primary body, named in the header.
         s_sm_ui.body_fields[0], s_sm_ui.body_fields[1], s_sm_ui.body_fields[2], s_sm_ui.body_fields[3],
         s_sm_ui.body_fields[4], s_sm_ui.body_fields[5], s_sm_ui.body_fields[6], s_sm_ui.body_fields[7],
@@ -3133,7 +3225,7 @@ static void StateManager_ApplyLayout(void)
         // The shared Collider pieces card's 2D rows follow the same rule (its 3D rows are body_fields[9 .. 11]).
         s_sm_piece2d_fields[0], s_sm_piece2d_fields[1], s_sm_piece2d_fields[2],
     };
-    _Static_assert(COMPONENT_CARD_LIGHT_FIELDS == 5, "List every LIGHT card field above");
+    _Static_assert(COMPONENT_CARD_LIGHT_FIELDS == 9, "List every LIGHT card field above");
     _Static_assert(STATE_MANAGER_BODY3D_FIELD_COUNT == 12, "List every 3D-only PHYS, MESH and COLLIDER piece field above");
     // (The template name fields are always read-only, so they are deliberately not in this list.)
     PanelShared_SetFieldsLocked(fields, ARRAY_COUNT(fields), &s_sm_fields_locked, multi || !has_target);

@@ -24,9 +24,9 @@ typedef enum GizmoId
     GIZMO_HULL,     // The collider view (world/collider_view.h): toggling steps LOOK -> BOTH -> COLLIDER; enabled in
                     // BOTH and COLLIDER, when every object's collider pieces are outlined in the collider colour.
     GIZMO_AABB,     // Per-object axis-aligned bounding box.
-    GIZMO_COLLISIONS, // Collision markers: when enabled, each physical collision spawns a short-lived
-                      // effect entity at the contact point. Unlike the gizmos above this gates
-                      // CREATION (read by world2d_physics.c), not just drawing. Defaults to OFF.
+    GIZMO_COLLISIONS, // Collision markers: when enabled, each touch that begins (2D or 3D) records a short-lived
+                      // marker at the contact point (see CollisionMarker). Unlike the gizmos above this gates
+                      // RECORDING, not just drawing. Defaults to OFF.
     GIZMO_CELLS,      // The exposed matter-cell faces of each SELECTED matter body, outlined (the 3D view)
     GIZMO_COUNT
 } GizmoId;
@@ -42,25 +42,33 @@ int IsGizmoEnabled(GizmoId gizmo_id);
 // 3D views.
 ColourRgba Gizmo_MatterCellColour(int material);
 
-// ---- Collision markers in 3D worlds -------------------------------------------------------------------------------
-// A 3D world's touches are not 2D bodies, so its markers are kept here instead: a short list of recent touches
-// (a point, the contact normal and an age) that the 3D view draws while GIZMO_COLLISIONS is on.
-#define GIZMO_COLLISION_MARKER_TICKS 120 // How long a marker lasts, in world updates (as a 2D marker entity does)
+// ---- Collision markers (2D and 3D worlds) -------------------------------------------------------------------------
+// A marker is not an entity: it is a short list of recent touches (a point, the contact normal and an age) kept here
+// and drawn by the 2D and 3D views while GIZMO_COLLISIONS is on. Only a touch that BEGINS records one, so a resting
+// pile does not flood the list.
+#define GIZMO_COLLISION_MARKER_TICKS 120 // How long a marker lasts, in simulation steps
 #define GIZMO_COLLISION_MARKER_MAX 64    // Most markers alive at once (the oldest is replaced)
+#define GIZMO_MARKER_ARM 0.25f           // Half-length of each arm of a marker's cross, in world units
+#define GIZMO_MARKER_NORMAL 0.6f         // Length of a marker's normal line, in world units
 struct World3d;
-typedef struct CollisionMarker3d
+typedef struct CollisionMarker
 {
     EntityId world_id;             // The world the touch was in, by id (a world's address moves when another is deleted)
-    Vector3d point;                // World-local
-    Vector3d normal;               // Unit, from the other side toward the body
+    Vector3d point;                // World-local (a 2D touch is at its upper body's height z)
+    Vector3d normal;               // Unit, from one body toward the other (z is 0 in a 2D world)
     int ticks_left;                // GIZMO_COLLISION_MARKER_TICKS down to 1
-} CollisionMarker3d;
-
-// Call once after each World3d_Update of `world`: ages that world's markers by one tick (dropping the expired ones) and,
-// while GIZMO_COLLISIONS is on, adds one for each touch that began in that update. Nothing is recorded while it is off.
+} CollisionMarker;
+// Record a marker for a touch that began in world `world_id`. Does nothing while GIZMO_COLLISIONS is off. The oldest
+// marker is replaced when the list is full.
+void Gizmo_AddCollisionMarker(EntityId world_id, Vector3d point, Vector3d normal);
+// Age the markers of world `world_id` by `ticks` simulation steps, dropping the expired ones (call it once per update of
+// the world, before that update records new markers).
+void Gizmo_AgeCollisionMarkers(EntityId world_id, int ticks);
+// The 3D counterpart of the two calls above, for after each World3d_Update of `world`: ages that world's markers by the
+// steps the update ran, and adds one for each touch that began in it.
 void Gizmo_UpdateCollisionMarkers3d(struct World3d *world);
-
-// The live markers of every 3D world (valid until the next update), and how many.
-const CollisionMarker3d *Gizmo_CollisionMarkers3d(int *out_count);
-
+// The live markers of every world (valid until the next change), and how many.
+const CollisionMarker *Gizmo_CollisionMarkers(int *out_count);
+// A marker's drawing colour: the marker colour, fading out over its life.
+ColourRgba Gizmo_CollisionMarkerColour(const CollisionMarker *marker);
 #endif // !ENTITY_GIZMOS_H

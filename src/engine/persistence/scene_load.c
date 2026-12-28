@@ -231,7 +231,7 @@ static void SceneLoad_RestoreCamera(SceneLoadCtx *ctx)
     {
         camera.zoom = 1.0f;
     }
-    // SetCameraState writes tilt and distance directly, so apply the same limits Controller_SetTilt/SetDistance use.
+    // SetCameraState writes tilt and distance directly, so apply the same limits OrbitController_SetTilt/SetDistance use.
     camera.tilt = fminf(fmaxf(camera.tilt, 0.0f), CAMERA_MAX_TILT);
     if (camera.distance > 0.0f)
     {

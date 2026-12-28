@@ -9,7 +9,6 @@
 #include "entities/entity_registry.h"
 #include "system/entities/portal_system.h"
 #include "system/entities/gear_system.h" // GearSystem_AreMeshed: meshed gears skip contact
-#include "world/entity_gizmos.h" // IsGizmoEnabled(GIZMO_COLLISIONS): gates collision-marker creation
 #include "world/collision_pair_key.h"
 #include "world/container_correction.h"
 #include "world/contact_point.h"
@@ -273,17 +272,17 @@ void World2d_PhysicsJob(void *context, int start, int end)
         // out of bounds. Mirroring the gravity save/restore idiom above, we save
         // the authored velocity AND acceleration, replace them with their
         // basis-transformed versions so Body2d_Integrate integrates the warped motion,
-        // then restore both afterwards — warp is never accumulated into persistent
+        // then restore both afterwards â€” warp is never accumulated into persistent
         // entity state. Re-sampling every frame means boundary transitions need no
         // per-entity state. NOTE: this is deliberately level-2 (motion only): the
         // collision / AABB / spatial-map code below stays world-space via
         // space->frame.basis and is intentionally left unwarped.
         // Only a warped entity needs its velocity saved/restored. The NON-warp path must
-        // leave velocity to Body2d_Integrate, which integrates v += a*dt — restoring velocity
+        // leave velocity to Body2d_Integrate, which integrates v += a*dt â€” restoring velocity
         // unconditionally would discard that per-frame integration for EVERY entity (gravity
         // would read as constant drift, not acceleration). So scope the velocity save/restore
         // to the warp branch; acceleration is always restored (its gravity tweak above is the
-        // per-step environmental add, never persisted — matching the original behaviour).
+        // per-step environmental add, never persisted â€” matching the original behaviour).
         Cell *warp_cell = GetCellFromCoords(space, obj->anchor_position);
         bool warped = (warp_cell && !WarpIsIdentity(warp_cell->warp_basis));
         Vector2d authored_velocity = obj->velocity;
@@ -766,7 +765,7 @@ static bool VerticalExtentsOverlap(const Body2d *a, const Body2d *b)
 // the projectile hit queue (each fires once per pair per frame), then ONE cached contact for the solver. No impulse or
 // position change happens here; ContactSolver_* applies the response after every pair has been detected.
 bool World2d_DetectPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, int cell_i,
-                          FlatMapInt *resolved_collisions, LArray *scheduled_world_cmds)
+                          FlatMapInt *resolved_collisions)
 {
     // Validate entity IDs before looking up either object.
     if (obj_id_a < 1 || obj_id_b < 1)
@@ -905,37 +904,7 @@ bool World2d_DetectPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, in
     World2d_EmitPairContact(world, a, b, &collision_result);
     FlatMapInt_InsertOrUpdate(resolved_collisions, obj_pair_hash_key, 1);
 
-    // Collision markers can be switched off from the toolbar (GIZMO_COLLISIONS, default OFF). When
-    // off, no marker entity is created at all (no surface allocation, no entity-count clutter);
-    // markers already alive simply expire on their scheduled deletion. The contact has already
-    // been cached for the solver above, so physics is identical either way.
-    if (!IsGizmoEnabled(GIZMO_COLLISIONS))
-    {
-        return true;
-    }
-
-    // Create a short-lived effect at the reported support vertex for debugging.
-    Body2d *penetrating_entity = collision_result.penetrating_entity;
-    Matrix2x2 collision_box = collision_result.collision_box;
-    Vector2d collision_center = CalcGeometricCentre_FromBox(collision_box);
-    Vector2d dimensions = {collision_box.col2.x - collision_box.col1.x, collision_box.col2.y - collision_box.col1.y};
-    Vector2d collision_vertices_arr[4];
-    CalcBoxVertices(dimensions, ZERO_VECTOR_2D, collision_vertices_arr);
-    Surface2d collision_surface = {0};
-    collision_surface.surface_vectors = MakeLArray(4, sizeof(Vector2d));
-    MemoryCopy(collision_surface.surface_vectors.items, collision_vertices_arr, sizeof(collision_vertices_arr));
-    collision_surface.surface_vectors.count = 4;
-    Body2d collision_obj = Body2d_Make(0.00001f, collision_center, penetrating_entity->velocity,
-                                                  penetrating_entity->acceleration, collision_surface);
-    collision_obj.roles = ENTITY_ROLE_EFFECT;
-    World2d_StickBody(world, &collision_obj, penetrating_entity);
-    EntityId id = World2d_AddBody(world, &collision_obj, penetrating_entity->id);
-
-    if (id != INVALID_ENTITY_ID)
-    {
-        ScheduleEntityDeletion(scheduled_world_cmds, id, ENTITY_STATUS_FLAG_ALIVE, 120, 1, 1);
-    }
-
+    // (The collision marker gizmo records a touch that begins where the contact is cached: World2d_EmitPairContact.)
     return true;
 }
 

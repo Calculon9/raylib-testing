@@ -3,7 +3,7 @@
     "configurations": [
         {
             "name": "Build and Debug",
-            "type": "cppvsdbg",
+            "type": "cppdbg",
             "request": "launch",
             // Point this to the exact path of your compiled binary
             "program": "${workspaceFolder}/build/raylib-game/raylib-game.exe",

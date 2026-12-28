@@ -82,16 +82,18 @@ static inline void RenderBatch_BuildVertexArray(unsigned int *out_vertex_array, 
 // Where a lit shader keeps the lighting uniforms (locations from GetShaderLocation; the same names in the 2D and 3D shaders).
 typedef struct RenderBatchLightUniforms
 {
-    int toward_sun, sun_strength, sun_ambient, bands, ambient, light_count, lights, light_colours;
+    int toward_sun, sun_strength, sun_ambient, bands, ambient, light_count, lights, light_colours, light_dirs, light_cones;
 } RenderBatchLightUniforms;
 
 // Set a lit shader's lighting uniforms from `light` (the shader must be enabled): the sun's direction, strength and
 // ambient, the shade bands, the ambient colour and the point lights, packed as the shader's arrays (position, radius and
-// height in one vec4, colour x intensity and falloff in the other; at most SCENE_MAX_POINT_LIGHTS).
+// height in one vec4, colour x intensity and falloff in another, a spot light's direction and cone in two more; at most\n// SCENE_MAX_POINT_LIGHTS).
 static inline void RenderBatch_UploadSceneLight(const SceneLight *light, const RenderBatchLightUniforms *uniforms)
 {
     float lights[SCENE_MAX_POINT_LIGHTS][4] = {0};
     float colours[SCENE_MAX_POINT_LIGHTS][4] = {0}; // rgb = colour x intensity, w = the light's falloff
+    float directions[SCENE_MAX_POINT_LIGHTS][4] = {0}; // xyz = a spot light's cone direction
+    float cones[SCENE_MAX_POINT_LIGHTS][4] = {0};      // x = cos(its half-angle), -2 for a point light (no cone); y = cos(its inner edge)
     int light_count = light->point_count < SCENE_MAX_POINT_LIGHTS ? light->point_count : SCENE_MAX_POINT_LIGHTS;
     for (int i = 0; i < light_count; i++)
     {
@@ -104,6 +106,11 @@ static inline void RenderBatch_UploadSceneLight(const SceneLight *light, const R
         colours[i][1] = point->green;
         colours[i][2] = point->blue;
         colours[i][3] = point->falloff;
+        directions[i][0] = point->direction.x;
+        directions[i][1] = point->direction.y;
+        directions[i][2] = point->direction.z;
+        cones[i][0] = point->spot ? point->cone_outer_cos : -2.0f;
+        cones[i][1] = point->cone_inner_cos;
     }
     float toward_sun[2] = {light->toward_sun.x, light->toward_sun.y};
     float ambient[3] = {light->ambient_red, light->ambient_green, light->ambient_blue};
@@ -115,6 +122,8 @@ static inline void RenderBatch_UploadSceneLight(const SceneLight *light, const R
     rlSetUniform(uniforms->light_count, &light_count, RL_SHADER_UNIFORM_INT, 1);
     rlSetUniform(uniforms->lights, lights, RL_SHADER_UNIFORM_VEC4, SCENE_MAX_POINT_LIGHTS);
     rlSetUniform(uniforms->light_colours, colours, RL_SHADER_UNIFORM_VEC4, SCENE_MAX_POINT_LIGHTS);
+    rlSetUniform(uniforms->light_dirs, directions, RL_SHADER_UNIFORM_VEC4, SCENE_MAX_POINT_LIGHTS);
+    rlSetUniform(uniforms->light_cones, cones, RL_SHADER_UNIFORM_VEC4, SCENE_MAX_POINT_LIGHTS);
 }
 
 #endif // RENDER_BATCH_RAYLIB_H

@@ -38,6 +38,13 @@ static const GraphicsToolSettingInfo s_tool_settings[GRAPHICS_TOOL_SETTING_COUNT
     [GRAPHICS_TOOL_PAINT_RADIUS] = {"paint_radius", 0.5f, 32.0f, 2.0f},
     [GRAPHICS_TOOL_PAINT_DEPTH] = {"paint_depth", 0.0f, 64.0f, 0.0f},
     [GRAPHICS_TOOL_PAINT_SURFACE] = {"paint_surface", 0.0f, 1.0f, 0.0f},
+    [GRAPHICS_TOOL_PLAY_THIRD_PERSON] = {"play_third_person", 0.0f, 1.0f, 0.0f},
+    [GRAPHICS_TOOL_PLAY_GIZMOS] = {"play_gizmos", 0.0f, 1.0f, 0.0f},
+    [GRAPHICS_TOOL_PLAY_WALK_SPEED] = {"play_walk_speed", 0.5f, 30.0f, 4.0f},
+    [GRAPHICS_TOOL_PLAY_EYE_HEIGHT] = {"play_eye_height", 0.1f, 1.5f, 0.8f},
+    [GRAPHICS_TOOL_PLAY_CROSSHAIR] = {"play_crosshair", 0.0f, 1.0f, 1.0f},
+    [GRAPHICS_TOOL_PLAY_CAMERA_DISTANCE] = {"play_camera_distance", 0.5f, 12.0f, 4.0f},
+    [GRAPHICS_TOOL_PLAY_SHOULDER] = {"play_shoulder", -2.0f, 2.0f, 0.6f},
 };
 #define KEY_WINDOW "window"
 
@@ -63,7 +70,7 @@ static GraphicsSettings s_settings = {.window_mode = GRAPHICS_WINDOW_1800X900,
                                       .min_line_width = 1.0f,
                                       .effects = STYLE_INDEX_OFF,
                                       .look_speed = 1.0f,
-                                      .tools = {6.0f, 0.35f, 6.0f, 2.0f, 0.0f, 0.0f}}; // s_tool_settings' defaults, in order
+                                      .tools = {6.0f, 0.35f, 6.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 4.0f, 0.8f, 1.0f, 4.0f, 0.6f}}; // s_tool_settings' defaults, in order
 
 // The restart-only values the window was created with (set by GraphicsSettings_ApplyWindowFlags).
 static bool s_window_msaa = true;

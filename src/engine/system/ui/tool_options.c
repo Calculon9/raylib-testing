@@ -41,6 +41,7 @@ static const struct
     [TOOL_OPTIONS_NUDGE] = {"tool_options_nudge", "NUDGE"}, // Upper case, as the loader writes title labels
     [TOOL_OPTIONS_BLAST] = {"tool_options_blast", "BLAST"},
     [TOOL_OPTIONS_MATTER_PAINT] = {"tool_options_matter_paint", "MATTER PAINT"},
+    [TOOL_OPTIONS_PLAY] = {"tool_options_play", "PLAY"},
 };
 // Each setting's field (markup id), made a slider over the setting's range when the card is built.
 static const struct
@@ -53,6 +54,22 @@ static const struct
     {"blast_speed", GRAPHICS_TOOL_BLAST_SPEED},
     {"paint_radius", GRAPHICS_TOOL_PAINT_RADIUS},
     {"paint_depth", GRAPHICS_TOOL_PAINT_DEPTH},
+    {"play_walk_speed", GRAPHICS_TOOL_PLAY_WALK_SPEED},
+    {"play_eye_height", GRAPHICS_TOOL_PLAY_EYE_HEIGHT},
+    {"play_camera_distance", GRAPHICS_TOOL_PLAY_CAMERA_DISTANCE},
+    {"play_shoulder", GRAPHICS_TOOL_PLAY_SHOULDER},
+};
+// Each on / off chip (markup id): a click flips the 0 / 1 setting, and the chip's fill shows it (amber while on).
+static struct
+{
+    const char *id;
+    GraphicsToolSetting setting;
+    UIElement *element; // Found when the card is built; the click handler tells the chips apart by it
+} s_chips[] = {
+    {"paint_surface", GRAPHICS_TOOL_PAINT_SURFACE, NULL},
+    {"play_third_person", GRAPHICS_TOOL_PLAY_THIRD_PERSON, NULL},
+    {"play_gizmos", GRAPHICS_TOOL_PLAY_GIZMOS, NULL},
+    {"play_crosshair", GRAPHICS_TOOL_PLAY_CROSSHAIR, NULL},
 };
 static UIElement *s_section_elements[TOOL_OPTIONS_COUNT]; // The sections (one shown at a time)
 static UIElement *s_title = NULL;                         // The card's title
@@ -74,18 +91,23 @@ static bool ToolOptions_Write(int key, BindingValue value)
     return true;
 }
 
-// The SURFACE ONLY chip's state (1 on, 0 off), for its fill.
-static BindingValue ToolOptions_QuerySurfaceOnly(int key)
+// A chip's state (1 on, 0 off) for its fill; the key is its setting.
+static BindingValue ToolOptions_QueryChip(int key)
 {
-    (void)key;
-    return (BindingValue){.type = BIND_INT, .as.i = (GraphicsSettings_Get()->tools[GRAPHICS_TOOL_PAINT_SURFACE] >= 0.5f) ? 1 : 0};
+    return (BindingValue){.type = BIND_INT, .as.i = (GraphicsSettings_Get()->tools[key] >= 0.5f) ? 1 : 0};
 }
-// A click on the SURFACE ONLY chip: flip the setting (kept in settings.json with the others).
-static void ToolOptions_ToggleSurfaceOnly(UIElement *button)
+// A click on a chip: flip its setting (kept in settings.json with the others).
+static void ToolOptions_ToggleChip(UIElement *button)
 {
-    (void)button;
-    const bool on = GraphicsSettings_Get()->tools[GRAPHICS_TOOL_PAINT_SURFACE] >= 0.5f;
-    GraphicsSettings_SetTool(GRAPHICS_TOOL_PAINT_SURFACE, on ? 0.0f : 1.0f);
+    for (size_t i = 0; i < sizeof s_chips / sizeof s_chips[0]; i++)
+    {
+        if (s_chips[i].element == button)
+        {
+            const bool on = GraphicsSettings_Get()->tools[s_chips[i].setting] >= 0.5f;
+            GraphicsSettings_SetTool(s_chips[i].setting, on ? 0.0f : 1.0f);
+            return;
+        }
+    }
 }
 // Resolve the card's binding names, "tool.<setting key>" for each tool setting; anything else is unresolved.
 static UIBinding ToolOptions_ResolveBinding(const char *binding_string, UILoaderContext *ctx)
@@ -120,6 +142,10 @@ static void ToolOptions_FreeHost(void)
     for (int i = 0; i < TOOL_OPTIONS_COUNT; i++)
     {
         s_section_elements[i] = NULL;
+    }
+    for (size_t i = 0; i < sizeof s_chips / sizeof s_chips[0]; i++)
+    {
+        s_chips[i].element = NULL;
     }
     ViewHostSystem_Destroy(host); // NULL-safe
 }
@@ -177,15 +203,21 @@ static bool ToolOptions_EnsureHost(void)
         UIElement_ConfigureSlider(field, (UISlider){.minimum = info->minimum, .maximum = info->maximum,
                                                     .neutral = info->minimum});
     }
-    // The matter paint brush's SURFACE ONLY chip: a click flips the setting; its fill shows it (amber while on).
-    UIElement *surface = PanelShared_Find(markup, "ToolOptions", "paint_surface");
-    if (surface)
+    // The on / off chips (SURFACE ONLY, THIRD PERSON, SHOW GIZMOS): a click flips the setting; the fill shows it.
+    for (size_t i = 0; i < sizeof s_chips / sizeof s_chips[0]; i++)
     {
-        surface->on_click = ToolOptions_ToggleSurfaceOnly;
+        UIElement *chip = PanelShared_Find(markup, "ToolOptions", s_chips[i].id);
+        s_chips[i].element = chip;
+        if (!chip)
+        {
+            continue;
+        }
+        chip->on_click = ToolOptions_ToggleChip;
         Binding binding = {
-            .source = {.kind = BIND_SRC_QUERY, .value_type = BIND_INT, .query = ToolOptions_QuerySurfaceOnly, .query_key = 0},
+            .source = {.kind = BIND_SRC_QUERY, .value_type = BIND_INT, .query = ToolOptions_QueryChip,
+                       .query_key = (int)s_chips[i].setting},
         };
-        surface->data.button.binding = Binding_Create(binding);
+        chip->data.button.binding = Binding_Create(binding);
     }
     return true;
 }

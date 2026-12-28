@@ -55,6 +55,13 @@ engine_test(test_static_sleepers static_sleepers_test.c
 
 # Small engine modules.
 engine_test(test_line_raster line_raster_test.c "${ENGINE_ROOT}/src/common/math/line_raster.c")
+# The play camera controller (tilt limits, spring arm, rig); the Camera module's three functions it calls are stubbed.
+engine_test(test_light_cone light_cone_test.c "${ENGINE_ROOT}/src/engine/entities/light.c"
+            "${ENGINE_ROOT}/src/common/math/cvectors3d.c")
+engine_test(test_player_camera player_camera_controller_test.c
+    "${ENGINE_ROOT}/src/engine/camera/player_camera_controller.c"
+    "${ENGINE_ROOT}/src/common/math/cvectors3d.c"
+    "${ENGINE_ROOT}/src/common/math/cvectors2d.c")
 engine_test(test_log_format log_format_test.c "${ENGINE_ROOT}/src/common/log.c")
 engine_test(test_convex_store convex_store_test.c
     "${ENGINE_ROOT}/src/engine/physics/body3d.c"

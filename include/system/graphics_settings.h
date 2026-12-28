@@ -41,7 +41,14 @@ typedef enum GraphicsToolSetting
     GRAPHICS_TOOL_PAINT_RADIUS,       // Radius (in cells) of the matter paint brush's sphere
     GRAPHICS_TOOL_PAINT_DEPTH,        // How far (in cells) past the touched surface the brush's centre sits (cores)
     GRAPHICS_TOOL_PAINT_SURFACE,      // 1: the brush paints only cells on the surface (a skin one cell thick); 0: all
-    GRAPHICS_TOOL_SETTING_COUNT
+GRAPHICS_TOOL_PLAY_THIRD_PERSON,  // Play profile: 1: Play starts in third person; 0: first person
+GRAPHICS_TOOL_PLAY_GIZMOS,        // Play profile: 1: the toolbar's gizmos stay visible while playing; 0: hidden
+GRAPHICS_TOOL_PLAY_WALK_SPEED,    // Play profile: the walking speed (units / s)
+GRAPHICS_TOOL_PLAY_EYE_HEIGHT,    // Play profile: the eye's height as a share of the body's top above its base
+GRAPHICS_TOOL_PLAY_CROSSHAIR,     // Play profile: 1: a small crosshair marks the view's centre while playing; 0: none
+GRAPHICS_TOOL_PLAY_CAMERA_DISTANCE, // Play profile: how far behind the pivot a third-person Play starts (units)
+GRAPHICS_TOOL_PLAY_SHOULDER,      // Play profile: the third-person pivot's offset to the right of the head (units; negative = left)
+GRAPHICS_TOOL_SETTING_COUNT
 } GraphicsToolSetting;
 // One tool setting's settings-file key, range and default.
 typedef struct GraphicsToolSettingInfo

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "name": "boulder",
+  "shape": {
+    "type": "triangle_equilateral",
+    "radius": 0.4
+  },
+  "mass": 8.0,
+  "damage": {
+    "amount": 5.0,
+    "type": "physical"
+  },
+  "pierce": 0,
+  "lifetime_seconds": 20,
+  "collides_with": ["wall", "body", "projectile"],
+  "capabilities": [],
+  "constraints": [],
+  "on_impact": "persist",
+  "line_colour": "ink",
+  "fill_colour": "terracotta"
+}

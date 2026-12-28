@@ -114,6 +114,26 @@ bool LauncherAimMode_FromName(const char *lower_name, LauncherAimMode *out_mode)
 	return true;
 }
 
+// Launcher fire mode names ("single" | "automatic"), one table for the prefab reader and the scene codec.
+static const FlagName s_fire_mode_names[] = {
+	{"single", LAUNCHER_FIRE_SINGLE},
+	{"automatic", LAUNCHER_FIRE_AUTOMATIC}};
+// Name of a fire mode, or NULL when out of range.
+const char *LauncherFireMode_ToName(LauncherFireMode mode)
+{
+	return FlagNames_NameOf(s_fire_mode_names, sizeof s_fire_mode_names / sizeof s_fire_mode_names[0], (int)mode);
+}
+// Fire mode from a lower-case name. Returns false for an unknown name.
+bool LauncherFireMode_FromName(const char *lower_name, LauncherFireMode *out_mode)
+{
+	int value = 0;
+	if (!out_mode || !FlagNames_Find(s_fire_mode_names, sizeof s_fire_mode_names / sizeof s_fire_mode_names[0], lower_name, &value))
+	{
+		return false;
+	}
+	*out_mode = (LauncherFireMode)value;
+	return true;
+}
 // Damage type names (only PHYSICAL exists today).
 static const FlagName s_damage_type_names[] = {
 	{"physical", DAMAGE_TYPE_PHYSICAL}};

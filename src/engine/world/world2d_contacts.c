@@ -12,6 +12,7 @@
 #include "world/contact_point.h"
 #include "system/entities/damage_system.h"
 #include "world/matter_body2d.h" // MatterBody2d_SurfaceAt (a matter entity's grip and bounce per contact)
+#include "world/entity_gizmos.h"  // Gizmo_AddCollisionMarker (a touch that begins)
 #include <math.h>                // sqrtf, fminf
 
 // Physics step used by the solver: the same clamped delta as World2d_PhysicsJob and the old container pass.
@@ -60,8 +61,15 @@ void World2d_EmitPairContact(World2d *world, Body2d *a, Body2d *b, const Collisi
     Vector2d point = result->contact_point;
     ContactInput in = {0};
     // Touch the persistence record: a pair with no record yet is a NEW contact (wake event B for a sleeper).
-    if (!ContactPersist_Touch(&world->contact_persist, a->id, b->id, normal.x, normal.y))
+    const bool touch_began = !ContactPersist_Touch(&world->contact_persist, a->id, b->id, normal.x, normal.y);
+    if (touch_began)
+    {
         in.flags |= CONTACT_FLAG_NEW;
+        // The collision marker gizmo records only a touch that begins (a no-op while the gizmo is off). A 2D touch sits
+        // at the upper body's height, where the two overlap in the 3D view.
+        Gizmo_AddCollisionMarker(world->base.grid_space.object.id, (Vector3d){point.x, point.y, fmaxf(a->z, b->z)},
+                                 (Vector3d){normal.x, normal.y, 0.0f});
+    }
     in.id_a = a->id;
     in.id_b = b->id;
     in.body_a = body_a;
@@ -351,8 +359,7 @@ void World2d_ResolveSleepWakes(World2d *world)
             if (!ContactPersist_RecordLive(record) || !ContactPersist_IsCarriedThisFrame(persist, record))
                 continue;
             if (SleepWake_WasWoken(scratch, record->id_a) || SleepWake_WasWoken(scratch, record->id_b))
-                World2d_DetectPair(world, record->id_a, record->id_b, -1, &world->resolved_collisions,
-                                    &world->scheduled_world_cmds);
+                World2d_DetectPair(world, record->id_a, record->id_b, -1, &world->resolved_collisions);
         }
         SleepWake_ClearWarmOfWoken(cache, scratch);
     }

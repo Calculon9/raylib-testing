@@ -53,7 +53,7 @@ typedef struct Camera2d
     // mapping is unchanged; the 3D view functions below (Camera_ViewProjection ..) use it.
     float focus_height;
     // How far the 3D view (and the visible ground box) reaches, in camera distances; <= 0 = CAMERA_FAR_DEPTH_RATIO. The
-    // player camera (system/player_system.h) puts its focus close to the eye, so it reaches much further in distances.
+    // player camera (camera/player_camera_controller.h) puts its focus close to the eye, so it reaches much further in distances.
     float far_ratio;
     // The 3D view: worlds are drawn as real 3D geometry with a depth buffer (world_renderer3d.c) through the same
     // camera, instead of the 2D view's projected shapes. Simulation and editing are the same in both views.
@@ -64,7 +64,7 @@ typedef struct Camera2d
     FrameTunnel tunnel;
 } Camera2d;
 
-typedef struct CameraController
+typedef struct OrbitCameraController
 {
     Camera2d *camera; // The lens this controller is moving
 
@@ -82,7 +82,7 @@ typedef struct CameraController
     bool use_bounds;
     Vector2d bounds_min;
     Vector2d bounds_max;
-} CameraController;
+} OrbitCameraController;
 
 typedef struct CameraViewBox
 {
@@ -107,21 +107,21 @@ Vector2d Camera_GetBasisScale(const Camera2d *cam);
 Vector2d Camera_GetSourceOriginInDestination(const Camera2d *cam);
 Vector2d Camera_GetDestinationOriginInSource(const Camera2d *cam);
 Vector2d TransformCoordinates(Matrix3x3 transformation_mtx, Vector2d coordinates_to_transform);
-CameraController CreateCameraController(Camera2d *camera);
-void Controller_Pan(CameraController *cam_ctrl, Vector2d delta, float frame_time);
-void Controller_Zoom(CameraController *ctrl, float zoom_factor);
-void Controller_Rotate(CameraController *ctrl, float rotation_angle);
+OrbitCameraController CreateOrbitCameraController(Camera2d *camera);
+void OrbitController_Pan(OrbitCameraController *cam_ctrl, Vector2d delta, float frame_time);
+void OrbitController_Zoom(OrbitCameraController *ctrl, float zoom_factor);
+void OrbitController_Rotate(OrbitCameraController *ctrl, float rotation_angle);
 // Tilt the camera by `delta` radians (positive = further from top-down), clamped to
 // 0 .. CAMERA_MAX_TILT, and rebuild the camera matrices.
-void Controller_Tilt(CameraController *ctrl, float delta);
+void OrbitController_Tilt(OrbitCameraController *ctrl, float delta);
 // Absolute setters used by the camera UI. Each clamps to its valid range and rebuilds the matrices (zoom
 // sets the smoothed TARGET zoom instead, so the camera eases to it like a scroll zoom).
-void Controller_SetTilt(CameraController *ctrl, float tilt_radians);       // 0 .. CAMERA_MAX_TILT
-void Controller_SetDistance(CameraController *ctrl, float distance);        // CAMERA_MIN_DISTANCE .. CAMERA_MAX_DISTANCE
-void Controller_SetRotation(CameraController *ctrl, float rotation_radians); // yaw, any angle
-void Controller_SetZoom(CameraController *ctrl, float zoom);                 // > 0
-void Controller_FollowTarget(CameraController *ctrl, Vector2d target);
-void Controller_Update(CameraController *ctrl);
+void OrbitController_SetTilt(OrbitCameraController *ctrl, float tilt_radians);       // 0 .. CAMERA_MAX_TILT
+void OrbitController_SetDistance(OrbitCameraController *ctrl, float distance);        // CAMERA_MIN_DISTANCE .. CAMERA_MAX_DISTANCE
+void OrbitController_SetRotation(OrbitCameraController *ctrl, float rotation_radians); // yaw, any angle
+void OrbitController_SetZoom(OrbitCameraController *ctrl, float zoom);                 // > 0
+void OrbitController_FollowTarget(OrbitCameraController *ctrl, Vector2d target);
+void OrbitController_Update(OrbitCameraController *ctrl);
 void UpdateCameraFull(Camera2d *cam);
 
 // The homogeneous pixel-space column that RAISES a ground point by one VIEW unit of height under the tilted camera.
@@ -158,6 +158,11 @@ Vector2d Camera_Heading(const Camera2d *cam);
 // The unit source-space direction (z up) the camera looks along: its heading tipped down by its tilt (straight down at
 // tilt 0, level at PI / 2).
 Vector3d Camera_LookDirection(const Camera2d *cam);
+// Where the camera's eye is, in source space (z up): the focus point (source_focus_coords at focus_height) drawn back
+// along the look direction by the camera distance (view units, so divided by zoom to source units). Camera_PlaceEye's
+// inverse: placing an eye and asking for the eye position gives it back. For the orbit camera it is where the view is
+// taken from.
+Vector3d Camera_EyePosition(const Camera2d *cam);
 
 // The 4x4 view-projection matrix: source space (x, y, z) to OpenGL-style clip space (x right and y up in -1 .. 1 over
 // the camera's view, depth -1 at the near plane to 1 at the far one, CAMERA_NEAR / FAR_DEPTH_RATIO camera distances).

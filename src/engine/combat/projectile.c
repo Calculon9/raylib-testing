@@ -115,6 +115,14 @@ EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params)
     return projectile_id;
 }
 
+// Whether the projectile's template persists through impacts (see projectile.h).
+bool Projectile_PersistsOnImpact(EntityId projectile_id)
+{
+    const ProjectileComponent *projectile = EntityRegistry_GetProjectile(projectile_id);
+    const ProjectileDefinition *definition =
+        projectile ? Projectile_GetDefinition((ProjectileType)projectile->template_id) : NULL;
+    return definition && definition->impact == PROJECTILE_IMPACT_PERSIST;
+}
 // Return the default muzzle distance: half the largest AABB dimension (a conservative radius) plus a gap,
 // so the projectile starts outside the shooter.
 float Projectile_DefaultMuzzleDistance(const Body2d *shooter)
@@ -129,7 +137,7 @@ float Projectile_DefaultMuzzleDistance(const Body2d *shooter)
 
 // Spawn a projectile of the given type along a direction, muzzle_distance from the shooter's anchor.
 // The projectile leaves at launch_speed along direction, plus inherited_velocity (the muzzle-point velocity).
-EntityId Projectile_FireAlong(World2d *world, const Body2d *shooter, ProjectileType type,
+EntityId Projectile_FireAlong(World2d *world, const Body2d *shooter, ProjectileType type, Vector2d origin,
                               Vector2d direction, float launch_speed, float muzzle_distance, Vector2d inherited_velocity,
                               float vertical_speed)
 {
@@ -148,7 +156,7 @@ EntityId Projectile_FireAlong(World2d *world, const Body2d *shooter, ProjectileT
     ProjectileSpawnParams params = {
         .type = type,
         .owner_id = shooter->id,
-        .position = VectorSum_2d(shooter->anchor_position, VectorScale_2d(direction, muzzle_distance)),
+        .position = VectorSum_2d(origin, VectorScale_2d(direction, muzzle_distance)),
         .direction = direction,
         .launch_speed = launch_speed,
         .inherited_velocity = inherited_velocity,

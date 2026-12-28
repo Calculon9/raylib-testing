@@ -50,6 +50,8 @@ size_t EntityConstraintFlags_ToNames(EntityConstraintFlags flags, const char **o
 // FromName takes a lower-case name and returns false (leaving *out untouched) when unknown.
 const char *LauncherAimMode_ToName(LauncherAimMode mode);
 bool LauncherAimMode_FromName(const char *lower_name, LauncherAimMode *out_mode);
+const char *LauncherFireMode_ToName(LauncherFireMode mode);
+bool LauncherFireMode_FromName(const char *lower_name, LauncherFireMode *out_mode);
 const char *DamageType_ToName(DamageType type);
 bool DamageType_FromName(const char *lower_name, DamageType *out_type);
 // Stable lower-case relation names for saves (RelationType_ToString stays the upper-case display label).

@@ -252,6 +252,10 @@ int World3d_RayCastPieces(const Body3d *body, Ray3d ray, float *out_t)
 
 int World3d_RayCast(const World3d *world3d, Ray3d ray, EntityStatusFlags required_status, float *out_t)
 {
+    return World3d_RayCastExcept(world3d, ray, required_status, -1, out_t);
+}
+int World3d_RayCastExcept(const World3d *world3d, Ray3d ray, EntityStatusFlags required_status, int skip_index, float *out_t)
+{
     if (!world3d)
     {
         return -1;
@@ -261,7 +265,7 @@ int World3d_RayCast(const World3d *world3d, Ray3d ray, EntityStatusFlags require
     for (int i = 0; i < world3d->bodies.count; i++)
     {
         const Body3d *body = &BODIES(world3d)[i];
-        if ((body->flags.status_flags & required_status) != required_status)
+        if (i == skip_index || (body->flags.status_flags & required_status) != required_status)
         {
             continue; // The ray passes through it (picking: not SELECTABLE)
         }

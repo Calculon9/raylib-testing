@@ -59,7 +59,8 @@ static void MarkForRemoval(EntityId *list, int *count, int capacity, EntityId id
 }
 
 // One 3D hit: `source` (a dealer: it has a ProjectileComponent) touched `target`. With the 2D rules: the owner is
-// spared, the target loses the dealer's DamageComponent amount (defeated: removed), and the dealer is consumed.
+// spared, the target loses the dealer's DamageComponent amount (defeated: removed), and the dealer is consumed unless
+// its template persists.
 static void Resolve3dHit(EntityId source, EntityId target, EntityId *removals, int *removal_count, int capacity)
 {
     // The shot's AFFECT_OWNER capability lets it hit its own shooter, as a 2D shot's does (DamageRules_CanHit).
@@ -78,7 +79,11 @@ static void Resolve3dHit(EntityId source, EntityId target, EntityId *removals, i
     {
         MarkForRemoval(removals, removal_count, capacity, target);
     }
-    MarkForRemoval(removals, removal_count, capacity, source);
+    // A spent shot is consumed by the touch; a persisting one (a catapult's ball) carries on.
+    if (!Projectile_PersistsOnImpact(source))
+    {
+        MarkForRemoval(removals, removal_count, capacity, source);
+    }
 }
 
 void DamageSystem_UpdateWorld3d(World3d *world)
@@ -108,11 +113,13 @@ void DamageSystem_UpdateWorld3d(World3d *world)
             Resolve3dHit(body, other, removals, &removal_count, 64);
             Resolve3dHit(other, body, removals, &removal_count, 64);
         }
-        else if (e->kind != WORLD3D_TOUCH_FLOOR && EntityRegistry_GetProjectile(body))
+        else if (EntityRegistry_GetProjectile(body) && !Projectile_PersistsOnImpact(body))
         {
-            // A dealer that touches a wall or a block is consumed (DamageSystem_ResolveEnvironmentHit's rule). The
-            // floor is where a lobbed shot lands, as the 2D engine's ground is, so it does not consume.
-            LOG_INFO("3D shot %d consumed: it touched a %s.\n", body, (e->kind == WORLD3D_TOUCH_FLOOR) ? "floor" : "wall or block");
+            // A spent shot that touches a wall or a block is consumed (DamageSystem_ResolveEnvironmentHit's rule), and
+            // one that lands on the floor is spent as a landed 2D shot is (ProjectileSystem_Update). A persisting shot
+            // (a catapult's ball) stays through all of it.
+            LOG_INFO("3D shot %d consumed: it touched %s.\n", body,
+                     (e->kind == WORLD3D_TOUCH_FLOOR) ? "the floor" : "a wall or block");
             MarkForRemoval(removals, &removal_count, 64, body);
         }
     }

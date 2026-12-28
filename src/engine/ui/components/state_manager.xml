@@ -296,12 +296,19 @@
                         <Button type="simple" id="sm_launcher_mode_cursor" text="CURSOR" />
                         <Button type="simple" id="sm_launcher_mode_target" text="TARGET" />
                     </Container>
+                    <!-- Fire mode chips: SINGLE fires once per trigger pull, AUTOMATIC repeats while it is held. -->
+                    <Container id="sm_launcher_fire_grid" width="fill" height="hug" style="chip-grid">
+                        <Button type="simple" id="sm_launcher_fire_single" text="SINGLE" />
+                        <Button type="simple" id="sm_launcher_fire_automatic" text="AUTOMATIC" />
+                    </Container>
                     <TextField id="sm_launcher_angle" label="Aim angle" type="float" io="safe" unit="deg" />
                     <TextField id="sm_launcher_muzzle" label="Muzzle" type="float" io="safe" />
+                    <TextField id="sm_launcher_muzzle_offset" label="Muzzle offset" type="vector3" io="safe" />
                     <TextField id="sm_launcher_cooldown" label="Cooldown" type="float" io="safe" unit="s" />
                     <TextField id="sm_launcher_recoil" label="Recoil" type="float" io="safe" />
                     <TextField id="sm_launcher_energy" label="Energy" type="float" io="safe" unit="J" />
                     <TextField id="sm_launcher_elevation" label="Elevation" type="float" io="safe" unit="deg" />
+                    <TextField id="sm_launcher_pitch_limit" label="Pitch limit" type="float" io="safe" unit="deg" />
                     <TextField id="sm_launcher_speed" label="Muzzle speed" type="float" io="readonly" />
                     <TextField id="sm_launcher_template" label="Template" type="integer" io="safe" />
                     <TextField id="sm_launcher_template_name" label="Template name" type="integer" io="readonly" />
@@ -359,6 +366,13 @@
                     <TextField id="sm_light_radius" label="Radius" type="float" io="safe" unit="u" />
                     <TextField id="sm_light_intensity" label="Intensity" type="float" io="safe" />
                     <TextField id="sm_light_falloff" label="Falloff" type="float" io="safe" />
+                    <!-- A spot light: Cone angle (the half-angle in degrees; 0 is a point light), Cone softness (the share -->
+                    <!-- of it that fades, 0 .. 1), and where the cone points in the entity's own axes (Heading about z from -->
+                    <!-- its forward axis, Pitch above the horizontal; -90 points straight down). -->
+                    <TextField id="sm_light_cone_angle" label="Cone angle" type="float" io="safe" unit="deg" />
+                    <TextField id="sm_light_cone_softness" label="Cone softness" type="float" io="safe" />
+                    <TextField id="sm_light_heading" label="Heading" type="float" io="safe" unit="deg" />
+                    <TextField id="sm_light_pitch" label="Pitch" type="float" io="safe" unit="deg" />
                     <Container id="sm_light_anchor_grid" width="fill" height="hug" style="chip-grid">
                         <Button type="simple" id="sm_light_base" text="BASE" />
                         <Button type="simple" id="sm_light_middle" text="MIDDLE" />
@@ -476,6 +490,7 @@
                     <TextField id="sm_mesh_path" label="File" type="text" io="safe" binding="sm.mesh.path" />
                     <TextField id="sm_mesh_scale" label="Scale" type="vector3" io="safe" binding="sm.mesh.scale" />
                     <TextField id="sm_mesh_offset" label="Offset" type="vector3" io="safe" binding="sm.mesh.offset" />
+<TextField id="sm_mesh_forward" label="Forward" type="text" io="safe" binding="sm.mesh.forward" />
                     <TextField id="sm_mesh_tint" label="Tint" type="text" io="safe" binding="sm.mesh.tint" />
                     <!-- Y UP: the file has y up (Blender's OBJ default); off for a z-up file. -->
                     <Container id="sm_mesh_chip_grid" width="fill" height="hug" style="chip-grid">

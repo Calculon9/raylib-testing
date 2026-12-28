@@ -10,6 +10,13 @@ behaviour unless the user asks otherwise.
 - Don't commit or push unless the user says so.
 - No bandaid fixes: extend existing functionality and APIs, or create new ones.
 - Unify new work with existing systems and code rather than building separate ones.
+- Existing patterns first, special cases last. Before writing new code, find how the codebase already does the same
+  kind of thing (input route chains, the command system, tool settings and option cards, the component registry,
+  shared 2D/3D modules) and use it. Don't add a one-off branch, flag or gate when a pattern exists; if you extend a
+  pattern, extend it for every user of it. If no pattern fits, say so and propose a new one, and do not quietly
+  special-case.
+- Design for the next user of the code: put shared logic in one module with a small API so a second caller (2D and 3D,
+  editor and play mode) reuses it instead of copying it.
 - Read code before changing it. Search before reading whole files, and don't repeat the same search, command or failed
   edit.
 - Verify as `.kiro/steering/verification.md` says for the kind of change.

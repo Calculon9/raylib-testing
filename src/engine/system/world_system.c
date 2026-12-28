@@ -592,6 +592,7 @@ static void UpdateWorldSimulation(bool step_requested)
             // Clamp the step so a slow frame cannot launch entities through one-cell walls.
             World2d *world_2d = World_As2d(world);
             const float step = fminf(frame_counter.delta_time, MAX_PHYSICS_DELTA_TIME);
+            Gizmo_AgeCollisionMarkers(world->grid_space.object.id, 1); // One step older, before this update records new ones
             World2d_Update(world_2d, step);
             MatterSystem_UpdateWorld2d(world_2d, step); // Matter entities break by the hits read in the update; debris moves on
         }
@@ -657,18 +658,21 @@ static void HandleWorldDebugHotkeys(World *active_world, Vector2d click_world_co
 // with no fixed capacity, so the snapshot uses a fixed stack bound instead of a heap allocation.
 #define FIRE_SNAPSHOT_MAX 256
 
-// Fire every selected entity that holds a Launcher, once per F press, when input routing has not
-// already been claimed. Shooters fire in selection-set order, each in its own world (any world, not
-// just the active one) and with its own aim, template, cooldown and recoil. Selected entities
-// without a Launcher are skipped; the hint is logged only when none of the selection has one.
+// Fire every selected entity that holds a Launcher while F is down, when input routing has not already been
+// claimed. F's pressed and held states go to each launcher, whose fire mode decides what they ask for (one shot per
+// press, or repeating while held), as play mode's trigger does. Shooters fire in selection-set order, each in its own
+// world (any world, not just the active one) and with its own aim, template, cooldown and recoil. Selected entities
+// without a Launcher are skipped; the hint is logged on a press only when none of the selection has one.
 //
 // Friendly fire: the damage rules are unchanged, so a bolt from one co-firing shooter may hit
 // another. A team/faction component is the intended future fix.
 static InputRouteResult TryHandleFireProjectile(const InputFrame *input, InputRouteResult prior_result)
 {
-    // Kept gates: valid input, input not already claimed by another handler, and one shot per press.
-    // The old active-world-only gate is gone: it filtered by world, which firing no longer does.
-    if (!input || prior_result != INPUT_ROUTE_IGNORED || !IsKeyPressed(KEY_F))
+    // Kept gates: valid input, input not already claimed by another handler, and F down (a launcher's fire mode decides
+    // whether the pull or the hold asks for a shot). The old active-world-only gate is gone: it filtered by world, which
+    // firing no longer does.
+    const LauncherTrigger trigger = {.pressed = IsKeyPressed(KEY_F), .held = IsKeyDown(KEY_F)};
+    if (!input || prior_result != INPUT_ROUTE_IGNORED || !(trigger.pressed || trigger.held))
     {
         return prior_result;
     }
@@ -698,60 +702,14 @@ static InputRouteResult TryHandleFireProjectile(const InputFrame *input, InputRo
     bool any_fired = false;
     for (int index = 0; index < shooter_count; index++)
     {
-        // Re-resolve through the generation-checked registry immediately before firing: an earlier
-        // shot in this loop may have changed the world (reallocation, or a deletion).
-        // A 3D body fires 3D shots (Launcher_FireBody3d), aimed with the pointer where it meets its world's floor.
-        World3d *body_world = NULL;
-        if (World3d_GetBody(shooter_ids[index], &body_world))
-        {
-            if (!EntityRegistry_GetLauncher(shooter_ids[index]))
-            {
-                continue;
-            }
-            any_launcher = true;
-            Ray3d ray;
-            float t = 0.0f;
-            bool cursor_valid = ViewportRegion_ContainsPixel(&game_viewport, input->pointer_position) &&
-                                World3d_RayToLocal(body_world, Camera_ScreenRay(&G_Universe.camera, input->pointer_position,
-                                                                                 game_viewport.tunnel.dest_to_source_mtx),
-                                                   &ray) &&
-                                Ray3d_IntersectPlane(ray, GROUND_PLANE_3D, &t);
-            Vector3d floor_point = cursor_valid ? Ray3d_PointAt(ray, t) : ZERO_VECTOR_3D;
-            if (Launcher_FireBody3d(body_world, shooter_ids[index], cursor_valid, (Vector2d){floor_point.x, floor_point.y}) !=
-                INVALID_ENTITY_ID)
-            {
-                any_fired = true;
-            }
-            continue;
-        }
-        EntityId shooter_world_id = INVALID_ENTITY_ID;
-        Body2d *shooter = Universe_GetBody2d(&G_Universe, shooter_ids[index], &shooter_world_id);
-        if (!shooter || !(shooter->status_flags & ENTITY_STATUS_FLAG_ALIVE) || IsProjectile(shooter))
-        {
-            continue;
-        }
-        World *shooter_world = Universe_GetWorldById(&G_Universe, shooter_world_id);
-        if (!shooter_world || !EntityRegistry_GetLauncher(shooter->id))
-        {
-            continue;
-        }
-        any_launcher = true;
-
-        // The cursor in this shooter's own world frame; only CURSOR aim mode uses it (outside the
-        // viewport it is flagged invalid and the launcher falls back to LOCAL).
-        bool cursor_valid = false;
-        Vector2d cursor_world = ZERO_VECTOR_2D;
-        Launcher_ResolveCursor(shooter_world, input->pointer_position, &cursor_valid, &cursor_world);
-
-        // Launcher_Fire refuses during cooldown; `shooter` is stale after it returns.
-        if (Launcher_Fire(World_As2d(shooter_world), shooter, cursor_valid, cursor_world) != INVALID_ENTITY_ID)
-        {
-            any_fired = true;
-        }
+        // Each shooter fires through the one entry point (a 3D body or a 2D entity, in its own world, aimed with the
+        // user's pointer there); a shooter that is idle or refused (cooling down, no direction) still counts as one.
+        const LauncherFireResult result = Launcher_FireEntity(shooter_ids[index], trigger);
+        any_launcher = any_launcher || result != LAUNCHER_FIRE_NOT_A_SHOOTER;
+        any_fired = any_fired || result == LAUNCHER_FIRE_FIRED;
     }
-
-    // A non-empty selection with no Launcher anywhere: tell the user why nothing happened.
-    if (shooter_count > 0 && !any_launcher)
+    // A non-empty selection with no Launcher anywhere: tell the user why nothing happened (once per press, not per frame).
+    if (trigger.pressed && shooter_count > 0 && !any_launcher)
     {
         LOG_INFO("Selected entities have no Launcher; add one in COMP to fire.\n");
     }
@@ -1232,7 +1190,7 @@ static void AddMarqueeBodies3d(const World *world, Vector2d pixel_low, Vector2d 
 // in screen pixels; both corners are converted through the existing camera matrices to the
 // relevant world/universe frame (dual-space, mirroring Target_ResolveAtPoint / HandleCapturedEntityDrag).
 // `additive` unions with the current selection (Ctrl/Shift held); otherwise the selection is
-// replaced (cleared first). The hit-test is a simple linear AABB overlap over existing LArrays —
+// replaced (cleared first). Objects are selected by overlap; a world only when the box encloses it. The hit-test is a simple linear AABB overlap over existing LArrays —
 // the cell-scoped broad-phase optimisation is deliberately deferred (documented limitation).
 static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additive)
 {
@@ -1332,29 +1290,49 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
         {
             continue;
         }
-        if (inner_id != INVALID_ENTITY_ID && w->grid_space.object.id != inner_id)
-        {
-            continue; // The marquee lies inside a world: only that world (and its entities) is selected.
-        }
-
+        // Whether the marquee ENCLOSES the world (its bounds, or on screen the outline a raised world is drawn with, lie
+        // wholly inside it) and whether it merely overlaps it.
+        bool encloses = false;
+        bool overlaps = false;
         const float floor_z = ResolveWorldFloorHeight(w, &G_Universe.camera);
         if (floor_z != 0.0f)
         {
             // A raised world is hit where it is drawn: its outline on screen against the marquee in pixels.
             Vector2d outline[4];
-            if (!WorldFootprintPixels(w, floor_z, outline) || !QuadOverlapsRect(outline, pixel_low, pixel_high))
+            if (WorldFootprintPixels(w, floor_z, outline))
             {
-                continue;
+                overlaps = QuadOverlapsRect(outline, pixel_low, pixel_high);
+                encloses = true;
+                for (int c = 0; c < 4; c++)
+                {
+                    encloses = encloses && outline[c].x >= pixel_low.x && outline[c].x <= pixel_high.x &&
+                               outline[c].y >= pixel_low.y && outline[c].y <= pixel_high.y;
+                }
             }
         }
-        else if (!AABB2d_Overlaps(uni_rect, w->bounds))
+        else
+        {
+            overlaps = AABB2d_Overlaps(uni_rect, w->bounds);
+            encloses = AABB2d_Contains(uni_rect, w->bounds);
+        }
+        if (!overlaps)
+        {
+            continue;
+        }
+        // A marquee wholly inside a world scans only that world's entities, unless it also encloses another world whole.
+        if (inner_id != INVALID_ENTITY_ID && w->grid_space.object.id != inner_id && !encloses)
         {
             continue;
         }
 
-        // The world's cached bounds overlap the box: select the world itself (by its stable id; the
-        // loop index is local to this scan).
-        SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_WORLD, .as.world_id = w->grid_space.object.id });
+        // A world is selected only when the marquee encloses it (as a box round any object selects the object): a marquee
+        // over part of a world, or wholly inside it, selects the objects it touches and not the world, so a group of
+        // objects can be boxed and deleted without taking its world with it. A click still selects a world. The world's
+        // entities below are scanned either way (by its stable id; the loop index is local to this scan).
+        if (encloses)
+        {
+            SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_WORLD, .as.world_id = w->grid_space.object.id });
+        }
 
         // Convert the pixel corners into this world's local frame and test its entities there.
         Vector2d loc_corners[2] = {
@@ -1429,7 +1407,7 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
         TransformGizmo_ToggleSpace();
         SceneIO_SetStatus(TransformGizmo_IsLocal() ? "Transform: local axes" : "Transform: world axes");
     }
-    // Ctrl+P enters play mode on the selected 3D body (system/player_system.h; it leaves with Esc or Ctrl+P, handled
+    // Ctrl+P enters play mode on the selected body (3D or 2D) (system/player_system.h; it leaves with Esc or Ctrl+P, handled
     // there, since play mode skips this stage). Same focus guard.
     if (input->ctrl_down && IsKeyPressed(KEY_P) && !UIState_TextFieldHasFocus())
     {

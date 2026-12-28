@@ -273,6 +273,10 @@ enum
     LIGHT_FIELD_INTENSITY,    // 0 .. LIGHT_INTENSITY_MAX
     LIGHT_FIELD_HEIGHT,       // world units from the anchor, |height| <= LIGHT_HEIGHT_OFFSET_MAX
     LIGHT_FIELD_FALLOFF,      // 0 .. LIGHT_FALLOFF_MAX: straight-line fade to soft curve
+    LIGHT_FIELD_CONE_ANGLE,   // degrees, 0 (a point light) .. LIGHT_CONE_ANGLE_MAX (stored in radians)
+    LIGHT_FIELD_CONE_SOFTNESS, // 0 .. LIGHT_CONE_SOFTNESS_MAX
+    LIGHT_FIELD_HEADING,      // degrees about z from the entity's forward axis (stored in radians)
+    LIGHT_FIELD_PITCH,        // degrees above the horizontal, +-LIGHT_PITCH_MAX (stored in radians)
 };
 
 // The light on the target of a key's owner, or NULL.
@@ -296,6 +300,10 @@ static BindingValue QueryLightField(int key)
     case LIGHT_FIELD_INTENSITY: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->intensity };
     case LIGHT_FIELD_HEIGHT: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->height_offset };
     case LIGHT_FIELD_FALLOFF: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->falloff };
+    case LIGHT_FIELD_CONE_ANGLE: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->cone_angle * DEGREES_PER_RADIAN };
+    case LIGHT_FIELD_CONE_SOFTNESS: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->cone_softness };
+    case LIGHT_FIELD_HEADING: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->heading * DEGREES_PER_RADIAN };
+    case LIGHT_FIELD_PITCH: return (BindingValue){ .type = BIND_FLOAT, .as.f = light->pitch * DEGREES_PER_RADIAN };
     case LIGHT_FIELD_COLOUR:
     {
         char *text = s_light_colour_text[KeyOwner(key)];
@@ -338,6 +346,17 @@ static bool WriteLightField(int key, BindingValue value)
     case LIGHT_FIELD_INTENSITY: if (v < 0.0f || v > LIGHT_INTENSITY_MAX) return false; light->intensity = v; return true;
     case LIGHT_FIELD_HEIGHT: if (fabsf(v) > LIGHT_HEIGHT_OFFSET_MAX) return false; light->height_offset = v; return true;
     case LIGHT_FIELD_FALLOFF: if (v < 0.0f || v > LIGHT_FALLOFF_MAX) return false; light->falloff = v; return true;
+    // The angles are entered in degrees and stored in radians.
+    case LIGHT_FIELD_CONE_ANGLE:
+        if (v < 0.0f || v * RADIANS_PER_DEGREE > LIGHT_CONE_ANGLE_MAX) return false;
+        light->cone_angle = v * RADIANS_PER_DEGREE;
+        return true;
+    case LIGHT_FIELD_CONE_SOFTNESS: if (v < 0.0f || v > LIGHT_CONE_SOFTNESS_MAX) return false; light->cone_softness = v; return true;
+    case LIGHT_FIELD_HEADING: light->heading = v * RADIANS_PER_DEGREE; return true;
+    case LIGHT_FIELD_PITCH:
+        if (fabsf(v * RADIANS_PER_DEGREE) > LIGHT_PITCH_MAX) return false;
+        light->pitch = v * RADIANS_PER_DEGREE;
+        return true;
     default: return false;
     }
 }
@@ -378,6 +397,8 @@ void ComponentCards_BindLight(UIElement *root, const char *panel_name, const cha
         {"colour", LIGHT_FIELD_COLOUR, BIND_STRING, 0}, {"radius", LIGHT_FIELD_RADIUS, BIND_FLOAT, 1},
         {"intensity", LIGHT_FIELD_INTENSITY, BIND_FLOAT, 2}, {"height", LIGHT_FIELD_HEIGHT, BIND_FLOAT, 2},
         {"falloff", LIGHT_FIELD_FALLOFF, BIND_FLOAT, 2},
+        {"cone_angle", LIGHT_FIELD_CONE_ANGLE, BIND_FLOAT, 1}, {"cone_softness", LIGHT_FIELD_CONE_SOFTNESS, BIND_FLOAT, 2},
+        {"heading", LIGHT_FIELD_HEADING, BIND_FLOAT, 1}, {"pitch", LIGHT_FIELD_PITCH, BIND_FLOAT, 1},
     };
     for (int i = 0; i < COMPONENT_CARD_LIGHT_FIELDS; i++)
     {

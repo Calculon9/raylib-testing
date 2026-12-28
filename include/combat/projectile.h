@@ -31,6 +31,15 @@ typedef int ProjectileType;
 // Index of the built-in bolt (always present; bolt.json overrides its values).
 #define PROJECTILE_TEMPLATE_BOLT 0
 
+// What happens to a shot when it touches something (a property of the projectile, not of the launcher that sent it):
+// SPENT shots (bolts, darts, slugs) are consumed on a hit, on touching a wall or block, and, in a 3D world, on landing
+// on the floor; PERSIST shots (a catapult's ball) stay as physical bodies through all of that, applying their damage on
+// each new touch, until their lifetime ends. Only 3D shots persist so far: a 2D shot is always spent.
+typedef enum ProjectileImpact
+{
+    PROJECTILE_IMPACT_SPENT = 0,
+    PROJECTILE_IMPACT_PERSIST
+} ProjectileImpact;
 typedef struct ProjectileDefinition
 {
     char name[PROJECTILE_TEMPLATE_NAME_SIZE]; // Unique lower-case template name (e.g. "bolt")
@@ -45,6 +54,7 @@ typedef struct ProjectileDefinition
     EntityConstraintFlags constraints;
     EntityStatusFlags status_clear; // Status bits cleared on each spawned projectile (ENTITY_STATUS_FLAG_VISIBLE / _SELECTABLE)
     float gravity_scale;            // How strongly gravity pulls each spawned projectile (1 = normal, 0 = flies flat)
+    ProjectileImpact impact;        // What a touch does to it (default SPENT)
     ColourRgba line_colour;
     ColourRgba fill_colour;
     float line_width;               // Outline width of each spawned projectile, in pixels (default 1)
@@ -95,14 +105,18 @@ float Projectile_LaunchSpeed(const ProjectileDefinition *definition, float muzzl
 // Create and register a projectile in the supplied world.
 EntityId SpawnProjectile(World2d *world, const ProjectileSpawnParams *params);
 
+// Whether the projectile with entity id `projectile_id` persists through impacts (its template's on_impact is PERSIST);
+// false for a spent shot, one with no projectile component, or an unknown template.
+bool Projectile_PersistsOnImpact(EntityId projectile_id);
 // Return the default muzzle distance (half the largest AABB dimension plus a gap).
 float Projectile_DefaultMuzzleDistance(const Body2d *shooter);
 
-// Spawn a projectile along a direction, muzzle_distance from the shooter's anchor, adding inherited_velocity.
+// Spawn a projectile along a direction, muzzle_distance from `origin` (the shooter's muzzle origin: its anchor, or the
+// launcher's muzzle offset from it), adding inherited_velocity.
 // The projectile leaves at launch_speed (m/s) along direction, plus the shooter's muzzle-point velocity.
 // vertical_speed is the initial vz (0 = a flat shot along the ground; > 0 = an arcing shot that falls and lands).
 // The aim, cooldown and recoil rules live in combat/launcher.h (Launcher_Fire).
-EntityId Projectile_FireAlong(World2d *world, const Body2d *shooter, ProjectileType type,
+EntityId Projectile_FireAlong(World2d *world, const Body2d *shooter, ProjectileType type, Vector2d origin,
                               Vector2d direction, float launch_speed, float muzzle_distance, Vector2d inherited_velocity,
                               float vertical_speed);
 

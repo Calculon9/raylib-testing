@@ -97,6 +97,30 @@ float Lighting_FalloffReach(float distance, float radius, float falloff)
     return linear + ((soft - linear) * falloff); // mix(linear, soft, falloff)
 }
 
+// Give `point` the cone of a spot light, with its direction turned from the carrying entity's own axes into the world:
+// `axis_x` and `axis_y` are the entity's forward and left unit vectors on the ground (a 3D body passes its own axes seen
+// from above, `up` its own z, so a tilted body points its light with it). A point light (no cone) is left as it is.
+static void SetSpotCone(ScenePointLight *point, const LightComponent *light, Vector3d axis_x, Vector3d axis_y, Vector3d axis_z)
+{
+    if (!LightComponent_IsSpot(light))
+    {
+        return;
+    }
+    const Vector3d local = LightComponent_LocalDirection(light);
+    point->spot = true;
+    point->direction = VectorNormalize_3d(VectorSum_3d(VectorSum_3d(VectorScale_3d(axis_x, local.x),
+                                                                    VectorScale_3d(axis_y, local.y)),
+                                                       VectorScale_3d(axis_z, local.z)));
+    LightCone_Cosines(light, &point->cone_outer_cos, &point->cone_inner_cos);
+}
+
+// Give `point` the cone of a spot light carried by a 2D `entity`: its forward and left on the ground, up the world's z.
+void Lighting_SetSpotCone2d(ScenePointLight *point, const LightComponent *light, const Body2d *entity)
+{
+    SetSpotCone(point, light, (Vector3d){entity->local_axis_x.x, entity->local_axis_x.y, 0.0f},
+                (Vector3d){entity->local_axis_y.x, entity->local_axis_y.y, 0.0f}, (Vector3d){0.0f, 0.0f, 1.0f});
+}
+
 // Add the live point lights that sit in `world_id` to `scene` (up to SCENE_MAX_POINT_LIGHTS), for the wall shading. A
 // light in another world is in other coordinates, so it does not shade these walls.
 static void CollectWorldPointLights(EntityId world_id, SceneLight *scene)
@@ -125,15 +149,19 @@ static void CollectWorldPointLights(EntityId world_id, SceneLight *scene)
             Body3d_LocalBounds(body, &low, &high);
             float anchor = (light->anchor == LIGHT_ANCHOR_TOP) ? high.z : (light->anchor == LIGHT_ANCHOR_BASE ? low.z : 0.0f);
             float scale = light->intensity / 255.0f;
-            scene->points[scene->point_count++] =
-                (ScenePointLight){.position = {body->position.x, body->position.y},
-                                  .height = fmaxf(0.0f, body->position.z + anchor + light->height_offset),
-                                  .radius = light->radius,
-                                  .falloff = light->falloff,
-                                  .red = (float)light->colour.r * scale,
-                                  .green = (float)light->colour.g * scale,
-                                  .blue = (float)light->colour.b * scale,
-                                  .entity_id = light_entities[i]};
+            ScenePointLight *point = &scene->points[scene->point_count++];
+            *point = (ScenePointLight){.position = {body->position.x, body->position.y},
+                                       .height = fmaxf(0.0f, body->position.z + anchor + light->height_offset),
+                                       .radius = light->radius,
+                                       .falloff = light->falloff,
+                                       .red = (float)light->colour.r * scale,
+                                       .green = (float)light->colour.g * scale,
+                                       .blue = (float)light->colour.b * scale,
+                                       .entity_id = light_entities[i]};
+            // A spot light's cone turns with the body (its own x forward, y left, z up).
+            SetSpotCone(point, light, Quaternion_RotateVector(body->orientation, (Vector3d){1.0f, 0.0f, 0.0f}),
+                        Quaternion_RotateVector(body->orientation, (Vector3d){0.0f, 1.0f, 0.0f}),
+                        Quaternion_RotateVector(body->orientation, (Vector3d){0.0f, 0.0f, 1.0f}));
             continue;
         }
         if (EntityRegistry_GetEntityWorldId(light_entities[i]) != world_id ||
@@ -143,14 +171,16 @@ static void CollectWorldPointLights(EntityId world_id, SceneLight *scene)
         }
         // Colour from 0 .. 255 to 0 .. 1, times the intensity, once here rather than per face.
         float scale = light->intensity / 255.0f;
-        scene->points[scene->point_count++] = (ScenePointLight){.position = entity->anchor_position,
-                                                                .height = Lighting_PointLightHeight(light, entity),
-                                                                .radius = light->radius,
-                                                                .falloff = light->falloff,
-                                                                .red = (float)light->colour.r * scale,
-                                                                .green = (float)light->colour.g * scale,
-                                                                .blue = (float)light->colour.b * scale,
-                                                                .entity_id = light_entities[i]};
+        ScenePointLight *point = &scene->points[scene->point_count++];
+        *point = (ScenePointLight){.position = entity->anchor_position,
+                                   .height = Lighting_PointLightHeight(light, entity),
+                                   .radius = light->radius,
+                                   .falloff = light->falloff,
+                                   .red = (float)light->colour.r * scale,
+                                   .green = (float)light->colour.g * scale,
+                                   .blue = (float)light->colour.b * scale,
+                                   .entity_id = light_entities[i]};
+        Lighting_SetSpotCone2d(point, light, entity);
     }
 }
 

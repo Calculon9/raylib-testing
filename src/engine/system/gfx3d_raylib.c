@@ -107,6 +107,8 @@ enum
     LIT3D_U_LIGHT_COUNT,
     LIT3D_U_LIGHTS,
     LIT3D_U_LIGHT_COLOURS,
+    LIT3D_U_LIGHT_DIRS,
+    LIT3D_U_LIGHT_CONES,
     LIT3D_U_DEPTH_PULL,
     LIT3D_U_SUN_MODEL,
     LIT3D_U_SUN_ELEVATION,
@@ -159,7 +161,7 @@ static bool Lit3d_Load(void)
     lit3d_shader = fresh;
     static const char *const names[LIT3D_U_COUNT] = {"uTransform", "uMode",       "uTowardSun", "uSunStrength",
                                                      "uSunAmbient", "uBands",     "uAmbient",   "uLightCount",
-                                                     "uLights",    "uLightColours", "uDepthPull",
+                                                     "uLights",    "uLightColours", "uLightDirs", "uLightCones", "uDepthPull",
                                                      "uSunModel",  "uSunElevation", "uSunShadow",
                                                      "uShadowMap", "uShadowMatrix", "uShadowParams",
                                                      "uPointShadowMap", "uPointShadowSlot", "uPointShadowParams",
@@ -438,7 +440,8 @@ static void Lit3d_Flush(void)
     const RenderBatchLightUniforms light_uniforms = {
         lit3d_uniforms[LIT3D_U_TOWARD_SUN], lit3d_uniforms[LIT3D_U_SUN_STRENGTH], lit3d_uniforms[LIT3D_U_SUN_AMBIENT],
         lit3d_uniforms[LIT3D_U_BANDS],      lit3d_uniforms[LIT3D_U_AMBIENT],      lit3d_uniforms[LIT3D_U_LIGHT_COUNT],
-        lit3d_uniforms[LIT3D_U_LIGHTS],     lit3d_uniforms[LIT3D_U_LIGHT_COLOURS]};
+        lit3d_uniforms[LIT3D_U_LIGHTS],     lit3d_uniforms[LIT3D_U_LIGHT_COLOURS], lit3d_uniforms[LIT3D_U_LIGHT_DIRS],
+        lit3d_uniforms[LIT3D_U_LIGHT_CONES]};
     int mode = 0; // Surfaces (the shader's wall mode)
     rlSetUniform(lit3d_uniforms[LIT3D_U_MODE], &mode, RL_SHADER_UNIFORM_INT, 1);
     RenderBatch_UploadSceneLight(&lit3d_light, &light_uniforms);

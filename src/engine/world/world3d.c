@@ -768,6 +768,7 @@ void World3d_Update(World3d *world, float frame_dt)
         return;
     }
     w->events.count = 0; // This frame's events replace the last frame's
+    w->steps_last_update = 0;
     if (!(frame_dt > 0.0f))
     {
         return;
@@ -792,6 +793,7 @@ void World3d_Update(World3d *world, float frame_dt)
         w->accumulator -= WORLD3D_FIXED_STEP;
         steps++;
     }
+    w->steps_last_update = steps;
     if (w->accumulator >= WORLD3D_FIXED_STEP)
     {
         w->accumulator = 0.0f;

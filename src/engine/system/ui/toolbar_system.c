@@ -307,6 +307,28 @@ static void Toolbar_HintSpawn(const UIElement *e, char *out, size_t cap)
     Toolbar_AppendState(out, cap, UIState_IsToolActive(TOOL_SPAWN));
 }
 
+// Play button hint: the view the next Play starts in (the wheel over the button cycles it).
+static void Toolbar_HintPlay(const UIElement *e, char *out, size_t cap)
+{
+    (void)e;
+    static const char *const names[PLAYER_VIEW_COUNT] = {"First person", "Third person"};
+    UIHint_AppendSegment(out, cap, "View: %s (wheel to change), %.1f u/s", names[PlayerSystem_GetView()],
+                         GraphicsSettings_Get()->tools[GRAPHICS_TOOL_PLAY_WALK_SPEED]);
+}
+// Play button right-click: open the tool options card beside it (the play profile).
+static void Toolbar_PlayRightClick(UIElement *button)
+{
+    ToolOptions_Open(button, TOOL_OPTIONS_PLAY);
+}
+// Wheel over the play button: cycle the view the next Play starts in, as the wheel over the spawn button cycles prefabs.
+static void Toolbar_ScrollCyclePlayView(UIElement *e, float delta)
+{
+    (void)e;
+    if (delta != 0.0f)
+    {
+        PlayerSystem_CycleView(delta > 0.0f ? 1 : -1);
+    }
+}
 // Transform tool hint: its current mode.
 static void Toolbar_HintTransform(const UIElement *e, char *out, size_t cap)
 {
@@ -620,7 +642,12 @@ void InitToolbar(void)
     // action="toggle-geometry-edit" resolves to CMD_TOGGLE_GEOMETRY_EDIT on click.
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_geometry_edit")))        b->on_draw = UIIcon_DrawGeometryEdit;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_transform")))            b->on_draw = UIIcon_DrawTransform;
-    if ((b = PanelShared_Find(root, "Toolbar", "toggle_play")))                 b->on_draw = UIIcon_DrawPlay;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_play")))
+    {
+        b->on_draw = UIIcon_DrawPlay;
+        b->on_scroll = Toolbar_ScrollCyclePlayView; // wheel cycles the starting view
+        b->on_right_click = Toolbar_PlayRightClick; // right-click opens the play profile
+    }
 
     // File group glyphs (momentary quick-slot save / load).
     if ((b = PanelShared_Find(root, "Toolbar", "tool_save")))                   b->on_draw = UIIcon_DrawSave;
@@ -642,6 +669,7 @@ void InitToolbar(void)
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_world_grid")))    b->on_hint = Toolbar_HintWorldGrid;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_geometry_edit"))) b->on_hint = Toolbar_HintGeometryEdit;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_transform")))     b->on_hint = Toolbar_HintTransform;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_play")))          b->on_hint = Toolbar_HintPlay;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_entity_hull")))   b->on_hint = Toolbar_HintColliderView;
 
     // 3) Final layout update over the host's valid coordinate space.

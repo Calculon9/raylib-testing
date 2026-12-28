@@ -15,7 +15,10 @@ LauncherComponentParams LauncherComponent_DefaultParams(void)
         .recoil_factor = LAUNCHER_DEFAULT_RECOIL_FACTOR,
         .muzzle_energy = LAUNCHER_DEFAULT_MUZZLE_ENERGY,
         .target_id = INVALID_ENTITY_ID,
-        .elevation = 0.0f}; // Flat shot
+        .elevation = 0.0f, // Flat shot
+        .pitch_limit = LAUNCHER_MAX_ELEVATION, // Aims freely up and down
+        .fire_mode = LAUNCHER_FIRE_SINGLE,     // One shot per trigger pull
+        .muzzle_offset = {0.0f, 0.0f, 0.0f}};  // Shots leave from the shooter's position
 }
 
 // Initialise a launcher from params (runtime cooldown starts at zero). Returns false when the params are invalid.
@@ -36,7 +39,10 @@ bool LauncherComponent_Initialise(LauncherComponent *component, const LauncherCo
         .recoil_factor = params->recoil_factor, // Validated, not clamped: an out-of-range value is a caller bug
         .muzzle_energy = params->muzzle_energy, // Validated: must be > 0 and finite
         .target_id = params->target_id,
-        .elevation = params->elevation};
+        .elevation = params->elevation,
+        .pitch_limit = params->pitch_limit,
+        .fire_mode = params->fire_mode,
+        .muzzle_offset = params->muzzle_offset};
     if (!LauncherComponent_IsValid(&candidate))
     {
         return false;
@@ -60,5 +66,8 @@ bool LauncherComponent_IsValid(const LauncherComponent *component)
            isfinite(component->recoil_factor) && component->recoil_factor >= 0.0f && component->recoil_factor <= 1.0f &&
            // Zero or negative energy gives no launch speed (and a negative one has no real square root).
            isfinite(component->muzzle_energy) && component->muzzle_energy > 0.0f &&
-           isfinite(component->elevation) && component->elevation >= 0.0f && component->elevation <= LAUNCHER_MAX_ELEVATION;
+           isfinite(component->elevation) && component->elevation >= 0.0f && component->elevation <= LAUNCHER_MAX_ELEVATION &&
+           isfinite(component->pitch_limit) && component->pitch_limit >= 0.0f && component->pitch_limit <= LAUNCHER_MAX_ELEVATION &&
+           component->fire_mode >= 0 && component->fire_mode < LAUNCHER_FIRE_MODE_COUNT &&
+           isfinite(component->muzzle_offset.x) && isfinite(component->muzzle_offset.y) && isfinite(component->muzzle_offset.z);
 }

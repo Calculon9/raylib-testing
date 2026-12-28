@@ -12,6 +12,7 @@ UNIVERSE SYSTEM MODULE
 #include "common/common.h"
 #include "math/helpers.h" // RADIANS_PER_DEGREE
 #include "system/universe_system.h"
+#include "system/player_system.h" // PlayerSystem_DrawCrosshair (an overlay)
 #include "system/viewport_system.h"
 #include "system/debug_overlay_system.h"
 #include "input/drag_interaction.h"
@@ -45,7 +46,7 @@ UNIVERSE SYSTEM MODULE
 
 static bool camera_diagnostic_printed = false;
 ColourRgba camera_marker_colour = {86, 139, 127, 230};
-static CameraController cam_ctrl = {0};
+static OrbitCameraController cam_ctrl = {0};
 
 // World id captured by a world-container drag. DragInteraction_BeginCapture needs a non-NULL target token, so the
 // capture points at this id rather than at a World (pointers into G_Universe.worlds[] are invalidated by delete
@@ -572,7 +573,7 @@ void SyncUniverseCameraToViewport(void)
     Camera_SetSourceFrame(&G_Universe.camera, &G_Universe.camera.frame);
 }
 
-CameraController *GetUniverseCameraController(void)
+OrbitCameraController *GetUniverseOrbitCameraController(void)
 {
     return &cam_ctrl;
 }
@@ -702,7 +703,7 @@ void InitUniverseSystem(void)
     G_Universe.camera.zoom = 1.0f;
 
     SyncUniverseCameraToViewport();
-    cam_ctrl = CreateCameraController(&G_Universe.camera);
+    cam_ctrl = CreateOrbitCameraController(&G_Universe.camera);
     // The 3D camera functions (the 3D engine's view) must agree with the 2D ground mapping: checked once at start-up
     // over a sweep of camera settings and logged (CAMERA 3D: ...).
     Camera_VerifyProjection(&G_Universe.camera, game_viewport.tunnel.source_to_dest_mtx);
@@ -845,7 +846,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
 
         if (pan_delta.x != 0.0f || pan_delta.y != 0.0f)
         {
-            Controller_Pan(&cam_ctrl, pan_delta, frame_counter.delta_time);
+            OrbitController_Pan(&cam_ctrl, pan_delta, frame_counter.delta_time);
         }
 
         if (IsKeyDown(KEY_LEFT_CONTROL))
@@ -859,9 +860,9 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
         if (IsKeyDown(KEY_LEFT_SHIFT))
         {
             if (wheel_move > 0.0f)
-                Controller_Rotate(&cam_ctrl, -0.05f);
+                OrbitController_Rotate(&cam_ctrl, -0.05f);
             else if (wheel_move < 0.0f)
-                Controller_Rotate(&cam_ctrl, 0.05f);
+                OrbitController_Rotate(&cam_ctrl, 0.05f);
         }
 
         // Alt + wheel tilts the camera from flat top-down toward a perspective view of the ground
@@ -869,9 +870,9 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
         if (IsKeyDown(KEY_LEFT_ALT))
         {
             if (wheel_move > 0.0f)
-                Controller_Tilt(&cam_ctrl, 0.05f);
+                OrbitController_Tilt(&cam_ctrl, 0.05f);
             else if (wheel_move < 0.0f)
-                Controller_Tilt(&cam_ctrl, -0.05f);
+                OrbitController_Tilt(&cam_ctrl, -0.05f);
         }
     }
 
@@ -1190,7 +1191,7 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
         g_body_drag.active = false; // A dragged body is let go where it is (and falls)
     }
 
-    Controller_Update(&cam_ctrl);
+    OrbitController_Update(&cam_ctrl);
 }
 
 void DrawUniverse(void)
@@ -1229,6 +1230,8 @@ void DrawUniverseOverlays(void)
 
     // Draw the live marquee box (pixel space) above the highlights while a box drag is active.
     WorldRenderer_DrawMarquee();
+    // The play crosshair, over the finished world layer (nothing unless playing with it on).
+    PlayerSystem_DrawCrosshair();
 }
 
 // Create a world from the universe's creation params. When `select` is true and creation succeeds,

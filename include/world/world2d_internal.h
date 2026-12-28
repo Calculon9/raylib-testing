@@ -56,8 +56,8 @@ Vector2d FindDeepestVertex(Vector2d *vertices, size_t count, Vector2d axis, bool
 // tunnelling through one-cell walls during slow frames, at the cost of slow motion (simulation
 // time falls behind wall-clock time) during hitches.
 #define MAX_PHYSICS_DELTA_TIME (1.0f / 30.0f)
-// DETECT half of a pair: gates, SAT, sensor callback, projectile hit queue, collision marker, and one cached contact.
-bool World2d_DetectPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, int cell_i, FlatMapInt *resolved_collisions, LArray *scheduled_world_cmds);
+// DETECT half of a pair: gates, SAT, sensor callback, projectile hit queue, and one cached contact (which records a collision marker when the touch begins).
+bool World2d_DetectPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, int cell_i, FlatMapInt *resolved_collisions);
 // Combined material coefficients (geometric mean, clamped); shared by the pair, container and solid-cell detectors.
 float CalcCollisionRestitution(const Body2d *a, const Body2d *b);
 float CalcCollisionFriction(const Body2d *a, const Body2d *b);

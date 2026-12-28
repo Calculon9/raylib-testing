@@ -40,14 +40,14 @@ _Static_assert(sizeof(HealthComponent) == 8, "HealthComponent changed: update th
 _Static_assert(sizeof(SpriteComponent) == 28, "SpriteComponent changed: update the scene codec");
 _Static_assert(sizeof(DamageComponent) == 8, "DamageComponent changed: update the scene codec");
 _Static_assert(sizeof(ProjectileComponent) == 32, "ProjectileComponent changed: update the scene codec");
-_Static_assert(sizeof(LauncherComponent) == 40, "LauncherComponent changed: update the scene codec");
+_Static_assert(sizeof(LauncherComponent) == 60, "LauncherComponent changed: update the scene codec");
 _Static_assert(sizeof(ExtrusionComponent) == 12, "ExtrusionComponent changed: update the scene codec");
-_Static_assert(sizeof(LightComponent) == 24, "LightComponent changed: update the scene codec");
+_Static_assert(sizeof(LightComponent) == 40, "LightComponent changed: update the scene codec");
 _Static_assert(sizeof(MaterialSlot) == 32, "MaterialSlot changed: update the scene codec");
 _Static_assert(sizeof(MaterialComponent) == 136, "MaterialComponent changed: update the scene codec");
 _Static_assert(sizeof(AmbienceComponent) == 8, "AmbienceComponent changed: update the scene codec");
 _Static_assert(sizeof(SunComponent) == 16, "SunComponent changed: update the scene codec");
-_Static_assert(sizeof(MeshComponent) == 48, "MeshComponent changed: update the scene codec");
+_Static_assert(sizeof(MeshComponent) == 56, "MeshComponent changed: update the scene codec");
 _Static_assert(sizeof(MatterComponent) == 672, "MatterComponent changed: update the scene codec");
 _Static_assert(sizeof(MotorComponent) == 8, "MotorComponent changed: update the scene codec");
 
@@ -648,6 +648,13 @@ static void Scene_WriteLauncher(SceneWriteCtx *ctx, const void *data)
     SceneWrite_Float(ctx, launcher->muzzle_energy);
     SceneWrite_Printf(ctx, ",\"elevation\":");
     SceneWrite_Float(ctx, launcher->elevation);
+    SceneWrite_Printf(ctx, ",\"pitch_limit\":");
+    SceneWrite_Float(ctx, launcher->pitch_limit);
+    const char *fire_mode_name = LauncherFireMode_ToName(launcher->fire_mode);
+    SceneWrite_Printf(ctx, ",\"fire_mode\":");
+    SceneWrite_String(ctx, fire_mode_name ? fire_mode_name : "single");
+    SceneWrite_Printf(ctx, ",\"muzzle_offset\":");
+    SceneWrite_Vec3(ctx, launcher->muzzle_offset);
     SceneWrite_Printf(ctx, ",\"target\":%d}", SceneSid_Of(ctx, launcher->target_id));
 }
 
@@ -666,6 +673,7 @@ static SceneParseResult Scene_ParseLauncher(SceneLoadCtx *ctx, const cJSON *json
     SCENE_REQUIRE(SceneJson_Float(json, "recoil_factor", &params.recoil_factor, params.recoil_factor));
     SCENE_REQUIRE(SceneJson_Float(json, "muzzle_energy", &params.muzzle_energy, params.muzzle_energy));
     SCENE_REQUIRE(SceneJson_Float(json, "elevation", &params.elevation, params.elevation)); // absent = flat (older files)
+    SCENE_REQUIRE(SceneJson_Float(json, "pitch_limit", &params.pitch_limit, params.pitch_limit)); // absent = aims freely
     SCENE_REQUIRE(SceneJson_Int(json, "target", &target, 0, 0, SCENE_MAX_SID));
     const cJSON *mode_item = SceneJson_Item(json, "aim_mode");
     const cJSON *template_item = SceneJson_Item(json, "template");
@@ -675,6 +683,14 @@ static SceneParseResult Scene_ParseLauncher(SceneLoadCtx *ctx, const cJSON *json
     {
         SceneLoad_Warn(ctx, "Unknown launcher aim mode '%s'; using local", mode_item->valuestring);
         params.aim_mode = LAUNCHER_AIM_LOCAL;
+    }
+    SCENE_REQUIRE(SceneJson_Vec3Checked(json, "muzzle_offset", &params.muzzle_offset, params.muzzle_offset, false)); // absent = none
+    const cJSON *fire_mode_item = SceneJson_Item(json, "fire_mode"); // Absent = single
+    SCENE_REQUIRE(fire_mode_item == NULL || cJSON_IsString(fire_mode_item));
+    if (fire_mode_item && !LauncherFireMode_FromName(fire_mode_item->valuestring, &params.fire_mode))
+    {
+        SceneLoad_Warn(ctx, "Unknown launcher fire mode '%s'; using single", fire_mode_item->valuestring);
+        params.fire_mode = LAUNCHER_FIRE_SINGLE;
     }
     params.projectile_type = SceneResolveTemplate(ctx, template_item ? template_item->valuestring : NULL);
     params.target_id = (EntityId)target;
@@ -763,6 +779,19 @@ static void Scene_WriteLight(SceneWriteCtx *ctx, const void *data)
         SceneWrite_Printf(ctx, ",\"falloff\":");
         SceneWrite_Float(ctx, light->falloff);
     }
+    // A spot light's cone, only when it has one (a point light has no cone and a file without the keys loads as a point
+    // light).
+    if (LightComponent_IsSpot(light))
+    {
+        SceneWrite_Printf(ctx, ",\"cone_angle\":");
+        SceneWrite_Float(ctx, light->cone_angle);
+        SceneWrite_Printf(ctx, ",\"cone_softness\":");
+        SceneWrite_Float(ctx, light->cone_softness);
+        SceneWrite_Printf(ctx, ",\"heading\":");
+        SceneWrite_Float(ctx, light->heading);
+        SceneWrite_Printf(ctx, ",\"pitch\":");
+        SceneWrite_Float(ctx, light->pitch);
+    }
     SceneWrite_Printf(ctx, "}");
 }
 
@@ -787,6 +816,11 @@ static SceneParseResult Scene_ParseLight(SceneLoadCtx *ctx, const cJSON *json, S
     SCENE_REQUIRE(SceneJson_Float(json, "height", &params.height_offset, params.height_offset));
     // Falloff: a file written before it existed has no key, and its lights must keep the straight-line fade they had.
     SCENE_REQUIRE(SceneJson_Float(json, "falloff", &params.falloff, 0.0f));
+    // A spot light's cone: absent keys mean a point light (angle 0), then the defaults of a cone.
+    SCENE_REQUIRE(SceneJson_Float(json, "cone_angle", &params.cone_angle, params.cone_angle));
+    SCENE_REQUIRE(SceneJson_Float(json, "cone_softness", &params.cone_softness, params.cone_softness));
+    SCENE_REQUIRE(SceneJson_Float(json, "heading", &params.heading, params.heading));
+    SCENE_REQUIRE(SceneJson_Float(json, "pitch", &params.pitch, params.pitch));
     // An older file's "glow" (the light's own emissive core, since replaced by the body's "emissive") is ignored.
     return LightComponent_Initialise(&out->data.light, &params) ? SCENE_PARSE_OK : SCENE_PARSE_DROP;
 }
@@ -876,6 +910,7 @@ static void Scene_WriteMesh(SceneWriteCtx *ctx, const void *data)
     SceneWrite_Printf(ctx, ",\"tint\":");
     SceneWrite_Colour(ctx, mesh->tint);
     SceneWrite_Printf(ctx, ",\"y_up\":%s", SceneBoolText(mesh->y_up));
+    SceneWrite_Printf(ctx, ",\"forward\":\"%s\"", MeshForward_Name(mesh->forward));
     // The animation: the clip by name (handles are per run; "" for none), where it is and how it plays.
     const MeshComponentParams params = MeshComponent_ParamsOf(mesh);
     SceneWrite_Printf(ctx, ",\"clip\":");
@@ -900,6 +935,9 @@ static SceneParseResult Scene_ParseMesh(SceneLoadCtx *ctx, const cJSON *json, Sc
     SCENE_REQUIRE(Scene_ReadVec3(json, "offset", &params->offset, params->offset));
     SCENE_REQUIRE(SceneJson_Colour(json, "tint", &params->tint, params->tint));
     SCENE_REQUIRE(SceneJson_Bool(json, "y_up", &params->y_up, params->y_up));
+    // A missing "forward" keeps the default (+x, the engine's forward).
+    const char *forward = SceneJson_String(json, "forward");
+    SCENE_REQUIRE(SceneJson_Item(json, "forward") == NULL || (forward != NULL && MeshForward_Parse(forward, &params->forward)));
     const char *clip = SceneJson_String(json, "clip");
     SCENE_REQUIRE(SceneJson_Item(json, "clip") == NULL || clip != NULL);
     snprintf(params->clip, sizeof params->clip, "%s", clip ? clip : ""); // A longer name is cut (and then not found)

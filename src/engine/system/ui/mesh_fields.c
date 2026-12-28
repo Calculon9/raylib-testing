@@ -24,7 +24,8 @@ typedef enum MeshField
     MESH_FIELD_TINT,     // As text ("#RRGGBB" or a name, Colour_ParseText)
     MESH_FIELD_CLIP,     // The playing clip's name ("" = rest pose)
     MESH_FIELD_SPEED,    // The clip's play rate
-    MESH_FIELD_CLIPS     // Read-only: the names of the mesh's clips, so the Clip field can be filled in
+    MESH_FIELD_CLIPS,    // Read-only: the names of the mesh's clips, so the Clip field can be filled in
+    MESH_FIELD_FORWARD   // The body axis the mesh's front faces, as text (+x, +y, -x, -y)
 } MeshField;
 
 // Text of the string fields (the query hands out a pointer into these).
@@ -32,6 +33,7 @@ static char s_path_text[MESH_REGISTRY_PATH_MAX];
 static char s_tint_text[16];
 static char s_clip_text[MESH_NAME_MAX];
 static char s_clips_text[128];
+static char s_forward_text[4];
 
 // The selected body's mesh component, or NULL when the primary is not a body or has none.
 static MeshComponent *SelectedMesh(void)
@@ -66,6 +68,9 @@ static BindingValue MeshFields_Query(int key)
     case MESH_FIELD_CLIP:
         snprintf(s_clip_text, sizeof s_clip_text, "%s", MeshComponent_ParamsOf(mesh).clip);
         return (BindingValue){.type = BIND_STRING, .as.s = s_clip_text};
+    case MESH_FIELD_FORWARD:
+        snprintf(s_forward_text, sizeof s_forward_text, "%s", MeshForward_Name(mesh->forward));
+        return (BindingValue){.type = BIND_STRING, .as.s = s_forward_text};
     case MESH_FIELD_SPEED:
         return (BindingValue){.type = BIND_FLOAT, .as.f = mesh->speed};
     case MESH_FIELD_CLIPS:
@@ -137,6 +142,12 @@ static bool MeshFields_Write(int key, BindingValue value)
         params.playing = params.playing && value.as.s[0] != '\0';
         break;
     }
+    case MESH_FIELD_FORWARD:
+        if (value.type != BIND_STRING || !MeshForward_Parse(value.as.s, &params.forward))
+        {
+            return false; // Not one of +x, +y, -x, -y: the field reverts
+        }
+        break;
     case MESH_FIELD_SPEED:
         if (value.type != BIND_FLOAT)
         {
@@ -167,6 +178,7 @@ UIBinding MeshFields_ResolveBinding(const char *binding_string)
         {"sm.mesh.path", MESH_FIELD_PATH, BIND_STRING},
         {"sm.mesh.scale", MESH_FIELD_SCALE, BIND_VECTOR3D},
         {"sm.mesh.offset", MESH_FIELD_OFFSET, BIND_VECTOR3D},
+        {"sm.mesh.forward", MESH_FIELD_FORWARD, BIND_STRING},
         {"sm.mesh.tint", MESH_FIELD_TINT, BIND_STRING},
         {"sm.mesh.clip", MESH_FIELD_CLIP, BIND_STRING},
         {"sm.mesh.speed", MESH_FIELD_SPEED, BIND_FLOAT},

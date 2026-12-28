@@ -77,61 +77,73 @@ int IsGizmoEnabled(GizmoId gizmo_id)
     }
 }
 
-// The 3D worlds' collision markers: a fixed list, oldest first, compacted as markers expire.
-static CollisionMarker3d collision_markers[GIZMO_COLLISION_MARKER_MAX];
+// The collision markers of every world: a fixed list, oldest first, compacted as markers expire.
+static CollisionMarker collision_markers[GIZMO_COLLISION_MARKER_MAX];
 static int collision_marker_count = 0;
-
+void Gizmo_AddCollisionMarker(EntityId world_id, Vector3d point, Vector3d normal)
+{
+    if (!collisions_gizmo_enabled)
+    {
+        return; // Off: nothing is recorded (the markers left simply expire)
+    }
+    if (collision_marker_count == GIZMO_COLLISION_MARKER_MAX)
+    {
+        // Full: the oldest goes (shift everything down one).
+        for (int k = 1; k < collision_marker_count; k++)
+        {
+            collision_markers[k - 1] = collision_markers[k];
+        }
+        collision_marker_count--;
+    }
+    collision_markers[collision_marker_count++] =
+        (CollisionMarker){.world_id = world_id, .point = point, .normal = normal, .ticks_left = GIZMO_COLLISION_MARKER_TICKS};
+}
+void Gizmo_AgeCollisionMarkers(EntityId world_id, int ticks)
+{
+    // An in-place compaction: `kept` is the write position, the loop the read position. Order is kept.
+    int kept = 0;
+    for (int i = 0; i < collision_marker_count; i++)
+    {
+        CollisionMarker marker = collision_markers[i];
+        if (marker.world_id == world_id)
+        {
+            marker.ticks_left -= ticks;
+            if (marker.ticks_left <= 0)
+            {
+                continue;
+            }
+        }
+        collision_markers[kept++] = marker;
+    }
+    collision_marker_count = kept;
+}
 void Gizmo_UpdateCollisionMarkers3d(struct World3d *world)
 {
     if (!world)
     {
         return;
     }
-    // Age this world's markers and drop the expired ones, keeping the rest in order (an in-place compaction: `kept` is
-    // the write position, the loop the read position).
-    int kept = 0;
-    for (int i = 0; i < collision_marker_count; i++)
-    {
-        CollisionMarker3d marker = collision_markers[i];
-        if (marker.world_id == world->base.grid_space.object.id && --marker.ticks_left <= 0)
-        {
-            continue;
-        }
-        collision_markers[kept++] = marker;
-    }
-    collision_marker_count = kept;
-    if (!collisions_gizmo_enabled)
-    {
-        return; // Off: nothing is recorded (the markers left simply expire)
-    }
+    const EntityId world_id = world->base.grid_space.object.id;
+    // Age by the fixed steps the update ran (not by frames), so a marker lasts the same simulated time at any frame rate.
+    Gizmo_AgeCollisionMarkers(world_id, world->steps_last_update);
     int event_count = 0;
     const World3dEvent *events = World3d_Events(world, &event_count);
     for (int i = 0; i < event_count; i++)
     {
-        if (!events[i].begin)
+        if (events[i].begin)
         {
-            continue;
+            Gizmo_AddCollisionMarker(world_id, events[i].point, events[i].normal);
         }
-        if (collision_marker_count == GIZMO_COLLISION_MARKER_MAX)
-        {
-            // Full: the oldest goes (shift everything down one).
-            for (int k = 1; k < collision_marker_count; k++)
-            {
-                collision_markers[k - 1] = collision_markers[k];
-            }
-            collision_marker_count--;
-        }
-        collision_markers[collision_marker_count++] = (CollisionMarker3d){
-            .world_id = world->base.grid_space.object.id,
-            .point = events[i].point,
-            .normal = events[i].normal,
-            .ticks_left = GIZMO_COLLISION_MARKER_TICKS,
-        };
     }
 }
-
-const CollisionMarker3d *Gizmo_CollisionMarkers3d(int *out_count)
+const CollisionMarker *Gizmo_CollisionMarkers(int *out_count)
 {
     *out_count = collision_marker_count;
     return collision_markers;
+}
+ColourRgba Gizmo_CollisionMarkerColour(const CollisionMarker *marker)
+{
+    ColourRgba colour = {255, 170, 60, 255};
+    colour.a = (unsigned char)((255 * marker->ticks_left) / GIZMO_COLLISION_MARKER_TICKS);
+    return colour;
 }

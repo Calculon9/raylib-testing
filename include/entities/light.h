@@ -2,6 +2,7 @@
 #define LIGHT_COMPONENT_H
 #include <stdbool.h>
 #include "math/cvectors2d.h" // Vector2d
+#include "math/cvectors3d.h" // Vector3d (a spot light's direction)
 #include "colour/colour.h" // ColourRgba
 #include "entities/entity_id.h" // EntityId (the entity carrying a point light)
 
@@ -20,6 +21,10 @@
 // radius with no visible edge). Values between blend the two.
 #define LIGHT_FALLOFF_MAX 1.0f
 
+// Limits of a spot light's cone (see LightComponent). The widest cone is a hemisphere.
+#define LIGHT_CONE_ANGLE_MAX 1.57079633f // pi / 2, radians (half-angle)
+#define LIGHT_CONE_SOFTNESS_MAX 1.0f
+#define LIGHT_PITCH_MAX 1.57079633f // pi / 2, radians
 // Where on its entity a point light sits, before its height offset: the light's height is the entity's height off the
 // ground (z) plus the anchor's height up the entity's extrusion (none without one) plus the offset.
 typedef enum LightAnchor
@@ -42,6 +47,16 @@ typedef struct LightComponent
     int anchor;          // LightAnchor, where on the entity the light sits
     float height_offset; // World units up (or down) from the anchor (|offset| <= LIGHT_HEIGHT_OFFSET_MAX)
     float falloff;       // 0 .. LIGHT_FALLOFF_MAX: 0 linear fade (the original look), 1 soft curve (see Lighting_FalloffReach)
+    // A SPOT light shines only inside a cone. cone_angle 0 is a point light (shines all round, as every light did before
+    // cones). The cone points along (heading, pitch) in the entity's own axes (it turns with the entity): heading about
+    // z from its forward x axis, pitch above the horizontal (negative points down, the default). Full brightness lies
+    // inside the inner part of the cone and fades to nothing at cone_angle; cone_softness is the share of the angle the
+    // fade takes (0 a hard edge, 1 a fade from the axis). The cone only shapes the light: its reach, falloff and shadows
+    // are the point light's.
+    float cone_angle;    // Half-angle in radians, 0 (a point light) .. LIGHT_CONE_ANGLE_MAX
+    float cone_softness; // 0 .. LIGHT_CONE_SOFTNESS_MAX
+    float heading;       // Radians about z from the entity's forward axis (any angle)
+    float pitch;         // Radians above the horizontal, -LIGHT_PITCH_MAX .. LIGHT_PITCH_MAX (negative points down)
 } LightComponent;
 
 typedef struct LightComponentParams
@@ -52,13 +67,29 @@ typedef struct LightComponentParams
     int anchor;
     float height_offset;
     float falloff;
+    float cone_angle;    // 0 = a point light
+    float cone_softness;
+    float heading;
+    float pitch;
 } LightComponentParams;
 // The scene / prefab name of a light anchor ("base", "middle", "top"), or NULL when out of range; and the reverse.
 const char *LightAnchor_ToName(int anchor);
 bool LightAnchor_FromName(const char *name, int *out_anchor);
 
-// The values a new point light starts with: a warm lamp glow a few units across, on the ground under its entity.
+// The values a new point light starts with: a warm lamp glow a few units across, on the ground under its entity. Its cone
+// is off (angle 0); turning it on gives a soft cone pointing straight down.
 LightComponentParams LightComponent_DefaultParams(void);
+// Whether the light is a spot light (has a cone) and not a point light.
+bool LightComponent_IsSpot(const LightComponent *light);
+// The unit direction a spot light points along in its entity's own axes: x forward, z up, from (heading, pitch). The caller
+// turns it by the entity's own orientation to get it in the world.
+Vector3d LightComponent_LocalDirection(const LightComponent *light);
+// The cosines of the cone's outer edge (the half-angle) and of its inner edge (where full brightness ends, softness of
+// the angle in from the outer one), for LightCone_Factor and the shaders.
+void LightCone_Cosines(const LightComponent *light, float *out_cos_outer, float *out_cos_inner);
+// How much of a spot light reaches a point whose direction from the light makes an angle with the cone axis of cosine
+// `cos_angle`: 1 inside the inner edge, 0 outside the outer one, smoothstep between (the shaders use the same rule).
+float LightCone_Factor(float cos_outer, float cos_inner, float cos_angle);
 
 // Initialise a light from params. Returns false when the anchor is unknown, a value is not finite, the radius is not in
 // (0, LIGHT_RADIUS_MAX], the intensity not in [0, LIGHT_INTENSITY_MAX], the height offset beyond
@@ -84,6 +115,11 @@ typedef struct ScenePointLight
     float green;
     float blue;
     EntityId entity_id; // The entity carrying the light (its own body is not lit by it: SceneLight_WithoutPointLight)
+    // A spot light's cone, in world-local space (all zero for a point light, which shines all round).
+    bool spot;
+    Vector3d direction; // Unit, the way the cone points
+    float cone_outer_cos; // Cosine of the cone's half-angle: nothing shines beyond it
+    float cone_inner_cos; // Cosine of the angle inside which the light is at full brightness
 } ScenePointLight;
 
 // The lighting a draw actually uses: a unit vector toward the sun plus the two brightness levels, and the point lights

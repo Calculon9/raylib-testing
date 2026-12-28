@@ -33,7 +33,7 @@
 #include "system/ui/collider2d_fields.h" // Collider2dFields_ActivePiece (the edited piece's outline)
 #include "physics/collider2d.h"          // Collider2d_WorldPiece
 #include "world/collider_view.h"         // The collider colour and view (colliders outlined, looks dimmed)
-#include "system/player_system.h"        // PlayerSystem_IsActive (play mode shows no collider view)
+#include "system/player_system.h"        // PlayerSystem_HidesGizmos / IsActive (play mode hides the editor's gizmos unless the play profile keeps them)
 #include "world/matter_debris.h"         // A 2D world's matter debris particles
 #include "system/shaders.h"             // SHADER_PATH (the 2D matter cell shader)
 #include "system/ui_system.h" // UIState_GetContextWorld (the sun arrow)
@@ -176,7 +176,7 @@ static const ColourRgba marquee_line_colour = {64, 224, 255, 200};
 
 // Draw the next-shot aim line of a selected entity that holds a Launcher: an arrow from the anchor
 // along the direction the next shot would take, ending just past the muzzle. It calls the same
-// Launcher_ResolveFireDirection (with the same cursor resolution) as firing, so the line always
+// Launcher_ResolveFireDirection (with the same pointer, Launcher_UserPointer) as firing, so the line always
 // matches the shot. Draws nothing without a Launcher or when no direction can be resolved.
 static void DrawLauncherAimIndicator(const Body2d *entity, const World *owning_world,
                                      Matrix3x3 space_to_pixel)
@@ -187,20 +187,16 @@ static void DrawLauncherAimIndicator(const Body2d *entity, const World *owning_w
         return;
     }
 
-    bool cursor_valid = false;
-    Vector2d cursor_world = ZERO_VECTOR_2D;
-    Launcher_ResolveCursor(owning_world, (Vector2d){(float)GetMouseX(), (float)GetMouseY()},
-                           &cursor_valid, &cursor_world);
-
     Vector2d direction;
-    if (!Launcher_ResolveFireDirection(owning_world, entity, launcher, cursor_valid, cursor_world, &direction))
+    if (!Launcher_ResolveFireDirection(owning_world, entity, launcher, Launcher_UserPointer(owning_world), &direction))
     {
         return;
     }
 
     float length = Launcher_MuzzleDistance(entity, launcher) + LAUNCHER_AIM_INDICATOR_EXTENSION;
-    Vector2d tip = VectorSum_2d(entity->anchor_position, VectorScale_2d(direction, length));
-    DrawTransformedArrowV(entity->anchor_position, tip, space_to_pixel, selection_highlight_colour);
+    const Vector2d origin = Launcher_MuzzleOrigin(entity, launcher); // Where the shot starts: the arrow starts there
+    Vector2d tip = VectorSum_2d(origin, VectorScale_2d(direction, length));
+    DrawTransformedArrowV(origin, tip, space_to_pixel, selection_highlight_colour);
 }
 
 // Wall-number labels: the dark translucent plate drawn behind each number, and its margin round the text in pixels.
@@ -722,6 +718,34 @@ static void DrawBody2dAxes(const Body2d *body, Matrix3x3 space_to_pixel_mtx)
     DrawTransformedArrowV(center, y_axis_end, space_to_pixel_mtx, COLOUR_GAME_AXIS_Y_RGBA);
 }
 
+// The collision markers of a world while the gizmo is on (not in play mode): a cross at each touch that began and a line
+// along its normal, fading as the marker ages. Drawn flat on the ground, where the other 2D gizmos sit (the 3D view draws
+// the same markers as lines in space).
+void DrawCollisionMarkers2d(const World *world, Matrix3x3 space_to_pixel_mtx)
+{
+    if (!IsGizmoEnabled(GIZMO_COLLISIONS) || PlayerSystem_HidesGizmos())
+    {
+        return;
+    }
+    int marker_count = 0;
+    const CollisionMarker *markers = Gizmo_CollisionMarkers(&marker_count);
+    for (int i = 0; i < marker_count; i++)
+    {
+        if (markers[i].world_id != world->grid_space.object.id)
+        {
+            continue;
+        }
+        const ColourRgba colour = Gizmo_CollisionMarkerColour(&markers[i]);
+        const Vector2d p = {markers[i].point.x, markers[i].point.y};
+        DrawTransformedLineV((Vector2d){p.x - GIZMO_MARKER_ARM, p.y}, (Vector2d){p.x + GIZMO_MARKER_ARM, p.y},
+                             space_to_pixel_mtx, colour);
+        DrawTransformedLineV((Vector2d){p.x, p.y - GIZMO_MARKER_ARM}, (Vector2d){p.x, p.y + GIZMO_MARKER_ARM},
+                             space_to_pixel_mtx, colour);
+        DrawTransformedLineV(p, (Vector2d){p.x + (markers[i].normal.x * GIZMO_MARKER_NORMAL),
+                                           p.y + (markers[i].normal.y * GIZMO_MARKER_NORMAL)},
+                             space_to_pixel_mtx, colour);
+    }
+}
 void DrawWorldGround(World *world, Camera2d *universe_camera)
 {
     PROFILE_BEGIN(PROF_WORLDREGION); // PROFILER
@@ -977,6 +1001,7 @@ void DrawWorldEntities(World *world, Camera2d *universe_camera)
     ColliderView_DimLight(&world_light);               // The collider view's COLLIDER mode draws looks dimmed
     const Vector3d height_column = ResolveWorldHeightColumn(world, universe_camera);
     DrawBodies2d((LArray *)World_Entities2d(world), world_to_pixel_mtx, height_column, &world_light);
+    DrawCollisionMarkers2d(world, world_to_pixel_mtx);
     DrawMatterParticles2d(world, world_to_pixel_mtx, height_column);
     GeometryEditor_DrawHandles(world, universe_camera);
     PROFILE_END(PROF_WORLDREGION); // PROFILER
@@ -1885,6 +1910,14 @@ static void DrawEntityGizmos(const Body2d *body, Matrix3x3 space_to_pixel_mtx, V
         float ground = (height < entity_light->radius)
                            ? sqrtf((entity_light->radius * entity_light->radius) - (height * height))
                            : 0.0f;
+        // A spot light shows only the part of that circle its cone reaches (the rim points within the cone's outer
+        // angle), with a line in from the light at each end of it.
+        ScenePointLight spot = {0};
+        if (LightComponent_IsSpot(entity_light))
+        {
+            Lighting_SetSpotCone2d(&spot, entity_light, body);
+        }
+        const float rim_length = sqrtf((ground * ground) + (height * height));
         for (int i = 0; ground > 0.0f && i < segments; i++)
         {
             float a0 = ((2.0f * PI) * (float)i) / (float)segments;
@@ -1893,6 +1926,24 @@ static void DrawEntityGizmos(const Body2d *body, Matrix3x3 space_to_pixel_mtx, V
                            body->anchor_position.y + (sinf(a0) * ground)};
             Vector2d p1 = {body->anchor_position.x + (cosf(a1) * ground),
                            body->anchor_position.y + (sinf(a1) * ground)};
+            if (spot.spot)
+            {
+                // Cosine of the angle between the cone's axis and the line from the light to a rim point.
+                float cos0 = ((cosf(a0) * ground * spot.direction.x) + (sinf(a0) * ground * spot.direction.y) -
+                              (height * spot.direction.z)) / rim_length;
+                float cos1 = ((cosf(a1) * ground * spot.direction.x) + (sinf(a1) * ground * spot.direction.y) -
+                              (height * spot.direction.z)) / rim_length;
+                bool in0 = cos0 >= spot.cone_outer_cos;
+                bool in1 = cos1 >= spot.cone_outer_cos;
+                if (in0 != in1)
+                {
+                    DrawTransformedLineV(body->anchor_position, in0 ? p0 : p1, space_to_pixel_mtx, reach_colour);
+                }
+                if (!(in0 && in1))
+                {
+                    continue;
+                }
+            }
             DrawTransformedLineV(p0, p1, space_to_pixel_mtx, reach_colour);
         }
         // The height line: from the ground under the light up to it (nothing under a flat camera, which has no up).
@@ -1989,7 +2040,7 @@ void DrawBodies2d(LArray *bodies, Matrix3x3 space_to_pixel_mtx, Vector3d height_
     }
 
     // The cells gizmo: the matter cells of every SELECTED 2D matter entity, as the 3D view outlines a matter body's.
-    if (IsGizmoEnabled(GIZMO_CELLS) && !PlayerSystem_IsActive())
+    if (IsGizmoEnabled(GIZMO_CELLS) && !PlayerSystem_HidesGizmos())
     {
         LArray_ForEach(bodies, Body2d *, body)
         {
@@ -2001,7 +2052,7 @@ void DrawBodies2d(LArray *bodies, Matrix3x3 space_to_pixel_mtx, Vector3d height_
     }
     // The collider view (BOTH, COLLIDER): every visible entity's collider pieces, after every body so no look covers
     // them (not in play mode, which shows the scene as the game does).
-    if (ColliderView_ShowsAll() && !PlayerSystem_IsActive())
+    if (ColliderView_ShowsAll() && !PlayerSystem_HidesGizmos())
     {
         LArray_ForEach(bodies, Body2d *, body)
         {

@@ -104,7 +104,7 @@ static bool LookupConstraintBit(const char *lower_name, int *out_bit)
 // Known keys, used to warn about anything else (a typo would otherwise be silently ignored).
 static const char *const s_top_keys[] = {"schema_version", "name", "shape", "mass", "damage", "pierce",
                                          "lifetime_seconds", "collides_with", "capabilities", "constraints", "visible", "selectable",
-                                         "line_colour", "fill_colour", "line_width", "sprite", "gravity_scale"};
+                                         "line_colour", "fill_colour", "line_width", "sprite", "gravity_scale", "on_impact"};
 static const char *const s_shape_keys[] = {"type", "radius", "vertices"};
 static const char *const s_damage_keys[] = {"amount", "type"};
 
@@ -401,6 +401,21 @@ static bool DecodeTemplate(const cJSON *root, const char *file_path, ProjectileD
     {
         LOG_WARN("Projectile template '%s': gravity_scale must be a number from -100 to 100; using 1.\n", file_path);
         result.gravity_scale = 1.0f;
+    }
+    // Optional "on_impact": "spent" (default) or "persist" (see ProjectileImpact). Anything else warns and keeps spent.
+    const cJSON *on_impact = cJSON_GetObjectItemCaseSensitive(root, "on_impact");
+    if (on_impact)
+    {
+        char impact_name[PROJECTILE_TEMPLATE_NAME_SIZE];
+        const bool has_name = cJSON_IsString(on_impact) && CopyLowercase(on_impact->valuestring, impact_name, sizeof impact_name);
+        if (has_name && strcmp(impact_name, "persist") == 0)
+        {
+            result.impact = PROJECTILE_IMPACT_PERSIST;
+        }
+        else if (!has_name || strcmp(impact_name, "spent") != 0)
+        {
+            LOG_WARN("Projectile template '%s': on_impact must be \"spent\" or \"persist\"; using spent.\n", file_path);
+        }
     }
     // Optional "line_width" (default 1, 0 = no outline). Invalid warns and keeps the default.
     if (cJSON_GetObjectItemCaseSensitive(root, "line_width") &&

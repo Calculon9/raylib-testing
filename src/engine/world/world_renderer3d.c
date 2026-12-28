@@ -12,6 +12,7 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 
 #include <math.h>
 #include "camera/camera.h"
+#include "combat/launcher.h"          // The 3D launchers' aim arrows
 #include "entities/entity_registry.h" // EntityRegistry_GetExtrusion / GetLight
 #include "entities/entity_flags.h"    // ENTITY_STATUS_FLAG_VISIBLE
 #include "entities/extrusion.h"
@@ -654,7 +655,7 @@ static void DrawWorldEntities3d(World *world, const SceneLight *world_light, Vec
     Body2d *entity;
     LArray_ForEach((LArray *)World_Entities2d(world), Body2d *, entity)
     {
-        if (!(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE) || CasterSkipped(entity->id))
+        if (!(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE) || CasterSkipped(entity->id) || PlayerSystem_HidesBody(entity->id))
         {
             continue;
         }
@@ -1418,11 +1419,6 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
 #define COLOUR_GAME_AXIS_Z_RGBA (ColourRgba){96, 128, 218, 220}
 // An axis arrow's head: its length as a fraction of the arrow, and its barbs' spread.
 #define GIZMO_ARROW_HEAD_FRACTION 0.2f
-// A collision marker's reach (cross arms and normal line), in world units.
-#define GIZMO_MARKER_ARM 0.25f
-#define GIZMO_MARKER_NORMAL 0.6f
-// A collision marker's colour (its alpha fades with its age).
-#define GIZMO_MARKER_COLOUR (ColourRgba){255, 170, 60, 255}
 
 // An arrow from `from` to `to`: the shaft and two barbs back from the tip, in the plane of the shaft and the world z axis
 // (the world x axis for a shaft that runs along z).
@@ -1597,13 +1593,37 @@ static void DrawMatterCellsGizmo3d(const Body3d *body)
     }
 }
 
+// The collision markers of a world (2D or 3D): a cross at each touch that began and a line along its normal, fading as
+// the marker ages (entity_gizmos.h).
+static void DrawCollisionMarkers3d(const World *world)
+{
+    int marker_count = 0;
+    const CollisionMarker *markers = Gizmo_CollisionMarkers(&marker_count);
+    for (int i = 0; i < marker_count; i++)
+    {
+        if (markers[i].world_id != world->grid_space.object.id)
+        {
+            continue;
+        }
+        const ColourRgba colour = Gizmo_CollisionMarkerColour(&markers[i]);
+        const Vector3d p = markers[i].point;
+        Gfx3d_DrawLine(VectorSum_3d(p, (Vector3d){GIZMO_MARKER_ARM, 0.0f, 0.0f}),
+                       VectorDiff_3d(p, (Vector3d){GIZMO_MARKER_ARM, 0.0f, 0.0f}), GIZMO_AXIS_WIDTH_PX, colour);
+        Gfx3d_DrawLine(VectorSum_3d(p, (Vector3d){0.0f, GIZMO_MARKER_ARM, 0.0f}),
+                       VectorDiff_3d(p, (Vector3d){0.0f, GIZMO_MARKER_ARM, 0.0f}), GIZMO_AXIS_WIDTH_PX, colour);
+        Gfx3d_DrawLine(VectorSum_3d(p, (Vector3d){0.0f, 0.0f, GIZMO_MARKER_ARM}),
+                       VectorDiff_3d(p, (Vector3d){0.0f, 0.0f, GIZMO_MARKER_ARM}), GIZMO_AXIS_WIDTH_PX, colour);
+        Gfx3d_DrawLine(p, VectorSum_3d(p, VectorScale_3d(markers[i].normal, GIZMO_MARKER_NORMAL)), GIZMO_AXIS_WIDTH_PX,
+                       colour);
+    }
+}
 // Every object of a world and the gizmos the toolbar has on, in the 3D view (not in play mode, which shows the scene as
 // the game does). The cells gizmo outlines the cells of the SELECTED matter bodies only, so a scene of debris stays
 // readable. Also the world's collision markers: a small cross and the contact normal at each recent touch, fading
 // as the marker ages (entity_gizmos.h).
 static void DrawWorldGizmos3d(World *world)
 {
-    if (PlayerSystem_IsActive() || (!IsGizmoEnabled(GIZMO_AXES) && !IsGizmoEnabled(GIZMO_HULL) &&
+    if (PlayerSystem_HidesGizmos() || (!IsGizmoEnabled(GIZMO_AXES) && !IsGizmoEnabled(GIZMO_HULL) &&
                                     !IsGizmoEnabled(GIZMO_AABB) && !IsGizmoEnabled(GIZMO_COLLISIONS) &&
                                     !IsGizmoEnabled(GIZMO_CELLS)))
     {
@@ -1616,6 +1636,10 @@ static void DrawWorldGizmos3d(World *world)
         {
             DrawEntityGizmos3d(entity);
         }
+    }
+    if (IsGizmoEnabled(GIZMO_COLLISIONS))
+    {
+        DrawCollisionMarkers3d(world); // Of a 2D world's touches too, drawn at their height
     }
     if (!World_As3d(world))
     {
@@ -1631,31 +1655,57 @@ static void DrawWorldGizmos3d(World *world)
             DrawMatterCellsGizmo3d(body);
         }
     }
-    if (IsGizmoEnabled(GIZMO_COLLISIONS))
-    {
-        int marker_count = 0;
-        const CollisionMarker3d *markers = Gizmo_CollisionMarkers3d(&marker_count);
-        for (int i = 0; i < marker_count; i++)
-        {
-            if (markers[i].world_id != world->grid_space.object.id)
-            {
-                continue;
-            }
-            ColourRgba colour = GIZMO_MARKER_COLOUR;
-            colour.a = (unsigned char)((255 * markers[i].ticks_left) / GIZMO_COLLISION_MARKER_TICKS);
-            const Vector3d p = markers[i].point;
-            Gfx3d_DrawLine(VectorSum_3d(p, (Vector3d){GIZMO_MARKER_ARM, 0.0f, 0.0f}),
-                           VectorDiff_3d(p, (Vector3d){GIZMO_MARKER_ARM, 0.0f, 0.0f}), GIZMO_AXIS_WIDTH_PX, colour);
-            Gfx3d_DrawLine(VectorSum_3d(p, (Vector3d){0.0f, GIZMO_MARKER_ARM, 0.0f}),
-                           VectorDiff_3d(p, (Vector3d){0.0f, GIZMO_MARKER_ARM, 0.0f}), GIZMO_AXIS_WIDTH_PX, colour);
-            Gfx3d_DrawLine(VectorSum_3d(p, (Vector3d){0.0f, 0.0f, GIZMO_MARKER_ARM}),
-                           VectorDiff_3d(p, (Vector3d){0.0f, 0.0f, GIZMO_MARKER_ARM}), GIZMO_AXIS_WIDTH_PX, colour);
-            Gfx3d_DrawLine(p, VectorSum_3d(p, VectorScale_3d(markers[i].normal, GIZMO_MARKER_NORMAL)),
-                           GIZMO_AXIS_WIDTH_PX, colour);
-        }
-    }
 }
 
+
+// How far a launcher's aim arrow extends beyond the muzzle point, in world units (as the 2D view's).
+#define LAUNCHER_AIM_ARROW_EXTENSION 0.2f
+// The next-shot aim arrow of every SELECTED body of a world, 2D entity or 3D body, that holds a Launcher: from the body's
+// position along the shot, ending just past the muzzle. The direction comes from the same resolvers as firing
+// (Launcher_ResolveFireDirection / ...Body3d) with the same pointer (Launcher_UserPointer), so the arrow always matches
+// the shot, elevation included. Not drawn in play mode unless the play profile keeps the gizmos.
+static void DrawLauncherAimArrows3d(const World *world)
+{
+    if (PlayerSystem_HidesGizmos())
+    {
+        return;
+    }
+    // The user's pointer in this world: the same for every shooter in it, so resolved once.
+    const LauncherPointer pointer = Launcher_UserPointer(world);
+    Body2d *entity;
+    LArray_ForEach((LArray *)World_Entities2d((World *)world), Body2d *, entity)
+    {
+        const LauncherComponent *launcher = EntityRegistry_GetLauncher(entity->id);
+        Vector2d direction;
+        if (!launcher || !(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE) ||
+            !SelectionSet_Contains((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = entity->id}) ||
+            !Launcher_ResolveFireDirection(world, entity, launcher, pointer, &direction))
+        {
+            continue;
+        }
+        const float length = Launcher_MuzzleDistance(entity, launcher) + LAUNCHER_AIM_ARROW_EXTENSION;
+        const Vector2d origin = Launcher_MuzzleOrigin(entity, launcher); // Where the shot starts: the arrow starts there
+        const Vector3d from = {origin.x, origin.y, entity->z};
+        DrawGizmoArrow3d(from, VectorSum_3d(from, (Vector3d){direction.x * length, direction.y * length, 0.0f}),
+                         body_selection_colour);
+    }
+    const World3d *world3d = World_AsConst3d(world);
+    for (int i = 0; world3d && i < World3d_BodyCount(world3d); i++)
+    {
+        const Body3d *body = &World3d_Bodies(world3d)[i];
+        const LauncherComponent *launcher = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetLauncher(body->id) : NULL;
+        Vector3d direction;
+        if (!launcher || !(body->flags.status_flags & ENTITY_STATUS_FLAG_VISIBLE) ||
+            !SelectionSet_Contains((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = body->id}) ||
+            !Launcher_ResolveFireDirectionBody3d(world3d, body, launcher, pointer, &direction))
+        {
+            continue;
+        }
+        const float length = Launcher_MuzzleDistanceBody3d(body, launcher) + LAUNCHER_AIM_ARROW_EXTENSION;
+        const Vector3d origin = Launcher_MuzzleOriginBody3d(body, launcher); // Where the shot starts: the arrow starts there
+        DrawGizmoArrow3d(origin, VectorSum_3d(origin, VectorScale_3d(direction, length)), body_selection_colour);
+    }
+}
 // The lighting of a world in the 3D view: Lighting_ResolveForWorld with the cel shading effect's bands.
 static SceneLight ResolveWorldLight3d(const Universe *universe, const World *world)
 {
@@ -1743,6 +1793,7 @@ static void DrawWorld3d(Universe *universe, World *world, Matrix4x4 pixel_projec
         DrawWorldBodies3d(World_As3d(world), &light, CameraRightInWorld(&universe->camera, world));
     }
     DrawWorldGizmos3d(world); // The toolbar's axes, hull, AABB and collision markers, over everything of the world
+    DrawLauncherAimArrows3d(world); // Selected launchers' next-shot arrows
 }
 
 // Per-world render styles in the 3D view. The post-process pass draws each run of worlds that share a style as one
@@ -2016,7 +2067,8 @@ static float WorldShadowHeight(World *world)
     Body2d *entity;
     LArray_ForEach((LArray *)World_Entities2d(world), Body2d *, entity)
     {
-        if (!(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE) || entity->surface.surface_vectors.count < 3)
+        if (!(entity->status_flags & ENTITY_STATUS_FLAG_VISIBLE) || PlayerSystem_HidesBody(entity->id) ||
+            entity->surface.surface_vectors.count < 3)
         {
             continue;
         }

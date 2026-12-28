@@ -319,6 +319,8 @@ enum
     LIT_U_LIGHT_COUNT,
     LIT_U_LIGHTS,
     LIT_U_LIGHT_COLOURS,
+    LIT_U_LIGHT_DIRS,
+    LIT_U_LIGHT_CONES,
     LIT_U_CELL_VARIETY,
     LIT_U_COUNT
 };
@@ -340,7 +342,7 @@ static bool LitSolids_Load(void)
     lit_shader = fresh;
     const int world_location = GetShaderLocationAttrib(lit_shader, "vertexWorld");
     static const char *const names[LIT_U_COUNT] = {"uMode", "uTowardSun", "uSunStrength", "uSunAmbient",
-                                                   "uBands", "uAmbient", "uLightCount", "uLights", "uLightColours",
+                                                   "uBands", "uAmbient", "uLightCount", "uLights", "uLightColours", "uLightDirs", "uLightCones",
                                                    "uCellVariety"};
     for (int i = 0; i < LIT_U_COUNT; i++)
     {
@@ -396,7 +398,8 @@ static void LitSolids_Flush(void)
     const RenderBatchLightUniforms light_uniforms = {
         lit_uniforms[LIT_U_TOWARD_SUN], lit_uniforms[LIT_U_SUN_STRENGTH], lit_uniforms[LIT_U_SUN_AMBIENT],
         lit_uniforms[LIT_U_BANDS],      lit_uniforms[LIT_U_AMBIENT],      lit_uniforms[LIT_U_LIGHT_COUNT],
-        lit_uniforms[LIT_U_LIGHTS],     lit_uniforms[LIT_U_LIGHT_COLOURS]};
+        lit_uniforms[LIT_U_LIGHTS],     lit_uniforms[LIT_U_LIGHT_COLOURS], lit_uniforms[LIT_U_LIGHT_DIRS],
+        lit_uniforms[LIT_U_LIGHT_CONES]};
     rlSetUniform(lit_uniforms[LIT_U_MODE], &lit_mode, RL_SHADER_UNIFORM_INT, 1);
     RenderBatch_UploadSceneLight(&lit_light, &light_uniforms);
     rlSetUniform(lit_uniforms[LIT_U_CELL_VARIETY], &lit_cell_variety, RL_SHADER_UNIFORM_FLOAT, 1);

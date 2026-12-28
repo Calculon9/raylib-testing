@@ -25,4 +25,18 @@
             <Button type="simple" id="paint_surface" text="SURFACE ONLY" />
         </Container>
     </Container>
+    <!-- Play: the play profile. THIRD PERSON starts Play behind the body (else at its head); SHOW GIZMOS keeps the -->
+    <!-- toolbar's gizmos visible while playing; walking speed; the eye's height as a share of the body's top.     -->
+    <Container id="tool_options_play" layout="stack" width="fill" height="hug" padding="0">
+        <Container id="play_chip_grid" width="fill" height="hug" style="chip-grid">
+            <Button type="simple" id="play_third_person" text="THIRD PERSON" />
+            <Button type="simple" id="play_gizmos" text="SHOW GIZMOS" />
+            <Button type="simple" id="play_crosshair" text="CROSSHAIR" />
+        </Container>
+        <TextField id="play_walk_speed" label="Walk speed" type="float" io="safe" unit="u/s" binding="tool.play_walk_speed" />
+        <TextField id="play_eye_height" label="Eye height" type="float" io="safe" unit="x top" binding="tool.play_eye_height" />
+        <!-- Third person: the camera swings out on an arm from a pivot above and beside the head. -->
+        <TextField id="play_camera_distance" label="Camera distance" type="float" io="safe" unit="u" binding="tool.play_camera_distance" />
+        <TextField id="play_shoulder" label="Shoulder" type="float" io="safe" unit="u" binding="tool.play_shoulder" />
+    </Container>
 </Container>

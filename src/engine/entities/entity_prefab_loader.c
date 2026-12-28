@@ -798,7 +798,33 @@ static bool ParseLauncherComponent(const cJSON *launcher, LauncherComponentParam
 			LOG_WARN("Prefab launcher: unknown aim_mode; using LOCAL.\n");
 		}
 	}
+	// fire_mode: "single" (the default) | "automatic", case-insensitive.
+	const cJSON *fire_mode = cJSON_GetObjectItemCaseSensitive(launcher, "fire_mode");
+	if (fire_mode)
+	{
+		const bool has_name = cJSON_IsString(fire_mode) &&
+							  CopyLowercase(fire_mode->valuestring, name_buffer, sizeof name_buffer);
+		if (!has_name || !LauncherFireMode_FromName(name_buffer, &result.fire_mode))
+		{
+			LOG_WARN("Prefab launcher: unknown fire_mode; using single.\n");
+		}
+	}
 
+	// muzzle_offset: optional [x, y, z] in the shooter's own axes (default [0, 0, 0]); a malformed one is an error.
+	const cJSON *muzzle_offset = cJSON_GetObjectItemCaseSensitive(launcher, "muzzle_offset");
+	if (muzzle_offset)
+	{
+		const cJSON *x = cJSON_GetArrayItem(muzzle_offset, 0);
+		const cJSON *y = cJSON_GetArrayItem(muzzle_offset, 1);
+		const cJSON *z = cJSON_GetArrayItem(muzzle_offset, 2);
+		if (!cJSON_IsArray(muzzle_offset) || cJSON_GetArraySize(muzzle_offset) != 3 || !cJSON_IsNumber(x) ||
+			!cJSON_IsNumber(y) || !cJSON_IsNumber(z))
+		{
+			LOG_WARN("Prefab launcher: muzzle_offset must be three numbers.\n");
+			return false;
+		}
+		result.muzzle_offset = (Vector3d){(float)x->valuedouble, (float)y->valuedouble, (float)z->valuedouble};
+	}
 	// aim_angle (radians) and cooldown (seconds): optional numbers; a wrong type invalidates the block.
 	if (cJSON_GetObjectItemCaseSensitive(launcher, "aim_angle") &&
 		!ReadPrefabFloatMember(launcher, "aim_angle", -FLT_MAX, FLT_MAX, &result.aim_angle))
@@ -1257,7 +1283,32 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 		{
 			valid = ReadPrefabFloatMember(light, "falloff", 0.0, LIGHT_FALLOFF_MAX, &params.light_params.falloff);
 		}
-		// An older prefab's "glow" (the light's own emissive core, since replaced by the body's "emissive") is ignored.
+		// A spot light's cone (all optional; without "cone_angle_degrees" the light is a point light): the cone's half-angle,
+		// the share of it that fades, and where it points in the entity's own axes (heading about z, pitch above the horizontal).
+		const struct
+		{
+			const char *key;
+			double minimum;
+			double maximum;
+			float *out;
+		} cone_keys[] = {
+			{"cone_angle_degrees", 0.0, LIGHT_CONE_ANGLE_MAX * DEGREES_PER_RADIAN, &params.light_params.cone_angle},
+			{"heading_degrees", -360.0, 360.0, &params.light_params.heading},
+			{"pitch_degrees", -LIGHT_PITCH_MAX * DEGREES_PER_RADIAN, LIGHT_PITCH_MAX * DEGREES_PER_RADIAN, &params.light_params.pitch},
+		};
+		for (size_t k = 0; valid && k < sizeof cone_keys / sizeof cone_keys[0]; k++)
+		{
+			if (cJSON_GetObjectItemCaseSensitive(light, cone_keys[k].key))
+			{
+				float degrees = 0.0f;
+				valid = ReadPrefabFloatMember(light, cone_keys[k].key, cone_keys[k].minimum, cone_keys[k].maximum, &degrees);
+				*cone_keys[k].out = degrees * RADIANS_PER_DEGREE;
+			}
+		}
+		if (valid && cJSON_GetObjectItemCaseSensitive(light, "cone_softness"))
+		{
+			valid = ReadPrefabFloatMember(light, "cone_softness", 0.0, LIGHT_CONE_SOFTNESS_MAX, &params.light_params.cone_softness);
+		}		// An older prefab's "glow" (the light's own emissive core, since replaced by the body's "emissive") is ignored.
 		if (!valid)
 		{
 			LOG_WARN("Prefab '%s': invalid light block; prefab rejected.\n", prefab_id->valuestring);

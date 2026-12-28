@@ -21,7 +21,8 @@
     <View id="camera_view" scroll="y" style="sheet">
         <Container id="cam_view_card" style="card">
             <Label text="Camera" style="title" />
-            <TextField id="cam_focus" label="Focus" io="readonly" binding="cam.focus" />
+            <TextField id="cam_focus" label="Focus" type="vector3" io="readonly" binding="cam.focus" />
+            <TextField id="cam_eye" label="Eye" type="vector3" io="readonly" binding="cam.eye" />
             <TextField id="cam_zoom" label="Zoom" type="float" io="safe" binding="cam.zoom" />
             <TextField id="cam_yaw" label="Yaw" type="float" io="safe" unit="deg" binding="cam.yaw" />
         </Container>

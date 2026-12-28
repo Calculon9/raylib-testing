@@ -77,6 +77,17 @@ static Color UIIcon_Ink(const UIElement *e)
     return ToRaylibColor(e->data.button.font.colour);
 }
 
+// Draw the "has options" mark: a small solid triangle in the bottom right corner of the button, in the glyph's ink. A tool
+// whose right-click opens an options card (tool_options.h) calls this at the end of its glyph, so the mark says the same
+// thing on every such button.
+static void UIIcon_DrawOptionsMark(const UIElement *e)
+{
+    const float side = fmaxf(3.0f, e->screen_box.dimensions.y * 0.22f);
+    const float right = e->screen_box.coords.x + e->screen_box.dimensions.x - 1.0f;
+    const float bottom = e->screen_box.coords.y + e->screen_box.dimensions.y - 1.0f;
+    // Counter-clockwise on screen (raylib culls the other winding): the corner, then up the right edge, then along the bottom.
+    DrawTriangle((Vector2){right, bottom}, (Vector2){right, bottom - side}, (Vector2){right - side, bottom}, UIIcon_Ink(e));
+}
 // ============================================================================
 // Nudge tool glyph
 // ============================================================================
@@ -151,6 +162,7 @@ void UIIcon_DrawNudge(UIElement *e)
     float dot2_x = glyph_x + glyph_w * 0.85f;
     DrawCircleV((Vector2){dot1_x, cy}, dot_radius, ink);
     DrawCircleV((Vector2){dot2_x, cy}, dot_radius, ink);
+    UIIcon_DrawOptionsMark(e); // Right-click opens its options
 }
 
 // ============================================================================
@@ -186,6 +198,7 @@ void UIIcon_DrawBlast(UIElement *e)
                            (Vector2){chip, chip}, ink);
         }
     }
+    UIIcon_DrawOptionsMark(e); // Right-click opens its options
 }
 // Draw the Matter Paint pictogram: a row of three cells along the bottom (outlined, the two under the brush filled),
 // and a brush coming down from the top right onto them: a handle line ending in a wider, square bristle tip.
@@ -221,6 +234,7 @@ void UIIcon_DrawMatterPaint(UIElement *e)
     const float bristle = cell * 0.7f;
     DrawRectanglePro((Rectangle){tip.x, tip.y, bristle, bristle * 0.6f}, (Vector2){bristle * 0.5f, bristle * 0.3f},
                      -45.0f, ink);
+    UIIcon_DrawOptionsMark(e); // Right-click opens its options
 }
 // ============================================================================
 // Cell paint tool glyph
@@ -426,6 +440,7 @@ void UIIcon_DrawPlay(UIElement *e)
     DrawLineEx(top, bottom, f.stroke, ink);
     DrawLineEx(bottom, point, f.stroke, ink);
     DrawLineEx(point, top, f.stroke, ink);
+    UIIcon_DrawOptionsMark(e); // Right-click opens its options
 }
 
 // ============================================================================

@@ -146,9 +146,9 @@ Vector2d Camera_GetDestinationOriginInSource(const Camera2d *cam)
     return (Vector2d){cam->tunnel.dest_to_source_mtx.col3.x, cam->tunnel.dest_to_source_mtx.col3.y};
 }
 
-CameraController CreateCameraController(Camera2d *camera)
+OrbitCameraController CreateOrbitCameraController(Camera2d *camera)
 {
-    CameraController ctrl = {0};
+    OrbitCameraController ctrl = {0};
     ctrl.camera = camera;
     if (camera)
     {
@@ -167,7 +167,7 @@ CameraController CreateCameraController(Camera2d *camera)
     return ctrl;
 }
 
-void Controller_Pan(CameraController *cam_ctrl, Vector2d delta, float frame_time)
+void OrbitController_Pan(OrbitCameraController *cam_ctrl, Vector2d delta, float frame_time)
 {
     if (!cam_ctrl)
         return;
@@ -182,21 +182,21 @@ void Controller_Pan(CameraController *cam_ctrl, Vector2d delta, float frame_time
     cam_ctrl->target_source_focus_coords.y += world_dy * frame_time;
 }
 
-void Controller_FollowTarget(CameraController *ctrl, Vector2d target)
+void OrbitController_FollowTarget(OrbitCameraController *ctrl, Vector2d target)
 {
     if (!ctrl)
         return;
     ctrl->target_source_focus_coords = target;
 }
 
-void Controller_Zoom(CameraController *ctrl, float zoom_factor)
+void OrbitController_Zoom(OrbitCameraController *ctrl, float zoom_factor)
 {
     if (!ctrl)
         return;
     ctrl->target_zoom *= zoom_factor;
 }
 
-void Controller_Rotate(CameraController *ctrl, float rotation_angle)
+void OrbitController_Rotate(OrbitCameraController *ctrl, float rotation_angle)
 {
     if (!ctrl || !ctrl->camera)
         return;
@@ -204,7 +204,7 @@ void Controller_Rotate(CameraController *ctrl, float rotation_angle)
     UpdateCameraFull(ctrl->camera);
 }
 
-void Controller_Tilt(CameraController *ctrl, float delta)
+void OrbitController_Tilt(OrbitCameraController *ctrl, float delta)
 {
     if (!ctrl || !ctrl->camera)
         return;
@@ -213,7 +213,7 @@ void Controller_Tilt(CameraController *ctrl, float delta)
     UpdateCameraFull(ctrl->camera);
 }
 
-void Controller_SetTilt(CameraController *ctrl, float tilt_radians)
+void OrbitController_SetTilt(OrbitCameraController *ctrl, float tilt_radians)
 {
     if (!ctrl || !ctrl->camera || !isfinite(tilt_radians))
         return;
@@ -221,7 +221,7 @@ void Controller_SetTilt(CameraController *ctrl, float tilt_radians)
     UpdateCameraFull(ctrl->camera);
 }
 
-void Controller_SetDistance(CameraController *ctrl, float distance)
+void OrbitController_SetDistance(OrbitCameraController *ctrl, float distance)
 {
     if (!ctrl || !ctrl->camera || !isfinite(distance))
         return;
@@ -229,7 +229,7 @@ void Controller_SetDistance(CameraController *ctrl, float distance)
     UpdateCameraFull(ctrl->camera);
 }
 
-void Controller_SetRotation(CameraController *ctrl, float rotation_radians)
+void OrbitController_SetRotation(OrbitCameraController *ctrl, float rotation_radians)
 {
     if (!ctrl || !ctrl->camera || !isfinite(rotation_radians))
         return;
@@ -237,14 +237,14 @@ void Controller_SetRotation(CameraController *ctrl, float rotation_radians)
     UpdateCameraFull(ctrl->camera);
 }
 
-void Controller_SetZoom(CameraController *ctrl, float zoom)
+void OrbitController_SetZoom(OrbitCameraController *ctrl, float zoom)
 {
     if (!ctrl || !isfinite(zoom) || zoom <= 0.0f)
         return;
     ctrl->target_zoom = zoom;
 }
 
-void Controller_Update(CameraController *ctrl)
+void OrbitController_Update(OrbitCameraController *ctrl)
 {
     if (!ctrl || !ctrl->camera)
         return;
@@ -416,6 +416,18 @@ Vector2d Camera_Heading(const Camera2d *cam)
     return (Vector2d){heading.x / length, heading.y / length};
 }
 
+Vector3d Camera_EyePosition(const Camera2d *cam)
+{
+    if (!cam || !(cam->zoom > 0.0f))
+    {
+        return ZERO_VECTOR_3D;
+    }
+    // The distance is in view units; a view unit is 1 / zoom source units (Camera_PlaceEye sets zoom = distance / the
+    // focus's distance ahead of the eye, so this gives that distance back).
+    const float distance = (cam->distance > 0.0f ? cam->distance : CAMERA_DEFAULT_DISTANCE) / cam->zoom;
+    const Vector3d focus = {cam->source_focus_coords.x, cam->source_focus_coords.y, cam->focus_height};
+    return VectorDiff_3d(focus, VectorScale_3d(Camera_LookDirection(cam), distance));
+}
 Vector3d Camera_LookDirection(const Camera2d *cam)
 {
     if (!cam || cam->tilt <= CAMERA_TILT_EPSILON)

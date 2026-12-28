@@ -307,6 +307,12 @@ Fit-to-field: an unfocused numeric value (`float`, `integer`, or a stacked vecto
 wider than its box is drawn with fewer decimal places, then in compact scientific notation (for
 example `1.23e5`). The stored text is not changed, so a focused field always shows the full value.
 
+Editing and the clipboard: a focused editable field appends typed characters at its end (printable ASCII from a space to
+`}`, the bitmap fonts' glyphs) and Backspace removes the last. It has no caret or selection, so Ctrl+C copies the field's
+whole text, Ctrl+X copies it and clears the field, and Ctrl+V appends the clipboard's first line (the characters a field
+accepts, as far as it has room). A cut or paste is a pending edit like typing: Enter commits it and Esc restores the
+field. The text comes from the system clipboard through `system/clipboard.h` (`Clipboard_GetText` / `Clipboard_SetText`),
+whose backend is one file.
 Read-only fields: every `io="readonly"` text field with a visible box (and any field locked at run
 time) is drawn with the palette `readonly_fill` / `readonly_border` (dimmed cream with a muted
 border) in place of the editable cream fill and dark border; the geometry is identical.

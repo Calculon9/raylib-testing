@@ -55,7 +55,7 @@ typedef struct Universe
     World2d root_world; // Spans the whole universe; holds objects not owned by any nested world. Always a 2D world.
 
     // Universe-space camera (operates in world-local units)
-    CameraController camera_ctrl;
+    OrbitCameraController camera_ctrl;
     Camera2d camera;
     Vector2d resolution; // Total universe dimensions in universe logical units
 

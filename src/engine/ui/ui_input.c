@@ -19,6 +19,7 @@
 #include "system/ui/state_manager_system.h"
 #include "system/viewport_system.h"
 #include "system/utility_system.h"
+#include "system/clipboard.h" // Clipboard_GetText / Clipboard_SetText (text field copy, cut and paste)
 #include <stdlib.h>
 #include "world/world.h"
 #include "system/ui/world_manager_system.h"
@@ -748,6 +749,11 @@ void HandleTextBoxClick(UIElement *clicked)
     }
 }
 
+// Whether a character can go in a text field: the printable ASCII the bitmap fonts draw (a space up to '}').
+static bool IsTextboxCharacter(int character)
+{
+    return character >= 32 && character <= 125;
+}
 void UpdateTextIO()
 {
     if (G_UIState.focused_element && !G_UIState.focused_element->is_enabled)
@@ -769,13 +775,15 @@ void UpdateTextIO()
         SnapshotTextBuffers(&tbox_io_buffers, output_buf);
     }
 
-    // Handle Character Input
+    // Handle Character Input. With Ctrl held the characters are shortcuts (copy, cut, paste below), not text, so they are
+    // read and dropped.
+    const bool ctrl = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
     int key = GetCharPressed();
     while (key > 0)
     {
         int current_len = strlen(output_buf);
 
-        if (current_len < MAX_TEXTBOX_CHARS - 1 && (key >= 32 && key <= 125))
+        if (!ctrl && current_len < MAX_TEXTBOX_CHARS - 1 && IsTextboxCharacter(key))
         {
             output_buf[current_len] = (char)key;
             output_buf[current_len + 1] = '\0';
@@ -792,6 +800,37 @@ void UpdateTextIO()
         if (len > 0)
         {
             output_buf[len - 1] = '\0';
+            tbox_io_buffers.has_pending_edit = true;
+        }
+    }
+
+    // Clipboard. A field has no selection or caret, so Ctrl+C copies the field's whole text, Ctrl+X copies it and clears the
+    // field, and Ctrl+V appends the clipboard's first line (the characters a field accepts, as far as it has room), as
+    // typing does. A cut or paste is a pending edit: Enter commits it and Esc puts the field back.
+    if (ctrl && IsKeyPressed(KEY_C))
+    {
+        Clipboard_SetText(output_buf);
+    }
+    if (ctrl && IsKeyPressed(KEY_X))
+    {
+        Clipboard_SetText(output_buf);
+        output_buf[0] = '\0';
+        tbox_io_buffers.has_pending_edit = true;
+    }
+    if (ctrl && IsKeyPressed(KEY_V))
+    {
+        char pasted[MAX_TEXTBOX_CHARS * 4]; // Longer text is cut: a field holds at most MAX_TEXTBOX_CHARS - 1 anyway
+        if (Clipboard_GetText(pasted, sizeof pasted))
+        {
+            int length = (int)strlen(output_buf);
+            for (const char *c = pasted; *c != '\0' && *c != '\n' && *c != '\r' && length < MAX_TEXTBOX_CHARS - 1; c++)
+            {
+                if (IsTextboxCharacter((unsigned char)*c))
+                {
+                    output_buf[length++] = *c;
+                }
+            }
+            output_buf[length] = '\0';
             tbox_io_buffers.has_pending_edit = true;
         }
     }

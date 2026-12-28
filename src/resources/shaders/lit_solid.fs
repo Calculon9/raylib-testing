@@ -20,6 +20,8 @@ uniform vec3 uAmbient;          // The world's ambient light per channel (1 = no
 uniform int uLightCount;        // Point lights used below (SCENE_MAX_POINT_LIGHTS at most)
 uniform vec4 uLights[8];        // Point light: x, y (world-local), radius, height above the ground
 uniform vec4 uLightColours[8];  // Point light: rgb = colour x intensity, w = falloff (0 straight line .. 1 soft curve)
+uniform vec4 uLightDirs[8];     // Spot light: xyz = the unit direction its cone points (world-local)
+uniform vec4 uLightCones[8];    // Spot light: x = cos(the cone's half-angle) (-2 = no cone, a point light), y = cos(its inner edge)
 
 // The 3D view's sun (gfx3d_raylib.c is the only file that sets these; the 2D view leaves them all 0, so it runs the
 // original shading below unchanged).
@@ -73,7 +75,18 @@ float LightReach(int i, out vec3 direction)
     }
     float t = gap / uLights[i].z;
     float soft = 1.0 - (t * t);
-    return mix(1.0 - t, soft * soft, uLightColours[i].w);
+    float reach = mix(1.0 - t, soft * soft, uLightColours[i].w);
+    // A spot light shines only inside its cone: full brightness inside the inner edge, none beyond the outer, a smoothstep
+    // between (LightCone_Factor on the CPU, the 2D light map's pool). `direction` runs to the light, so the way from the
+    // light to this pixel is its negative.
+    if (uLightCones[i].x > -1.5)
+    {
+        float outer = uLightCones[i].x;
+        float inner = uLightCones[i].y;
+        float cone = clamp((dot(-direction, uLightDirs[i].xyz) - outer) / max(inner - outer, 0.00001), 0.0, 1.0);
+        reach *= cone * cone * (3.0 - (2.0 * cone));
+    }
+    return reach;
 }
 
 // How much of the sun reaches this pixel: 1 = all, 0 = blocked by something nearer the sun in the shadow map. The four

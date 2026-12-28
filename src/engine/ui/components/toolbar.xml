@@ -56,6 +56,6 @@
         <!-- The transform tool: each click steps OFF -> MOVE (axis arrows) -> ROTATE (axis rings) -> OFF. -->
         <Button id="toggle_transform" type="simple" surface="inactive" binding="tool.transform" action="toggle-transform" hint="Transform: move / rotate / scale the selection (L: world / local axes; COLLIDER tab open: the chosen piece)" size="icon" />
         <!-- Play mode: possess the selected 3D body (mouse look, W A S D, wheel for first / third person; Esc stops). -->
-        <Button id="toggle_play" type="simple" surface="inactive" binding="tool.play" action="toggle-play" hint="Play as the selected body (Ctrl+P; Esc stops)" size="icon" />
+        <Button id="toggle_play" type="simple" surface="inactive" binding="tool.play" action="toggle-play" hint="Play as the selected body (Ctrl+P; Esc stops) | Right-click: options" size="icon" />
     </Container>
 </Container>

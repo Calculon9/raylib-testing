@@ -28,6 +28,8 @@ void DrawWorldEntities(World *world, Camera2d *universe_camera);
 // ResolveWorldHeightColumn (zero under a flat camera): entities with an ExtrusionComponent are drawn
 // as solids with it under a tilted camera, their walls shaded by `light` (Lighting_ResolveForWorld).
 void DrawBodies2d(LArray *bodies, Matrix3x3 space_to_pixel_mtx, Vector3d height_column, const SceneLight *light);
+// Draw a world's collision markers (the collisions gizmo, entity_gizmos.h) through space_to_pixel_mtx.
+void DrawCollisionMarkers2d(const World *world, Matrix3x3 space_to_pixel_mtx);
 
 // How an entity's material paints its surfaces, shared by the 2D and 3D views:
 // - the slot that changes how a surface looks (a texture or a colour), or NULL when it draws in the entity's fill colour;

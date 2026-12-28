@@ -2,6 +2,7 @@
 
 Part of the repository guide; see [../REPOSITORY_GUIDE.md](../../REPOSITORY_GUIDE.md) for the index.
 
+**Axes convention.** In body space +z is up and +x is forward, in 2D and 3D alike: a 2D entity's local_axis_x, a 3D body's own x axis, a launcher's LOCAL aim and (in play mode) the played body's facing. A render mesh declares which body axis its front faces (MeshComponent.forward, entities/mesh.h), so a mesh made for another axis is turned by the mesh component, never by an exception in body logic.
 **3D worlds** (`world/world3d.h`; implementation split over `world3d.c` (life cycle, body management, broad phase, the step), `world3d_collide.c` (collision detection: the static world, spheres, convex polyhedra, matter cells, the per-pair dispatch; called from the step as `CollideStatic` and `CollidePair`), `world3d_solver.c`
 
 (wake rules, touch events, solve, sleep islands) and `world3d_raycast.c` (ray casts and picking), sharing `include/world/world3d_internal.h`; bodies in `physics/body3d.h`, implemented in `body3d.c` and `body3d_convex.c` (the convex hull and the shared solid store; they share the private `physics/body3d_internal.h`)).

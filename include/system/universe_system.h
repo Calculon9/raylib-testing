@@ -20,7 +20,7 @@ void SyncUniverseCameraToViewport(void);
 
 // The controller that drives the universe camera (smoothed pan / zoom plus tilt, distance and yaw). The
 // camera UI reads and edits the camera through it so its targets stay in step with the camera.
-CameraController *GetUniverseCameraController(void);
+OrbitCameraController *GetUniverseOrbitCameraController(void);
 bool SetUniverseCameraBasis(Basis2d basis);
 // Scene-restore support: clear the world-drag id and pending game press; read and apply the camera's
 // plain-value view state (focus, zoom, rotation, tilt, distance, focus height, far ratio and the 3D view flag). Set also

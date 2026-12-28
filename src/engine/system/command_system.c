@@ -446,7 +446,7 @@ void ExecuteCommand(CommandType type, const void *data)
     }
     if (type == CMD_TOGGLE_PLAY)
     {
-        // Play mode on the selected 3D body (refused, with a status line, without one that can move).
+        // Play mode on the selected body (3D or 2D) (refused, with a status line, without one that can move).
         PlayerSystem_Toggle();
         return;
     }

@@ -21,6 +21,9 @@ EntityId Lighting_FindSunWorldId(const Universe *universe, const World *world);
 // anchor's height up the entity's extrusion (BASE 0, MIDDLE half, TOP all of it; 0 without an extrusion), plus the
 // light's height offset; never below the ground. The one rule for walls, the ground pool, shadows and the editor mark.
 float Lighting_PointLightHeight(const LightComponent *light, const Body2d *entity);
+// Give `point` the cone of a spot light carried by a 2D `entity` (its direction in world axes); a point light is left
+// as it is. The 2D light map and the wall shading both use it.
+void Lighting_SetSpotCone2d(ScenePointLight *point, const LightComponent *light, const Body2d *entity);
 // How much of a point light reaches a point `distance` away (3D distance), for a light of `radius` and `falloff`
 // (0 .. LIGHT_FALLOFF_MAX): 1 at the light, 0 at the radius and beyond. With t = distance / radius, falloff 0 is the
 // straight line 1 - t (how lights always looked) and falloff 1 is (1 - t^2)^2, a rounded core that eases to zero at the
