@@ -235,6 +235,52 @@ Contacts 3D and Warm hits. The profiler's worst-frame column is the gate for spi
 - **Changed:** the matter benchmark's final pile contact counts moved from 64 / 56 to 65 / 60 (12 asleep and the lowest centre are unchanged, all 11 checks pass). With the tolerance set to 0 the counts return to 64 / 56, so the difference is the recycled contacts and the new sleep rule changing the simulation slightly, not a defect in the bookkeeping.
 - **Done: step E, measured first.** Temporary counters on the debris scene (removed again) showed where Detect went: per-pair `ShapeKey` hashing cost 0.19 ms a step whether anything moved or not, and in matter-against-matter pairs 86 percent of the 3,710 surface samples a frame lay outside the other body's cell box (only 129 became contacts). `CellsOf` and `ReduceContacts` cost under 0.01 ms, so the planned `CellsOf` cache was dropped. Changes: `ShapeKey` is taken once per body per step (`World3d.shape_key`), and `ReachesCellsBox` skips chunks, boxes and samples that cannot reach the target's cell box (an exact test, so contacts are the same). Results, Release: matter pile benchmark 0.891 to 0.341 ms a step with identical counts; debris scene asleep 3D physics 0.55 to 0.31 ms (Detect 0.34 to 0.09); awake Detect 0.88 to 0.58 ms.
 - **Done: Prepare.** Its cost was `MatterBody3d_SurfaceAt`: for every contact with a matter body it searched up to 5 x 5 x 5 cells around the point for the nearest material. A body with one material (all debris here) now returns that substance at once, which gives the same result. Release, debris waking: Prepare 0.73 to 0.15 ms, 3D step 2.9 to 1.8 ms; benchmark counts unchanged.
-- **Next target: Iterate** (about 1.0 ms awake for about 980 contacts, now the largest phase).
+- **Investigated: Iterate** (about 1.0 ms awake for about 980 contacts, now the largest phase). See section 10.
 - **Fixed:** the profiler's log line was cut off at 512 characters once there were 28 phases; the buffer is now sized from `PROF_COUNT`.
 - **Not started:** C (parallel narrow phase, needs a real thread pool: the job system runs jobs one after another), D (primitive proxies).
+
+## 10. Iterate (velocity iterations): investigation
+
+No behaviour was changed. The measurement below used temporary code, since removed.
+
+**What it does.** `VelocityIterations` (`world3d_solver.c`) makes 8 passes (`velocity_iterations = 8`, twice the 2D
+solver's, chosen so a stack of four cubes stops rocking) over every active contact, solving three rows each: two friction
+directions, then the normal. With about 980 contacts that is about 23,500 row solves a step, or about 43 ns a row.
+
+**Per-row work.** `RelativeVelocity` rebuilds both bodies' point velocities (a cross product each). `ApplyContactImpulse`
+checks `IsAwakeDynamic` for both bodies, recomputes each lever arm from the point and the body's position (already stored
+as `arm_a` / `arm_b`), and multiplies by each body's 3 x 3 inverse inertia. Each row reads and writes two bodies chosen by
+index.
+
+**Memory (inferred, not measured).** A `Body3d` is about 1.9 KB, mostly its 8 pieces (about 190 bytes each) and their
+placements, so the velocities the solver needs are spread over about 380 KB for 200 bodies, and each row touches two of them
+at scattered addresses, plus a separate inverse-inertia array and a contact of about 150 bytes. 43 ns for about 30
+arithmetic operations points to cache misses.
+
+**Convergence (measured).** Release, the debris scene waking, one second (60 steps, 982 active contacts). The total normal
+impulse at the end of a step was 2.20. The summed change in impulse in each pass, with the largest single change in brackets:
+
+| Pass | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Sum | 0.367 | 0.163 | 0.076 | 0.032 | 0.017 | 0.010 | 0.006 | 0.004 |
+| Largest | 0.163 | 0.094 | 0.075 | 0.046 | 0.024 | 0.020 | 0.021 | 0.013 |
+
+- The change roughly halves each pass. Passes 5 to 8 together move about 0.036, 1.6 percent of the total impulse, at half
+  the cost.
+- The largest single change stays at 0.01 to 0.02 through pass 8, so a few contacts are still working while most have
+  settled. A global "stop when nothing changes" exit would rarely fire. A per-island or per-contact exit could, but would
+  change results.
+- Warm starting works: pass 1 changes the impulses by 0.37 against a total of 2.2.
+- Limitation: only the one waking second was measured (afterwards fewer than 50 contacts were active).
+
+**Options, in order.**
+1. **Packed solver bodies and precomputed rows** (industry standard; Box2D keeps a compact array of body velocities for the
+   solve). Copy each awake body's velocity, inverse mass and inverse inertia into a dense array indexed per step, solve on
+   that, write back. Precompute per row `r x n` and `I^-1 (r x n)` for both bodies in Prepare, so a row is a few dot
+   products. Same results apart from rounding. Estimated 2 to 4 times faster Iterate (an estimate). Gate: a test that runs a
+   pile with both solvers and compares positions after N steps within a small tolerance, plus the stacking tests.
+2. **Fewer passes for settled islands.** Since most contacts settle by pass 4 or 5, an island whose largest change falls
+   below a threshold could stop early. This changes results slightly, so the stacking tests and the matter bench gate it.
+3. **Substepping (soft step) or a block solver** for face contacts. Both are solver rewrites. Box2D v3 and Bepu use
+   substepping in place of many iterations.
+4. **Fewer contacts per pair** (the cap is 4). Iterate scales with the contact count, but stacking may get less stable.
