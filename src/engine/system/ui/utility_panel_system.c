@@ -17,6 +17,7 @@ while that tab is shown.
 
 #include "common/log.h"
 #include "system/stats_system.h"
+#include "system/frame_profiler.h" // FrameProfiler_SetWanted (the STATS tab asks for the figures)
 #include "system/ui/panel_shared.h"
 #include "system/ui/ui_loader.h"
 #include "system/view_host_system.h"
@@ -43,16 +44,69 @@ typedef enum UtilityStatsField
 {
     UTILITY_STATS_SCOPE,
     UTILITY_STATS_TOTAL,
+    UTILITY_STATS_BODIES_2D,
+    UTILITY_STATS_BODIES_3D,
     UTILITY_STATS_SLEEPING,
     UTILITY_STATS_STATIC,
     UTILITY_STATS_DYNAMIC,
+    UTILITY_STATS_AWAKE,
+    UTILITY_STATS_PIECES,
     UTILITY_STATS_VERTICES,
+    UTILITY_STATS_MAX_VERTICES,
+    UTILITY_STATS_MATTER_BODIES,
+    UTILITY_STATS_MATTER_CELLS,
+    UTILITY_STATS_MATTER_BOX,
+    UTILITY_STATS_MATTER_FACES,
     UTILITY_STATS_ENERGY,
     UTILITY_STATS_AVG_LINEAR,
     UTILITY_STATS_AVG_ANGULAR,
     UTILITY_STATS_MAX_SPEED,
+    // The profiler's figures (frame_profiler.h): a phase reads "average / worst frame" in milliseconds, a counter its
+    // average per frame.
+    UTILITY_STATS_FRAME,
+    UTILITY_STATS_UPDATE,
+    UTILITY_STATS_DRAW,
+    UTILITY_STATS_WAIT,
+    UTILITY_STATS_PHYSICS_2D,
+    UTILITY_STATS_PAIRS_TIME,
+    UTILITY_STATS_SOLVE,
+    UTILITY_STATS_PHYSICS_3D,
+    UTILITY_STATS_MATTER_TIME,
+    UTILITY_STATS_PAIRS_COUNT,
+    UTILITY_STATS_CONTACTS_3D,
+    UTILITY_STATS_WARM_3D,
+    UTILITY_STATS_WORLDS,
+    UTILITY_STATS_SHADOWS,
+    UTILITY_STATS_LIGHTMAP,
+    UTILITY_STATS_POSTFX,
+    UTILITY_STATS_UI,
+    UTILITY_STATS_GRID,
+    UTILITY_STATS_CELLS,
     UTILITY_STATS_FIELD_COUNT
 } UtilityStatsField;
+// Which profiler phase or counter each profiler field shows (a field with neither is not in these tables).
+static const struct
+{
+    UtilityStatsField field;
+    ProfilePhase phase;
+} utility_phase_fields[] = {
+    {UTILITY_STATS_FRAME, PROF_FRAME},         {UTILITY_STATS_UPDATE, PROF_UPDATE},
+    {UTILITY_STATS_DRAW, PROF_DRAW},           {UTILITY_STATS_WAIT, PROF_ENDDRAW},
+    {UTILITY_STATS_PHYSICS_2D, PROF_PHYSICS},  {UTILITY_STATS_PAIRS_TIME, PROF_PAIRS},
+    {UTILITY_STATS_SOLVE, PROF_SOLVE},         {UTILITY_STATS_PHYSICS_3D, PROF_PHYSICS3D},
+    {UTILITY_STATS_MATTER_TIME, PROF_MATTER},  {UTILITY_STATS_WORLDS, PROF_WORLDREGION},
+    {UTILITY_STATS_SHADOWS, PROF_SHADOWS},     {UTILITY_STATS_LIGHTMAP, PROF_LIGHTMAP},
+    {UTILITY_STATS_POSTFX, PROF_POSTFX},       {UTILITY_STATS_UI, PROF_UI},
+};
+static const struct
+{
+    UtilityStatsField field;
+    ProfileCounter counter;
+} utility_counter_fields[] = {
+    {UTILITY_STATS_PAIRS_COUNT, PROFC_PAIRS_2D},
+    {UTILITY_STATS_CONTACTS_3D, PROFC_CONTACTS_3D},
+    {UTILITY_STATS_WARM_3D, PROFC_WARM_HITS_3D},
+};
 static char utility_stats_text[UTILITY_STATS_FIELD_COUNT][32];
 static UIElement *utility_stats_view = NULL; // The STATS view container (enabled only while shown)
 static double utility_stats_last_time = -1.0; // last_time of the previous recompute (-1 = never)
@@ -110,11 +164,50 @@ static BindingValue Utility_QueryStats(int key)
     return (BindingValue){ .type = BIND_STRING, .as.s = utility_stats_text[key] };
 }
 
+// Format the profiler's last published second into the STATS text: each phase as "average / worst frame" in
+// milliseconds, each counter as its average per frame, and the cells as "present / all". "-" until the first second has
+// been measured (the profiler starts when the tab opens).
+static void Utility_FormatProfile(char (*t)[32])
+{
+    const FrameProfileSnapshot *snapshot = FrameProfiler_GetSnapshot();
+    for (size_t i = 0; i < ARRAY_COUNT(utility_phase_fields); i++)
+    {
+        char *text = t[utility_phase_fields[i].field];
+        const ProfilePhase phase = utility_phase_fields[i].phase;
+        if (snapshot->valid)
+            snprintf(text, 32, "%.2f / %.2f", snapshot->phase_avg_ms[phase], snapshot->phase_max_ms[phase]);
+        else
+            snprintf(text, 32, "-");
+    }
+    for (size_t i = 0; i < ARRAY_COUNT(utility_counter_fields); i++)
+    {
+        char *text = t[utility_counter_fields[i].field];
+        if (snapshot->valid)
+            snprintf(text, 32, "%.1f", snapshot->counter_avg[utility_counter_fields[i].counter]);
+        else
+            snprintf(text, 32, "-");
+    }
+    // The grid is drawn in two passes, so its time is their sum.
+    if (snapshot->valid)
+    {
+        snprintf(t[UTILITY_STATS_GRID], 32, "%.2f / %.2f",
+                 snapshot->phase_avg_ms[PROF_GRIDFILL] + snapshot->phase_avg_ms[PROF_GRIDLINES],
+                 snapshot->phase_max_ms[PROF_GRIDFILL] + snapshot->phase_max_ms[PROF_GRIDLINES]);
+        snprintf(t[UTILITY_STATS_CELLS], 32, "%ld / %ld", snapshot->cells_present, snapshot->cells);
+    }
+    else
+    {
+        snprintf(t[UTILITY_STATS_GRID], 32, "-");
+        snprintf(t[UTILITY_STATS_CELLS], 32, "-");
+    }
+}
 // Recompute and format the STATS tab values, only while the tab is shown and the refresh period has
 // elapsed. The scope follows the Entity Manager header: selected entities when any are selected (a
 // lone stale ref counts as none, as there), else every entity in the context world.
 static void Utility_RefreshStats(void)
 {
+    // The profiler measures only while its figures are shown (or logged), so it costs nothing with the tab closed.
+    FrameProfiler_SetWanted(UIElement_IsEnabled(utility_stats_view));
     if (!UIElement_IsEnabled(utility_stats_view))
     {
         return;
@@ -141,14 +234,24 @@ static void Utility_RefreshStats(void)
     char (*t)[32] = utility_stats_text;
     snprintf(t[UTILITY_STATS_SCOPE], 32, "%s - %d", selected ? "SELECTED" : "ALL", stats.total);
     snprintf(t[UTILITY_STATS_TOTAL], 32, "%d", stats.total);
+    snprintf(t[UTILITY_STATS_BODIES_2D], 32, "%d", stats.bodies_2d);
+    snprintf(t[UTILITY_STATS_BODIES_3D], 32, "%d", stats.bodies_3d);
     snprintf(t[UTILITY_STATS_SLEEPING], 32, "%d", stats.sleeping);
     snprintf(t[UTILITY_STATS_STATIC], 32, "%d", stats.static_count);
     snprintf(t[UTILITY_STATS_DYNAMIC], 32, "%d", stats.dynamic_count);
+    snprintf(t[UTILITY_STATS_AWAKE], 32, "%d", stats.awake);
+    snprintf(t[UTILITY_STATS_PIECES], 32, "%d", stats.collider_pieces);
     snprintf(t[UTILITY_STATS_VERTICES], 32, "%d", stats.vertices);
+    snprintf(t[UTILITY_STATS_MAX_VERTICES], 32, "%d", stats.max_vertices);
+    snprintf(t[UTILITY_STATS_MATTER_BODIES], 32, "%d", stats.matter_bodies);
+    snprintf(t[UTILITY_STATS_MATTER_CELLS], 32, "%d", stats.matter_cells);
+    snprintf(t[UTILITY_STATS_MATTER_BOX], 32, "%d", stats.matter_box_cells);
+    snprintf(t[UTILITY_STATS_MATTER_FACES], 32, "%d", stats.matter_faces);
     snprintf(t[UTILITY_STATS_ENERGY], 32, "%.1f", (double)stats.kinetic_energy);
     snprintf(t[UTILITY_STATS_AVG_LINEAR], 32, "%.2f", (double)stats.avg_linear_speed);
     snprintf(t[UTILITY_STATS_AVG_ANGULAR], 32, "%.2f", (double)stats.avg_angular_speed);
     snprintf(t[UTILITY_STATS_MAX_SPEED], 32, "%.2f", (double)stats.max_speed);
+    Utility_FormatProfile(t);
 }
 
 // Resolve the panel's binding names ("utility.*" telemetry and "stats.*" values) to the
@@ -178,8 +281,14 @@ static UIBinding Utility_ResolveBinding(const char *binding_string, UILoaderCont
 
         // STATS tab values: one read-only string query, told apart by the key.
         static const char *stats_names[UTILITY_STATS_FIELD_COUNT] = {
-            "stats.scope", "stats.total", "stats.sleeping", "stats.static", "stats.dynamic",
-            "stats.vertices", "stats.energy", "stats.avg_lin", "stats.avg_ang", "stats.max",
+            "stats.scope", "stats.total", "stats.bodies_2d", "stats.bodies_3d", "stats.sleeping", "stats.static",
+            "stats.dynamic", "stats.awake", "stats.pieces", "stats.vertices", "stats.max_vertices",
+            "stats.matter_bodies", "stats.matter_cells", "stats.matter_box", "stats.matter_faces",
+            "stats.energy", "stats.avg_lin", "stats.avg_ang", "stats.max",
+            "stats.frame", "stats.update", "stats.draw", "stats.wait", "stats.physics_2d", "stats.pairs_time",
+            "stats.solve", "stats.physics_3d", "stats.matter_time", "stats.pairs", "stats.contacts_3d",
+            "stats.warm_3d", "stats.worlds", "stats.shadows", "stats.lightmap", "stats.postfx", "stats.ui",
+            "stats.grid", "stats.cells",
         };
         for (int i = 0; i < UTILITY_STATS_FIELD_COUNT; i++)
         {

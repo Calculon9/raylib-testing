@@ -18,6 +18,7 @@
 #include "system/style_catalogue.h" // The style presets and names
 #include "system/shaders.h" // SHADER_PATH (the source tree's file in a debug build)
 #include "system/light_map.h" // LightMap_TakeImage (a lit scene's light map, applied in the shader)
+#include "system/frame_profiler.h" // PROFILE_BEGIN / PROFILE_END (the post-processing phase)
 
 // Shader body location: the source tree's in a debug build, else the copy beside the exe (system/shaders.h).
 #define POST_SHADER_PATH SHADER_PATH("post_process.fs")
@@ -778,7 +779,9 @@ void PostFX_EndScene(void)
     // A lit scene's layers, with the light map built since PostFX_EndDrawing multiplied in (none built: as they are).
     PostFxLightMap light = {0};
     const bool built = scene_lit && LightMap_TakeImage(&light.texture_id, &light.origin, &light.size);
+    PROFILE_BEGIN(PROF_POSTFX);
     PresentPendingLayers(built ? &light : NULL);
+    PROFILE_END(PROF_POSTFX);
     scene_open = false;
     scene_lit = false;
 }

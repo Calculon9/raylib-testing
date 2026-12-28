@@ -39,4 +39,15 @@
         <TextField id="play_camera_distance" label="Camera distance" type="float" io="safe" unit="u" binding="tool.play_camera_distance" />
         <TextField id="play_shoulder" label="Shoulder" type="float" io="safe" unit="u" binding="tool.play_shoulder" />
     </Container>
+    <!-- Transform: the steps a snapped drag rounds to; SNAP snaps without Ctrl (Ctrl then turns it off); MEDIAN turns -->
+    <!-- and scales a group about its median instead of the primary object.                                          -->
+    <Container id="tool_options_transform" layout="stack" width="fill" height="hug" padding="0">
+        <Container id="transform_chip_grid" width="fill" height="hug" style="chip-grid">
+            <Button type="simple" id="transform_snap" text="SNAP" />
+            <Button type="simple" id="transform_median" text="MEDIAN" />
+        </Container>
+        <TextField id="transform_move_snap" label="Move snap" type="float" io="safe" unit="u" binding="tool.transform_move_snap" />
+        <TextField id="transform_turn_snap" label="Turn snap" type="float" io="safe" unit="deg" binding="tool.transform_turn_snap" />
+        <TextField id="transform_scale_snap" label="Scale snap" type="float" io="safe" unit="x" binding="tool.transform_scale_snap" />
+    </Container>
 </Container>

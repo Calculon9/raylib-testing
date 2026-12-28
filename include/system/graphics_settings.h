@@ -48,6 +48,11 @@ GRAPHICS_TOOL_PLAY_EYE_HEIGHT,    // Play profile: the eye's height as a share o
 GRAPHICS_TOOL_PLAY_CROSSHAIR,     // Play profile: 1: a small crosshair marks the view's centre while playing; 0: none
 GRAPHICS_TOOL_PLAY_CAMERA_DISTANCE, // Play profile: how far behind the pivot a third-person Play starts (units)
 GRAPHICS_TOOL_PLAY_SHOULDER,      // Play profile: the third-person pivot's offset to the right of the head (units; negative = left)
+GRAPHICS_TOOL_TRANSFORM_MOVE_SNAP, // Transform tool: the step a snapped move rounds to (world units)
+GRAPHICS_TOOL_TRANSFORM_TURN_SNAP, // Transform tool: the step a snapped turn rounds to (degrees)
+GRAPHICS_TOOL_TRANSFORM_SCALE_SNAP, // Transform tool: the step a snapped scale ratio rounds to
+GRAPHICS_TOOL_TRANSFORM_SNAP,     // Transform tool: 1: drags snap without Ctrl (Ctrl then turns snapping off); 0: Ctrl snaps
+GRAPHICS_TOOL_TRANSFORM_MEDIAN,   // Transform tool: 1: a group turns and scales about its median; 0: about the primary object
 GRAPHICS_TOOL_SETTING_COUNT
 } GraphicsToolSetting;
 // One tool setting's settings-file key, range and default.

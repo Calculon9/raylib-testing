@@ -18,7 +18,11 @@ field resizes it (a ball always evenly); a 2D body's outline is scaled about its
 following the new shape), and its z handle, shown only when it has an extrusion, scales the extrusion's height. Every
 selected object in the primary's world is scaled, each along its own matching axes, and their centres spread out or
 draw in about the primary's along the handles' axes, so a group scales as one.
-Ctrl while dragging snaps: moves to whole quarters of a world unit, turns to 15 degrees, scales to tenths.
+Ctrl while dragging snaps, by default to quarters of a world unit, 15 degrees and tenths; the steps, and a SNAP option that snaps
+always (Ctrl then turns it off), are in the options card opened by a right click on the toolbar button (TOOL_OPTIONS_TRANSFORM).
+Esc or a right click while dragging cancels the drag: every object goes back to the grab (CancelDrag) and the drag's undo step is
+dropped (Undo_CancelGesture).
+MEDIAN (an option): the handles, and so the pivot of a turn or scale, sit at the median of the selection instead of the primary.
 PIECE EDITING: while the Entity Manager's COLLIDER tab is open, the tool works on the selected object's chosen collider
 piece (Body3dFields_ActivePiece / Collider2dFields_ActivePiece, drawn in the bright collider colour of
 world/collider_view.h) instead of the whole object: a move or turn places the piece within the object and a scale
@@ -71,6 +75,9 @@ void TransformGizmo_ToggleSpace(void);
 // (HANDLED). IGNORED when it is off, nothing is selected or the press is not on a handle, so selection (which also
 // chooses pieces) and the other drags carry on as usual.
 InputRouteResult TransformGizmo_Update(const InputFrame *input);
+// True while a handle is being dragged. Esc or a right click then cancels the drag (everything goes back to the grab, and the
+// right click opens no menu).
+bool TransformGizmo_IsDragging(void);
 
 // Draw the handles on the selection's primary object (nothing while off or with nothing to transform). The handle
 // under the pointer, or the one being dragged, is drawn yellow.

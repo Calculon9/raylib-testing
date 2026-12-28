@@ -15,7 +15,26 @@ STATS SYSTEM MODULE (implementation)
 #include "world/universe.h"
 #include "world/world.h"
 #include "world/world2d.h"
+#include "entities/entity_registry.h" // EntityRegistry_GetMatter (a matter body's cells)
+#include "physics/matter_grid.h"      // MatterGrid_Get, MatterGrid_CellCount
 
+// Fold an entity's size into the totals: its vertex count (and the largest on any one entity), its collider pieces and,
+// for a matter body, its cells (those holding matter, the box they sit in, and the exposed faces).
+static void Stats_AccumulateSize(EntityId id, int vertices, int pieces, StatsResult *out)
+{
+    out->vertices += vertices;
+    out->collider_pieces += pieces;
+    if (vertices > out->max_vertices) out->max_vertices = vertices;
+    const MatterComponent *matter = EntityRegistry_GetMatter(id);
+    const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    if (grid)
+    {
+        out->matter_bodies++;
+        out->matter_cells += grid->solid_count;
+        out->matter_box_cells += MatterGrid_CellCount(grid);
+        out->matter_faces += grid->face_count;
+    }
+}
 // Fold one entity into the running totals. `speed_sum` and `angular_sum` are divided into the
 // averages once the whole scope has been visited.
 static void Stats_Accumulate(const Body2d *entity, StatsResult *out, float *speed_sum, float *angular_sum)
@@ -23,8 +42,10 @@ static void Stats_Accumulate(const Body2d *entity, StatsResult *out, float *spee
     float speed = sqrtf(entity->velocity.x*entity->velocity.x + entity->velocity.y*entity->velocity.y);
 
     out->total++;
-    out->vertices += entity->surface.surface_vectors.count;
-    if (entity->status_flags & ENTITY_STATUS_FLAG_SLEEPING) out->sleeping++;
+    out->bodies_2d++;
+    Stats_AccumulateSize(entity->id, (int)entity->surface.surface_vectors.count, entity->collider.piece_count, out);
+    const bool asleep = (entity->status_flags & ENTITY_STATUS_FLAG_SLEEPING) != 0;
+    if (asleep) out->sleeping++;
     *speed_sum += speed;
     *angular_sum += fabsf(entity->angular_velocity);
     if (speed > out->max_speed) out->max_speed = speed;
@@ -36,6 +57,7 @@ static void Stats_Accumulate(const Body2d *entity, StatsResult *out, float *spee
         out->static_count++;
         return;
     }
+    if (!asleep) out->awake++;
     out->kinetic_energy += 0.5f*entity->mass*speed*speed;
     if (entity->inverse_inertia != 0.0f)
     {
@@ -97,7 +119,8 @@ static void Stats_AccumulateBody(const Body3d *body, StatsResult *out, float *sp
     const Vector3d w = body->angular_velocity;
 
     out->total++;
-    out->vertices += Stats_BodyVertexCount(body);
+    out->bodies_3d++;
+    Stats_AccumulateSize(body->id, Stats_BodyVertexCount(body), body->piece_count, out);
     if (body->asleep) out->sleeping++;
     *speed_sum += speed;
     *angular_sum += sqrtf((w.x * w.x) + (w.y * w.y) + (w.z * w.z));
@@ -108,6 +131,7 @@ static void Stats_AccumulateBody(const Body3d *body, StatsResult *out, float *sp
         out->static_count++;
         return;
     }
+    if (!body->asleep) out->awake++;
     out->kinetic_energy += (0.5f * body->mass * speed * speed) + Stats_BodySpinEnergy(body);
 }
 

@@ -35,6 +35,7 @@ UNIVERSE SYSTEM MODULE
 #include "system/graphics_settings.h"      // The Blast tool's radius and speed
 #include "world/world_renderer3d.h" // UniverseRenderer3d_RenderSunShadow
 #include "world/sun_shadow.h"       // SunShadow_Verify (start-up self-check)
+#include "system/frame_profiler.h"  // PROFILE_BEGIN / PROFILE_END (the shadow and light map phases)
 #include "physics/matter_grid.h"    // MatterGrid_Verify (start-up self-check)
 #include "world/matter_bench.h"     // MatterBench_RunIfRequested (the matter timings, on request)
 #include "world/point_shadow.h"     // PointShadow_Verify (start-up self-check)
@@ -1206,13 +1207,17 @@ void DrawUniverseShadows(void)
     // The view box is worked out as DrawUniverse does, so the shadow map covers what the world layer will show.
     Matrix3x3 camera_to_pixel = ResolveWorldToPixelMatrix(&G_Universe.root_world.base, &G_Universe.camera);
     CameraViewBox camera_view = GetCameraView(&G_Universe.camera, game_viewport, camera_to_pixel);
+    PROFILE_BEGIN(PROF_SHADOWS);
     UniverseRenderer3d_RenderSunShadow(&G_Universe, camera_view);
     UniverseRenderer3d_RenderPointShadows(&G_Universe, camera_view); // After the sun's pass has closed its own target
+    PROFILE_END(PROF_SHADOWS);
 }
 
 void DrawUniverseLighting(void)
 {
+    PROFILE_BEGIN(PROF_LIGHTMAP);
     UniverseRenderer_DrawLighting(&G_Universe);
+    PROFILE_END(PROF_LIGHTMAP);
 }
 
 bool UniverseLightingActive(void)

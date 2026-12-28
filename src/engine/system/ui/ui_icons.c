@@ -396,6 +396,7 @@ void UIIcon_DrawTransform(UIElement *e)
         DrawTriangle((Vector2){last.x + (tangent.x * head), last.y + (tangent.y * head)},
                      (Vector2){last.x - (side.x * head * 0.6f), last.y - (side.y * head * 0.6f)},
                      (Vector2){last.x + (side.x * head * 0.6f), last.y + (side.y * head * 0.6f)}, ink);
+        UIIcon_DrawOptionsMark(e); // Right-click opens its options
         return;
     }
     if (TransformGizmo_GetMode() == TRANSFORM_GIZMO_SCALE)
@@ -409,6 +410,7 @@ void UIIcon_DrawTransform(UIElement *e)
         DrawRectangleLinesEx(inner, f.stroke, ink);
         DrawLineEx((Vector2){inner.x + small, inner.y}, (Vector2){f.cx + r, f.cy - r}, f.stroke, ink);
         DrawRectangleV((Vector2){f.cx + r - head, f.cy - r}, (Vector2){head, head}, ink);
+        UIIcon_DrawOptionsMark(e); // Right-click opens its options
         return;
     }
     // Four arrows: a cross with a small arrowhead (two strokes) at each end.
@@ -421,6 +423,7 @@ void UIIcon_DrawTransform(UIElement *e)
         DrawLineEx(tip, (Vector2){back.x + (dirs[i].y * head * 0.7f), back.y + (dirs[i].x * head * 0.7f)}, f.stroke, ink);
         DrawLineEx(tip, (Vector2){back.x - (dirs[i].y * head * 0.7f), back.y - (dirs[i].x * head * 0.7f)}, f.stroke, ink);
     }
+    UIIcon_DrawOptionsMark(e); // Right-click opens its options
 }
 
 // Draw the play pictogram: a triangle pointing right, outlined in the monochrome ink like the other glyphs.

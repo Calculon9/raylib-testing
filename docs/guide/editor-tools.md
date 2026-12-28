@@ -6,7 +6,7 @@ Part of the repository guide; see [../REPOSITORY_GUIDE.md](../../REPOSITORY_GUID
 
 On the selection's primary object it draws, in MOVE, an arrow along the world's x (red), y (green) and z (blue, up) and a square between x and y; in ROTATE a ring about each axis (a body: x, y and z; a 2D body: z only).
 
-An arrow drags along its axis (on the plane holding it that faces the camera most), the square across the level plane, a ring turns about its axis through the centre by the angle swept round it (unwrapped, so past a half turn). Ctrl snaps to quarter units and 15 degrees.
+An arrow drags along its axis (on the plane holding it that faces the camera most), the square across the level plane, a ring turns about its axis through the centre by the angle swept round it (unwrapped, so past a half turn). Ctrl snaps (default quarter units, 15 degrees, tenths; set, with a snap-always chip and a MEDIAN pivot chip, in the card a right click on the toolbar button opens: `GRAPHICS_TOOL_TRANSFORM_*`). Esc or a right click during a drag cancels it (`CancelDrag`, `Undo_CancelGesture`).
 
 It works in the object's world-local 3D space, shared by both kinds (a body's position, an entity's anchor and height `z`): rays in through `World3d_RayToLocal` and points out through `World3d_LocalToRootMatrix` and `Camera_ProjectPoint3d`, so it works in the 2D, 2.5D and 3D views. A body is placed through `CMD_MOVE_BODY3D`
 

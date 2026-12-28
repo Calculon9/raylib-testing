@@ -43,6 +43,10 @@ void Undo_NoteEdit(void);
 // Undo_NoteEdit but keeps the redo steps, which the next redo checks against the scene instead.
 void Undo_NoteUiAction(void);
 
+// A gesture whose edits were all undone by hand (a cancelled drag, put back as it was): drop the step it recorded, so
+// Ctrl+Z does not land on an identical scene. Nothing when the gesture recorded no step. The redo steps its first edit
+// dropped stay dropped.
+void Undo_CancelGesture(void);
 // Nesting count of a stretch whose edits are the simulation's own (world updates, firing), not the user's.
 void Undo_Suspend(void);
 void Undo_Resume(void);

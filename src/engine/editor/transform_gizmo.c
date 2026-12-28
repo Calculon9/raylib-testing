@@ -10,7 +10,9 @@ TRANSFORM GIZMO MODULE (implementation)
 #include "camera/camera.h"            // Camera_ProjectPoint3d, Camera_ScreenRay
 #include "input/drag_interaction.h"   // The game drag context (capture of a handle)
 #include "math/cvectors3d.h"
+#include "raylib.h"                   // IsKeyPressed / SetExitKey (Esc cancels a drag instead of closing the game), DEG2RAD
 #include "physics/body2d.h"        // Body2d_SyncRotation
+#include "system/graphics_settings.h" // The tool's snap and pivot options
 #include "system/command_system.h"    // EnqueueMoveBody3d
 #include "system/gfx2d.h"             // Gfx2d_DrawLine / Gfx2d_DrawCircle
 #include "editor/undo.h"              // Undo_NoteEdit (a handle drag is an undo step)
@@ -33,9 +35,9 @@ TRANSFORM GIZMO MODULE (implementation)
 #define GIZMO_PICK_DISTANCE 8.0f
 #define GIZMO_MIN_ARROW_PIXELS 12.0f // An arrow shorter than this on screen points (nearly) at the camera: hidden
 #define GIZMO_RING_SEGMENTS 48
-#define GIZMO_MOVE_SNAP 0.25f        // World units (Ctrl)
-#define GIZMO_TURN_SNAP (PI / 12.0f) // 15 degrees (Ctrl)
-#define GIZMO_SCALE_SNAP 0.1f        // A tenth of the size at the grab (Ctrl)
+// The snap steps (move, turn, scale) and whether snapping is always on are the transform tool's options (GraphicsToolSetting).
+
+
 #define GIZMO_MIN_SCALE 0.05f        // The smallest ratio a scale drag gives (a size never reaches zero or turns over)
 #define GIZMO_SCALE_BOX_HALF 5.0f    // Half the side of a SCALE axis end's square (window pixels)
 #define GIZMO_CENTRE_HALF 8.0f       // Half the side of the SCALE centre square (window pixels)
@@ -161,6 +163,40 @@ static bool PointerRay(const World *world, Vector2d pixel, Ray3d *out)
                               out);
 }
 
+// The average centre of the primary `target` and every other selected body or entity in its world (the same members a
+// drag carries, up to GIZMO_MAX_MEMBERS): the pivot of a group when the MEDIAN option is on.
+static Vector3d SelectionMedian(const GizmoTarget *target)
+{
+    Vector3d sum = target->centre;
+    int count = 1;
+    for (int i = 0; i < SelectionSet_Count() && count < GIZMO_MAX_MEMBERS; i++)
+    {
+        TargetRef ref;
+        if (!SelectionSet_Get(i, &ref) || ref.kind != TARGET_KIND_ENTITY || ref.as.entity == target->id)
+        {
+            continue;
+        }
+        World3d *world = NULL;
+        const Body3d *body = World3d_GetBody(ref.as.entity, &world);
+        EntityId world_id = INVALID_ENTITY_ID;
+        const Body2d *entity = body ? NULL : Universe_GetBody2d(&G_Universe, ref.as.entity, &world_id);
+        if (body && &world->base == target->world)
+        {
+            sum = VectorSum_3d(sum, body->position);
+        }
+        else if (entity && Universe_GetWorldById(&G_Universe, world_id) == target->world)
+        {
+            sum = VectorSum_3d(sum, (Vector3d){entity->anchor_position.x, entity->anchor_position.y, entity->z});
+        }
+        else
+        {
+            continue;
+        }
+        count++;
+    }
+    return VectorScale_3d(sum, 1.0f / (float)count);
+}
+
 // The selection's primary object as a target (a 3D body, else a 2D body), with its centre and handle length; false
 // when there is none. The handle length is GIZMO_SCREEN_LENGTH pixels at the centre, measured along x and y.
 static bool ResolveTarget(GizmoTarget *out)
@@ -213,6 +249,12 @@ static bool ResolveTarget(GizmoTarget *out)
     if (!out->world || (!out->body && !out->entity))
     {
         return false;
+    }
+    // MEDIAN: the handles (and so the pivot of a turn or scale) sit at the group's median rather than the primary's.
+    // A piece is edited alone, so it keeps its own centre.
+    if (out->piece < 0 && GraphicsSettings_Get()->tools[GRAPHICS_TOOL_TRANSFORM_MEDIAN] >= 0.5f)
+    {
+        out->centre = SelectionMedian(out);
     }
     Vector2d c, px, py;
     if (!ProjectPoint(out->world, out->centre, &c) ||
@@ -473,6 +515,28 @@ static float Snap(float value, float step)
     return roundf(value / step) * step;
 }
 
+// The transform tool's snap steps from its options card: a move in world units, a turn in radians (the option is in
+// degrees) and a scale ratio.
+static float MoveSnapStep(void)
+{
+    return GraphicsSettings_Get()->tools[GRAPHICS_TOOL_TRANSFORM_MOVE_SNAP];
+}
+static float TurnSnapStep(void)
+{
+    return GraphicsSettings_Get()->tools[GRAPHICS_TOOL_TRANSFORM_TURN_SNAP] * DEG2RAD;
+}
+static float ScaleSnapStep(void)
+{
+    return GraphicsSettings_Get()->tools[GRAPHICS_TOOL_TRANSFORM_SCALE_SNAP];
+}
+
+// Whether a drag snaps: Ctrl snaps, unless the SNAP option is on, which snaps always and lets Ctrl turn it off.
+static bool SnapActive(bool ctrl_down)
+{
+    const bool always = GraphicsSettings_Get()->tools[GRAPHICS_TOOL_TRANSFORM_SNAP] >= 0.5f;
+    return always != ctrl_down;
+}
+
 // Put a member at `centre` turned to `orientation` (a body) or `rotation` (an entity, about z), held still: a body
 // through CMD_MOVE_BODY3D, an entity through its drag's placement with its height and turn set as the Transform card
 // sets them (a height is never below the ground). Nothing when it is gone or has left the drag's world.
@@ -575,14 +639,14 @@ static void MoveMembers(Vector3d offset)
     }
 }
 
-// Turn every member by `turn` radians about the world-local unit axis `axis` through the primary's centre: each centre
+// Turn every member by `turn` radians about the world-local unit axis `axis` through the pivot (the handles' centre): each centre
 // swings round it and each body's orientation is turned by it (pre-multiplied, so the turn is about that axis however
 // the body stood). An entity turns only about the up axis, so its own rotation follows the turn's part about z.
 static void TurnMembers(Vector3d axis, float turn)
 {
     Undo_NoteEdit();
     const Quaternion3d q = Quaternion_FromAxisAngle(axis, turn);
-    const Vector3d pivot = s_drag.members[0].start_centre;
+    const Vector3d pivot = s_drag.start_centre; // The handles' centre: the primary's, or the group's median
     const float about_z = (fabsf(axis.z) > 0.999f) ? (axis.z > 0.0f ? turn : -turn) : 0.0f;
     for (int i = 0; i < s_drag.member_count; i++)
     {
@@ -633,7 +697,7 @@ static bool ScaleRatio(const GizmoTarget *target, Vector2d pixel, bool snap, flo
         }
         ratio = along / s_drag.grab_along;
     }
-    *out = fmaxf(snap ? Snap(ratio, GIZMO_SCALE_SNAP) : ratio, GIZMO_MIN_SCALE);
+    *out = fmaxf(snap ? Snap(ratio, ScaleSnapStep()) : ratio, GIZMO_MIN_SCALE);
     return true;
 }
 
@@ -715,7 +779,7 @@ static void ScaleMembers(const GizmoTarget *target, float ratio)
         PlaceDragPiece(target, s_drag.start_centre, s_drag.start_orientation, size, s_drag.start_rotation);
         return;
     }
-    const Vector3d pivot = s_drag.members[0].start_centre;
+    const Vector3d pivot = s_drag.start_centre; // The handles' centre: the primary's, or the group's median
     const Vector3d spread = ScaleRatios(ratio, false); // How the group's spacing scales along the handles' axes
     for (int i = 0; i < s_drag.member_count; i++)
     {
@@ -835,8 +899,8 @@ static bool UpdateDrag(const GizmoTarget *target, Vector2d pixel, bool snap)
             float along_y = VectorDot_3d(moved, s_drag.axes[1]);
             if (snap)
             {
-                along_x = Snap(along_x, GIZMO_MOVE_SNAP);
-                along_y = Snap(along_y, GIZMO_MOVE_SNAP);
+                along_x = Snap(along_x, MoveSnapStep());
+                along_y = Snap(along_y, MoveSnapStep());
             }
             offset = VectorSum_3d(VectorScale_3d(s_drag.axes[0], along_x), VectorScale_3d(s_drag.axes[1], along_y));
         }
@@ -848,7 +912,7 @@ static bool UpdateDrag(const GizmoTarget *target, Vector2d pixel, bool snap)
                 return true;
             }
             float distance = along - s_drag.grab_along;
-            distance = snap ? Snap(distance, GIZMO_MOVE_SNAP) : distance;
+            distance = snap ? Snap(distance, MoveSnapStep()) : distance;
             offset = VectorScale_3d(s_drag.axes[s_drag.handle], distance);
         }
         if (s_drag.piece >= 0)
@@ -872,7 +936,7 @@ static bool UpdateDrag(const GizmoTarget *target, Vector2d pixel, bool snap)
     step = (step > PI) ? step - (2.0f * PI) : (step < -PI ? step + (2.0f * PI) : step);
     s_drag.swept += step;
     s_drag.last_angle = angle;
-    const float turn = snap ? Snap(s_drag.swept, GIZMO_TURN_SNAP) : s_drag.swept;
+    const float turn = snap ? Snap(s_drag.swept, TurnSnapStep()) : s_drag.swept;
     if (s_drag.piece >= 0)
     {
         // A piece turns about its own centre: only its orientation changes (pre-multiplied, as TurnMembers turns).
@@ -887,6 +951,41 @@ static bool UpdateDrag(const GizmoTarget *target, Vector2d pixel, bool snap)
     return true;
 }
 
+// Cancel the drag in progress: put every member (or the dragged piece) back as it stood at the grab, by the drag's own
+// absolute placements with no offset, turn or scale, and drop the undo step the drag's first edit recorded.
+static void CancelDrag(const GizmoTarget *target)
+{
+    if (s_drag.piece >= 0)
+    {
+        PlaceDragPiece(target, s_drag.start_centre, s_drag.start_orientation, s_drag.start_size, s_drag.start_rotation);
+    }
+    else if (s_mode == TRANSFORM_GIZMO_SCALE)
+    {
+        ScaleMembers(target, 1.0f);
+    }
+    else if (s_mode == TRANSFORM_GIZMO_MOVE)
+    {
+        MoveMembers(ZERO_VECTOR_3D);
+    }
+    else
+    {
+        TurnMembers(s_drag.axes[s_drag.handle], 0.0f);
+    }
+    Undo_CancelGesture();
+}
+
+// While a handle is dragged Esc cancels it, so raylib's exit key (Esc closes the game) is off for that time, as it is
+// while a dropdown or the options card is open; back on when the drag has ended, however it ended.
+static void UpdateExitKey(bool dragging)
+{
+    static bool s_exit_key_off = false;
+    if (dragging != s_exit_key_off)
+    {
+        SetExitKey(dragging ? KEY_NULL : KEY_ESCAPE);
+        s_exit_key_off = dragging;
+    }
+}
+
 InputRouteResult TransformGizmo_Update(const InputFrame *input)
 {
     if (!input)
@@ -896,6 +995,7 @@ InputRouteResult TransformGizmo_Update(const InputFrame *input)
     s_pointer = input->pointer_position;
     DragInteractionState *drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
     const bool dragging = drag_ctx->has_capture && drag_ctx->target_kind == DRAG_TARGET_TRANSFORM_HANDLE;
+    UpdateExitKey(dragging);
     GizmoTarget target;
     const bool has_target = s_mode != TRANSFORM_GIZMO_OFF && ResolveTarget(&target);
     if (dragging)
@@ -905,7 +1005,15 @@ InputRouteResult TransformGizmo_Update(const InputFrame *input)
             s_drag.handle = GIZMO_HANDLE_NONE;
             return INPUT_ROUTE_HANDLED;
         }
-        if (!has_target || !UpdateDrag(&target, input->pointer_position, input->ctrl_down))
+        // Esc or a right click abandons the drag: everything goes back to the grab.
+        if (has_target && (input->right_pressed || IsKeyPressed(KEY_ESCAPE)))
+        {
+            CancelDrag(&target);
+            DragInteraction_ClearCapture(drag_ctx);
+            s_drag.handle = GIZMO_HANDLE_NONE;
+            return INPUT_ROUTE_HANDLED;
+        }
+        if (!has_target || !UpdateDrag(&target, input->pointer_position, SnapActive(input->ctrl_down)))
         {
             DragInteraction_ClearCapture(drag_ctx);
             s_drag.handle = GIZMO_HANDLE_NONE;
@@ -927,6 +1035,11 @@ InputRouteResult TransformGizmo_Update(const InputFrame *input)
     }
     DragInteraction_BeginCapture(drag_ctx, DRAG_TARGET_TRANSFORM_HANDLE, &s_drag, ZERO_VECTOR_2D);
     return INPUT_ROUTE_CAPTURED;
+}
+
+bool TransformGizmo_IsDragging(void)
+{
+    return s_drag.handle != GIZMO_HANDLE_NONE;
 }
 
 void TransformGizmo_Draw(void)

@@ -21,6 +21,7 @@
 #include "system/ui/popup_menu.h"
 #include "system/ui/dropdown.h"
 #include "system/ui/tool_options.h"
+#include "editor/transform_gizmo.h" // TransformGizmo_IsDragging (a right click then cancels the drag, not the menu)
 #include "system/ui/confirm_dialog.h"
 #include "system/ui/info_strip_system.h"
 #include "system/ui/toolbar_system.h"
@@ -38,6 +39,7 @@
 #include "entities/entity_registry.h"
 #include "entities/entity_catalogue.h"
 #include "system/ui/detail_strip_system.h"
+#include "system/frame_profiler.h" // PROFILE_BEGIN / PROFILE_END (the UI draw phase)
 
 //----------------------------------------------------------------------------------
 // Module Variables Definition (local)
@@ -893,7 +895,9 @@ InputRouteResult UpdateUISystem(const InputFrame *input)
         ClearUIFocus();
     }
 
-    if (cursor_in_game_viewport && input->right_pressed && !ToolOptions_ContainsPixel(input->pointer_position))
+    // (A right click while a transform handle is dragged cancels that drag instead of opening the menu.)
+    if (cursor_in_game_viewport && input->right_pressed && !ToolOptions_ContainsPixel(input->pointer_position) &&
+        !TransformGizmo_IsDragging())
     {
         if (IsPopupMenuVisible())
         {
@@ -928,6 +932,7 @@ InputRouteResult UpdateUISystem(const InputFrame *input)
 
 void DrawUI()
 {
+    PROFILE_BEGIN(PROF_UI);
     DrawWorldManagerSystem();
     DrawStateManagerSystem();
     DrawUtilityPanel();
@@ -939,6 +944,7 @@ void DrawUI()
     DrawDetailStrip();
     DrawToolbar();
     ConfirmDialog_Draw(); // Topmost: the modal dialog covers everything else.
+    PROFILE_END(PROF_UI);
 }
 
 void UpdateUISpace(UIElement *root_element, UIBox seed_box)

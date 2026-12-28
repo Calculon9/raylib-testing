@@ -329,6 +329,11 @@ static void Toolbar_ScrollCyclePlayView(UIElement *e, float delta)
         PlayerSystem_CycleView(delta > 0.0f ? 1 : -1);
     }
 }
+// Transform button right-click: open the tool options card beside it (snap steps and the group's pivot).
+static void Toolbar_TransformRightClick(UIElement *button)
+{
+    ToolOptions_Open(button, TOOL_OPTIONS_TRANSFORM);
+}
 // Transform tool hint: its current mode.
 static void Toolbar_HintTransform(const UIElement *e, char *out, size_t cap)
 {
@@ -641,7 +646,11 @@ void InitToolbar(void)
     // Independent geometry-edit toggle: bound to the geometry-edit flag like the others.
     // action="toggle-geometry-edit" resolves to CMD_TOGGLE_GEOMETRY_EDIT on click.
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_geometry_edit")))        b->on_draw = UIIcon_DrawGeometryEdit;
-    if ((b = PanelShared_Find(root, "Toolbar", "toggle_transform")))            b->on_draw = UIIcon_DrawTransform;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_transform")))
+    {
+        b->on_draw = UIIcon_DrawTransform;
+        b->on_right_click = Toolbar_TransformRightClick; // right-click opens the snap and pivot options
+    }
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_play")))
     {
         b->on_draw = UIIcon_DrawPlay;

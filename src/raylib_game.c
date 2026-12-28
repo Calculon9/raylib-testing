@@ -28,7 +28,7 @@
 #include "input/input_system.h"
 #include "common/log.h"            // Log_InitFromEnvironment
 #include "system/log_bridge.h"     // LogBridge_Install
-#include "system/frame_profiler.h" // PROFILER
+#include "system/frame_profiler.h"
 #include "system/post_process.h"   // PostFX_* world-layer render styles
 #include "system/gfx2d.h"          // Gfx2d_BeginClip / Gfx2d_EndClip around the world layer
 #include "system/gfx3d.h"          // Gfx3d_Shutdown (the 3D view's shader)
@@ -399,26 +399,26 @@ static void DrawTransition(void)
 // Update and draw game frame
 static void UpdateDrawFrame(void)
 {
-    PROFILE_FRAME_BEGIN(); // PROFILER
+    PROFILE_FRAME_BEGIN();
     UpdateFrameCounter(&frame_counter);
     memory_allocated = GetCurrentMemoryAllocated();
     // Update
     //----------------------------------------------------------------------------------
     // UpdateMusicStream(music);       // NOTE: Music keeps playing between screens
 
-    PROFILE_BEGIN(PROF_UPDATE); // PROFILER
+    PROFILE_BEGIN(PROF_UPDATE);
     if (!transition_state.active)
     {
         UpdateCurrentScreenAndTransition();
     }
     else
         UpdateTransition(); // Update transition (fade-in, fade-out)
-    PROFILE_END(PROF_UPDATE); // PROFILER
+    PROFILE_END(PROF_UPDATE);
     //----------------------------------------------------------------------------------
 
     // Draw
     //----------------------------------------------------------------------------------
-    PROFILE_BEGIN(PROF_DRAW); // PROFILER
+    PROFILE_BEGIN(PROF_DRAW);
     BeginDrawing();
 
     ClearBackground(RAYWHITE);
@@ -435,11 +435,11 @@ static void UpdateDrawFrame(void)
 
     // DrawFPS(10, 10);
 
-    PROFILE_END(PROF_DRAW); // PROFILER
-    PROFILE_BEGIN(PROF_ENDDRAW); // PROFILER
+    PROFILE_END(PROF_DRAW);
+    PROFILE_BEGIN(PROF_ENDDRAW);
     EndDrawing();
-    PROFILE_END(PROF_ENDDRAW); // PROFILER
-    PROFILE_FRAME_END(); // PROFILER
+    PROFILE_END(PROF_ENDDRAW);
+    PROFILE_FRAME_END();
     //----------------------------------------------------------------------------------
 }
 

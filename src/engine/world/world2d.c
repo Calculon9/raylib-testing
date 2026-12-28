@@ -26,7 +26,7 @@
 #include "system/entities/damage_system.h"
 #include "system/job_system.h"
 #include "entities/entity_registry.h"
-#include "system/frame_profiler.h" // PROFILER
+#include "system/frame_profiler.h"
 
 
 // Number of delayed world commands initially reserved for a new world.
@@ -370,7 +370,7 @@ void World2d_Update(World2d *world, float delta_time)
     if (obj_count < 1)
         return;
 
-    PROFILE_BEGIN(PROF_RESET); // PROFILER
+    PROFILE_BEGIN(PROF_RESET);
     LArray_Reset(&world->collisions);
     LArray_Reset(&world->hit_events);
     ResetFlatMapInt(resolved_collisions);
@@ -389,7 +389,7 @@ void World2d_Update(World2d *world, float delta_time)
     ContactCache_BeginFrame(&world->contact_cache, obj_count, physics_dt, world->base.gravity);
     world->contact_persist.grace = world->contact_cache.config.persist_grace;
     ContactPersist_BeginFrame(&world->contact_persist, physics_dt);
-    PROFILE_END(PROF_RESET); // PROFILER
+    PROFILE_END(PROF_RESET);
     Cell *cells = (Cell *)space->cells.items;
 
     if (!IsJobSystemInitialized())
@@ -397,10 +397,10 @@ void World2d_Update(World2d *world, float delta_time)
         InitJobSystem(256);
     }
     ClearJobs();
-    PROFILE_BEGIN(PROF_PHYSICS); // PROFILER
+    PROFILE_BEGIN(PROF_PHYSICS);
     SubmitJob(World2d_PhysicsJob, world, obj_count, 8);
     ExecuteJobs();
-    PROFILE_END(PROF_PHYSICS); // PROFILER
+    PROFILE_END(PROF_PHYSICS);
     ClearJobs();
 
     // Pass 1 is performed by World2d_PhysicsJob: integrate positions and
@@ -409,7 +409,7 @@ void World2d_Update(World2d *world, float delta_time)
     // Pass 2 resolves attachment hierarchies after parent simulation and before
     // collision processing, then remaps each moved child in the spatial grid.
     Body2d *child;
-    PROFILE_BEGIN(PROF_REMAP); // PROFILER
+    PROFILE_BEGIN(PROF_REMAP);
     LArray_ForEach(objects, Body2d *, child)
     {
         if (!(child->status_flags & ENTITY_STATUS_FLAG_ALIVE) || child->parent_id == space_entity->object.id ||
@@ -442,26 +442,27 @@ void World2d_Update(World2d *world, float delta_time)
         RemapEntityInASpace(space, child, previous_snapped_aabb_box,
                             occupancy);
     }
-    PROFILE_END(PROF_REMAP); // PROFILER
+    PROFILE_END(PROF_REMAP);
 
     // DETECT (static contacts): the container walls and the BLOCKED cells (absent, or present+solid)
     // become cached static contacts, emitted BEFORE the pairs so they survive a full cache and sit in one
     // index range. This runs for a single entity too, so a lone entity still bounces off a wall or solid
     // cell. Nothing is pushed or bounced here: the solver applies the response after detection.
-    PROFILE_BEGIN(PROF_SOLID); // PROFILER
+    PROFILE_BEGIN(PROF_SOLID);
     World2d_DetectContainerContacts(world);
     DetectSolidCellContacts(world, occupancy, cells, space);
-    PROFILE_END(PROF_SOLID); // PROFILER
+    PROFILE_END(PROF_SOLID);
 
     // Pass 3b detects entity pairs sharing at least one broad-phase cell (needs >= 2 entities; with fewer
     // the block count is forced to 0 so the solve below still runs for a lone entity).
-    PROFILE_BEGIN(PROF_PAIRS); // PROFILER
+    PROFILE_BEGIN(PROF_PAIRS);
     // SNAPSHOT RULE: no pointer into the store is held across a call. The block count is read once and
     // each block's count and ids are copied into locals before the pair loops. World2d_DetectPair
     // can call World2d_AddBody for collision markers; those are ROLE_EFFECT so they never enter the
     // store today, but the snapshot makes correctness independent of that (pool growth would
     // otherwise invalidate block pointers).
     int n_blocks = (obj_count >= 2) ? CellOccupancy_BlockCount(occupancy) : 0;
+    long pairs_tested = 0; // Counted for the profiler (pairs found in several cells count once per cell)
     for (int b = 0; b < n_blocks; b++)
     {
         const OccupancyBlock *block = CellOccupancy_BlockAt(occupancy, b);
@@ -482,29 +483,31 @@ void World2d_Update(World2d *world, float delta_time)
                 {
                     World2d_DetectPair(world, ids[m], ids[n], cell_i,
                                         resolved_collisions);
+                    pairs_tested++;
                 }
             }
         }
     }
 
-    PROFILE_END(PROF_PAIRS); // PROFILER
+    PROFILE_COUNT_ADD(PROFC_PAIRS_2D, pairs_tested);
+    PROFILE_END(PROF_PAIRS);
 
     // SOLVE: iterate every cached contact (pairs, container, solid cells) and write the results back. The
     // centre clamp afterwards is the safety net for an axis with no detected wall contact.
-    PROFILE_BEGIN(PROF_SOLVE); // PROFILER
+    PROFILE_BEGIN(PROF_SOLVE);
     World2d_ResolveSleepWakes(world);
     DamageSystem_Update(world);
     MatterSystem_ReadHits2d(world); // Matter entities' impacts, from the contacts' closing speeds before the solve
     World2d_SolveContacts(world, physics_dt);
     World2d_ClampBodiesToContainer(world);
-    PROFILE_END(PROF_SOLVE); // PROFILER
+    PROFILE_END(PROF_SOLVE);
 
     // Recovery runs LAST: it teleports entities by whole cells, which would invalidate contacts already
     // emitted for them. A solid contact still pushes a shallow tunnel out; only an entity whose centre is
     // buried in an absent-cell hole is relocated, one phase later than before (after its contacts).
-    PROFILE_BEGIN(PROF_SOLID); // PROFILER
+    PROFILE_BEGIN(PROF_SOLID);
     RecoverEntitiesFromAbsentCells(world, occupancy, cells, space);
-    PROFILE_END(PROF_SOLID); // PROFILER
+    PROFILE_END(PROF_SOLID);
 }
 
         // DEBUGGING - Rapid firing of polygonoids

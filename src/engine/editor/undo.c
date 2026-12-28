@@ -254,6 +254,17 @@ void Undo_NoteUiAction(void)
     }
 }
 
+void Undo_CancelGesture(void)
+{
+    SceneMemorySave dropped = {0};
+    if (s_suspend > 0 || !s_gesture_open || !s_gesture_recorded || !Undo_Pop(&s_undo, &dropped))
+    {
+        return;
+    }
+    SceneIO_FreeMemorySave(&dropped);
+    s_gesture_recorded = false; // A further edit in this gesture takes a step again
+    s_recorded_frame = 0;
+}
 void Undo_Suspend(void)
 {
     s_suspend++;

@@ -24,14 +24,61 @@
     <!-- STATS: read-only aggregates of the scope (selected entities, else the context world). Each field's -->
     <!-- text is a stats.* query binding, recomputed by utility_panel_system.c only while this tab is shown. -->
     <View id="stats_view" enabled="false" scroll="y" style="sheet">
+        <!-- Timings from the frame profiler (frame_profiler.h), in milliseconds as "average / worst frame" over the last    -->
+        <!-- second, and counters per frame. They are measured only while this tab is open. Draw includes the world,     -->
+        <!-- shadow, light map, post-processing and UI times below it; Wait is the vsync and target-FPS sleep.            -->
+        <Container id="stats_frame_card" style="card">
+            <Label text="Frame ms" style="title" />
+            <TextField id="stats_frame" label="Frame" io="readonly" binding="stats.frame" />
+            <TextField id="stats_update" label="Update" io="readonly" binding="stats.update" />
+            <TextField id="stats_draw" label="Draw" io="readonly" binding="stats.draw" />
+            <TextField id="stats_wait" label="Wait" io="readonly" binding="stats.wait" />
+        </Container>
+        <Container id="stats_physics_card" style="card">
+            <Label text="Physics ms" style="title" />
+            <TextField id="stats_physics_2d" label="2D" io="readonly" binding="stats.physics_2d" />
+            <TextField id="stats_pairs_time" label="2D pairs" io="readonly" binding="stats.pairs_time" />
+            <TextField id="stats_solve" label="2D solve" io="readonly" binding="stats.solve" />
+            <TextField id="stats_pairs" label="Pairs/frame" io="readonly" binding="stats.pairs" />
+            <TextField id="stats_physics_3d" label="3D" io="readonly" binding="stats.physics_3d" />
+            <TextField id="stats_contacts_3d" label="Contacts 3D" io="readonly" binding="stats.contacts_3d" />
+            <TextField id="stats_warm_3d" label="Warm hits" io="readonly" binding="stats.warm_3d" />
+            <TextField id="stats_matter_time" label="Matter" io="readonly" binding="stats.matter_time" />
+        </Container>
+        <Container id="stats_rendering_card" style="card">
+            <Label text="Rendering ms" style="title" />
+            <TextField id="stats_worlds" label="Worlds" io="readonly" binding="stats.worlds" />
+            <TextField id="stats_grid" label="Grid" io="readonly" binding="stats.grid" />
+            <TextField id="stats_shadows" label="Shadows" io="readonly" binding="stats.shadows" />
+            <TextField id="stats_lightmap" label="Light map" io="readonly" binding="stats.lightmap" />
+            <TextField id="stats_postfx" label="Post FX" io="readonly" binding="stats.postfx" />
+            <TextField id="stats_ui" label="UI" io="readonly" binding="stats.ui" />
+            <TextField id="stats_cells" label="Cells" io="readonly" binding="stats.cells" />
+        </Container>
         <Container id="stats_card" style="card">
-            <Label text="Statistics" style="title" />
+            <Label text="Entities" style="title" />
             <TextField id="stats_scope" label="Scope" io="readonly" binding="stats.scope" />
             <TextField id="stats_total" label="Entities" io="readonly" binding="stats.total" />
+            <TextField id="stats_bodies_2d" label="2D bodies" io="readonly" binding="stats.bodies_2d" />
+            <TextField id="stats_bodies_3d" label="3D bodies" io="readonly" binding="stats.bodies_3d" />
+            <TextField id="stats_dynamic" label="Dynamic" io="readonly" binding="stats.dynamic" />
+            <TextField id="stats_awake" label="Awake" io="readonly" binding="stats.awake" />
             <TextField id="stats_sleeping" label="Sleeping" io="readonly" binding="stats.sleeping" />
             <TextField id="stats_static" label="Static" io="readonly" binding="stats.static" />
-            <TextField id="stats_dynamic" label="Dynamic" io="readonly" binding="stats.dynamic" />
+        </Container>
+        <!-- Colliders and matter: what the physics has to test (pieces and their vertices), and the matter cells. -->
+        <Container id="stats_colliders_card" style="card">
+            <Label text="Colliders" style="title" />
+            <TextField id="stats_pieces" label="Pieces" io="readonly" binding="stats.pieces" />
             <TextField id="stats_vertices" label="Vertices" io="readonly" binding="stats.vertices" />
+            <TextField id="stats_max_vertices" label="Max verts" io="readonly" binding="stats.max_vertices" />
+            <TextField id="stats_matter_bodies" label="Mat. bodies" io="readonly" binding="stats.matter_bodies" />
+            <TextField id="stats_matter_cells" label="Mat. cells" io="readonly" binding="stats.matter_cells" />
+            <TextField id="stats_matter_box" label="Cell box" io="readonly" binding="stats.matter_box" />
+            <TextField id="stats_matter_faces" label="Faces" io="readonly" binding="stats.matter_faces" />
+        </Container>
+        <Container id="stats_motion_card" style="card">
+            <Label text="Motion" style="title" />
             <TextField id="stats_energy" label="Kinetic E" io="readonly" binding="stats.energy" />
             <TextField id="stats_avg_lin" label="Avg speed" io="readonly" binding="stats.avg_lin" />
             <TextField id="stats_avg_ang" label="Avg ang." io="readonly" binding="stats.avg_ang" />

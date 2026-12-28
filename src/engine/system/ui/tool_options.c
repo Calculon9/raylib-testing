@@ -42,6 +42,7 @@ static const struct
     [TOOL_OPTIONS_BLAST] = {"tool_options_blast", "BLAST"},
     [TOOL_OPTIONS_MATTER_PAINT] = {"tool_options_matter_paint", "MATTER PAINT"},
     [TOOL_OPTIONS_PLAY] = {"tool_options_play", "PLAY"},
+    [TOOL_OPTIONS_TRANSFORM] = {"tool_options_transform", "TRANSFORM"},
 };
 // Each setting's field (markup id), made a slider over the setting's range when the card is built.
 static const struct
@@ -58,6 +59,9 @@ static const struct
     {"play_eye_height", GRAPHICS_TOOL_PLAY_EYE_HEIGHT},
     {"play_camera_distance", GRAPHICS_TOOL_PLAY_CAMERA_DISTANCE},
     {"play_shoulder", GRAPHICS_TOOL_PLAY_SHOULDER},
+    {"transform_move_snap", GRAPHICS_TOOL_TRANSFORM_MOVE_SNAP},
+    {"transform_turn_snap", GRAPHICS_TOOL_TRANSFORM_TURN_SNAP},
+    {"transform_scale_snap", GRAPHICS_TOOL_TRANSFORM_SCALE_SNAP},
 };
 // Each on / off chip (markup id): a click flips the 0 / 1 setting, and the chip's fill shows it (amber while on).
 static struct
@@ -70,6 +74,8 @@ static struct
     {"play_third_person", GRAPHICS_TOOL_PLAY_THIRD_PERSON, NULL},
     {"play_gizmos", GRAPHICS_TOOL_PLAY_GIZMOS, NULL},
     {"play_crosshair", GRAPHICS_TOOL_PLAY_CROSSHAIR, NULL},
+    {"transform_snap", GRAPHICS_TOOL_TRANSFORM_SNAP, NULL},
+    {"transform_median", GRAPHICS_TOOL_TRANSFORM_MEDIAN, NULL},
 };
 static UIElement *s_section_elements[TOOL_OPTIONS_COUNT]; // The sections (one shown at a time)
 static UIElement *s_title = NULL;                         // The card's title

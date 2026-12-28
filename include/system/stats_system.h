@@ -25,6 +25,15 @@ typedef struct StatsResult
     int static_count;           // Entities with no inverse mass or a position lock (static / fixed).
     int dynamic_count;          // total - static_count.
     int vertices;               // Sum of surface vertex counts.
+    int awake;                  // Dynamic entities that are not asleep.
+    int bodies_2d;              // Entities that are 2D bodies.
+    int bodies_3d;              // Entities that are 3D bodies.
+    int collider_pieces;        // Collider pieces over every entity (a body's convex parts).
+    int max_vertices;           // The most vertices on any one entity.
+    int matter_bodies;          // Entities made of matter cells.
+    int matter_cells;           // Cells holding matter, over those bodies.
+    int matter_box_cells;       // Cells in those bodies' boxes, empty ones included (matter_cells over this: how full).
+    int matter_faces;           // Exposed cell faces, over those bodies (as last cached).
     float kinetic_energy;       // Dynamic bodies only: 0.5*m*v^2 + 0.5*I*w^2.
     float avg_linear_speed;     // Mean of |velocity| per entity.
     float avg_angular_speed;    // Mean of |angular velocity| per entity.

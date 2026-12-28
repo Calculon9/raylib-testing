@@ -18,6 +18,7 @@ typedef enum ToolOptionsSection
     TOOL_OPTIONS_BLAST,     // Radius and speed
     TOOL_OPTIONS_MATTER_PAINT, // Brush radius and depth (in cells)
     TOOL_OPTIONS_PLAY,      // The play profile: perspective, gizmos, walk speed and eye height
+    TOOL_OPTIONS_TRANSFORM, // The transform tool: snap steps, snapping always on, and the pivot of a group
     TOOL_OPTIONS_COUNT
 } ToolOptionsSection;
 

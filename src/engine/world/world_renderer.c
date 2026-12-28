@@ -38,7 +38,7 @@
 #include "system/shaders.h"             // SHADER_PATH (the 2D matter cell shader)
 #include "system/ui_system.h" // UIState_GetContextWorld (the sun arrow)
 #include "input/drag_interaction.h"
-#include "system/frame_profiler.h" // PROFILER
+#include "system/frame_profiler.h"
 #include "system/gfx2d.h"          // Gfx2d_* world drawing API
 #include "system/graphics_settings.h" // Min line (the zoomed-out outline floor)
 #include "system/post_process.h"      // PostFX_ActiveCelBands (the cel shading effect)
@@ -748,9 +748,9 @@ void DrawCollisionMarkers2d(const World *world, Matrix3x3 space_to_pixel_mtx)
 }
 void DrawWorldGround(World *world, Camera2d *universe_camera)
 {
-    PROFILE_BEGIN(PROF_WORLDREGION); // PROFILER
+    PROFILE_BEGIN(PROF_WORLDREGION);
     DrawGridSpace(&world->grid_space, ResolveWorldToPixelMatrix(world, universe_camera));
-    PROFILE_END(PROF_WORLDREGION); // PROFILER
+    PROFILE_END(PROF_WORLDREGION);
 }
 
 
@@ -994,7 +994,7 @@ static void DrawMatterParticles2d(const World *world, Matrix3x3 space_to_pixel, 
 
 void DrawWorldEntities(World *world, Camera2d *universe_camera)
 {
-    PROFILE_BEGIN(PROF_WORLDREGION); // PROFILER
+    PROFILE_BEGIN(PROF_WORLDREGION);
     Matrix3x3 world_to_pixel_mtx = ResolveWorldToPixelMatrix(world, universe_camera);
     SceneLight world_light = Lighting_ResolveForWorld(world->universe, world);
     world_light.shade_bands = PostFX_ActiveCelBands(); // Cel shading effect (0 = smooth)
@@ -1004,7 +1004,7 @@ void DrawWorldEntities(World *world, Camera2d *universe_camera)
     DrawCollisionMarkers2d(world, world_to_pixel_mtx);
     DrawMatterParticles2d(world, world_to_pixel_mtx, height_column);
     GeometryEditor_DrawHandles(world, universe_camera);
-    PROFILE_END(PROF_WORLDREGION); // PROFILER
+    PROFILE_END(PROF_WORLDREGION);
     // DrawCollisions(&world->collisions, world_to_pixel_mtx);
 }
 
@@ -1284,7 +1284,7 @@ static void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
                                 (world_to_pixel_mtx.col1.y * world_to_pixel_mtx.col1.y)),
                           sqrtf((world_to_pixel_mtx.col2.x * world_to_pixel_mtx.col2.x) +
                                 (world_to_pixel_mtx.col2.y * world_to_pixel_mtx.col2.y)));
-    PROFILE_SET_CELL_PX(cell_px); // PROFILER
+    PROFILE_SET_CELL_PX(cell_px);
 
     // Presence/fill queries read cells straight from the full grid (out-of-range reads as absent).
     GridQueryContext grid_query = {grid_space, columns, rows};
@@ -1293,7 +1293,7 @@ static void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
     // raylib Color is computed per present cell from the resolved per-cell colour.
     ColourRgba colour_fill = grid_space->colour_fill;
 
-    PROFILE_BEGIN(PROF_GRIDFILL); // PROFILER
+    PROFILE_BEGIN(PROF_GRIDFILL);
     // FILL: walk each visible row and merge runs of consecutive PRESENT, untextured cells of the
     // same tile_type into ONE parallelogram (two triangles). Any affine world/camera transform maps
     // an axis-aligned local rectangle to a parallelogram, so merging is valid under rotation and
@@ -1342,7 +1342,7 @@ static void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
             j += run_length;
         }
     }
-    PROFILE_END(PROF_GRIDFILL); // PROFILER
+    PROFILE_END(PROF_GRIDFILL);
 
     // The world grid toggle cycles FULL (lines + border) -> BORDER (border only) -> OFF. OFF draws
     // neither; the cell fills above are unaffected.
@@ -1351,7 +1351,7 @@ static void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
         return;
     }
 
-    PROFILE_BEGIN(PROF_GRIDLINES); // PROFILER
+    PROFILE_BEGIN(PROF_GRIDLINES);
 
     // LINES (FULL mode only): skipped entirely when cells are too small on screen for a 1 px line
     // to read. Otherwise every grid edge is drawn exactly ONCE (shared interior edges are no longer
@@ -1403,7 +1403,7 @@ static void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
     float cap_local = (cell_px > 0.0f) ? fminf(0.5f * WORLD_GRID_BORDER_WIDTH_PX / cell_px, 0.5f) : 0.0f;
     DrawGridBorder(&grid_query, world_to_pixel_mtx, grid_space->colour_line,
                    col_min, col_max, row_min, row_max, gox, goy, cap_local);
-    PROFILE_END(PROF_GRIDLINES); // PROFILER
+    PROFILE_END(PROF_GRIDLINES);
 
     // Debug labels only make sense alongside the full grid.
     if (world_grid_mode != WORLD_GRID_MODE_FULL)
@@ -1419,10 +1419,10 @@ static void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
         return;
     }
 
-    PROFILE_BEGIN(PROF_GRIDLABELS); // PROFILER
+    PROFILE_BEGIN(PROF_GRIDLABELS);
     if (cell_px < WORLD_GRID_LABEL_MIN_CELL_PX)
     {
-        PROFILE_END(PROF_GRIDLABELS); // PROFILER
+        PROFILE_END(PROF_GRIDLABELS);
         return;
     }
 
@@ -1446,7 +1446,7 @@ static void DrawGridSpace(GridSpace2d *grid_space, Matrix3x3 world_to_pixel_mtx)
 
         Gfx2d_DrawText(displayText, (Vector2d){cell_pixel_coords.x + 2, cell_pixel_coords.y + 2}, 16, 1, text_colour);
     }
-    PROFILE_END(PROF_GRIDLABELS); // PROFILER
+    PROFILE_END(PROF_GRIDLABELS);
 }
 
 // Colour of the shadow an airborne body (z > 0) casts: its footprint on the ground, dark and translucent.

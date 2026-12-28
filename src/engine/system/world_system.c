@@ -49,7 +49,7 @@
 #include "system/entities/launcher_system.h" // LauncherSystem_UpdateWorld3d
 #include "system/entities/portal_system.h" // PortalSystem_UpdateWorld3d
 #include "system/entities/projectile_system.h" // ProjectileSystem_UpdateWorld3d
-#include "system/frame_profiler.h" // PROFILER
+#include "system/frame_profiler.h"
 
 // TEMPORARY dev-only sanity check (OFF by default, MUST stay 0 in shipped commits).
 // Mirrors the TARGET_RESOLVER_DEBUG_LOCALPOINT guard. When set to 1 it logs, for a
@@ -533,9 +533,9 @@ static void UpdateWorldSimulation(bool step_requested)
     // queued), so nothing in here takes an undo step.
     Undo_Suspend();
 
-    PROFILE_BEGIN(PROF_CMDS); // PROFILER
+    PROFILE_BEGIN(PROF_CMDS);
     ProcessCommandQueue();
-    PROFILE_END(PROF_CMDS); // PROFILER
+    PROFILE_END(PROF_CMDS);
 
     // Scene save/load service point: after the command drain and before any world updates, so no world is
     // mid-update while the scene is read. Undo and redo restore the scene at the same point.
@@ -577,14 +577,21 @@ static void UpdateWorldSimulation(bool step_requested)
                 // The 3D engine runs fixed steps from the frame's time (it keeps what is left over); a debug step
                 // of a paused world advances it by exactly one.
                 float world_dt = paused ? WORLD3D_FIXED_STEP : frame_counter.delta_time;
+                PROFILE_BEGIN(PROF_PHYSICS3D);
                 World3d_Update(world_3d, world_dt);
+                PROFILE_END(PROF_PHYSICS3D);
+                // The last step's contacts, and those that were warm started (a low share means contact churn).
+                PROFILE_COUNT_ADD(PROFC_CONTACTS_3D, world_3d->contacts.count);
+                PROFILE_COUNT_ADD(PROFC_WARM_HITS_3D, world_3d->warm_hits);
                 Gizmo_UpdateCollisionMarkers3d(world_3d); // The collision markers' touches of this update (a toolbar toggle)
                 MatterSystem_ReadHits(world_3d); // Matter bodies' impacts, read while the event indices are valid (before removals)
                 PortalSystem_UpdateWorld3d(world_3d); // Before damage: its removals renumber the event indices
                 DamageSystem_UpdateWorld3d(world_3d); // Its touches through the shared damage rules
                 LauncherSystem_UpdateWorld3d(world_3d, world_dt);   // Launcher cooldowns of its bodies
                 ProjectileSystem_UpdateWorld3d(world_3d, world_dt); // Its shots' lifetimes
+                PROFILE_BEGIN(PROF_MATTER);
                 MatterSystem_UpdateWorld3d(world_3d, world_dt);     // Matter bodies break by the stored impacts; debris moves on
+                PROFILE_END(PROF_MATTER);
                 MeshAnimationSystem_UpdateWorld3d(world_3d, world_dt); // Its bodies' playing mesh clips
                 MeshAnimationSystem_PlaceWorld3d(world_3d);            // Their segment-following pieces at the new pose
                 continue;
