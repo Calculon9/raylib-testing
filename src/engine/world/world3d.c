@@ -119,6 +119,7 @@ void World3d_Destroy(World3d *world)
     FreeArray((void **)&w->island, w->scratch_capacity, sizeof(int));
     FreeArray((void **)&w->shape_key, w->scratch_capacity, sizeof(uint64_t));
     FreeArray((void **)&w->solver_bodies, w->scratch_capacity + 1, sizeof(World3dSolverBody));
+    FreeArray((void **)&w->island_change, w->scratch_capacity, sizeof(float));
     ClearLArray(&w->contact_rows);
     ClearDArray(&w->base.grid_space.space.cells); // The world's grid, as World2d_Destroy frees it
     MemorySet(w, 0, sizeof(*w));
@@ -367,13 +368,15 @@ static bool GrowScratch(World3d *w, int count)
     uint64_t *shape_keys = (uint64_t *)TryAllocateBytes((size_t)capacity * sizeof(uint64_t));
     // One more solver body than bodies: the static world's (SOLVER BODIES AND ROWS, world3d.h).
     World3dSolverBody *solver = (World3dSolverBody *)TryAllocateBytes((size_t)(capacity + 1) * sizeof(World3dSolverBody));
-    if (!inertia || !deltas || !islands || !shape_keys || !solver)
+    float *changes = (float *)TryAllocateBytes((size_t)capacity * sizeof(float));
+    if (!inertia || !deltas || !islands || !shape_keys || !solver || !changes)
     {
         FreeArray((void **)&inertia, capacity, sizeof(Basis3d));
         FreeArray((void **)&deltas, capacity, sizeof(Vector3d));
         FreeArray((void **)&islands, capacity, sizeof(int));
         FreeArray((void **)&shape_keys, capacity, sizeof(uint64_t));
         FreeArray((void **)&solver, capacity + 1, sizeof(World3dSolverBody));
+        FreeArray((void **)&changes, capacity, sizeof(float));
         return false;
     }
     FreeArray((void **)&w->inv_inertia, w->scratch_capacity, sizeof(Basis3d));
@@ -381,11 +384,13 @@ static bool GrowScratch(World3d *w, int count)
     FreeArray((void **)&w->island, w->scratch_capacity, sizeof(int));
     FreeArray((void **)&w->shape_key, w->scratch_capacity, sizeof(uint64_t));
     FreeArray((void **)&w->solver_bodies, w->scratch_capacity + 1, sizeof(World3dSolverBody));
+    FreeArray((void **)&w->island_change, w->scratch_capacity, sizeof(float));
     w->inv_inertia = inertia;
     w->position_delta = deltas;
     w->island = islands;
     w->shape_key = shape_keys;
     w->solver_bodies = solver;
+    w->island_change = changes;
     w->scratch_capacity = capacity;
     return true;
 }

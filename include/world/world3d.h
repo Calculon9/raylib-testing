@@ -76,6 +76,12 @@ struct Universe;
 // The most steps in a row a pair's contacts are brought up to date, before they are detected afresh. A new touch point
 // that opens up within the tolerance (another corner of a face coming into contact) is found then, at the latest.
 #define WORLD3D_RECYCLE_MAX_STEPS 16
+// SETTLED ISLANDS. The velocity passes stop early for an island (bodies joined by solved contacts) once a whole pass
+// changes no contact of it by more than WORLD3D_SOLVER_SETTLE_SPEED (units / s of relative speed), after at least
+// WORLD3D_SOLVER_MIN_PASSES passes. Islands share no moving body, so stopping one does not change the others. A busy
+// island (a tall stack still being held up) gets every pass; a settled part of a pile stops after a few.
+#define WORLD3D_SOLVER_MIN_PASSES 2
+#define WORLD3D_SOLVER_SETTLE_SPEED 0.00001f
 
 // One contact of a step: body A against body B, or against the static world (body_b < 0).
 typedef struct Contact3d
@@ -112,6 +118,7 @@ typedef struct World3dSolverBody
 typedef struct World3dContactRows
 {
     int body_a, body_b;            // Indices into World3d.solver_bodies (the static world is the one after the bodies)
+    int island;                    // The contact's island this step (SETTLED ISLANDS): its root body's index
     Vector3d ang_a[3], ang_b[3];   // r x d for each row (normal, tangent 1, tangent 2)
     Vector3d turn_a[3], turn_b[3]; // Inverse inertia times ang, for each row
 } World3dContactRows;
@@ -184,6 +191,8 @@ typedef struct World3d
     int *island;               // Per body, for this step: union-find parent (sleeping islands)
     uint64_t *shape_key;       // Per body, for this step: its ShapeKey (taken once, for every entry it is in)
     World3dSolverBody *solver_bodies; // Per body plus one for the static world (scratch_capacity + 1), for the velocity passes
+    float *island_change;      // Per body, for the velocity passes: at an island's root, its largest change this pass
+                               // (relative speed); below 0 once the island has settled (SETTLED ISLANDS)
     int scratch_capacity;      // Of the per-body arrays above, which grow together
     LArray contact_rows;       // World3dContactRows: the solved contacts' rows, in the order of `contacts`
     float accumulator;         // Seconds of simulation owed (less than one step after a frame)

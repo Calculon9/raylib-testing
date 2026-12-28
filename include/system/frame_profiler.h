@@ -60,6 +60,7 @@ typedef enum
     PROFC_WARM_HITS_3D, // Of those, the ones that found the last step's impulses
     PROFC_PAIRS_DETECTED_3D, // 3D body pairs whose contacts were detected afresh
     PROFC_PAIRS_REUSED_3D,   // 3D body pairs whose contacts were used again (unchanged, or brought up to date)
+    PROFC_CONTACT_SOLVES_3D, // 3D contacts solved, summed over the velocity passes (8 a contact at most)
     PROFC_COUNT
 } ProfileCounter;
 

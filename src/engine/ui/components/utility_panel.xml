@@ -50,6 +50,7 @@
             <Label text="3D step ms" style="title" />
             <TextField id="stats_pairs_new" label="Pairs found" io="readonly" binding="stats.pairs_new" />
             <TextField id="stats_pairs_reused" label="Pairs reused" io="readonly" binding="stats.pairs_reused" />
+            <TextField id="stats_solves" label="Solves" io="readonly" binding="stats.solves" />
             <TextField id="stats_3d_broad" label="Broad" io="readonly" binding="stats.3d_broad" />
             <TextField id="stats_3d_detect" label="Detect" io="readonly" binding="stats.3d_detect" />
             <TextField id="stats_3d_static" label="Static part" io="readonly" binding="stats.3d_static" />

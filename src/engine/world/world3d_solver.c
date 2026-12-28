@@ -9,6 +9,7 @@ world/world3d_internal.h.
 *
 **********************************************************************************************/
 #include "world/world3d_internal.h"
+#include "system/frame_profiler.h" // PROFILE_COUNT_ADD (contact solves; the tests link a no-op stub)
 
 //----------------------------------------------------------------------------------
 // Wake, events, sensors
@@ -482,8 +483,8 @@ void PrepareContacts(World3d *w, const StaticWorld *world)
 }
 
 // One contact's friction along tangent row `r` (1 or 2): the impulse that stops sliding along it, the accumulated total
-// clamped to the Coulomb limit (friction x the normal impulse).
-static void SolveFriction(World3d *w, Contact3d *k, const World3dContactRows *rows, int r, float mass, float *lambda)
+// clamped to the Coulomb limit (friction x the normal impulse). Returns the impulse applied.
+static float SolveFriction(World3d *w, Contact3d *k, const World3dContactRows *rows, int r, float mass, float *lambda)
 {
     float speed = RowSpeed(w, k, rows, r);
     float limit = k->friction * k->lambda_n;
@@ -491,28 +492,113 @@ static void SolveFriction(World3d *w, Contact3d *k, const World3dContactRows *ro
     float delta = total - *lambda;
     *lambda = total;
     ApplyRowImpulse(w, k, rows, r, delta);
+    return delta;
+}
+
+static int IslandRoot(int *parent, int i); // The union-find root (with the sleeping, below)
+
+// How much impulse `delta` along a row of effective mass `mass` changed the relative speed along it (0 when nothing can
+// move).
+static float SpeedChange(float delta, float mass)
+{
+    return (mass > 0.0f) ? fabsf(delta) / mass : 0.0f;
+}
+
+// Put each solved contact in its island for this step (SETTLED ISLANDS, world3d.h): the solved bodies joined by solved
+// contacts (union-find in World3d.island, which the sleeping rebuilds afterwards), each contact under the root of its
+// solved body. Every island starts unsettled.
+static void GroupSolverIslands(World3d *w, World3dContactRows *rows)
+{
+    for (int i = 0; i < w->bodies.count; i++)
+    {
+        w->island[i] = i;
+        w->island_change[i] = 0.0f;
+    }
+    for (int i = 0; i < w->active_count; i++)
+    {
+        const Contact3d *k = &CONTACTS(w)[i];
+        if (IsAwakeDynamic(w, k->body_a) && IsAwakeDynamic(w, k->body_b))
+        {
+            const int ra = IslandRoot(w->island, k->body_a);
+            const int rb = IslandRoot(w->island, k->body_b);
+            if (ra != rb)
+            {
+                w->island[ra] = rb;
+            }
+        }
+    }
+    for (int i = 0; i < w->active_count; i++)
+    {
+        const Contact3d *k = &CONTACTS(w)[i];
+        rows[i].island = IslandRoot(w->island, IsAwakeDynamic(w, k->body_a) ? k->body_a : k->body_b);
+    }
+}
+
+// After a pass: every island whose largest change stayed below WORLD3D_SOLVER_SETTLE_SPEED has settled (marked below 0);
+// the others start the next pass from 0. False when no island is left to solve.
+static bool SettleIslands(World3d *w)
+{
+    bool unsettled = false;
+    for (int i = 0; i < w->bodies.count; i++)
+    {
+        if (w->island_change[i] < 0.0f)
+        {
+            continue;
+        }
+        if (w->island_change[i] < WORLD3D_SOLVER_SETTLE_SPEED)
+        {
+            w->island_change[i] = -1.0f;
+            continue;
+        }
+        w->island_change[i] = 0.0f;
+        unsettled = true;
+    }
+    return unsettled;
 }
 
 // The velocity iterations: friction, then the normal impulse that removes the closing speed (or reaches the bounce
 // target), its accumulated total kept >= 0 (a contact pushes, never pulls). They work on the solver bodies and the rows
-// PrepareContacts made, and give the solved bodies their velocities back at the end.
+// PrepareContacts made, and give the solved bodies their velocities back at the end. An island stops early once a pass
+// changes none of its contacts by more than the settle speed (SETTLED ISLANDS), after the least number of passes.
 void VelocityIterations(World3d *w)
 {
-    const World3dContactRows *rows = (const World3dContactRows *)w->contact_rows.items;
+    World3dContactRows *rows = (World3dContactRows *)w->contact_rows.items;
+    GroupSolverIslands(w, rows);
+    long solves = 0;
     for (int iteration = 0; iteration < w->config.velocity_iterations; iteration++)
     {
         for (int i = 0; i < w->active_count; i++)
         {
+            float *change = &w->island_change[rows[i].island];
+            if (*change < 0.0f)
+            {
+                continue; // Its island has settled
+            }
             Contact3d *k = &CONTACTS(w)[i];
-            SolveFriction(w, k, &rows[i], 1, k->mass_t1, &k->lambda_t1);
-            SolveFriction(w, k, &rows[i], 2, k->mass_t2, &k->lambda_t2);
+            const float t1 = SolveFriction(w, k, &rows[i], 1, k->mass_t1, &k->lambda_t1);
+            const float t2 = SolveFriction(w, k, &rows[i], 2, k->mass_t2, &k->lambda_t2);
             float speed = RowSpeed(w, k, &rows[i], 0);
             float total = fmaxf(k->lambda_n - ((speed - k->bias) * k->mass_n), 0.0f);
             float delta = total - k->lambda_n;
             k->lambda_n = total;
             ApplyRowImpulse(w, k, &rows[i], 0, delta);
+            const float moved = SpeedChange(delta, k->mass_n) + SpeedChange(t1, k->mass_t1) + SpeedChange(t2, k->mass_t2);
+            *change = fmaxf(*change, moved);
+            solves++;
+        }
+        if (iteration + 1 >= WORLD3D_SOLVER_MIN_PASSES && !SettleIslands(w))
+        {
+            break;
+        }
+        if (iteration + 1 < WORLD3D_SOLVER_MIN_PASSES)
+        {
+            for (int b = 0; b < w->bodies.count; b++)
+            {
+                w->island_change[b] = 0.0f; // Too early to settle: start the next pass afresh
+            }
         }
     }
+    PROFILE_COUNT_ADD(PROFC_CONTACT_SOLVES_3D, solves);
     UnpackSolverBodies(w);
 }
 

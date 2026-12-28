@@ -84,6 +84,7 @@ typedef enum UtilityStatsField
     UTILITY_STATS_CELLS,
     UTILITY_STATS_PAIRS_NEW,
     UTILITY_STATS_PAIRS_REUSED,
+    UTILITY_STATS_SOLVES,
     UTILITY_STATS_3D_BROAD,
     UTILITY_STATS_3D_DETECT,
     UTILITY_STATS_3D_STATIC,
@@ -121,6 +122,7 @@ static const struct
     {UTILITY_STATS_WARM_3D, PROFC_WARM_HITS_3D},
     {UTILITY_STATS_PAIRS_NEW, PROFC_PAIRS_DETECTED_3D},
     {UTILITY_STATS_PAIRS_REUSED, PROFC_PAIRS_REUSED_3D},
+    {UTILITY_STATS_SOLVES, PROFC_CONTACT_SOLVES_3D},
 };
 static char utility_stats_text[UTILITY_STATS_FIELD_COUNT][32];
 static UIElement *utility_stats_view = NULL; // The STATS view container (enabled only while shown)
@@ -303,7 +305,7 @@ static UIBinding Utility_ResolveBinding(const char *binding_string, UILoaderCont
             "stats.frame", "stats.update", "stats.draw", "stats.wait", "stats.physics_2d", "stats.pairs_time",
             "stats.solve", "stats.physics_3d", "stats.matter_time", "stats.pairs", "stats.contacts_3d",
             "stats.warm_3d", "stats.worlds", "stats.shadows", "stats.lightmap", "stats.postfx", "stats.ui",
-            "stats.grid", "stats.cells", "stats.pairs_new", "stats.pairs_reused", "stats.3d_broad", "stats.3d_detect", "stats.3d_static", "stats.3d_events", "stats.3d_prepare",
+            "stats.grid", "stats.cells", "stats.pairs_new", "stats.pairs_reused", "stats.solves", "stats.3d_broad", "stats.3d_detect", "stats.3d_static", "stats.3d_events", "stats.3d_prepare",
             "stats.3d_iterate", "stats.3d_sleep",
         };
         for (int i = 0; i < UTILITY_STATS_FIELD_COUNT; i++)
