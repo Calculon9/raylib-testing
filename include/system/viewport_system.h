@@ -76,9 +76,6 @@ void SetViewportUIScaleScalar(int ui_scale);
 // Integer number of screen pixels one UI pixel (one UI layout unit) is drawn at. Always >= 1.
 int GetViewportUIPixelScale(void);
 
-// Configure left/right panel width ratios before layout initialisation.
-void SetViewportPanelRatios(float left_panel_ratio, float right_panel_ratio);
-
 // Test a screen-space point against a viewport's transformed local bounds.
 bool ViewportRegion_ContainsPixel(const ViewportRegion *region, Vector2d pixel_coords);
 

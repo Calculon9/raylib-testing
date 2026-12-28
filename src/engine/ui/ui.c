@@ -1629,7 +1629,7 @@ void UIElement_RefreshBinding(UIElement *e, const UIPalette *palette)
             // count and show the OFF fill (a click sets everything ON). snprintf truncates safely
             // if the label is long.
             snprintf(e->data.button.display_text.string, sizeof(e->data.button.display_text.string),
-                     "%s: %d/%d", e->data.button.text.string,
+                     "%.*s: %d/%d", (int)sizeof(e->data.button.display_text.string) - 16, e->data.button.text.string,
                      BIND_TOGGLE_ON(value.as.i), BIND_TOGGLE_TOTAL(value.as.i));
             // MIXED uses the inactive pair (OFF fill + light ink).
             UIElement_ApplyRoleColours(e, palette, UI_ROLE_INACTIVE);
@@ -1681,8 +1681,6 @@ UIBox ResolveElementBox(UIElement *element, UIBox parent_box)
 
     UIBox box;
     box.coords = parent_box.coords; // Start at parent origin
-    float p_mid_x = parent_box.dimensions.x / 2;
-    float p_mid_y = parent_box.dimensions.y / 2;
 
     // Calculate the available content area inside the parent
     float content_area_w = parent_box.dimensions.x;

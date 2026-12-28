@@ -714,9 +714,7 @@ void InitUniverseSystem(void)
     MatterGrid_Verify(); // The matter grids' islands, resampling, pieces and faces (logs MATTER GRID: ...)
     MatterBench_RunIfRequested(); // Only with MATTER_BENCH set: the matter cell timings (logs MATTER BENCH: ...)
 
-    int initial_world_columns = (int)fmaxf(1.0f, ceilf(G_Universe.next_resolution.x));
-    int initial_world_rows = (int)fmaxf(1.0f, ceilf(G_Universe.next_resolution.y));
-    *GetNextWorldBodyCountPtr() = 1; // (initial_world_columns * initial_world_rows) / 3 + 1;
+    *GetNextWorldBodyCountPtr() = 1;
     CreateNewWorld(false); // starter world stays unselected so launch shows the ROOT context
     AttachDefaultSun();    // a new scene starts with an editable sun on the root world
 }

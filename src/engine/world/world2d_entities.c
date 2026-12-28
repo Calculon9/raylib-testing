@@ -274,7 +274,7 @@ static bool RemoveRegisteredEntity(World2d *world, EntityId entity_id, bool rele
         }
         else
         {
-            LOG_WARN("World2d_DeregisterBody: last entity lookup failed (last_idx=%zu, count=%d).\n", last_idx, world_objects->count);
+            LOG_WARN("World2d_DeregisterBody: last entity lookup failed (last_idx=%d, count=%d).\n", last_idx, world_objects->count);
         }
     }
 

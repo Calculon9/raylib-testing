@@ -3,7 +3,7 @@
 TILE CATALOGUE MODULE
 *
 A data-driven catalogue of tile definitions that backs the shared tile palette. At boot the module
-reserves index 0 as the grid-default sentinel, then enumerates tiles/*.json once and parses each
+reserves index 0 as the grid-default sentinel, then enumerates the .json files in tiles/ once and parses each
 into a flat array of {name, fill colour, optional texture} value structs. It is the single source
 of truth for "which tile types exist and how they render": the cell-paint tool clamps against
 TilePalette_TypeCount(), and DrawGridSpace resolves each present cell's fill colour (and optional

@@ -325,7 +325,7 @@ Surface2d CreateSurface_FromPolygon(const PolygonShape *polygon)
     }
     return surf;
 }
-void CalcBoxVertices(Vector2d dimensions, Vector2d anchor_position, Vector2d *out_vertices)
+void CalcBoxVertices(Vector2d dimensions, Vector2d anchor_position, Vector2d out_vertices[4])
 {
     // A centred box has corners at centre +/- half of each dimension.
     float hx = dimensions.x / 2.0f;

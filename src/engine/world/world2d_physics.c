@@ -923,7 +923,6 @@ void MapEntityToASpace(Space2d *space, Body2d *object, Matrix2x2 snapped_aabb_bo
     float snapped_w = (snapped_aabb_box.col2.x - snapped_aabb_box.col1.x);
     float snapped_h = (snapped_aabb_box.col2.y - snapped_aabb_box.col1.y);
     Vector2d snapped_t_left = snapped_aabb_box.col1;
-    Vector2d snapped_b_right = snapped_aabb_box.col2;
 
     for (size_t y = 0; y < snapped_h; y++)
     {

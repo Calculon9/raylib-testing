@@ -201,8 +201,6 @@ void InitUnitCells(Space2d *space)
    int count = 0;
    for (int k = 0; k < columns * rows; k++)
    {
-      int i = k / columns; // Row index (based on horizontal lines)
-      int j = k % columns; // Column index (based on vertical lines)
 
       Cell cell = {0}; // Create a new cell and initialize it to zero
 

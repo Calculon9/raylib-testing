@@ -580,7 +580,7 @@ SceneIOResult SceneIO_LoadText(const char *text, bool allow_rollback)
                 // snapshot back. Without one (or if it fails too) leave a fresh empty root, never a half-built scene.
                 SceneLoad_ReleaseUnbuiltIds(&ctx); // Before the rollback allocates its own ids.
                 char reason[100]; // Short enough that "Load failed: <reason> (<outcome>)" fits the 160-byte message.
-                snprintf(reason, sizeof reason, "%s", ctx.error);
+                snprintf(reason, sizeof reason, "%.*s", (int)sizeof reason - 1, ctx.error);
                 LOG_ERROR("Scene load failed part-way: %s\n", reason);
                 const char *outcome = "scene cleared";
                 if (snapshot.text)

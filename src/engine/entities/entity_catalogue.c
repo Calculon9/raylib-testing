@@ -187,8 +187,8 @@ bool Catalogue_MakePrefabId(const char *typed, bool is_body, char *out, size_t o
     }
     // The prefix plus the name must fit the id buffer (and the caller's).
     const size_t capacity = out_size < CATALOGUE_PREFAB_ID_MAX ? out_size : CATALOGUE_PREFAB_ID_MAX;
-    snprintf(out, capacity, "%s%s", prefix, base);
-    return true;
+    const int written = snprintf(out, capacity, "%s%s", prefix, base);
+    return written > 0 && (size_t)written < capacity;
 }
 // Index of the entry with this prefab id, or -1.
 int Catalogue_FindId(const char *prefab_id)
