@@ -609,10 +609,6 @@ static Vector2d MeasureElementContent(UIElement *element, float parent_content_w
     {
         measured = MeasureWrapContent(element, content_width, content_height, true);
     }
-    // else if (element->child_spacing.flow == FLOW_STACKED_SMART_WRAP)
-    // {
-    //     Implement a "Claimed Space" system where you have allocated, claimed & unclaimed. If there's unclaimed space then another element can go there (if it fits).
-    // }
     else if (child_count > 1 && element->child_spacing.flow == FLOW_INLINE)
     {
         measured.x += gap_x * (child_count - 1);

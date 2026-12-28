@@ -55,11 +55,7 @@ DArray *DArray_Pop(DArray *da, void *outItem);
 void *DArray_Get(DArray *a, int index);
 void *Enumerate(DArray *da);
 void ResetEnumerator(DArray *da);
-// size_t GetElementCount(DynamicArray *da);
 void DisposeDArray(DArray *da);
 void ClearDArray(DArray *da);
-
-// Vector3 vector3_sum_array (Vector3 *array, size_t count);
-// Vector3* vector3_sum_array_dynamic(Vector3 *array, size_t count);
 
 #endif

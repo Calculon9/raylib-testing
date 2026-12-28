@@ -31,7 +31,6 @@ MEMORY MANAGEMENT MODULE
 // OWNERSHIP: Caller owns returned pointer, must call Deallocate()
 void *AllocateArray(size_t element_count, size_t element_bytes);
 
-//void DeallocateArrayShallow(void **array, size_t element_count, size_t element_bytes);
 void ValidateAllocation(void *pMemory, size_t bytes);
 
 // OWNERSHIP: Transfers ownership to allocator, NULLs the pointer
@@ -53,7 +52,6 @@ void *ReallocateBytes(void *ptr, size_t old_bytes, size_t new_bytes);
 void *MemoryCopy(void *dest, const void *src, size_t bytes);
 void *MemoryMove(void *dest, const void *src, size_t bytes);
 void *MemorySet(void *dest, int value, size_t bytes);
-// void deallocate_deep(void **ptr, size_t bytes);
 size_t CurrBytesAllocated();
 
 // Returns the cumulative memory freed since the program started. Useful for tracking total deallocations over time.

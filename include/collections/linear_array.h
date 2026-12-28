@@ -65,13 +65,6 @@ void DisposeLArray(LArray *la);
 void ClearLArray(LArray *la);
 bool LArray_Reset(LArray *a);
 bool LArray_ResizeAndReset(LArray *a, int new_capacity);
-// void* Enumerate(DynamicArray *da);
-// void* ResetEnumerator(DynamicArray *da);
-// size_t GetElementCount(DynamicArray *da);
-// void DisposeArray(DynamicArray *da);
-
-// Vector3 vector3_sum_array (Vector3 *array, size_t count);
-// Vector3* vector3_sum_array_dynamic(Vector3 *array, size_t count);
 
 //----------------------------------------------------------------------------------
 // Iterator Macros

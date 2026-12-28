@@ -148,9 +148,5 @@ bool MatrixIsProjective(Matrix3x3 A);
 // measured in camera-distance units: > 0 in front of the camera, <= 0 on or behind it.
 float MatrixW_3x3_Vector2d(Matrix3x3 A, Vector2d v);
 Matrix2x2 MatrixMultiply_2x2_2x2(Matrix2x2 A, Matrix2x2 B);
-// Matrix3x3 FrameTransform_2d(Frame2d source, Frame2d destination);
-// Matrix3x3 FrameChainTransform_2d(Frame2d source, Frame2d middle, Frame2d destination);
-// Vector2d BasisTransform_2d_Scale(Basis2d source, Basis2d destination);
-//bool IsPointInPolygon(Vector2d point, Vector2d *vertices, Vector2d vertice_offset, int vertice_count);
 #endif
 

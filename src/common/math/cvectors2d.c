@@ -97,31 +97,8 @@ float VectorCross_2d(Vector2d a, Vector2d b)
     return (a.x * b.y) - (a.y * b.x);
 }
 
-// Matrix2x2 MatrixRotate90_2x2(Matrix2x2 M)
-// {
-//     // 
-//     float 
-// }
-
-// Basis2d BasisTransform_2d(Basis2d basis_to_change, Transform scalar)
-// {
-//     Vector2d result = {0.0f, 0.0f};
-//     result.x = scalar * vector.x; // Use . because it's a contiguous array of structs
-//     result.y = scalar * vector.y;
-//     return result;
-// }
-
-// Sum all Vector2 in a contiguous array, return dynamic allocation (Heap)
-// Vector2d *VectorSumArray_2d_Dynamic(Vector2d *array, size_t count)
-// {
-//     // We only need to allocate ONE Vector2 to hold the result, not a whole array!
-//     Vector2d *presult = AllocateArray(1, sizeof(Vector2d));
-
 //     // Calculate the sum using our stack function to avoid duplicating logic
 //     *presult = VectorSumArray_2d(array, count);
-
-//     return presult;
-// }
 
 // Sum all Vector3 in the array, return by value (Stack).
 Vector3d VectorSumArray_3d(Vector3d *array, size_t count)
@@ -149,17 +126,8 @@ Vector2d VectorMultiply_2d(Vector2d a, Vector2d b)
     return result;
 }
 
-// Sum all Vector3 in a contiguous array, return dynamic allocation (Heap)
-// Vector3d *VectorSumArray_3d_Dynamic(Vector3d *array, size_t count)
-// {
-//     // We only need to allocate ONE Vector3 to hold the result, not a whole array!
-//     Vector3d *presult = AllocateArray(1, sizeof(Vector3d));
-
 //     // Calculate the sum using our stack function to avoid duplicating logic
 //     *presult = VectorSumArray_3d(array, count);
-
-//     return presult;
-// }
 
 Matrix3x3 MatrixMultiply_3x3_3x3(Matrix3x3 A, Matrix3x3 B)
 {
@@ -281,64 +249,6 @@ Matrix3x3 MatrixInvert_3x3(Matrix3x3 M)
 
     return res;
 }
-// Returns the boxed coords from a collection of vertice vectors (must all be relative to the associated object's coords)
-// Matrix2x2 GetEnvelopingSubspace2d_FromMatrix(DynamicArray position_vectors)
-// {
-//    Matrix2x2 subspace_coords = {0};
-//    if (position_vectors == NULL)
-//    {
-//       return subspace_coords;
-//    }
-//    if (position_vectors.)
-//    Matrix2x2 box_coords = {0};
-//    Vector2d *pts = vertices.coll.items;
-
-//    // Must initialise with one of the provided vertices rather than all 0s because 0 could be the largest or smallest value compared to the provided vertices
-//    box_coords.col1 = pts[0];
-//    box_coords.col2 = pts[1];
-//    Vector2d vertice = {0};
-//    for (size_t i = 1; i < vertices.coll.count; i++)
-//    {
-//       vertice = pts[i];
-
-//       // Check if x is a min or max
-//       if (vertice.x > box_coords.col2.x)
-//       {
-//          box_coords.col2.x = vertice.x;
-//       }
-//       else if (vertice.x < box_coords.col1.x)
-//       {
-//          box_coords.col1.x = vertice.x;
-//       }
-
-//       // Check if y is a min or max
-//       if (vertice.y > box_coords.col2.y)
-//       {
-//          box_coords.col2.y = vertice.y;
-//       } else if (vertice.y > box_coords.col1.y)
-//       {
-//          box_coords.col1.y = vertice.y;
-//       }
-//    }
-//    return box_coords;
-// }
-
-// Matrix3x3 BasisTransform_Scale_Rotate_2d(Basis2d source_basis, Basis2d dest_basis)// scale_u, float scale_v, float radians_u, float radians_v)
-// {
-//     Matrix3x3 mat;
-//     // Get the angles of world and screen basis
-//     float source_basis_u_rad = VectorRadians_2d(source_basis.u);
-//     float source_basis_v_rad = VectorRadians_2d(source_basis.v);
-//     float dest_basis_u_rad = VectorRadians_2d(dest_basis.u);
-//     float dest_basis_v_rad = VectorRadians_2d(dest_basis.v);
-
-//     // Get the scaling factor to go from world basis magnitude to screen basis magnitude.
-//     float source_basis_u_mag = VectorMagnitude_2d(source_basis.u);
-//     float source_basis_v_mag = VectorMagnitude_2d(source_basis.v);
-//     float dest_basis_u_mag = VectorMagnitude_2d(dest_basis.u);
-//     float dest_basis_v_mag = VectorMagnitude_2d(dest_basis.v);
-//     float scale_u = dest_basis_u_mag / source_basis_u_mag;
-//     float scale_v = dest_basis_v_mag / source_basis_v_mag;
 
 //     // Basis U: The "X-axis" of your world
 //     // How much of the screen's X and Y does 1 unit of World-U cover?
@@ -349,16 +259,4 @@ Matrix3x3 MatrixInvert_3x3(Matrix3x3 M)
 //     // How much of the screen's X and Y does 1 unit of World-V cover?
 //     mat.m3 = (cosf(source_basis_v_rad) - cosf(dest_basis_v_rad)) * scale_v;  // BasisV.x
 //     mat.m4 = (sinf(source_basis_v_rad) - sinf(dest_basis_v_rad)) * scale_v; // BasisV.y
-
-//     // Translation: Where World (0,0) is on the screen
-//     mat.m6 = 0;
-//     mat.m7 = 0;
-
-//     // Standard affine bottom row
-//     mat.m2 = 0;
-//     mat.m5 = 0;
-//     mat.m8 = 1;
-
-//     return mat;
-// }
 

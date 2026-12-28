@@ -510,49 +510,6 @@ void World2d_Update(World2d *world, float delta_time)
     PROFILE_END(PROF_SOLID);
 }
 
-        // DEBUGGING - Rapid firing of polygonoids
-        // keyDown = IsKeyDown(KEY_ONE);
-        // if (keyDown & frame_counter.total_frames % 3 == 0)
-        // {
-        //     radius = GetRandomFloat(0.1, polygonoid_radius_default * 0.25);
-        //     mass = radius * polygonoid_mass_default;
-        //     velocity = (Vector2d){GetRandomFloat(polygonoid_velocity_default.x * -8, polygonoid_velocity_default.x * 8), GetRandomFloat(polygonoid_velocity_default.y * 0, polygonoid_velocity_default.y * 16)};
-        //     Vector2d top_middle_world = (Vector2d){world.grid_space.object.bounds_size.x * 0.5, 0.3};
-        //     // Vector2d top_middle_world_pixel = TransformCoordinates(camera_world.source_to_dest_mtx, top_middle_world);
-        //     CreateAddBody2d(vertice_count, radius, SHAPE_MATH_POLY_HULL, mass, colour, top_middle_world, velocity, acceleration);
-        //     World2d_Update(&G_WorldState, frame_counter.delta_time);
-        // }
-
-        // // DEBUGGING - Collisions
-        // if (IsKeyPressed(KEY_THREE))
-        // {
-        //     radius = 1.5;
-        //     mass = radius * polygonoid_mass_default;
-        //     velocity = (Vector2d){-3, 3};
-        //     CreateAddBody2d(3, radius, SHAPE_MATH_EQUIDISTANT, mass, colour, click_world_coords, velocity, acceleration); // triangle
-        //     World2d_Update(&G_WorldState, frame_counter.delta_time);
-        // }
-        // if (IsKeyPressed(KEY_FOUR))
-        // {
-        //     radius = 1.5;
-        //     mass = radius * polygonoid_mass_default;
-        //     velocity = (Vector2d){-3, 3};
-        //     CreateAddBody2d(4, radius, SHAPE_MATH_EQUIDISTANT, mass, colour, click_world_coords, velocity, acceleration); // rectangle
-        //     World2d_Update(&G_WorldState, frame_counter.delta_time);
-        // }
-        // Handle UP click: check if clicking different world or spawning in current world
-        // if (IsKeyPressed(KEY_UP) && cursor_in_region)
-        // {
-        //     Vector2d click_pixel_coords = {mouse_x, mouse_y};
-        //     Vector2d click_universe_coords = TransformCoordinates(G_Universe.camera.dest_to_source_mtx, click_pixel_coords);
-
-        //     // Find which world (if any) was clicked
-        //     int clicked_world_idx = -1;
-        //     for (int i = 0; i < G_Universe.world_count; i++)
-        //     {
-        //         World2d *w = &G_Universe.worlds[i];
-        //         Vector2d res = w->grid_space.space.resolution_ixj;
-
         //         // Un-map Universe Space to enter this specific World's Local Space.
         //         // This single matrix multiplication handles the world's custom rotation, scaling, and position.
         //         Vector2d local_coords = TransformCoordinates(w->camera.source_to_dest_mtx, click_universe_coords);
@@ -566,73 +523,8 @@ void World2d_Update(World2d *world, float delta_time)
         //             local_coords.x + half_width,
         //             local_coords.y + half_height};
 
-        //         // Because the inverse matrix completely straightened out the rotation,
-        //         // we can now safely use a standard flat bounds check!
-        //         if (local_grid_pos.x >= 0.0f && local_grid_pos.y >= 0.0f &&
-        //             local_grid_pos.x < res.x && local_grid_pos.y < res.y)
-        //         {
-        //             clicked_world_idx = i;
-        //             break; // Found it!
-        //         }
-        //     }
-
-        //     if (clicked_world_idx >= 0)
-        //     {
-        //         // A world was clicked
-        //         if (clicked_world_idx == G_Universe.selected_world_index)
-        //         {
-        //             // Click was in the currently selected world; spawn object
-        //             CreateAddBody2d(vertice_count, radius, SHAPE_MATH_POLY_HULL, mass, colour, click_world_coords, velocity, acceleration);
-        //             finishScreen = 1;
-        //         }
-        //         else
-        //         {
-        //             // Different world was clicked; select it
-        //             Universe_SelectWorld(&G_Universe, clicked_world_idx, game_viewport_local_origin);
-        //         }
-        //     }
-        //     else
-        //     {
-        //         // No world was hit; deselect and reset camera offset so all worlds are visible
-        //         G_Universe.selected_world_index = -1;
-        //         //G_Universe.camera_offset = ZERO_VECTOR_2D;
-        //     }
-        // }
-
-        // Vector2d ResolveEntityWorldCoords(Body2d *a, WorldState context)
-// {
-//    // Base Case 1: If this object has no parent, its local coordinates are its world coordinates
-//    if (a->parent_id == 0)
-//    {
-//       return a->anchor_position;
-//    }
-
-//    int parent_index = 0;
-//    FlatMapInt_GetValue(context.entity_location_index, a->parent_id, &parent_index);
-
-//    // Base Case 2: Parent ID exists but can't be found/resolved in registry
-//    if (parent_index <= 0)
-//    {
-//       LOG_WARN("Parent object with ID %d could not be found in the entiy-world index registry in ResolveEntityWorldCoords.", a->parent_id);
-//       return a->anchor_position;
-//    }
-
-//    Body2d *parent = (Body2d *)LArray_Get(context.world_objects, parent_index);
-//    if (parent == NULL)
-//    {
-//       return a->anchor_position;
-//    }
-
 //    // Recursion --> Go find the parent's absolute world coordinates first
 //    Vector2d parent_world_coords = ResolveEntityWorldCoords(parent, context);
-
-//    // Unwinding: Add this object's local offset to the parent's world position
-//    return VectorSum_2d(parent_world_coords, a->anchor_position);
-// }
-
-//**********************************************************************************************
-// {
-//    ScheduledAction action = CreateScheduledAction(update_action_to_run, 1);
 
 //     // Execute the function that was passed in!
 //     update_action_to_run(event_data);
@@ -642,6 +534,3 @@ void World2d_Update(World2d *world, float delta_time)
 // otherwise we won't detect collisions until the objects are already overlapping significantly, which can cause tunneling issues where fast moving objects pass through each other without detecting a collision.
 // Surface2d snapped_aabb = CalculateSnappedAABB(space->basis, object->surface, object->anchor_position);
 
-
-// World CalculateFieldLines(Field field);
-// World InitialiseFieldCells(Field field);

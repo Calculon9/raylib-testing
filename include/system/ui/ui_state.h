@@ -59,7 +59,6 @@ typedef struct
     String64 *create_id_str;
     String64 *create_edges_str;
     String64 *create_mass_str;
-    // String64 *create_pos_tl_str;
     String64 *create_pos_c_str;
     String64 *create_vel_str;
     String64 *create_accel_str;

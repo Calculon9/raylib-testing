@@ -215,12 +215,10 @@ typedef union
     TextBoxData textbox;
     LabelData label;
     ButtonData button;
-    // UIImageData image;
 } UIElementData;
 
 typedef struct
 {
-    // int coords_x, coords_y, width, height;
     Vector2d coords;
     Vector2d dimensions;
 } UIBox;
@@ -237,7 +235,6 @@ typedef struct UIClipRect
 typedef struct UIElement UIElement;
 typedef struct UIElement
 {
-    // LArray children;
     Offset resolved_offset;
     Offset authored_offset;
     Layout child_spacing;
@@ -332,10 +329,6 @@ typedef struct View
 } View;
 
 typedef struct Pool Pool;
-
-// typedef struct {
-//     Texture *texture;
-// } UIImageData;
 
 //----------------------------------------------------------------------------------
 // Global Variables Declaration (shared by several modules)

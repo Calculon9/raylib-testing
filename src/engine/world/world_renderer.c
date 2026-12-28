@@ -1005,7 +1005,6 @@ void DrawWorldEntities(World *world, Camera2d *universe_camera)
     DrawMatterParticles2d(world, world_to_pixel_mtx, height_column);
     GeometryEditor_DrawHandles(world, universe_camera);
     PROFILE_END(PROF_WORLDREGION);
-    // DrawCollisions(&world->collisions, world_to_pixel_mtx);
 }
 
 // Grid on-screen size thresholds, in pixels per cell (the smaller of the two cell axes).
