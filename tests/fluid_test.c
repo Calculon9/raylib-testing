@@ -64,6 +64,35 @@ int main(void)
     bad.capacity = NAN;
     Check(!FluidComponent_Initialise(&fluid, &bad), "a capacity that is not a number is refused");
 
+    // Leaks: Q = C A v with Bernoulli's speed. An open tank (atmospheric headspace) a metre deep: v = sqrt(2 g h).
+    printf("Leaks:\n");
+    const float g = 9.81f, area = 1.0e-3f, dt = 0.01f;
+    FluidComponent tank = fluid;
+    FluidOutflow out = FluidComponent_Leak(&tank, 1.0f, g, area, 1.0f, dt);
+    Check(out.liquid && Near(out.speed, sqrtf(2.0f * g)), "an open tank's hole a metre down: v = sqrt(2 g h)");
+    // (The volume lost is a small difference of two floats near 0.5, so it is compared to within float spacing there.)
+    Check(fabsf((fluid.liquid_volume - tank.liquid_volume) - FLUID_ORIFICE_COEFFICIENT * area * out.speed * dt) < 1e-7f &&
+              fabsf(out.mass_rate - FLUID_ORIFICE_COEFFICIENT * area * out.speed) < 1e-4f * out.mass_rate,
+          "the liquid lost and the mass rate are C A v");
+    Check(FluidComponent_Pressure(&tank) >= FLUID_ATMOSPHERE * 0.9999f, "air comes in behind the liquid");
+    // Pressurised, the hole at the surface: v = sqrt(2 dp / rho).
+    FluidComponent pressed = pumped;
+    out = FluidComponent_Leak(&pressed, 1.0f, g, area, 1.0e-6f, dt);
+    Check(Near(out.speed, sqrtf(2.0f * (500.0f - FLUID_ATMOSPHERE) + 2.0f * g * 1.0e-6f)), "pressure drives the liquid");
+    // Above the liquid, gas vents down to the outside's pressure and no further; a headspace below it takes air in.
+    FluidComponent venting = pumped;
+    for (int i = 0; i < 2000; i++)
+    {
+        out = FluidComponent_Leak(&venting, 1.0f, g, area, -0.1f, dt);
+    }
+    Check(!out.liquid && Near(FluidComponent_Pressure(&venting), FLUID_ATMOSPHERE) &&
+              venting.liquid_volume == pumped.liquid_volume,
+          "gas vents to the outside's pressure, the liquid stays");
+    FluidComponent thin = fluid;
+    thin.gas_amount *= 0.5f;
+    out = FluidComponent_Leak(&thin, 1.0f, g, area, -0.1f, dt);
+    Check(out.mass_rate == 0.0f && Near(FluidComponent_Pressure(&thin), FLUID_ATMOSPHERE), "a thin headspace takes air in");
+
     printf(s_failures ? "FLUID FAILED\n" : "fluid ok\n");
     return s_failures ? 1 : 0;
 }

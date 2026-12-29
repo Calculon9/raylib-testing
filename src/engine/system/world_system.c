@@ -590,7 +590,7 @@ static void UpdateWorldSimulation(bool step_requested)
                 // The 3D engine runs fixed steps from the frame's time (it keeps what is left over); a debug step
                 // of a paused world advances it by exactly one.
                 float world_dt = paused ? WORLD3D_FIXED_STEP : frame_counter.delta_time;
-                FluidSystem_UpdateWorld3d(world_3d); // Containers as heavy as their contents before the step
+                FluidSystem_UpdateWorld3d(world_3d, world_dt); // Containers' leaks, and their contents' mass, before the step
                 PROFILE_BEGIN(PROF_PHYSICS3D);
                 World3d_Update(world_3d, world_dt);
                 PROFILE_END(PROF_PHYSICS3D);

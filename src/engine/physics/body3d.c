@@ -719,6 +719,19 @@ void Body3d_Wake(Body3d *body)
         body->sleep_timer = 0.0f;
     }
 }
+void Body3d_ApplyImpulse(Body3d *body, Vector3d point, Vector3d impulse)
+{
+    if (!body || body->inv_mass <= 0.0f)
+    {
+        return;
+    }
+    // dv = J / m; dw = I^-1 (r x J), with r from the centre of mass to the point.
+    const Vector3d arm = VectorDiff_3d(point, body->position);
+    body->linear_velocity = VectorSum_3d(body->linear_velocity, VectorScale_3d(impulse, body->inv_mass));
+    body->angular_velocity = VectorSum_3d(body->angular_velocity,
+                                          Basis3d_MultiplyVector(Body3d_WorldInverseInertia(body), VectorCross_3d(arm, impulse)));
+    Body3d_Wake(body);
+}
 
 Body3dParams Body3d_ParamsOf(const Body3d *body)
 {

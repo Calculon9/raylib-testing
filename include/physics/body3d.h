@@ -178,6 +178,9 @@ typedef struct Body3d
     float contents_mass;       // Mass carried inside that moves with the body but does not turn with it (a container's
                                // liquid, FluidSystem): it adds to the mass behind inv_mass, not to the inertia. Not saved:
                                // its owner sets it again (Body3d_SetContentsMass)
+    Vector3d axes_shift;       // How far the body's axes have moved through its own matter since it was made: the sum
+                               // of the centre-of-mass shifts of its matter remakes (MatterBody3d), so a point kept in
+                               // its axes can follow (p - the change in axes_shift). Not saved
     float inv_mass;            // 0 = static; 1 / (mass + contents_mass) for a dynamic body that is not held
     Basis3d inv_inertia_local; // Inverse inertia tensor about the body's own axes; all zero = static
     // The inverse inertia it was made with, kept while it is held (STATIC or PINNED zero inv_inertia_local), so letting
@@ -346,5 +349,8 @@ int Body3d_OutlineFromAbove(const Body3d *body, Vector2d out_points[BODY3D_MAX_O
 
 // Wake a sleeping body (its sleep timer restarts). Safe on an awake body.
 void Body3d_Wake(Body3d *body);
+// Push a dynamic body by `impulse` (mass times velocity) at the world-local `point`: its velocity and spin change as
+// a contact's would, and it wakes. Static bodies (no inverse mass) are left alone.
+void Body3d_ApplyImpulse(Body3d *body, Vector3d point, Vector3d impulse);
 
 #endif // BODY3D_H

@@ -983,9 +983,7 @@ void World3d_Update(World3d *world, float frame_dt)
     StaticWorld surroundings = {&world->base.grid_space.space, world->base.grid_space.space.grid_origin.x,
                                 world->base.grid_space.space.grid_origin.y, w->restitution, w->friction,
                                 World3d_Volume(w)};
-    // The world's pull as a vector: the 3D world's own x component, the 2D world's in-plane pull along +y, and the
-    // height pull, which in 3D is along -z.
-    Vector3d gravity = {w->gravity_x, world->base.gravity, -world->base.height_gravity};
+    Vector3d gravity = World3d_Gravity(w);
 
     // Fixed steps: the frame's time is owed, and paid off one step at a time. A frame slower than WORLD3D_MAX_STEPS
     // steps drops the rest, so the world runs slow rather than spiralling.
@@ -1024,6 +1022,10 @@ bool World3d_SetOriginZ(World3d *world, float origin_z)
     }
     world->origin_z = origin_z;
     return true;
+}
+Vector3d World3d_Gravity(const World3d *world)
+{
+    return (Vector3d){world->gravity_x, world->base.gravity, -world->base.height_gravity};
 }
 float World3d_ClampGravityX(float gravity_x)
 {

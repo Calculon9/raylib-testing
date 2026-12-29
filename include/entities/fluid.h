@@ -68,4 +68,25 @@ float FluidComponent_Pressure(const FluidComponent *component);
 float FluidComponent_GasForPressure(const FluidComponent *component, float pressure);
 // The liquid's mass for a fluid of `density` (FluidType.density): density times its volume.
 float FluidComponent_LiquidMass(const FluidComponent *component, float density);
+
+// LEAKS. A hole in a container lets out what is at it: liquid when the hole is below the liquid's surface, else gas.
+// Both follow the orifice rule Q = C A v (C the discharge coefficient of a sharp-edged hole), with the speed from
+// Bernoulli: v = sqrt(2 (dp / rho + g h)) for the liquid (dp the pressure over the outside's, h the depth of the hole
+// below the surface) and sqrt(2 dp / rho) for the gas. The fluid leaving pushes the container back with rho Q v.
+#define FLUID_ORIFICE_COEFFICIENT 0.61f // Sharp-edged hole
+#define FLUID_GAS_DENSITY 1.2e-3f       // t/m^3: the headspace gas (air) as it leaves
+#define FLUID_MAX_JET_SPEED 340.0f      // m/s: the speed of sound in air, which gas from a hole does not pass
+// What one leak step let out.
+typedef struct FluidOutflow
+{
+    float speed;     // m/s, along the hole's outward normal; 0 when nothing left
+    float mass_rate; // t/s leaving (rho Q): the push on the container and on what the jet hits is mass_rate * speed
+    bool liquid;     // Liquid (true) or gas
+} FluidOutflow;
+// Let the contents out through a hole of `area` (m^2) for `dt` seconds, `head` metres below the liquid's surface
+// (negative: above it), under a pull of `gravity` (m/s^2) for a liquid of `density`. Liquid drains even from a headspace
+// below the outside's pressure, and air comes in behind it (the headspace is kept at least at the outside's); gas vents down to the outside's pressure, and a hole above the
+// liquid lets air into a headspace below it.
+FluidOutflow FluidComponent_Leak(FluidComponent *component, float density, float gravity, float area, float head,
+                                 float dt);
 #endif

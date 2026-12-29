@@ -173,7 +173,7 @@ void MatterSystem_UpdateWorld3d(World3d *world, float dt)
     MatterBody3d_RebuildPending(world);
     CarryHits(matter, applied);
     // The particles fall under the world's gravity (the 3D world's pull: x, in-plane y, and height down).
-    MatterDebris_Step(matter, (Vector3d){w->gravity_x, world->base.gravity, -world->base.height_gravity}, dt);
+    MatterDebris_Step(matter, World3d_Gravity(w), dt);
 }
 // ---- 2D matter entities (world/matter_body2d.h) --------------------------------------------------------------------
 

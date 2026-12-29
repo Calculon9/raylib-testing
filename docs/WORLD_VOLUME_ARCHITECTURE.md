@@ -182,7 +182,19 @@ Each stage works on its own and is verified before the next.
    FLUID loads, shows and passes the save, load and save self-check; the Release matter bench passes with every pile
    count unchanged. Left for later: the liquid's place in the body (centre of mass and inertia), with the leaks of
    stage 4, which need its level.
-4. **Leaks and jets.** Interior detection, holes, orifice flow, traced jets with force on what they hit, cosmetic drops.
+4. **Leaks and jets (done).** As built (`fluid_system.c`): a FLUID body that is also a MATTER body finds its interior
+   while sealed (a flood of the empty cells from the grid's edge; the unreached ones, kept as their box in the body's
+   axes, which follow a remake through `Body3d.axes_shift`). When its cells change, the flood is run again, and the
+   breached interior's faces onto the outside are its openings, grouped by side (up to six). Each leaks by
+   `FluidComponent_Leak` (liquid below the level, gas above, air back in), its depth below a level taken as the interior
+   box's lowest share by the fill. A liquid jet is traced as six ray segments of a ballistic curve: the first dynamic
+   body takes rho Q v (`Body3d_ApplyImpulse`, new), the static world stops it, and the container takes the same push
+   back. Drops are the world's matter debris particles in the fluid's colour. Checked: 6 leak checks in `test_fluid`
+   (Torricelli's speed, C A v, pressure-driven flow, venting to the outside's pressure, air in); a new bench check (a
+   hollow 1 m cube at 2000 kPa, one wall cell removed: 0.146 m^3 drained in 0.5 s, the box beside it pushed 1.03 m, the
+   container 1.92 m back, 60 drops); the Release bench's other checks, pile counts and the frame test unchanged.
+   Shortcuts: one level for a turned container from its box; openings of one side merge into one jet; a gas jet pushes
+   the container but is not traced; the survey is a whole-grid pass per change of the cells.
 5. **Spills in the volume.** The fluid chunk store, falling and spreading, sleeping chunks, drawing of the fluid surface.
 6. **Damage, buoyancy and drowning.** A fluid damage source, depth queries, the breath timer.
 7. **Later.** Temperature and reactions, pipes and valves between containers, a destructible world volume.

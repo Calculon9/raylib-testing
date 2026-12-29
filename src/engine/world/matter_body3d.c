@@ -66,7 +66,9 @@ static bool RemakeFromCells(Body3d *body, bool bake)
         return false;
     }
     // The pieces were measured again from the new centre of mass: the grid's origin (from the old one) moves with it.
-    grid->origin = VectorDiff_3d(grid->origin, Body3d_CentreShift(&params, &made));
+    const Vector3d shift = Body3d_CentreShift(&params, &made);
+    grid->origin = VectorDiff_3d(grid->origin, shift);
+    made.axes_shift = VectorSum_3d(body->axes_shift, shift);
     made.id = body->id;
     World3d_ApplyAttachedComponents(&made); // Its components shape it again as they did (a locked portal stays held)
     *body = made;                           // Awake (Body3d_Make makes an awake body)

@@ -82,3 +82,42 @@ float FluidComponent_LiquidMass(const FluidComponent *component, float density)
 {
     return (component && density > 0.0f) ? density * component->liquid_volume : 0.0f;
 }
+
+FluidOutflow FluidComponent_Leak(FluidComponent *component, float density, float gravity, float area, float head,
+                                 float dt)
+{
+    FluidOutflow out = {0};
+    if (!component || !(density > 0.0f) || !(area > 0.0f) || !(dt > 0.0f))
+    {
+        return out;
+    }
+    const float gauge = FluidComponent_Pressure(component) - FLUID_ATMOSPHERE;
+    if (head > 0.0f && component->liquid_volume > 0.0f)
+    {
+        // Liquid (Bernoulli from the surface to the hole): v = sqrt(2 (dp / rho + g h)), dp the pressure above the
+        // outside's. A headspace below the outside's pressure is taken as air let in (dp 0), so the liquid still drains.
+        const float speed = fminf(sqrtf(2.0f * (fmaxf(gauge, 0.0f) / density + fmaxf(gravity, 0.0f) * head)),
+                                  FLUID_MAX_JET_SPEED);
+        const float volume = fminf(FLUID_ORIFICE_COEFFICIENT * area * speed * dt, component->liquid_volume);
+        component->liquid_volume -= volume;
+        component->gas_amount = fmaxf(component->gas_amount, GasAmount(FLUID_ATMOSPHERE, FluidComponent_Headspace(component),
+                                                                       component->temperature)); // Air in behind it
+        out = (FluidOutflow){.speed = speed, .mass_rate = density * volume / dt, .liquid = true};
+        return out;
+    }
+    const float outside_amount = GasAmount(FLUID_ATMOSPHERE, FluidComponent_Headspace(component), component->temperature);
+    if (gauge <= 0.0f)
+    {
+        // The hole is above the liquid and the headspace is at or below the outside's pressure: air comes in.
+        component->gas_amount = fmaxf(component->gas_amount, outside_amount);
+        return out;
+    }
+    // Gas: the same orifice rule with the gas's density, at most the speed of sound; the headspace loses the share of
+    // its gas that leaves, never going below the outside's pressure.
+    const float speed = fminf(sqrtf(2.0f * gauge / FLUID_GAS_DENSITY), FLUID_MAX_JET_SPEED);
+    const float volume = FLUID_ORIFICE_COEFFICIENT * area * speed * dt;
+    const float share = fminf(volume / fmaxf(FluidComponent_Headspace(component), 1.0e-6f), 1.0f);
+    component->gas_amount = fmaxf(component->gas_amount * (1.0f - share), outside_amount);
+    out = (FluidOutflow){.speed = speed, .mass_rate = FLUID_GAS_DENSITY * volume / dt, .liquid = false};
+    return out;
+}

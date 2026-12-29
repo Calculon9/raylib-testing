@@ -28,6 +28,9 @@ MATTER BENCHMARK MODULE (implementation)
 #include "system/entities/matter_system.h" // MatterSystem_Blast
 #include "world/world3d.h"       // World3d_Create / World3d_Update (the pile test)
 #include "world/matter_break.h"
+#include "world/matter_debris.h"          // The leak check's drops
+#include "entities/fluid_catalogue.h"     // The leak check's water
+#include "system/entities/fluid_system.h" // FluidSystem_UpdateWorld3d (the leak check)
 
 // Runs of each timed operation (the mean is logged).
 #define MATTER_BENCH_RUNS 5
@@ -811,6 +814,77 @@ static void CheckMatterOnMatter(void)
     MatterGrid_Release(cube_ids[1]);
 }
 
+// Correctness check of a leaking container (FluidSystem): a hollow matter cube (10 cells of 0.1 a side, walls one cell
+// thick, so its interior is 0.8 m a side) on the floor holding water at 2000 kPa, and a 1 t box 0.5 m beside its +x
+// wall. While sealed, nothing leaks. One wall cell near the bottom is then removed and the body remade as a break does:
+// over 0.5 s the water must drain through it, its jet must push the box away (+x), and its recoil must push the
+// container the other way (-x); drops must fly. Logs ok or FAILED.
+static void CheckLeak(void)
+{
+    static World3d host;
+    InitFluidCatalogue(); // Safe when the game has loaded it already
+    const MatterGridId tank_id = MatterGrid_Create(10, 10, 10, 0.1f, (Vector3d){0.0f, 0.0f, 0.0f});
+    MatterGrid *tank = MatterGrid_Get(tank_id);
+    if (!tank || !MakeHostWorld(&host))
+    {
+        BenchPrint("MATTER BENCH: leak check: no memory\n");
+        MatterGrid_Release(tank_id);
+        return;
+    }
+    for (int z = 0; z < 10; z++)
+    {
+        for (int y = 0; y < 10; y++)
+        {
+            for (int x = 0; x < 10; x++)
+            {
+                MatterGrid_Set(tank, x, y, z, x == 0 || y == 0 || z == 0 || x == 9 || y == 9 || z == 9);
+            }
+        }
+    }
+    const bool added = AddMatterBody(&host, tank_id, (Vector3d){5.0f, 5.0f, 0.0f}, IDENTITY_QUATERNION, 1.0f);
+    AddPlainBody(&host, BODY3D_SHAPE_BOX, (Vector3d){0.2f, 0.2f, 0.2f}, (Vector3d){6.7f, 5.5f, 0.2f});
+    Body3d *bodies = World3d_Bodies(&host);
+    FluidComponentParams params = FluidComponent_DefaultParams();
+    FluidCatalogue_IndexFromName("water", &params.fluid_type);
+    params.capacity = 0.512f;
+    params.liquid_volume = 0.4f;
+    FluidComponent water;
+    bool ok = added && World3d_BodyCount(&host) == 2 && FluidComponent_Initialise(&water, &params);
+    water.gas_amount = FluidComponent_GasForPressure(&water, 2000.0f);
+    ok = ok && EntityRegistry_AttachFluid(bodies[0].id, &water);
+    FluidComponent *fluid = ok ? EntityRegistry_GetFluid(bodies[0].id) : NULL;
+    // Settle for a moment sealed: the interior is found, and nothing leaks.
+    for (int s = 0; fluid && s < 10; s++)
+    {
+        FluidSystem_UpdateWorld3d(&host, WORLD3D_FIXED_STEP);
+        World3d_Update(&host, WORLD3D_FIXED_STEP);
+    }
+    const bool sealed = fluid && fluid->liquid_volume == 0.4f;
+    const float tank_x = bodies[0].position.x, box_x = bodies[1].position.x;
+    // The hole: the +x wall's cell at y 5, z 1 (its centre 0.15 m up), and the body remade from its cells.
+    ok = ok && MatterGrid_Set(tank, 9, 5, 1, false) && MatterBody3d_Rebuild(&bodies[0]);
+    for (int s = 0; ok && s < 30; s++)
+    {
+        FluidSystem_UpdateWorld3d(&host, WORLD3D_FIXED_STEP);
+        World3d_Update(&host, WORLD3D_FIXED_STEP);
+    }
+    const MatterDebrisStore *store = host.matter;
+    const float drained = fluid ? 0.4f - fluid->liquid_volume : 0.0f;
+    const float tank_moved = bodies[0].position.x - tank_x, box_moved = bodies[1].position.x - box_x;
+    ok = ok && sealed && drained > 0.01f && box_moved > 0.05f && tank_moved < -0.001f && store &&
+         store->particle_count > 0;
+    BenchPrint("MATTER BENCH: leak check: %s (sealed %s; drained %.3f m3, %.0f kPa left; box moved %.2f, tank %.3f; "
+               "%d drops)\n",
+               ok ? "ok" : "FAILED", sealed ? "yes" : "no", drained, fluid ? FluidComponent_Pressure(fluid) : 0.0f,
+               box_moved, tank_moved, store ? store->particle_count : 0);
+    if (fluid)
+    {
+        EntityRegistry_RemoveFluid(bodies[0].id);
+    }
+    World3d_Destroy(&host);
+    MatterGrid_Release(tank_id);
+}
+
 // One 2D box of half size 0.12 at `at` against the matter entity `matter` through the 2D narrow phase
 // (World2d_CheckCollisionSat, which collides a matter entity by its cells).
 static CollisionResult_SAT TouchMatter2d(Body2d *matter, Vector2d at)
@@ -1178,6 +1252,7 @@ bool MatterBench_RunIfRequested(void)
     }
     CheckCellCollision();
     CheckMatterOnMatter();
+    CheckLeak();
     CheckCellCollision2d();
     TimePile(true);
     TimePile(false);

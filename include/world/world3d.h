@@ -348,6 +348,9 @@ bool World3d_SetGravityX(World3d *world, float gravity_x);
 // Clamp a requested x gravity into the allowed range (non-finite -> the default). For callers that hold the value before a
 // world exists (creation params, the scene loader's validation).
 float World3d_ClampGravityX(float gravity_x);
+// The world's pull as a vector: its own x component, the 2D world's in-plane pull along +y, and the height pull, which
+// in 3D is along -z.
+Vector3d World3d_Gravity(const World3d *world);
 // Set a 3D world's z resolution (cells), clamped to [1, WORLD3D_LAYERS_MAX]. False when the world is not 3D.
 bool World3d_SetLayers(World3d *world, int layers);
 // Clamp a requested z resolution into the allowed range. For callers that hold the value before a world exists.
