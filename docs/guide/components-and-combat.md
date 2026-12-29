@@ -147,3 +147,5 @@ The COMP view has no SPRITE card, so a textured projectile shows the same cards 
 **Spills.** Liquid a jet lets out goes into the world's volume (`world/fluid_spill.h`, module comment): a fill per volume cell that falls, spreads and sleeps when settled, drawn as see-through boxes. Saved with a 3D world as `"spills":{"fluids":[names],"cells":[x,y,z,f,fill,...]}` (f indexes "fluids"; fluids by name). Solver test section 19 covers them.
 
 **In the liquid.** Bodies in a spill float, are slowed and take the fluid's `damage_per_second` (an optional fluid key, by the share of the body under); jets hurt what they hit; bodies with health hold their breath (`FluidSystem_Breath`) and then drown. See `fluid_system.h`. The bench's `buoyancy check` covers it.
+
+**Heat and bursting.** Contents warm or cool towards 293.15 K through the walls; a fluid's optional `heat` (kW/m^3) warms them, its `specific_heat` (kJ/(t K), default 4180) sets how fast. A FLUID's optional `"burst"` pressure (kPa) bursts a matter container with a blast once past it. See `FluidComponent_Exchange` in `entities/fluid.h`.

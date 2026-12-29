@@ -40,6 +40,7 @@ typedef struct FluidComponent
     float liquid_volume; // The liquid's volume (m^3), 0 .. capacity
     float gas_amount;    // The headspace's gas (mol), >= 0
     float temperature;   // Of the contents (K), > 0
+    float burst_pressure; // kPa: above it the container bursts (FluidSystem); 0 never
 } FluidComponent;
 // Configurable contents supplied by a prefab, the scene loader or the COMP card's defaults.
 typedef struct FluidComponentParams
@@ -49,9 +50,10 @@ typedef struct FluidComponentParams
     float liquid_volume;
     float gas_amount;
     float temperature;
+    float burst_pressure;
 } FluidComponentParams;
 // The contents a new component starts with: the catalogue's first fluid, FLUID_DEFAULT_LIQUID of FLUID_DEFAULT_CAPACITY,
-// the headspace at FLUID_ATMOSPHERE and FLUID_DEFAULT_TEMPERATURE.
+// the headspace at FLUID_ATMOSPHERE and FLUID_DEFAULT_TEMPERATURE, and no burst pressure (it never bursts).
 FluidComponentParams FluidComponent_DefaultParams(void);
 // Initialise contents from params. False when a value is not finite or is out of range (see the limits above; the liquid
 // must fit the capacity and the fluid type must be >= 0).
@@ -89,4 +91,18 @@ typedef struct FluidOutflow
 // liquid lets air into a headspace below it.
 FluidOutflow FluidComponent_Leak(FluidComponent *component, float density, float gravity, float area, float head,
                                  float dt);
+
+// HEAT. The contents exchange heat with the surroundings (at FLUID_AMBIENT_TEMPERATURE) through the container's walls,
+// taken as a cube's six faces of the capacity, at FLUID_HEAT_TRANSFER per square metre and kelvin (still air on a
+// metal wall); a reacting liquid gives off `heat` kW per cubic metre of it. Their heat capacity is the liquid's mass
+// times its specific heat plus the gas's (FLUID_GAS_HEAT_CAPACITY a mole). The temperature moves exactly (an
+// exponential towards the balance of the two), so a long step cannot overshoot; the pressure follows it (p = n R T / V).
+#define FLUID_AMBIENT_TEMPERATURE FLUID_DEFAULT_TEMPERATURE
+#define FLUID_HEAT_TRANSFER 0.01f        // kW / (m^2 K)
+#define FLUID_GAS_HEAT_CAPACITY 2.08e-2f // kJ / (mol K): air at constant volume (5/2 R)
+// Let `dt` seconds of heat in and out of the contents: `density` and `specific_heat` (kJ / (t K)) of the liquid, and the
+// `heat` (kW / m^3) it gives off. Keeps the temperature within the component's limits.
+void FluidComponent_Exchange(FluidComponent *component, float density, float specific_heat, float heat, float dt);
+// Whether the contents are past the container's burst pressure (never when that is 0).
+bool FluidComponent_PastBurst(const FluidComponent *component);
 #endif

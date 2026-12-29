@@ -50,7 +50,7 @@ _Static_assert(sizeof(SunComponent) == 16, "SunComponent changed: update the sce
 _Static_assert(sizeof(MeshComponent) == 56, "MeshComponent changed: update the scene codec");
 _Static_assert(sizeof(MatterComponent) == 672, "MatterComponent changed: update the scene codec");
 _Static_assert(sizeof(MotorComponent) == 8, "MotorComponent changed: update the scene codec");
-_Static_assert(sizeof(FluidComponent) == 20, "FluidComponent changed: update the scene codec");
+_Static_assert(sizeof(FluidComponent) == 24, "FluidComponent changed: update the scene codec");
 
 // Outcome of parsing one component object.
 typedef enum SceneParseResult
@@ -1320,6 +1320,11 @@ static void Scene_WriteFluid(SceneWriteCtx *ctx, const void *data)
     SceneWrite_Float(ctx, fluid->gas_amount);
     SceneWrite_Printf(ctx, ",\"temperature\":");
     SceneWrite_Float(ctx, fluid->temperature);
+    if (fluid->burst_pressure > 0.0f) // Only a container that can burst says so
+    {
+        SceneWrite_Printf(ctx, ",\"burst\":");
+        SceneWrite_Float(ctx, fluid->burst_pressure);
+    }
     SceneWrite_Printf(ctx, "}");
 }
 // Parse a container's contents. A missing amount takes the new component's default; a fluid this build does not know
@@ -1339,6 +1344,7 @@ static SceneParseResult Scene_ParseFluid(SceneLoadCtx *ctx, const cJSON *json, S
     SCENE_REQUIRE(SceneJson_Float(json, "liquid", &params.liquid_volume, params.liquid_volume));
     SCENE_REQUIRE(SceneJson_Float(json, "gas", &params.gas_amount, params.gas_amount));
     SCENE_REQUIRE(SceneJson_Float(json, "temperature", &params.temperature, params.temperature));
+    SCENE_REQUIRE(SceneJson_Float(json, "burst", &params.burst_pressure, params.burst_pressure)); // Absent: never bursts
     return FluidComponent_Initialise(&out->data.fluid, &params) ? SCENE_PARSE_OK : SCENE_PARSE_DROP;
 }
 

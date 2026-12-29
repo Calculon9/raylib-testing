@@ -93,6 +93,33 @@ int main(void)
     out = FluidComponent_Leak(&thin, 1.0f, g, area, -0.1f, dt);
     Check(out.mass_rate == 0.0f && Near(FluidComponent_Pressure(&thin), FLUID_ATMOSPHERE), "a thin headspace takes air in");
 
+    // Heat: a hot container cools to the surroundings, a reacting one settles where its heat and the walls' loss balance,
+    // and the pressure follows the temperature; past its burst pressure it bursts.
+    printf("Heat:\n");
+    FluidComponent hot_tank = fluid;
+    hot_tank.temperature = 400.0f;
+    const float hot_pressure = FluidComponent_Pressure(&hot_tank);
+    FluidComponent_Exchange(&hot_tank, 1.0f, 4180.0f, 0.0f, 1.0e7f);
+    Check(fabsf(hot_tank.temperature - FLUID_AMBIENT_TEMPERATURE) < 0.01f, "a hot container cools to the surroundings");
+    Check(Near(FluidComponent_Pressure(&hot_tank) / hot_pressure, FLUID_AMBIENT_TEMPERATURE / 400.0f),
+          "its pressure falls with its temperature");
+    FluidComponent reacting = fluid;
+    const float walls = 6.0f * FLUID_HEAT_TRANSFER; // A cubic metre's six faces
+    FluidComponent_Exchange(&reacting, 1.0f, 4180.0f, 2.0f, 1.0e7f);
+    Check(fabsf(reacting.temperature - (FLUID_AMBIENT_TEMPERATURE + 2.0f * FLUID_DEFAULT_LIQUID / walls)) < 0.01f,
+          "a reacting liquid settles where its heat and the walls' loss balance");
+    FluidComponent slow = fluid;
+    FluidComponent_Exchange(&slow, 1.0f, 4180.0f, 2.0f, 1.0f);
+    Check(slow.temperature > FLUID_AMBIENT_TEMPERATURE && slow.temperature < FLUID_AMBIENT_TEMPERATURE + 0.01f,
+          "half a tonne of water warms slowly (under a hundredth of a kelvin in a second at 1 kW)");
+    FluidComponent bursting = pumped;
+    Check(!FluidComponent_PastBurst(&bursting), "no burst pressure: never bursts");
+    bursting.burst_pressure = 400.0f;
+    Check(FluidComponent_PastBurst(&bursting), "500 kPa is past a 400 kPa burst pressure");
+    bad = params;
+    bad.burst_pressure = -1.0f;
+    Check(!FluidComponent_Initialise(&fluid, &bad), "a negative burst pressure is refused");
+
     printf(s_failures ? "FLUID FAILED\n" : "fluid ok\n");
     return s_failures ? 1 : 0;
 }

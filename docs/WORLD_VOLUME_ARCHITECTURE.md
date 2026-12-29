@@ -218,7 +218,16 @@ Each stage works on its own and is verified before the next.
    cube floats at 1.05, a heavy one sinks to 0.40, a diver keeps its health for its 10 s of breath, then drowns to
    49.8); the Release bench, pile counts, frame test and tests unchanged. Shortcuts: the bounds box stands for the
    shape; buoyancy is along +z; one hazard per fluid (the damage type is PHYSICAL, the only one); breath is not saved.
-7. **Later.** Temperature and reactions, pipes and valves between containers, a destructible world volume.
+7. **Temperature and reactions (done).** As built (`FluidComponent_Exchange`, `fluid_system.c`): the contents exchange
+   heat with 293.15 K surroundings through the walls (a cube's faces of the capacity at 0.01 kW / (m^2 K)), against a
+   heat capacity of the liquid's mass times its specific heat plus the gas's; a reacting fluid gives off `heat` kW per
+   m^3 of liquid. The step is exact (an exponential towards the balance), and the pressure follows the temperature.
+   A FLUID's optional burst pressure (`"burst"`, kPa; 0 never) bursts a matter container once past it: a matter blast
+   at its centre (radius 0.75 times the capacity's cube root, pieces at up to 30 m/s), after which it leaks (stage 4).
+   New optional fluid keys: `specific_heat` (kJ / (t K), default 4180) and `heat` (kW / m^3, default 0); a Burst field
+   on the COMP card. Checked: 7 heat and burst checks in `test_fluid`; the card in the game; the Release bench
+   unchanged. Shortcuts: one temperature for liquid and gas; a non-matter container does not burst.
+8. **Later.** Pipes and valves between containers, a destructible world volume.
 ## 8. Decisions
 - **Hazards go to fluids.** Volume materials carry their look, SOLID and WALKABLE; hazard is a fluid property (section 6).
 - **Cells take 8 bits.** Up to 255 materials per grid, one 8-bit format for every matter grid (5.1).

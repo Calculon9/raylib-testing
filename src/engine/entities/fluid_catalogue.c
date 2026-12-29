@@ -27,7 +27,7 @@ static bool FluidType_Decode(const cJSON *root, FluidType *out)
     {
         return false;
     }
-    FluidType fluid = {.density = 1.0f, .viscosity = 1.0e-3f, .colour = {64, 128, 220, 160}};
+    FluidType fluid = {.density = 1.0f, .viscosity = 1.0e-3f, .colour = {64, 128, 220, 160}, .specific_heat = 4180.0f};
     if (!ReadPrefabFloatMember(root, "density", 1.0e-6, FLUID_MAX_DENSITY, &fluid.density))
     {
         return false;
@@ -39,6 +39,13 @@ static bool FluidType_Decode(const cJSON *root, FluidType *out)
     }
     if (cJSON_GetObjectItemCaseSensitive(root, "damage_per_second") &&
         !ReadPrefabFloatMember(root, "damage_per_second", 0.0, FLUID_MAX_DAMAGE, &fluid.damage_per_second))
+    {
+        return false;
+    }
+    // Optional: the heat it takes to warm (default water's) and what it gives off reacting (default none).
+    if ((cJSON_GetObjectItemCaseSensitive(root, "specific_heat") &&
+         !ReadPrefabFloatMember(root, "specific_heat", 1.0, FLUID_MAX_SPECIFIC_HEAT, &fluid.specific_heat)) ||
+        (cJSON_GetObjectItemCaseSensitive(root, "heat") && !ReadPrefabFloatMember(root, "heat", 0.0, FLUID_MAX_HEAT, &fluid.heat)))
     {
         return false;
     }

@@ -216,6 +216,7 @@ typedef struct StateManagerUI
     UIElement *fluid_liquid_tbox;       // The liquid's volume (m^3)
     UIElement *fluid_temperature_tbox;  // The contents' temperature (K)
     UIElement *fluid_pressure_tbox;     // The headspace's pressure (kPa); typing one sets the gas amount
+    UIElement *fluid_burst_tbox;        // The burst pressure (kPa; 0 never bursts)
     UIElement *fluid_mass_tbox;         // The liquid's mass (read-only)
 
     // Sprite fields (SPRITE body of the COMP view); binding-owned (dynamic query/write)
@@ -1017,6 +1018,7 @@ enum
     FLUID_FIELD_LIQUID,      // m^3
     FLUID_FIELD_TEMPERATURE, // K
     FLUID_FIELD_PRESSURE,    // kPa (derived; writing it sets the gas amount)
+    FLUID_FIELD_BURST,       // kPa (0: never bursts)
     FLUID_FIELD_MASS,        // The liquid's mass (read-only)
 };
 // DYNAMIC read for one field of the selected body's contents. BIND_NONE when there is no selection or no FLUID.
@@ -1040,6 +1042,8 @@ static BindingValue StateManager_QueryFluidField(int key)
         return (BindingValue){ .type = BIND_FLOAT, .as.f = fluid->temperature };
     case FLUID_FIELD_PRESSURE:
         return (BindingValue){ .type = BIND_FLOAT, .as.f = FluidComponent_Pressure(fluid) };
+    case FLUID_FIELD_BURST:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = fluid->burst_pressure };
     case FLUID_FIELD_MASS:
         return (BindingValue){ .type = BIND_FLOAT, .as.f = type ? FluidComponent_LiquidMass(fluid, type->density) : 0.0f };
     default:
@@ -1081,6 +1085,9 @@ static bool StateManager_WriteFluidField(int key, BindingValue value)
             break;
         case FLUID_FIELD_TEMPERATURE:
             candidate.temperature = value.as.f;
+            break;
+        case FLUID_FIELD_BURST:
+            candidate.burst_pressure = value.as.f;
             break;
         case FLUID_FIELD_PRESSURE:
             candidate.gas_amount = FluidComponent_GasForPressure(&candidate, value.as.f);
@@ -2385,6 +2392,7 @@ static void StateManager_RegisterElements(UIElement *root)
         {&s_sm_ui.fluid_liquid_tbox, "sm_fluid_liquid", BIND_FLOAT, 2, FLUID_FIELD_LIQUID},
         {&s_sm_ui.fluid_temperature_tbox, "sm_fluid_temperature", BIND_FLOAT, 2, FLUID_FIELD_TEMPERATURE},
         {&s_sm_ui.fluid_pressure_tbox, "sm_fluid_pressure", BIND_FLOAT, 2, FLUID_FIELD_PRESSURE},
+        {&s_sm_ui.fluid_burst_tbox, "sm_fluid_burst", BIND_FLOAT, 2, FLUID_FIELD_BURST},
         {&s_sm_ui.fluid_mass_tbox, "sm_fluid_mass", BIND_FLOAT, 2, FLUID_FIELD_MASS},
     };
     PanelShared_BindDynamicFields(root, "StateManager", s_fluid_fields, ARRAY_COUNT(s_fluid_fields),
@@ -2878,7 +2886,8 @@ static void RefreshPhysView(Body2d *object)
         WriteTextboxText(s_sm_ui.motor_torque_tbox, UI_NO_VALUE_TEXT);
         UIElement *const fluid_fields[] = {s_sm_ui.fluid_type_tbox,        s_sm_ui.fluid_capacity_tbox,
                                            s_sm_ui.fluid_liquid_tbox,      s_sm_ui.fluid_temperature_tbox,
-                                           s_sm_ui.fluid_pressure_tbox,    s_sm_ui.fluid_mass_tbox};
+                                           s_sm_ui.fluid_pressure_tbox,    s_sm_ui.fluid_burst_tbox,
+                                           s_sm_ui.fluid_mass_tbox};
         for (size_t i = 0; i < ARRAY_COUNT(fluid_fields); i++)
         {
             WriteTextboxText(fluid_fields[i], UI_NO_VALUE_TEXT);
@@ -3250,7 +3259,7 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.launcher_pitch_limit_tbox, s_sm_ui.launcher_muzzle_offset_tbox,
         s_sm_ui.motor_speed_tbox, s_sm_ui.motor_torque_tbox,
         s_sm_ui.fluid_type_tbox, s_sm_ui.fluid_capacity_tbox, s_sm_ui.fluid_liquid_tbox, s_sm_ui.fluid_temperature_tbox,
-        s_sm_ui.fluid_pressure_tbox,
+        s_sm_ui.fluid_pressure_tbox, s_sm_ui.fluid_burst_tbox,
         s_sm_ui.sprite_size_tbox, s_sm_ui.sprite_offset_tbox, s_sm_ui.sprite_texture_tbox,
         s_sm_ui.material_texture_tbox[0], s_sm_ui.material_texture_tbox[1], s_sm_ui.material_texture_tbox[2],
         s_sm_ui.material_texture_tbox[3], s_sm_ui.material_tile_size_tbox[0], s_sm_ui.material_tile_size_tbox[1],

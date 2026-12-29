@@ -8,6 +8,7 @@
 #include "world/matter_debris.h" // The drops are debris particles
 #include "world/fluid_spill.h" // FluidSpill_Add / FluidSpill_Update (where the jets' liquid goes)
 #include "system/entities/damage_system.h" // DamageRules_ApplyToHealth (hazards, jets, drowning)
+#include "system/entities/matter_system.h" // MatterSystem_Blast (a container bursting)
 #include "world/world3d.h"
 
 #define FLUID_MAX_CONTAINERS 32  // Containers whose interior is kept at once (a further one does not leak)
@@ -26,6 +27,16 @@
 #define FLUID_HEAD_SHARE 0.1f       // The top share of a body's height that is its head (it breathes there)
 #define FLUID_MAX_BREATHERS 64      // Bodies whose breath is kept at once (more do not drown)
 #define FLUID_MAX_REMOVALS 64       // Bodies one update may defeat (more are removed by a later one)
+#define FLUID_MAX_BURSTS 8          // Containers one update may burst (more burst at a later one)
+#define FLUID_BURST_REACH 0.75f     // A burst's blast radius over the cube root of the capacity (past a cube's walls)
+#define FLUID_BURST_MAX_SPEED 30.0f // m/s: the fastest a burst throws its pieces (sqrt of the kPa over the outside's)
+// A container that burst this update: where and how hard its blast is.
+typedef struct FluidBurst
+{
+    Vector3d centre;
+    float radius;
+    float speed;
+} FluidBurst;
 
 // What is known of one container's cells: its interior (found while sealed) and its openings (since the cells' last
 // change), all in the body's axes.
@@ -486,6 +497,8 @@ void FluidSystem_UpdateWorld3d(World3d *world, float dt)
     {
         return;
     }
+    FluidBurst bursts[FLUID_MAX_BURSTS];
+    int burst_count = 0;
     for (int i = 0; i < World3d_BodyCount(world); i++)
     {
         Body3d *body = &World3d_Bodies(world)[i];
@@ -493,6 +506,19 @@ void FluidSystem_UpdateWorld3d(World3d *world, float dt)
         const FluidType *type = fluid ? FluidCatalogue_Get(fluid->fluid_type) : NULL;
         const MatterComponent *matter = type ? EntityRegistry_GetMatter(body->id) : NULL;
         const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+        if (type && dt > 0.0f)
+        {
+            // Heat in and out (a reacting fluid warms it), then a matter container past its burst pressure bursts
+            // (once: its burst pressure is cleared), after this loop, as a blast renumbers the bodies.
+            FluidComponent_Exchange(fluid, type->density, type->specific_heat, type->heat, dt);
+            if (grid && FluidComponent_PastBurst(fluid) && burst_count < FLUID_MAX_BURSTS)
+            {
+                const float gauge = FluidComponent_Pressure(fluid) - FLUID_ATMOSPHERE;
+                bursts[burst_count++] = (FluidBurst){body->position, FLUID_BURST_REACH * cbrtf(fluid->capacity),
+                                                     fminf(sqrtf(fmaxf(gauge, 0.0f)), FLUID_BURST_MAX_SPEED)};
+                fluid->burst_pressure = 0.0f;
+            }
+        }
         if (grid && dt > 0.0f)
         {
             LeakContainer(world, i, fluid, type, matter->grid, grid, dt);
@@ -518,4 +544,9 @@ void FluidSystem_UpdateWorld3d(World3d *world, float dt)
         World3d_RemoveBody(s_removals[i]);
     }
     s_removal_count = 0;
+    // The bursts: a blast at each container's centre breaks its walls open (and what is near), and it then leaks.
+    for (int i = 0; i < burst_count; i++)
+    {
+        MatterSystem_Blast(&world->base, bursts[i].centre, bursts[i].radius, bursts[i].speed);
+    }
 }

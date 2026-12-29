@@ -21,19 +21,21 @@ FluidComponentParams FluidComponent_DefaultParams(void)
 }
 
 // True when every value is finite and in range (shared by Initialise and IsValid, so the two can never disagree).
-static bool FluidValuesValid(int fluid_type, float capacity, float liquid_volume, float gas_amount, float temperature)
+static bool FluidValuesValid(int fluid_type, float capacity, float liquid_volume, float gas_amount, float temperature,
+                             float burst_pressure)
 {
     return fluid_type >= 0 && isfinite(capacity) && capacity > 0.0f && capacity <= FLUID_MAX_CAPACITY &&
            isfinite(liquid_volume) && liquid_volume >= 0.0f && liquid_volume <= capacity && isfinite(gas_amount) &&
            gas_amount >= 0.0f && gas_amount <= FLUID_MAX_GAS && isfinite(temperature) && temperature > 0.0f &&
-           temperature <= FLUID_MAX_TEMPERATURE;
+           temperature <= FLUID_MAX_TEMPERATURE && isfinite(burst_pressure) && burst_pressure >= 0.0f &&
+           burst_pressure <= FLUID_MAX_PRESSURE;
 }
 
 bool FluidComponent_Initialise(FluidComponent *component, const FluidComponentParams *params)
 {
     if (!component || !params ||
         !FluidValuesValid(params->fluid_type, params->capacity, params->liquid_volume, params->gas_amount,
-                          params->temperature))
+                          params->temperature, params->burst_pressure))
     {
         return false;
     }
@@ -41,14 +43,15 @@ bool FluidComponent_Initialise(FluidComponent *component, const FluidComponentPa
                                   .capacity = params->capacity,
                                   .liquid_volume = params->liquid_volume,
                                   .gas_amount = params->gas_amount,
-                                  .temperature = params->temperature};
+                                  .temperature = params->temperature,
+                                  .burst_pressure = params->burst_pressure};
     return true;
 }
 
 bool FluidComponent_IsValid(const FluidComponent *component)
 {
     return component && FluidValuesValid(component->fluid_type, component->capacity, component->liquid_volume,
-                                         component->gas_amount, component->temperature);
+                                         component->gas_amount, component->temperature, component->burst_pressure);
 }
 
 float FluidComponent_Headspace(const FluidComponent *component)
@@ -120,4 +123,27 @@ FluidOutflow FluidComponent_Leak(FluidComponent *component, float density, float
     component->gas_amount = fmaxf(component->gas_amount * (1.0f - share), outside_amount);
     out = (FluidOutflow){.speed = speed, .mass_rate = FLUID_GAS_DENSITY * volume / dt, .liquid = false};
     return out;
+}
+
+void FluidComponent_Exchange(FluidComponent *component, float density, float specific_heat, float heat, float dt)
+{
+    if (!component || !(dt > 0.0f))
+    {
+        return;
+    }
+    // C dT/dt = P - k (T - T_ambient): C the heat capacity, P the heat given off, k the walls' conductance. The exact
+    // step goes from T towards the balance T_ambient + P / k by the share 1 - e^(-k dt / C).
+    const float capacity = fmaxf(fmaxf(density, 0.0f) * component->liquid_volume * fmaxf(specific_heat, 0.0f) +
+                                     component->gas_amount * FLUID_GAS_HEAT_CAPACITY,
+                                 1.0e-6f);
+    const float walls = 6.0f * powf(component->capacity, 2.0f / 3.0f) * FLUID_HEAT_TRANSFER;
+    const float power = fmaxf(heat, 0.0f) * component->liquid_volume;
+    const float balance = FLUID_AMBIENT_TEMPERATURE + power / walls;
+    const float moved = balance + (component->temperature - balance) * expf(-walls * dt / capacity);
+    component->temperature = ClampFloat(moved, 1.0f, FLUID_MAX_TEMPERATURE);
+}
+
+bool FluidComponent_PastBurst(const FluidComponent *component)
+{
+    return component && component->burst_pressure > 0.0f && FluidComponent_Pressure(component) > component->burst_pressure;
 }
