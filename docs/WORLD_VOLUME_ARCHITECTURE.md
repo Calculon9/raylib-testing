@@ -154,7 +154,15 @@ Each stage works on its own and is verified before the next.
    cell, after which it is about 25% faster than before (128^3 cube: 3.3 ms before, 2.4 ms after); create + fill about
    15% faster. The solver, ray pick, piece pick, camera and scene tests give identical output, and the user's matter scene
    (224 entities) saves, loads and saves again identically.
-1. **World volume, non-destructible, behaving as the blocks do.** The grid owned by World3d, its limit, collision, ray
+1. **World volume, non-destructible, behaving as the blocks do (done).** As built: layer 0 MIRRORS the 2D grid's solid cells
+   (`Space2d.revision`) rather than replacing them, so the 2D cell tools, the CELL view and the scene's `"cells"` keep
+   one source of truth for the floor layer and no migration is needed; the volume's own cells (layers 1 and up) get
+   their saving with the paint tool that authors them (stage 2), as nothing can make them yet. Measured: the solver
+   test's output is unchanged but for one line (the cube on the block wall: z 1.394 to 1.393, tilt 0.08 to 0.02 degrees,
+   from merged boxes in place of one block per cell); a new hard section (18) checks a stacked cell, the grid followed,
+   raised layers keeping it, a ray on it, and an absent cell as a wall; the matter bench and frame test pass with every
+   pile count unchanged; the 3D view draws a scene's blocks as before; the user's scenes save, load and save again as
+   before. Planned: The grid owned by World3d, its limit, collision, ray
    casts, static key, drawing with culling, absent cells as footprint walls, saving and the migration from blocks.
    Measure: identical solver test output for the solid-block sections, the self-check on the user's scene, the matter bench unchanged.
 2. **Editing.** The 3D cell paint tool, growth with the 2D grid and with layers, the CELL view's layer and material.

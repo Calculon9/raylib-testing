@@ -732,6 +732,7 @@ static void ApplyFootprintChange(World *parent, const LatticeRect *old_rect, boo
                                  bool has_new, bool reset_tiles)
 {
     Space2d *space = &parent->grid_space.space;
+    Space_NoteCellsChanged(space);
     if (has_old)
     {
         for (int ly = old_rect->y0; ly < old_rect->y1; ly++)

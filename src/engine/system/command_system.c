@@ -719,6 +719,7 @@ static void Exec_CellPresence(const Command *c)
         // repainting a solid tile as a plain one removes solidity. Presence and other bits are untouched.
         CellFlags behaviour = TilePalette_BehaviourForType(cmd->tile_type);
         cell->flags = (cell->flags & ~CELL_TYPE_BEHAVIOUR_MASK) | (behaviour & CELL_TYPE_BEHAVIOUR_MASK);
+        Space_NoteCellsChanged(space);
     }
 
     // A pure re-type leaves occupancy identical, so bounds only need refreshing when presence flipped.

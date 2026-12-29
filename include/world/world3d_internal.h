@@ -117,6 +117,7 @@ typedef struct StaticWorld
     float origin_y;
     float restitution;
     float friction;
+    MatterGrid *volume; // The world's volume (World3d_Volume), or NULL before it is made
 } StaticWorld;
 
 //----------------------------------------------------------------------------------

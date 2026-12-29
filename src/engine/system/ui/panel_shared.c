@@ -153,8 +153,10 @@ bool PanelShared_WriteFlags(TargetRef ref, FlagFamily family, uint32_t value)
     case FLAG_FAMILY_CELL:
     {
         Cell *c = UIState_ResolveCellRef(ref);
+        World *cell_world = c ? Universe_GetWorldById(&G_Universe, ref.as.cell.world_id) : NULL;
         if (!c) return false;
         c->flags = value;
+        Space_NoteCellsChanged(cell_world ? &cell_world->grid_space.space : NULL);
         return true;
     }
     }

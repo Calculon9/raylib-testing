@@ -752,89 +752,12 @@ static Vector2d CameraRightInWorld(const Camera2d *camera, const World *world)
 #define SPHERE_SEGMENTS 16
 #define SPHERE_RINGS 10
 
-// One flat face of four corners (in order round it) with one normal, textured once across (corner 0 at u, v = 0, 0;
-// corner 2 at 1, 1) or plain with INVALID_TEXTURE_ID.
-static void DrawQuad3d(const Vector3d corners[4], Vector3d normal, ColourRgba colour, TextureId texture)
-{
-    const Vector2d uv[4] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}};
-    Gfx3dVertex v[4];
-    for (int i = 0; i < 4; i++)
-    {
-        v[i] = (Gfx3dVertex){corners[i], normal, colour, uv[i]};
-    }
-    Gfx3d_DrawTriangle(texture, &v[0], &v[1], &v[2]);
-    Gfx3d_DrawTriangle(texture, &v[0], &v[2], &v[3]);
-}
-
-// A 3D world's blocks (world3d.h): each present solid cell as a block WORLD3D_BLOCK_HEIGHT tall in its tile's colour
-// or texture, its top and the sides that do not meet another drawn block, with its top edges in the grid line colour.
+static void DrawWorldVolume3d(World *world); // Defined with the matter bodies' drawing, whose quads it shares
+// A 3D world's blocks (world3d.h): the cells of its volume (World3d_Volume), drawn from the volume's merged quads.
 static void DrawWorldBlocks3d(World *world)
 {
-    const GridSpace2d *grid = &world->grid_space;
-    const Space2d *space = &grid->space;
-    const float h = WORLD3D_BLOCK_HEIGHT;
-    // Drawing a point light's atlas face: only the cells within the light's radius can matter (a whole-cell margin on each
-    // side), so the loops are cut to them. Otherwise every cell.
-    int first_row = 0;
-    int last_row = space->rows - 1;
-    int first_col = 0;
-    int last_col = space->columns - 1;
-    if (s_filter.active)
-    {
-        first_col = (int)fmaxf(0.0f, floorf(s_filter.light.x - s_filter.radius - space->grid_origin.x) - 1.0f);
-        last_col = (int)fminf((float)last_col, ceilf(s_filter.light.x + s_filter.radius - space->grid_origin.x) + 1.0f);
-        first_row = (int)fmaxf(0.0f, floorf(s_filter.light.y - s_filter.radius - space->grid_origin.y) - 1.0f);
-        last_row = (int)fminf((float)last_row, ceilf(s_filter.light.y + s_filter.radius - space->grid_origin.y) + 1.0f);
-    }
-    for (int row = first_row; row <= last_row; row++)
-    {
-        for (int col = first_col; col <= last_col; col++)
-        {
-            if (!World3d_IsDrawnBlock(space, col, row) ||
-                CasterBoundsMissFace((Vector3d){space->grid_origin.x + (float)col, space->grid_origin.y + (float)row, 0.0f},
-                                     (Vector3d){space->grid_origin.x + (float)col + 1.0f,
-                                                space->grid_origin.y + (float)row + 1.0f, h}))
-            {
-                continue;
-            }
-            const Cell *cell = (const Cell *)((const char *)space->cells.items +
-                                              ((size_t)((row * space->columns) + col) * space->cells.elem_bytes));
-            TextureId texture = TilePalette_TextureForType(cell->tile_type);
-            ColourRgba colour = (texture != INVALID_TEXTURE_ID) ? (ColourRgba){255, 255, 255, 255}
-                                                                : TilePalette_ColourForType(cell->tile_type, grid->colour_fill);
-            const float x0 = space->grid_origin.x + (float)col;
-            const float y0 = space->grid_origin.y + (float)row;
-            const float x1 = x0 + 1.0f;
-            const float y1 = y0 + 1.0f;
-            const Vector3d top[4] = {{x0, y0, h}, {x1, y0, h}, {x1, y1, h}, {x0, y1, h}};
-            DrawQuad3d(top, (Vector3d){0.0f, 0.0f, 1.0f}, colour, texture);
-            // The sides, each (bottom edge then up) where the neighbour is not a drawn block.
-            if (!World3d_IsDrawnBlock(space, col - 1, row))
-            {
-                const Vector3d side[4] = {{x0, y1, 0.0f}, {x0, y0, 0.0f}, {x0, y0, h}, {x0, y1, h}};
-                DrawQuad3d(side, (Vector3d){-1.0f, 0.0f, 0.0f}, colour, texture);
-            }
-            if (!World3d_IsDrawnBlock(space, col + 1, row))
-            {
-                const Vector3d side[4] = {{x1, y0, 0.0f}, {x1, y1, 0.0f}, {x1, y1, h}, {x1, y0, h}};
-                DrawQuad3d(side, (Vector3d){1.0f, 0.0f, 0.0f}, colour, texture);
-            }
-            if (!World3d_IsDrawnBlock(space, col, row - 1))
-            {
-                const Vector3d side[4] = {{x0, y0, 0.0f}, {x1, y0, 0.0f}, {x1, y0, h}, {x0, y0, h}};
-                DrawQuad3d(side, (Vector3d){0.0f, -1.0f, 0.0f}, colour, texture);
-            }
-            if (!World3d_IsDrawnBlock(space, col, row + 1))
-            {
-                const Vector3d side[4] = {{x1, y1, 0.0f}, {x0, y1, 0.0f}, {x0, y1, h}, {x1, y1, h}};
-                DrawQuad3d(side, (Vector3d){0.0f, 1.0f, 0.0f}, colour, texture);
-            }
-            DrawOutlineLoop((const Vector2d[4]){{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}, 4, h, BODY3D_LINE_WIDTH_PX,
-                            grid->colour_line);
-        }
-    }
+    DrawWorldVolume3d(world);
 }
-
 // The point of a unit sphere at latitude ring `ring` (0 = the bottom pole) and longitude `segment`, in the body's own
 // axes; it is also the outward normal there.
 static Vector3d SpherePoint(int ring, int segment)
@@ -1141,7 +1064,7 @@ static const int kMatterCornerU[4] = {0, 1, 1, 0};
 static const int kMatterCornerV[4] = {0, 0, 1, 1};
 // The corners of a rectangle of exposed faces looking along `direction`, starting at `cell` and spanning size_u x size_v
 // cells on the direction's in-plane axes (one cell face for 1 x 1, a merged MatterQuad otherwise). See MatterFaceCorners.
-static void MatterRectCorners(const Body3d *body, const MatterGrid *grid, const Basis3d *axes, int direction,
+static void MatterRectCorners(Vector3d position, const MatterGrid *grid, const Basis3d *axes, int direction,
                               const int cell[3], int size_u, int size_v, Vector3d out_corners[4], Vector3d *out_normal)
 {
     const int *corner_u = kMatterCornerU;
@@ -1165,7 +1088,7 @@ static void MatterRectCorners(const Body3d *body, const MatterGrid *grid, const 
         point[axis_v] = (float)(cell[axis_v] + (corner_v[k] * size_v));
         const Vector3d local = {origin[0] + (point[0] * grid->cell_size), origin[1] + (point[1] * grid->cell_size),
                                 origin[2] + (point[2] * grid->cell_size)};
-        out_corners[k] = VectorSum_3d(body->position, Basis3d_MultiplyVector(*axes, local));
+        out_corners[k] = VectorSum_3d(position, Basis3d_MultiplyVector(*axes, local));
     }
 }
 // The four corners of one exposed cell face (a 1 x 1 rectangle), for the cells gizmo.
@@ -1173,7 +1096,7 @@ static void MatterFaceCorners(const Body3d *body, const MatterGrid *grid, const 
                               Vector3d out_corners[4], Vector3d *out_normal)
 {
     const int cell[3] = {face->x, face->y, face->z};
-    MatterRectCorners(body, grid, axes, face->direction, cell, 1, 1, out_corners, out_normal);
+    MatterRectCorners(body->position, grid, axes, face->direction, cell, 1, 1, out_corners, out_normal);
 }
 // The body is drawn from the grid's merged quads (MatterGrid_UpdateQuads remeshes only the chunks changed since the last
 // frame), each two triangles, one material at a time so each material's look (MatterLook: texture, colour, variety) is
@@ -1212,7 +1135,8 @@ static void DrawMatterBody3d(const Body3d *body, MatterGrid *grid)
                 const int axis_u = (axis + 1) % 3, axis_v = (axis + 2) % 3;
                 Vector3d points[4];
                 Vector3d normal;
-                MatterRectCorners(body, grid, &axes, quad->direction, cell, quad->size_u, quad->size_v, points, &normal);
+                MatterRectCorners(body->position, grid, &axes, quad->direction, cell, quad->size_u, quad->size_v, points,
+                                  &normal);
                 // A quad, split into two triangles.
                 Gfx3dVertex corners[4];
                 for (int k = 0; k < 4; k++)
@@ -1227,6 +1151,82 @@ static void DrawMatterBody3d(const Body3d *body, MatterGrid *grid)
         }
     }
     Gfx3d_SetCellVariety(0.0f); // Whatever draws next is not matter
+}
+// A 3D world's volume (world/world3d.h): its merged quads (MatterGrid_UpdateQuads remeshes only the chunks changed since
+// the last frame), each in the look of its material's tile (World3d_TileOfMaterial: its texture, once per cell as the
+// texture coordinates run in cells, or its colour; the world's fill colour for a tile without one), with each cell's top
+// edges in the grid line colour, as the blocks were drawn. Faces on the floor (a layer 0 quad looking down) are left
+// out, as nothing can see them. Drawing a point light's atlas face, only the quads within the light's reach are drawn.
+static void DrawWorldVolume3d(World *world)
+{
+    MatterGrid *grid = World3d_Volume(World_As3d(world));
+    if (!grid || grid->solid_count == 0)
+    {
+        return;
+    }
+    MatterGrid_UpdateQuads(grid);
+    const GridSpace2d *space = &world->grid_space;
+    const Basis3d axes = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    for (int c = 0; c < MatterGrid_ChunkCount(grid); c++)
+    {
+        int quad_count = 0;
+        const MatterQuad *quads = MatterGrid_ChunkQuads(grid, c, &quad_count);
+        for (int q = 0; q < quad_count; q++)
+        {
+            const MatterQuad *quad = &quads[q];
+            if (quad->direction == 5 && quad->z == 0)
+            {
+                continue; // On the floor, looking down
+            }
+            const int cell[3] = {quad->x, quad->y, quad->z};
+            Vector3d points[4];
+            Vector3d normal;
+            MatterRectCorners(ZERO_VECTOR_3D, grid, &axes, quad->direction, cell, quad->size_u, quad->size_v, points,
+                              &normal);
+            Vector3d low = points[0], high = points[0];
+            for (int k = 1; k < 4; k++)
+            {
+                low = VectorMin_3d(low, points[k]);
+                high = VectorMax_3d(high, points[k]);
+            }
+            if (CasterBoundsMissFace(low, high))
+            {
+                continue;
+            }
+            const int tile = World3d_TileOfMaterial(quad->material);
+            const TextureId texture = TilePalette_TextureForType(tile);
+            const ColourRgba colour = (texture != INVALID_TEXTURE_ID) ? (ColourRgba){255, 255, 255, 255}
+                                                                      : TilePalette_ColourForType(tile, space->colour_fill);
+            const int axis = quad->direction / 2;
+            const int axis_u = (axis + 1) % 3, axis_v = (axis + 2) % 3;
+            Gfx3dVertex corners[4];
+            for (int k = 0; k < 4; k++)
+            {
+                const Vector2d uv = {(float)(cell[axis_u] + (kMatterCornerU[k] * quad->size_u)),
+                                     (float)(cell[axis_v] + (kMatterCornerV[k] * quad->size_v))};
+                corners[k] = (Gfx3dVertex){points[k], normal, colour, uv};
+            }
+            Gfx3d_DrawTriangle(texture, &corners[0], &corners[1], &corners[2]);
+            Gfx3d_DrawTriangle(texture, &corners[0], &corners[2], &corners[3]);
+            if (quad->direction != 4)
+            {
+                continue;
+            }
+            // A top: each of its cells' edges, as a block's top edges were drawn.
+            const float top = grid->origin.z + (float)(quad->z + 1);
+            for (int v = 0; v < quad->size_v; v++)
+            {
+                for (int u = 0; u < quad->size_u; u++)
+                {
+                    // Direction 4 looks along z, so u is x and v is y.
+                    const float x0 = grid->origin.x + (float)(quad->x + u);
+                    const float y0 = grid->origin.y + (float)(quad->y + v);
+                    DrawOutlineLoop((const Vector2d[4]){{x0, y0}, {x0 + 1.0f, y0}, {x0 + 1.0f, y0 + 1.0f}, {x0, y0 + 1.0f}},
+                                    4, top, BODY3D_LINE_WIDTH_PX, space->colour_line);
+                }
+            }
+        }
+    }
 }
 static float BodyReach3d(const Body3d *body); // Defined with the sun's map code below
 // The debris particles of a 3D world (matter knocked off destructible bodies): each a small axis-aligned cube in the body's
@@ -2116,19 +2116,7 @@ static float WorldShadowHeight(World *world)
     }
     if (World_As3d(world))
     {
-        const Space2d *space = &world->grid_space.space;
-        bool any_block = false;
-        for (int row = 0; row < space->rows && !any_block; row++)
-        {
-            for (int col = 0; col < space->columns && !any_block; col++)
-            {
-                any_block = World3d_IsDrawnBlock(space, col, row);
-            }
-        }
-        if (any_block)
-        {
-            tallest = fmaxf(tallest, WORLD3D_BLOCK_HEIGHT);
-        }
+        tallest = fmaxf(tallest, World3d_VolumeTop(World_As3d(world))); // The volume's highest cell
         for (int i = 0; i < World3d_BodyCount(World_As3d(world)); i++)
         {
             const Body3d *body = &World3d_Bodies(World_As3d(world))[i];

@@ -157,9 +157,14 @@ static bool CellSizeIsValid(float size)
 
 MatterGridId MatterGrid_Create(int dim_x, int dim_y, int dim_z, float cell_size, Vector3d origin)
 {
+    return MatterGrid_CreateWithLimit(dim_x, dim_y, dim_z, cell_size, origin, MATTER_MAX_CELLS);
+}
+MatterGridId MatterGrid_CreateWithLimit(int dim_x, int dim_y, int dim_z, float cell_size, Vector3d origin,
+                                        long long max_cells)
+{
     // The product is taken in 64 bits so a huge box is refused rather than wrapping round.
     if (!CellSizeIsValid(cell_size) || dim_x < 1 || dim_y < 1 || dim_z < 1 || !OriginIsFinite(origin) ||
-        (long long)dim_x * dim_y * dim_z > MATTER_MAX_CELLS)
+        (long long)dim_x * dim_y * dim_z > max_cells)
     {
         return MATTER_NO_GRID;
     }

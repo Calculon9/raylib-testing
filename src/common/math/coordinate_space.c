@@ -276,6 +276,7 @@ void RebuildSpaceCells(Space2d *space)
    {
       return;
    }
+   Space_NoteCellsChanged(space);
 
    space->unitArea = fabsf((space->frame.basis.u.x * space->frame.basis.v.y) -
                            (space->frame.basis.u.y * space->frame.basis.v.x));
@@ -422,6 +423,7 @@ bool Space_SetCellPresent(Space2d *space, int cell_index, bool present)
    {
       return false; // No change.
    }
+   Space_NoteCellsChanged(space);
    if (present)
    {
       cells[cell_index].flags |= CELL_FLAG_PRESENT;

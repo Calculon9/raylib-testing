@@ -91,6 +91,7 @@ void World3d_Destroy(World3d *world)
         return;
     }
     World3d *w = world;
+    World3d_ReleaseVolume(w);
     if (w->matter)
     {
         MatterDebris_ClearPending(w->matter); // Breaks still waiting to be cut into debris
@@ -978,8 +979,10 @@ void World3d_Update(World3d *world, float frame_dt)
     // Manager (Restitution, Friction) applies at once.
     w->restitution = world->base.grid_space.object.restitution;
     w->friction = world->base.grid_space.object.friction;
+    World3d_SyncVolume(w); // The volume follows the grid's cells and size before anything collides with it
     StaticWorld surroundings = {&world->base.grid_space.space, world->base.grid_space.space.grid_origin.x,
-                                world->base.grid_space.space.grid_origin.y, w->restitution, w->friction};
+                                world->base.grid_space.space.grid_origin.y, w->restitution, w->friction,
+                                World3d_Volume(w)};
     // The world's pull as a vector: the 3D world's own x component, the 2D world's in-plane pull along +y, and the
     // height pull, which in 3D is along -z.
     Vector3d gravity = {w->gravity_x, world->base.gravity, -world->base.height_gravity};

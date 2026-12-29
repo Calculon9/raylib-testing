@@ -99,6 +99,8 @@ typedef struct Space2d {
     DArray cells;               // The grid data buffer (linear form)
     float unitArea;
     Vector2d grid_origin;       // Local coord that maps to cell (0,0); lets a frame be centered on a finite grid.
+    unsigned int revision;      // Counts changes of the cells' presence, flags or tiles (Space_NoteCellsChanged), so
+                                // what is built from them (a 3D world's volume) knows to follow
 } Space2d;
 
 // THE VISUAL MANAGER LAYER
@@ -164,6 +166,15 @@ bool Space_IsPointInPresentCell(const Space2d *space, Vector2d point);
 // out-of-range index is a no-op. Returns whether the stored presence bit actually changed.
 // Never reallocates, resizes, or changes cells.count.
 bool Space_SetCellPresent(Space2d *space, int cell_index, bool present);
+// Record that a cell's presence, flags or tile has changed (anything that edits a cell directly calls this; resizing the
+// grid does too). NULL-safe.
+static inline void Space_NoteCellsChanged(Space2d *space)
+{
+    if (space)
+    {
+        space->revision++;
+    }
+}
 void CalcSnappedAABB_Vertices(Vector2d *object_surface_vertices, int object_surface_vertices_count, Vector2d object_offset, Vector2d out_vertices[4]); // Returns the 4 corners of the integer cell rectangle (in absolute world-local units) covering the object's world-local AABB
 Frame2d CreateFrame2d(Basis2d basis, Vector2d origin_in_parent, Vector2d local_resolution);
 

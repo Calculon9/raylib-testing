@@ -15,21 +15,6 @@ world3d_internal.h shares (PolyhedronOfPose, CellsOf, BodyReach). It mirrors wor
 // Detection: the static world, planes and spheres
 //----------------------------------------------------------------------------------
 
-bool World3d_IsBlockCell(const Space2d *space, int col, int row)
-{
-    if (col < 0 || row < 0 || col >= space->columns || row >= space->rows)
-    {
-        return true;
-    }
-    int index = (row * space->columns) + col;
-    if (!Cell_IsPresent(space, index))
-    {
-        return true;
-    }
-    const Cell *cell = (const Cell *)((const char *)space->cells.items + ((size_t)index * space->cells.elem_bytes));
-    return (cell->flags & CELL_FLAG_SOLID) != 0;
-}
-
 // Add one contact (body_b < 0 for the static world); dropped when memory runs out.
 static void EmitContact(World3d *w, int body_a, int body_b, Vector3d normal, Vector3d point, float depth, uint64_t key)
 {
@@ -755,33 +740,36 @@ static void CollidePolyhedra(World3d *w, int body_a, int body_b, const Polyhedro
     }
 }
 
-// Body `index` against the block of cell (col, row). A sphere touches its nearest point (or, when its centre is inside,
-// leaves by the nearest open face); a box or hull is collided as a solid against the block (CollidePolyhedra), with
-// only the block's open faces as contact faces. Faces against other blocks are closed (see World3d_IsBlockCell).
-static void CollideBlock(World3d *w, const StaticWorld *world, int index, int col, int row)
+// Body `index` against the footprint wall of absent cell (col, row): a wall column of unlimited height (absent cells are
+// outside the world, as the grid's edge is). It is tested as a column one cell across from the floor to above the body's
+// top, so the body is always beside it and is pushed out sideways, never up onto it. A sphere touches its nearest point
+// (or, when its centre is inside, leaves by the nearest open side); a box or hull is collided as a solid against the
+// column (CollidePolyhedra), whose top, bottom and sides against other footprint walls (or the border) are closed.
+static void CollideFootprintWall(World3d *w, const StaticWorld *world, int index, int col, int row)
 {
     const Body3d *body = &BODIES(w)[index];
     const Space2d *space = world->space;
     const int cell = (row * space->columns) + col;
+    const float top = fmaxf(body->position.z + BodyReach(body) + 1.0f, 1.0f);
     Vector3d min = {world->origin_x + (float)col, world->origin_y + (float)row, 0.0f};
-    Vector3d max = {min.x + 1.0f, min.y + 1.0f, WORLD3D_BLOCK_HEIGHT};
-    // Open faces: the four sides where the neighbour is not a block, and the top (the bottom stands on the floor).
-    bool open_west = !World3d_IsBlockCell(space, col - 1, row);
-    bool open_east = !World3d_IsBlockCell(space, col + 1, row);
-    bool open_south = !World3d_IsBlockCell(space, col, row - 1);
-    bool open_north = !World3d_IsBlockCell(space, col, row + 1);
+    Vector3d max = {min.x + 1.0f, min.y + 1.0f, top};
+    // Open sides: where the neighbour is inside the world (its own wall covers the side otherwise).
+    bool open_west = !World3d_IsFootprintWall(space, col - 1, row);
+    bool open_east = !World3d_IsFootprintWall(space, col + 1, row);
+    bool open_south = !World3d_IsFootprintWall(space, col, row - 1);
+    bool open_north = !World3d_IsFootprintWall(space, col, row + 1);
 
-    // The block as a four-sided prism: its footprint's edges run -y, +x, +y, -x sides in turn (BuildPrism's side
-    // faces 2 .. 5), its bottom stands on the floor (closed) and its top is open. Built once for every piece.
+    // The column as a four-sided prism: its footprint's edges run -y, +x, +y, -x sides in turn (BuildPrism's side
+    // faces 2 .. 5); its bottom stands on the floor and its top is above the body, both closed. Built once for every piece.
     const Vector2d square[4] = {{-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f}};
-    Polyhedron block;
-    bool block_built = false;
+    Polyhedron column;
+    bool column_built = false;
 
     for (int p = 0; p < body->piece_count; p++)
     {
         const Body3dPiecePose pose = Body3d_PiecePose(body, p);
         const uint64_t key = ContactKey3d(KEY_KIND_BLOCK, index, cell, 0) | PieceBits(p, 0);
-        // The piece's nearest point of the block's box: none of it can touch when that is beyond its reach.
+        // The piece's nearest point of the column's box: none of it can touch when that is beyond its reach.
         const Vector3d c = pose.position;
         Vector3d nearest = {ClampFloat(c.x, min.x, max.x), ClampFloat(c.y, min.y, max.y), ClampFloat(c.z, min.z, max.z)};
         Vector3d gap = VectorDiff_3d(c, nearest);
@@ -792,8 +780,7 @@ static void CollideBlock(World3d *w, const StaticWorld *world, int index, int co
         }
         if (pose.shape == BODY3D_SHAPE_SPHERE)
         {
-            unsigned open = (1u << 5) | (open_west ? 1u : 0u) | (open_east ? 2u : 0u) | (open_south ? 4u : 0u) |
-                            (open_north ? 8u : 0u);
+            unsigned open = (open_west ? 1u : 0u) | (open_east ? 2u : 0u) | (open_south ? 4u : 0u) | (open_north ? 8u : 0u);
             const float radius = pose.half_extents.x;
             Vector3d normal;
             float depth;
@@ -813,24 +800,23 @@ static void CollideBlock(World3d *w, const StaticWorld *world, int index, int co
             EmitContact(w, index, -1, normal, nearest, depth, key | FEATURE_SPHERE);
             continue;
         }
-        if (!block_built)
+        if (!column_built)
         {
-            BuildPrism(&block, (Vector3d){(min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f, WORLD3D_BLOCK_HEIGHT * 0.5f},
-                       (Basis3d){{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}, square, 4,
-                       WORLD3D_BLOCK_HEIGHT * 0.5f);
-            block.face_open[0] = false;
-            block.face_open[2] = open_south;
-            block.face_open[3] = open_east;
-            block.face_open[4] = open_north;
-            block.face_open[5] = open_west;
-            block_built = true;
+            BuildPrism(&column, (Vector3d){(min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f, top * 0.5f},
+                       (Basis3d){{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}, square, 4, top * 0.5f);
+            column.face_open[0] = false;
+            column.face_open[1] = false;
+            column.face_open[2] = open_south;
+            column.face_open[3] = open_east;
+            column.face_open[4] = open_north;
+            column.face_open[5] = open_west;
+            column_built = true;
         }
         Polyhedron solid;
         PolyhedronOfPose(&pose, &solid);
-        CollidePolyhedra(w, index, -1, &solid, &block, false, key);
+        CollidePolyhedra(w, index, -1, &solid, &column, false, key);
     }
 }
-
 //----------------------------------------------------------------------------------
 // Matter bodies: collision by their cells
 //----------------------------------------------------------------------------------
@@ -892,8 +878,17 @@ static uint64_t CellPairBits(uint32_t piece_id, uint32_t box_id)
 
 // A collision box of `grid` (the cells of `body`, whose axes are `axes`) placed in the world as a box pose: chunk
 // `chunk`'s box `box`.
+static Body3dPiecePose CellBoxPoseAt(Vector3d position, Quaternion3d orientation, Basis3d axes, const MatterGrid *grid,
+                                     int chunk, const MatterCellBox *box);
 static Body3dPiecePose CellBoxPose(const Body3d *body, Basis3d axes, const MatterGrid *grid, int chunk,
                                    const MatterCellBox *box)
+{
+    return CellBoxPoseAt(body->position, body->orientation, axes, grid, chunk, box);
+}
+// As CellBoxPose, for a grid placed at `position` turned to `orientation` (whose axes are `axes`): a matter body's pose,
+// or the world's own frame for its volume (no turn, at the world-local origin).
+static Body3dPiecePose CellBoxPoseAt(Vector3d position, Quaternion3d orientation, Basis3d axes, const MatterGrid *grid,
+                                     int chunk, const MatterCellBox *box)
 {
     int first[3];
     MatterGrid_ChunkFirstCell(grid, chunk, first);
@@ -905,8 +900,8 @@ static Body3dPiecePose CellBoxPose(const Body3d *body, Basis3d axes, const Matte
     const Vector3d offset = Basis3d_MultiplyVector(axes, local);
     Body3dPiecePose pose = {0};
     pose.shape = BODY3D_SHAPE_BOX;
-    pose.position = VectorSum_3d(body->position, offset);
-    pose.orientation = body->orientation;
+    pose.position = VectorSum_3d(position, offset);
+    pose.orientation = orientation;
     pose.half_extents = (Vector3d){s * 0.5f * (float)(box->hi[0] - box->lo[0] + 1), s * 0.5f * (float)(box->hi[1] - box->lo[1] + 1),
                                    s * 0.5f * (float)(box->hi[2] - box->lo[2] + 1)};
     return pose;
@@ -930,19 +925,60 @@ static void CellBoxPolyhedron(const Body3dPiecePose *pose, uint8_t closed, Polyh
     }
 }
 
-// Piece `pose` of body `other` (bounding radius `reach`; `piece_id` names it in the contact keys) against the cells
-// `grid` of the matter body `matter`: each collision box whose cells the piece's bounding box (in the grid's cells)
-// overlaps, tested as a solid with its inner faces closed (a sphere by its nearest point). Contacts are keyed from
-// `pair`, the pair's key, and keep its body order (body A the lower index).
-static void CollidePieceWithCells(World3d *w, int other, const Body3dPiecePose *pose, float reach, uint32_t piece_id,
-                                  int matter, MatterGrid *grid, uint64_t pair)
+static bool KeepSphereOffClosedFaces(const Polyhedron *solid, uint64_t closed, Vector3d centre, float radius,
+                                     Vector3d point, Vector3d *normal, float *depth);
+// The closed faces of `p` as bits (bit f: face f), the form KeepSphereOffClosedFaces takes.
+static uint64_t ClosedFaceBits(const Polyhedron *p)
 {
-    const Body3d *body = &BODIES(w)[matter];
-    const Basis3d axes = Quaternion_ToBasis(body->orientation);
-    // The piece's centre in the body's axes, then the cells its bounding box covers.
-    const Vector3d from_body = VectorDiff_3d(pose->position, body->position);
-    const Vector3d in_body = Basis3d_TransposeMultiplyVector(axes, from_body);
-    const float local[3] = {in_body.x, in_body.y, in_body.z};
+    uint64_t bits = 0;
+    for (int f = 0; f < p->face_count && f < 64; f++)
+    {
+        bits |= p->face_open[f] ? 0ull : (1ull << f);
+    }
+    return bits;
+}
+
+// The faces of world volume box `box` (chunk `chunk`'s, MatterCellBox order +x, -x, +y, -y, +z, -z) that are closed beyond
+// the cells: its bottom on the floor, and a side against the border or against footprint walls all along it (the walls
+// stand there, so nothing may be pushed out through that side). The cells' own closed bits come with the box.
+static uint8_t VolumeBoxWalls(const MatterGrid *grid, const Space2d *footprint, int chunk, const MatterCellBox *box)
+{
+    int first[3];
+    MatterGrid_ChunkFirstCell(grid, chunk, first);
+    const int lo[3] = {first[0] + box->lo[0], first[1] + box->lo[1], first[2] + box->lo[2]};
+    const int hi[3] = {first[0] + box->hi[0], first[1] + box->hi[1], first[2] + box->hi[2]};
+    uint8_t closed = (lo[2] == 0) ? (uint8_t)(1u << 5) : 0u; // -z: the floor
+    // Each side (+x, -x, +y, -y): the column or row of footprint cells just beyond it.
+    for (int d = 0; d < 4; d++)
+    {
+        const int axis = d / 2;
+        const int layer = (d % 2 == 0) ? hi[axis] + 1 : lo[axis] - 1;
+        const int other = 1 - axis;
+        bool walled = true;
+        for (int i = lo[other]; i <= hi[other] && walled; i++)
+        {
+            walled = (axis == 0) ? World3d_IsFootprintWall(footprint, layer, i) : World3d_IsFootprintWall(footprint, i, layer);
+        }
+        closed |= walled ? (uint8_t)(1u << d) : 0u;
+    }
+    return closed;
+}
+
+// Piece `pose` of body `other` (bounding radius `reach`; `piece_id` names it in the contact keys) against the cells
+// `grid` placed at `position` turned to `orientation` (axes `axes`): each collision box whose cells the piece's bounding
+// box (in the grid's cells) overlaps, tested as a solid with its closed faces closed (a sphere by its nearest point, kept
+// off the closed faces it touches). The contacts come out with `other` as body A and `body_b` as B (-1: the static
+// world), keyed from `pair`. With `footprint` set the grid is the world's volume: each box's faces against the floor,
+// the border and footprint walls are closed too (VolumeBoxWalls), and each contact is keyed by the column the box
+// stands in (a BLOCK touch).
+static void CollidePieceWithGrid(World3d *w, int other, const Body3dPiecePose *pose, float reach, uint32_t piece_id,
+                                 MatterGrid *grid, Vector3d position, Quaternion3d orientation, Basis3d axes, int body_b,
+                                 uint64_t pair, const Space2d *footprint)
+{
+    // The piece's centre in the grid's axes, then the cells its bounding box covers.
+    const Vector3d from_frame = VectorDiff_3d(pose->position, position);
+    const Vector3d in_frame = Basis3d_TransposeMultiplyVector(axes, from_frame);
+    const float local[3] = {in_frame.x, in_frame.y, in_frame.z};
     const float origin[3] = {grid->origin.x, grid->origin.y, grid->origin.z};
     const int dims[3] = {grid->dim_x, grid->dim_y, grid->dim_z};
     const float s = grid->cell_size;
@@ -964,7 +1000,6 @@ static void CollidePieceWithCells(World3d *w, int other, const Body3dPiecePose *
     {
         PolyhedronOfPose(pose, &solid);
     }
-    const int first_contact = w->contacts.count;
     for (int cz = lo[2] >> MATTER_CHUNK_SHIFT; cz <= hi[2] >> MATTER_CHUNK_SHIFT; cz++)
     {
         for (int cy = lo[1] >> MATTER_CHUNK_SHIFT; cy <= hi[1] >> MATTER_CHUNK_SHIFT; cy++)
@@ -989,25 +1024,52 @@ static void CollidePieceWithCells(World3d *w, int other, const Body3dPiecePose *
                     {
                         continue;
                     }
-                    const Body3dPiecePose cell = CellBoxPose(body, axes, grid, chunk, box);
-                    const uint64_t key = pair | CellPairBits(piece_id, CellBoxId(chunk, i));
+                    const Body3dPiecePose cell = CellBoxPoseAt(position, orientation, axes, grid, chunk, box);
+                    uint8_t closed = box->closed;
+                    uint64_t key = pair | CellPairBits(piece_id, CellBoxId(chunk, i));
+                    if (footprint)
+                    {
+                        closed |= VolumeBoxWalls(grid, footprint, chunk, box);
+                        const int column = ((first[1] + box->lo[1]) * footprint->columns) + first[0] + box->lo[0];
+                        key = ContactKey3d(KEY_KIND_BLOCK, other, column, 0) | CellPairBits(piece_id, CellBoxId(chunk, i));
+                    }
                     if (is_sphere)
                     {
                         Vector3d normal, point;
                         float depth;
-                        if (SphereSolidContact(pose, &cell, &normal, &point, &depth))
+                        bool touching = SphereSolidContact(pose, &cell, &normal, &point, &depth);
+                        if (touching && footprint)
                         {
-                            EmitContact(w, other, matter, normal, point, depth, key | FEATURE_SPHERE);
+                            // The world's blocks keep a ball off their closed faces, as a static piece's seams do.
+                            Polyhedron box_faces;
+                            CellBoxPolyhedron(&cell, closed, &box_faces);
+                            touching = KeepSphereOffClosedFaces(&box_faces, ClosedFaceBits(&box_faces), pose->position,
+                                                                pose->half_extents.x, point, &normal, &depth);
+                        }
+                        if (touching)
+                        {
+                            EmitContact(w, other, body_b, normal, point, depth, key | FEATURE_SPHERE);
                         }
                         continue;
                     }
                     Polyhedron cell_solid;
-                    CellBoxPolyhedron(&cell, box->closed, &cell_solid);
-                    CollidePolyhedra(w, other, matter, &solid, &cell_solid, true, key);
+                    CellBoxPolyhedron(&cell, closed, &cell_solid);
+                    CollidePolyhedra(w, other, body_b, &solid, &cell_solid, true, key);
                 }
             }
         }
     }
+}
+
+// Piece `pose` of body `other` against the cells `grid` of the matter body `matter` (CollidePieceWithGrid at the matter
+// body's pose). Contacts are keyed from `pair`, the pair's key, and keep its body order (body A the lower index).
+static void CollidePieceWithCells(World3d *w, int other, const Body3dPiecePose *pose, float reach, uint32_t piece_id,
+                                  int matter, MatterGrid *grid, uint64_t pair)
+{
+    const Body3d *body = &BODIES(w)[matter];
+    const int first_contact = w->contacts.count;
+    CollidePieceWithGrid(w, other, pose, reach, piece_id, grid, body->position, body->orientation,
+                         Quaternion_ToBasis(body->orientation), matter, pair, NULL);
     // The contacts came out with the other body as A (the normal from the matter toward it); when the matter body is
     // the lower index it is the pair's A, so they are turned round.
     if (matter < other)
@@ -1021,7 +1083,6 @@ static void CollidePieceWithCells(World3d *w, int other, const Body3dPiecePose *
         }
     }
 }
-
 // SAMPLED SURFACE CELLS (two matter bodies). The body with fewer cells, the SAMPLER, is tested cell by cell against the
 // other's grid (the TARGET) with direct lookups instead of box-against-box tests: each cell on its surface (a cell of one
 // of its collision boxes on a face the box leaves open) is a ball of half a cell at the cell's centre. Its centre is put
@@ -1351,52 +1412,49 @@ static void CollidePlaneOf(World3d *w, int index, MatterGrid *cells, Vector3d n,
     }
 }
 
-// The grid cells (columns col_min .. col_max, rows row_min .. row_max, clipped to the grid) under `body`'s bounding sphere,
-// when it reaches down into the blocks' height; false when it is wholly above them. The one range CollideStatic tests the
-// blocks over and StaticWorldKey hashes.
-static bool BlockRange(const StaticWorld *world, const Body3d *body, int *col_min, int *col_max, int *row_min, int *row_max)
+// The grid cells (columns col_min .. col_max, rows row_min .. row_max, clipped to the grid) under `body`'s bounding
+// sphere: the footprint walls CollideStatic tests and StaticWorldKey hashes. Footprint walls have no top, so the range
+// does not depend on the body's height.
+static void FootprintRange(const StaticWorld *world, const Body3d *body, int *col_min, int *col_max, int *row_min,
+                           int *row_max)
 {
     const Space2d *space = world->space;
     const float reach = BodyReach(body);
-    if (body->position.z - reach >= WORLD3D_BLOCK_HEIGHT)
-    {
-        return false;
-    }
-    *col_min = (int)floorf(body->position.x - reach - world->origin_x);
-    *col_max = (int)floorf(body->position.x + reach - world->origin_x);
-    *row_min = (int)floorf(body->position.y - reach - world->origin_y);
-    *row_max = (int)floorf(body->position.y + reach - world->origin_y);
-    *col_min = *col_min < 0 ? 0 : *col_min;
-    *row_min = *row_min < 0 ? 0 : *row_min;
-    *col_max = *col_max >= space->columns ? space->columns - 1 : *col_max;
-    *row_max = *row_max >= space->rows ? space->rows - 1 : *row_max;
-    return true;
+    *col_min = ClampInt((int)floorf(body->position.x - reach - world->origin_x), 0, space->columns - 1);
+    *col_max = ClampInt((int)floorf(body->position.x + reach - world->origin_x), 0, space->columns - 1);
+    *row_min = ClampInt((int)floorf(body->position.y - reach - world->origin_y), 0, space->rows - 1);
+    *row_max = ClampInt((int)floorf(body->position.y + reach - world->origin_y), 0, space->rows - 1);
 }
 // A hash (FNV-1a) of everything about the static world that body `body`'s static contacts depend on besides its own
-// pose and shape: the grid's corner and size (the walls) and which cells of the BlockRange under it are blocks. While it
-// is unchanged, a resting body's contacts with the static world are the same as last step's (see DetectStatic).
+// pose and shape: the grid's corner and size (the walls), which cells of the FootprintRange under it are footprint walls,
+// and the volume's cells (its revision and size). While it is unchanged, a resting body's contacts with the static world
+// are the same as last step's (see DetectStatic).
 uint64_t StaticWorldKey(const StaticWorld *world, const Body3d *body)
 {
     uint64_t h = Hash_Fnv1a64(HASH_FNV1A64_SEED, &world->origin_x, sizeof(world->origin_x));
     h = Hash_Fnv1a64(h, &world->origin_y, sizeof(world->origin_y));
     h = Hash_Fnv1a64(h, &world->space->columns, sizeof(world->space->columns));
     h = Hash_Fnv1a64(h, &world->space->rows, sizeof(world->space->rows));
-    int col_min, col_max, row_min, row_max;
-    if (BlockRange(world, body, &col_min, &col_max, &row_min, &row_max))
+    if (world->volume)
     {
-        for (int row = row_min; row <= row_max; row++)
+        const unsigned int volume_key[2] = {world->volume->revision, (unsigned int)world->volume->dim_z};
+        h = Hash_Fnv1a64(h, volume_key, sizeof volume_key);
+    }
+    int col_min, col_max, row_min, row_max;
+    FootprintRange(world, body, &col_min, &col_max, &row_min, &row_max);
+    for (int row = row_min; row <= row_max; row++)
+    {
+        for (int col = col_min; col <= col_max; col++)
         {
-            for (int col = col_min; col <= col_max; col++)
-            {
-                const unsigned char block = World3d_IsBlockCell(world->space, col, row) ? 2u : 1u;
-                h = Hash_Fnv1a64(h, &block, sizeof(block));
-            }
+            const unsigned char wall = World3d_IsFootprintWall(world->space, col, row) ? 2u : 1u;
+            h = Hash_Fnv1a64(h, &wall, sizeof(wall));
         }
     }
     return h;
 }
-// Body `index` against the static world: the floor, the four border walls, and the blocks its bounds overlap. A matter
-// body meets the floor and walls by its cells, and the blocks by its pieces.
+// Body `index` against the static world: the floor, the four border walls, the footprint walls of absent cells its
+// bounds overlap, and the volume's cells. A matter body meets the floor and walls by its cells, and the footprint walls
+// and the volume by its pieces.
 void CollideStatic(World3d *w, const StaticWorld *world, int index)
 {
     const Body3d *body = &BODIES(w)[index];
@@ -1408,9 +1466,9 @@ void CollideStatic(World3d *w, const StaticWorld *world, int index)
     MatterGrid *cells = CellsOf(body);
 
     CollidePlaneOf(w, index, cells, (Vector3d){0.0f, 0.0f, 1.0f}, 0.0f, KEY_KIND_FLOOR, 0);
-    // The walls and blocks are the world's container, a WALL with the default mask, as in 2D (world2d_contacts.c): a body
-    // meets them only when its mask holds WALL and its roles are in the container's mask. The floor is the ground, which
-    // every body stands on.
+    // The walls and the volume are the world's container, a WALL with the default mask, as in 2D (world2d_contacts.c): a
+    // body meets them only when its mask holds WALL and its roles are in the container's mask. The floor is the ground,
+    // which every body stands on.
     if (!(body->flags.collision_role_mask & ENTITY_ROLE_WALL) || !(ENTITY_DEFAULT_COLLISION_ROLE_MASK & body->flags.roles))
     {
         return;
@@ -1420,24 +1478,34 @@ void CollideStatic(World3d *w, const StaticWorld *world, int index)
     CollidePlaneOf(w, index, cells, (Vector3d){0.0f, 1.0f, 0.0f}, y0, KEY_KIND_WALL, 2);
     CollidePlaneOf(w, index, cells, (Vector3d){0.0f, -1.0f, 0.0f}, -y1, KEY_KIND_WALL, 3);
 
-    // Blocks: the cells under the body's bounding sphere, when it reaches down into the blocks' height.
+    // Footprint walls: the absent cells under the body's bounding sphere.
     int col_min, col_max, row_min, row_max;
-    if (!BlockRange(world, body, &col_min, &col_max, &row_min, &row_max))
-    {
-        return;
-    }
+    FootprintRange(world, body, &col_min, &col_max, &row_min, &row_max);
     for (int row = row_min; row <= row_max; row++)
     {
         for (int col = col_min; col <= col_max; col++)
         {
-            if (World3d_IsBlockCell(space, col, row))
+            if (World3d_IsFootprintWall(space, col, row))
             {
-                CollideBlock(w, world, index, col, row);
+                CollideFootprintWall(w, world, index, col, row);
             }
         }
     }
-}
 
+    // The volume: each piece against the collision boxes of the cells under it (the world's own frame: no turn, at the
+    // world-local origin, the grid's corner in its origin).
+    if (!world->volume || world->volume->solid_count == 0)
+    {
+        return;
+    }
+    const Basis3d identity = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    for (int p = 0; p < body->piece_count; p++)
+    {
+        const Body3dPiecePose pose = Body3d_PiecePose(body, p);
+        CollidePieceWithGrid(w, index, &pose, Body3d_PieceRadius(&body->pieces[p]), (uint32_t)p, world->volume,
+                             ZERO_VECTOR_3D, IDENTITY_QUATERNION, identity, -1, 0, space);
+    }
+}
 // The point of segment a-b nearest to `p`.
 static Vector3d NearestOnSegment(Vector3d p, Vector3d a, Vector3d b)
 {

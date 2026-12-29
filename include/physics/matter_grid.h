@@ -193,6 +193,11 @@ static inline bool MatterGrid_IsSolid(const MatterGrid *grid, int x, int y, int 
 // A new grid of dim_x * dim_y * dim_z empty cells of size `cell_size` with `origin` as above. MATTER_NO_GRID for a size
 // outside the range, a dimension below 1, more than MATTER_MAX_CELLS cells, a non-finite origin or no memory.
 MatterGridId MatterGrid_Create(int dim_x, int dim_y, int dim_z, float cell_size, Vector3d origin);
+// As MatterGrid_Create with max_cells in place of MATTER_MAX_CELLS, for a grid that the whole-grid passes (islands,
+// breaking, mass, hull, box fitting) are never run on, such as a 3D world's volume (world/world3d.h), whose cost is its
+// chunks rather than its box.
+MatterGridId MatterGrid_CreateWithLimit(int dim_x, int dim_y, int dim_z, float cell_size, Vector3d origin,
+                                        long long max_cells);
 // The grid `id` names, or NULL for MATTER_NO_GRID or an id that is not in use. Valid until the grid is released or the
 // next collection (a held id stays valid).
 MatterGrid *MatterGrid_Get(MatterGridId id);
