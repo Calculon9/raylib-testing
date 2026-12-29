@@ -53,7 +53,7 @@ This engine sits between the first and last rows: a real grid, one layer deep, w
 ### Estimated
 - A 512 x 512 x 64 world is 32 x 32 x 4 = 4,096 chunk records; with their caches about 0.5 MB.
 - A level is mostly air with solid ground and walls, so most chunks are EMPTY or UNIFORM. 1,000 MIXED chunks (rough
-  terrain, rubble) are about 2 MB.
+  terrain, rubble) are about 2 MB at today's 4 bits per cell, 4 MB at 8 bits.
 
 ### What does not fit yet
 1. **Cell limit.** `MATTER_MAX_CELLS` is 2,097,152 (128^3); 512 x 512 x 64 is 16.7 M cells. The limit exists for the
@@ -79,8 +79,13 @@ This engine sits between the first and last rows: a real grid, one layer deep, w
 - `World3d` owns a matter grid (not a component): one cell per world-local unit, its cell (0, 0, 0) at the grid origin,
   sized columns x rows x layers. Its own limit replaces `MATTER_MAX_CELLS` for it (for example 512 per side, as the 2D
   grid's `MAX_WORLD_GRID_DIMENSION`), and the whole-grid break and body passes are never called on it.
-- Materials map to tiles: a cell's material is an index into a per-world table of up to 15 tile types (colour, texture,
-  behaviour flags). The 2D tile catalogue stays the source of the tile definitions.
+- Materials map to tiles: a cell's material is an index into a per-world table of up to 255 tile types (colour, texture,
+  SOLID and WALKABLE). The 2D tile catalogue stays the source of the tile definitions. Hazards are not a cell property
+  in 3D worlds: they belong to fluids (section 6).
+- Cells take 8 bits (decided, section 8). The matter grid moves to one 8-bit format for every grid, matter bodies
+  included, rather than keeping a 4-bit and an 8-bit form: one code path, at the cost of doubling a MIXED chunk to 4 KB.
+  Measure: the matter bench's counts unchanged and its timings within the usual run-to-run spread, and the memory of the
+  frame test's largest block (129 x 129 x 65) noted before and after.
 - The 2D grid stays the world's footprint: placement, nesting, extents, the floor's shape and the CELL view's 2D fields.
 ### 5.2 Physics
 - `CollideStatic` tests a body's pieces against the volume's chunk boxes under it, the same test matter bodies use now
@@ -89,6 +94,10 @@ This engine sits between the first and last rows: a real grid, one layer deep, w
 - `StaticWorldKey` hashes the revisions of the chunks under a body instead of its block pattern, so contact reuse holds
   while those chunks are unchanged.
 - `World3d_RayCastStatic` uses `MatterGrid_RayCast` for the volume.
+- Absent cells (decided, section 8) are outside the world: the border walls follow the footprint, so an absent cell is
+  a wall column of unlimited height, as the grid's edge is, not a block 1 unit tall. This matches 2D worlds, where an
+  absent cell is a solid wall, and keeps the floor whole (nothing falls out of a world). A hole in a floor is made by
+  leaving volume cells empty above a lower floor, not by removing the footprint.
 - Static bodies' seams (`world3d_seams.c`) can also close faces against volume cells later (a static panel standing on
   painted ground).
 ### 5.3 Drawing
@@ -103,9 +112,12 @@ This engine sits between the first and last rows: a real grid, one layer deep, w
 - The CELL view shows the picked cell's layer and material.
 ### 5.5 Saving and migration
 - New: the volume's cells, run-length encoded as matter's are, in the 3D world's record. A scene format change.
-- Migration: an older scene's solid and absent cells become layer 0 of the volume, which is exactly the blocks they made
-  before, so existing scenes load and behave the same (the self-check's save, load, save must still match, and the solver
-  test's block sections must give the same output).
+- Migration: an older scene's solid cells become layer 0 of the volume, which is exactly the blocks they made before, so
+  those scenes load and behave the same (the self-check's save, load, save must still match, and the solver test's
+  solid-block sections must give the same output).
+- One deliberate change: an absent cell was an invisible block 1 unit tall that a body could stand on; it becomes a wall
+  of unlimited height (5.2). A scene with absent cells in a 3D world changes there, and the solver test's absent-cell
+  results change with it.
 ### 5.6 Later: a destructible world
 Breaking volume cells reuses the matter break, with island checks over the box around the break only. Cells still
 joined to the ground stay; a group cut off falls as a matter body. Not part of the first stage.
@@ -126,13 +138,18 @@ The reactor design this supports (from the planning discussion):
   fluid pours off ledges.
 - **Depth.** Buoyancy, drag and drowning read the fluid in the cells a body occupies; a breath timer on the body counts
   down while its head is below the surface.
+- **Hazards.** A fluid type carries what it does to what it touches (corrosive, hot, toxic: damage per second at full
+  contact, by damage type). A body in spilled fluid, or hit by a jet, takes it. This replaces the cell HAZARDOUS flag in
+  3D worlds; the 2D cell flag is left as it is for 2D worlds (it has no effect anywhere today).
 - **Without the volume.** If the world stays a floor grid, the same store works one layer deep: puddles on the floor and
   block tops only, and no flooding above floor level.
 ## 7. Plan
 Each stage works on its own and is verified before the next.
+0. **8-bit cells.** Every matter grid moves to one byte per cell (5.1). Measure: the matter bench's counts unchanged,
+   its timings within the run-to-run spread, the frame test's picks ok, and matter saves loading unchanged.
 1. **World volume, non-destructible, behaving as the blocks do.** The grid owned by World3d, its limit, collision, ray
-   casts, static key, drawing with culling, saving and the migration from blocks. Measure: identical solver test output
-   for the block sections, the self-check on the user's scene, the matter bench unchanged.
+   casts, static key, drawing with culling, absent cells as footprint walls, saving and the migration from blocks.
+   Measure: identical solver test output for the solid-block sections, the self-check on the user's scene, the matter bench unchanged.
 2. **Editing.** The 3D cell paint tool, growth with the 2D grid and with layers, the CELL view's layer and material.
 3. **Reactor contents and pressure.** Fluid types (`fluids/*.json`), the FLUID component, mass and centre of mass, the
    pressure state, saving and a COMP card.
@@ -140,8 +157,9 @@ Each stage works on its own and is verified before the next.
 5. **Spills in the volume.** The fluid chunk store, falling and spreading, sleeping chunks, drawing of the fluid surface.
 6. **Damage, buoyancy and drowning.** A fluid damage source, depth queries, the breath timer.
 7. **Later.** Temperature and reactions, pipes and valves between containers, a destructible world volume.
-## 8. Open questions
-- Should the volume's cells keep the 2D cell flags (walkable, hazardous) per material, or move hazard to the fluids?
-- Is 15 materials per world enough, or should the volume use 8 bits per cell (4 KB per MIXED chunk)?
-- Should absent 2D cells stay solid to 3D bodies (today's rule) or become holes in the floor once the volume carries
-  the solid cells?
+## 8. Decisions
+- **Hazards go to fluids.** Volume materials carry their look, SOLID and WALKABLE; hazard is a fluid property (section 6).
+- **Cells take 8 bits.** Up to 255 materials per grid, one 8-bit format for every matter grid (5.1).
+- **Absent cells are outside the world.** Wall columns of unlimited height along the footprint, not 1-unit blocks and not
+  holes in the floor (5.2). Chosen because it matches the 2D rule and the grid's edge, never lets a body fall out of the
+  world, and leaves holes to be made with the volume itself.
