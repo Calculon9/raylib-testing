@@ -121,6 +121,46 @@ float FluidSystem_Breath(EntityId id)
     return b ? b->breath : FLUID_BREATH_SECONDS;
 }
 
+// The world-local box round body `body` as it stands (its bounds' corners turned and moved).
+static void BodyBox(const Body3d *body, Vector3d *out_low, Vector3d *out_high)
+{
+    Vector3d corners[8];
+    Body3d_BoundsCorners(body, corners);
+    *out_low = corners[0];
+    *out_high = corners[0];
+    for (int k = 1; k < 8; k++)
+    {
+        *out_low = VectorMin_3d(*out_low, corners[k]);
+        *out_high = VectorMax_3d(*out_high, corners[k]);
+    }
+}
+
+// Let `dt` of flow through body `index`'s pipe (its FLUID `fluid` of `type`) to the container it names, when that is a
+// FLUID body of the same world. Each end is the container's bottom, its inner height the height of its bounds.
+static void FlowThroughPipe(World3d *world, int index, FluidComponent *fluid, const FluidType *type, float dt)
+{
+    if (fluid->pipe_area <= 0.0f || fluid->valve <= 0.0f || fluid->pipe_to == INVALID_ENTITY_ID)
+    {
+        return;
+    }
+    FluidComponent *other = EntityRegistry_GetFluid(fluid->pipe_to);
+    const FluidType *other_type = other ? FluidCatalogue_Get(other->fluid_type) : NULL;
+    const Body3d *other_body = NULL;
+    for (int i = 0; other_type && i < World3d_BodyCount(world); i++)
+    {
+        other_body = (World3d_Bodies(world)[i].id == fluid->pipe_to) ? &World3d_Bodies(world)[i] : other_body;
+    }
+    if (!other_body)
+    {
+        return; // No such container here (gone, or in another world): nothing flows
+    }
+    Vector3d low, high, other_low, other_high;
+    BodyBox(&World3d_Bodies(world)[index], &low, &high);
+    BodyBox(other_body, &other_low, &other_high);
+    FluidPipeEnd a = {fluid, type->density, low.z, high.z - low.z};
+    FluidPipeEnd b = {other, other_type->density, other_low.z, other_high.z - other_low.z};
+    FluidComponent_PipeFlow(&a, &b, -World3d_Gravity(world).z, fluid->pipe_area * fluid->valve, dt);
+}
 // What the world's spilt liquid does to body `index` over `dt`: it floats it (rho V g up at the liquid's centre, for the
 // part of its bounds under), slows it (drag by the share under and the fluid's viscosity), hurts it by the fluid's hazard
 // (by that share), and, when its head is under, uses its breath, then drowns it. A sleeping body that would not float
@@ -133,14 +173,8 @@ static void ImmerseBody(World3d *world, int index, float pull, float dt)
     {
         return; // Static and unhurt: nothing to do (and a large static floor would be costly to measure)
     }
-    Vector3d corners[8];
-    Body3d_BoundsCorners(body, corners);
-    Vector3d low = corners[0], high = corners[0];
-    for (int k = 1; k < 8; k++)
-    {
-        low = VectorMin_3d(low, corners[k]);
-        high = VectorMax_3d(high, corners[k]);
-    }
+    Vector3d low, high;
+    BodyBox(body, &low, &high);
     const FluidSpillSubmersion under = FluidSpill_Submerged(world, low, high);
     const FluidType *type = (under.volume > 0.0f) ? FluidCatalogue_Get(under.fluid_type) : NULL;
     if (type)
@@ -522,6 +556,10 @@ void FluidSystem_UpdateWorld3d(World3d *world, float dt)
         if (grid && dt > 0.0f)
         {
             LeakContainer(world, i, fluid, type, matter->grid, grid, dt);
+        }
+        if (type && dt > 0.0f)
+        {
+            FlowThroughPipe(world, i, fluid, type, dt); // To the container its pipe leads to
         }
         const float mass = type ? FluidComponent_LiquidMass(fluid, type->density) : 0.0f;
         if (body->contents_mass != mass)

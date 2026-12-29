@@ -1,6 +1,7 @@
 #ifndef FLUID_COMPONENT_H
 #define FLUID_COMPONENT_H
 #include <stdbool.h>
+#include "entities/entity_id.h" // EntityId (a pipe's other end)
 /**********************************************************************************************
  *
  * FLUID COMPONENT
@@ -41,6 +42,11 @@ typedef struct FluidComponent
     float gas_amount;    // The headspace's gas (mol), >= 0
     float temperature;   // Of the contents (K), > 0
     float burst_pressure; // kPa: above it the container bursts (FluidSystem); 0 never
+    // A pipe from this container's bottom to another's (FluidSystem): the other FLUID body, the pipe's bore and how far
+    // its valve is open. One pipe leaves a container; any number may arrive at one.
+    EntityId pipe_to;    // The other container (INVALID_ENTITY_ID: no pipe)
+    float pipe_area;     // m^2, 0 .. FLUID_MAX_PIPE_AREA (0: no pipe)
+    float valve;         // 0 (shut) .. 1 (open): the share of the bore that flows
 } FluidComponent;
 // Configurable contents supplied by a prefab, the scene loader or the COMP card's defaults.
 typedef struct FluidComponentParams
@@ -51,9 +57,13 @@ typedef struct FluidComponentParams
     float gas_amount;
     float temperature;
     float burst_pressure;
+    EntityId pipe_to;
+    float pipe_area;
+    float valve;
 } FluidComponentParams;
 // The contents a new component starts with: the catalogue's first fluid, FLUID_DEFAULT_LIQUID of FLUID_DEFAULT_CAPACITY,
-// the headspace at FLUID_ATMOSPHERE and FLUID_DEFAULT_TEMPERATURE, and no burst pressure (it never bursts).
+// the headspace at FLUID_ATMOSPHERE and FLUID_DEFAULT_TEMPERATURE, no burst pressure (it never bursts) and no pipe (its
+// valve open).
 FluidComponentParams FluidComponent_DefaultParams(void);
 // Initialise contents from params. False when a value is not finite or is out of range (see the limits above; the liquid
 // must fit the capacity and the fluid type must be >= 0).
@@ -105,4 +115,22 @@ FluidOutflow FluidComponent_Leak(FluidComponent *component, float density, float
 void FluidComponent_Exchange(FluidComponent *component, float density, float specific_heat, float heat, float dt);
 // Whether the contents are past the container's burst pressure (never when that is 0).
 bool FluidComponent_PastBurst(const FluidComponent *component);
+
+// PIPES. A pipe joins two containers' bottoms. At each end the pressure is the headspace's plus the liquid above the
+// end (rho g depth, the depth taken as the liquid's share of the container's inner height), and the pipe's own column
+// adds rho g times the drop from the higher end. What is at the end with the higher pressure flows to the other: its
+// liquid, or (when it holds none) its gas, by the orifice rule through the open bore (pipe_area x valve). A step never
+// carries past the balance (it is scaled back to where the two ends' pressures meet), so the two settle level.
+#define FLUID_MAX_PIPE_AREA 100.0f // m^2
+// One end of a pipe: the contents there, its liquid's density, the end's height and the container's inner height.
+typedef struct FluidPipeEnd
+{
+    FluidComponent *contents;
+    float density;
+    float end;    // World-local height of the pipe's end (the container's bottom)
+    float height; // The container's inner height (the liquid's surface is end + height x liquid / capacity)
+} FluidPipeEnd;
+// Let `dt` seconds of flow through a pipe of open bore `area` (m^2) between `a` and `b` under a pull of `gravity`.
+// Returns the liquid volume moved from a to b (m^3; negative from b to a; 0 when gas moved or nothing did).
+float FluidComponent_PipeFlow(FluidPipeEnd *a, FluidPipeEnd *b, float gravity, float area, float dt);
 #endif

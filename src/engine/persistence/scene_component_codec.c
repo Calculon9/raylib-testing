@@ -50,7 +50,7 @@ _Static_assert(sizeof(SunComponent) == 16, "SunComponent changed: update the sce
 _Static_assert(sizeof(MeshComponent) == 56, "MeshComponent changed: update the scene codec");
 _Static_assert(sizeof(MatterComponent) == 672, "MatterComponent changed: update the scene codec");
 _Static_assert(sizeof(MotorComponent) == 8, "MotorComponent changed: update the scene codec");
-_Static_assert(sizeof(FluidComponent) == 24, "FluidComponent changed: update the scene codec");
+_Static_assert(sizeof(FluidComponent) == 36, "FluidComponent changed: update the scene codec");
 
 // Outcome of parsing one component object.
 typedef enum SceneParseResult
@@ -1325,7 +1325,22 @@ static void Scene_WriteFluid(SceneWriteCtx *ctx, const void *data)
         SceneWrite_Printf(ctx, ",\"burst\":");
         SceneWrite_Float(ctx, fluid->burst_pressure);
     }
+    if (fluid->pipe_area > 0.0f) // Only a container with a pipe says where it leads (by sid), its bore and its valve
+    {
+        SceneWrite_Printf(ctx, ",\"pipe_to\":%d,\"pipe_area\":", SceneSid_Of(ctx, fluid->pipe_to));
+        SceneWrite_Float(ctx, fluid->pipe_area);
+        SceneWrite_Printf(ctx, ",\"valve\":");
+        SceneWrite_Float(ctx, fluid->valve);
+    }
     SceneWrite_Printf(ctx, "}");
+}
+// Remap a container's pipe (a saved sid) to the live id of the container it leads to (none: no pipe).
+static bool Scene_BindFluid(SceneLoadCtx *ctx, SceneComponentSet *set, EntityComponent *component)
+{
+    (void)set;
+    const EntityId saved = component->data.fluid.pipe_to;
+    component->data.fluid.pipe_to = (saved > 0) ? SceneRemap(ctx, saved) : INVALID_ENTITY_ID;
+    return true;
 }
 // Parse a container's contents. A missing amount takes the new component's default; a fluid this build does not know
 // reads as the first fluid, with a warning; values out of range drop the component (the warning comes from the caller).
@@ -1345,6 +1360,11 @@ static SceneParseResult Scene_ParseFluid(SceneLoadCtx *ctx, const cJSON *json, S
     SCENE_REQUIRE(SceneJson_Float(json, "gas", &params.gas_amount, params.gas_amount));
     SCENE_REQUIRE(SceneJson_Float(json, "temperature", &params.temperature, params.temperature));
     SCENE_REQUIRE(SceneJson_Float(json, "burst", &params.burst_pressure, params.burst_pressure)); // Absent: never bursts
+    int pipe_to = 0; // A saved sid (0: none), made the live id by Scene_BindFluid
+    SCENE_REQUIRE(SceneJson_Int(json, "pipe_to", &pipe_to, 0, 0, SCENE_MAX_SID));
+    SCENE_REQUIRE(SceneJson_Float(json, "pipe_area", &params.pipe_area, params.pipe_area));
+    SCENE_REQUIRE(SceneJson_Float(json, "valve", &params.valve, params.valve));
+    params.pipe_to = (EntityId)pipe_to;
     return FluidComponent_Initialise(&out->data.fluid, &params) ? SCENE_PARSE_OK : SCENE_PARSE_DROP;
 }
 
@@ -1373,7 +1393,7 @@ static const SceneComponentCodec s_codecs[] = {
     [ENTITY_COMPONENT_SUN] = {"sun", Scene_WriteSun, Scene_ParseSun, NULL},
     [ENTITY_COMPONENT_MATTER] = {"matter", Scene_WriteMatter, Scene_ParseMatter, Scene_BindMatter},
     [ENTITY_COMPONENT_MOTOR] = {"motor", Scene_WriteMotor, Scene_ParseMotor, NULL},
-    [ENTITY_COMPONENT_FLUID] = {"fluid", Scene_WriteFluid, Scene_ParseFluid, NULL},
+    [ENTITY_COMPONENT_FLUID] = {"fluid", Scene_WriteFluid, Scene_ParseFluid, Scene_BindFluid},
 };
 // Every component type needs a row (a new type added to the enum fails the build here until it has one).
 _Static_assert(sizeof(s_codecs) / sizeof(s_codecs[0]) == ENTITY_COMPONENT_MAX + 1,

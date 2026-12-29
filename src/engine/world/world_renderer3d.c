@@ -1310,6 +1310,44 @@ static void DrawSpillCell3d(void *context, int x, int y, int z, float fill, int 
     const float high[3] = {low[0] + 1.0f, low[1] + 1.0f, low[2] + level};
     DrawLitBox3d(low, high, type->colour, faces);
 }
+// The foot of body `body`: below its centre, at the bottom of its bounds as it stands (a pipe's end).
+static Vector3d BodyFoot3d(const Body3d *body)
+{
+    Vector3d corners[8];
+    Body3d_BoundsCorners(body, corners);
+    float low = corners[0].z;
+    for (int k = 1; k < 8; k++)
+    {
+        low = fminf(low, corners[k].z);
+    }
+    return (Vector3d){body->position.x, body->position.y, low};
+}
+// The pipes between a 3D world's containers (a FLUID's pipe_to, entities/fluid.h): a line from foot to foot, in the
+// liquid's colour while its valve is open, grey when shut. Unlit; no shadow.
+static void DrawPipes3d(const World3d *world)
+{
+    if (Gfx3d_InShadowPass())
+    {
+        return;
+    }
+    for (int i = 0; i < World3d_BodyCount(world); i++)
+    {
+        const Body3d *body = &World3d_Bodies(world)[i];
+        const FluidComponent *fluid = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetFluid(body->id) : NULL;
+        World3d *other_world = NULL;
+        const Body3d *other = (fluid && fluid->pipe_area > 0.0f && fluid->pipe_to != INVALID_ENTITY_ID)
+                                  ? World3d_GetBody(fluid->pipe_to, &other_world)
+                                  : NULL;
+        if (!other || other_world != world)
+        {
+            continue;
+        }
+        const FluidType *type = FluidCatalogue_Get(fluid->fluid_type);
+        ColourRgba colour = (fluid->valve > 0.0f && type) ? type->colour : (ColourRgba){128, 128, 128, 255};
+        colour.a = 255;
+        Gfx3d_DrawLine(BodyFoot3d(body), BodyFoot3d(other), 4.0f, colour);
+    }
+}
 // The liquid spilt in a 3D world (world/fluid_spill.h), lit by `light`, after the bodies (it is see-through). No shadow.
 static void DrawSpills3d(const World3d *world, const SceneLight *light)
 {
@@ -1448,6 +1486,7 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
     }
     DrawMatterParticles3d(world3d->matter, light); // After the bodies, in the world's own lighting
     DrawSpills3d(world3d, light);                  // Its spilt liquid, see-through, after the bodies too
+    DrawPipes3d(world3d);                          // The pipes between its containers
 }
 
 // ---- Object gizmos (the toolbar's axes, hull, AABB and collision toggles, entity_gizmos.h) ---------------------------

@@ -524,6 +524,9 @@
                     <TextField id="sm_fluid_temperature" label="Temperature" type="float" io="safe" unit="K" />
                     <TextField id="sm_fluid_pressure" label="Pressure" type="float" io="safe" unit="kPa" />
                     <TextField id="sm_fluid_burst" label="Burst" type="float" io="safe" unit="kPa" />
+                    <TextField id="sm_fluid_pipe_to" label="Pipe to" type="integer" io="safe" />
+                    <TextField id="sm_fluid_pipe_area" label="Pipe area" type="float" io="safe" unit="m2" />
+                    <TextField id="sm_fluid_valve" label="Valve" type="float" io="safe" />
                     <TextField id="sm_fluid_mass" label="Mass" type="float" io="readonly" unit="t" />
                     <Textbox id="comp_note_fluid" io="readonly" surface="transparent" enabled="false" />
                 </Container>

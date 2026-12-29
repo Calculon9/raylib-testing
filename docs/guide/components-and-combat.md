@@ -149,3 +149,5 @@ The COMP view has no SPRITE card, so a textured projectile shows the same cards 
 **In the liquid.** Bodies in a spill float, are slowed and take the fluid's `damage_per_second` (an optional fluid key, by the share of the body under); jets hurt what they hit; bodies with health hold their breath (`FluidSystem_Breath`) and then drown. See `fluid_system.h`. The bench's `buoyancy check` covers it.
 
 **Heat and bursting.** Contents warm or cool towards 293.15 K through the walls; a fluid's optional `heat` (kW/m^3) warms them, its `specific_heat` (kJ/(t K), default 4180) sets how fast. A FLUID's optional `"burst"` pressure (kPa) bursts a matter container with a blast once past it. See `FluidComponent_Exchange` in `entities/fluid.h`.
+
+**Pipes.** A FLUID's optional `pipe_to` (an entity id; saved as a sid), `pipe_area` (m^2) and `valve` (0 .. 1) join its bottom to another container's: liquid (or gas) flows from the end with the higher pressure until they balance (`FluidComponent_PipeFlow`). Drawn as a line between the two.

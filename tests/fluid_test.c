@@ -120,6 +120,49 @@ int main(void)
     bad.burst_pressure = -1.0f;
     Check(!FluidComponent_Initialise(&fluid, &bad), "a negative burst pressure is refused");
 
+    // Pipes: two sealed cubic metre tanks side by side, joined at their bottoms. Liquid runs from the fuller one until
+    // the two bottoms' pressures meet (each headspace's plus its liquid's weight), keeping every drop and never passing
+    // the balance; gas alone evens the pressures out keeping every mole; a shut valve passes nothing.
+    printf("Pipes:\n");
+    FluidComponent full_tank = fluid, low_tank = fluid;
+    full_tank.liquid_volume = 0.8f;
+    low_tank.liquid_volume = 0.2f;
+    full_tank.gas_amount = FluidComponent_GasForPressure(&full_tank, FLUID_ATMOSPHERE);
+    low_tank.gas_amount = FluidComponent_GasForPressure(&low_tank, FLUID_ATMOSPHERE);
+    FluidPipeEnd end_a = {&full_tank, 1.0f, 0.0f, 1.0f}, end_b = {&low_tank, 1.0f, 0.0f, 1.0f};
+    float moved = 0.0f;
+    bool one_way = true;
+    for (int i = 0; i < 2000; i++)
+    {
+        const float step = FluidComponent_PipeFlow(&end_a, &end_b, g, 0.01f, 0.01f);
+        one_way = one_way && step >= 0.0f;
+        moved += step;
+    }
+    const float bottom_a = FluidComponent_Pressure(&full_tank) + g * full_tank.liquid_volume;
+    const float bottom_b = FluidComponent_Pressure(&low_tank) + g * low_tank.liquid_volume;
+    printf("  (moved %.4f m3, one way %d, bottoms %.3f and %.3f kPa)\n", moved, one_way, bottom_a, bottom_b);
+    // Sealed, the receiver's headspace stiffens fast: about 9 litres even out the 5.9 kPa the levels differ by.
+    Check(moved > 0.005f && one_way && fabsf(bottom_a - bottom_b) < 0.05f,
+          "liquid runs to the emptier tank until the bottoms' pressures meet, never back");
+    Check(fabsf(full_tank.liquid_volume + low_tank.liquid_volume - 1.0f) < 1e-5f, "the pipe keeps every drop");
+    FluidComponent gas_a = fluid, gas_b = fluid;
+    gas_a.liquid_volume = gas_b.liquid_volume = 0.0f;
+    gas_a.gas_amount = FluidComponent_GasForPressure(&gas_a, 500.0f);
+    gas_b.gas_amount = FluidComponent_GasForPressure(&gas_b, FLUID_ATMOSPHERE);
+    const float moles = gas_a.gas_amount + gas_b.gas_amount;
+    FluidPipeEnd gas_end_a = {&gas_a, 1.0f, 0.0f, 1.0f}, gas_end_b = {&gas_b, 1.0f, 0.0f, 1.0f};
+    for (int i = 0; i < 2000; i++)
+    {
+        FluidComponent_PipeFlow(&gas_end_a, &gas_end_b, g, 0.001f, 0.01f);
+    }
+    Check(fabsf(FluidComponent_Pressure(&gas_a) - FluidComponent_Pressure(&gas_b)) < 0.5f &&
+              fabsf(gas_a.gas_amount + gas_b.gas_amount - moles) < 1e-3f * moles,
+          "gas evens the pressures out and keeps every mole");
+    FluidComponent shut_a = full_tank;
+    FluidPipeEnd shut_end = {&shut_a, 1.0f, 0.0f, 1.0f}, open_end = {&gas_b, 1.0f, 0.0f, 1.0f};
+    Check(FluidComponent_PipeFlow(&shut_end, &open_end, g, 0.0f, 0.01f) == 0.0f && shut_a.liquid_volume == full_tank.liquid_volume,
+          "a shut valve passes nothing");
+
     printf(s_failures ? "FLUID FAILED\n" : "fluid ok\n");
     return s_failures ? 1 : 0;
 }

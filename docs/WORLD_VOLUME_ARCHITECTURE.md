@@ -227,7 +227,17 @@ Each stage works on its own and is verified before the next.
    New optional fluid keys: `specific_heat` (kJ / (t K), default 4180) and `heat` (kW / m^3, default 0); a Burst field
    on the COMP card. Checked: 7 heat and burst checks in `test_fluid`; the card in the game; the Release bench
    unchanged. Shortcuts: one temperature for liquid and gas; a non-matter container does not burst.
-8. **Later.** Pipes and valves between containers, a destructible world volume.
+8. **Pipes and valves (done).** As built: pipe fields on the FLUID component rather than a component of their own (one
+   pipe leaves a container, any number may arrive): `pipe_to` (the other container), `pipe_area` (m^2) and `valve`
+   (0 .. 1). `FluidComponent_PipeFlow` joins the two bottoms: each end's pressure is its headspace's plus its liquid's
+   weight (depth as the liquid's share of the bounds' height), plus the pipe's column from the higher end; the end with
+   more pushes its liquid (or, holding none, its gas) through the open bore by the orifice rule, a step scaled back by
+   the secant so it never passes the balance. Saved as optional `"pipe_to"` (a sid, remapped on load), `"pipe_area"` and
+   `"valve"`; edited on the FLUID card (Pipe to, an entity id as a launcher's Target; Pipe area; Valve); drawn as a line
+   between the feet, in the liquid's colour, grey when shut. Checked: 4 pipe checks in `test_fluid`; the card in the
+   game; a scene with a pipe passes the save, load and save self-check; the Release bench unchanged. Shortcuts: the
+   bounds stand for the inner height; the receiver of another fluid keeps its own type; no heat moves with the flow.
+9. **Later.** A destructible world volume.
 ## 8. Decisions
 - **Hazards go to fluids.** Volume materials carry their look, SOLID and WALKABLE; hazard is a fluid property (section 6).
 - **Cells take 8 bits.** Up to 255 materials per grid, one 8-bit format for every matter grid (5.1).
