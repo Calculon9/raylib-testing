@@ -6,6 +6,7 @@
 #include "physics/matter_grid.h"
 #include "world/matter_break.h"  // MatterBreak_CellHash (the drops' scatter)
 #include "world/matter_debris.h" // The drops are debris particles
+#include "world/fluid_spill.h" // FluidSpill_Add / FluidSpill_Update (where the jets' liquid goes)
 #include "world/world3d.h"
 
 #define FLUID_MAX_CONTAINERS 32  // Containers whose interior is kept at once (a further one does not leak)
@@ -15,6 +16,7 @@
 #define FLUID_DROPS_PER_STEP 2   // Drops an opening sends out each update
 #define FLUID_DROP_LIFE 1.5f     // Seconds a drop lives
 #define FLUID_DROP_HALF_SIZE 0.03f
+#define FLUID_JET_BACK_OFF 0.01f // Of a segment: how far before what stopped it a jet ends
 #define FLUID_DROP_SCATTER 0.08f // A drop's velocity scatter, as a share of the jet's speed
 
 // What is known of one container's cells: its interior (found while sealed) and its openings (since the cells' last
@@ -200,9 +202,10 @@ static void Container_Survey(FluidContainer *c, const MatterGrid *grid)
 }
 
 // Trace a jet from `origin` at `velocity` along its ballistic curve under `gravity`: the first dynamic body it meets
-// takes `impulse` along the jet's direction there; the static world stops it.
-static void TraceJet(World3d *world, int container_index, Vector3d origin, Vector3d velocity, Vector3d gravity,
-                     float impulse)
+// takes `impulse` along the jet's direction there; the static world stops it. Writes where the jet ends (a little in front
+// of what stopped it, so inside the empty cell there) and returns true, or false when it meets nothing in its flight.
+static bool TraceJet(World3d *world, int container_index, Vector3d origin, Vector3d velocity, Vector3d gravity,
+                     float impulse, Vector3d *out_end)
 {
     const float step = FLUID_JET_SECONDS / FLUID_JET_SEGMENTS;
     Vector3d point = origin;
@@ -220,15 +223,18 @@ static void TraceJet(World3d *world, int container_index, Vector3d origin, Vecto
             const Vector3d at = VectorSum_3d(point, VectorScale_3d(ray.direction, body_t));
             const Vector3d moving = VectorSum_3d(velocity, VectorScale_3d(gravity, step * body_t));
             Body3d_ApplyImpulse(&World3d_Bodies(world)[hit], at, VectorScale_3d(VectorNormalize_3d(moving), impulse));
-            return;
+            *out_end = VectorSum_3d(point, VectorScale_3d(ray.direction, fmaxf(body_t - FLUID_JET_BACK_OFF, 0.0f)));
+            return true;
         }
         if (static_hit)
         {
-            return;
+            *out_end = VectorSum_3d(point, VectorScale_3d(ray.direction, fmaxf(static_t - FLUID_JET_BACK_OFF, 0.0f)));
+            return true;
         }
         velocity = VectorSum_3d(velocity, VectorScale_3d(gravity, step));
         point = next;
     }
+    return false;
 }
 
 // Send a few drops of `colour` out from `origin` at about `velocity` (debris particles: cosmetic, they fall and fade).
@@ -319,7 +325,12 @@ static void LeakContainer(World3d *world, int index, FluidComponent *fluid, cons
         if (out.liquid)
         {
             const Vector3d velocity = VectorSum_3d(VectorScale_3d(normal, out.speed), Body3d_PointVelocity(body, at));
-            TraceJet(world, index, at, velocity, gravity, impulse);
+            // Where the jet ends, its liquid goes into the world's volume (a spill), so none is lost.
+            Vector3d end;
+            if (TraceJet(world, index, at, velocity, gravity, impulse, &end))
+            {
+                FluidSpill_Add(world, end, fluid->fluid_type, out.mass_rate * dt / type->density);
+            }
             SendDrops(world, at, velocity, type->colour);
         }
     }
@@ -348,4 +359,5 @@ void FluidSystem_UpdateWorld3d(World3d *world, float dt)
             Body3d_SetContentsMass(body, mass);
         }
     }
+    FluidSpill_Update(world, dt); // What the jets let out falls and spreads
 }

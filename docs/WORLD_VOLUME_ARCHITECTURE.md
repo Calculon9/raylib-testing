@@ -195,7 +195,18 @@ Each stage works on its own and is verified before the next.
    container 1.92 m back, 60 drops); the Release bench's other checks, pile counts and the frame test unchanged.
    Shortcuts: one level for a turned container from its box; openings of one side merge into one jet; a gas jet pushes
    the container but is not traced; the survey is a whole-grid pass per change of the cells.
-5. **Spills in the volume.** The fluid chunk store, falling and spreading, sleeping chunks, drawing of the fluid surface.
+5. **Spills in the volume (done, but saving).** As built (`world/fluid_spill.c`): a fill (0 .. 1) and a fluid type per
+   volume cell, in chunks of the matter grid's layout made only where there is liquid and freed when dry, owned by the
+   World3d and following its volume when that is made again. Ticks at 20 a second: liquid falls into the cell below,
+   a cell over full pushes up, and a cell gives each lower side neighbour a share of the difference (less for a
+   thicker fluid; none below a 1 cm film); solid cells, footprint walls and the volume's edges stop it. A chunk where
+   nothing moved sleeps until liquid comes in or the volume's cells change. A jet's end (on the static world or a
+   body) adds its liquid, so a leak keeps its volume. Drawn as see-through boxes up to each cell's fill (the top when
+   the cell above is dry, the sides where a neighbour holds less), through a box helper the debris particles now share.
+   Checked: a new hard section 19 of the solver test (2 m^3 poured over a wall with a gap: all of it kept, on the floor
+   layer, round the wall, not in it, settled after 30 s); the Release bench and frame test unchanged. Shortcuts: liquid
+   falls along -z whatever the world's sideways pull; one fluid per cell (the receiving cell's type wins). Left for
+   later: saving spills with the scene (a format change).
 6. **Damage, buoyancy and drowning.** A fluid damage source, depth queries, the breath timer.
 7. **Later.** Temperature and reactions, pipes and valves between containers, a destructible world volume.
 ## 8. Decisions

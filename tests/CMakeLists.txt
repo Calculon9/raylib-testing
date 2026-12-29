@@ -10,6 +10,7 @@ set(ENGINE_3D_CORE
     "${ENGINE_ROOT}/src/engine/world/world3d_raycast.c"
     "${ENGINE_ROOT}/src/engine/world/world3d_seams.c"
     "${ENGINE_ROOT}/src/engine/world/world3d_volume.c" # The world volume (a matter grid)
+    "${ENGINE_ROOT}/src/engine/world/fluid_spill.c"    # Spills in the volume (World3d_Destroy frees them)
     "${ENGINE_ROOT}/src/engine/physics/matter_grid.c"
     "${ENGINE_ROOT}/src/engine/physics/body3d.c"
     "${ENGINE_ROOT}/src/engine/physics/body3d_convex.c"

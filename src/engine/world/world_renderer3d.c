@@ -16,6 +16,8 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "entities/entity_registry.h" // EntityRegistry_GetExtrusion / GetLight
 #include "entities/entity_flags.h"    // ENTITY_STATUS_FLAG_VISIBLE
 #include "entities/extrusion.h"
+#include "entities/fluid_catalogue.h" // A spill's colour
+#include "world/fluid_spill.h"        // The spilt liquid drawn
 #include "entities/sprite.h"          // SpriteComponent (a sprite replaces the body)
 #include "math/affine_space_ops.h"    // Basis_BuildFromRotationScale (the camera's screen-right direction)
 #include "math/geometry.h"            // MAX_SHAPE_VERTICES, Polygon_Triangulate, Polygon_AreaCentroid
@@ -1229,6 +1231,39 @@ static void DrawWorldVolume3d(World *world)
     }
 }
 static float BodyReach3d(const Body3d *body); // Defined with the sun's map code below
+// An axis-aligned box from `low` to `high` in `colour` (lit by the light already set), drawing only the faces whose bit is
+// set in `faces`: bit 2 * axis for the +axis face, bit 2 * axis + 1 for the -axis face (axis 0 x, 1 y, 2 z).
+static void DrawLitBox3d(const float low[3], const float high[3], ColourRgba colour, unsigned int faces)
+{
+    for (int face = 0; face < 6; face++)
+    {
+        if (!(faces & (1u << face)))
+        {
+            continue;
+        }
+        const int axis = face / 2;
+        const float sign = (face % 2 == 0) ? 1.0f : -1.0f;
+        const int axis_u = (axis + 1) % 3;
+        const int axis_v = (axis + 2) % 3;
+        float normal_axis[3] = {0.0f, 0.0f, 0.0f};
+        normal_axis[axis] = sign;
+        const Vector3d normal = {normal_axis[0], normal_axis[1], normal_axis[2]};
+        // The quad's corners in turn (a rectangle on the face's plane), then two triangles.
+        static const int corner_u[4] = {0, 1, 1, 0};
+        static const int corner_v[4] = {0, 0, 1, 1};
+        Gfx3dVertex corners[4];
+        for (int k = 0; k < 4; k++)
+        {
+            float point[3];
+            point[axis] = (sign > 0.0f) ? high[axis] : low[axis];
+            point[axis_u] = corner_u[k] ? high[axis_u] : low[axis_u];
+            point[axis_v] = corner_v[k] ? high[axis_v] : low[axis_v];
+            corners[k] = (Gfx3dVertex){{point[0], point[1], point[2]}, normal, colour, {0.0f, 0.0f}};
+        }
+        Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &corners[0], &corners[1], &corners[2]);
+        Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &corners[0], &corners[2], &corners[3]);
+    }
+}
 // The debris particles of a 3D world (matter knocked off destructible bodies): each a small axis-aligned cube in the body's
 // fill colour, lit by `light`, fading out over the last part of its life (MatterDebris_Alpha). Particles cast no shadow, so
 // a shadow pass draws none.
@@ -1239,38 +1274,51 @@ static void DrawMatterParticles3d(const MatterDebrisStore *matter, const SceneLi
         return;
     }
     Gfx3d_SetLight(light);
-    // The cube's faces: the outward axis (0 x, 1 y, 2 z) with its sign; the other two axes span the face.
     for (int i = 0; i < matter->particle_count; i++)
     {
         const MatterParticle *particle = MatterDebris_ParticleAt(matter, i);
         ColourRgba colour = particle->colour;
         colour.a = (unsigned char)((float)colour.a * MatterDebris_Alpha(particle));
-        const float centre[3] = {particle->position.x, particle->position.y, particle->position.z};
-        for (int face = 0; face < 6; face++)
+        const float h = particle->half_size;
+        const float low[3] = {particle->position.x - h, particle->position.y - h, particle->position.z - h};
+        const float high[3] = {particle->position.x + h, particle->position.y + h, particle->position.z + h};
+        DrawLitBox3d(low, high, colour, 0x3Fu);
+    }
+}
+// Draw one wet cell of a spill (FluidSpill_ForEachWet's visit; `context` is the world): a box in its fluid's colour from
+// the cell's floor up to its fill, with its top when the cell above is dry and each side whose neighbour holds less.
+static void DrawSpillCell3d(void *context, int x, int y, int z, float fill, int fluid_type)
+{
+    const World3d *world = (const World3d *)context;
+    const MatterGrid *volume = World3d_Volume(world);
+    const FluidType *type = FluidCatalogue_Get(fluid_type);
+    if (!volume || !type)
+    {
+        return;
+    }
+    const float level = fminf(fill, 1.0f);
+    unsigned int faces = (FluidSpill_Fill(world, x, y, z + 1, NULL) > 0.0f) ? 0u : (1u << 4);
+    static const int sides[4][3] = {{1, 0, 0}, {-1, 0, 1}, {0, 1, 2}, {0, -1, 3}}; // dx, dy, face
+    for (int k = 0; k < 4; k++)
+    {
+        if (FluidSpill_Fill(world, x + sides[k][0], y + sides[k][1], z, NULL) < level)
         {
-            const int axis = face / 2;
-            const float sign = (face % 2 == 0) ? 1.0f : -1.0f;
-            const int axis_u = (axis + 1) % 3;
-            const int axis_v = (axis + 2) % 3;
-            float normal_axis[3] = {0.0f, 0.0f, 0.0f};
-            normal_axis[axis] = sign;
-            const Vector3d normal = {normal_axis[0], normal_axis[1], normal_axis[2]};
-            // The quad's corners in turn (a square on the face's plane), then two triangles.
-            static const float corner_u[4] = {-1.0f, 1.0f, 1.0f, -1.0f};
-            static const float corner_v[4] = {-1.0f, -1.0f, 1.0f, 1.0f};
-            Gfx3dVertex corners[4];
-            for (int k = 0; k < 4; k++)
-            {
-                float point[3];
-                point[axis] = centre[axis] + (sign * particle->half_size);
-                point[axis_u] = centre[axis_u] + (corner_u[k] * particle->half_size);
-                point[axis_v] = centre[axis_v] + (corner_v[k] * particle->half_size);
-                corners[k] = (Gfx3dVertex){{point[0], point[1], point[2]}, normal, colour, {0.0f, 0.0f}};
-            }
-            Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &corners[0], &corners[1], &corners[2]);
-            Gfx3d_DrawTriangle(INVALID_TEXTURE_ID, &corners[0], &corners[2], &corners[3]);
+            faces |= 1u << sides[k][2];
         }
     }
+    const float low[3] = {volume->origin.x + (float)x, volume->origin.y + (float)y, volume->origin.z + (float)z};
+    const float high[3] = {low[0] + 1.0f, low[1] + 1.0f, low[2] + level};
+    DrawLitBox3d(low, high, type->colour, faces);
+}
+// The liquid spilt in a 3D world (world/fluid_spill.h), lit by `light`, after the bodies (it is see-through). No shadow.
+static void DrawSpills3d(const World3d *world, const SceneLight *light)
+{
+    if (!world->spills || Gfx3d_InShadowPass())
+    {
+        return;
+    }
+    Gfx3d_SetLight(light);
+    FluidSpill_ForEachWet(world, DrawSpillCell3d, (void *)world);
 }
 
 // Every body of a 3D world, in the world's lighting; a selected one (in the selection set) is outlined in the
@@ -1399,6 +1447,7 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
         }
     }
     DrawMatterParticles3d(world3d->matter, light); // After the bodies, in the world's own lighting
+    DrawSpills3d(world3d, light);                  // Its spilt liquid, see-through, after the bodies too
 }
 
 // ---- Object gizmos (the toolbar's axes, hull, AABB and collision toggles, entity_gizmos.h) ---------------------------

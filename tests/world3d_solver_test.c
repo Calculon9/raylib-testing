@@ -10,6 +10,7 @@
 #include "physics/body3d.h"
 #include "world/world.h"
 #include "world/world3d.h"
+#include "world/fluid_spill.h" // Section 19
 #include "world/universe.h" // Universe (G_Universe is stubbed here)
 
 // World3d_Destroy frees the world's grid cells, but these tests point the grid at a static array: detach it first.
@@ -976,5 +977,43 @@ int main(void)
         World3d_Destroy(&world);
     }
     printf(volume_failures ? "WORLD VOLUME FAILED\n" : "world volume ok\n");
-    return (sleep_failures || seam_failures || volume_failures) ? 1 : 0;
+
+    // 19. Spills (a hard check, world/fluid_spill.c). 2 m^3 poured in the air over (4, 4) falls to the floor layer and
+    // spreads, round the wall down column 8 through its gap at row 6, keeping every drop; none goes into the wall, none
+    // stays up, and after 30 s it has settled (a further second moves nothing).
+    int spill_failures = 0;
+    printf("19. Spills: falling, spreading round a wall, kept, settled:\n");
+    {
+        MakeWorld(&world);
+        World3d_SyncVolume(&world);
+        FluidSpill_Add(&world, (Vector3d){4.5f, 4.5f, 2.5f}, 0, 2.0f);
+        const float at_start = FluidSpill_Total(&world);
+        for (int f = 0; f < 30 * 60; f++) // A frame at a time (a call runs at most a few ticks)
+        {
+            FluidSpill_Update(&world, 1.0f / 60.0f);
+        }
+        const float beyond = FluidSpill_Fill(&world, 10, 4, 0, NULL);
+        for (int f = 0; f < 60; f++)
+        {
+            FluidSpill_Update(&world, 1.0f / 60.0f);
+        }
+        const float later = FluidSpill_Fill(&world, 10, 4, 0, NULL);
+        float raised = 0.0f;
+        for (int y = 0; y < 12; y++)
+        {
+            for (int x = 0; x < 12; x++)
+            {
+                raised += FluidSpill_Fill(&world, x, y, 1, NULL) + FluidSpill_Fill(&world, x, y, 2, NULL);
+            }
+        }
+        const float total = FluidSpill_Total(&world);
+        const bool ok = fabsf(at_start - 2.0f) < 1e-4f && fabsf(total - 2.0f) < 1e-3f && beyond > 0.005f &&
+                        FluidSpill_Fill(&world, 8, 4, 0, NULL) == 0.0f && raised == 0.0f && fabsf(later - beyond) < 1e-4f;
+        printf("  (a) kept %.4f of 2 m3, beyond the wall %.4f (then %.4f), in the wall %.4f, above the floor layer %.4f: %s\n",
+               total, beyond, later, FluidSpill_Fill(&world, 8, 4, 0, NULL), raised, ok ? "ok" : "FAILED");
+        spill_failures += ok ? 0 : 1;
+        World3d_Destroy(&world);
+    }
+    printf(spill_failures ? "SPILLS FAILED\n" : "spills ok\n");
+    return (sleep_failures || seam_failures || volume_failures || spill_failures) ? 1 : 0;
 }

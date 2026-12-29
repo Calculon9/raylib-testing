@@ -10,6 +10,7 @@ world_internal.h).
 *
 **********************************************************************************************/
 #include "system/frame_profiler.h" // PROFILE_BEGIN / PROFILE_END (the step phases; tests link a no-op stub)
+#include "world/fluid_spill.h"       // FluidSpill_Release
 #include "world/world3d_internal.h" // The shared includes, key helpers and types (also used by world3d_collide.c, world3d_solver.c, world3d_raycast.c)
 
 //----------------------------------------------------------------------------------
@@ -91,6 +92,7 @@ void World3d_Destroy(World3d *world)
         return;
     }
     World3d *w = world;
+    FluidSpill_Release(w); // Before the volume its cells follow
     World3d_ReleaseVolume(w);
     if (w->matter)
     {

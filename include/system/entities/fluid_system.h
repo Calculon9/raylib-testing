@@ -16,7 +16,8 @@
  * its depth below a level taken as the interior box's lowest share by the fill (a shortcut for a turned box). Liquid
  * leaves as a JET: a ballistic curve traced by ray segments, whose first body takes the jet's push (mass rate times
  * speed) and which stops at the static world; cosmetic drops (the matter debris particles, in the fluid's colour)
- * follow the curve. The container is pushed back by the same amount.
+ * follow the curve. The container is pushed back by the same amount. Where the jet ends, its liquid goes into
+ * the world's volume as a spill (world/fluid_spill.h), which this system then runs.
  *
  **********************************************************************************************/
 #ifndef FLUID_SYSTEM_H

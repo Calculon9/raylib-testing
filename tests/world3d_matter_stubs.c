@@ -71,3 +71,11 @@ void FrameProfiler_Add(ProfileCounter counter, long amount)
     (void)counter;
     (void)amount;
 }
+// No fluid catalogue in these tests (its files are not read): a spill's fluid reads as unknown, so it spreads as the
+// runniest fluid does (world/fluid_spill.c).
+#include "entities/fluid_catalogue.h"
+const FluidType *FluidCatalogue_Get(int index)
+{
+    (void)index;
+    return NULL;
+}
