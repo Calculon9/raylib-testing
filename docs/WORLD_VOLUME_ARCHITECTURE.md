@@ -1,0 +1,147 @@
+# World volume and fluids: investigation and proposed architecture
+Written to decide whether a 3D world's cells should become volumetric (stacked cells filling the world, as in voxel
+games) and how that supports the planned pressurised reactor whose fluids leak when it breaks. "Found" items were read
+from the code in this repository; "Estimated" items are arithmetic from those findings; "Proposed" items are designs,
+not changes.
+## 1. Summary
+- A 3D world's cells are its 2D floor grid today: the floor, the border walls and one layer of blocks 1 unit tall. The
+  world height (`World3d.layers`) is a nominal size only; no cells sit above the first layer.
+- The engine already has a chunked 3D cell grid: the matter grid (`physics/matter_grid.h`). Its storage, collision,
+  drawing, ray casting and saving already fit a world volume. Memory is not the obstacle.
+- What does not fit yet: a 2 M cell limit, whole-grid passes in the break and body code, a fixed box that cannot grow,
+  and drawing that submits every chunk each frame.
+- Proposed: each 3D world owns a static, non-destructible matter grid at one cell per unit, sized columns x rows x
+  layers. Today's blocks become its first layer, so existing scenes behave the same. Fluids then live in the same chunk
+  layout as per-cell volumes, so spills fill rooms and pour off ledges.
+- Size: about two to three times the seams work (`world3d_seams.c`). Most of it connects existing pieces; the physics
+  core needs no redesign.
+## 2. What a 3D world's cells do today (found)
+Physics:
+- The floor is the plane z = 0 under the grid, and the grid's edges are four walls of unlimited height.
+- A solid cell (its tile has CELL_FLAG_SOLID) or an absent cell is a block 1 unit tall (`World3d_IsBlockCell`,
+  `CollideBlock`). Faces between neighbouring blocks are closed, so bodies slide over seams.
+- Contacts against blocks are kept between steps while the blocks around a body are unchanged (`StaticWorldKey`).
+- `World3d_RayCastStatic` steps through the blocks cell by cell. The play camera, launcher aiming and picking use it.
+- The 3D engine reads only a cell's presence, its SOLID flag and its tile (colour or texture).
+
+Drawing: the floor from the present cells (lit, with ground shadows), each solid cell as a block, and the blocks in the sun
+shadow's height range.
+
+Shared with 2D worlds: size and extents (columns x rows, the grid origin, bounds), placement and picking, the cell paint
+tool and growth by painting, cell selection and the CELL view, the scene's `"cells"` and `"grid"` sections, and the cell
+lines the transform tool's CELLS snap uses.
+## 3. How it is usually done
+| Approach | Used by | What the grid is |
+|---|---|---|
+| Volumetric (voxel) grid | Minecraft, Teardown, Space Engineers | A 3D grid of cells in chunks, so empty space costs nothing. Blocks stack, fluids fill cells layer by layer. |
+| 3D tile grid | Godot's GridMap, builder games | A sparse 3D lattice of placed pieces (floor, wall, ramp), mainly for building. |
+| No world grid | Unity and Unreal by default | Free space. Floors, walls and terrain are static meshes and colliders; a grid is only for snapping in the editor. |
+
+This engine sits between the first and last rows: a real grid, one layer deep, with static bodies for everything else.
+## 4. The matter grid as a world volume
+### Found
+- Storage: 16 x 16 x 16 chunks (`MATTER_CHUNK_EDGE`). An EMPTY chunk, or a UNIFORM one (every cell the same material),
+  holds no cell memory; a MIXED chunk costs 2 KB (4 bits per cell). The chunk records are a full array.
+- Caches per chunk, each with a dirty flag: collision boxes (`MatterGrid_ChunkBoxes`, greedy merged, faces inside the
+  matter closed), drawing quads (`MatterGrid_UpdateQuads`, greedy meshed, a quad never crosses a chunk) and the hull. An
+  edit rebuilds only the chunks it touches and their neighbours.
+- Collision looks up only the chunk boxes under a body's piece (`CollidePieceWithCells`).
+- Ray casts: `MatterGrid_RayCast`, with its own test (`test_matter_grid_raycast`).
+- Saving: run-length encoded cells (`"runs"` in the matter component).
+- Materials: at most 15 per grid (4 bits per cell), each with a look (texture, colour, variety) in the owner's palette.
+
+### Estimated
+- A 512 x 512 x 64 world is 32 x 32 x 4 = 4,096 chunk records; with their caches about 0.5 MB.
+- A level is mostly air with solid ground and walls, so most chunks are EMPTY or UNIFORM. 1,000 MIXED chunks (rough
+  terrain, rubble) are about 2 MB.
+
+### What does not fit yet
+1. **Cell limit.** `MATTER_MAX_CELLS` is 2,097,152 (128^3); 512 x 512 x 64 is 16.7 M cells. The limit exists for the
+   whole-grid passes below, not for storage.
+2. **Whole-grid passes.** These allocate per cell of the grid's whole box, filled or not:
+   - island labels and their queue (`MatterGrid_LabelIslands`, `SplitSurvivors`): 8 bytes per cell, about 134 MB for
+     the world above;
+   - break settling (`SettleByFloods`): 6 bytes per cell;
+   - box fitting (`MatterGrid_FitBoxes`): 1 byte per cell;
+   - mass, centre of mass, inertia and hull (`MatterBody3d_Rebuild`), which only a moving body needs.
+   A non-destructible world volume calls none of them. Breakable terrain would need island checks limited to the box
+   around the break.
+3. **Growth.** A world grid grows when painted past its edge. A matter grid's box is fixed; it can only be resampled to a
+   new cell size (`MatterGrid_Resample`). It needs a resize that keeps the cells, which is cheap in whole chunks (the
+   chunk records move, their cell memory does not).
+4. **Drawing.** `DrawMatterBody3d` submits every chunk's quads each frame with no culling. A world volume needs its chunks
+   culled to the camera's view.
+5. **Not a body.** As a body its bounding sphere would cover the world, so every body would pair with it in the broad
+   phase. It belongs with the other static surroundings: collided in `CollideStatic`, ray cast in
+   `World3d_RayCastStatic`, keyed in `StaticWorldKey`.
+## 5. Proposed design
+### 5.1 The world volume
+- `World3d` owns a matter grid (not a component): one cell per world-local unit, its cell (0, 0, 0) at the grid origin,
+  sized columns x rows x layers. Its own limit replaces `MATTER_MAX_CELLS` for it (for example 512 per side, as the 2D
+  grid's `MAX_WORLD_GRID_DIMENSION`), and the whole-grid break and body passes are never called on it.
+- Materials map to tiles: a cell's material is an index into a per-world table of up to 15 tile types (colour, texture,
+  behaviour flags). The 2D tile catalogue stays the source of the tile definitions.
+- The 2D grid stays the world's footprint: placement, nesting, extents, the floor's shape and the CELL view's 2D fields.
+### 5.2 Physics
+- `CollideStatic` tests a body's pieces against the volume's chunk boxes under it, the same test matter bodies use now
+  (closed faces included), beside the floor and walls. `CollideBlock` and `World3d_IsBlockCell` are retired for 3D
+  worlds.
+- `StaticWorldKey` hashes the revisions of the chunks under a body instead of its block pattern, so contact reuse holds
+  while those chunks are unchanged.
+- `World3d_RayCastStatic` uses `MatterGrid_RayCast` for the volume.
+- Static bodies' seams (`world3d_seams.c`) can also close faces against volume cells later (a static panel standing on
+  painted ground).
+### 5.3 Drawing
+- The volume draws from its chunk quads with the tile looks, lit and shadowed like blocks are now.
+- Chunks outside the camera's view are skipped (a box test per chunk). Optionally the quads of unchanged chunks are kept
+  in a vertex buffer instead of submitted each frame, if the profiler shows submission cost.
+### 5.4 Editing
+- A 3D cell paint tool paints and erases cubes at a layer, or on the face under the pointer. The matter paint tool's
+  brush and face picking are most of it.
+- Painting past the grid's edge grows the 2D grid and the volume together (the resize in 4, item 3). Raising Res z
+  (layers) grows the volume upwards.
+- The CELL view shows the picked cell's layer and material.
+### 5.5 Saving and migration
+- New: the volume's cells, run-length encoded as matter's are, in the 3D world's record. A scene format change.
+- Migration: an older scene's solid and absent cells become layer 0 of the volume, which is exactly the blocks they made
+  before, so existing scenes load and behave the same (the self-check's save, load, save must still match, and the solver
+  test's block sections must give the same output).
+### 5.6 Later: a destructible world
+Breaking volume cells reuses the matter break, with island checks over the box around the break only. Cells still
+joined to the ground stay; a group cut off falls as a matter body. Not part of the first stage.
+## 6. Fluids on the world volume (proposed)
+The reactor design this supports (from the planning discussion):
+- **Contents, while intact.** A FLUID component on the reactor holds each fluid's amount, and a pressure state (liquid
+  volume, gas amount, temperature, headspace; ideal gas for the gas). It adds to the reactor's mass and centre of mass.
+  The interior is found once per break by a flood fill of the empty cells from the reactor grid's edge.
+- **Leaks.** After a break, interior cells that now reach the outside are holes. A hole below the liquid level leaks at
+  the orifice rate Q = C A v (C about 0.61), v = sqrt(2 (p / rho + g h)); above the level it vents gas. The jet's
+  reaction pushes the reactor (rho Q v).
+- **Jets (shortcut).** A jet is traced as a ballistic curve, a few `World3d_RayCast` segments per step; the first thing
+  it hits takes its force and damage (from rho v^2 / 2 and the fluid's properties). The visible drops are cosmetic.
+- **Spills.** Where a jet lands, its fluid goes into the world volume's cells as a per-cell volume, in a store with the
+  matter grid's chunk layout (a fluid chunk exists only where there is fluid). Each step a cell's fluid falls into the
+  cell below when it has room, then spreads to its neighbours (faster for runnier fluids); solid volume cells, the walls
+  and the floor stop it. Settled chunks sleep, and updates can run at 10 to 20 per second. Rooms flood, tanks fill and
+  fluid pours off ledges.
+- **Depth.** Buoyancy, drag and drowning read the fluid in the cells a body occupies; a breath timer on the body counts
+  down while its head is below the surface.
+- **Without the volume.** If the world stays a floor grid, the same store works one layer deep: puddles on the floor and
+  block tops only, and no flooding above floor level.
+## 7. Plan
+Each stage works on its own and is verified before the next.
+1. **World volume, non-destructible, behaving as the blocks do.** The grid owned by World3d, its limit, collision, ray
+   casts, static key, drawing with culling, saving and the migration from blocks. Measure: identical solver test output
+   for the block sections, the self-check on the user's scene, the matter bench unchanged.
+2. **Editing.** The 3D cell paint tool, growth with the 2D grid and with layers, the CELL view's layer and material.
+3. **Reactor contents and pressure.** Fluid types (`fluids/*.json`), the FLUID component, mass and centre of mass, the
+   pressure state, saving and a COMP card.
+4. **Leaks and jets.** Interior detection, holes, orifice flow, traced jets with force on what they hit, cosmetic drops.
+5. **Spills in the volume.** The fluid chunk store, falling and spreading, sleeping chunks, drawing of the fluid surface.
+6. **Damage, buoyancy and drowning.** A fluid damage source, depth queries, the breath timer.
+7. **Later.** Temperature and reactions, pipes and valves between containers, a destructible world volume.
+## 8. Open questions
+- Should the volume's cells keep the 2D cell flags (walkable, hazardous) per material, or move hazard to the fluids?
+- Is 15 materials per world enough, or should the volume use 8 bits per cell (4 KB per MIXED chunk)?
+- Should absent 2D cells stay solid to 3D bodies (today's rule) or become holes in the floor once the volume carries
+  the solid cells?
