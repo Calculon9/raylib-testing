@@ -1,0 +1,1 @@
+{ "schema_version": 1, "density": 1.2, "viscosity": 0.002, "colour": [230, 140, 40, 180], "damage_per_second": 5, "specific_heat": 3000, "heat": 10000 }

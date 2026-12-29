@@ -1,5 +1,6 @@
 #include <math.h>
 #include <stdlib.h>
+#include "common/log.h" // A burst is logged
 #include "system/entities/fluid_system.h"
 #include "entities/entity_registry.h"
 #include "entities/fluid_catalogue.h"
@@ -550,6 +551,7 @@ void FluidSystem_UpdateWorld3d(World3d *world, float dt)
                 const float gauge = FluidComponent_Pressure(fluid) - FLUID_ATMOSPHERE;
                 bursts[burst_count++] = (FluidBurst){body->position, FLUID_BURST_REACH * cbrtf(fluid->capacity),
                                                      fminf(sqrtf(fmaxf(gauge, 0.0f)), FLUID_BURST_MAX_SPEED)};
+                LOG_INFO("FLUID: container %d burst at %.0f kPa, %.0f K\n", body->id, FluidComponent_Pressure(fluid), fluid->temperature);
                 fluid->burst_pressure = 0.0f;
             }
         }
