@@ -1,3 +1,4 @@
+#include "entities/fluid_catalogue.h" // FluidCatalogue_Get / IndexFromName (the FLUID card's fluid by name)
 #include "system/ui/state_manager_system.h"
 #include "colour/colour.h" // Colour_ParseText / Colour_FormatText (LOOK and slot colour fields)
 #include "system/ui/panel_shared.h"            // Flag families, header block, field lock, selection helpers
@@ -130,7 +131,7 @@ typedef struct StateManagerComponentSection
 } StateManagerComponentSection;
 
 // Number of attachable component types listed in the COMP view.
-#define SM_COMP_SECTION_COUNT 14
+#define SM_COMP_SECTION_COUNT 15
 
 // Fixed GEOMETRY-view vertex-row slot count. One row per potential surface vector, so a selection
 // with more than this many vertices is capped (rows beyond the pool are not shown); matches the
@@ -209,6 +210,13 @@ typedef struct StateManagerUI
     // Motor fields (MOTOR body of the COMP view); binding-owned (dynamic query/write)
     UIElement *motor_speed_tbox;        // Target speed (shown in degrees per second)
     UIElement *motor_torque_tbox;       // Maximum torque (N m; 0 = not driving)
+    // Fluid fields (FLUID body of the COMP view); binding-owned (dynamic query/write)
+    UIElement *fluid_type_tbox;         // The liquid's fluid, by name
+    UIElement *fluid_capacity_tbox;     // The container's inner volume (m^3)
+    UIElement *fluid_liquid_tbox;       // The liquid's volume (m^3)
+    UIElement *fluid_temperature_tbox;  // The contents' temperature (K)
+    UIElement *fluid_pressure_tbox;     // The headspace's pressure (kPa); typing one sets the gas amount
+    UIElement *fluid_mass_tbox;         // The liquid's mass (read-only)
 
     // Sprite fields (SPRITE body of the COMP view); binding-owned (dynamic query/write)
     UIElement *sprite_size_tbox;        // Sprite size in world units (width, height)
@@ -992,6 +1000,100 @@ static bool StateManager_WriteMotorField(int key, BindingValue value)
         return false;
     }
     *motor = candidate;
+    return true;
+}
+// The selected body's contents, or NULL when there is no selection or no FLUID. Re-resolved every call (an attach or
+// remove invalidates the pointer).
+static FluidComponent *StateManager_SelectedFluid(void)
+{
+    EntityId id = StateManager_SelectedId();
+    return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetFluid(id) : NULL;
+}
+// Fluid field keys for the shared fluid query/write pair below.
+enum
+{
+    FLUID_FIELD_TYPE = 0,    // The fluid's name (a string)
+    FLUID_FIELD_CAPACITY,    // m^3
+    FLUID_FIELD_LIQUID,      // m^3
+    FLUID_FIELD_TEMPERATURE, // K
+    FLUID_FIELD_PRESSURE,    // kPa (derived; writing it sets the gas amount)
+    FLUID_FIELD_MASS,        // The liquid's mass (read-only)
+};
+// DYNAMIC read for one field of the selected body's contents. BIND_NONE when there is no selection or no FLUID.
+static BindingValue StateManager_QueryFluidField(int key)
+{
+    const FluidComponent *fluid = StateManager_SelectedFluid();
+    if (!fluid)
+    {
+        return (BindingValue){ .type = BIND_NONE };
+    }
+    const FluidType *type = FluidCatalogue_Get(fluid->fluid_type);
+    switch (key)
+    {
+    case FLUID_FIELD_TYPE:
+        return (BindingValue){ .type = BIND_STRING, .as.s = type ? type->name : UI_NO_VALUE_TEXT };
+    case FLUID_FIELD_CAPACITY:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = fluid->capacity };
+    case FLUID_FIELD_LIQUID:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = fluid->liquid_volume };
+    case FLUID_FIELD_TEMPERATURE:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = fluid->temperature };
+    case FLUID_FIELD_PRESSURE:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = FluidComponent_Pressure(fluid) };
+    case FLUID_FIELD_MASS:
+        return (BindingValue){ .type = BIND_FLOAT, .as.f = type ? FluidComponent_LiquidMass(fluid, type->density) : 0.0f };
+    default:
+        return (BindingValue){ .type = BIND_NONE };
+    }
+}
+// DYNAMIC write for one field of the selected body's contents. The gas amount stays as it is when the capacity, the
+// liquid or the temperature change, so the pressure follows them as a sealed container's would; typing a Pressure
+// sets the gas amount that gives it. Rejects (false, the field reverts) a missing FLUID, a wrong type, a non-finite
+// number, an unknown fluid name, or contents the component refuses (FluidComponent_IsValid: the liquid must fit).
+static bool StateManager_WriteFluidField(int key, BindingValue value)
+{
+    FluidComponent *fluid = StateManager_SelectedFluid();
+    if (!fluid)
+    {
+        return false;
+    }
+    FluidComponent candidate = *fluid;
+    if (key == FLUID_FIELD_TYPE)
+    {
+        if (value.type != BIND_STRING || !FluidCatalogue_IndexFromName(value.as.s, &candidate.fluid_type))
+        {
+            return false;
+        }
+    }
+    else
+    {
+        if (value.type != BIND_FLOAT || !isfinite(value.as.f))
+        {
+            return false;
+        }
+        switch (key)
+        {
+        case FLUID_FIELD_CAPACITY:
+            candidate.capacity = value.as.f;
+            break;
+        case FLUID_FIELD_LIQUID:
+            candidate.liquid_volume = value.as.f;
+            break;
+        case FLUID_FIELD_TEMPERATURE:
+            candidate.temperature = value.as.f;
+            break;
+        case FLUID_FIELD_PRESSURE:
+            candidate.gas_amount = FluidComponent_GasForPressure(&candidate, value.as.f);
+            break;
+        default:
+            return false;
+        }
+    }
+    if (!FluidComponent_IsValid(&candidate))
+    {
+        return false;
+    }
+    *fluid = candidate;
     return true;
 }
 // DYNAMIC read of the selected projectile's template name (key unused). Returns BIND_NONE when there is no
@@ -2140,6 +2242,7 @@ static void StateManager_RegisterComponentSections(UIElement *root)
         {ENTITY_COMPONENT_LIGHT, "light", true},
         {ENTITY_COMPONENT_MATERIAL, "material", true},
         {ENTITY_COMPONENT_MESH, "mesh", true},
+        {ENTITY_COMPONENT_FLUID, "fluid", true},
         {ENTITY_COMPONENT_MATTER, "matter", true},
     };
 
@@ -2275,6 +2378,17 @@ static void StateManager_RegisterElements(UIElement *root)
     };
     PanelShared_BindDynamicFields(root, "StateManager", s_motor_fields, ARRAY_COUNT(s_motor_fields),
                                   StateManager_QueryMotorField, StateManager_WriteMotorField);
+    // Fluid fields: the fluid's name, the amounts (two decimals) and the derived pressure and mass.
+    static const PanelFieldRow s_fluid_fields[] = {
+        {&s_sm_ui.fluid_type_tbox, "sm_fluid_type", BIND_STRING, 0, FLUID_FIELD_TYPE},
+        {&s_sm_ui.fluid_capacity_tbox, "sm_fluid_capacity", BIND_FLOAT, 2, FLUID_FIELD_CAPACITY},
+        {&s_sm_ui.fluid_liquid_tbox, "sm_fluid_liquid", BIND_FLOAT, 2, FLUID_FIELD_LIQUID},
+        {&s_sm_ui.fluid_temperature_tbox, "sm_fluid_temperature", BIND_FLOAT, 2, FLUID_FIELD_TEMPERATURE},
+        {&s_sm_ui.fluid_pressure_tbox, "sm_fluid_pressure", BIND_FLOAT, 2, FLUID_FIELD_PRESSURE},
+        {&s_sm_ui.fluid_mass_tbox, "sm_fluid_mass", BIND_FLOAT, 2, FLUID_FIELD_MASS},
+    };
+    PanelShared_BindDynamicFields(root, "StateManager", s_fluid_fields, ARRAY_COUNT(s_fluid_fields),
+                                  StateManager_QueryFluidField, StateManager_WriteFluidField);
 
     // Sprite fields: query/write pairs over the selected object's sprite (size and offset are vector2).
     static const PanelFieldRow s_sprite_fields[] = {
@@ -2762,6 +2876,13 @@ static void RefreshPhysView(Body2d *object)
         }
         WriteTextboxText(s_sm_ui.motor_speed_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.motor_torque_tbox, UI_NO_VALUE_TEXT);
+        UIElement *const fluid_fields[] = {s_sm_ui.fluid_type_tbox,        s_sm_ui.fluid_capacity_tbox,
+                                           s_sm_ui.fluid_liquid_tbox,      s_sm_ui.fluid_temperature_tbox,
+                                           s_sm_ui.fluid_pressure_tbox,    s_sm_ui.fluid_mass_tbox};
+        for (size_t i = 0; i < ARRAY_COUNT(fluid_fields); i++)
+        {
+            WriteTextboxText(fluid_fields[i], UI_NO_VALUE_TEXT);
+        }
         WriteTextboxText(s_sm_ui.sprite_size_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.sprite_offset_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.sprite_texture_tbox, UI_NO_VALUE_TEXT);
@@ -3128,6 +3249,8 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_target_tbox, s_sm_ui.launcher_elevation_tbox,
         s_sm_ui.launcher_pitch_limit_tbox, s_sm_ui.launcher_muzzle_offset_tbox,
         s_sm_ui.motor_speed_tbox, s_sm_ui.motor_torque_tbox,
+        s_sm_ui.fluid_type_tbox, s_sm_ui.fluid_capacity_tbox, s_sm_ui.fluid_liquid_tbox, s_sm_ui.fluid_temperature_tbox,
+        s_sm_ui.fluid_pressure_tbox,
         s_sm_ui.sprite_size_tbox, s_sm_ui.sprite_offset_tbox, s_sm_ui.sprite_texture_tbox,
         s_sm_ui.material_texture_tbox[0], s_sm_ui.material_texture_tbox[1], s_sm_ui.material_texture_tbox[2],
         s_sm_ui.material_texture_tbox[3], s_sm_ui.material_tile_size_tbox[0], s_sm_ui.material_tile_size_tbox[1],

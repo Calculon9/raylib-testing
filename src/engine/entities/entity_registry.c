@@ -306,6 +306,7 @@ DEFINE_VALIDITY_ADAPTER(SunComponent)
 DEFINE_VALIDITY_ADAPTER(MeshComponent)
 DEFINE_VALIDITY_ADAPTER(MatterComponent)
 DEFINE_VALIDITY_ADAPTER(MotorComponent)
+DEFINE_VALIDITY_ADAPTER(FluidComponent)
 
 // Before a portal is removed, clear the other endpoint's destination if it points back at this one.
 static void Portal_ClearPartner(EntityId entity_id)
@@ -355,6 +356,7 @@ static const ComponentTypeInfo k_component_types[ENTITY_COMPONENT_MAX + 1] = {
     [ENTITY_COMPONENT_MATTER] = {sizeof(MatterComponent), 4, MatterComponent_IsValidErased, ENTITY_COMPONENT_MESH, 0,
                                  NULL},
     [ENTITY_COMPONENT_MOTOR] = {sizeof(MotorComponent), 8, MotorComponent_IsValidErased, ENTITY_COMPONENT_NONE, 0, NULL},
+    [ENTITY_COMPONENT_FLUID] = {sizeof(FluidComponent), 4, FluidComponent_IsValidErased, ENTITY_COMPONENT_NONE, 0, NULL},
 };
 
 // Return whether a type is one of the real component types (not NONE and not out of range).
@@ -713,6 +715,7 @@ DEFINE_COMPONENT_ACCESSORS(Sun, SunComponent, ENTITY_COMPONENT_SUN)
 DEFINE_COMPONENT_ACCESSORS(Mesh, MeshComponent, ENTITY_COMPONENT_MESH)
 DEFINE_COMPONENT_ACCESSORS(Matter, MatterComponent, ENTITY_COMPONENT_MATTER)
 DEFINE_COMPONENT_ACCESSORS(Motor, MotorComponent, ENTITY_COMPONENT_MOTOR)
+DEFINE_COMPONENT_ACCESSORS(Fluid, FluidComponent, ENTITY_COMPONENT_FLUID)
 DEFINE_COMPONENT_ACCESSORS(Damage, DamageComponent, ENTITY_COMPONENT_DAMAGE)
 DEFINE_COMPONENT_ACCESSORS(Projectile, ProjectileComponent, ENTITY_COMPONENT_PROJECTILE)
 DEFINE_COMPONENT_ACCESSORS(Launcher, LauncherComponent, ENTITY_COMPONENT_LAUNCHER)

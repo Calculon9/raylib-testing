@@ -509,6 +509,24 @@
                 </Container>
             </Container>
             <!-- MATTER (a 2D body or a 3D body): it is a grid of matter cells; its collider and mass are derived from them. -->
+            <Container id="comp_sec_fluid" style="card">
+                <Container id="comp_hdr_fluid" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                    <Button type="simple" id="comp_tgl_fluid" text="> FLUID" surface="transparent" width="fill" />
+                    <Button type="simple" id="comp_btn_fluid" text="REMOVE" surface="danger" size="action-remove" />
+                </Container>
+                <Container id="comp_body_fluid" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
+                    <!-- A container's contents: a liquid (by its fluid's name) and the gas above it. The gas is ideal, -->
+                    <!-- so Pressure follows the gas amount, the Temperature and the room the liquid leaves; typing a   -->
+                    <!-- Pressure sets the gas amount that gives it. The liquid adds its Mass to the body's.           -->
+                    <TextField id="sm_fluid_type" label="Fluid" type="text" io="safe" />
+                    <TextField id="sm_fluid_capacity" label="Capacity" type="float" io="safe" unit="m3" />
+                    <TextField id="sm_fluid_liquid" label="Liquid" type="float" io="safe" unit="m3" />
+                    <TextField id="sm_fluid_temperature" label="Temperature" type="float" io="safe" unit="K" />
+                    <TextField id="sm_fluid_pressure" label="Pressure" type="float" io="safe" unit="kPa" />
+                    <TextField id="sm_fluid_mass" label="Mass" type="float" io="readonly" unit="t" />
+                    <Textbox id="comp_note_fluid" io="readonly" surface="transparent" enabled="false" />
+                </Container>
+            </Container>
             <Container id="comp_sec_matter" style="card">
                 <Container id="comp_hdr_matter" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
                     <Button type="simple" id="comp_tgl_matter" text="> MATTER" surface="transparent" width="fill" />
@@ -603,6 +621,10 @@
             <Container id="comp_avail_mesh" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
                 <Label id="comp_avail_name_mesh" text="  MESH" padding="0" width="fill" />
                 <Button type="simple" id="comp_avail_btn_mesh" text="ADD" surface="button" size="action-add" />
+            </Container>
+            <Container id="comp_avail_fluid" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
+                <Label id="comp_avail_name_fluid" text="  FLUID" padding="0" width="fill" />
+                <Button type="simple" id="comp_avail_btn_fluid" text="ADD" surface="button" size="action-add" />
             </Container>
             <!-- MATTER: CONVERT turns the body's pieces into cells of the size typed here (default 0.1). -->
             <Container id="comp_avail_matter" width="fill" height="hug" layout="stack" gap="0,0" padding="6" surface="card">

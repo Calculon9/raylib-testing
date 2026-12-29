@@ -18,6 +18,7 @@
 #include "entities/mesh.h"
 #include "entities/matter.h"
 #include "entities/motor.h"
+#include "entities/fluid.h"
 #include "entities/entity_id.h"
 
 // World component: a presence tag marking an EntityId as a WORLD node rather than a plain
@@ -58,11 +59,12 @@ typedef enum EntityComponentType
     ENTITY_COMPONENT_MESH = 14,     // A 3D body's render mesh, drawn in place of its shape (see MeshComponent).
     ENTITY_COMPONENT_SUN = 15,      // A world's directional light: heading, elevation, strength (see SunComponent).
     ENTITY_COMPONENT_MATTER = 16,   // An object (3D body or 2D body) made of destructible matter cells; its collider and mass derive from them (see MatterComponent).
-    ENTITY_COMPONENT_MOTOR = 17     // Turns a 2D body towards a target angular velocity with a torque limit (see MotorComponent).
+    ENTITY_COMPONENT_MOTOR = 17,    // Turns a 2D body towards a target angular velocity with a torque limit (see MotorComponent).
+    ENTITY_COMPONENT_FLUID = 18     // A container's contents: a liquid and the gas above it, with their pressure (see FluidComponent).
 } EntityComponentType;
 
 // Highest valid component type, for iteration bounds (e.g. EntityRegistry_Describe).
-#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_MOTOR
+#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_FLUID
 
 // What a component can be attached to: a plain 2D body, a world (its EntityId), a 3D body (world3d.h), or a mix.
 typedef enum EntityComponentTarget
@@ -95,6 +97,7 @@ static inline EntityComponentTarget EntityComponent_AppliesTo(EntityComponentTyp
     case ENTITY_COMPONENT_SUN:
         return COMPONENT_TARGET_WORLD;
     case ENTITY_COMPONENT_MESH:
+    case ENTITY_COMPONENT_FLUID: // A container's contents: the 3D bodies' (a 2D body has no inside to hold them)
         return COMPONENT_TARGET_BODY;
     case ENTITY_COMPONENT_ROTOR:
     case ENTITY_COMPONENT_GEAR:
@@ -129,6 +132,7 @@ typedef struct EntityComponent
         MeshComponent mesh;
         MatterComponent matter;
         MotorComponent motor;
+        FluidComponent fluid;
     } data;
 } EntityComponent;
 

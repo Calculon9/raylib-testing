@@ -7,6 +7,8 @@
  *
  **********************************************************************************************/
 
+#include "system/entities/fluid_system.h" // FluidSystem_UpdateWorld3d (containers' contents mass)
+#include "entities/fluid_catalogue.h"      // DisposeFluidCatalogue
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -588,6 +590,7 @@ static void UpdateWorldSimulation(bool step_requested)
                 // The 3D engine runs fixed steps from the frame's time (it keeps what is left over); a debug step
                 // of a paused world advances it by exactly one.
                 float world_dt = paused ? WORLD3D_FIXED_STEP : frame_counter.delta_time;
+                FluidSystem_UpdateWorld3d(world_3d); // Containers as heavy as their contents before the step
                 PROFILE_BEGIN(PROF_PHYSICS3D);
                 World3d_Update(world_3d, world_dt);
                 PROFILE_END(PROF_PHYSICS3D);
@@ -1581,6 +1584,7 @@ void UnloadGameplayScreen(void)
     // handles (it does not own the textures), so disposing the consumer before the owner is the
     // conventional, safe ordering.
     DisposeTileCatalogue();
+    DisposeFluidCatalogue();
     Undo_Shutdown();         // The undo and redo snapshots
     MeshRegistry_Shutdown(); // The meshes' memory (their textures are the texture registry's, released next)
     TextureRegistry_Shutdown();

@@ -106,6 +106,7 @@ static void Target_ComposeComponents(char *out, size_t out_bytes, EntityId id)
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_ROTOR))  Target_AppendToken(out, out_bytes, &used, &written, "ROTOR");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_GEAR))   Target_AppendToken(out, out_bytes, &used, &written, "GEAR");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_MOTOR))  Target_AppendToken(out, out_bytes, &used, &written, "MOTOR");
+    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_FLUID))  Target_AppendToken(out, out_bytes, &used, &written, "FLUID");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_PORTAL)) Target_AppendToken(out, out_bytes, &used, &written, "PORTAL");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_HEALTH)) Target_AppendToken(out, out_bytes, &used, &written, "HEALTH");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_DAMAGE)) Target_AppendToken(out, out_bytes, &used, &written, "DAMAGE");

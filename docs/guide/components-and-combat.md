@@ -131,3 +131,13 @@ The sprite is visual only: the collider, mass and hits come from `shape`. If the
 The renderer rotates a sprite with the entity's rotation, and projectiles are velocity aligned, so author projectile textures pointing along +x (basis u): the texture's forward then matches the flight direction. The path is relative to the working directory like prefab textures (`resources/` is copied beside the exe by CMake).
 
 The COMP view has no SPRITE card, so a textured projectile shows the same cards as before (no new UI was added).
+
+### Fluid contents (FLUID) and fluid types
+
+**Fluid types** (`entities/fluid_catalogue.h`, `fluid_catalogue.c`). `InitFluidCatalogue` reads every `fluids/*.json` (copied beside the exe by CMake, like `tiles/`) once at start-up, sorted by file name; the file stem is the fluid's name, so the indices are acid 0, oil 1, water 2. Schema (`schema_version` 1): `density` (required; 1 is water, 1 t/m^3), `viscosity` (Pa s, optional, default 0.001) and `colour` (RGBA, optional). A file that cannot be read or has a value out of range is skipped with a warning. Fluid types also carry hazards in later stages (see `docs/WORLD_VOLUME_ARCHITECTURE.md`).
+
+**The component** (`entities/fluid.h`, `fluid.c`; `ENTITY_COMPONENT_FLUID`, 3D bodies only). A `FluidComponent {fluid_type, capacity, liquid_volume, gas_amount, temperature}` is one sealed container: liquid at the bottom, an ideal gas in the headspace (`capacity - liquid_volume`). Units: 1 world unit is 1 m, volumes in m^3, the gas amount in mol, temperature in K and pressure in kPa, with p = nRT / V and R = `FLUID_GAS_CONSTANT` (8.314e-3). A full container holding gas reads `FLUID_MAX_PRESSURE`. The defaults are a cubic metre half full of the first fluid at 293.15 K with the headspace at atmospheric pressure (101.325 kPa).
+
+**Mass.** Each frame before the 3D step, `FluidSystem_UpdateWorld3d` sets every FLUID body's `Body3d.contents_mass` to the liquid's mass (density x liquid volume), which `Body3d_ApplyFlags` adds to the body's own mass for `inv_mass`. The inertia is not changed, and `contents_mass` is not saved (it is rebuilt from the component).
+
+**Saving and the card.** Scenes save `"fluid":{"type":"water","capacity":..,"liquid":..,"gas":..,"temperature":..}`; the fluid is saved by name, and a name this build does not know loads as the first fluid with a warning. The COMP card edits the fluid name, capacity, liquid, temperature and pressure (writing a pressure sets the gas amount that gives it), and shows the liquid's mass read only. A value the component refuses (more liquid than the capacity, a temperature of 0 K) reverts the field. `tests/fluid_test.c` checks the gas law, the pressure round trip, the mass and the refusals.

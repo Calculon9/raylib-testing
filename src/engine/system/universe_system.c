@@ -3,6 +3,7 @@
 UNIVERSE SYSTEM MODULE
 *
 **********************************************************************************************/
+#include "entities/fluid_catalogue.h" // InitFluidCatalogue
 #include "raylib.h"
 #include "world/universe_renderer.h"
 #include "world/world.h"
@@ -205,7 +206,7 @@ void UniverseSystem_BlastAtPixel(Vector2d pixel)
                        tools[GRAPHICS_TOOL_BLAST_SPEED]);
 }
 
-// Arm a drag of the selected 3D body ody_id grabbed under pixel. False when it is not a body or the grab point
+// Arm a drag of the selected 3D body body_id grabbed under pixel. False when it is not a body or the grab point
 // cannot be found (the ray misses it).
 static bool ArmBodyDrag(EntityId body_id, Vector2d pixel);
 
@@ -732,6 +733,7 @@ void InitUniverseSystem(void)
     // resolve their optional texture_path to a TextureId at load time) and before InitUI reads
     // TilePalette_TypeCount for the active-tile clamp.
     InitTileCatalogue();
+    InitFluidCatalogue(); // The fluid types containers hold (the fluids folder)
     Vector2d universe_resolution = UniverseRenderer_GetResolution();
     G_Universe.resolution = universe_resolution;
     Universe_Init(&G_Universe, ZERO_VECTOR_2D, (Vector2d){7, 5}, gravity);

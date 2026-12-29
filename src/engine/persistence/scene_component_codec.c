@@ -25,6 +25,7 @@
 #include "entities/entity_registry.h"
 #include "entities/prefab_json.h"
 #include "persistence/scene_internal.h"
+#include "entities/fluid_catalogue.h" // FluidCatalogue_Get / IndexFromName (a fluid saved by name)
 
 //----------------------------------------------------------------------------------
 // Layout guards
@@ -49,6 +50,7 @@ _Static_assert(sizeof(SunComponent) == 16, "SunComponent changed: update the sce
 _Static_assert(sizeof(MeshComponent) == 56, "MeshComponent changed: update the scene codec");
 _Static_assert(sizeof(MatterComponent) == 672, "MatterComponent changed: update the scene codec");
 _Static_assert(sizeof(MotorComponent) == 8, "MotorComponent changed: update the scene codec");
+_Static_assert(sizeof(FluidComponent) == 20, "FluidComponent changed: update the scene codec");
 
 // Outcome of parsing one component object.
 typedef enum SceneParseResult
@@ -1300,6 +1302,47 @@ static SceneParseResult Scene_ParseMotor(SceneLoadCtx *ctx, const cJSON *json, S
 }
 
 //----------------------------------------------------------------------------------
+// Fluid
+//----------------------------------------------------------------------------------
+
+// Write a container's contents: the fluid by name (entities/fluid_catalogue.h), then its amounts as stored.
+static void Scene_WriteFluid(SceneWriteCtx *ctx, const void *data)
+{
+    const FluidComponent *fluid = (const FluidComponent *)data;
+    const FluidType *type = FluidCatalogue_Get(fluid->fluid_type);
+    SceneWrite_Printf(ctx, "{\"type\":");
+    SceneWrite_String(ctx, type ? type->name : "");
+    SceneWrite_Printf(ctx, ",\"capacity\":");
+    SceneWrite_Float(ctx, fluid->capacity);
+    SceneWrite_Printf(ctx, ",\"liquid\":");
+    SceneWrite_Float(ctx, fluid->liquid_volume);
+    SceneWrite_Printf(ctx, ",\"gas\":");
+    SceneWrite_Float(ctx, fluid->gas_amount);
+    SceneWrite_Printf(ctx, ",\"temperature\":");
+    SceneWrite_Float(ctx, fluid->temperature);
+    SceneWrite_Printf(ctx, "}");
+}
+// Parse a container's contents. A missing amount takes the new component's default; a fluid this build does not know
+// reads as the first fluid, with a warning; values out of range drop the component (the warning comes from the caller).
+static SceneParseResult Scene_ParseFluid(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
+                                        EntityComponent *out)
+{
+    (void)set;
+    FluidComponentParams params = FluidComponent_DefaultParams();
+    const char *name = SceneJson_String(json, "type");
+    if (name && !FluidCatalogue_IndexFromName(name, &params.fluid_type))
+    {
+        SceneLoad_Warn(ctx, "Unknown fluid '%s'; the container holds the first fluid", name);
+        params.fluid_type = 0;
+    }
+    SCENE_REQUIRE(SceneJson_Float(json, "capacity", &params.capacity, params.capacity));
+    SCENE_REQUIRE(SceneJson_Float(json, "liquid", &params.liquid_volume, params.liquid_volume));
+    SCENE_REQUIRE(SceneJson_Float(json, "gas", &params.gas_amount, params.gas_amount));
+    SCENE_REQUIRE(SceneJson_Float(json, "temperature", &params.temperature, params.temperature));
+    return FluidComponent_Initialise(&out->data.fluid, &params) ? SCENE_PARSE_OK : SCENE_PARSE_DROP;
+}
+
+//----------------------------------------------------------------------------------
 // Table
 //----------------------------------------------------------------------------------
 
@@ -1324,6 +1367,7 @@ static const SceneComponentCodec s_codecs[] = {
     [ENTITY_COMPONENT_SUN] = {"sun", Scene_WriteSun, Scene_ParseSun, NULL},
     [ENTITY_COMPONENT_MATTER] = {"matter", Scene_WriteMatter, Scene_ParseMatter, Scene_BindMatter},
     [ENTITY_COMPONENT_MOTOR] = {"motor", Scene_WriteMotor, Scene_ParseMotor, NULL},
+    [ENTITY_COMPONENT_FLUID] = {"fluid", Scene_WriteFluid, Scene_ParseFluid, NULL},
 };
 // Every component type needs a row (a new type added to the enum fails the build here until it has one).
 _Static_assert(sizeof(s_codecs) / sizeof(s_codecs[0]) == ENTITY_COMPONENT_MAX + 1,

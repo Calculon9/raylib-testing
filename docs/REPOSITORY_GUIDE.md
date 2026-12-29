@@ -16,7 +16,7 @@ The main dependency is raylib 5.5. CMake downloads it through `FetchContent` unl
 | runtime-structure.md | Screen handler, frame loop, `UIElement` tree | `src/raylib_game.c`, `src/engine/ui/` |
 | ui-layout-and-style.md | UI size modes, XML sizing, style, spacing and offsets | `src/engine/ui/`, `include/ui/` |
 | confirm-dialog.md | `ConfirmDialog_Open` contract and input gate | `src/engine/system/ui/` |
-| components-and-combat.md | Component stores, damage, launchers, flags, projectile templates, polygon hit-boxes | `src/engine/entities/`, `combat/`, `projectiles/` |
+| components-and-combat.md | Component stores, damage, launchers, flags, projectile templates, polygon hit-boxes, fluid contents and types | `src/engine/entities/`, `combat/`, `projectiles/` |
 | prefabs-materials-extrusion.md | Body prefabs, sprite and material components, extrusion (buildings) | `src/engine/prefabs/`, `entities/` |
 | physics-2d.md | 2D collision pipeline, height gate, 2D collider pieces, polygon hit-box details | `src/engine/physics/`, `world/world2d.c` |
 | physics-3d.md | 3D worlds, look and collider, compound and convex pieces, 3D broad phase | `src/engine/world/world3d*.c`, `physics/body3d*` |

@@ -134,6 +134,8 @@ engine_test(test_scene_migration scene_migration_test.c
 target_link_libraries(test_scene_migration PRIVATE cjson)# 3D physics.
 engine_test(test_world3d_solver world3d_solver_test.c ${ENGINE_3D_CORE})
 engine_test(test_world3d_raypick world3d_raypick_test.c ${ENGINE_3D_CORE})
+# A container's contents (FluidComponent): the ideal gas, the liquid's mass and the limits.
+engine_test(test_fluid fluid_test.c "${ENGINE_ROOT}/src/engine/entities/fluid.c" "${ENGINE_ROOT}/src/common/math/helpers.c")
 # The matter cell walk (MatterGrid_RayCast) against a brute-force reference.
 engine_test(test_matter_grid_raycast matter_grid_raycast_test.c
     "${ENGINE_ROOT}/src/engine/physics/matter_grid.c"

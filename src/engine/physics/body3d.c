@@ -341,7 +341,7 @@ void Body3d_ApplyFlags(Body3d *body)
         const bool has_kept = kept->basis_u.x != 0.0f || kept->basis_v.y != 0.0f || kept->basis_w.z != 0.0f;
         if (has_kept)
         {
-            body->inv_mass = 1.0f / body->mass;
+            body->inv_mass = 1.0f / (body->mass + body->contents_mass);
             body->inv_inertia_local = *kept;
             return;
         }
@@ -349,10 +349,23 @@ void Body3d_ApplyFlags(Body3d *body)
         Body3d fresh;
         if (Body3d_Make(&params, &fresh))
         {
-            body->inv_mass = fresh.inv_mass;
+            body->inv_mass = 1.0f / (body->mass + body->contents_mass);
             body->inv_inertia_local = fresh.inv_inertia_local;
             body->free_inv_inertia = fresh.inv_inertia_local;
         }
+    }
+}
+
+void Body3d_SetContentsMass(Body3d *body, float contents_mass)
+{
+    if (!body)
+    {
+        return;
+    }
+    body->contents_mass = (isfinite(contents_mass) && contents_mass > 0.0f) ? contents_mass : 0.0f;
+    if (body->inv_mass > 0.0f && body->mass > 0.0f)
+    {
+        body->inv_mass = 1.0f / (body->mass + body->contents_mass);
     }
 }
 

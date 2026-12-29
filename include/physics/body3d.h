@@ -175,7 +175,10 @@ typedef struct Body3d
     Vector3d linear_velocity;  // World-local units per second
     Vector3d angular_velocity; // Radians per second about the world-local axes
     float mass;                // As given (0 = static); kept so a save writes it back exactly
-    float inv_mass;            // 0 = static
+    float contents_mass;       // Mass carried inside that moves with the body but does not turn with it (a container's
+                               // liquid, FluidSystem): it adds to the mass behind inv_mass, not to the inertia. Not saved:
+                               // its owner sets it again (Body3d_SetContentsMass)
+    float inv_mass;            // 0 = static; 1 / (mass + contents_mass) for a dynamic body that is not held
     Basis3d inv_inertia_local; // Inverse inertia tensor about the body's own axes; all zero = static
     // The inverse inertia it was made with, kept while it is held (STATIC or PINNED zero inv_inertia_local), so letting
     // it go restores it exactly, given mass properties included (Body3dParams.has_mass_properties). All zero = none kept.
@@ -304,6 +307,9 @@ bool Body3d_ScaleParams(Body3dParams *params, Vector3d scale);
 // constraint; STATIC or PINNED hold it still (no inverse mass or inertia, no motion; its mass kept), and without them a
 // held body (zero inverse mass, mass above 0) has its mass properties worked out again. Call after changing `flags`.
 void Body3d_ApplyFlags(Body3d *body);
+// Set the mass the body carries inside (Body3d.contents_mass), and its inverse mass to match when it moves (a static or
+// held body keeps 0). A negative or non-finite value counts as 0.
+void Body3d_SetContentsMass(Body3d *body, float contents_mass);
 
 // Whether a pair of bodies takes part in each other's contacts by their roles and masks (each one's
 // collision_role_mask holds the other's roles), the 2D rule.

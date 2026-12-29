@@ -171,8 +171,17 @@ Each stage works on its own and is verified before the next.
    undo restores them. Checked in the game: three cells stacked and the top one erased, an undo, and the save, load and
    save self-check with painted cells. Left for later: the CELL view naming a volume cell's layer and tile (a cell
    selection in 3D).
-3. **Reactor contents and pressure.** Fluid types (`fluids/*.json`), the FLUID component, mass and centre of mass, the
-   pressure state, saving and a COMP card.
+3. **Reactor contents and pressure (done, but the centre of mass).** As built: fluid types are read from the `fluids`
+   folder (density, viscosity, colour; acid, oil and water); a FLUID component on a 3D body holds one container's
+   contents (fluid type, capacity, liquid volume, gas amount, temperature) with the headspace's pressure from the ideal
+   gas law, p = nRT / V (kPa, R = 8.314e-3); the liquid's mass (density x volume, 1 = water's 1 t/m^3) is added to the
+   body's mass each frame (`Body3d.contents_mass`), not to its inertia; it is saved as `"fluid"` and edited on a COMP
+   card (fluid name, capacity, liquid, temperature, pressure, which sets the gas amount, and the mass, read only).
+   Checked: a headless test (`test_fluid`, 12 checks) and all 21 tests pass; in the game, ADD gives a cubic metre half
+   full of acid at 101.33 kPa and 0.90 t, a pressure of 500 and the fluid name water commit (0.50 t), and a scene with a
+   FLUID loads, shows and passes the save, load and save self-check; the Release matter bench passes with every pile
+   count unchanged. Left for later: the liquid's place in the body (centre of mass and inertia), with the leaks of
+   stage 4, which need its level.
 4. **Leaks and jets.** Interior detection, holes, orifice flow, traced jets with force on what they hit, cosmetic drops.
 5. **Spills in the volume.** The fluid chunk store, falling and spreading, sleeping chunks, drawing of the fluid surface.
 6. **Damage, buoyancy and drowning.** A fluid damage source, depth queries, the breath timer.

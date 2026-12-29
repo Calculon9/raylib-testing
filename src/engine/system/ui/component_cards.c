@@ -94,6 +94,16 @@ bool ComponentCards_BuildDefault(EntityComponentType type, EntityComponent *out)
         }
         break;
     }
+    case ENTITY_COMPONENT_FLUID:
+    {
+        // A cubic metre container half full of the first fluid, its headspace at atmospheric pressure.
+        FluidComponentParams fluid_params = FluidComponent_DefaultParams();
+        if (!FluidComponent_Initialise(&comp.data.fluid, &fluid_params))
+        {
+            return false;
+        }
+        break;
+    }
     case ENTITY_COMPONENT_HEALTH:
         if (!HealthComponent_InitialiseDefault(&comp.data.health))
         {
@@ -231,6 +241,7 @@ const char *ComponentCards_TypeName(EntityComponentType type)
     case ENTITY_COMPONENT_ROTOR: return "ROTOR";
     case ENTITY_COMPONENT_GEAR: return "GEAR";
     case ENTITY_COMPONENT_MOTOR: return "MOTOR";
+    case ENTITY_COMPONENT_FLUID: return "FLUID";
     case ENTITY_COMPONENT_HEALTH: return "HEALTH";
     case ENTITY_COMPONENT_DAMAGE: return "DAMAGE";
     case ENTITY_COMPONENT_PROJECTILE: return "PROJECTILE";
