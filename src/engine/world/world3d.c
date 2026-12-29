@@ -75,10 +75,12 @@ bool World3d_InitEngine(World3d *world3d)
     world3d->resting_contacts = MakeLArray(64, sizeof(Contact3d));
     world3d->resting_next = MakeLArray(16, sizeof(World3dRestingPair));
     world3d->resting_contacts_next = MakeLArray(64, sizeof(Contact3d));
+    world3d->seam_masks = MakeLArray(16, sizeof(uint64_t));
     // Vertical placement: on the root floor, heights scaled as the x axis is (today's placement).
     world3d->origin_z = WORLD3D_ORIGIN_Z_DEFAULT;
     world3d->scale_z = WORLD3D_SCALE_Z_DEFAULT;
     world3d->gravity_x = WORLD3D_GRAVITY_X_DEFAULT; // No sideways pull until the world is given one
+    world3d->layers = WORLD3D_LAYERS_DEFAULT;
     return true;
 }
 
@@ -89,6 +91,7 @@ void World3d_Destroy(World3d *world)
         return;
     }
     World3d *w = world;
+    World3d_ReleaseVolume(w);
     if (w->matter)
     {
         MatterDebris_ClearPending(w->matter); // Breaks still waiting to be cut into debris
@@ -120,6 +123,7 @@ void World3d_Destroy(World3d *world)
     FreeArray((void **)&w->shape_key, w->scratch_capacity, sizeof(uint64_t));
     FreeArray((void **)&w->solver_bodies, w->scratch_capacity + 1, sizeof(World3dSolverBody));
     FreeArray((void **)&w->island_change, w->scratch_capacity, sizeof(float));
+    World3dSeams_Free(w);
     ClearLArray(&w->contact_rows);
     ClearDArray(&w->base.grid_space.space.cells); // The world's grid, as World2d_Destroy frees it
     MemorySet(w, 0, sizeof(*w));
@@ -881,6 +885,7 @@ static void Step(World3d *w, const StaticWorld *world, Vector3d gravity, float d
     {
         w->shape_key[i] = ShapeKey(&BODIES(w)[i]); // Once per body: each is in its static entry and several pairs
     }
+    World3dSeams_Update(w); // The static bodies' closed faces (which also go into their shape keys)
     w->resting_contacts_next.count = 0;
     int resting_cursor = 0;
     PROFILE_BEGIN(PROF_3D_BROAD);
@@ -974,8 +979,10 @@ void World3d_Update(World3d *world, float frame_dt)
     // Manager (Restitution, Friction) applies at once.
     w->restitution = world->base.grid_space.object.restitution;
     w->friction = world->base.grid_space.object.friction;
+    World3d_SyncVolume(w); // The volume follows the grid's cells and size before anything collides with it
     StaticWorld surroundings = {&world->base.grid_space.space, world->base.grid_space.space.grid_origin.x,
-                                world->base.grid_space.space.grid_origin.y, w->restitution, w->friction};
+                                world->base.grid_space.space.grid_origin.y, w->restitution, w->friction,
+                                World3d_Volume(w)};
     // The world's pull as a vector: the 3D world's own x component, the 2D world's in-plane pull along +y, and the
     // height pull, which in 3D is along -z.
     Vector3d gravity = {w->gravity_x, world->base.gravity, -world->base.height_gravity};
@@ -1033,6 +1040,19 @@ bool World3d_SetGravityX(World3d *world, float gravity_x)
         return false;
     }
     world->gravity_x = World3d_ClampGravityX(gravity_x);
+    return true;
+}
+int World3d_ClampLayers(int layers)
+{
+    return ClampInt(layers, 1, WORLD3D_LAYERS_MAX);
+}
+bool World3d_SetLayers(World3d *world, int layers)
+{
+    if (!world)
+    {
+        return false;
+    }
+    world->layers = World3d_ClampLayers(layers);
     return true;
 }
 bool World3d_SetScaleZ(World3d *world, float scale_z)

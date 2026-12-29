@@ -88,7 +88,27 @@ static inline float VectorDot_3d(Vector3d a, Vector3d b)
 {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
+// Component `axis` of v (0 x, 1 y, 2 z; anything else z), for code that works along one axis at a time.
+static inline float VectorComponent_3d(Vector3d v, int axis)
+{
+    return (axis == 0) ? v.x : ((axis == 1) ? v.y : v.z);
+}
 
+// The smaller of a and b on each axis (with VectorMax_3d, the corners of a box round points).
+static inline Vector3d VectorMin_3d(Vector3d a, Vector3d b)
+{
+    return (Vector3d){fminf(a.x, b.x), fminf(a.y, b.y), fminf(a.z, b.z)};
+}
+// The larger of a and b on each axis.
+static inline Vector3d VectorMax_3d(Vector3d a, Vector3d b)
+{
+    return (Vector3d){fmaxf(a.x, b.x), fmaxf(a.y, b.y), fmaxf(a.z, b.z)};
+}
+// v without its part along the unit vector `unit` (v projected onto the plane at right angles to it).
+static inline Vector3d VectorReject_3d(Vector3d v, Vector3d unit)
+{
+    return VectorDiff_3d(v, VectorScale_3d(unit, VectorDot_3d(v, unit)));
+}
 // The cross product a x b (right-handed: x cross y is z).
 static inline Vector3d VectorCross_3d(Vector3d a, Vector3d b)
 {

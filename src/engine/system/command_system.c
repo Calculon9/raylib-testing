@@ -54,6 +54,7 @@ static bool EnqueueCommand(CommandType type, const void *payload, size_t payload
     case CMD_REMOVE_COMPONENT:
     case CMD_ADD_CELL:
     case CMD_DELETE_CELL:
+    case CMD_SET_VOLUME_CELL:
     case CMD_REPARENT_WORLD:
     case CMD_MOVE_BODY3D:
     case CMD_SPAWN_BODY_PREFAB:
@@ -330,6 +331,12 @@ bool EnqueueAddCell(EntityId world_id, int lattice_x, int lattice_y, int tile_ty
 }
 
 // Enqueue marking a cell ABSENT (delete). Same validation contract as EnqueueAddCell.
+bool EnqueueSetVolumeCell(EntityId world_id, int lattice_x, int lattice_y, int layer, int tile_type, bool fill)
+{
+    VolumeCellCommand payload = {.world_id = world_id, .lattice_x = lattice_x, .lattice_y = lattice_y, .layer = layer,
+                                 .tile_type = tile_type, .fill = fill};
+    return EnqueueCommandWithQueueLog(CMD_SET_VOLUME_CELL, &payload, sizeof(payload), "CMD_SET_VOLUME_CELL");
+}
 bool EnqueueDeleteCell(EntityId world_id, int lattice_x, int lattice_y)
 {
     // Root world cells are not modifiable (see EnqueueAddCell); refuse before queueing.
@@ -646,6 +653,50 @@ static bool CellDeleteAllowed(World *world_base, int cell_index, int lattice_x, 
     return true;
 }
 
+// The world and the dense index of the cell at lattice (lattice_x, lattice_y) for an edit named `name` (for the logs):
+// NULL when the world is gone or is the root, or (when `adding`) the cell is under a hosted world. An `adding` edit
+// outside the grid first grows the world (the drain is the only place growth may happen) and looks the index up again
+// against the fresh buffer; *out_index is -1 when the cell is still outside (refused or failed growth, already logged,
+// or an edit that does not add). Shared by the cell commands (CMD_ADD_CELL / CMD_DELETE_CELL, CMD_SET_VOLUME_CELL).
+static World *PrepareCellEdit(EntityId world_id, int lattice_x, int lattice_y, bool adding, const char *name,
+                              int *out_index)
+{
+    unsigned world_slot = (unsigned)EntityId_GetSlotIndex(world_id); // Matches the UI's world number.
+    *out_index = -1;
+    World *world = Universe_GetWorldById(&G_Universe, world_id);
+    if (!world)
+    {
+        LOG_WARN("%s dropped: world #%u no longer exists (lattice=%d,%d).\n", name, world_slot, lattice_x, lattice_y);
+        return NULL;
+    }
+    // The root world's cells are not modifiable, whatever tool enqueued the command.
+    if (world == &G_Universe.root_world.base)
+    {
+        LOG_WARN("Refused %s: root world cells cannot be modified (lattice=%d,%d).\n", name, lattice_x, lattice_y);
+        return NULL;
+    }
+    // A cell under a hosted world's footprint cannot be painted or re-typed. Checked before any presence
+    // flip, tile re-type or growth so no path can turn a footprint cell present.
+    if (adding && Universe_CellIsHosted(&G_Universe, world_id, lattice_x, lattice_y))
+    {
+        LOG_WARN("Refused %s: cell (%d,%d) of world #%u is under a hosted world.\n", name, lattice_x, lattice_y, world_slot);
+        return NULL;
+    }
+    Space2d *space = &world->grid_space.space;
+    int cell_index = Space_IndexFromLattice(space, lattice_x, lattice_y);
+    if (cell_index < 0 && adding &&
+        Universe_GrowWorldToInclude(&G_Universe, world_id, lattice_x, lattice_y) == WORLD_GROWTH_OK)
+    {
+        cell_index = Space_IndexFromLattice(space, lattice_x, lattice_y);
+        if (cell_index < 0)
+        {
+            LOG_ERROR("%s: cell (%d,%d) still outside world #%u after growth.\n", name, lattice_x, lattice_y, world_slot);
+        }
+    }
+    *out_index = cell_index;
+    return world;
+}
+
 // Add (paint) or delete a cell at a lattice coordinate. Everything is resolved at drain time so a
 // world deleted earlier in the queue is dropped rather than hitting whichever world was compacted
 // into its slot.
@@ -657,42 +708,13 @@ static void Exec_CellPresence(const Command *c)
     unsigned world_slot = (unsigned)EntityId_GetSlotIndex(cmd->world_id); // Matches the UI's world number.
     int lattice_x = cmd->lattice_x;
     int lattice_y = cmd->lattice_y;
-
-    World *world = Universe_GetWorldById(&G_Universe, cmd->world_id);
+    int cell_index = -1;
+    World *world = PrepareCellEdit(cmd->world_id, lattice_x, lattice_y, adding, name, &cell_index);
     if (!world)
     {
-        LOG_WARN("%s dropped: world #%u no longer exists (lattice=%d,%d).\n", name, world_slot, lattice_x, lattice_y);
         return;
     }
-    // The root world's cells are not modifiable, whatever tool enqueued the command.
-    if (world == &G_Universe.root_world.base)
-    {
-        LOG_WARN("Refused %s: root world cells cannot be modified (lattice=%d,%d).\n", name, lattice_x, lattice_y);
-        return;
-    }
-    // A cell under a hosted world's footprint cannot be painted or re-typed. Checked before any presence
-    // flip, tile re-type or growth so no path can turn a footprint cell present.
-    if (adding && Universe_CellIsHosted(&G_Universe, cmd->world_id, lattice_x, lattice_y))
-    {
-        LOG_WARN("Refused %s: cell (%d,%d) of world #%u is under a hosted world.\n", name, lattice_x, lattice_y, world_slot);
-        return;
-    }
-
-    // Resolve the lattice coordinate to a dense index. An ADD outside the grid first grows the world
-    // (the drain is the only place growth may happen), then the index is looked up again against the
-    // fresh buffer; nothing captured before the growth is reused.
     Space2d *space = &world->grid_space.space;
-    int cell_index = Space_IndexFromLattice(space, lattice_x, lattice_y);
-    if (cell_index < 0 && adding &&
-        Universe_GrowWorldToInclude(&G_Universe, cmd->world_id, lattice_x, lattice_y) == WORLD_GROWTH_OK)
-    {
-        cell_index = Space_IndexFromLattice(space, lattice_x, lattice_y);
-        if (cell_index < 0)
-        {
-            LOG_ERROR("CMD_ADD_CELL: cell (%d,%d) still outside world #%u after growth.\n",
-                      lattice_x, lattice_y, world_slot);
-        }
-    }
     if (cell_index < 0)
     {
         // Refused or failed growth (already logged), or a delete outside the grid: nothing to stamp.
@@ -702,7 +724,6 @@ static void Exec_CellPresence(const Command *c)
         }
         return;
     }
-
     if (!adding && !CellDeleteAllowed(world, cell_index, lattice_x, lattice_y, world_slot))
         return;
 
@@ -719,6 +740,7 @@ static void Exec_CellPresence(const Command *c)
         // repainting a solid tile as a plain one removes solidity. Presence and other bits are untouched.
         CellFlags behaviour = TilePalette_BehaviourForType(cmd->tile_type);
         cell->flags = (cell->flags & ~CELL_TYPE_BEHAVIOUR_MASK) | (behaviour & CELL_TYPE_BEHAVIOUR_MASK);
+        Space_NoteCellsChanged(space);
     }
 
     // A pure re-type leaves occupancy identical, so bounds only need refreshing when presence flipped.
@@ -736,6 +758,64 @@ static void Exec_CellPresence(const Command *c)
     }
 }
 
+// Fill or empty one cell of a 3D world's volume. The floor cell under it is resolved (and, filling, made present and
+// grown into) as a 2D cell edit is; a layer 0 cell is the 2D cell's SOLID flag and tile (the volume mirrors it), a
+// higher one the volume's own cell.
+static void Exec_VolumeCell(const Command *c)
+{
+    const VolumeCellCommand *cmd = &c->data.volume_cell;
+    const char *name = "CMD_SET_VOLUME_CELL";
+    int cell_index = -1;
+    World *world = PrepareCellEdit(cmd->world_id, cmd->lattice_x, cmd->lattice_y, cmd->fill, name, &cell_index);
+    World3d *world_3d = World_As3d(world);
+    if (!world_3d || cell_index < 0)
+    {
+        return; // Gone, refused, not 3D, or emptying a cell outside the grid (nothing there)
+    }
+    if (cmd->layer < 0 || cmd->layer >= world_3d->layers)
+    {
+        LOG_INFO("Refused %s: layer %d is outside the world's %d layers (raise its Res z).\n", name, cmd->layer,
+                 world_3d->layers);
+        return;
+    }
+    Space2d *space = &world->grid_space.space;
+    // Filling makes the floor cell under it present (a cell outside the world gets a floor, with the default tile).
+    const bool presence_changed = cmd->fill && Space_SetCellPresent(space, cell_index, true);
+    Cell *cell = (Cell *)((char *)space->cells.items + (size_t)cell_index * space->cells.elem_bytes);
+    if (presence_changed)
+    {
+        cell->tile_type = 0;
+    }
+    if (cmd->layer == 0)
+    {
+        if (cmd->fill)
+        {
+            cell->tile_type = cmd->tile_type;
+            cell->flags |= CELL_FLAG_SOLID;
+        }
+        else
+        {
+            cell->flags &= ~CELL_FLAG_SOLID;
+        }
+        Space_NoteCellsChanged(space);
+    }
+    else
+    {
+        World3d_SyncVolume(world_3d); // At the grown size first
+        MatterGrid *volume = World3d_Volume(world_3d);
+        const int col = cell_index % space->columns;
+        const int row = cell_index / space->columns;
+        if (volume)
+        {
+            MatterGrid_SetMaterial(volume, col, row, cmd->layer,
+                                   cmd->fill ? World3d_MaterialOfTile(cmd->tile_type) : MATTER_NO_MATERIAL);
+        }
+    }
+    if (presence_changed)
+    {
+        World_RefreshBoundsFromFrame(world);
+    }
+}
 static void Exec_CreateWorld(void)
 {
     EntityId new_world_id = CreateNewWorld(true);
@@ -936,6 +1016,7 @@ static void ExecuteCommandInternal(Command *c)
     case CMD_SPAWN_BODY_PREFAB: Exec_SpawnBodyPrefab(c); break;
     case CMD_ADD_CELL:
     case CMD_DELETE_CELL:      Exec_CellPresence(c); break;
+    case CMD_SET_VOLUME_CELL:  Exec_VolumeCell(c); break;
     case CMD_CREATE_WORLD:     Exec_CreateWorld(); break;
     case CMD_DELETE_WORLD:     Exec_DeleteWorld(c); break;
     case CMD_REPARENT_WORLD:   Exec_ReparentWorld(c); break;

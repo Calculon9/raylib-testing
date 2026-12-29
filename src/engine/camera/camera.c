@@ -712,26 +712,11 @@ static CameraViewBox ViewportBoundsWithin(const ViewportRegion *viewport, Matrix
             viewport->pixel_end,
             {viewport->pixel_origin.x, viewport->pixel_end.y}};
 
-        // Sutherland-Hodgman against the single half-plane w >= min_w (w is linear in pixel x, y).
+        // The half-plane w >= min_w: w is linear in pixel x, y (the matrix's bottom row), so it is
+        // (col1.z, col2.z) . p + col3.z - min_w >= 0.
         Vector2d kept[5];
-        int kept_count = 0;
-        for (int i = 0; i < 4; i++)
-        {
-            Vector2d current = rect[i];
-            Vector2d next = rect[(i + 1) % 4];
-            float w_current = MatrixW_3x3_Vector2d(M_pixel_to_space, current) - min_w;
-            float w_next = MatrixW_3x3_Vector2d(M_pixel_to_space, next) - min_w;
-            if (w_current >= 0.0f)
-            {
-                kept[kept_count++] = current;
-            }
-            if ((w_current >= 0.0f) != (w_next >= 0.0f))
-            {
-                float t = w_current / (w_current - w_next);
-                kept[kept_count++] = (Vector2d){current.x + (next.x - current.x) * t,
-                                                current.y + (next.y - current.y) * t};
-            }
-        }
+        const int kept_count = Polygon_ClipHalfPlane(rect, 4, (Vector2d){M_pixel_to_space.col1.z, M_pixel_to_space.col2.z},
+                                                     M_pixel_to_space.col3.z - min_w, kept, 5);
 
         if (kept_count == 0)
         {

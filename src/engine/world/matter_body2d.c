@@ -493,7 +493,7 @@ static MatterGridId Resample2d(const MatterGrid *grid, float new_size)
                 for (int cx = ox0 >> MATTER_CHUNK_SHIFT; material_all != -2 && cx <= ox1 >> MATTER_CHUNK_SHIFT; cx++)
                 {
                     const MatterChunk *chunk = &grid->chunks[(cy * grid->chunks_x) + cx];
-                    const int material = chunk->bits ? -2 : chunk->material; // EMPTY chunks have material 0
+                    const int material = chunk->cells ? -2 : chunk->material; // EMPTY chunks have material 0
                     material_all = (material_all == -1 || material_all == material) ? material : -2;
                 }
             }
@@ -519,7 +519,7 @@ static MatterGridId Resample2d(const MatterGrid *grid, float new_size)
                 continue;
             }
             float covered = 0.0f;
-            float by_material[MATTER_MAX_MATERIALS + 1] = {0.0f}; // Area per material (majority rule, as in 3D)
+            float by_material[MATTER_GRID_MAX_MATERIAL + 1] = {0.0f}; // Area per material (majority rule, as in 3D)
             for (int oy = (int)floorf(y0); oy < (int)ceilf(y0 + span); oy++)
             {
                 const float overlap_y = fminf(y0 + span, (float)oy + 1.0f) - fmaxf(y0, (float)oy);

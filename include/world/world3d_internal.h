@@ -117,6 +117,7 @@ typedef struct StaticWorld
     float origin_y;
     float restitution;
     float friction;
+    MatterGrid *volume; // The world's volume (World3d_Volume), or NULL before it is made
 } StaticWorld;
 
 //----------------------------------------------------------------------------------
@@ -173,6 +174,18 @@ void CollideStatic(World3d *w, const StaticWorld *world, int index);
 uint64_t StaticWorldKey(const StaticWorld *world, const Body3d *body);
 // Bodies a and b (a < b) against each other, when their bounding spheres meet, appending their contacts.
 void CollidePair(World3d *w, int a, int b);
+
+//----------------------------------------------------------------------------------
+// Seams between static bodies in world3d_seams.c, found by the step (world3d.c) and read by detection
+//----------------------------------------------------------------------------------
+
+// Bring the static pieces' closed faces up to date when the static layout has changed, and fold each static body's
+// closed faces into its shape key (so call it after this step's shape keys are taken).
+void World3dSeams_Update(World3d *w);
+// The closed faces of piece `piece` of body `body` (bit f: face f of its polyhedron, PolyhedronOfPose), 0 when none.
+uint64_t World3dSeams_ClosedFaces(const World3d *w, int body, int piece);
+// Release the seams' storage (World3d_Destroy).
+void World3dSeams_Free(World3d *w);
 
 //----------------------------------------------------------------------------------
 // The per-step contact handling in world3d_solver.c, called in order by Step (world3d.c)

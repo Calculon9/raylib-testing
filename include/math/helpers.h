@@ -29,4 +29,5 @@ MEMORY MANAGEMENT MODULE
 
 float GetRandomFloat(float min, float max);
 float ClampFloat(float value, float min_value, float max_value);
+int ClampInt(int value, int min_value, int max_value);
 #endif

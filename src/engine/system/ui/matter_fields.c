@@ -87,18 +87,15 @@ static int CountMaterial(const MatterGrid *grid, int material)
     for (int c = 0; c < MatterGrid_ChunkCount(grid); c++)
     {
         const MatterChunk *chunk = &grid->chunks[c];
-        if (!chunk->bits)
+        if (!chunk->cells)
         {
             count += (chunk->count != 0 && chunk->material == material) ? chunk->count : 0;
             continue;
         }
-        // MIXED: every nibble (those outside the grid are 0, so never a material).
-        for (int w = 0; w < MATTER_CHUNK_WORDS; w++)
+        // MIXED: every cell byte (those outside the grid are 0, so never a material).
+        for (int i = 0; i < MATTER_CHUNK_CELLS; i++)
         {
-            for (uint64_t word = chunk->bits[w]; word != 0; word >>= 4)
-            {
-                count += ((int)(word & 0xFu) == material) ? 1 : 0;
-            }
+            count += (chunk->cells[i] == material) ? 1 : 0;
         }
     }
     s_grid = grid;
@@ -461,8 +458,8 @@ bool MatterFields_RemoveMaterial(void)
     // later material moves down one, so the palette has no gap.
     Undo_NoteEdit();
     const int removed = ActiveIn(&matter->palette);
-    int map[MATTER_MAX_MATERIALS + 1];
-    for (int m = 0; m <= MATTER_MAX_MATERIALS; m++)
+    int map[MATTER_GRID_MAX_MATERIAL + 1];
+    for (int m = 0; m <= MATTER_GRID_MAX_MATERIAL; m++)
     {
         map[m] = (m > removed) ? m - 1 : m;
     }
@@ -490,8 +487,8 @@ bool MatterFields_FillAll(void)
     }
     // Every matter cell becomes the active material.
     const int active = ActiveIn(&matter->palette);
-    int map[MATTER_MAX_MATERIALS + 1];
-    for (int m = 0; m <= MATTER_MAX_MATERIALS; m++)
+    int map[MATTER_GRID_MAX_MATERIAL + 1];
+    for (int m = 0; m <= MATTER_GRID_MAX_MATERIAL; m++)
     {
         map[m] = active;
     }

@@ -628,6 +628,27 @@ static int CompareLexicographic(const void *left, const void *right)
 
 // Signed area by the shoelace formula: half the sum of cross(v[i], v[i+1]). The sum is taken relative to
 // vertex 0 (translation does not change area) and accumulated in double to limit cancellation error.
+int Polygon_ClipHalfPlane(const Vector2d *vertices, int vertex_count, Vector2d normal, float offset, Vector2d *out,
+                          int capacity)
+{
+    int count = 0;
+    for (int i = 0; i < vertex_count && count < capacity; i++)
+    {
+        const Vector2d p = vertices[i];
+        const Vector2d q = vertices[(i + 1) % vertex_count];
+        const float side_p = (normal.x * p.x) + (normal.y * p.y) + offset; // >= 0: inside
+        const float side_q = (normal.x * q.x) + (normal.y * q.y) + offset;
+        if (side_p >= 0.0f)
+        {
+            out[count++] = p;
+        }
+        if ((side_p >= 0.0f) != (side_q >= 0.0f) && count < capacity)
+        {
+            out[count++] = VectorLerp_2d(p, q, side_p / (side_p - side_q)); // Where the edge crosses the line
+        }
+    }
+    return count;
+}
 float Polygon_SignedArea(const Vector2d *vertices, int vertex_count)
 {
     if (!vertices || vertex_count < 3)

@@ -998,7 +998,7 @@ static void Scene_WriteMatter(SceneWriteCtx *ctx, const void *data)
                 const MatterChunk *chunk = MatterGrid_ChunkOf(grid, x, y, z);
                 int span = 1;
                 int material;
-                if (!chunk->bits)
+                if (!chunk->cells)
                 {
                     // To the end of the chunk's row, or of the grid's for an edge chunk.
                     const int chunk_end = (x | MATTER_CHUNK_MASK) + 1;

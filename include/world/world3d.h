@@ -10,11 +10,14 @@ and the step, the drawing and the bodies dispatch on the kind.
 *
 THE WORLD AROUND THE BODIES (all static, from the world's own grid, world-local units, z up):
   - the floor: the plane z = 0 under the whole grid;
-  - the walls: the grid's border, as four upright planes of unlimited height (bodies stay in their world);
-  - blocks: every solid cell (tile behaviour SOLID) and every absent cell is a block one cell across and
-    WORLD3D_BLOCK_HEIGHT tall standing on the floor (absent cells are solid in the 2D engine too). A block face that
-    meets another block (or the border) is inside the solid and never pushes, so a body slides across a row of
-    blocks without catching on the seams.
+  - the walls: the grid's border, as four upright planes of unlimited height (bodies stay in their world), and every
+    absent cell, which is outside the world: a wall column of unlimited height along the footprint
+    (World3d_IsFootprintWall), as absent cells are walls in a 2D world;
+  - the volume: the world's cells as a matter grid of one cell per unit, columns x rows x layers (world3d_volume.c).
+    Its layer 0 mirrors the 2D grid's solid cells (tile behaviour SOLID), a block one cell across and
+    WORLD3D_BLOCK_HEIGHT tall standing on the floor; the layers above are its own. Bodies collide with its chunks'
+    collision boxes, whose faces against other matter, the floor, the border or a footprint wall are closed and never
+    push, so a body slides across a row of blocks without catching on the seams. The top is open (no ceiling).
   Gravity is (gravity_x, world->gravity, -world->height_gravity): the 2D world's in-plane pull and its height pull, which
   in 3D is simply the pull along -z, with the 3D world's own sideways x pull in front (default 0).
 *
@@ -54,8 +57,10 @@ contact's key names both pieces, so warm starting follows each piece while a tou
 #include "world/world.h" // World (the kind-neutral base of the container)
 #include "world/contact_cache.h" // ContactSolverConfig (the settings shared with the 2D solver)
 #include "math/coordinate_space.h" // Space2d (the grid the static world is built from)
+#include "world/world_growth.h" // MAX_WORLD_GRID_DIMENSION (the z resolution's limit, as the grid's)
 #include "collections/linear_array.h" // LArray (bodies, contacts, touches, events)
 #include "entities/entity_components.h" // EntityComponentType (the body side of component lifecycles)
+#include "physics/matter_grid.h" // MatterGrid (the world's volume)
 #include "world/matter_debris.h" // MatterDebrisStore (the destructible matter bodies' particles, debris and hits)
 
 struct Universe;
@@ -214,11 +219,23 @@ typedef struct World3d
     LArray resting_contacts;   // Contact3d: each resting pair's contacts, at its `first`
     LArray resting_next;
     LArray resting_contacts_next;
+    // SEAMS (world3d_seams.c): which faces of the static bodies' pieces lie against other static pieces or the floor
+    // (CLOSED, as a block's face against another block), found once per static layout and kept across steps.
+    int *seam_first;           // Per body: the index in seam_masks of its first piece's closed faces, or -1 (none closed)
+    int seam_capacity;         // Of seam_first
+    LArray seam_masks;         // uint64_t: per piece of a body with closed faces, bit f set when its face f is closed
+    uint64_t seam_key;         // The static layout the masks were found for
+    int seam_body_count;       // Bodies when they were found
+    bool seam_valid;           // Whether the masks are for this world's bodies (false: not found yet, or out of memory)
     // Vertical placement in root units (the xy placement is the world's 2D basis and origin). See
     // World3d_LocalToRootMatrix. Set only through World3d_SetOriginZ / World3d_SetScaleZ.
     float origin_z;            // Root height of local z = 0 (negative: sunken below the root floor); default 0
     float scale_z;             // Multiplier on |basis u| for heights (effective z scale = |u| * scale_z); default 1
     float gravity_x;           // The x component of this world's gravity (the 2D world has none); default 0. Set only through World3d_SetGravityX
+    MatterGridId volume;       // The world's cells as a volume (world3d_volume.c): layer 0 mirrors the 2D grid's solid cells,
+                               // the layers above are its own. Made and kept up to date by World3d_SyncVolume
+    unsigned int volume_cells_revision; // The 2D grid's revision (Space2d.revision) layer 0 was mirrored from
+    int layers;                // The grid's z resolution: how many cells tall the world is, from the floor up (local z 0 .. layers). The top is open: it bounds nothing physically. Set only through World3d_SetLayers
     MatterDebrisStore *matter; // Debris particles, debris bodies and the destruction step's hits (world/matter_debris.h). Heap, made by World3d_Create (it is far larger than the rest of the world, and worlds sit in the universe's slot array by value)
 } World3d;
 // The limits World3d_SetScaleZ clamps to (a z scale outside them is not a sensible placement).
@@ -230,6 +247,9 @@ typedef struct World3d
 // The x gravity's default (none) and the magnitude World3d_SetGravityX clamps to (a pull beyond it is not a sensible world).
 #define WORLD3D_GRAVITY_X_DEFAULT 0.0f
 #define WORLD3D_GRAVITY_X_MAX 1000.0f
+// The z resolution's default and largest value (cells), the same limit as a grid's columns and rows (world_growth.h).
+#define WORLD3D_LAYERS_DEFAULT 5
+#define WORLD3D_LAYERS_MAX MAX_WORLD_GRID_DIMENSION
 
 // A 3D world's bodies as an array (valid until a body is added or removed), and how many there are.
 static inline Body3d *World3d_Bodies(const World3d *world3d)
@@ -256,9 +276,6 @@ bool World3d_InitEngine(World3d *world);
 // Safe on NULL.
 void World3d_Destroy(World3d *world);
 
-// Whether cell (col, row) of a 3D world's grid stands as a block (see the module comment): absent, solid, or outside
-// the grid (so a block face against the border counts as inside the solid).
-bool World3d_IsBlockCell(const Space2d *space, int col, int row);
 
 // Add a body as it is (its id unregistered); returns its index or -1 when the world is full or memory runs out. For
 // bodies with no identity (headless tests); everything else uses World3d_SpawnBody or World3d_AddBodyWithId.
@@ -331,6 +348,10 @@ bool World3d_SetGravityX(World3d *world, float gravity_x);
 // Clamp a requested x gravity into the allowed range (non-finite -> the default). For callers that hold the value before a
 // world exists (creation params, the scene loader's validation).
 float World3d_ClampGravityX(float gravity_x);
+// Set a 3D world's z resolution (cells), clamped to [1, WORLD3D_LAYERS_MAX]. False when the world is not 3D.
+bool World3d_SetLayers(World3d *world, int layers);
+// Clamp a requested z resolution into the allowed range. For callers that hold the value before a world exists.
+int World3d_ClampLayers(int layers);
 
 // The first body the ray `ray` (world-local; its direction need not be unit) passes into, at origin + t * direction
 // with t >= 0: returns its index and writes t, or -1 when it misses every body. Bodies lacking any status bit of
@@ -367,11 +388,40 @@ EntityId World3d_PickBody(const struct Universe *u, Ray3d source_ray, float *out
 // World3d_RayToLocal): its id with the ray's t, or INVALID_ENTITY_ID (and *out_t untouched) when the ray meets none.
 // The per-world part of World3d_PickBody, so a caller that also casts at the grid inverts the placement once.
 EntityId World3d_PickBodyInWorld(const World3d *world, Ray3d local_ray, float *out_t);
-// Whether cell (col, row) is DRAWN as a block: present and solid (World3d_IsBlockCell without the absent cells, which
-// are solid to bodies but draw nothing). The one definition shared by the 3D drawing and the picking.
+// THE WORLD VOLUME (world3d_volume.c). Bring `world`'s volume up to date with its 2D grid and layers (made again at a new
+// size, layer 0 mirrored again when the cells changed); cheap when nothing changed. Called once a frame for every 3D
+// world and at the start of every World3d_Update.
+void World3d_SyncVolume(World3d *world);
+// The world's volume (NULL before its first World3d_SyncVolume or without memory): one cell per world-local unit, its
+// cell (0, 0, 0) at the grid's corner on the floor, so a cell's lattice position is its column, row and layer.
+MatterGrid *World3d_Volume(const World3d *world);
+// The height of the volume's highest cell holding matter (world-local units; 0 when it holds none).
+float World3d_VolumeTop(const World3d *world);
+// Release the volume (World3d_Destroy).
+void World3d_ReleaseVolume(World3d *world);
+// The volume material of a 2D tile type (tile type + 1, so 0 stays empty), and the tile type of a volume material.
+int World3d_MaterialOfTile(int tile_type);
+int World3d_TileOfMaterial(int material);
+// Whether cell (col, row) is outside the world: beyond the grid, or absent. Such a cell is a wall of unlimited height
+// along the footprint, as the grid's edge is (absent cells are walls in a 2D world too).
+bool World3d_IsFootprintWall(const Space2d *space, int col, int row);
+// Whether cell (col, row) holds a block on the floor layer: present and solid (the cells layer 0 of the volume mirrors).
+// The one definition shared by the volume's layer 0 and the cell picking (World3d_RayCastGrid).
 bool World3d_IsDrawnBlock(const Space2d *space, int col, int row);
 // Where a ray meets a 3D world's picking surface: the floor and the drawn blocks. `col` and `row` are the grid-relative
 // cell the ray entered (a block's top, side or a floor hit all name that block's own cell).
+// What a ray meets of a 3D world's volume (World3d_PickVolumeCell), in the volume's cells (x a column, y a row, z a
+// layer; World3d_Volume): the cell it meets and the empty cell in front of the face it meets, where a new cell goes.
+typedef struct World3dCellPick
+{
+    float t;
+    bool on_floor;  // It met the floor (no cell): `hit` is unset and `place` is the layer 0 cell on that spot
+    int hit[3];     // The cell met (when not on_floor)
+    int place[3];   // The cell in front of the face met; may lie outside the grid (beside it, or above the layers)
+} World3dCellPick;
+// The first cell of `world`'s volume, or the floor over its grid, that a world-local ray (direction need not be unit)
+// meets within 0 <= t <= max_t. False on a miss (or without a volume).
+bool World3d_PickVolumeCell(const World3d *world, Ray3d ray, float max_t, World3dCellPick *out);
 typedef struct World3dGridHit
 {
     float t;

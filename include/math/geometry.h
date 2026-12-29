@@ -120,6 +120,11 @@ void NormaliseVerticesToLocal(LArray *points);
 bool IsPointInPolygon(Vector2d point, Vector2d *polygon_vertices, Vector2d vertice_offset, int vertice_count);
 // Signed area of a polygon (shoelace formula): positive for counter-clockwise winding, negative for clockwise.
 float Polygon_SignedArea(const Vector2d *vertices, int vertex_count);
+// Clip a convex polygon to the half-plane dot(normal, p) + offset >= 0 (Sutherland-Hodgman, one plane): the corners
+// inside, and a new corner where each edge crosses the line. Writes at most `capacity` corners to `out` (count + 1 is
+// always enough) and returns how many; 0 when none of it is inside.
+int Polygon_ClipHalfPlane(const Vector2d *vertices, int vertex_count, Vector2d normal, float offset, Vector2d *out,
+                          int capacity);
 // Split a simple polygon (either winding, convex or concave, up to MAX_SHAPE_VERTICES) into triangles by ear clipping,
 // so a concave outline is covered exactly instead of by a crossing fan. Writes vertex index triples to out_indices
 // (capacity 3 * (vertex_count - 2)); each triple keeps the polygon's own winding. Returns the triangle count: 0 for

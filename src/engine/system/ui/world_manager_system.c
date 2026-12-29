@@ -1,4 +1,5 @@
 #include "system/ui/world_manager_system.h"
+#include <math.h>
 #include <string.h>
 #include <stdio.h>
 #include "system/command_system.h"
@@ -99,11 +100,11 @@ typedef struct WorldManagerUI
     UIElement *tab_container;       // the ViewSelector's container (hidden for a CELL kind)
     UIElement *delete_button;       // wm_delete_world (label reflects the shown worlds)
     UIElement *note[3];             // "values: primary only" notes: PROPS, GRID, CELL
-    UIElement *world_fields[7];     // restitution, friction, basis u, basis v, origin (vector3), z scale, gravity (vector3) (lockable)
-    UIElement *row_origin_2d;       // The vector2 Origin row (PROPS): shown for a 2D world, swapped for the vector3 one in a 3D world
-    UIElement *rows_3d[3];          // Rows shown only for a 3D world: vector3 Origin (PROPS), Z scale + its note (GRID)
-    UIElement *row_new_spawn_2d;    // The vector2 Spawn row (NEW): shown while the 2D engine chip is lit
-    UIElement *new_rows_3d[2];      // NEW view rows shown only while the 3D engine chip is lit: vector3 Spawn, Z scale
+    UIElement *world_fields[8];     // restitution, friction, basis u, basis v, origin (vector3), z scale, gravity (vector3), res (vector3) (lockable)
+    UIElement *rows_2d[2];          // Rows shown only for a 2D world, swapped for their vector3 forms in a 3D world: Origin (PROPS), Res (GRID)
+    UIElement *rows_3d[4];          // Rows shown only for a 3D world: vector3 Origin (PROPS), Z scale + its note, vector3 Res (GRID)
+    UIElement *rows_new_2d[2];      // The vector2 Spawn and Res rows (NEW): shown while the 2D engine chip is lit
+    UIElement *new_rows_3d[3];      // NEW view rows shown only while the 3D engine chip is lit: vector3 Spawn, Z scale, vector3 Res
     UIElement *new_gravity_field;   // The NEW view's one vector3 Gravity (both chips use it; x is locked while the 2D chip is lit)
     UIElement *cell_fields[2];      // warp u, warp v (lockable)
     UIElement *cell_rows_2d[4];     // CELL rows a 3D world's cells do not use: value, fill, warp u, warp v (hidden for 3D cells)
@@ -273,6 +274,8 @@ typedef enum WMField
     WM_FIELD_SCALE_Z,       // A 3D world's z multiplier on |basis u|
     WM_FIELD_GRAVITY3,      // A world's gravity as one vector: x (3D only; locked at 0 in 2D), y (world->gravity), z (-height_gravity, so down is negative)
     WM_FIELD_NEW_GRAVITY3,  // The NEW view's gravity vector: the lit engine chip's creation params (next_gravity3 for 3D; next_gravity / next_height_gravity for 2D)
+    WM_FIELD_RES3,          // A 3D world's resolution as one vector: columns, rows (read-only: the grid grows by painting) and layers
+    WM_FIELD_NEW_RES3,      // The NEW view's 3D resolution: next_resolution x, y and next_layers
     WM_FIELD_CELL_INDEX,
     WM_FIELD_CELL_OCCU,
     WM_FIELD_CELL_VALUE,
@@ -429,8 +432,17 @@ static BindingValue WorldManager_QueryWorldField(const WMTargets *targets, WMFie
         return WorldManager_Text(s_wm_parent_text);
     }
     case WM_FIELD_RES:
-        snprintf(s_wm_res_text, sizeof(s_wm_res_text), "%dx%d",
-                 (int)world->grid_space.space.columns, (int)world->grid_space.space.rows);
+        // A 3D world's resolution has a third number, its layers (its height in cells).
+        if (World_As3d(world))
+        {
+            snprintf(s_wm_res_text, sizeof(s_wm_res_text), "%dx%dx%d", (int)world->grid_space.space.columns,
+                     (int)world->grid_space.space.rows, World_As3d(world)->layers);
+        }
+        else
+        {
+            snprintf(s_wm_res_text, sizeof(s_wm_res_text), "%dx%d", (int)world->grid_space.space.columns,
+                     (int)world->grid_space.space.rows);
+        }
         return WorldManager_Text(s_wm_res_text);
     case WM_FIELD_GRAVITY3:
         // The real signed vector (as the Velocity / Position rows): the stored height gravity is positive for down,
@@ -446,6 +458,15 @@ static BindingValue WorldManager_QueryWorldField(const WMTargets *targets, WMFie
         return (BindingValue){ .type = BIND_VECTOR2D, .as.v = world->grid_space.space.frame.basis.u };
     case WM_FIELD_BASIS_V:
         return (BindingValue){ .type = BIND_VECTOR2D, .as.v = world->grid_space.space.frame.basis.v };
+    case WM_FIELD_RES3:
+        // Only a 3D world has layers; the row is hidden otherwise, so "-" is a stale-frame guard.
+        if (!World_As3d(world))
+        {
+            return WorldManager_Text("-");
+        }
+        return (BindingValue){ .type = BIND_VECTOR3D,
+                               .as.v3 = { (float)world->grid_space.space.columns, (float)world->grid_space.space.rows,
+                                          (float)World_As3d(world)->layers } };
     case WM_FIELD_ORIGIN3:
     case WM_FIELD_SCALE_Z:
         // Only a 3D world has a vertical placement; the rows are hidden otherwise, so "-" is a stale-frame guard.
@@ -520,6 +541,11 @@ static BindingValue WorldManager_Query(int key)
         // The next world's spawn: the 2D spawn point and the next 3D world's height, shown as one vector.
         return (BindingValue){ .type = BIND_VECTOR3D,
                                .as.v3 = { G_Universe.next_spawn.x, G_Universe.next_spawn.y, G_Universe.next_origin_z } };
+    case WM_FIELD_NEW_RES3:
+        // The next 3D world's resolution: the 2D Res (columns, rows) and its layers, shown as one vector.
+        return (BindingValue){ .type = BIND_VECTOR3D,
+                               .as.v3 = { G_Universe.next_resolution.x, G_Universe.next_resolution.y,
+                                          (float)G_Universe.next_layers } };
     case WM_FIELD_NEW_GRAVITY3:
         // The next world's gravity vector for the lit engine chip. 3D: exactly as stored (z is already signed). 2D: x is
         // locked at 0, y is the in-plane pull and z the signed height pull (the stored one is positive for down).
@@ -578,6 +604,19 @@ static bool WorldManager_Write(int key, BindingValue value)
         }
         G_Universe.next_spawn = (Vector2d){ value.as.v3.x, value.as.v3.y };
         G_Universe.next_origin_z = value.as.v3.z;
+        return true;
+    }
+    // Likewise the NEW view's 3D resolution: x, y are the shared next resolution, z the layers (whole cells; clamped when
+    // the world is made).
+    if ((WMField)key == WM_FIELD_NEW_RES3)
+    {
+        if (value.type != BIND_VECTOR3D || !(value.as.v3.x >= 1.0f) || !(value.as.v3.y >= 1.0f) ||
+            !(value.as.v3.z >= 1.0f) || !(value.as.v3.z <= (float)WORLD3D_LAYERS_MAX))
+        {
+            return false;
+        }
+        G_Universe.next_resolution = (Vector2d){ value.as.v3.x, value.as.v3.y };
+        G_Universe.next_layers = World3d_ClampLayers((int)lroundf(value.as.v3.z));
         return true;
     }
     // Likewise the NEW view's gravity: creation parameters of the lit engine chip (a 3D x is clamped when the world is made).
@@ -728,6 +767,14 @@ static bool WorldManager_Write(int key, BindingValue value)
         world->gravity = value.as.v3.y;
         world->height_gravity = -value.as.v3.z;
         return true;
+    case WM_FIELD_RES3:
+        // Only z, the layers, is stored: columns and rows follow the painted grid, so they are drawn read-only and an
+        // edit of them is ignored. Whole cells, through the setter (clamped); a value that is not finite reverts.
+        if (value.type != BIND_VECTOR3D || !isfinite(value.as.v3.z))
+        {
+            return false;
+        }
+        return World3d_SetLayers(World_As3d(world), (int)lroundf(fmaxf(value.as.v3.z, 1.0f)));
     case WM_FIELD_SCALE_Z:
         // Through the setter (one validated path): a z scale outside its range is clamped and the field then shows
         // the clamped value.
@@ -817,6 +864,8 @@ static UIBinding WorldManager_ResolveBinding(const char *binding_string, UILoade
         {"wm.world.scale_z",      WM_FIELD_SCALE_Z,        BIND_FLOAT,    true},
         {"wm.world.gravity3",     WM_FIELD_GRAVITY3,       BIND_VECTOR3D, true},
         {"wm.new.gravity3",       WM_FIELD_NEW_GRAVITY3,   BIND_VECTOR3D, true},
+        {"wm.world.res3",         WM_FIELD_RES3,           BIND_VECTOR3D, true},
+        {"wm.new.res3",           WM_FIELD_NEW_RES3,       BIND_VECTOR3D, true},
         {"wm.cell.index",         WM_FIELD_CELL_INDEX,     BIND_INT,      false},
         {"wm.cell.occu",          WM_FIELD_CELL_OCCU,      BIND_INT,      false},
         {"wm.cell.value",         WM_FIELD_CELL_VALUE,     BIND_FLOAT,    false},
@@ -975,7 +1024,7 @@ static void WorldManager_HandleNewKindClick(UIElement *chip)
 // Whether the NEW view's 3D-only rows are currently shown (1 / 0), or -1 before the first sync.
 static int s_wm_new_rows_3d_shown = -1;
 
-// Show the NEW view's vector3 Spawn (in place of the 2D one) and Z scale rows only while the 3D engine chip is lit, and lock
+// Show the NEW view's vector3 Spawn and Res (in place of the 2D ones) and Z scale rows only while the 3D engine chip is lit, and lock
 // the single vector3 Gravity's x while the 2D chip is lit (the 2D engine has no x gravity)
 // (the next world's kind is read every frame, so a scene load or any other change of next_kind is followed too). Only
 // acts when the state flips.
@@ -987,7 +1036,10 @@ static void WorldManager_SyncNewViewKind(void)
         return;
     }
     s_wm_new_rows_3d_shown = is_3d;
-    SetEnabledState(s_wm_ui.row_new_spawn_2d, is_3d == 0);
+    for (size_t i = 0; i < ARRAY_COUNT(s_wm_ui.rows_new_2d); i++)
+    {
+        SetEnabledState(s_wm_ui.rows_new_2d[i], is_3d == 0);
+    }
     if (s_wm_ui.new_gravity_field)
     {
         s_wm_ui.new_gravity_field->data.textbox.readonly_components = is_3d ? 0 : (1u << 0); // Bit 0: x
@@ -1101,9 +1153,9 @@ static void WorldManager_RegisterElements(UIElement *root)
 
     // --- Lockable editable fields. Their bindings (query + write) come from the markup; floats
     //     need a display precision of 2 as the old panel used. ---
-    static const char *world_field_ids[7] = {"wm_restitution", "wm_friction", "wm_basis_u", "wm_basis_v",
-                                             "wm_origin3",     "wm_scale_z",  "wm_gravity3"};
-    for (int i = 0; i < 7; i++)
+    static const char *world_field_ids[8] = {"wm_restitution", "wm_friction", "wm_basis_u",  "wm_basis_v",
+                                             "wm_origin3",     "wm_scale_z",  "wm_gravity3", "wm_res3"};
+    for (int i = 0; i < 8; i++)
     {
         s_wm_ui.world_fields[i] = WorldManager_Find(root, world_field_ids[i]);
         if (i < 2 || i == 5) // The float fields (the two bases and the vector3 origin / gravity are vectors)
@@ -1117,13 +1169,23 @@ static void WorldManager_RegisterElements(UIElement *root)
     {
         s_wm_ui.world_fields[4]->data.textbox.readonly_components = (1u << 0) | (1u << 1);
     }
+    // --- Likewise the vector3 Res: columns and rows follow the painted grid; only z, the layers, is editable. ---
+    if (s_wm_ui.world_fields[7])
+    {
+        s_wm_ui.world_fields[7]->data.textbox.readonly_components = (1u << 0) | (1u << 1);
+    }
     // --- 3D-only rows: a TextField's id is its textbox, whose parent is the row (label + textbox). Shown by
     //     ApplyLayout for a 3D world only (the vector2 Origin row is its 2D counterpart, hidden then). The Z scale
     //     note is its own element. ---
-    UIElement *origin_2d = WorldManager_Find(root, "wm_origin");
-    s_wm_ui.row_origin_2d = origin_2d ? origin_2d->parent : NULL;
+    static const char *const rows_2d_ids[2] = {"wm_origin", "wm_grid_res"};
+    for (int i = 0; i < 2; i++)
+    {
+        UIElement *field = WorldManager_Find(root, rows_2d_ids[i]);
+        s_wm_ui.rows_2d[i] = field ? field->parent : NULL;
+    }
     s_wm_ui.rows_3d[0] = s_wm_ui.world_fields[4] ? s_wm_ui.world_fields[4]->parent : NULL;
     s_wm_ui.rows_3d[1] = s_wm_ui.world_fields[5] ? s_wm_ui.world_fields[5]->parent : NULL;
+    s_wm_ui.rows_3d[3] = s_wm_ui.world_fields[7] ? s_wm_ui.world_fields[7]->parent : NULL;
     s_wm_ui.rows_3d[2] = WorldManager_Find(root, "wm_note_zscale");
     if (s_wm_ui.rows_3d[2])
     {
@@ -1220,12 +1282,18 @@ static void WorldManager_RegisterElements(UIElement *root)
     WorldManager_BindNewField(root, "wm_new_scale_z", FLOAT, GetNextWorldScaleZPtr(), 2);
     // The one vector3 Gravity serves both chips (its binding switches with next_kind); only its x lock follows the chip.
     s_wm_ui.new_gravity_field = WorldManager_Find(root, "wm_new_gravity3");
-    UIElement *new_spawn_2d = WorldManager_Find(root, "wm_new_spawn");
-    UIElement *new_spawn_3d = WorldManager_Find(root, "wm_new_spawn3");
-    UIElement *new_scale_z = WorldManager_Find(root, "wm_new_scale_z");
-    s_wm_ui.row_new_spawn_2d = new_spawn_2d ? new_spawn_2d->parent : NULL;
-    s_wm_ui.new_rows_3d[0] = new_spawn_3d ? new_spawn_3d->parent : NULL;
-    s_wm_ui.new_rows_3d[1] = new_scale_z ? new_scale_z->parent : NULL;
+    static const char *const new_rows_2d_ids[2] = {"wm_new_spawn", "wm_new_res"};
+    static const char *const new_rows_3d_ids[3] = {"wm_new_spawn3", "wm_new_scale_z", "wm_new_res3"};
+    for (int i = 0; i < 2; i++)
+    {
+        UIElement *field = WorldManager_Find(root, new_rows_2d_ids[i]);
+        s_wm_ui.rows_new_2d[i] = field ? field->parent : NULL;
+    }
+    for (int i = 0; i < 3; i++)
+    {
+        UIElement *field = WorldManager_Find(root, new_rows_3d_ids[i]);
+        s_wm_ui.new_rows_3d[i] = field ? field->parent : NULL;
+    }
 
     s_wm_new_rows_3d_shown = -1; // Unknown: the next draw applies the chip's state
 }
@@ -1326,9 +1394,13 @@ static void WorldManager_ApplyLayout(const WMTargets *targets, int deletable)
         }
     }
 
-    // 3D-only rows (the vector3 Origin, Z scale and its note) show for a 3D world, where the vector2 Origin row is
-    // hidden. The vector3 Gravity row shows for both engines; a 2D world has no x gravity, so its x is drawn read-only.
-    SetEnabledState(s_wm_ui.row_origin_2d, !targets->is_3d);
+    // 3D-only rows (the vector3 Origin and Res, Z scale and its note) show for a 3D world, where the vector2 Origin and
+    // text Res rows are hidden. The vector3 Gravity row shows for both engines; a 2D world has no x gravity, so its x is
+    // drawn read-only.
+    for (size_t i = 0; i < ARRAY_COUNT(s_wm_ui.rows_2d); i++)
+    {
+        SetEnabledState(s_wm_ui.rows_2d[i], !targets->is_3d);
+    }
     if (s_wm_ui.world_fields[6])
     {
         s_wm_ui.world_fields[6]->data.textbox.readonly_components = targets->is_3d ? 0 : (1u << 0); // Bit 0: x

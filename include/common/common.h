@@ -120,6 +120,7 @@ typedef union
 #define COLOUR_GAME_TEAL_RGBA       (ColourRgba){ 86, 139, 127, 230 }
 #define COLOUR_GAME_AXIS_X_RGBA     (ColourRgba){ 218, 117, 96, 220 }
 #define COLOUR_GAME_AXIS_Y_RGBA     (ColourRgba){ 86, 139, 127, 220 }
+#define COLOUR_GAME_AXIS_Z_RGBA     (ColourRgba){ 96, 128, 218, 220 }
 #define LIGHTGRAY_RGBA  (ColourRgba){ 200, 200, 200, 255 }   // Light Gray
 #define GRAY_RGBA       (ColourRgba){ 130, 130, 130, 255 }   // Gray
 #define DARKGRAY_RGBA   (ColourRgba){ 80, 80, 80, 255 }      // Dark Gray

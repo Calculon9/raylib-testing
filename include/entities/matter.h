@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>              // uint32_t (break_count)
 #include "common/common.h"            // ColourRgba (a look's colour)
-#include "physics/matter_grid.h"      // MatterGridId, MATTER_MAX_MATERIALS
+#include "physics/matter_grid.h"      // MatterGridId, MATTER_GRID_MAX_MATERIAL
 #include "entities/substance.h"       // Substance
 #include "system/texture_registry.h" // TextureId (a look's texture)
 // Matter component: makes a 3D body a MATTER body, or a 2D body a MATTER entity. Its cells (a MatterGrid,
@@ -24,6 +24,9 @@
 // - variety: 0 .. MATTER_MAX_VARIETY, how much each cell's brightness differs from its neighbours' (by a hash of the
 //   cell), so a block reads as separate cells; 0 = every cell alike.
 #define MATTER_MAX_VARIETY 1.0f
+// Materials one matter object's palette holds: its cells hold 1 .. this (a grid's cells could hold up to
+// MATTER_GRID_MAX_MATERIAL; a matter object uses the first MATTER_MAX_MATERIALS).
+#define MATTER_MAX_MATERIALS 15
 typedef struct MatterLook
 {
     TextureId texture_id;

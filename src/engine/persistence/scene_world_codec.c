@@ -195,6 +195,131 @@ static void SceneWorldCodec_WriteCells(SceneWriteCtx *ctx, const Space2d *space)
     }
 }
 
+static bool SceneRuns_Decode(const char *runs, int palette_count, size_t total,
+                             void (*visit)(void *context, long index, size_t first, size_t count), void *context);
+// Write ,"volume":{"palette":[tile names],"runs":"idx:count,..."} for a 3D world's own volume cells: the layers above the
+// floor (layer 0 is the grid's cells, saved with them), cell by cell with x fastest, then y, then z from layer 1. Index 0
+// is an empty cell and index i a cell of tile palette[i - 1] (by name, so a changed tile set still finds its tiles).
+// Nothing is written when no cell sits above the floor.
+static void SceneWorldCodec_WriteVolume(SceneWriteCtx *ctx, World3d *world)
+{
+    World3d_SyncVolume(world); // The volume as the grid is now (an edit this frame may have grown it)
+    const MatterGrid *volume = World3d_Volume(world);
+    if (!volume || volume->dim_z < 2 || World3d_VolumeTop(world) <= 1.0f)
+    {
+        return;
+    }
+    // The palette: each material in order of first appearance (index 0 stays the empty cell).
+    int index_of[MATTER_GRID_MAX_MATERIAL + 1] = {0};
+    int material_of[MATTER_GRID_MAX_MATERIAL + 1] = {0};
+    int palette_count = 1;
+    for (int z = 1; z < volume->dim_z; z++)
+    {
+        for (int y = 0; y < volume->dim_y; y++)
+        {
+            for (int x = 0; x < volume->dim_x; x++)
+            {
+                const int material = MatterGrid_MaterialAt(volume, x, y, z);
+                if (material != MATTER_NO_MATERIAL && index_of[material] == 0)
+                {
+                    index_of[material] = palette_count;
+                    material_of[palette_count++] = material;
+                }
+            }
+        }
+    }
+    SceneWrite_Printf(ctx, ",\n\"volume\":{\"palette\":[");
+    for (int p = 1; p < palette_count; p++)
+    {
+        const char *name = TilePalette_NameForType(World3d_TileOfMaterial(material_of[p]));
+        SceneWrite_Printf(ctx, p > 1 ? "," : "");
+        SceneWrite_String(ctx, name ? name : "");
+    }
+    SceneWrite_Printf(ctx, "],\"runs\":\"");
+    int run_index = -1;
+    size_t run_length = 0;
+    bool first_run = true;
+    for (int z = 1; z < volume->dim_z; z++)
+    {
+        for (int y = 0; y < volume->dim_y; y++)
+        {
+            for (int x = 0; x < volume->dim_x; x++)
+            {
+                const int index = index_of[MatterGrid_MaterialAt(volume, x, y, z)];
+                if (index != run_index && run_length > 0)
+                {
+                    SceneWrite_Printf(ctx, first_run ? "%d:%zu" : ",%d:%zu", run_index, run_length);
+                    first_run = false;
+                    run_length = 0;
+                }
+                run_index = index;
+                run_length++;
+            }
+        }
+    }
+    SceneWrite_Printf(ctx, first_run ? "%d:%zu\"}" : ",%d:%zu\"}", run_index, run_length);
+}
+
+// Where the volume's runs go: the volume, and each palette index's material.
+typedef struct SceneVolumeRunTarget
+{
+    MatterGrid *volume;
+    const int *material_of;
+} SceneVolumeRunTarget;
+// A volume run: cells first .. first + count (counted from layer 1, x fastest) take palette entry `index`'s material.
+static void SceneVolume_VisitRun(void *context, long index, size_t first, size_t count)
+{
+    const SceneVolumeRunTarget *target = (const SceneVolumeRunTarget *)context;
+    if (index == 0)
+    {
+        return; // Empty cells: the volume starts empty above the floor
+    }
+    const size_t per_layer = (size_t)target->volume->dim_x * (size_t)target->volume->dim_y;
+    for (size_t i = first; i < first + count; i++)
+    {
+        const int z = 1 + (int)(i / per_layer);
+        const int y = (int)((i % per_layer) / (size_t)target->volume->dim_x);
+        const int x = (int)(i % (size_t)target->volume->dim_x);
+        MatterGrid_SetMaterial(target->volume, x, y, z, target->material_of[index]);
+    }
+}
+// Parse (and, when `volume` is non-NULL, apply) a 3D world's "volume" object for a grid of `columns` x `rows` x
+// `layers`. Absent means no cells above the floor. A tile name this build does not know reads as the default tile, with
+// a warning when applied. False for a malformed section.
+static bool SceneWorld_ParseVolume(SceneLoadCtx *ctx, const cJSON *volume_json, int columns, int rows, int layers,
+                                   MatterGrid *volume)
+{
+    if (!volume_json)
+    {
+        return true;
+    }
+    const cJSON *palette_json = SceneJson_Item(volume_json, "palette");
+    const char *runs = SceneJson_String(volume_json, "runs");
+    const int palette_count = cJSON_IsArray(palette_json) ? cJSON_GetArraySize(palette_json) + 1 : 0;
+    if (!runs || palette_count < 1 || palette_count > MATTER_GRID_MAX_MATERIAL + 1 || layers < 2)
+    {
+        return false;
+    }
+    int material_of[MATTER_GRID_MAX_MATERIAL + 1] = {0};
+    for (int p = 1; p < palette_count; p++)
+    {
+        const cJSON *name = cJSON_GetArrayItem(palette_json, p - 1);
+        if (!cJSON_IsString(name))
+        {
+            return false;
+        }
+        int tile_type = 0;
+        if (!TilePalette_TypeFromName(name->valuestring, &tile_type) && volume)
+        {
+            SceneLoad_Warn(ctx, "Unknown tile '%s' in a world's volume; its cells use the default tile", name->valuestring);
+        }
+        material_of[p] = World3d_MaterialOfTile(tile_type);
+    }
+    const size_t total = (size_t)columns * (size_t)rows * (size_t)(layers - 1);
+    SceneVolumeRunTarget target = {volume, material_of};
+    return SceneRuns_Decode(runs, palette_count, total, volume ? SceneVolume_VisitRun : NULL, &target);
+}
+
 //----------------------------------------------------------------------------------
 // World
 //----------------------------------------------------------------------------------
@@ -278,7 +403,13 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World *world, bool is_root)
     SceneWrite_Vec2(ctx, space->frame.local_max);
     SceneWrite_Printf(ctx, "},\n\"grid\":{\"origin\":");
     SceneWrite_Vec2(ctx, space->grid_origin);
-    SceneWrite_Printf(ctx, ",\"columns\":%d,\"rows\":%d}", space->columns, space->rows);
+    SceneWrite_Printf(ctx, ",\"columns\":%d,\"rows\":%d", space->columns, space->rows);
+    // A 3D world's z resolution (an older file has none: the default then).
+    if (World_AsConst3d(world))
+    {
+        SceneWrite_Printf(ctx, ",\"layers\":%d", World_AsConst3d(world)->layers);
+    }
+    SceneWrite_Printf(ctx, "}");
 
     // Container body material (the rest of the container body is derived on load).
     SceneWrite_Printf(ctx, ",\n\"container\":{\"restitution\":");
@@ -288,6 +419,10 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World *world, bool is_root)
     SceneWrite_Printf(ctx, "},\n");
 
     SceneWorldCodec_WriteCells(ctx, space);
+    if (World_As3d(world))
+    {
+        SceneWorldCodec_WriteVolume(ctx, World_As3d(world)); // The volume's own cells, above the floor
+    }
 
     // Entities, one per line so the file diffs and streams well.
     SceneWrite_Printf(ctx, ",\n\"entities\":[");
@@ -385,11 +520,11 @@ static bool SceneCell_ParseEntry(SceneLoadCtx *ctx, const cJSON *entry, Cell *ou
     return true;
 }
 
-// Decode the "idx:count,idx:count" run string. Every index must name a palette entry and the counts must add up to
-// exactly `cell_total`. When `dest` is non-NULL the cells are written into it (stride = element size), otherwise
-// the string is only validated.
-static bool SceneCells_ParseRuns(const char *runs, int palette_count, const Cell *palette, size_t cell_total,
-                                 char *dest, size_t stride)
+// Decode the "idx:count,idx:count" run string. Every index must be below `palette_count` and the counts must add up to
+// exactly `total`. Each run is passed to `visit` (index, first position, count), when it is not NULL; otherwise the
+// string is only validated. Shared by a world's cells and a 3D world's volume.
+static bool SceneRuns_Decode(const char *runs, int palette_count, size_t total,
+                             void (*visit)(void *context, long index, size_t first, size_t count), void *context)
 {
     size_t cursor = 0;
     const char *p = runs;
@@ -403,16 +538,13 @@ static bool SceneCells_ParseRuns(const char *runs, int palette_count, const Cell
         }
         p = end + 1;
         long count = strtol(p, &end, 10);
-        if (end == p || count <= 0 || (size_t)count > cell_total - cursor)
+        if (end == p || count <= 0 || (size_t)count > total - cursor)
         {
             return false;
         }
-        if (dest)
+        if (visit)
         {
-            for (long i = 0; i < count; i++)
-            {
-                memcpy(dest + (cursor + (size_t)i) * stride, &palette[index], sizeof(Cell));
-            }
+            visit(context, index, cursor, (size_t)count);
         }
         cursor += (size_t)count;
         p = end;
@@ -425,10 +557,24 @@ static bool SceneCells_ParseRuns(const char *runs, int palette_count, const Cell
             return false;
         }
     }
-    return cursor == cell_total;
+    return cursor == total;
 }
-
-// Parse (and, when `space` is non-NULL, apply) a world's "cells" object. With a NULL space only the palette and run
+// Where a cells run is written: the palette and the destination cells (stride = element size).
+typedef struct SceneCellsRunTarget
+{
+    const Cell *palette;
+    char *dest;
+    size_t stride;
+} SceneCellsRunTarget;
+// A cells run: palette entry `index` copied into cells first .. first + count.
+static void SceneCells_VisitRun(void *context, long index, size_t first, size_t count)
+{
+    const SceneCellsRunTarget *target = (const SceneCellsRunTarget *)context;
+    for (size_t i = 0; i < count; i++)
+    {
+        memcpy(target->dest + (first + i) * target->stride, &target->palette[index], sizeof(Cell));
+    }
+}// Parse (and, when `space` is non-NULL, apply) a world's "cells" object. With a NULL space only the palette and run
 // string are validated against `cell_total`.
 static bool SceneWorld_ParseCells(SceneLoadCtx *ctx, const cJSON *cells, size_t cell_total, Space2d *space)
 {
@@ -453,9 +599,9 @@ static bool SceneWorld_ParseCells(SceneLoadCtx *ctx, const cJSON *cells, size_t 
     }
     if (ok)
     {
-        char *dest = space ? (char *)space->cells.items : NULL;
-        size_t stride = space ? space->cells.elem_bytes : sizeof(Cell);
-        ok = SceneCells_ParseRuns(runs, palette_count, palette, cell_total, dest, stride);
+        SceneCellsRunTarget target = {palette, space ? (char *)space->cells.items : NULL,
+                                      space ? space->cells.elem_bytes : sizeof(Cell)};
+        ok = SceneRuns_Decode(runs, palette_count, cell_total, space ? SceneCells_VisitRun : NULL, &target);
     }
     Deallocate((void **)&palette, sizeof(Cell) * (size_t)palette_count);
     return ok ? true : SceneLoad_Fail(ctx, "A world's cells section is malformed");
@@ -591,6 +737,18 @@ bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool i
     else if (columns > SCENE_MAX_NESTED_GRID_SIDE || rows > SCENE_MAX_NESTED_GRID_SIDE)
     {
         return SceneLoad_Fail(ctx, "World %d is larger than %d cells on a side", sid, SCENE_MAX_NESTED_GRID_SIDE);
+    }
+    // A 3D world's z resolution, beside its columns and rows (absent in older files: the default), and its volume's own
+    // cells above the floor (absent: none).
+    int layers = WORLD3D_LAYERS_DEFAULT;
+    if (!SceneJson_Int(SceneJson_Item(world_json, "grid"), "layers", &layers, WORLD3D_LAYERS_DEFAULT, 1,
+                       WORLD3D_LAYERS_MAX))
+    {
+        return SceneLoad_Fail(ctx, "World %d has an invalid frame or grid", sid);
+    }
+    if (!SceneWorld_ParseVolume(ctx, SceneJson_Item(world_json, "volume"), columns, rows, layers, NULL))
+    {
+        return SceneLoad_Fail(ctx, "World %d has an invalid volume section", sid);
     }
 
     float restitution = 0.0f, friction = 0.0f;
@@ -838,6 +996,14 @@ bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World **
         float gravity_x = WORLD3D_GRAVITY_X_DEFAULT;
         SceneJson_Float(world_json, "gravity_x", &gravity_x, WORLD3D_GRAVITY_X_DEFAULT);
         World3d_SetGravityX(created_3d, gravity_x);
+        // Its z resolution (validated with the grid; an older file has none, so the default).
+        int layers = WORLD3D_LAYERS_DEFAULT;
+        SceneJson_Int(SceneJson_Item(world_json, "grid"), "layers", &layers, WORLD3D_LAYERS_DEFAULT, 1, WORLD3D_LAYERS_MAX);
+        World3d_SetLayers(created_3d, layers);
+        // Its volume, made at the loaded size, then its own cells above the floor (validated above).
+        World3d_SyncVolume(created_3d);
+        SceneWorld_ParseVolume(ctx, SceneJson_Item(world_json, "volume"), world->grid_space.space.columns,
+                               world->grid_space.space.rows, created_3d->layers, World3d_Volume(created_3d));
     }
     *out_world = world;
     return true;

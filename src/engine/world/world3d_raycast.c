@@ -132,9 +132,8 @@ bool World3d_RayCastStatic(const World3d *world, Ray3d ray, float max_t, float *
         return false; // Outside the grid: the walls face inward and there are no blocks out there to meet
     }
 
-    // The blocks, cell by cell along the ray (Amanatides and Woo's grid traversal). In each cell the ray spends
-    // t_enter .. t_leave; a block there is met at t_enter when the ray is within its height then, or where it comes down
-    // through the block's top inside that span.
+    // The footprint walls of absent cells, cell by cell along the ray (Amanatides and Woo's grid traversal): a wall has no
+    // top, so the ray meets one where it enters its cell.
     int col = (int)floorf(o.x - x0);
     int row = (int)floorf(o.y - y0);
     col = col >= space->columns ? space->columns - 1 : col;
@@ -150,27 +149,11 @@ bool World3d_RayCastStatic(const World3d *world, Ray3d ray, float max_t, float *
     const int max_cells = space->columns + space->rows + 2;
     for (int n = 0; n < max_cells && t_enter <= end; n++)
     {
-        const float t_leave = fminf(fminf(next_x, next_y), end);
-        const float z_enter = o.z + (d.z * t_enter);
-        if (z_enter > WORLD3D_BLOCK_HEIGHT && d.z >= 0.0f)
+        if (World3d_IsFootprintWall(space, col, row))
         {
-            break; // Above the blocks and not coming down: none can be met
-        }
-        if (World3d_IsBlockCell(space, col, row))
-        {
-            if (z_enter <= WORLD3D_BLOCK_HEIGHT)
-            {
-                end = t_enter;
-                hit = true;
-                break;
-            }
-            const float t_top = (WORLD3D_BLOCK_HEIGHT - o.z) / d.z; // d.z < 0 here (see above)
-            if (t_top <= t_leave)
-            {
-                end = fmaxf(t_enter, t_top);
-                hit = true;
-                break;
-            }
+            end = t_enter;
+            hit = true;
+            break;
         }
         // On to the neighbouring cell across whichever edge comes first.
         if (next_x < next_y)
@@ -189,6 +172,15 @@ bool World3d_RayCastStatic(const World3d *world, Ray3d ray, float max_t, float *
         {
             break; // Out of the grid: the border wall (found above) is what it meets
         }
+    }
+    // The volume's cells (a matter grid in the world's own frame, so the ray is already in its frame), up to whatever
+    // was met so far.
+    const MatterGrid *volume = World3d_Volume(world);
+    float t_volume = 0.0f;
+    if (volume && volume->solid_count > 0 && MatterGrid_RayCast(volume, o, d, end, &t_volume) && t_volume <= end)
+    {
+        end = t_volume;
+        hit = true;
     }
     if (hit && out_t)
     {
@@ -332,11 +324,56 @@ EntityId World3d_PickBody(const Universe *u, Ray3d source_ray, float *out_t)
     }
     return best;
 }
+bool World3d_PickVolumeCell(const World3d *world, Ray3d ray, float max_t, World3dCellPick *out)
+{
+    const MatterGrid *volume = World3d_Volume(world);
+    const Vector3d o = ray.origin;
+    const Vector3d d = ray.direction;
+    const float length = VectorMagnitude_3d(d);
+    if (!volume || !out || !(length > 1e-12f) || !(max_t >= 0.0f))
+    {
+        return false;
+    }
+    // A step a thousandth of a cell along the ray, either side of a hit point, lands in the cell met or the one before.
+    const Vector3d nudge = VectorScale_3d(d, 1e-3f / length);
+    float best = max_t;
+    bool found = false;
+    float t = 0.0f;
+    if (volume->solid_count > 0 && MatterGrid_RayCast(volume, o, d, best, &t))
+    {
+        const Vector3d p = VectorDiff_3d(Ray3d_PointAt(ray, t), volume->origin);
+        const Vector3d in = VectorSum_3d(p, nudge);
+        const Vector3d before = VectorDiff_3d(p, nudge);
+        *out = (World3dCellPick){.t = t, .on_floor = false,
+                                 .hit = {(int)floorf(in.x), (int)floorf(in.y), (int)floorf(in.z)},
+                                 .place = {(int)floorf(before.x), (int)floorf(before.y), (int)floorf(before.z)}};
+        best = t;
+        found = true;
+    }
+    // The floor, from above, over the grid's rectangle.
+    if (d.z < -1e-12f)
+    {
+        const float t_floor = -o.z / d.z;
+        const Vector3d p = VectorDiff_3d(Ray3d_PointAt(ray, t_floor), volume->origin);
+        const int col = (int)floorf(p.x), row = (int)floorf(p.y);
+        if (t_floor >= 0.0f && t_floor < best && col >= 0 && row >= 0 && col < volume->dim_x && row < volume->dim_y)
+        {
+            *out = (World3dCellPick){.t = t_floor, .on_floor = true, .place = {col, row, 0}};
+            found = true;
+        }
+    }
+    return found;
+}
 bool World3d_IsDrawnBlock(const Space2d *space, int col, int row)
 {
-    // Present and solid. Absent cells are blocks to the bodies (World3d_IsBlockCell) but nothing is drawn for them.
-    return col >= 0 && row >= 0 && col < space->columns && row < space->rows &&
-           Cell_IsPresent(space, (row * space->columns) + col) && World3d_IsBlockCell(space, col, row);
+    // Present and solid: the cells the volume's layer 0 holds. Absent cells are footprint walls, which draw nothing.
+    if (col < 0 || row < 0 || col >= space->columns || row >= space->rows)
+    {
+        return false;
+    }
+    const int index = (row * space->columns) + col;
+    const Cell *cell = (const Cell *)((const char *)space->cells.items + ((size_t)index * space->cells.elem_bytes));
+    return Cell_IsPresent(space, index) && (cell->flags & CELL_FLAG_SOLID) != 0;
 }
 // Clips the parameter range [*t_in, *t_out] to where origin + t * direction lies within lo .. hi on one axis (the slab
 // test). False when nothing is left.

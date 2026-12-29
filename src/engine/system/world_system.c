@@ -541,6 +541,12 @@ static void UpdateWorldSimulation(bool step_requested)
     // mid-update while the scene is read. Undo and redo restore the scene at the same point.
     SceneIO_Service();
     Undo_Service();
+    // Every 3D world's volume follows its grid now that this frame's cell edits, loads and undos are done, so the frame's
+    // drawing and picking see them even in a paused world (World3d_Update follows it too).
+    for (int i = 0; i < G_Universe.world_count; i++)
+    {
+        World3d_SyncVolume(World_As3d(&G_Universe.worlds[i].base));
+    }
     // Free the shared convex solids no body uses any more (edits and loads leave old ones behind), and the matter grids
     // no matter component holds. Only with the queue empty: a queued body's params would hold ids the collection
     // cannot see.
@@ -556,6 +562,11 @@ static void UpdateWorldSimulation(bool step_requested)
             {
                 const World *each = &G_Universe.worlds[i].base;
                 MatterDebris_MarkPending(MatterDebris_ForWorld((World *)each, false)); // A 3D world's store, or a 2D world's
+                const World3d *each_3d = World_AsConst3d(each);
+                if (each_3d)
+                {
+                    MatterGrid_Mark(each_3d->volume); // The world's volume (no component holds it either)
+                }
             }
             MatterGrid_EndCollect();
         }
@@ -1247,8 +1258,8 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
     // the outline it is drawn with, not on the ground under its footprint, which is somewhere else on screen.
     const Vector2d pixel_a = ctx->pointer_state.initial_pos;
     const Vector2d pixel_b = ctx->pointer_state.current_pos;
-    const Vector2d pixel_low = {fminf(pixel_a.x, pixel_b.x), fminf(pixel_a.y, pixel_b.y)};
-    const Vector2d pixel_high = {fmaxf(pixel_a.x, pixel_b.x), fmaxf(pixel_a.y, pixel_b.y)};
+    const Vector2d pixel_low = VectorMin_2d(pixel_a, pixel_b);
+    const Vector2d pixel_high = VectorMax_2d(pixel_a, pixel_b);
     const Vector2d pixel_corners[4] = {pixel_low, {pixel_high.x, pixel_low.y}, pixel_high, {pixel_low.x, pixel_high.y}};
     EntityId inner_id = INVALID_ENTITY_ID;
     int inner_depth = 1; // Nested worlds are depth 1 or more; a broken chain (-1) never wins.

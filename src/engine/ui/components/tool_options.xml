@@ -40,11 +40,13 @@
         <TextField id="play_shoulder" label="Shoulder" type="float" io="safe" unit="u" binding="tool.play_shoulder" />
     </Container>
     <!-- Transform: the steps a snapped drag rounds to; SNAP snaps without Ctrl (Ctrl then turns it off); MEDIAN turns -->
-    <!-- and scales a group about its median instead of the primary object.                                          -->
+    <!-- and scales a group about its median instead of the primary object; CELLS makes a snapped move put the       -->
+    <!-- object's nearer side on a cell line of its world (on world axes; layers count as cells upwards).             -->
     <Container id="tool_options_transform" layout="stack" width="fill" height="hug" padding="0">
         <Container id="transform_chip_grid" width="fill" height="hug" style="chip-grid">
             <Button type="simple" id="transform_snap" text="SNAP" />
             <Button type="simple" id="transform_median" text="MEDIAN" />
+            <Button type="simple" id="transform_cells" text="CELLS" />
         </Container>
         <TextField id="transform_move_snap" label="Move snap" type="float" io="safe" unit="u" binding="tool.transform_move_snap" />
         <TextField id="transform_turn_snap" label="Turn snap" type="float" io="safe" unit="deg" binding="tool.transform_turn_snap" />

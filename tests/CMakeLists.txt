@@ -8,6 +8,9 @@ set(ENGINE_3D_CORE
     "${ENGINE_ROOT}/src/engine/world/world3d_collide.c"
     "${ENGINE_ROOT}/src/engine/world/world3d_solver.c"
     "${ENGINE_ROOT}/src/engine/world/world3d_raycast.c"
+    "${ENGINE_ROOT}/src/engine/world/world3d_seams.c"
+    "${ENGINE_ROOT}/src/engine/world/world3d_volume.c" # The world volume (a matter grid)
+    "${ENGINE_ROOT}/src/engine/physics/matter_grid.c"
     "${ENGINE_ROOT}/src/engine/physics/body3d.c"
     "${ENGINE_ROOT}/src/engine/physics/body3d_convex.c"
     "${ENGINE_ROOT}/src/common/math/geometry.c" # ConvexHull_2dWith / Polygon_Moments (body3d.c)

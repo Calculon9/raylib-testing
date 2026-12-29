@@ -76,6 +76,7 @@ static struct
     {"play_crosshair", GRAPHICS_TOOL_PLAY_CROSSHAIR, NULL},
     {"transform_snap", GRAPHICS_TOOL_TRANSFORM_SNAP, NULL},
     {"transform_median", GRAPHICS_TOOL_TRANSFORM_MEDIAN, NULL},
+    {"transform_cells", GRAPHICS_TOOL_TRANSFORM_CELLS, NULL},
 };
 static UIElement *s_section_elements[TOOL_OPTIONS_COUNT]; // The sections (one shown at a time)
 static UIElement *s_title = NULL;                         // The card's title

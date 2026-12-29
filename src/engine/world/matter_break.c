@@ -150,7 +150,7 @@ static bool HitBox(const MatterGrid *grid, float brittleness, Vector3d centre, f
 // brittleness of the cell's own material, so harder matter holds out nearer the centre, brittle matter breaks raggedly,
 // and the same cell always decides the same way (the hash is of the cell's grid index). Returns the count.
 static int MarkHitCells(const MatterGrid *grid, const MatterPalette *palette, Vector3d centre, float radius,
-                        const float reach_factor[MATTER_MAX_MATERIALS + 1], const CellBox *hit, const CellBox *work,
+                        const float reach_factor[MATTER_GRID_MAX_MATERIAL + 1], const CellBox *hit, const CellBox *work,
                         unsigned char *removed)
 {
     int count = 0;
@@ -190,9 +190,9 @@ static int MarkHitCells(const MatterGrid *grid, const MatterPalette *palette, Ve
 static int MarkLooseCells(const MatterGrid *grid, const MatterPalette *palette, const CellBox *work, unsigned char *removed)
 {
     // The neighbour limit of each material, worked out once.
-    int limits[MATTER_MAX_MATERIALS + 1] = {0};
+    int limits[MATTER_GRID_MAX_MATERIAL + 1] = {0}; // Indexed by a cell's material; past the palette, material 1's
     bool any = false;
-    for (int material = 1; material <= MATTER_MAX_MATERIALS; material++)
+    for (int material = 1; material <= MATTER_GRID_MAX_MATERIAL; material++)
     {
         const float cohesion = MatterPalette_Substance(palette, material)->cohesion;
         limits[material] = (int)floorf(((1.0f - cohesion) * (float)MATTER_LOOSE_MAX_NEIGHBOURS) + 0.5f);
@@ -904,9 +904,9 @@ int MatterBreak_Apply(MatterGrid *grid, const MatterPalette *palette, Vector3d c
     // the radius of a material of hardness h. The widest reach and the most brittle material bound the box.
     const Substance *substance = MatterBreak_StruckSubstance(grid, palette, centre);
     const float exponent = (grid->dim_z == 1) ? 0.5f : (1.0f / 3.0f);
-    float reach_factor[MATTER_MAX_MATERIALS + 1] = {0.0f};
+    float reach_factor[MATTER_GRID_MAX_MATERIAL + 1] = {0.0f}; // As limits: indexed by a cell's material
     float widest = 0.0f, brittleness = 0.0f;
-    for (int material = 1; material <= MATTER_MAX_MATERIALS; material++)
+    for (int material = 1; material <= MATTER_GRID_MAX_MATERIAL; material++)
     {
         const Substance *own = MatterPalette_Substance(palette, material);
         reach_factor[material] = powf(substance->hardness / own->hardness, exponent);

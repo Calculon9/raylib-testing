@@ -521,6 +521,7 @@ int main(void)
     Run(&world, 2.0f);
     printf("  asleep %d at z %.3f\n", World3d_Bodies(&world)[0].asleep, World3d_Bodies(&world)[0].position.z);
     s_cells[(3 * 12) + 8].flags &= ~CELL_FLAG_SOLID;
+    Space_NoteCellsChanged(&world.base.grid_space.space); // As every cell edit does, so the volume follows
     Run(&world, 2.0f);
     Report("cube", &World3d_Bodies(&world)[0]);
     World3d_Destroy(&world);
@@ -878,5 +879,102 @@ int main(void)
         World3d_Destroy(&old_scene);
     }
     printf(sleep_failures ? "SLEEP ROUND TRIP FAILED\n" : "sleep round trip ok\n");
-    return sleep_failures ? 1 : 0;
+
+    // 17. Seams (a hard check). Four static floor tiles laid edge to edge along x, every other one raised a hair (0.4 mm,
+    // as placing by hand leaves them; world3d_seams.c closes the faces they share): a box slid across them without friction keeps its speed and stays on top, and a ball rolled across them
+    // is not thrown up at the joins. Without the seams the box catches on a tile's side face and the ball hops.
+    int seam_failures = 0;
+    printf("17. Seams: a box slid and a ball rolled slowly across four static tiles laid edge to edge:\n");
+    for (int kind = 0; kind < 2; kind++)
+    {
+        MakeWorld(&world);
+        for (int t = 0; t < 4; t++)
+        {
+            Body3dParams tile = {.shape = BODY3D_SHAPE_BOX, .half_extents = {0.5f, 0.5f, 0.1f},
+                                 .position = {1.5f + (float)t, 10.5f, 0.2f + ((t & 1) ? 4e-4f : 0.0f)}, .orientation = IDENTITY_QUATERNION,
+                                 .mass = 0.0f, .restitution = 0.0f, .friction = 0.0f};
+            Body3d body;
+            Body3d_Make(&tile, &body);
+            World3d_AddBody(&world, &body);
+        }
+        const bool ball = kind == 1;
+        const Vector3d half = ball ? (Vector3d){0.2f, 0.0f, 0.0f} : (Vector3d){0.3f, 0.3f, 0.2f};
+        Body3dParams mover = {.shape = ball ? BODY3D_SHAPE_SPHERE : BODY3D_SHAPE_BOX, .half_extents = half,
+                              .position = {1.3f, 10.5f, 0.3f + (ball ? half.x : half.z)},
+                              .orientation = IDENTITY_QUATERNION, .mass = 1.0f, .restitution = 0.0f, .friction = 0.0f};
+        Body3d body;
+        Body3d_Make(&mover, &body);
+        const int index = World3d_AddBody(&world, &body);
+        // Settled first, so it rests a hair into the tile (the solver's slop), as a body on a floor does; then pushed.
+        Run(&world, 0.25f);
+        World3d_Bodies(&world)[index].linear_velocity = (Vector3d){0.6f, 0.0f, 0.0f};
+        World3d_Bodies(&world)[index].asleep = false;
+        float slowest = INFINITY, fastest_up = 0.0f;
+        for (int f = 0; f < 180; f++) // 3 s: across the joins at x 2 and 3
+        {
+            World3d_Update(&world, 1.0f / 60.0f + 1e-6f);
+            const Body3d *moving = &World3d_Bodies(&world)[index];
+            slowest = fminf(slowest, moving->linear_velocity.x);
+            fastest_up = fmaxf(fastest_up, moving->linear_velocity.z);
+        }
+        const Body3d *moving = &World3d_Bodies(&world)[index];
+        const bool ok = moving->position.x > 2.9f && slowest > 0.55f && fastest_up < 0.1f;
+        printf("  (%c) %s: x %.3f (expect > 2.9), slowest x speed %.3f (expect > 0.55), fastest up %.3f (expect < 0.1): %s\n",
+               'a' + kind, ball ? "ball" : "box", moving->position.x, slowest, fastest_up, ok ? "ok" : "FAILED");
+        seam_failures += ok ? 0 : 1;
+        World3d_Destroy(&world);
+    }
+    printf(seam_failures ? "SEAMS FAILED\n" : "seams ok\n");
+
+    // 18. The world volume (a hard check, world3d_volume.c). Cells above the floor layer are the volume's own: a cube
+    // dropped on a cell at layer 1 rests on its top (z 2), and a ray straight down meets that top. The volume follows the
+    // 2D grid: a cell made solid becomes a block on layer 0, and raising the layers keeps the cells above it. An absent
+    // cell is a footprint wall of unlimited height: a ball rolled at it from the side stays out of it and on the floor.
+    int volume_failures = 0;
+    printf("18. World volume: a stacked cell, the grid followed, an absent cell as a wall:\n");
+    {
+        MakeWorld(&world);
+        World3d_SyncVolume(&world);
+        MatterGrid *volume = World3d_Volume(&world);
+        const bool made = volume && volume->dim_x == 12 && volume->dim_y == 12 && volume->dim_z == WORLD3D_LAYERS_DEFAULT;
+        // A cell at layer 1 over the plain floor cell (3, 10), then a cube dropped onto it.
+        const bool set = made && MatterGrid_SetMaterial(volume, 3, 10, 1, World3d_MaterialOfTile(1));
+        Add(&world, (Vector3d){3.5f, 10.5f, 3.0f}, cube, IDENTITY_QUATERNION, still, still);
+        Run(&world, 2.0f);
+        const float rest_z = World3d_Bodies(&world)[0].position.z;
+        float down_t = 0.0f;
+        const bool ray = World3d_RayCastStatic(&world, (Ray3d){{3.5f, 10.5f, 5.0f}, {0.0f, 0.0f, -1.0f}}, 10.0f, &down_t);
+        // The grid followed: (5, 10) made solid becomes a layer 0 cell; the layers raised keep the stacked cell.
+        s_cells[(10 * 12) + 5].flags |= CELL_FLAG_SOLID;
+        Space_NoteCellsChanged(&world.base.grid_space.space);
+        World3d_SetLayers(&world, 8);
+        World3d_SyncVolume(&world);
+        volume = World3d_Volume(&world);
+        const bool followed = volume && volume->dim_z == 8 && MatterGrid_CellAt(volume, 5, 10, 0) &&
+                              MatterGrid_CellAt(volume, 3, 10, 1) && !MatterGrid_CellAt(volume, 3, 10, 0);
+        const bool ok = made && set && fabsf(rest_z - 2.4f) < 0.05f && ray && fabsf(down_t - 3.0f) < 1e-3f && followed;
+        printf("  (a) stacked cell: cube z %.3f (expect ~2.4), ray down t %.3f (expect 3.000), grid followed %d: %s\n",
+               rest_z, down_t, followed, ok ? "ok" : "FAILED");
+        volume_failures += ok ? 0 : 1;
+        World3d_Destroy(&world);
+    }
+    {
+        MakeWorld(&world);
+        s_cells[(11 * 12) + 5].flags = 0; // (5, 11) absent: outside the world
+        Add(&world, (Vector3d){2.5f, 11.5f, 0.25f}, (Vector3d){0.25f, 0, 0}, IDENTITY_QUATERNION, (Vector3d){4, 0, 0}, still);
+        float highest = 0.0f;
+        for (int f = 0; f < 120; f++)
+        {
+            World3d_Update(&world, 1.0f / 60.0f + 1e-6f);
+            highest = fmaxf(highest, World3d_Bodies(&world)[0].position.z);
+        }
+        const Body3d *ball = &World3d_Bodies(&world)[0];
+        const bool ok = ball->position.x < 5.0f - 0.24f && highest < 0.5f;
+        printf("  (b) absent cell: ball x %.3f (expect < 4.76), highest z %.3f (expect < 0.5): %s\n", ball->position.x,
+               highest, ok ? "ok" : "FAILED");
+        volume_failures += ok ? 0 : 1;
+        World3d_Destroy(&world);
+    }
+    printf(volume_failures ? "WORLD VOLUME FAILED\n" : "world volume ok\n");
+    return (sleep_failures || seam_failures || volume_failures) ? 1 : 0;
 }
