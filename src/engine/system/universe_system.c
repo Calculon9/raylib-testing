@@ -130,6 +130,48 @@ static Ray3d PointerRay(Vector2d pixel)
     return Camera_ScreenRay(&G_Universe.camera, pixel, game_viewport.tunnel.dest_to_source_mtx);
 }
 
+// CELL PAINT IN A 3D WORLD (the 3D view). The pointer's ray is taken into every 3D world and the nearest volume cell or
+// floor it meets wins (World3d_PickVolumeCell). A click places a cell of the active tile in front of the face met (on
+// the floor: on layer 0 there), so cells stack; with `erase` (Ctrl) it empties the cell met instead. The edit is one
+// command (CMD_SET_VOLUME_CELL), which grows the world when the new cell lies beside its grid. False when the ray meets
+// no 3D world, so the 2D cell paint runs as before.
+static bool PaintVolumeCellAt(Vector2d pixel, bool erase)
+{
+    const Ray3d ray = PointerRay(pixel);
+    World *best_world = NULL;
+    World3dCellPick best = {.t = INFINITY};
+    for (int i = 0; i < G_Universe.world_count; i++)
+    {
+        World *world = &G_Universe.worlds[i].base;
+        const World3d *world_3d = World_AsConst3d(world);
+        Ray3d local;
+        World3dCellPick pick;
+        if (world_3d && (world->flags & WORLD_FLAG_VISIBLE) && World3d_RayToLocal(world_3d, ray, &local) &&
+            World3d_PickVolumeCell(world_3d, local, best.t, &pick) && pick.t < best.t)
+        {
+            best = pick;
+            best_world = world;
+        }
+    }
+    if (!best_world)
+    {
+        return false;
+    }
+    const Space2d *space = &best_world->grid_space.space;
+    const int *cell = erase ? best.hit : best.place;
+    if (erase && best.on_floor)
+    {
+        return true; // Nothing to empty on the bare floor
+    }
+    if (cell[2] < 0)
+    {
+        return true; // Below the floor (met from underneath)
+    }
+    EnqueueSetVolumeCell(best_world->grid_space.object.id, cell[0] + (int)space->grid_origin.x,
+                         cell[1] + (int)space->grid_origin.y, cell[2], UIState_GetActiveTileType(), !erase);
+    return true;
+}
+
 void UniverseSystem_BlastAtPixel(Vector2d pixel)
 {
     const Ray3d ray = PointerRay(pixel);
@@ -1119,6 +1161,11 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
         else if (tool_click && UIState_GetActiveTool() == TOOL_BLAST)
         {
             UniverseSystem_BlastAtPixel(mouse_pixel_coords);
+        }
+        else if (tool_click && UIState_GetActiveTool() == TOOL_CELL_PAINT && G_Universe.camera.view_3d &&
+                 PaintVolumeCellAt(mouse_pixel_coords, input->ctrl_down))
+        {
+            // Done: the click met a 3D world's cells or floor in the 3D view (see PaintVolumeCellAt).
         }
         else if (tool_click && UIState_GetActiveTool() == TOOL_CELL_PAINT)
         {

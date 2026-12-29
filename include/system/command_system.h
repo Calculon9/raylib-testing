@@ -22,6 +22,7 @@ typedef enum
     CMD_REPARENT_WORLD = 11, // Move a world (and its subtree) under another world or the root (drag to nest / un-nest)
     CMD_MOVE_BODY3D = 13,    // Place a 3D body and set its motion (MoveBody3dCommand). Deleting one is CMD_DELETE_ENTITY.
     CMD_SPAWN_BODY_PREFAB = 14, // Stand a catalogue body prefab on the floor of a 3D world (SpawnBodyPrefabCommand)
+    CMD_SET_VOLUME_CELL = 15,   // Fill or empty one cell of a 3D world's volume (VolumeCellCommand)
     
     // Toggle actions
     CMD_TOGGLE_DEBUG_DASHBOARD = 100,
@@ -107,6 +108,18 @@ typedef struct
     int lattice_y;     // Absolute local-space cell row (stable under growth; may be negative).
     int tile_type;     // Tile type to stamp on ADD (paint). Ignored by DELETE. 0 = grid default.
 } CellPresenceCommand;
+// Payload for CMD_SET_VOLUME_CELL: one cell of a 3D world's volume (world/world3d.h), by its world and ABSOLUTE lattice
+// position (as CellPresenceCommand) and its layer. Filling a cell outside the grid grows the world, as painting a 2D
+// cell does, and makes the floor cell under it present; a layer 0 cell is the 2D cell's SOLID flag and tile.
+typedef struct
+{
+    EntityId world_id; // A 3D world's id; resolved at drain time.
+    int lattice_x;     // Absolute local-space cell column.
+    int lattice_y;     // Absolute local-space cell row.
+    int layer;         // 0 .. the world's layers - 1.
+    int tile_type;     // The tile a filled cell takes (its look). Ignored when emptying.
+    bool fill;         // true: the cell holds the tile; false: it is emptied.
+} VolumeCellCommand;
 
 // Payload for CMD_REPARENT_WORLD. Ids only (resolved at drain time); the matrix is where the world's local space should
 // land in root space, and the handler re-plans the closest valid placement from it.
@@ -151,6 +164,7 @@ typedef struct
         AttachComponentCommand attach_component;
         RemoveComponentCommand remove_component;
         CellPresenceCommand cell_presence;   // CMD_ADD_CELL / CMD_DELETE_CELL
+        VolumeCellCommand volume_cell;       // CMD_SET_VOLUME_CELL
         ReparentWorldCommand reparent_world; // CMD_REPARENT_WORLD
     } data;
 } Command;
@@ -203,6 +217,9 @@ bool EnqueueMoveBody3d(const MoveBody3dCommand *move);
 // The world is identified by id; a world deleted before the drain drops the command (never applied elsewhere).
 bool EnqueueAddCell(EntityId world_id, int lattice_x, int lattice_y, int tile_type);
 bool EnqueueDeleteCell(EntityId world_id, int lattice_x, int lattice_y);
+// Fill (`fill`, with tile `tile_type`) or empty the cell at lattice (lattice_x, lattice_y), layer `layer`, of 3D world
+// `world_id`'s volume (CMD_SET_VOLUME_CELL). False when the queue is full.
+bool EnqueueSetVolumeCell(EntityId world_id, int lattice_x, int lattice_y, int layer, int tile_type, bool fill);
 void ProcessCommandQueue(void);
 
 #endif

@@ -410,6 +410,18 @@ bool World3d_IsFootprintWall(const Space2d *space, int col, int row);
 bool World3d_IsDrawnBlock(const Space2d *space, int col, int row);
 // Where a ray meets a 3D world's picking surface: the floor and the drawn blocks. `col` and `row` are the grid-relative
 // cell the ray entered (a block's top, side or a floor hit all name that block's own cell).
+// What a ray meets of a 3D world's volume (World3d_PickVolumeCell), in the volume's cells (x a column, y a row, z a
+// layer; World3d_Volume): the cell it meets and the empty cell in front of the face it meets, where a new cell goes.
+typedef struct World3dCellPick
+{
+    float t;
+    bool on_floor;  // It met the floor (no cell): `hit` is unset and `place` is the layer 0 cell on that spot
+    int hit[3];     // The cell met (when not on_floor)
+    int place[3];   // The cell in front of the face met; may lie outside the grid (beside it, or above the layers)
+} World3dCellPick;
+// The first cell of `world`'s volume, or the floor over its grid, that a world-local ray (direction need not be unit)
+// meets within 0 <= t <= max_t. False on a miss (or without a volume).
+bool World3d_PickVolumeCell(const World3d *world, Ray3d ray, float max_t, World3dCellPick *out);
 typedef struct World3dGridHit
 {
     float t;

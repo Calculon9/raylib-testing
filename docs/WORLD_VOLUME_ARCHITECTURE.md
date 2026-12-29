@@ -165,7 +165,12 @@ Each stage works on its own and is verified before the next.
    before. Planned: The grid owned by World3d, its limit, collision, ray
    casts, static key, drawing with culling, absent cells as footprint walls, saving and the migration from blocks.
    Measure: identical solver test output for the solid-block sections, the self-check on the user's scene, the matter bench unchanged.
-2. **Editing.** The 3D cell paint tool, growth with the 2D grid and with layers, the CELL view's layer and material.
+2. **Editing (done, but the CELL view).** The cell paint tool paints the volume in the 3D view (click places a cell in front of
+   the face met, so cells stack; Ctrl+click empties the cell met), one undoable `CMD_SET_VOLUME_CELL` per edit, growing
+   the world like a 2D paint; the volume follows the grid and the layers; its own cells are saved (`"volume"`) and
+   undo restores them. Checked in the game: three cells stacked and the top one erased, an undo, and the save, load and
+   save self-check with painted cells. Left for later: the CELL view naming a volume cell's layer and tile (a cell
+   selection in 3D).
 3. **Reactor contents and pressure.** Fluid types (`fluids/*.json`), the FLUID component, mass and centre of mass, the
    pressure state, saving and a COMP card.
 4. **Leaks and jets.** Interior detection, holes, orifice flow, traced jets with force on what they hit, cosmetic drops.

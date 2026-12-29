@@ -324,6 +324,46 @@ EntityId World3d_PickBody(const Universe *u, Ray3d source_ray, float *out_t)
     }
     return best;
 }
+bool World3d_PickVolumeCell(const World3d *world, Ray3d ray, float max_t, World3dCellPick *out)
+{
+    const MatterGrid *volume = World3d_Volume(world);
+    const Vector3d o = ray.origin;
+    const Vector3d d = ray.direction;
+    const float length = VectorMagnitude_3d(d);
+    if (!volume || !out || !(length > 1e-12f) || !(max_t >= 0.0f))
+    {
+        return false;
+    }
+    // A step a thousandth of a cell along the ray, either side of a hit point, lands in the cell met or the one before.
+    const Vector3d nudge = VectorScale_3d(d, 1e-3f / length);
+    float best = max_t;
+    bool found = false;
+    float t = 0.0f;
+    if (volume->solid_count > 0 && MatterGrid_RayCast(volume, o, d, best, &t))
+    {
+        const Vector3d p = VectorDiff_3d(Ray3d_PointAt(ray, t), volume->origin);
+        const Vector3d in = VectorSum_3d(p, nudge);
+        const Vector3d before = VectorDiff_3d(p, nudge);
+        *out = (World3dCellPick){.t = t, .on_floor = false,
+                                 .hit = {(int)floorf(in.x), (int)floorf(in.y), (int)floorf(in.z)},
+                                 .place = {(int)floorf(before.x), (int)floorf(before.y), (int)floorf(before.z)}};
+        best = t;
+        found = true;
+    }
+    // The floor, from above, over the grid's rectangle.
+    if (d.z < -1e-12f)
+    {
+        const float t_floor = -o.z / d.z;
+        const Vector3d p = VectorDiff_3d(Ray3d_PointAt(ray, t_floor), volume->origin);
+        const int col = (int)floorf(p.x), row = (int)floorf(p.y);
+        if (t_floor >= 0.0f && t_floor < best && col >= 0 && row >= 0 && col < volume->dim_x && row < volume->dim_y)
+        {
+            *out = (World3dCellPick){.t = t_floor, .on_floor = true, .place = {col, row, 0}};
+            found = true;
+        }
+    }
+    return found;
+}
 bool World3d_IsDrawnBlock(const Space2d *space, int col, int row)
 {
     // Present and solid: the cells the volume's layer 0 holds. Absent cells are footprint walls, which draw nothing.
