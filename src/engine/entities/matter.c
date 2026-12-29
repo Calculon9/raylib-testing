@@ -111,7 +111,7 @@ bool Matter_MassProperties(const MatterGrid *grid, const MatterPalette *palette,
             lo[a] = chunk_index[a] << MATTER_CHUNK_SHIFT;
             hi[a] = (lo[a] + MATTER_CHUNK_EDGE < dims[a]) ? lo[a] + MATTER_CHUNK_EDGE : dims[a];
         }
-        if (!chunk->bits)
+        if (!chunk->cells)
         {
             // UNIFORM: one box of its material.
             const double density = MatterPalette_Substance(palette, chunk->material)->density;

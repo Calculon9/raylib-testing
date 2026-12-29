@@ -10,15 +10,15 @@ measured from the body's centre of mass. Cell (x, y, z) therefore spans origin +
 more on each axis. A cell's linear index (MatterGrid_Index: x fastest, then y, then z) numbers it for per-cell arrays
 such as island labels and for hashing, whatever the storage.
 *
-MATERIALS. Each cell holds a MATERIAL: 0 is empty, 1 .. MATTER_MAX_MATERIALS name an entry of the owner's palette
-(MatterComponent). "Solid" means any material but 0, so the solid/empty calls (IsSolid, Set) work as before; Set fills
-with material 1.
+MATERIALS. Each cell holds a MATERIAL: 0 is empty, 1 .. MATTER_GRID_MAX_MATERIAL name an entry of the owner's palette
+(a matter object's MatterComponent holds up to MATTER_MAX_MATERIALS of them, entities/matter.h). "Solid" means any
+material but 0, so the solid/empty calls (IsSolid, Set) work as before; Set fills with material 1.
 *
 CHUNKED STORAGE. The cells are kept in CHUNKS of 16 x 16 x 16 (MATTER_CHUNK_EDGE). A chunk is EMPTY (no matter, no
-memory), UNIFORM (all of its cells inside the grid hold the same material, `material`; no memory) or MIXED (4 bits per
-cell, the material, 2 KB). Solid and empty regions therefore cost nothing beyond a small chunk record, and whole-grid
+memory), UNIFORM (all of its cells inside the grid hold the same material, `material`; no memory) or MIXED (a byte per
+cell, the material, 4 KB). Solid and empty regions therefore cost nothing beyond a small chunk record, and whole-grid
 passes skip empty chunks and treat uniform ones as a solid block (a uniform chunk is the "full" chunk of those passes).
-Edge chunks of a grid whose size is not a multiple of 16 hold fewer cells (`capacity`); their nibbles outside the grid
+Edge chunks of a grid whose size is not a multiple of 16 hold fewer cells (`capacity`); their bytes outside the grid
 stay 0.
 *
 SHARED GRID STORE. A grid can hold millions of cells, so a MatterComponent (a flat POD copied by value) holds a
@@ -54,22 +54,20 @@ typedef struct MatterFace
     int x, y, z;                // The cell it belongs to
     unsigned char direction;    // 0 .. MATTER_FACE_DIRECTIONS - 1 (see above)
 } MatterFace;
-// Materials a cell can hold (see MATERIALS): 0 empty, then 1 .. 15. Four bits per cell.
+// Materials a cell can hold (see MATERIALS): 0 empty, then 1 .. 255. A byte per cell.
 #define MATTER_NO_MATERIAL 0
-#define MATTER_MAX_MATERIALS 15
-// The chunk size (see CHUNKED STORAGE): 16 cells along each axis, 4096 in all; when MIXED, 256 words of 64 bits, each
-// holding 16 cells' 4-bit materials.
+#define MATTER_GRID_MAX_MATERIAL 255
+// The chunk size (see CHUNKED STORAGE): 16 cells along each axis, 4096 in all; when MIXED, 4096 bytes, one per cell.
 #define MATTER_CHUNK_SHIFT 4
 #define MATTER_CHUNK_EDGE (1 << MATTER_CHUNK_SHIFT)
 #define MATTER_CHUNK_MASK (MATTER_CHUNK_EDGE - 1)
 #define MATTER_CHUNK_CELLS (MATTER_CHUNK_EDGE * MATTER_CHUNK_EDGE * MATTER_CHUNK_EDGE)
-#define MATTER_CHUNK_WORDS (MATTER_CHUNK_CELLS / 16)
-// One chunk of cells. EMPTY: count 0. UNIFORM: count == capacity and no nibbles, every cell `material`. MIXED: nibbles
-// allocated (any count; a full chunk of several materials is MIXED). The nibbles are freed as soon as the chunk turns
-// EMPTY or UNIFORM.
+// One chunk of cells. EMPTY: count 0. UNIFORM: count == capacity and no cell bytes, every cell `material`. MIXED: cell
+// bytes allocated (any count; a full chunk of several materials is MIXED). The bytes are freed as soon as the chunk
+// turns EMPTY or UNIFORM.
 typedef struct MatterChunk
 {
-    uint64_t *bits;             // MATTER_CHUNK_WORDS words of nibbles (cell MatterChunk_Bit), or NULL when EMPTY or UNIFORM
+    uint8_t *cells;             // MATTER_CHUNK_CELLS bytes, cell MatterChunk_Place's material, or NULL when EMPTY or UNIFORM
     uint16_t count;             // Cells holding matter
     uint16_t capacity;          // Cells of the chunk inside the grid (MATTER_CHUNK_CELLS except at the far edges)
     uint8_t material;           // UNIFORM: the material of every cell (0 otherwise)
@@ -160,24 +158,23 @@ static inline const MatterChunk *MatterGrid_ChunkOf(const MatterGrid *grid, int 
     return &grid->chunks[(((z >> MATTER_CHUNK_SHIFT) * grid->chunks_y) + (y >> MATTER_CHUNK_SHIFT)) * grid->chunks_x +
                          (x >> MATTER_CHUNK_SHIFT)];
 }
-// The place of cell (x, y, z) within its chunk (x fastest, then y, then z, inside the chunk): 0 .. 4095. Its material is
-// nibble (place & 15) of word (place >> 4).
-static inline int MatterChunk_Bit(int x, int y, int z)
+// The place of cell (x, y, z) within its chunk (x fastest, then y, then z, inside the chunk): 0 .. 4095, the index of its
+// byte. A row (y, z) of the chunk is the 16 bytes from place (y, z) with x 0.
+static inline int MatterChunk_Place(int x, int y, int z)
 {
     return ((z & MATTER_CHUNK_MASK) << (2 * MATTER_CHUNK_SHIFT)) | ((y & MATTER_CHUNK_MASK) << MATTER_CHUNK_SHIFT) |
            (x & MATTER_CHUNK_MASK);
 }
-// The material of cell (x, y, z), which must be in range: 0 empty, else 1 .. MATTER_MAX_MATERIALS. An EMPTY or UNIFORM
-// chunk answers from its record alone.
+// The material of cell (x, y, z), which must be in range: 0 empty, else 1 .. MATTER_GRID_MAX_MATERIAL. An EMPTY or
+// UNIFORM chunk answers from its record alone.
 static inline int MatterGrid_MaterialAt(const MatterGrid *grid, int x, int y, int z)
 {
     const MatterChunk *chunk = MatterGrid_ChunkOf(grid, x, y, z);
-    if (!chunk->bits)
+    if (!chunk->cells)
     {
         return chunk->material;
     }
-    const int place = MatterChunk_Bit(x, y, z);
-    return (int)((chunk->bits[place >> 4] >> ((place & 15) * 4)) & 0xFu);
+    return chunk->cells[MatterChunk_Place(x, y, z)];
 }
 // Whether cell (x, y, z), which must be in range, holds matter (any material).
 static inline bool MatterGrid_CellAt(const MatterGrid *grid, int x, int y, int z)
@@ -203,18 +200,18 @@ MatterGrid *MatterGrid_Get(MatterGridId id);
 // (the one owner). Safe on MATTER_NO_GRID or an unused id.
 void MatterGrid_Release(MatterGridId id);
 // Give cell (x, y, z) material `material` (0 empties it). Updates the count, the revision and the quad cache. False
-// outside the grid, for a material over MATTER_MAX_MATERIALS, or when a chunk turning MIXED cannot get its nibbles (the
+// outside the grid, for a material over MATTER_GRID_MAX_MATERIAL, or when a chunk turning MIXED cannot get its bytes (the
 // cell is then left as it was).
 bool MatterGrid_SetMaterial(MatterGrid *grid, int x, int y, int z, int material);
 // Give every MATTER cell whose centre lies within `radius` of `centre` (grid frame) material `material` (1 ..
-// MATTER_MAX_MATERIALS); empty cells stay empty (painting changes materials only). Only the box the sphere reaches is
+// MATTER_GRID_MAX_MATERIAL); empty cells stay empty (painting changes materials only). Only the box the sphere reaches is
 // visited. With `surface_only`, only cells on the surface are painted: those with an empty or outside face neighbour (in a
 // one-deep grid, the in-plane neighbours only, since every cell's two flat faces are open), so a stroke lays a skin one
 // cell thick. Returns how many cells changed.
 int MatterGrid_PaintSphere(MatterGrid *grid, Vector3d centre, float radius, int material, bool surface_only);
-// Change every matter cell's material m to map[m] (map[0] is ignored; each map[m] 1 .. MATTER_MAX_MATERIALS). Returns
+// Change every matter cell's material m to map[m] (map[0] is ignored; each map[m] 1 .. MATTER_GRID_MAX_MATERIAL). Returns
 // how many cells changed.
-int MatterGrid_RemapMaterials(MatterGrid *grid, const int map[MATTER_MAX_MATERIALS + 1]);
+int MatterGrid_RemapMaterials(MatterGrid *grid, const int map[MATTER_GRID_MAX_MATERIAL + 1]);
 // Make cell (x, y, z) hold matter (`solid` true) or empty. A cell that already holds matter keeps its material; an empty
 // one filled gets material 1. Otherwise as MatterGrid_SetMaterial.
 bool MatterGrid_Set(MatterGrid *grid, int x, int y, int z, bool solid);
@@ -246,7 +243,7 @@ MatterGridId MatterGrid_FromRegion(Vector3d low, Vector3d high, float cell_size,
                                    bool (*contains)(void *context, Vector3d centre), void *context);
 // The material with the largest `amount` (indexed by material; entry 0, empty, is ignored), ties going to the lower
 // number; MATTER_NO_MATERIAL when every amount is 0. Shared by the 3D and 2D resampling.
-int MatterGrid_MajorityMaterial(const float amount[MATTER_MAX_MATERIALS + 1]);
+int MatterGrid_MajorityMaterial(const float amount[MATTER_GRID_MAX_MATERIAL + 1]);
 // One axis-aligned box of matter (MatterGrid_FitBoxes), by its minimum and maximum corners in the grid's frame.
 typedef struct MatterBox
 {

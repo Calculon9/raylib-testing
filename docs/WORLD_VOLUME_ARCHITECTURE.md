@@ -41,19 +41,21 @@ This engine sits between the first and last rows: a real grid, one layer deep, w
 ## 4. The matter grid as a world volume
 ### Found
 - Storage: 16 x 16 x 16 chunks (`MATTER_CHUNK_EDGE`). An EMPTY chunk, or a UNIFORM one (every cell the same material),
-  holds no cell memory; a MIXED chunk costs 2 KB (4 bits per cell). The chunk records are a full array.
+  holds no cell memory; a MIXED chunk costs 4 KB (a byte per cell since stage 0; 2 KB at the 4 bits before). The chunk
+  records are a full array.
 - Caches per chunk, each with a dirty flag: collision boxes (`MatterGrid_ChunkBoxes`, greedy merged, faces inside the
   matter closed), drawing quads (`MatterGrid_UpdateQuads`, greedy meshed, a quad never crosses a chunk) and the hull. An
   edit rebuilds only the chunks it touches and their neighbours.
 - Collision looks up only the chunk boxes under a body's piece (`CollidePieceWithCells`).
 - Ray casts: `MatterGrid_RayCast`, with its own test (`test_matter_grid_raycast`).
 - Saving: run-length encoded cells (`"runs"` in the matter component).
-- Materials: at most 15 per grid (4 bits per cell), each with a look (texture, colour, variety) in the owner's palette.
+- Materials: a cell holds 0 .. 255 (`MATTER_GRID_MAX_MATERIAL`, since stage 0); a matter object's palette still holds 15
+  (`MATTER_MAX_MATERIALS`, `entities/matter.h`), each with a look (texture, colour, variety).
 
 ### Estimated
 - A 512 x 512 x 64 world is 32 x 32 x 4 = 4,096 chunk records; with their caches about 0.5 MB.
 - A level is mostly air with solid ground and walls, so most chunks are EMPTY or UNIFORM. 1,000 MIXED chunks (rough
-  terrain, rubble) are about 2 MB at today's 4 bits per cell, 4 MB at 8 bits.
+  terrain, rubble) are about 4 MB at a byte per cell.
 
 ### What does not fit yet
 1. **Cell limit.** `MATTER_MAX_CELLS` is 2,097,152 (128^3); 512 x 512 x 64 is 16.7 M cells. The limit exists for the
@@ -145,8 +147,13 @@ The reactor design this supports (from the planning discussion):
   block tops only, and no flooding above floor level.
 ## 7. Plan
 Each stage works on its own and is verified before the next.
-0. **8-bit cells.** Every matter grid moves to one byte per cell (5.1). Measure: the matter bench's counts unchanged,
-   its timings within the run-to-run spread, the frame test's picks ok, and matter saves loading unchanged.
+0. **8-bit cells (done).** Every matter grid holds one byte per cell (5.1). The palette of a matter object stays at 15
+   entries, so a MatterComponent keeps its size and saves are unchanged. Measured (Release bench): every check ok and every
+   pile count unchanged; a MIXED chunk 4 KB instead of 2 KB (the cube benches' one MIXED corner chunk adds 2 KB); the
+   collision boxes' first build was about 20% slower until it read UNIFORM chunks from their record instead of cell by
+   cell, after which it is about 25% faster than before (128^3 cube: 3.3 ms before, 2.4 ms after); create + fill about
+   15% faster. The solver, ray pick, piece pick, camera and scene tests give identical output, and the user's matter scene
+   (224 entities) saves, loads and saves again identically.
 1. **World volume, non-destructible, behaving as the blocks do.** The grid owned by World3d, its limit, collision, ray
    casts, static key, drawing with culling, absent cells as footprint walls, saving and the migration from blocks.
    Measure: identical solver test output for the solid-block sections, the self-check on the user's scene, the matter bench unchanged.

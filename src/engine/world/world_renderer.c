@@ -917,7 +917,7 @@ static int WallMaterial(const MatterGrid *grid, Vector2d a, Vector2d b)
     }
     const Vector2d normal = {-d.y / length, d.x / length};
     const int steps = (int)fmaxf(1.0f, roundf(length / s));
-    float amount[MATTER_MAX_MATERIALS + 1] = {0.0f};
+    float amount[MATTER_GRID_MAX_MATERIAL + 1] = {0.0f}; // Indexed by a cell's material (MatterGrid_MajorityMaterial)
     for (int k = 0; k < steps; k++)
     {
         const float t = ((float)k + 0.5f) / (float)steps;
