@@ -31,6 +31,17 @@ void FluidSpill_Add(World3d *world, Vector3d point, int fluid_type, float volume
 void FluidSpill_Update(World3d *world, float dt);
 // The fill (0 .. 1) of volume cell (x, y, z) and its fluid type (may be NULL). 0 outside the volume or without spills.
 float FluidSpill_Fill(const World3d *world, int x, int y, int z, int *out_fluid_type);
+// What of a box is under liquid (FluidSpill_Submerged): the liquid's volume inside it, that liquid's centre, and the
+// fluid of the cell that gives the most of it.
+typedef struct FluidSpillSubmersion
+{
+    float volume;      // m^3 (0: the box is dry)
+    Vector3d centre;   // World-local (the box's centre when dry)
+    int fluid_type;    // -1 when dry
+} FluidSpillSubmersion;
+// How much of the world-local box low .. high is under the world's spilt liquid: in each wet cell, the liquid fills it
+// from its floor up to its fill.
+FluidSpillSubmersion FluidSpill_Submerged(const World3d *world, Vector3d low, Vector3d high);
 // The liquid in all of the world's spills (m^3).
 float FluidSpill_Total(const World3d *world);
 // Call `visit` for every wet cell of the world: its cell, fill and fluid type (the renderer draws them).

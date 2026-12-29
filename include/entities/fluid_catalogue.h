@@ -18,6 +18,7 @@ name, so a changed set of files still finds its fluids.
 // The largest density and viscosity a fluid file may give.
 #define FLUID_MAX_DENSITY 100.0f
 #define FLUID_MAX_VISCOSITY 1.0e6f
+#define FLUID_MAX_DAMAGE 1.0e6f
 // One fluid type: its name and what it is.
 typedef struct FluidType
 {
@@ -25,6 +26,7 @@ typedef struct FluidType
     float density;   // Mass per unit volume (1 = water), > 0
     float viscosity; // Pa s, >= 0
     ColourRgba colour;
+    float damage_per_second; // Health a body loses a second in it at full contact (a corrosive, hot or toxic fluid), >= 0
 } FluidType;
 // Load fluids/ (its .json files) into the catalogue (once; a second call does nothing). A malformed file is skipped with a warning.
 void InitFluidCatalogue(void);

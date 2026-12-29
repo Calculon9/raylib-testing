@@ -7,6 +7,7 @@
 #include "world/matter_break.h"  // MatterBreak_CellHash (the drops' scatter)
 #include "world/matter_debris.h" // The drops are debris particles
 #include "world/fluid_spill.h" // FluidSpill_Add / FluidSpill_Update (where the jets' liquid goes)
+#include "system/entities/damage_system.h" // DamageRules_ApplyToHealth (hazards, jets, drowning)
 #include "world/world3d.h"
 
 #define FLUID_MAX_CONTAINERS 32  // Containers whose interior is kept at once (a further one does not leak)
@@ -18,6 +19,13 @@
 #define FLUID_DROP_HALF_SIZE 0.03f
 #define FLUID_JET_BACK_OFF 0.01f // Of a segment: how far before what stopped it a jet ends
 #define FLUID_DROP_SCATTER 0.08f // A drop's velocity scatter, as a share of the jet's speed
+#define FLUID_JET_HARM_FROM 50.0f   // kPa: a jet's dynamic pressure (rho v^2 / 2) below this does not hurt
+#define FLUID_JET_HARM_PER_KPA 0.1f // Health a second per kPa of dynamic pressure above that
+#define FLUID_DRAG 1.5f             // Per second, fully under: how fast liquid slows what moves in it
+#define FLUID_VISCOSITY_DRAG 20.0f  // Extra drag per second per Pa s of the fluid's viscosity
+#define FLUID_HEAD_SHARE 0.1f       // The top share of a body's height that is its head (it breathes there)
+#define FLUID_MAX_BREATHERS 64      // Bodies whose breath is kept at once (more do not drown)
+#define FLUID_MAX_REMOVALS 64       // Bodies one update may defeat (more are removed by a later one)
 
 // What is known of one container's cells: its interior (found while sealed) and its openings (since the cells' last
 // change), all in the body's axes.
@@ -38,6 +46,138 @@ static FluidContainer s_containers[FLUID_MAX_CONTAINERS];
 static unsigned int s_drop_salt; // Moves on with every drop, so drops scatter differently
 // The six axis directions, in the order of the opening sides.
 static const int s_sides[FLUID_SIDES][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+
+// A body's breath (bodies with health breathe; their head under liquid holds it, and out of breath they drown).
+typedef struct FluidBreather
+{
+    bool used;
+    EntityId id;
+    float breath; // Seconds left, 0 .. FLUID_BREATH_SECONDS
+} FluidBreather;
+
+static FluidBreather s_breathers[FLUID_MAX_BREATHERS];
+static EntityId s_removals[FLUID_MAX_REMOVALS]; // Bodies defeated this update, removed at its end (removal renumbers)
+static int s_removal_count;
+
+// Take `amount` from body `id`'s health (when it has health left); a defeated body is noted for removal.
+static void Harm(EntityId id, float amount)
+{
+    if (amount <= 0.0f || !DamageRules_ApplyToHealth(id, amount))
+    {
+        return;
+    }
+    for (int i = 0; i < s_removal_count; i++)
+    {
+        if (s_removals[i] == id)
+        {
+            return;
+        }
+    }
+    if (s_removal_count < FLUID_MAX_REMOVALS)
+    {
+        s_removals[s_removal_count++] = id;
+    }
+}
+
+// The breath record of `id`, else (when `create` is set) a free one at full breath: unused, or its body without health.
+// NULL when there is none.
+static FluidBreather *Breather_For(EntityId id, bool create)
+{
+    FluidBreather *free_slot = NULL;
+    for (int i = 0; i < FLUID_MAX_BREATHERS; i++)
+    {
+        FluidBreather *b = &s_breathers[i];
+        if (b->used && b->id == id)
+        {
+            return b;
+        }
+        if (!free_slot && (!b->used || !EntityRegistry_GetHealth(b->id)))
+        {
+            free_slot = b;
+        }
+    }
+    if (free_slot && create)
+    {
+        *free_slot = (FluidBreather){.used = true, .id = id, .breath = FLUID_BREATH_SECONDS};
+        return free_slot;
+    }
+    return NULL;
+}
+
+float FluidSystem_Breath(EntityId id)
+{
+    const FluidBreather *b = Breather_For(id, false);
+    return b ? b->breath : FLUID_BREATH_SECONDS;
+}
+
+// What the world's spilt liquid does to body `index` over `dt`: it floats it (rho V g up at the liquid's centre, for the
+// part of its bounds under), slows it (drag by the share under and the fluid's viscosity), hurts it by the fluid's hazard
+// (by that share), and, when its head is under, uses its breath, then drowns it. A sleeping body that would not float
+// is left resting.
+static void ImmerseBody(World3d *world, int index, float pull, float dt)
+{
+    Body3d *body = &World3d_Bodies(world)[index];
+    HealthComponent *health = EntityRegistry_GetHealth(body->id);
+    if (body->id == INVALID_ENTITY_ID || (body->inv_mass <= 0.0f && !health))
+    {
+        return; // Static and unhurt: nothing to do (and a large static floor would be costly to measure)
+    }
+    Vector3d corners[8];
+    Body3d_BoundsCorners(body, corners);
+    Vector3d low = corners[0], high = corners[0];
+    for (int k = 1; k < 8; k++)
+    {
+        low = VectorMin_3d(low, corners[k]);
+        high = VectorMax_3d(high, corners[k]);
+    }
+    const FluidSpillSubmersion under = FluidSpill_Submerged(world, low, high);
+    const FluidType *type = (under.volume > 0.0f) ? FluidCatalogue_Get(under.fluid_type) : NULL;
+    if (type)
+    {
+        const Vector3d size = VectorDiff_3d(high, low);
+        const float share = fminf(under.volume / fmaxf(size.x * size.y * size.z, 1.0e-6f), 1.0f);
+        const float buoyancy = type->density * under.volume; // The mass of the liquid it pushes aside
+        if (body->inv_mass > 0.0f && pull > 0.0f && (!body->asleep || buoyancy * body->inv_mass > 1.0f))
+        {
+            Body3d_ApplyImpulse(body, under.centre, (Vector3d){0.0f, 0.0f, buoyancy * pull * dt});
+            const float slow = fminf((FLUID_DRAG + FLUID_VISCOSITY_DRAG * type->viscosity) * share * dt, 1.0f);
+            body->linear_velocity = VectorScale_3d(body->linear_velocity, 1.0f - slow);
+            body->angular_velocity = VectorScale_3d(body->angular_velocity, 1.0f - slow);
+        }
+        if (health)
+        {
+            Harm(body->id, type->damage_per_second * share * dt);
+        }
+    }
+    if (!health)
+    {
+        return;
+    }
+    // The head: the top share of its height, under when liquid fills most of it.
+    const Vector3d head_low = {low.x, low.y, high.z - FLUID_HEAD_SHARE * (high.z - low.z)};
+    const Vector3d head_size = VectorDiff_3d(high, head_low);
+    const bool head_under = under.volume > 0.0f &&
+                            FluidSpill_Submerged(world, head_low, high).volume >
+                                0.5f * head_size.x * head_size.y * head_size.z;
+    FluidBreather *b = Breather_For(body->id, head_under);
+    if (!b)
+    {
+        return;
+    }
+    if (head_under)
+    {
+        b->breath = fmaxf(b->breath - dt, 0.0f);
+        if (b->breath <= 0.0f)
+        {
+            Harm(body->id, FLUID_DROWN_DAMAGE * dt);
+        }
+    }
+    else
+    {
+        b->breath = fminf(b->breath + FLUID_BREATH_RECOVERY * dt, FLUID_BREATH_SECONDS);
+        b->used = b->breath < FLUID_BREATH_SECONDS; // Full again: the record is free
+    }
+}
 
 // The container record of `id`: its own, else a free one (unused, or its body no longer holds a FLUID), cleared. NULL
 // when every record is in use.
@@ -202,10 +342,10 @@ static void Container_Survey(FluidContainer *c, const MatterGrid *grid)
 }
 
 // Trace a jet from `origin` at `velocity` along its ballistic curve under `gravity`: the first dynamic body it meets
-// takes `impulse` along the jet's direction there; the static world stops it. Writes where the jet ends (a little in front
+// takes `impulse` along the jet's direction there, and `harm` from its health; the static world stops it. Writes where the jet ends (a little in front
 // of what stopped it, so inside the empty cell there) and returns true, or false when it meets nothing in its flight.
 static bool TraceJet(World3d *world, int container_index, Vector3d origin, Vector3d velocity, Vector3d gravity,
-                     float impulse, Vector3d *out_end)
+                     float impulse, float harm, Vector3d *out_end)
 {
     const float step = FLUID_JET_SECONDS / FLUID_JET_SEGMENTS;
     Vector3d point = origin;
@@ -223,6 +363,7 @@ static bool TraceJet(World3d *world, int container_index, Vector3d origin, Vecto
             const Vector3d at = VectorSum_3d(point, VectorScale_3d(ray.direction, body_t));
             const Vector3d moving = VectorSum_3d(velocity, VectorScale_3d(gravity, step * body_t));
             Body3d_ApplyImpulse(&World3d_Bodies(world)[hit], at, VectorScale_3d(VectorNormalize_3d(moving), impulse));
+            Harm(World3d_Bodies(world)[hit].id, harm);
             *out_end = VectorSum_3d(point, VectorScale_3d(ray.direction, fmaxf(body_t - FLUID_JET_BACK_OFF, 0.0f)));
             return true;
         }
@@ -327,7 +468,10 @@ static void LeakContainer(World3d *world, int index, FluidComponent *fluid, cons
             const Vector3d velocity = VectorSum_3d(VectorScale_3d(normal, out.speed), Body3d_PointVelocity(body, at));
             // Where the jet ends, its liquid goes into the world's volume (a spill), so none is lost.
             Vector3d end;
-            if (TraceJet(world, index, at, velocity, gravity, impulse, &end))
+            // What it hits is hurt by the fluid's hazard and by the jet's force (its dynamic pressure past a threshold).
+            const float pressure = 0.5f * type->density * out.speed * out.speed;
+            const float harm = (type->damage_per_second + fmaxf(pressure - FLUID_JET_HARM_FROM, 0.0f) * FLUID_JET_HARM_PER_KPA) * dt;
+            if (TraceJet(world, index, at, velocity, gravity, impulse, harm, &end))
             {
                 FluidSpill_Add(world, end, fluid->fluid_type, out.mass_rate * dt / type->density);
             }
@@ -360,4 +504,18 @@ void FluidSystem_UpdateWorld3d(World3d *world, float dt)
         }
     }
     FluidSpill_Update(world, dt); // What the jets let out falls and spreads
+    // Bodies in the spilt liquid (only where there is some), then the bodies defeated this update.
+    if (world->spills && dt > 0.0f)
+    {
+        const float pull = -World3d_Gravity(world).z; // Spills settle along -z (world/fluid_spill.h)
+        for (int i = 0; i < World3d_BodyCount(world); i++)
+        {
+            ImmerseBody(world, i, pull, dt);
+        }
+    }
+    for (int i = 0; i < s_removal_count; i++)
+    {
+        World3d_RemoveBody(s_removals[i]);
+    }
+    s_removal_count = 0;
 }

@@ -368,6 +368,56 @@ void FluidSpill_ForEachWet(const World3d *world, void (*visit)(void *context, in
     }
 }
 
+FluidSpillSubmersion FluidSpill_Submerged(const World3d *world, Vector3d low, Vector3d high)
+{
+    FluidSpillSubmersion out = {.volume = 0.0f, .centre = VectorScale_3d(VectorSum_3d(low, high), 0.5f), .fluid_type = -1};
+    const FluidSpillStore *s = world ? world->spills : NULL;
+    if (!s)
+    {
+        return out;
+    }
+    // The box in the store's cells (one cell is one unit), clamped to the store.
+    const Vector3d a = VectorDiff_3d(low, s->origin), b = VectorDiff_3d(high, s->origin);
+    const int x0 = ClampInt((int)floorf(a.x), 0, s->dim_x - 1), x1 = ClampInt((int)floorf(b.x), 0, s->dim_x - 1);
+    const int y0 = ClampInt((int)floorf(a.y), 0, s->dim_y - 1), y1 = ClampInt((int)floorf(b.y), 0, s->dim_y - 1);
+    const int z0 = ClampInt((int)floorf(a.z), 0, s->dim_z - 1), z1 = ClampInt((int)floorf(b.z), 0, s->dim_z - 1);
+    Vector3d moment = ZERO_VECTOR_3D;
+    float most = 0.0f;
+    for (int z = z0; z <= z1; z++)
+    {
+        for (int y = y0; y <= y1; y++)
+        {
+            for (int x = x0; x <= x1; x++)
+            {
+                int type = -1;
+                const float fill = fminf(FluidSpill_Fill(world, x, y, z, &type), 1.0f);
+                // The overlap of the box with the cell's liquid: [x, x + 1] x [y, y + 1] x [z, z + fill].
+                const float ox = fminf(b.x, (float)x + 1.0f) - fmaxf(a.x, (float)x);
+                const float oy = fminf(b.y, (float)y + 1.0f) - fmaxf(a.y, (float)y);
+                const float bottom = fmaxf(a.z, (float)z), top = fminf(b.z, (float)z + fill);
+                if (fill <= 0.0f || ox <= 0.0f || oy <= 0.0f || top <= bottom)
+                {
+                    continue;
+                }
+                const float part = ox * oy * (top - bottom);
+                const Vector3d centre = {fmaxf(a.x, (float)x) + 0.5f * ox, fmaxf(a.y, (float)y) + 0.5f * oy,
+                                         0.5f * (bottom + top)};
+                moment = VectorSum_3d(moment, VectorScale_3d(centre, part));
+                out.volume += part;
+                if (part > most)
+                {
+                    most = part;
+                    out.fluid_type = type;
+                }
+            }
+        }
+    }
+    if (out.volume > 0.0f)
+    {
+        out.centre = VectorSum_3d(VectorScale_3d(moment, 1.0f / out.volume), s->origin);
+    }
+    return out;
+}
 // Add one wet cell's fill to the total `context` points to (FluidSpill_Total's visit).
 static void AddFill(void *context, int x, int y, int z, float fill, int fluid_type)
 {

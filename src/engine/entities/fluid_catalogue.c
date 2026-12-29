@@ -37,6 +37,11 @@ static bool FluidType_Decode(const cJSON *root, FluidType *out)
     {
         return false;
     }
+    if (cJSON_GetObjectItemCaseSensitive(root, "damage_per_second") &&
+        !ReadPrefabFloatMember(root, "damage_per_second", 0.0, FLUID_MAX_DAMAGE, &fluid.damage_per_second))
+    {
+        return false;
+    }
     if (!SceneJson_Colour(root, "colour", &fluid.colour, fluid.colour))
     {
         return false;

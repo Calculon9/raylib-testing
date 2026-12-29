@@ -30,7 +30,9 @@ MATTER BENCHMARK MODULE (implementation)
 #include "world/matter_break.h"
 #include "world/matter_debris.h"          // The leak check's drops
 #include "entities/fluid_catalogue.h"     // The leak check's water
-#include "system/entities/fluid_system.h" // FluidSystem_UpdateWorld3d (the leak check)
+#include "system/entities/fluid_system.h" // FluidSystem_UpdateWorld3d (the leak and buoyancy checks)
+#include "world/fluid_spill.h"            // The buoyancy check's pool
+#include "entities/health.h"              // The buoyancy check's diver
 
 // Runs of each timed operation (the mean is logged).
 #define MATTER_BENCH_RUNS 5
@@ -885,6 +887,95 @@ static void CheckLeak(void)
     MatterGrid_Release(tank_id);
 }
 
+// Add a dynamic box of half extents `half` and `mass` at `at` with a new id (so the fluid system sees it), optionally
+// with `health`. Returns its id, or INVALID_ENTITY_ID when it cannot be made.
+static EntityId AddNamedBox(World3d *host, Vector3d half, Vector3d at, float mass, const HealthComponent *health)
+{
+    Body3dParams params = {.shape = BODY3D_SHAPE_BOX, .half_extents = half, .position = at,
+                           .orientation = IDENTITY_QUATERNION, .mass = mass};
+    SetCheckMaterial(&params);
+    Body3d made;
+    const EntityId id = EntityRegistry_AllocateId();
+    if (id == INVALID_ENTITY_ID || !Body3d_Make(&params, &made) || (health && !EntityRegistry_AttachHealth(id, health)))
+    {
+        EntityRegistry_ReleaseId(id);
+        return INVALID_ENTITY_ID;
+    }
+    made.id = id;
+    return (World3d_AddBody(host, &made) >= 0) ? id : INVALID_ENTITY_ID;
+}
+
+// Correctness check of bodies in spilt liquid (FluidSystem, world/fluid_spill.h): a 6 x 6 world whose floor layer is
+// filled 0.8 deep with water, and three boxes dropped in for 15 s. A light 0.8 m cube (0.1 t, a fifth of water's
+// density) floats with its top out (centre near 1.04); a heavy one (2 t) sinks to the floor (centre 0.4); a small heavy
+// box with health (100) stays under: its breath runs out after FLUID_BREATH_SECONDS and it drowns (health lost, none
+// before then). Logs ok or FAILED.
+static void CheckBuoyancy(void)
+{
+    static World3d host;
+    static Cell cells[36];
+    InitFluidCatalogue();
+    if (!MakeHostWorld(&host))
+    {
+        BenchPrint("MATTER BENCH: buoyancy check: no memory\n");
+        return;
+    }
+    for (int i = 0; i < 36; i++)
+    {
+        cells[i] = (Cell){.flags = CELL_FLAG_PRESENT};
+    }
+    Space2d *space = &host.base.grid_space.space;
+    space->columns = 6;
+    space->rows = 6;
+    space->cells.items = cells;
+    space->cells.elem_bytes = sizeof(Cell);
+    space->cells.count = 36;
+    World3d_SyncVolume(&host);
+    int water = 0;
+    FluidCatalogue_IndexFromName("water", &water);
+    for (int y = 0; y < 6; y++)
+    {
+        for (int x = 0; x < 6; x++)
+        {
+            FluidSpill_Add(&host, (Vector3d){x + 0.5f, y + 0.5f, 0.5f}, water, 0.8f);
+        }
+    }
+    const HealthComponent health = {.current_health = 100.0f, .max_health = 100.0f};
+    const EntityId light = AddNamedBox(&host, (Vector3d){0.4f, 0.4f, 0.4f}, (Vector3d){1.5f, 1.5f, 1.5f}, 0.1f, NULL);
+    const EntityId heavy = AddNamedBox(&host, (Vector3d){0.4f, 0.4f, 0.4f}, (Vector3d){4.5f, 1.5f, 1.5f}, 2.0f, NULL);
+    const EntityId diver = AddNamedBox(&host, (Vector3d){0.2f, 0.2f, 0.2f}, (Vector3d){3.0f, 4.5f, 0.5f}, 1.0f, &health);
+    float health_at_breath = -1.0f;
+    for (int s = 0; s < 15 * 60; s++)
+    {
+        FluidSystem_UpdateWorld3d(&host, WORLD3D_FIXED_STEP);
+        World3d_Update(&host, WORLD3D_FIXED_STEP);
+        if (s == (int)(FLUID_BREATH_SECONDS * 60.0f) - 30) // Half a second before the breath runs out
+        {
+            const HealthComponent *h = EntityRegistry_GetHealth(diver);
+            health_at_breath = h ? h->current_health : -1.0f;
+        }
+    }
+    // The host world is not in the universe, so its bodies are found by id here.
+    const Body3d *light_body = NULL, *heavy_body = NULL;
+    for (int i = 0; i < World3d_BodyCount(&host); i++)
+    {
+        const Body3d *body = &World3d_Bodies(&host)[i];
+        light_body = (body->id == light) ? body : light_body;
+        heavy_body = (body->id == heavy) ? body : heavy_body;
+    }
+    const HealthComponent *left = EntityRegistry_GetHealth(diver);
+    const float light_z = light_body ? light_body->position.z : -1.0f, heavy_z = heavy_body ? heavy_body->position.z : -1.0f;
+    const bool ok = fabsf(light_z - 1.04f) < 0.08f && fabsf(heavy_z - 0.4f) < 0.05f && health_at_breath == 100.0f &&
+                    left && left->current_health < 100.0f && FluidSystem_Breath(diver) == 0.0f;
+    BenchPrint("MATTER BENCH: buoyancy check: %s (floating box %.2f, sunk box %.2f; diver health %.1f before its breath "
+               "ran out, %.1f after)\n",
+               ok ? "ok" : "FAILED", light_z, heavy_z, health_at_breath, left ? left->current_health : -1.0f);
+    EntityRegistry_RemoveHealth(diver);
+    space->cells.items = NULL; // The cells are this check's own array, not the world's to free
+    space->cells.count = 0;
+    World3d_Destroy(&host);
+}
+
 // One 2D box of half size 0.12 at `at` against the matter entity `matter` through the 2D narrow phase
 // (World2d_CheckCollisionSat, which collides a matter entity by its cells).
 static CollisionResult_SAT TouchMatter2d(Body2d *matter, Vector2d at)
@@ -1253,6 +1344,7 @@ bool MatterBench_RunIfRequested(void)
     CheckCellCollision();
     CheckMatterOnMatter();
     CheckLeak();
+    CheckBuoyancy();
     CheckCellCollision2d();
     TimePile(true);
     TimePile(false);

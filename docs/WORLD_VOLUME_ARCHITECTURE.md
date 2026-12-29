@@ -208,7 +208,16 @@ Each stage works on its own and is verified before the next.
    falls along -z whatever the world's sideways pull; one fluid per cell (the receiving cell's type wins). Saved with
    the scene (so in undo steps too) as `"spills":{"fluids":[names],"cells":[x,y,z,f,fill,...]}`; a bad entry is left
    out with a warning.
-6. **Damage, buoyancy and drowning.** A fluid damage source, depth queries, the breath timer.
+6. **Damage, buoyancy and drowning (done).** As built (`fluid_system.c`, `FluidSpill_Submerged`): a body's bounds box is
+   measured against the spilt liquid (the volume under, its centre, its fluid). It is floated by rho V g up at that
+   centre, slowed by drag (the share under, more for a thicker fluid), and hurt by the fluid's `damage_per_second` (a
+   new optional fluid key; acid 10) by that share. A jet hurts what it hits by the hazard and by its dynamic pressure
+   above 50 kPa. A body with health breathes: with the top tenth of its height under, its 10 s of breath runs down,
+   then it drowns at 10 health a second; out of the liquid it regains breath at twice the rate. Defeated bodies are
+   removed. A sleeping body that would not float is left resting. Checked: a new bench check (a pool 0.8 m deep: a light
+   cube floats at 1.05, a heavy one sinks to 0.40, a diver keeps its health for its 10 s of breath, then drowns to
+   49.8); the Release bench, pile counts, frame test and tests unchanged. Shortcuts: the bounds box stands for the
+   shape; buoyancy is along +z; one hazard per fluid (the damage type is PHYSICAL, the only one); breath is not saved.
 7. **Later.** Temperature and reactions, pipes and valves between containers, a destructible world volume.
 ## 8. Decisions
 - **Hazards go to fluids.** Volume materials carry their look, SOLID and WALKABLE; hazard is a fluid property (section 6).
