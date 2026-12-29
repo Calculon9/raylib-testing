@@ -4,11 +4,13 @@ Part of the repository guide; see [../REPOSITORY_GUIDE.md](../../REPOSITORY_GUID
 
 ## Persistence (save/load)
 
-The whole scene (camera, every world, cells and entities with their components) is written to one JSON file, `saves/quicksave.json`, and read back by the same module. Requests are queued and run at ONE point per frame, `SceneIO_Service`, called right after `ProcessCommandQueue` in `UpdateWorldSimulation`, so no world is mid-update while the scene is read or replaced.
+The whole scene (camera, every world, cells and entities with their components) is written to one JSON file per save slot, `saves/<slot>.json` (the first slot is `quicksave`), and read back by the same module. Requests are queued and run at ONE point per frame, `SceneIO_Service`, called right after `ProcessCommandQueue` in `UpdateWorldSimulation`, so no world is mid-update while the scene is read or replaced.
 
 **Start-up.** `main` calls `SceneIO_RequestLoadLatest` after the gameplay screen is set up: it queues a load (no confirmation) of the newest `saves/*.json` by modification time (`FS_FileModifiedTime`; `.bak` / `.tmp` files are not matched), which runs at the first frame's service point. With no save the default scene stays.
 
-**Hotkeys and buttons.** Ctrl+S saves, Ctrl+O loads (both ignored while a UI element has focus). Loading asks first: Ctrl+O and the toolbar Load button call `SceneIO_PromptLoad`, which opens the confirmation dialog (below) and only its LOAD button queues the load. With no `saves/quicksave.json` it shows "No quick save found" and opens nothing.
+**Hotkeys and buttons.** Ctrl+S saves, Ctrl+O loads (both ignored while a UI element has focus), both on the CURRENT slot (`SceneIO_CurrentSlot`: the slot last saved or loaded, `quicksave` until then, so after start-up the newest save's). Loading asks first: Ctrl+O and the toolbar Load button call `SceneIO_PromptLoad`, which opens the confirmation dialog (below, naming the slot) and only its LOAD button queues the load. With no such file it shows "No such save" and opens nothing.
+
+**Save slots (Utility panel, SCENES tab).** A dropdown shows the current slot and lists the saves (`SceneIO_ListSlots`: `saves/*.json` whose names are valid slot names, newest first, at most `SCENE_MAX_SLOTS`); picking one asks to load it. SAVE AS SCENE saves to the typed Name (capitals made small, spaces made `_`; empty: the current slot), which becomes the current slot. Wired in `utility_panel_system.c`.
 
 The toolbar file group (`tool_save`, `tool_load`) runs the `save-scene` / `load-scene` commands (`CMD_SAVE_SCENE` / `CMD_LOAD_SCENE`). Ctrl+Alt+R runs the round-trip self-check (below). The result of each action shows for about four seconds in the info strip (`infostrip.status`). Ctrl held disables W/A/S/D panning and the basis editor's O scaling so the shortcuts do not clash.
 

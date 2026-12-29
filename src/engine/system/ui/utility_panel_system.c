@@ -25,6 +25,9 @@ while that tab is shown.
 #include "system/ui_system.h"
 #include "system/viewport_system.h"
 #include "ui/ui_constructors.h"
+#include <ctype.h>                     // tolower (a typed scene name)
+#include "persistence/scene_io.h"     // The save slots (SCENES tab)
+#include "system/ui/dropdown.h"       // The SCENES tab's list of saves
 
 // The telemetry text is reformatted once per this many frames, to avoid per-frame formatting churn.
 #define UTILITY_STATS_REFRESH_FRAMES 20
@@ -271,7 +274,108 @@ static void Utility_RefreshStats(void)
     Utility_FormatProfile(t);
 }
 
-// Resolve the panel's binding names ("utility.*" telemetry and "stats.*" values) to the
+// ----------------------------------------------------------------------------------------
+// SCENES tab: the save slots (scene_io.h). The dropdown button shows the current slot; its list is the saves, newest
+// first, read when it opens, and picking one asks to load it (SceneIO_PromptLoad). SAVE AS SCENE saves to the typed name.
+// ----------------------------------------------------------------------------------------
+static UIElement *scene_select_button = NULL;                      // The dropdown button (shows the current slot)
+static char scene_shown_slot[SCENE_SLOT_NAME_MAX] = "";            // What it shows (rewritten when the slot changes)
+static char scene_save_name[SCENE_SLOT_NAME_MAX];                  // The Name field's text
+static char scene_slots[SCENE_MAX_SLOTS][SCENE_SLOT_NAME_MAX];     // The list as it was opened
+static int scene_slot_count = 0;
+
+// The text of save `index` in the open list.
+static const char *Scenes_ListLabel(int index, void *user)
+{
+    (void)user;
+    return (index >= 0 && index < scene_slot_count) ? scene_slots[index] : "";
+}
+
+// A save was picked from the list: ask to load it (the confirmation dialog, then the load at the service point).
+static void Scenes_ListPick(int index, void *user)
+{
+    (void)user;
+    if (index >= 0 && index < scene_slot_count)
+    {
+        SceneIO_PromptLoad(scene_slots[index]);
+    }
+}
+
+// The dropdown button was clicked: list the saves (newest first), the current slot lit.
+static void Scenes_HandleSelectClick(UIElement *button)
+{
+    scene_slot_count = SceneIO_ListSlots(scene_slots, SCENE_MAX_SLOTS);
+    int current = -1;
+    for (int i = 0; i < scene_slot_count; i++)
+    {
+        current = (strcmp(scene_slots[i], SceneIO_CurrentSlot()) == 0) ? i : current;
+    }
+    Dropdown_Open(&(DropdownDesc){.anchor = button, .host = utility_panel, .count = scene_slot_count,
+                                  .label = Scenes_ListLabel, .selected = current, .on_pick = Scenes_ListPick});
+}
+
+// SAVE AS SCENE was clicked: save to the typed name (capitals made small, spaces made _; empty: the current slot). An
+// unsafe name is refused by SceneIO_RequestSave, which reports it in the status text.
+static void Scenes_HandleSaveClick(UIElement *button)
+{
+    (void)button;
+    char name[SCENE_SLOT_NAME_MAX];
+    size_t length = 0;
+    for (const char *c = scene_save_name; *c && length + 1 < sizeof name; c++)
+    {
+        name[length++] = (*c == ' ') ? '_' : (char)tolower((unsigned char)*c);
+    }
+    name[length] = '\0';
+    SceneIO_RequestSave(length > 0 ? name : SceneIO_CurrentSlot());
+}
+
+// Query for the Name field: the typed text.
+static BindingValue Scenes_QueryName(int key)
+{
+    (void)key;
+    return (BindingValue){.type = BIND_STRING, .as.s = scene_save_name};
+}
+
+// Commit the Name field: keep the typed text as it is (it is checked when saved).
+static bool Scenes_WriteName(int key, BindingValue value)
+{
+    (void)key;
+    if (value.type != BIND_STRING || !value.as.s)
+    {
+        return false;
+    }
+    snprintf(scene_save_name, sizeof scene_save_name, "%s", value.as.s);
+    return true;
+}
+
+// Acquire the SCENES tab's buttons and wire their clicks.
+static void Scenes_RegisterElements(UIElement *root)
+{
+    scene_select_button = PanelShared_Find(root, "UtilityPanel", "scene_select");
+    if (scene_select_button)
+    {
+        scene_select_button->on_click = Scenes_HandleSelectClick;
+        Dropdown_MarkButton(scene_select_button);
+    }
+    UIElement *save = PanelShared_Find(root, "UtilityPanel", "scene_save");
+    if (save)
+    {
+        save->on_click = Scenes_HandleSaveClick;
+    }
+    scene_shown_slot[0] = '\0'; // Its text is written on the next refresh
+}
+
+// Show the current slot on the dropdown button when it has changed (a save or load elsewhere moves it).
+static void Scenes_RefreshButton(void)
+{
+    const char *slot = SceneIO_CurrentSlot();
+    if (scene_select_button && strcmp(slot, scene_shown_slot) != 0)
+    {
+        PanelShared_SetButtonText(scene_select_button, slot);
+        snprintf(scene_shown_slot, sizeof scene_shown_slot, "%s", slot);
+    }
+}
+// Resolve the panel's binding names ("utility.*" telemetry, "stats.*" values, "scene.save_name") to the
 // query shims above; anything else is unresolved.
 static UIBinding Utility_ResolveBinding(const char *binding_string, UILoaderContext *ctx)
 {
@@ -296,6 +400,12 @@ static UIBinding Utility_ResolveBinding(const char *binding_string, UILoaderCont
             }
         }
 
+        // The SCENES tab's Name field.
+        if (!strcmp(binding_string, "scene.save_name"))
+        {
+            return (UIBinding){.kind = UI_BIND_SRC_QUERY, .query = Scenes_QueryName, .value_type = BIND_STRING,
+                               .write = Scenes_WriteName};
+        }
         // STATS tab values: one read-only string query, told apart by the key.
         static const char *stats_names[UTILITY_STATS_FIELD_COUNT] = {
             "stats.scope", "stats.total", "stats.bodies_2d", "stats.bodies_3d", "stats.sleeping", "stats.static",
@@ -395,7 +505,7 @@ void InitUtilityPanel(void)
         .host_padding = {5.0f, 5.0f},
         .resolve_binding = Utility_ResolveBinding,
         .resolve_command = Utility_ResolveCommand,
-        .on_view_selected = ViewHostSystem_HandleViewSelected, // PERF | STATS | LOG tab clicks
+        .on_view_selected = ViewHostSystem_HandleViewSelected, // PERF | STATS | LOG | SCENES tab clicks
     };
     ViewSelector *selector = NULL;
     UIElement *root = NULL;
@@ -405,6 +515,7 @@ void InitUtilityPanel(void)
         return;
     }
     Utility_RegisterLogElements(root);
+    Scenes_RegisterElements(root);
     utility_stats_view = PanelShared_Find(root, "UtilityPanel", "stats_view");
     utility_stats_last_time = -1.0;
     UpdateUISpace(utility_panel->root, utility_panel->seed_box);
@@ -425,6 +536,7 @@ void DestroyUtilityPanel(void)
         utility_log_chip[i] = NULL;
     }
     utility_stats_view = NULL;
+    scene_select_button = NULL;
     for (int i = 0; i < UTILITY_STATS_FIELD_COUNT; i++)
     {
         utility_stats_text[i][0] = '\0';
@@ -438,6 +550,7 @@ void DrawUtilityPanel(void)
     {
         Utility_RefreshLogChips();
         Utility_RefreshStats();
+        Scenes_RefreshButton();
         ViewHostSystem_Draw(utility_panel);
     }
 }

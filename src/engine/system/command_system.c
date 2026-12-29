@@ -169,7 +169,7 @@ int CommandSystem_ResolveString(const char *cmd_string)
         return CMD_TOGGLE_TRANSFORM;
     else if (!strcmp(cmd_string, "toggle-play"))
         return CMD_TOGGLE_PLAY;
-    // Scene persistence (quick slot)
+    // Scene persistence (the current slot)
     else if (!strcmp(cmd_string, "save-scene"))
         return CMD_SAVE_SCENE;
     else if (!strcmp(cmd_string, "load-scene"))
@@ -456,17 +456,17 @@ void ExecuteCommand(CommandType type, const void *data)
         PlayerSystem_Toggle();
         return;
     }
-    // Scene save/load buttons. Save only queues a quick-slot request; SceneIO_Service performs it at the safe
+    // Scene save/load buttons. Save only queues a request for the current slot (SceneIO_CurrentSlot); SceneIO_Service performs it at the safe
     // point after the command drain. Load opens the confirmation dialog first (SceneIO_PromptLoad), whose LOAD
     // button queues the request. Both report "Not available on Web" in the status text.
     if (type == CMD_SAVE_SCENE)
     {
-        SceneIO_RequestSave(SCENE_QUICK_SLOT);
+        SceneIO_RequestSave(SceneIO_CurrentSlot());
         return;
     }
     if (type == CMD_LOAD_SCENE)
     {
-        SceneIO_PromptLoad(SCENE_QUICK_SLOT);
+        SceneIO_PromptLoad(SceneIO_CurrentSlot());
         return;
     }
     // The active tile type / spawn prefab are no longer cycled via a command: the consolidated

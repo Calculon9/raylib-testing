@@ -17,6 +17,7 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h> // qsort (the listed saves, newest first)
 #include <string.h>
 #include "raylib.h"
 #include "common/common.h"
@@ -34,7 +35,6 @@
 //----------------------------------------------------------------------------------
 // Module state
 //----------------------------------------------------------------------------------
-#define SCENE_SLOT_NAME_MAX 48
 #define SCENE_SAVE_DIRECTORY "saves"
 #define SCENE_MEMORY_SAVE_INITIAL_BYTES 65536u // First size of an in-memory save buffer.
 #define SCENE_SLEEPER_AUDIT_FRAMES 120         // Frames after a load before the sleeper audit reads the count.
@@ -43,6 +43,7 @@ static bool s_save_requested = false;
 static bool s_load_requested = false;
 static char s_save_slot[SCENE_SLOT_NAME_MAX] = SCENE_QUICK_SLOT;
 static char s_load_slot[SCENE_SLOT_NAME_MAX] = SCENE_QUICK_SLOT;
+static char s_current_slot[SCENE_SLOT_NAME_MAX] = SCENE_QUICK_SLOT; // The slot last saved or loaded
 
 static bool s_selfcheck_requested = false;
 
@@ -833,6 +834,54 @@ bool SceneIO_RequestLoadLatest(void)
     return true;
 }
 
+const char *SceneIO_CurrentSlot(void)
+{
+    return s_current_slot;
+}
+
+// qsort order of the listed saves: newest first (the modification time of each slot, kept beside its name).
+typedef struct SceneSlotEntry
+{
+    char name[SCENE_SLOT_NAME_MAX];
+    long long modified;
+} SceneSlotEntry;
+static int SceneIO_CompareNewestFirst(const void *left, const void *right)
+{
+    const long long a = ((const SceneSlotEntry *)left)->modified, b = ((const SceneSlotEntry *)right)->modified;
+    return (a < b) - (a > b);
+}
+
+int SceneIO_ListSlots(char out_names[][SCENE_SLOT_NAME_MAX], int capacity)
+{
+#if defined(PLATFORM_WEB)
+    (void)out_names;
+    (void)capacity;
+    return 0; // No save files on Web
+#endif
+    static SceneSlotEntry entries[SCENE_MAX_SLOTS];
+    FS_FileList saves = FS_ListDirectoryFiles(SCENE_SAVE_DIRECTORY, ".json");
+    int count = 0;
+    for (int i = 0; i < saves.count && count < SCENE_MAX_SLOTS; i++)
+    {
+        // A file whose name is not a safe slot name cannot be loaded by name, so it is left out.
+        char stem[SCENE_SLOT_NAME_MAX] = "";
+        FS_FileStem(saves.paths[i], stem, sizeof stem);
+        if (stem[0] != '\0' && SceneIO_CopySlot(stem, entries[count].name, sizeof entries[count].name))
+        {
+            entries[count].modified = 0;
+            FS_FileModifiedTime(saves.paths[i], &entries[count].modified);
+            count++;
+        }
+    }
+    FS_FreeFileList(&saves);
+    qsort(entries, (size_t)count, sizeof entries[0], SceneIO_CompareNewestFirst);
+    const int shown = (count < capacity) ? count : capacity;
+    for (int i = 0; i < shown; i++)
+    {
+        memcpy(out_names[i], entries[i].name, SCENE_SLOT_NAME_MAX);
+    }
+    return shown;
+}
 // Slot the open load prompt will load. The dialog copies its strings but only hands back a pointer, so the slot name
 // lives here (static storage); only one prompt can be open at a time.
 static char s_prompt_slot[SCENE_SLOT_NAME_MAX] = SCENE_QUICK_SLOT;
@@ -866,7 +915,7 @@ void SceneIO_PromptLoad(const char *slot_name)
     snprintf(path, sizeof path, "%s/%s.json", SCENE_SAVE_DIRECTORY, s_prompt_slot);
     if (!FS_FileExists(path))
     {
-        SceneIO_SetStatus("No quick save found");
+        SceneIO_SetStatus("No such save");
         return;
     }
     // Same refusal as save: a drag snapshot holds a transient state that a load would tear out from under the drag.
@@ -875,9 +924,12 @@ void SceneIO_PromptLoad(const char *slot_name)
         SceneIO_SetStatus("Release the mouse first");
         return;
     }
+    static char message[SCENE_SLOT_NAME_MAX + 80]; // The dialog copies its strings; one prompt is open at a time
+    snprintf(message, sizeof message, "Replace the current scene with the save '%s'? Unsaved changes will be lost.",
+             s_prompt_slot);
     ConfirmDialogDesc prompt = {
-        .title = "Load quick save",
-        .message = "Replace the current scene with the quick save? Unsaved changes will be lost.",
+        .title = "Load scene",
+        .message = message,
         .confirm_label = "LOAD",
         .cancel_label = "CANCEL",
         .confirm_role = UI_ROLE_DANGER,
@@ -925,6 +977,10 @@ void SceneIO_Service(void)
             snprintf(path, sizeof path, "%s/%s.json", SCENE_SAVE_DIRECTORY, s_save_slot);
             SceneIOResult result = SceneIO_SaveFile(path);
             SceneIO_SetStatus(result.message);
+            if (result.ok)
+            {
+                memcpy(s_current_slot, s_save_slot, sizeof s_current_slot);
+            }
         }
     }
 
@@ -937,6 +993,7 @@ void SceneIO_Service(void)
         SceneIO_SetStatus(result.message);
         if (result.ok)
         {
+            memcpy(s_current_slot, s_load_slot, sizeof s_current_slot);
             SceneIO_StartSleeperAudit();
         }
     }

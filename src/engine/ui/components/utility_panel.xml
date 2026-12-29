@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
     <!-- Describes the Utility panel (bottom of the right column); runtime wiring is in utility_panel_system.c.      -->
-    <!-- Three tabs: PERF (Performance card), STATS and LOG (log level toggles). World style lives in visual_panel.xml. -->
+    <!-- Four tabs: PERF (Performance card), STATS, LOG (log level toggles) and SCENES (save slots). World style lives in visual_panel.xml. -->
     <!-- PERF: one CARD with a title and three read-only stacked fields. Each field's text comes     -->
     <!-- from a utility.* query binding (a BIND_STRING shim in C) that refreshes every 20 frames.     -->
 <!-- padding="0" keeps the sheet's historic 5 px inset (the C-built panel had no 1 px host padding). -->
@@ -10,6 +10,7 @@
         <Option text="PERF" view="utility_view" width="hug" />
         <Option text="STATS" view="stats_view" width="hug" />
         <Option text="LOG" view="log_view" width="hug" />
+        <Option text="SCENES" view="scenes_view" width="hug" />
     </ViewSelector>
 
     <View id="utility_view" style="sheet">
@@ -110,6 +111,17 @@
                 <Button type="simple" id="log_info" text="INFO" />
                 <Button type="simple" id="log_profile" text="PROFILE" />
             </Container>
+        </Container>
+    </View>
+    <!-- SCENES: the save slots (saves/*.json). The dropdown shows the current slot (the one Ctrl+S and Ctrl+O use) and -->
+    <!-- lists the saves, newest first; picking one asks to load it. SAVE AS SCENE saves to the typed Name (made the    -->
+    <!-- current slot). Wired in utility_panel_system.c; the list and button text come from scene_io.h.                 -->
+    <View id="scenes_view" enabled="false" scroll="y" style="sheet">
+        <Container id="scenes_card" style="card">
+            <Label text="Scenes" style="title" />
+            <Button type="simple" id="scene_select" text="" width="fill" />
+            <TextField id="scene_save_name" label="Name" type="text" io="safe" binding="scene.save_name" />
+            <Button type="simple" id="scene_save" text="SAVE AS SCENE" width="fill" />
         </Container>
     </View>
 </ViewHost>

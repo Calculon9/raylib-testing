@@ -17,7 +17,9 @@ safe point per frame (SceneIO_Service, called right after ProcessCommandQueue).
 //----------------------------------------------------------------------------------
 #define SCENE_SCHEMA_MIN 1           // Oldest version this build can load (older files go through scene_migrations.c).
 #define SCENE_SCHEMA_CURRENT 6       // Version written by this build; a newer file is refused. 2: "engine" per world. 3: the sun is a world component ("sun"). 4: a 3D body's sleep key is "sleeping", as an entity's. 5: the role "newtonoid" is written "body"; the old name is still read (alias in entities/entity_flag_names.c), so no migration step is needed. 6: spin is a "motor" component; the 5 -> 6 step turns a driver gear's is_driver / drive_angular_velocity and an auto-spinning rotor's auto_spin / spin_rate into one.
-#define SCENE_QUICK_SLOT "quicksave" // Slot used by the hotkeys and toolbar buttons: saves/quicksave.json.
+#define SCENE_QUICK_SLOT "quicksave" // The first slot (saves/quicksave.json) the hotkeys and toolbar buttons use, until another is saved or loaded
+#define SCENE_SLOT_NAME_MAX 48       // Bytes of a slot name, its terminator included
+#define SCENE_MAX_SLOTS 32           // Saves SceneIO_ListSlots lists at most (the newest)
 #define SCENE_MAX_ENTITIES 30000     // Hard cap on saved entities (ids are limited to about 32.7k in total).
 
 //----------------------------------------------------------------------------------
@@ -42,6 +44,11 @@ void SceneIO_RequestLoad(const char *slot_name);
 // Queue a load of the most recently written save file (newest saves/*.json), without confirmation: the start-up load.
 // Returns false, queuing nothing, when there is no save (or on Web).
 bool SceneIO_RequestLoadLatest(void);
+// The slot last saved or loaded (SCENE_QUICK_SLOT until then): the one Ctrl+S, Ctrl+O and the toolbar's buttons use.
+const char *SceneIO_CurrentSlot(void);
+// The saves in saves/ that can be loaded by name, newest first: up to `capacity` slot names into `out_names`. Returns
+// how many (0 on Web).
+int SceneIO_ListSlots(char out_names[][SCENE_SLOT_NAME_MAX], int capacity);
 
 // Load with confirmation: opens the confirmation dialog, and only its LOAD button calls SceneIO_RequestLoad. When the
 // slot has no save file it sets the status text ("No quick save found") and opens nothing. Hotkey and toolbar use

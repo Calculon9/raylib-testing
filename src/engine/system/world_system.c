@@ -1404,17 +1404,17 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
         return prior_result;
     }
 
-    // Ctrl+S queues a quick save (serviced in UpdateWorldSimulation below). Skipped while a text box has focus so
+    // Ctrl+S queues a save of the current slot (SceneIO_CurrentSlot; serviced in UpdateWorldSimulation below). Skipped while a text box has focus so
     // typing is never hijacked.
     if (input->ctrl_down && IsKeyPressed(KEY_S) && !UIState_TextFieldHasFocus())
     {
-        SceneIO_RequestSave(SCENE_QUICK_SLOT);
+        SceneIO_RequestSave(SceneIO_CurrentSlot());
     }
-    // Ctrl+O asks to load the quick save: the confirmation dialog opens first, and only its LOAD button queues the
+    // Ctrl+O asks to load the current slot: the confirmation dialog opens first, and only its LOAD button queues the
     // load (serviced at the same point). Same focus guard.
     if (input->ctrl_down && IsKeyPressed(KEY_O) && !UIState_TextFieldHasFocus())
     {
-        SceneIO_PromptLoad(SCENE_QUICK_SLOT);
+        SceneIO_PromptLoad(SceneIO_CurrentSlot());
     }
     // Ctrl+Alt+R queues the save -> load -> save round-trip self-check (a debug aid; same focus guard).
     if (input->ctrl_down && IsKeyDown(KEY_LEFT_ALT) && IsKeyPressed(KEY_R) && !UIState_TextFieldHasFocus())
