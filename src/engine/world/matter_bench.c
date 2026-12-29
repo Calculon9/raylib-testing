@@ -976,6 +976,59 @@ static void CheckBuoyancy(void)
     World3d_Destroy(&host);
 }
 
+// Correctness check of breaking a world's volume (MatterBody3d_BreakVolume): a 6 x 6 world with a solid floor-layer
+// cell at (2, 2) (a 2D solid cell), volume cells stacked on it at layers 1 .. 3, a cell at layer 3 over (3, 2) held up by
+// that stack, and a far cell at (5, 5, 1). A break of radius 1.2 at the middle of layer 1 over (2, 2) must take cells,
+// take the floor cell from the 2D grid too (so the next mirror keeps it gone), leave the far cell, and leave the
+// overhang where it was (terrain is anchored). Logs ok or FAILED.
+static void CheckVolumeBreak(void)
+{
+    static World3d host;
+    static Cell cells[36];
+    if (!MakeHostWorld(&host))
+    {
+        BenchPrint("MATTER BENCH: volume break check: no memory\n");
+        return;
+    }
+    for (int i = 0; i < 36; i++)
+    {
+        cells[i] = (Cell){.flags = CELL_FLAG_PRESENT};
+    }
+    cells[(2 * 6) + 2].flags |= CELL_FLAG_SOLID;
+    Space2d *space = &host.base.grid_space.space;
+    space->columns = 6;
+    space->rows = 6;
+    space->cells.items = cells;
+    space->cells.elem_bytes = sizeof(Cell);
+    space->cells.count = 36;
+    World3d_SyncVolume(&host);
+    MatterGrid *volume = World3d_Volume(&host);
+    const int material = World3d_MaterialOfTile(0);
+    bool built = volume && MatterGrid_CellAt(volume, 2, 2, 0);
+    for (int z = 1; built && z <= 3; z++)
+    {
+        built = MatterGrid_SetMaterial(volume, 2, 2, z, material);
+    }
+    built = built && MatterGrid_SetMaterial(volume, 3, 2, 3, material) && MatterGrid_SetMaterial(volume, 5, 5, 1, material);
+    const int removed = built ? MatterBody3d_BreakVolume(&host, (Vector3d){2.5f, 2.5f, 1.5f}, 1.2f, (Vector3d){0.0f, 0.0f, 1.0f},
+                                                         2.0f, 1.0f)
+                              : 0;
+    const bool floor_gone = !(cells[(2 * 6) + 2].flags & CELL_FLAG_SOLID);
+    World3d_SyncVolume(&host); // The mirror again, after the 2D grid's change
+    volume = World3d_Volume(&host);
+    const bool mirrored = volume && !MatterGrid_CellAt(volume, 2, 2, 0);
+    const bool far_kept = volume && MatterGrid_CellAt(volume, 5, 5, 1);
+    const bool overhang_kept = volume && MatterGrid_CellAt(volume, 3, 2, 3);
+    const bool ok = built && removed >= 2 && floor_gone && mirrored && far_kept && overhang_kept;
+    BenchPrint("MATTER BENCH: volume break check: %s (%d cells removed; floor cell gone from the grid %s and the mirror "
+               "%s; far cell %s; overhang %s)\n",
+               ok ? "ok" : "FAILED", removed, floor_gone ? "yes" : "no", mirrored ? "yes" : "no",
+               far_kept ? "kept" : "gone", overhang_kept ? "kept" : "gone");
+    space->cells.items = NULL; // The cells are this check's own array, not the world's to free
+    space->cells.count = 0;
+    World3d_Destroy(&host);
+}
+
 // One 2D box of half size 0.12 at `at` against the matter entity `matter` through the 2D narrow phase
 // (World2d_CheckCollisionSat, which collides a matter entity by its cells).
 static CollisionResult_SAT TouchMatter2d(Body2d *matter, Vector2d at)
@@ -1345,6 +1398,7 @@ bool MatterBench_RunIfRequested(void)
     CheckMatterOnMatter();
     CheckLeak();
     CheckBuoyancy();
+    CheckVolumeBreak();
     CheckCellCollision2d();
     TimePile(true);
     TimePile(false);

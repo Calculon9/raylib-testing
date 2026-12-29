@@ -65,6 +65,9 @@ typedef struct MatterBreakSink
     // looks, so they need not cost the frame of the break. True when taken over (the grid is then the sink's to pass on
     // or release); false to have it cut up now.
     bool (*defer)(void *context, MatterGridId taken, const MatterFragmentJob *job);
+    // True when the breaking grid is fixed terrain (a 3D world's volume): what is left of it stays as it is, so groups
+    // the break cuts off are not split away (and the whole-grid island passes never run on it). False for a body.
+    bool anchored;
 } MatterBreakSink;
 
 // A number in [0, 1) that depends only on `index` and `salt` (an integer hash): the randomness of a break, without a

@@ -410,6 +410,8 @@ void MatterSystem_Blast(World *world_base, Vector3d centre, float radius, float 
         Body3d_Wake(left);
         left->linear_velocity = VectorSum_3d(left->linear_velocity, VectorScale_3d(away, speed * falloff));
     }
+    // The world's own cells in the sphere break too (their pieces fly out with the break's own push, upwards).
+    MatterBody3d_BreakVolume(world, centre, radius, (Vector3d){0.0f, 0.0f, 1.0f}, speed, MATTER_BLAST_SEVERITY);
 }
 void MatterSystem_Exempt(World *world, EntityId id, float seconds)
 {

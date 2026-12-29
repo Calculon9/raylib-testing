@@ -517,3 +517,88 @@ int MatterBody3d_RemoveInRadius(struct World3d *world, EntityId id, Vector3d cen
     }
     return removed_count;
 }
+
+// The materials of `world`'s volume as a matter palette: volume material m is tile m - 1 (World3d_MaterialOfTile), each
+// of the default substance, in its tile's colour. The palette holds MATTER_MAX_MATERIALS; later tiles read as the first.
+static MatterPalette VolumePalette(void)
+{
+    MatterPalette palette = MatterPalette_Single(Substance_Default());
+    const int count = ClampInt(TilePalette_TypeCount(), 1, MATTER_MAX_MATERIALS);
+    for (int m = 0; m < count; m++)
+    {
+        palette.entries[m] = Substance_Default();
+        palette.looks[m] = MatterLook_Default();
+        palette.looks[m].colour = TilePalette_ColourForType(World3d_TileOfMaterial(m + 1), palette.looks[m].colour);
+    }
+    palette.count = count;
+    return palette;
+}
+
+int MatterBody3d_BreakVolume(struct World3d *world, Vector3d centre, float radius, Vector3d outward, float kick,
+                             float severity)
+{
+    if (!world || !(radius > 0.0f) || !isfinite(radius) || !isfinite(centre.x) || !isfinite(centre.y) ||
+        !isfinite(centre.z))
+    {
+        return 0;
+    }
+    World3d_SyncVolume(world); // As the grid is now
+    MatterGrid *volume = World3d_Volume(world);
+    if (!volume || volume->solid_count <= 0)
+    {
+        return 0;
+    }
+    // The volume breaks as a body's cells do, through the same sink, with a stand-in parent: a static body at the
+    // world's origin, unturned (so its axes are the world's and the volume's cells are already in them), in the
+    // world's material. Its pieces fall as debris bodies and particles; what is left stays (an anchored sink).
+    const MatterPalette palette = VolumePalette();
+    Body3d parent = {0};
+    parent.orientation = IDENTITY_QUATERNION;
+    parent.flags = Body3d_DefaultFlags();
+    parent.restitution = world->restitution;
+    parent.friction = world->friction;
+    parent.fill_colour = palette.looks[0].colour;
+    parent.line_colour = parent.fill_colour;
+    const BodyBreak context = {.world = world, .parent = &parent, .palette = &palette, .break_count = 0u, .look = NULL,
+                               .centre = centre, .outward = outward};
+    const MatterBreakSink sink = {.context = (void *)&context, .spawn = BodyBreak_Spawn, .particle = BodyBreak_Particle,
+                                  .defer = BodyBreak_Defer, .anchored = true};
+    EntityId debris_ids[MATTER_MAX_DEBRIS_PER_BREAK];
+    int debris_count = 0;
+    const unsigned int seed = (unsigned int)volume->solid_count * 0x9E3779B9u;
+    const int removed_count = MatterBreak_Apply(volume, &palette, centre, radius, severity, seed, kick,
+                                                MATTER_MAX_DEBRIS_PER_BREAK, &sink, debris_ids, &debris_count);
+    if (removed_count > 0)
+    {
+        // Layer 0 mirrors the 2D grid's solid cells (World3d_SyncVolume): a floor-layer cell the break took is taken
+        // from the grid too, so the next mirror keeps it gone. Only the columns the break could reach are looked at.
+        Space2d *space = &world->base.grid_space.space;
+        const int reach = (int)ceilf(radius) + 2; // One substance (reach factor 1), the loose cells' ring, and a margin
+        const int col0 = (int)floorf(centre.x - volume->origin.x), row0 = (int)floorf(centre.y - volume->origin.y);
+        bool changed = false;
+        for (int row = ClampInt(row0 - reach, 0, volume->dim_y - 1); row <= ClampInt(row0 + reach, 0, volume->dim_y - 1); row++)
+        {
+            for (int col = ClampInt(col0 - reach, 0, volume->dim_x - 1); col <= ClampInt(col0 + reach, 0, volume->dim_x - 1);
+                 col++)
+            {
+                Cell *cell = (col < space->columns && row < space->rows && space->cells.items)
+                                 ? (Cell *)((char *)space->cells.items + (size_t)((row * space->columns) + col) * space->cells.elem_bytes)
+                                 : NULL;
+                if (cell && (cell->flags & CELL_FLAG_SOLID) && !MatterGrid_CellAt(volume, col, row, 0))
+                {
+                    cell->flags &= ~CELL_FLAG_SOLID;
+                    changed = true;
+                }
+            }
+        }
+        if (changed)
+        {
+            Space_NoteCellsChanged(space);
+        }
+    }
+    for (int i = 0; i < debris_count; i++)
+    {
+        MatterDebris_PushBody(world->matter, debris_ids[i]);
+    }
+    return removed_count;
+}

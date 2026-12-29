@@ -237,7 +237,17 @@ Each stage works on its own and is verified before the next.
    between the feet, in the liquid's colour, grey when shut. Checked: 4 pipe checks in `test_fluid`; the card in the
    game; a scene with a pipe passes the save, load and save self-check; the Release bench unchanged. Shortcuts: the
    bounds stand for the inner height; the receiver of another fluid keeps its own type; no heat moves with the flow.
-9. **Later.** A destructible world volume.
+9. **A destructible world volume (done, blasts only).** As built (`MatterBody3d_BreakVolume`): a blast
+   (`MatterSystem_Blast`: the Blast tool, a bursting container) breaks the world's own cells in its sphere with the
+   matter break's rules and fragments, through the 3D body sink with a stand-in parent (a static body at the world's
+   origin, unturned, so the volume's cells are already in its axes) and a palette of the default substance in the tiles'
+   colours. The sink is ANCHORED (a new `MatterBreakSink.anchored`): what is left of terrain stays where it is, so the
+   whole-grid island passes never run on the volume (5.6's island check round the break is left for later; an overhang
+   whose support is blown away stays up). A floor-layer cell taken is cleared from the 2D grid's solid cells too, so the
+   layer 0 mirror keeps it gone; saving and undo follow from the volume's and the grid's own. Checked: a new bench check
+   (a stack and an overhang: 4 cells removed, the floor cell gone from the grid and the mirror, a far cell and the
+   overhang kept); the Release and Debug bench, pile counts, frame test and tests unchanged. Left for later: impacts
+   breaking terrain (a 1 m cell takes far more energy than a hit has), cut-off groups falling, per-tile substances.
 ## 8. Decisions
 - **Hazards go to fluids.** Volume materials carry their look, SOLID and WALKABLE; hazard is a fluid property (section 6).
 - **Cells take 8 bits.** Up to 255 materials per grid, one 8-bit format for every matter grid (5.1).

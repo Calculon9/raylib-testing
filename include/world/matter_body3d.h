@@ -95,6 +95,13 @@ void MatterBody3d_SurfaceAt(const Body3d *body, Vector3d point, float *out_grip,
 // reached nothing).
 int MatterBody3d_RemoveInRadius(struct World3d *world, EntityId id, Vector3d centre, float radius, Vector3d outward,
                               float kick, float severity);
+// Break `world`'s volume (its own cells, world/world3d.h) in the sphere at `centre` of `radius` (world-local; one cell is
+// a unit), as MatterBody3d_RemoveInRadius breaks a body: the same rules and fragments (debris bodies in the tiles'
+// colours, particles), of the default substance. The volume is fixed terrain, so what is left stays where it is (a group
+// cut off stays too). A floor-layer cell taken is taken from the 2D grid's solid cells as well (layer 0 mirrors them).
+// Bodies are added here, so held Body3d pointers are stale afterwards. Returns the number of cells removed.
+int MatterBody3d_BreakVolume(struct World3d *world, Vector3d centre, float radius, Vector3d outward, float kick,
+                             float severity);
 // Rebuild every body of `world` whose rebuild waited for the end of the matter system's hit loop (MatterDebrisStore's
 // defer_rebuilds), each once, and empty the list. Bodies gone since are skipped.
 void MatterBody3d_RebuildPending(struct World3d *world);

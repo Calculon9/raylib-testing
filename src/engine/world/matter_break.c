@@ -970,7 +970,7 @@ int MatterBreak_Apply(MatterGrid *grid, const MatterPalette *palette, Vector3d c
     // The survivors: a split is only possible when two or more seeds exist that do not form one group through each
     // other; then the seed groups' floods settle it. Without memory for that, or when the floods cannot run, the full
     // labelling decides.
-    if (grid->solid_count > 0)
+    if (grid->solid_count > 0 && !sink->anchored) // Terrain keeps what is left where it is
     {
         const CellBox seed_box = GrowBox(&work, 1, grid);
         const int seed_cells = BoxCellCount(&seed_box);
