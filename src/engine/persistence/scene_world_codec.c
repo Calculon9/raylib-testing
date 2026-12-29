@@ -18,6 +18,8 @@
 #include "world/world.h"
 #include "world/world_kind.h"   // "engine": the kind of each world
 #include "world/world3d.h"      // World3d (a saved 3D world)
+#include "world/fluid_spill.h"   // A 3D world's spills, saved by cell
+#include "entities/fluid_catalogue.h" // Spilt fluids saved by name
 #include "system/post_process.h" // World style names (PostFX_WorldStyleName / FromName)
 #include "entities/entity_registry.h" // EntityRegistry_RemoveComponent (the root's previous world components)
 
@@ -260,6 +262,120 @@ static void SceneWorldCodec_WriteVolume(SceneWriteCtx *ctx, World3d *world)
     SceneWrite_Printf(ctx, first_run ? "%d:%zu\"}" : ",%d:%zu\"}", run_index, run_length);
 }
 
+// What the spill writer's visits share: the write context, which fluid types are used and each one's palette index.
+typedef struct SceneSpillWrite
+{
+    SceneWriteCtx *ctx;
+    int index_of[256]; // A fluid type's palette index + 1 (0: not used)
+    int count;         // Palette entries
+    bool first;        // No cell written yet
+} SceneSpillWrite;
+// First visit: note the wet cell's fluid type in the palette.
+static void SceneSpill_NoteType(void *context, int x, int y, int z, float fill, int fluid_type)
+{
+    (void)x, (void)y, (void)z, (void)fill;
+    SceneSpillWrite *write = (SceneSpillWrite *)context;
+    if (fluid_type >= 0 && fluid_type < 256 && write->index_of[fluid_type] == 0)
+    {
+        write->index_of[fluid_type] = ++write->count;
+    }
+}
+// Second visit: write the wet cell as x, y, z, palette index, fill.
+static void SceneSpill_WriteCell(void *context, int x, int y, int z, float fill, int fluid_type)
+{
+    SceneSpillWrite *write = (SceneSpillWrite *)context;
+    SceneWrite_Printf(write->ctx, write->first ? "%d,%d,%d,%d," : ",%d,%d,%d,%d,", x, y, z,
+                      write->index_of[fluid_type & 255] - 1);
+    SceneWrite_Float(write->ctx, fill);
+    write->first = false;
+}
+// Write ,"spills":{"fluids":[names],"cells":[x,y,z,f,fill,...]} for a 3D world's spilt liquid (world/fluid_spill.h):
+// each wet volume cell as its cell, its fluid's index into "fluids" (saved by name, as a FLUID is) and its fill.
+// Nothing is written without spills.
+static void SceneWorldCodec_WriteSpills(SceneWriteCtx *ctx, const World3d *world)
+{
+    static SceneSpillWrite write; // Kept off the stack (the palette table)
+    write = (SceneSpillWrite){.ctx = ctx, .first = true};
+    FluidSpill_ForEachWet(world, SceneSpill_NoteType, &write);
+    if (write.count == 0)
+    {
+        return;
+    }
+    SceneWrite_Printf(ctx, ",\n\"spills\":{\"fluids\":[");
+    for (int p = 1; p <= write.count; p++)
+    {
+        for (int type = 0; type < 256; type++)
+        {
+            if (write.index_of[type] == p)
+            {
+                const FluidType *fluid = FluidCatalogue_Get(type);
+                SceneWrite_Printf(ctx, p > 1 ? "," : "");
+                SceneWrite_String(ctx, fluid ? fluid->name : "");
+            }
+        }
+    }
+    SceneWrite_Printf(ctx, "],\"cells\":[");
+    FluidSpill_ForEachWet(world, SceneSpill_WriteCell, &write);
+    SceneWrite_Printf(ctx, "]}");
+}
+// Apply a 3D world's "spills" object (SceneWorldCodec_WriteSpills) to its volume, made at the loaded size. A malformed
+// object, an unknown fluid or a cell out of range is skipped with a warning; it never fails the load.
+static void SceneWorld_ApplySpills(SceneLoadCtx *ctx, const cJSON *spills_json, World3d *world)
+{
+    const MatterGrid *volume = World3d_Volume(world);
+    const cJSON *fluids = SceneJson_Item(spills_json, "fluids");
+    const cJSON *cells = SceneJson_Item(spills_json, "cells");
+    if (!spills_json || !volume)
+    {
+        return;
+    }
+    if (!cJSON_IsArray(fluids) || !cJSON_IsArray(cells) || cJSON_GetArraySize(cells) % 5 != 0)
+    {
+        SceneLoad_Warn(ctx, "A world's spills are malformed; they are left out");
+        return;
+    }
+    // Each palette entry's fluid type (-1: unknown here, its cells are left out).
+    int type_of[256];
+    const int palette_count = cJSON_GetArraySize(fluids);
+    for (int p = 0; p < palette_count && p < 256; p++)
+    {
+        const cJSON *name = cJSON_GetArrayItem(fluids, p);
+        type_of[p] = -1;
+        if (!cJSON_IsString(name) || !FluidCatalogue_IndexFromName(name->valuestring, &type_of[p]))
+        {
+            SceneLoad_Warn(ctx, "Unknown fluid '%s' in a world's spills; its liquid is left out",
+                           cJSON_IsString(name) ? name->valuestring : "?");
+            type_of[p] = -1;
+        }
+    }
+    int skipped = 0;
+    const cJSON *item = cells->child;
+    while (item)
+    {
+        // Five numbers a cell: x, y, z, the palette index, the fill.
+        double v[5];
+        bool numbers = true;
+        for (int k = 0; k < 5; k++, item = item->next)
+        {
+            numbers = numbers && cJSON_IsNumber(item) && isfinite(item->valuedouble);
+            v[k] = numbers ? item->valuedouble : 0.0;
+        }
+        const int x = (int)v[0], y = (int)v[1], z = (int)v[2], p = (int)v[3];
+        if (!numbers || x < 0 || y < 0 || z < 0 || x >= volume->dim_x || y >= volume->dim_y || z >= volume->dim_z ||
+            p < 0 || p >= palette_count || p >= 256 || type_of[p] < 0 || !(v[4] > 0.0) || v[4] > 4.0)
+        {
+            skipped++;
+            continue;
+        }
+        const Vector3d centre = {volume->origin.x + (float)x + 0.5f, volume->origin.y + (float)y + 0.5f,
+                                 volume->origin.z + (float)z + 0.5f};
+        FluidSpill_Add(world, centre, type_of[p], (float)v[4]);
+    }
+    if (skipped > 0)
+    {
+        SceneLoad_Warn(ctx, "%d spilt cell(s) of a world were out of range; they are left out", skipped);
+    }
+}
 // Where the volume's runs go: the volume, and each palette index's material.
 typedef struct SceneVolumeRunTarget
 {
@@ -422,6 +538,7 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World *world, bool is_root)
     if (World_As3d(world))
     {
         SceneWorldCodec_WriteVolume(ctx, World_As3d(world)); // The volume's own cells, above the floor
+        SceneWorldCodec_WriteSpills(ctx, World_As3d(world)); // Its spilt liquid
     }
 
     // Entities, one per line so the file diffs and streams well.
@@ -1004,6 +1121,7 @@ bool SceneWorldCodec_Create(SceneLoadCtx *ctx, const cJSON *world_json, World **
         World3d_SyncVolume(created_3d);
         SceneWorld_ParseVolume(ctx, SceneJson_Item(world_json, "volume"), world->grid_space.space.columns,
                                world->grid_space.space.rows, created_3d->layers, World3d_Volume(created_3d));
+        SceneWorld_ApplySpills(ctx, SceneJson_Item(world_json, "spills"), created_3d); // Its spilt liquid, in that volume
     }
     *out_world = world;
     return true;

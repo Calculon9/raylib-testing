@@ -236,7 +236,7 @@ typedef struct World3d
                                // the layers above are its own. Made and kept up to date by World3d_SyncVolume
     unsigned int volume_cells_revision; // The 2D grid's revision (Space2d.revision) layer 0 was mirrored from
     int layers;                // The grid's z resolution: how many cells tall the world is, from the floor up (local z 0 .. layers). The top is open: it bounds nothing physically. Set only through World3d_SetLayers
-    struct FluidSpillStore *spills; // Liquid let out into the world, in its volume's cells (world/fluid_spill.h); NULL until the first spill. Not saved
+    struct FluidSpillStore *spills; // Liquid let out into the world, in its volume's cells (world/fluid_spill.h); NULL until the first spill. Saved as "spills"
     MatterDebrisStore *matter; // Debris particles, debris bodies and the destruction step's hits (world/matter_debris.h). Heap, made by World3d_Create (it is far larger than the rest of the world, and worlds sit in the universe's slot array by value)
 } World3d;
 // The limits World3d_SetScaleZ clamps to (a z scale outside them is not a sensible placement).

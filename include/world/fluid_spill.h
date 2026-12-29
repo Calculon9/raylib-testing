@@ -13,7 +13,7 @@
  * sleep until liquid comes into it, or the volume's cells change. Liquid thinner than FLUID_SPILL_FILM does not spread.
  *
  * SHORTCUTS. Liquid falls along -z whatever the world's sideways pull; a cell holds one fluid (liquid moving into a cell
- * of another takes that cell's type); spills are not saved with the scene.
+ * of another takes that cell's type). Spills are saved with the scene (scene_world_codec.c, "spills").
  *
  **********************************************************************************************/
 #ifndef FLUID_SPILL_H
