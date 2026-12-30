@@ -136,8 +136,7 @@ bool Target_ResolveCellPaintTarget(const Universe *u, Vector2d universe_point, V
 
 // Synthesise human-readable display text for a ref into the caller buffer (always NUL
 // terminated when out_bytes > 0). Body labels are composed as
-// "2D body #<id> (<roles>, <components>)" from the body's role flags and attached components, or
-// "3D body #<id> (<components>)"; world labels show the root world as "Root" and a nested world by its registry slot number; cell labels
+// "2D body #<id> (<roles>)" from the body's role flags, or "3D body #<id>"; world labels show the root world as "Root" and a nested world by its registry slot number; cell labels
 // carry the owning world and cell index. A TARGET_KIND_NONE ref yields a neutral dash.
 void Target_Describe(TargetRef ref, char *out, size_t out_bytes);
 

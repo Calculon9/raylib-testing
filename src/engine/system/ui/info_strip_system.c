@@ -3,8 +3,8 @@
 INFO STRIP SYSTEM MODULE (implementation)
 *
 Loads info_strip.xml, mounts it as a single-view ViewHostSystem against the info-strip viewport, and
-feeds two read-only BIND_STRING labels: the hovered target and the current selection. Both are
-expressed through the universal TargetRef resolver (Target_ResolveAtPoint / Target_Describe).
+feeds read-only BIND_STRING labels: the hovered target, the cursor coordinates and the status line. The hovered
+target is expressed through the universal TargetRef resolver (Target_ResolveAtPoint / Target_Describe).
 The hover ref is recomputed each frame from the pointer position by InfoStrip_UpdateHover,
 which is strictly read-only with respect to input routing.
 *
@@ -23,7 +23,6 @@ which is strictly read-only with respect to input routing.
 #include "world/world2d_internal.h" // ResolvePixelToWorldFrame
 #include "world/target_resolver.h"
 #include "entities/entity_registry.h" // EntityRegistry_IsIdActive
-#include "system/ui/ui_state.h"       // G_UIState.selection_set (set tally)
 #include <stdio.h>                     // snprintf for the count summary
 #include "persistence/scene_io.h"      // SceneIO_StatusText (save/load status field)
 #include "editor/transform_gizmo.h"    // TransformGizmo_GetMode (what the editing tools act on)
@@ -45,12 +44,11 @@ static TargetRef info_strip_hover_ref = {0};
 // pointer must stay valid for the duration of that call, so panel-owned storage is used
 // (mirroring how textbox text buffers are owned). Sized generously for the composed labels.
 static char info_strip_hover_text[160];
-static char info_strip_selection_text[160];
 
 // Retained pointer state for the cursor-coordinate shims. InfoStrip_UpdateHover captures the
 // current pointer pixel and whether it lies inside the game viewport each frame; the two coord
 // query shims then convert that pixel into world frames at binding-refresh time. Panel-owned
-// backing buffers hold the formatted labels (BIND_STRING lifetime — never stack locals).
+// backing buffers hold the formatted labels (BIND_STRING lifetime â€” never stack locals).
 static Vector2d info_strip_pointer_pixel = {0};  // Last pointer pixel captured this frame.
 static bool     info_strip_pointer_in_view = false; // Pointer inside game_viewport this frame.
 // What is under the pointer, picked once per frame by InfoStrip_UpdateHover; the hover ref and both coord labels read it.
@@ -58,7 +56,6 @@ static bool     info_strip_pointer_in_view = false; // Pointer inside game_viewp
 static PointerPick info_strip_hover_pick = {.world_id = INVALID_ENTITY_ID, .cell_index = -1};
 static char     info_strip_rootcoords_text[64];  // Backing buffer for the Root coord label.
 static char     info_strip_childcoords_text[64]; // Backing buffer for the Child coord label.
-static char     info_strip_tile_text[32];        // Backing buffer for the active paint-tile label.
 
 // ============================================================================
 // Binding query shims (return BIND_STRING)
@@ -71,81 +68,6 @@ static BindingValue InfoStrip_QueryHoverLabel(int key)
     (void)key;
     Target_Describe(info_strip_hover_ref, info_strip_hover_text, sizeof(info_strip_hover_text));
     return (BindingValue){ .type = BIND_STRING, .as.s = info_strip_hover_text };
-}
-
-// Compose the selection label from the central selection set. An empty set reports "nothing";
-// exactly one member is described with the existing single-target label; more than one member is
-// summarised as a count tally by TargetKind (e.g. "Selection: 3 entities, 1 world"). The set is
-// the source of truth, so the primary member is read via SelectionSet_Primary for the single case.
-static BindingValue InfoStrip_QuerySelectionLabel(int key)
-{
-    (void)key;
-
-    int count = SelectionSet_Count();
-
-    if (count <= 0)
-    {
-        // Empty selection: keep the existing neutral "none" output.
-        Target_Describe((TargetRef){ .kind = TARGET_KIND_NONE }, info_strip_selection_text,
-                        sizeof(info_strip_selection_text));
-        return (BindingValue){ .type = BIND_STRING, .as.s = info_strip_selection_text };
-    }
-
-    if (count == 1)
-    {
-        // Single member: preserve today's single-target label via the set's primary.
-        Target_Describe(SelectionSet_Primary(), info_strip_selection_text,
-                        sizeof(info_strip_selection_text));
-        return (BindingValue){ .type = BIND_STRING, .as.s = info_strip_selection_text };
-    }
-
-    // More than one member: tally kinds over the set and compose a count summary.
-    int entity_count = 0;
-    int world_count = 0;
-    int cell_count = 0;
-    TargetRef *member = NULL;
-    LArray_ForEach(&G_UIState.selection_set, TargetRef*, member)
-    {
-        switch (member->kind)
-        {
-            case TARGET_KIND_ENTITY: entity_count++; break;
-            case TARGET_KIND_WORLD:  world_count++;  break;
-            case TARGET_KIND_CELL:   cell_count++;   break;
-            default: break;
-        }
-    }
-
-    // Build "Selection: N bodies, M worlds, K cells" (bodies of either kind), omitting zero-count kinds and pluralising
-    // per tally. Writes are length-checked so the panel-owned buffer never overflows.
-    int offset = 0;
-    offset += snprintf(info_strip_selection_text + offset,
-                       sizeof(info_strip_selection_text) - (size_t)offset, "Selection: ");
-
-    bool first = true;
-    if (entity_count > 0 && offset < (int)sizeof(info_strip_selection_text))
-    {
-        offset += snprintf(info_strip_selection_text + offset,
-                           sizeof(info_strip_selection_text) - (size_t)offset,
-                           "%d %s", entity_count, entity_count == 1 ? "body" : "bodies");
-        first = false;
-    }
-    if (world_count > 0 && offset < (int)sizeof(info_strip_selection_text))
-    {
-        offset += snprintf(info_strip_selection_text + offset,
-                           sizeof(info_strip_selection_text) - (size_t)offset,
-                           "%s%d %s", first ? "" : ", ", world_count,
-                           world_count == 1 ? "world" : "worlds");
-        first = false;
-    }
-    if (cell_count > 0 && offset < (int)sizeof(info_strip_selection_text))
-    {
-        snprintf(info_strip_selection_text + offset,
-                 sizeof(info_strip_selection_text) - (size_t)offset,
-                 "%s%d %s", first ? "" : ", ", cell_count,
-                 cell_count == 1 ? "cell" : "cells");
-    }
-
-    return (BindingValue){ .type = BIND_STRING, .as.s = info_strip_selection_text };
 }
 
 // Compose the ROOT cursor-coordinate label. Always present: converts the last captured pointer
@@ -229,17 +151,6 @@ static BindingValue InfoStrip_QueryChildCoords(int key)
     return (BindingValue){ .type = BIND_STRING, .as.s = info_strip_childcoords_text };
 }
 
-// Compose the ACTIVE PAINT tile-type label. Read-only: reports the UIState active tile type so the
-// user always knows what a paint click will stamp. Returns a BIND_STRING value pointing at the
-// panel-owned buffer; the key is unused.
-static BindingValue InfoStrip_QueryActiveTile(int key)
-{
-    (void)key;
-    snprintf(info_strip_tile_text, sizeof(info_strip_tile_text), "Tile: %d",
-             UIState_GetActiveTileType());
-    return (BindingValue){ .type = BIND_STRING, .as.s = info_strip_tile_text };
-}
-
 // Seconds a save/load status line stays visible in the strip before it clears.
 #define INFO_STRIP_STATUS_SECONDS 4.0f
 
@@ -291,21 +202,20 @@ static BindingValue InfoStrip_QueryStatus(int key)
     return (BindingValue){ .type = BIND_STRING, .as.s = editing ? editing : "" };
 }
 
-// Write the strip's rendered text (selection, hover and status labels) as one text line, for the UI-state log hotkey.
+// Write the strip's rendered text (hover and status labels) as one text line, for the UI-state log hotkey.
 void InfoStrip_DescribeUiState(char *out, size_t bytes)
 {
-    const char *selection = InfoStrip_QuerySelectionLabel(0).as.s;
     const char *hover = InfoStrip_QueryHoverLabel(0).as.s;
     const char *status = InfoStrip_QueryStatus(0).as.s;
-    snprintf(out, bytes, "selection='%s' hover='%s' status='%s'", selection, hover, status);
+    snprintf(out, bytes, "hover='%s' status='%s'", hover, status);
 }
 // ============================================================================
 // UI loader resolvers (application-specific)
 // ============================================================================
 
-// Resolve the strip's binding names to query sources returning BIND_STRING values. Six names
-// are recognised: "infostrip.hover", "infostrip.selection", "infostrip.rootcoords",
-// "infostrip.childcoords", "infostrip.tile" and "infostrip.status"; anything else is unresolved.
+// Resolve the strip's binding names to query sources returning BIND_STRING values. Four names
+// are recognised: "infostrip.hover", "infostrip.rootcoords", "infostrip.childcoords"
+// and "infostrip.status"; anything else is unresolved.
 static UIBinding InfoStrip_ResolveBinding(const char *binding_string, UILoaderContext *ctx)
 {
     (void)ctx;
@@ -325,15 +235,6 @@ static UIBinding InfoStrip_ResolveBinding(const char *binding_string, UILoaderCo
         };
     }
 
-    if (!strcmp(binding_string, "infostrip.selection"))
-    {
-        return (UIBinding){
-            .kind = UI_BIND_SRC_QUERY,
-            .query = InfoStrip_QuerySelectionLabel,
-            .query_key = 0,
-            .value_type = BIND_STRING,
-        };
-    }
 
     if (!strcmp(binding_string, "infostrip.rootcoords"))
     {
@@ -365,15 +266,6 @@ static UIBinding InfoStrip_ResolveBinding(const char *binding_string, UILoaderCo
         };
     }
 
-    if (!strcmp(binding_string, "infostrip.tile"))
-    {
-        return (UIBinding){
-            .kind = UI_BIND_SRC_QUERY,
-            .query = InfoStrip_QueryActiveTile,
-            .query_key = 0,
-            .value_type = BIND_STRING,
-        };
-    }
 
     return (UIBinding){ .kind = UI_BIND_SRC_NONE };
 }
@@ -422,7 +314,7 @@ void InfoStrip_UpdateHover(const InputFrame *input)
     // Pixel -> universe (root-world-local) point, matching the existing hover/pick convention.
     Vector2d universe_point = ResolvePixelToWorldFrame(&G_Universe.root_world.base, input->pointer_position);
     // Pass the raw pixel too: the resolver uses it for the basis-correct per-world local point,
-    // so hover highlighting is now correct under a non-orthonormal basis (same fix as selection).
+    // so hover highlighting is now correct under a non-orthonormal basis (same fix as selection picking).
     // One pick per frame, shared by the hover ref and the two coord labels.
     Target_PickWorldAtPixel(&G_Universe, universe_point, input->pointer_position, &info_strip_hover_pick);
     info_strip_hover_ref = Target_ResolveAtPick(&G_Universe, input->pointer_position, &info_strip_hover_pick);
@@ -497,12 +389,10 @@ void DestroyInfoStrip(void)
 
     info_strip_hover_ref = (TargetRef){0};
     info_strip_hover_text[0] = '\0';
-    info_strip_selection_text[0] = '\0';
 
     // Reset the coord shim state so a later re-init starts clean (no stale pixel/label).
     info_strip_rootcoords_text[0] = '\0';
     info_strip_childcoords_text[0] = '\0';
-    info_strip_tile_text[0] = '\0';
     info_strip_pointer_in_view = false;
     info_strip_pointer_pixel = (Vector2d){0};
 }

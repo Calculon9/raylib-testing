@@ -64,14 +64,20 @@ function Get-QuietOffset([IntPtr]$handle) {
 
 # Start a test instance without taking focus: launched minimised (so it never activates), then shown without activation
 # and sent to the bottom of the window order, behind everything. Returns the process id. -Config Release runs the Release
-# build instead of the Debug one (its saves folder is build\Release\raylib-game\saves).
-function Start-QuietGame([ValidateSet("Debug", "Release")][string]$Config = "Debug") {
+# build instead of the Debug one. The game gets its OWN user data folder (-UserDir, by default build\scratch\quiet_user), so a
+# check never reads or writes the real saves and settings in user\: it starts in the default scene. To test with a scene,
+# copy it to <UserDir>\saves\quicksave.json first; to look at the real ones, pass -UserDir with the repository's user\ folder.
+function Start-QuietGame([ValidateSet("Debug", "Release")][string]$Config = "Debug", [string]$UserDir = "") {
+    if (-not $UserDir) { $UserDir = Join-Path $script:QuietRoot "build\scratch\quiet_user" }
+    New-Item -ItemType Directory -Force -Path $UserDir | Out-Null
+    $env:GAME_USER_DIR = $UserDir
     $exe = Join-Path $script:QuietRoot "build\$Config\raylib-game\raylib-game.exe"
     $log = Join-Path $script:QuietRoot "build\quiet_log.txt"
     $err = Join-Path $script:QuietRoot "build\quiet_err.txt"
     $foreground = [QuietHost]::GetForegroundWindow()     # The window the user has, to give the foreground back to
     $p = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -WindowStyle Minimized `
         -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+    Remove-Item Env:GAME_USER_DIR -ErrorAction SilentlyContinue # Only this child takes it
     $handle = [IntPtr]::Zero
     # The game's own window (its title), not the console window the process may show first.
     for ($i = 0; $i -lt 200 -and $handle -eq [IntPtr]::Zero; $i++) {
@@ -252,7 +258,7 @@ function Save-QuietShot([int]$processId, [string]$name, [string]$Region = "", [i
     $bitmap.Dispose()
 }
 # The game's UI state as text (cheaper than a screenshot): presses Ctrl+F12, which logs one "UI STATE: header='..' sub='..'
-# tab=.. chosen_piece='..' selection='..' hover='..' status='..'" line, and returns the newest such line from the log.
+# tab=.. chosen_piece='..' hover='..' status='..'" line, and returns the newest such line from the log.
 function Get-QuietUiState([int]$processId) {
     $log = Join-Path $script:QuietRoot "build\quiet_log.txt"
     Send-QuietKey $processId 0x7B $true                    # Ctrl+F12 (VK_F12)

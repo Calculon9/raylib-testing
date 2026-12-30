@@ -96,42 +96,11 @@ static void Target_ComposeRoles(char *out, size_t out_bytes, EntityRoleFlags rol
     }
 }
 
-// Compose the component portion of an entity label ("ROTOR", "GEAR", ...) from the registry
-// into out as a "/"-joined list. Only ROTOR/GEAR/MOTOR/PORTAL/HEALTH/DAMAGE/PROJECTILE/LAUNCHER are surfaced; writes "-" when
-// none are present (locked label form).
-static void Target_ComposeComponents(char *out, size_t out_bytes, EntityId id)
-{
-    size_t used = 0;
-    bool written = false;
-    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_ROTOR))  Target_AppendToken(out, out_bytes, &used, &written, "ROTOR");
-    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_GEAR))   Target_AppendToken(out, out_bytes, &used, &written, "GEAR");
-    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_MOTOR))  Target_AppendToken(out, out_bytes, &used, &written, "MOTOR");
-    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_FLUID))  Target_AppendToken(out, out_bytes, &used, &written, "FLUID");
-    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_LABEL))  Target_AppendToken(out, out_bytes, &used, &written, "LABEL");
-    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_PORTAL)) Target_AppendToken(out, out_bytes, &used, &written, "PORTAL");
-    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_HEALTH)) Target_AppendToken(out, out_bytes, &used, &written, "HEALTH");
-    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_DAMAGE)) Target_AppendToken(out, out_bytes, &used, &written, "DAMAGE");
-    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_PROJECTILE)) Target_AppendToken(out, out_bytes, &used, &written, "PROJECTILE");
-    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_LAUNCHER)) Target_AppendToken(out, out_bytes, &used, &written, "LAUNCHER");
-    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_EXTRUSION)) Target_AppendToken(out, out_bytes, &used, &written, "EXTRUSION");
-    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_LIGHT)) Target_AppendToken(out, out_bytes, &used, &written, "LIGHT");
-    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_MATERIAL)) Target_AppendToken(out, out_bytes, &used, &written, "MATERIAL");
-    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_SUN)) Target_AppendToken(out, out_bytes, &used, &written, "SUN");
-    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_AMBIENCE)) Target_AppendToken(out, out_bytes, &used, &written, "AMBIENCE");
-    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_MESH)) Target_AppendToken(out, out_bytes, &used, &written, "MESH");
-    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_MATTER)) Target_AppendToken(out, out_bytes, &used, &written, "MATTER");
-
-    if (!written)
-    {
-        snprintf(out, out_bytes, "-");
-    }
-}
-
-// Build the "2D body #<slot> (<roles>, <components>)" label for an entity ref. The Body2d
-// carries no name string, so the descriptive portion is synthesised purely from role flags and
-// attached components; empty lists show "-" (so a bare body reads "2D body #3 (-, -)"). A
+// Build the "2D body #<slot> (<roles>)" label for an entity ref. The Body2d
+// carries no name string, so the descriptive portion is synthesised from its role flags only; an empty
+// role list shows "-" (so a bare body reads "2D body #3 (-)"). A
 // stale id that no longer resolves to a live object is labelled "Entity #<slot> (gone)", as its kind is no
-// longer known; a 3D body reads "3D body #<slot> (<components>)".
+// longer known; a 3D body reads "3D body #<slot>".
 static void Target_DescribeEntityPlain(TargetRef ref, char *out, size_t out_bytes)
 {
     EntityId id = ref.as.entity;
@@ -154,10 +123,8 @@ static void Target_DescribeEntityPlain(TargetRef ref, char *out, size_t out_byte
 
     if (!entity && Universe_FindEntity(&G_Universe, id, NULL))
     {
-        // A 3D body (no Body2d, so no 2D roles): named as one, with its components, which are keyed by id.
-        char body_components[96];
-        Target_ComposeComponents(body_components, sizeof(body_components), id);
-        snprintf(out, out_bytes, "3D body #%u (%s)", EntityId_GetSlotIndex(id), body_components);
+        // A 3D body (no Body2d, so no 2D roles): named as one.
+        snprintf(out, out_bytes, "3D body #%u", EntityId_GetSlotIndex(id));
         return;
     }
     if (!entity)
@@ -168,17 +135,14 @@ static void Target_DescribeEntityPlain(TargetRef ref, char *out, size_t out_byte
         return;
     }
 
-    // Compose the "/"-joined role and component lists ("-" when empty) and append the
-    // parenthesised detail in the locked "(<roles>, <components>)" form.
+    // Compose the "/"-joined role list ("-" when empty) and append the
+    // parenthesised detail.
     char roles[96];
-    char components[96];
     Target_ComposeRoles(roles, sizeof(roles), entity->roles);
-    Target_ComposeComponents(components, sizeof(components), id);
-
-    snprintf(out + used, out_bytes - used, " (%s, %s)", roles, components);
+    snprintf(out + used, out_bytes - used, " (%s)", roles);
 }
 // The label of an entity ref as Target_DescribeEntityPlain builds it, led by the body's name when it has a LABEL
-// ("Reactor: 3D body #3 (FLUID/LABEL/MATTER)").
+// ("Reactor: 3D body #3").
 static void Target_DescribeEntity(TargetRef ref, char *out, size_t out_bytes)
 {
     const LabelComponent *label = EntityRegistry_GetLabel(ref.as.entity);

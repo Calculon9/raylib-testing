@@ -24,7 +24,7 @@ void DrawInfoStrip(void);
 // input->pointer_position and never consumes input or participates in the route-claim protocol.
 void InfoStrip_UpdateHover(const InputFrame *input);
 
-// Write the strip's selection, hover and status texts as one text line (the UI-state log hotkey).
+// Write the strip's hover and status texts as one text line (the UI-state log hotkey).
 void InfoStrip_DescribeUiState(char *out, size_t bytes);
 // Destroy the info strip and clear its cached references.
 void DestroyInfoStrip(void);
