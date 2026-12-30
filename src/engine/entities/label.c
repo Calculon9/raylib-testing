@@ -34,6 +34,32 @@ bool LabelComponent_Initialise(LabelComponent *component, const char *text)
     return true;
 }
 
+bool LabelComponent_InitialiseFromPrefabId(LabelComponent *component, const char *prefab_id)
+{
+    if (!prefab_id)
+    {
+        return false;
+    }
+    // The kind prefix (the catalogue's 2d_ / 3d_) names the prefab's world kind, not the thing.
+    if ((prefab_id[0] == '2' || prefab_id[0] == '3') && prefab_id[1] == 'd' && prefab_id[2] == '_')
+    {
+        prefab_id += 3;
+    }
+    char text[LABEL_TEXT_MAX];
+    size_t length = 0;
+    for (; prefab_id[length] != '\0' && length + 1 < sizeof text; length++)
+    {
+        const char c = prefab_id[length];
+        text[length] = (c == '_') ? ' ' : c;
+    }
+    text[length] = '\0';
+    if (text[0] >= 'a' && text[0] <= 'z')
+    {
+        text[0] = (char)(text[0] - 'a' + 'A');
+    }
+    return LabelComponent_Initialise(component, text);
+}
+
 bool LabelComponent_IsValid(const LabelComponent *component)
 {
     return component && LabelTextValid(component->text, LABEL_TEXT_MAX);
