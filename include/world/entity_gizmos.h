@@ -28,6 +28,7 @@ typedef enum GizmoId
                       // marker at the contact point (see CollisionMarker). Unlike the gizmos above this gates
                       // RECORDING, not just drawing. Defaults to OFF.
     GIZMO_CELLS,      // The exposed matter-cell faces of each SELECTED matter body, outlined (the 3D view)
+    GIZMO_NAMES,      // Each named body's LABEL drawn above it (the 2D and 3D views)
     GIZMO_COUNT
 } GizmoId;
 

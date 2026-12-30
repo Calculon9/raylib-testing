@@ -127,6 +127,9 @@ void ToggleDebug(DebugOverlayId overlay_id)
     case DEBUG_ENTITY_CELLS:
         ToggleGizmo(GIZMO_CELLS);
         break;
+    case DEBUG_ENTITY_NAMES:
+        ToggleGizmo(GIZMO_NAMES);
+        break;
     default:
         break;
     }
@@ -159,6 +162,8 @@ int IsDebugEnabled(DebugOverlayId overlay_id)
         return IsGizmoEnabled(GIZMO_COLLISIONS);
     case DEBUG_ENTITY_CELLS:
         return IsGizmoEnabled(GIZMO_CELLS);
+    case DEBUG_ENTITY_NAMES:
+        return IsGizmoEnabled(GIZMO_NAMES);
     default:
         return 0;
     }

@@ -766,6 +766,26 @@ void UIIcon_DrawCollisions(UIElement *e)
     }
 }
 
+void UIIcon_DrawNames(UIElement *e)
+{
+    UIIconFit f;
+    if (!UIIcon_Fit(e, &f))
+    {
+        return;
+    }
+    Color ink = UIIcon_Ink(e);
+    // A tag on the left: a box with a pointed end and a hole, then two lines of "text" to its right.
+    const float h = f.half;
+    const Vector2 tag[5] = {{f.cx - h, f.cy - h * 0.45f}, {f.cx - h * 0.15f, f.cy - h * 0.45f}, {f.cx + h * 0.15f, f.cy},
+                            {f.cx - h * 0.15f, f.cy + h * 0.45f}, {f.cx - h, f.cy + h * 0.45f}};
+    for (int i = 0; i < 5; i++)
+    {
+        DrawLineEx(tag[i], tag[(i + 1) % 5], f.stroke, ink);
+    }
+    DrawCircleV((Vector2){f.cx - h * 0.7f, f.cy}, fmaxf(1.0f, h * 0.12f), ink);
+    DrawLineEx((Vector2){f.cx + h * 0.35f, f.cy - h * 0.25f}, (Vector2){f.cx + h, f.cy - h * 0.25f}, f.stroke, ink);
+    DrawLineEx((Vector2){f.cx + h * 0.35f, f.cy + h * 0.25f}, (Vector2){f.cx + h * 0.8f, f.cy + h * 0.25f}, f.stroke, ink);
+}
 // ============================================================================
 // File (save / load) glyphs
 // ============================================================================

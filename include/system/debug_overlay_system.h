@@ -22,6 +22,7 @@ typedef enum DebugOverlayId
     DEBUG_ENTITY_AABB,
     DEBUG_COLLISIONS, // Collision-marker entities (default OFF); gates their creation.
     DEBUG_ENTITY_CELLS, // The matter cells of the selected matter bodies (GIZMO_CELLS)
+    DEBUG_ENTITY_NAMES, // Named bodies' names drawn above them (GIZMO_NAMES)
     DEBUG_COUNT
 } DebugOverlayId;
 

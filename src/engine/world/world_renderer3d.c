@@ -20,6 +20,7 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "world/fluid_spill.h"        // The spilt liquid drawn
 #include "entities/sprite.h"          // SpriteComponent (a sprite replaces the body)
 #include "math/affine_space_ops.h"    // Basis_BuildFromRotationScale (the camera's screen-right direction)
+#include "entities/label.h"           // Bodies' names (the Names toggle)
 #include "math/geometry.h"            // MAX_SHAPE_VERTICES, Polygon_Triangulate, Polygon_AreaCentroid
 #include "system/gfx3d.h"
 #include "colour/colour.h"             // game_default_palette (the gizmos' colours)
@@ -2654,6 +2655,72 @@ static void DrawWorldGridLabels3d(const Universe *universe, World *world)
 static void DrawUniverseGridLabels3d(const Universe *universe, CameraViewBox view, const UIWorldColours *colours,
                                      float cell_size)
 {
+// Draw one name centred just above the world-local point `top` of a world placed by `local_to_root`, when that point is
+// in front of the camera and in the game viewport: the text over a dark shadow, so it reads on any ground.
+static void DrawNameAt(const Universe *universe, Matrix4x4 local_to_root, Vector3d top, const char *text)
+{
+    const Vector4d root = Matrix4x4_MultiplyVector(local_to_root, (Vector4d){top.x, top.y, top.z, 1.0f});
+    bool in_front = false;
+    const Vector2d pixel = Camera_ProjectPoint3d(&universe->camera, (Vector3d){root.x, root.y, root.z},
+                                                 game_viewport.tunnel.source_to_dest_mtx, &in_front);
+    if (!in_front || !PixelInGameViewport(pixel))
+    {
+        return;
+    }
+    // The default font's glyphs are about 0.6 of the size wide: centre on that, a line above the point.
+    const float size = 16.0f;
+    const Vector2d at = {pixel.x - (0.3f * size * (float)strlen(text)), pixel.y - (1.5f * size)};
+    Gfx2d_DrawText(text, (Vector2d){at.x + 1.0f, at.y + 1.0f}, size, 1, (ColourRgba){0, 0, 0, 200});
+    Gfx2d_DrawText(text, at, size, 1, (ColourRgba){255, 255, 255, 255});
+}
+void UniverseRenderer3d_DrawNames(Universe *universe)
+{
+    if (!universe || !IsDebugEnabled(DEBUG_ENTITY_NAMES))
+    {
+        return;
+    }
+    EntityId order[UNIVERSE_MAX_WORLDS];
+    const int order_count = Universe_GetDrawOrder(universe, order, UNIVERSE_MAX_WORLDS);
+    for (int i = 0; i < order_count; i++)
+    {
+        World *world = Universe_GetWorldById(universe, order[i]);
+        if (!world || !Universe_IsWorldVisible(universe, world))
+        {
+            continue;
+        }
+        const Matrix4x4 local_to_root = World_LocalToRootMatrix(world);
+        World3d *world_3d = World_As3d(world);
+        World2d *world_2d = World_As2d(world);
+        // A 3D body's name sits over the top of its bounds; a 2D body's over its anchor, at its base height (z).
+        for (int b = 0; world_3d && b < World3d_BodyCount(world_3d); b++)
+        {
+            const Body3d *body = &World3d_Bodies(world_3d)[b];
+            const LabelComponent *label = EntityRegistry_GetLabel(body->id);
+            if (!label)
+            {
+                continue;
+            }
+            Vector3d corners[8];
+            Body3d_BoundsCorners(body, corners);
+            float top = corners[0].z;
+            for (int k = 1; k < 8; k++)
+            {
+                top = fmaxf(top, corners[k].z);
+            }
+            DrawNameAt(universe, local_to_root, (Vector3d){body->position.x, body->position.y, top}, label->text);
+        }
+        for (int b = 0; world_2d && b < (int)world_2d->bodies.count; b++)
+        {
+            const Body2d *body = (const Body2d *)LArray_Get(&world_2d->bodies, b);
+            const LabelComponent *label = body ? EntityRegistry_GetLabel(body->id) : NULL;
+            if (label)
+            {
+                DrawNameAt(universe, local_to_root, (Vector3d){body->anchor_position.x, body->anchor_position.y, body->z},
+                           label->text);
+            }
+        }
+    }
+}
     Vector2d min;
     Vector2d max;
     if (cell_size <= 0.0f || !VisibleUniverseRect(universe, view, &min, &max))

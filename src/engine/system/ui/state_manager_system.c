@@ -31,6 +31,7 @@
 #include "entities/entity_id.h"                 // EntityId_GetSlotIndex / INVALID_ENTITY_ID
 #include "world/target_resolver.h"              // TargetRef (primary selection payload)
 #include "ui/binding.h"                          // BindingValue / BIND_STRING
+#include <ctype.h> // toupper (a named body's header)
 #include <stdio.h>                               // snprintf for the read-only label text
 #include "system/ui/body3d_fields.h"           // A 3D body's own fields (sm.body3d.*)
 #include "system/ui/entity_fields.h"           // The PHYS / LOOK fields both kinds have (sm.entity.*)
@@ -131,7 +132,7 @@ typedef struct StateManagerComponentSection
 } StateManagerComponentSection;
 
 // Number of attachable component types listed in the COMP view.
-#define SM_COMP_SECTION_COUNT 15
+#define SM_COMP_SECTION_COUNT 16
 
 // Fixed GEOMETRY-view vertex-row slot count. One row per potential surface vector, so a selection
 // with more than this many vertices is capped (rows beyond the pool are not shown); matches the
@@ -211,6 +212,7 @@ typedef struct StateManagerUI
     UIElement *motor_speed_tbox;        // Target speed (shown in degrees per second)
     UIElement *motor_torque_tbox;       // Maximum torque (N m; 0 = not driving)
     // Fluid fields (FLUID body of the COMP view); binding-owned (dynamic query/write)
+    UIElement *label_text_tbox;         // The body's name (LABEL card)
     UIElement *fluid_type_tbox;         // The liquid's fluid, by name
     UIElement *fluid_capacity_tbox;     // The container's inner volume (m^3)
     UIElement *fluid_liquid_tbox;       // The liquid's volume (m^3)
@@ -1012,6 +1014,29 @@ static FluidComponent *StateManager_SelectedFluid(void)
 {
     EntityId id = StateManager_SelectedId();
     return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetFluid(id) : NULL;
+}
+// DYNAMIC read of the selected body's name (key unused): BIND_NONE without a selection or a LABEL.
+static BindingValue StateManager_QueryLabelText(int key)
+{
+    (void)key;
+    EntityId id = StateManager_SelectedId();
+    const LabelComponent *label = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetLabel(id) : NULL;
+    return label ? (BindingValue){.type = BIND_STRING, .as.s = label->text} : (BindingValue){.type = BIND_NONE};
+}
+// DYNAMIC write of the selected body's name (key unused). Rejects (the field reverts) a missing LABEL or a name the
+// component refuses (empty, too long, not printable ASCII).
+static bool StateManager_WriteLabelText(int key, BindingValue value)
+{
+    (void)key;
+    EntityId id = StateManager_SelectedId();
+    LabelComponent *label = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetLabel(id) : NULL;
+    LabelComponent candidate;
+    if (!label || value.type != BIND_STRING || !LabelComponent_Initialise(&candidate, value.as.s))
+    {
+        return false;
+    }
+    *label = candidate;
+    return true;
 }
 // Fluid field keys for the shared fluid query/write pair below.
 enum
@@ -2016,6 +2041,26 @@ static FlagTally StateManager_TallyComponent(EntityComponentType type)
     return tally;
 }
 
+// The header title of body `id`: its name in capitals when it has a LABEL (the sub-line still names its slot), else
+// "<noun> #<id>" ("3D BODY #12").
+static void StateManager_BodyTitle(char *out, size_t out_bytes, EntityId id, const char *noun)
+{
+    const LabelComponent *label = EntityRegistry_GetLabel(id);
+    if (!label)
+    {
+        snprintf(out, out_bytes, "%s #%d", noun, (int)id);
+        return;
+    }
+    size_t i = 0;
+    for (; label->text[i] != '\0' && i + 1 < out_bytes; i++)
+    {
+        out[i] = (char)toupper((unsigned char)label->text[i]);
+    }
+    if (out_bytes > 0)
+    {
+        out[i] = '\0';
+    }
+}
 // Backing buffers for the header title / sub-line (module-owned so the returned pointers outlive
 // the call). Widest title "2D BODY #<id>"; the sub-line carries slot/gen/world numbers.
 static char state_manager_header_title_text[48];
@@ -2055,7 +2100,7 @@ static BindingValue StateManager_QueryHeader(int key)
         }
         else
         {
-            snprintf(out, out_bytes, "3D BODY #%d", (int)ref.as.entity);
+            StateManager_BodyTitle(out, out_bytes, ref.as.entity, "3D BODY");
         }
         return (BindingValue){ .type = BIND_STRING, .as.s = out };
     }
@@ -2081,7 +2126,7 @@ static BindingValue StateManager_QueryHeader(int key)
     }
     else if (!want_sub)
     {
-        snprintf(out, out_bytes, "2D BODY #%d", (int)ref.as.entity);
+        StateManager_BodyTitle(out, out_bytes, ref.as.entity, "2D BODY");
     }
     else
     {
@@ -2263,6 +2308,7 @@ static void StateManager_RegisterComponentSections(UIElement *root)
         const char *key;
         bool has_fields;
     } s_comp_ids[SM_COMP_SECTION_COUNT] = {
+        {ENTITY_COMPONENT_LABEL, "label", true},
         {ENTITY_COMPONENT_PORTAL, "portal", true},
         {ENTITY_COMPONENT_ROTOR, "rotor", false}, // ROTOR fields will go here: set has_fields once the markup has a body
         {ENTITY_COMPONENT_GEAR, "gear", false},   // GEAR fields will go here: set has_fields once the markup has a body
@@ -2412,6 +2458,12 @@ static void StateManager_RegisterElements(UIElement *root)
     };
     PanelShared_BindDynamicFields(root, "StateManager", s_motor_fields, ARRAY_COUNT(s_motor_fields),
                                   StateManager_QueryMotorField, StateManager_WriteMotorField);
+    // Label field: the body's name (a string).
+    static const PanelFieldRow s_label_fields[] = {
+        {&s_sm_ui.label_text_tbox, "sm_label_text", BIND_STRING, 0, 0},
+    };
+    PanelShared_BindDynamicFields(root, "StateManager", s_label_fields, ARRAY_COUNT(s_label_fields),
+                                  StateManager_QueryLabelText, StateManager_WriteLabelText);
     // Fluid fields: the fluid's name, the amounts (two decimals) and the derived pressure and mass.
     static const PanelFieldRow s_fluid_fields[] = {
         {&s_sm_ui.fluid_type_tbox, "sm_fluid_type", BIND_STRING, 0, FLUID_FIELD_TYPE},
@@ -2914,7 +2966,7 @@ static void RefreshPhysView(Body2d *object)
         }
         WriteTextboxText(s_sm_ui.motor_speed_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.motor_torque_tbox, UI_NO_VALUE_TEXT);
-        UIElement *const fluid_fields[] = {s_sm_ui.fluid_type_tbox,        s_sm_ui.fluid_capacity_tbox,
+        UIElement *const fluid_fields[] = {s_sm_ui.label_text_tbox,        s_sm_ui.fluid_type_tbox,        s_sm_ui.fluid_capacity_tbox,
                                            s_sm_ui.fluid_liquid_tbox,      s_sm_ui.fluid_temperature_tbox,
                                            s_sm_ui.fluid_pressure_tbox,    s_sm_ui.fluid_burst_tbox,
                                            s_sm_ui.fluid_pipe_to_tbox,     s_sm_ui.fluid_pipe_area_tbox,
@@ -3290,7 +3342,8 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_target_tbox, s_sm_ui.launcher_elevation_tbox,
         s_sm_ui.launcher_pitch_limit_tbox, s_sm_ui.launcher_muzzle_offset_tbox,
         s_sm_ui.motor_speed_tbox, s_sm_ui.motor_torque_tbox,
-        s_sm_ui.fluid_type_tbox, s_sm_ui.fluid_capacity_tbox, s_sm_ui.fluid_liquid_tbox, s_sm_ui.fluid_temperature_tbox,
+        s_sm_ui.label_text_tbox, s_sm_ui.fluid_type_tbox, s_sm_ui.fluid_capacity_tbox, s_sm_ui.fluid_liquid_tbox,
+        s_sm_ui.fluid_temperature_tbox,
         s_sm_ui.fluid_pressure_tbox, s_sm_ui.fluid_burst_tbox, s_sm_ui.fluid_pipe_to_tbox, s_sm_ui.fluid_pipe_area_tbox,
         s_sm_ui.fluid_valve_tbox,
         s_sm_ui.sprite_size_tbox, s_sm_ui.sprite_offset_tbox, s_sm_ui.sprite_texture_tbox,

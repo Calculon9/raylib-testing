@@ -107,6 +107,7 @@ static void Target_ComposeComponents(char *out, size_t out_bytes, EntityId id)
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_GEAR))   Target_AppendToken(out, out_bytes, &used, &written, "GEAR");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_MOTOR))  Target_AppendToken(out, out_bytes, &used, &written, "MOTOR");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_FLUID))  Target_AppendToken(out, out_bytes, &used, &written, "FLUID");
+    if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_LABEL))  Target_AppendToken(out, out_bytes, &used, &written, "LABEL");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_PORTAL)) Target_AppendToken(out, out_bytes, &used, &written, "PORTAL");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_HEALTH)) Target_AppendToken(out, out_bytes, &used, &written, "HEALTH");
     if (EntityRegistry_HasComponent(id, ENTITY_COMPONENT_DAMAGE)) Target_AppendToken(out, out_bytes, &used, &written, "DAMAGE");
@@ -131,7 +132,7 @@ static void Target_ComposeComponents(char *out, size_t out_bytes, EntityId id)
 // attached components; empty lists show "-" (so a bare body reads "2D body #3 (-, -)"). A
 // stale id that no longer resolves to a live object is labelled "Entity #<slot> (gone)", as its kind is no
 // longer known; a 3D body reads "3D body #<slot> (<components>)".
-static void Target_DescribeEntity(TargetRef ref, char *out, size_t out_bytes)
+static void Target_DescribeEntityPlain(TargetRef ref, char *out, size_t out_bytes)
 {
     EntityId id = ref.as.entity;
     Body2d *entity = Universe_GetBody2d(&G_Universe, id, NULL);
@@ -176,7 +177,22 @@ static void Target_DescribeEntity(TargetRef ref, char *out, size_t out_bytes)
 
     snprintf(out + used, out_bytes - used, " (%s, %s)", roles, components);
 }
-
+// The label of an entity ref as Target_DescribeEntityPlain builds it, led by the body's name when it has a LABEL
+// ("Reactor: 3D body #3 (FLUID/LABEL/MATTER)").
+static void Target_DescribeEntity(TargetRef ref, char *out, size_t out_bytes)
+{
+    const LabelComponent *label = EntityRegistry_GetLabel(ref.as.entity);
+    if (!label || out_bytes == 0)
+    {
+        Target_DescribeEntityPlain(ref, out, out_bytes);
+        return;
+    }
+    const int lead = snprintf(out, out_bytes, "%s: ", label->text);
+    if (lead > 0 && (size_t)lead < out_bytes)
+    {
+        Target_DescribeEntityPlain(ref, out + lead, out_bytes - (size_t)lead);
+    }
+}
 //----------------------------------------------------------------------------------
 // Public API
 //----------------------------------------------------------------------------------

@@ -1334,6 +1334,22 @@ static void Scene_WriteFluid(SceneWriteCtx *ctx, const void *data)
     }
     SceneWrite_Printf(ctx, "}");
 }
+//----------------------------------------------------------------------------------
+// Label
+//----------------------------------------------------------------------------------
+// Write a body's name: "label":"<text>".
+static void Scene_WriteLabel(SceneWriteCtx *ctx, const void *data)
+{
+    SceneWrite_String(ctx, ((const LabelComponent *)data)->text);
+}
+// Parse a body's name (a string). One that is empty, too long or not printable ASCII drops the component.
+static SceneParseResult Scene_ParseLabel(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set, EntityComponent *out)
+{
+    (void)ctx;
+    (void)set;
+    return (cJSON_IsString(json) && LabelComponent_Initialise(&out->data.label, json->valuestring)) ? SCENE_PARSE_OK
+                                                                                                   : SCENE_PARSE_DROP;
+}
 // Remap a container's pipe (a saved sid) to the live id of the container it leads to (none: no pipe).
 static bool Scene_BindFluid(SceneLoadCtx *ctx, SceneComponentSet *set, EntityComponent *component)
 {
@@ -1394,6 +1410,7 @@ static const SceneComponentCodec s_codecs[] = {
     [ENTITY_COMPONENT_MATTER] = {"matter", Scene_WriteMatter, Scene_ParseMatter, Scene_BindMatter},
     [ENTITY_COMPONENT_MOTOR] = {"motor", Scene_WriteMotor, Scene_ParseMotor, NULL},
     [ENTITY_COMPONENT_FLUID] = {"fluid", Scene_WriteFluid, Scene_ParseFluid, Scene_BindFluid},
+    [ENTITY_COMPONENT_LABEL] = {"label", Scene_WriteLabel, Scene_ParseLabel, NULL},
 };
 // Every component type needs a row (a new type added to the enum fails the build here until it has one).
 _Static_assert(sizeof(s_codecs) / sizeof(s_codecs[0]) == ENTITY_COMPONENT_MAX + 1,

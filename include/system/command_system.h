@@ -37,6 +37,7 @@ typedef enum
     CMD_TOGGLE_ENTITY_CELLS, // The matter cells of the selected matter bodies (GIZMO_CELLS)
     CMD_TOGGLE_COLLISIONS,
 
+    CMD_TOGGLE_ENTITY_NAMES,
     // Tool-toolbar actions. These are NOT CMD_TOGGLE_* commands, so they are not intercepted by
     // the CMD_TOGGLE_* -> debug-overlay mapping; each toggles its tool radio-exclusively instead.
     CMD_TOOL_NUDGE = 200,

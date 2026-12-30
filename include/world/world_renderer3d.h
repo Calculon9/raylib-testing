@@ -25,6 +25,9 @@ void UniverseRenderer3d_DrawWorlds(Universe *universe, CameraViewBox view, const
 // on and the world grid is in FULL mode. Cells narrower than 40 px on screen are not labelled, as in the 2D view.
 void UniverseRenderer3d_DrawGridLabels(Universe *universe, CameraViewBox view, const UIWorldColours *colours,
                                        float grid_cell_size);
+// The names of labelled bodies (LabelComponent) over the view while the Names toggle (DEBUG_ENTITY_NAMES) is on: each
+// centred above its body (a 3D body's top, a 2D body's anchor at its base height), in either view, as 2D text.
+void UniverseRenderer3d_DrawNames(Universe *universe);
 
 // Renders this frame's sun shadow map when the 3D view is on and the sun lighting the world under the camera focus (the root's when none) can cast one (it needs a height above
 // SUN_SHADOW_MIN_ELEVATION and something standing up), and records what the colour pass (UniverseRenderer3d_DrawWorlds)

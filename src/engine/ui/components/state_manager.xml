@@ -208,6 +208,18 @@
             <Label text="Attached" style="title" />
             <Container id="comp_attached_list" width="fill" height="hug" layout="stack" gap="0,3" padding="0">
                 <Label id="comp_attached_empty" text="none attached" enabled="false" />
+            <!-- LABEL (any body): its name, shown in the headers and the hover line, and drawn above it while the -->
+            <!-- toolbar's Names toggle is on.                                                                       -->
+            <Container id="comp_sec_label" style="card">
+                <Container id="comp_hdr_label" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
+                    <Button type="simple" id="comp_tgl_label" text="> LABEL" surface="transparent" width="fill" />
+                    <Button type="simple" id="comp_btn_label" text="REMOVE" surface="danger" size="action-remove" />
+                </Container>
+                <Container id="comp_body_label" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
+                    <TextField id="sm_label_text" label="Name" type="text" io="safe" />
+                    <Textbox id="comp_note_label" io="readonly" surface="transparent" enabled="false" />
+                </Container>
+            </Container>
             <Container id="comp_sec_portal" style="card">
                 <Container id="comp_hdr_portal" width="fill" height="hug" layout="inline" gap="0,0" padding="0">
                     <Button type="simple" id="comp_tgl_portal" text="> PORTAL" surface="transparent" width="fill" />
@@ -574,6 +586,10 @@
             <Label text="Available" style="title" />
             <Container id="comp_avail_list" width="fill" height="hug" layout="stack" gap="0,3" padding="0">
                 <Label id="comp_avail_empty" text="all attached" enabled="false" />
+            <Container id="comp_avail_label" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
+                <Label id="comp_avail_name_label" text="  LABEL" padding="0" width="fill" />
+                <Button type="simple" id="comp_avail_btn_label" text="ADD" surface="button" size="action-add" />
+            </Container>
             <Container id="comp_avail_portal" width="fill" height="hug" layout="inline" gap="0,0" padding="6" surface="card">
                 <Label id="comp_avail_name_portal" text="  PORTAL" padding="0" width="fill" />
                 <Button type="simple" id="comp_avail_btn_portal" text="ADD" surface="button" size="action-add" />

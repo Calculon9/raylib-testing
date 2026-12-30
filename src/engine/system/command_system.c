@@ -154,6 +154,8 @@ int CommandSystem_ResolveString(const char *cmd_string)
         return CMD_TOGGLE_COLLISIONS;
     // Tool-toolbar actions
     else if (!strcmp(cmd_string, "tool-nudge"))
+    else if (!strcmp(cmd_string, "toggle-object-names"))
+        return CMD_TOGGLE_ENTITY_NAMES;
         return CMD_TOOL_NUDGE;
     else if (!strcmp(cmd_string, "tool-cell-paint"))
         return CMD_TOOL_CELL_PAINT;
@@ -387,6 +389,7 @@ bool CommandSystem_ResolveToggleOverlay(CommandType type, int *out_overlay_id)
     case CMD_TOGGLE_COLLISIONS:           overlay_id = DEBUG_COLLISIONS; break;
     default:
         return false; // not a toggle command
+    case CMD_TOGGLE_ENTITY_NAMES:         overlay_id = DEBUG_ENTITY_NAMES; break;
     }
 
     if (out_overlay_id)
@@ -1000,6 +1003,7 @@ static void Exec_RemoveComponent(const Command *c)
     }
 }
 
+    case ENTITY_COMPONENT_LABEL:
 /**
  * Internal: Execute a Command struct by dispatching to its executor.
  * Shared by both immediate dispatch (ExecuteCommand) and deferred queue (ProcessCommandQueue).

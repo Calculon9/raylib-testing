@@ -19,6 +19,7 @@
 #include "entities/matter.h"
 #include "entities/motor.h"
 #include "entities/fluid.h"
+#include "entities/label.h"
 #include "entities/entity_id.h"
 
 // World component: a presence tag marking an EntityId as a WORLD node rather than a plain
@@ -60,11 +61,12 @@ typedef enum EntityComponentType
     ENTITY_COMPONENT_SUN = 15,      // A world's directional light: heading, elevation, strength (see SunComponent).
     ENTITY_COMPONENT_MATTER = 16,   // An object (3D body or 2D body) made of destructible matter cells; its collider and mass derive from them (see MatterComponent).
     ENTITY_COMPONENT_MOTOR = 17,    // Turns a 2D body towards a target angular velocity with a torque limit (see MotorComponent).
-    ENTITY_COMPONENT_FLUID = 18     // A container's contents: a liquid and the gas above it, with their pressure (see FluidComponent).
+    ENTITY_COMPONENT_FLUID = 18,    // A container's contents: a liquid and the gas above it, with their pressure (see FluidComponent).
+    ENTITY_COMPONENT_LABEL = 19     // A body's name, shown in the panels and above it in the view (see LabelComponent).
 } EntityComponentType;
 
 // Highest valid component type, for iteration bounds (e.g. EntityRegistry_Describe).
-#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_FLUID
+#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_LABEL
 
 // What a component can be attached to: a plain 2D body, a world (its EntityId), a 3D body (world3d.h), or a mix.
 typedef enum EntityComponentTarget
@@ -133,6 +135,7 @@ typedef struct EntityComponent
         MatterComponent matter;
         MotorComponent motor;
         FluidComponent fluid;
+        LabelComponent label;
     } data;
 } EntityComponent;
 

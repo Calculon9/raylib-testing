@@ -293,6 +293,7 @@ typedef struct ComponentTypeInfo
 #define DEFINE_VALIDITY_ADAPTER(Type) \
     static bool Type##_IsValidErased(const void *component) { return Type##_IsValid((const Type *)component); }
 DEFINE_VALIDITY_ADAPTER(PortalComponent)
+DEFINE_VALIDITY_ADAPTER(LabelComponent)
 DEFINE_VALIDITY_ADAPTER(HealthComponent)
 DEFINE_VALIDITY_ADAPTER(SpriteComponent)
 DEFINE_VALIDITY_ADAPTER(DamageComponent)
@@ -357,6 +358,7 @@ static const ComponentTypeInfo k_component_types[ENTITY_COMPONENT_MAX + 1] = {
                                  NULL},
     [ENTITY_COMPONENT_MOTOR] = {sizeof(MotorComponent), 8, MotorComponent_IsValidErased, ENTITY_COMPONENT_NONE, 0, NULL},
     [ENTITY_COMPONENT_FLUID] = {sizeof(FluidComponent), 4, FluidComponent_IsValidErased, ENTITY_COMPONENT_NONE, 0, NULL},
+    [ENTITY_COMPONENT_LABEL] = {sizeof(LabelComponent), 4, LabelComponent_IsValidErased, ENTITY_COMPONENT_NONE, 0, NULL},
 };
 
 // Return whether a type is one of the real component types (not NONE and not out of range).
@@ -716,6 +718,7 @@ DEFINE_COMPONENT_ACCESSORS(Mesh, MeshComponent, ENTITY_COMPONENT_MESH)
 DEFINE_COMPONENT_ACCESSORS(Matter, MatterComponent, ENTITY_COMPONENT_MATTER)
 DEFINE_COMPONENT_ACCESSORS(Motor, MotorComponent, ENTITY_COMPONENT_MOTOR)
 DEFINE_COMPONENT_ACCESSORS(Fluid, FluidComponent, ENTITY_COMPONENT_FLUID)
+DEFINE_COMPONENT_ACCESSORS(Label, LabelComponent, ENTITY_COMPONENT_LABEL)
 DEFINE_COMPONENT_ACCESSORS(Damage, DamageComponent, ENTITY_COMPONENT_DAMAGE)
 DEFINE_COMPONENT_ACCESSORS(Projectile, ProjectileComponent, ENTITY_COMPONENT_PROJECTILE)
 DEFINE_COMPONENT_ACCESSORS(Launcher, LauncherComponent, ENTITY_COMPONENT_LAUNCHER)

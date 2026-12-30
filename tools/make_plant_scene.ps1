@@ -7,6 +7,7 @@
 #    health (drowns after its 10 s of breath);
 #  - a wall of world cells behind the reactor, to break with the Blast tool (a world cell is a metre, more than the
 #    reactor's burst reaches).
+# Every body is named (LABEL); turn on the toolbar's Names toggle to see them.
 # The world starts running (the reactor bursts about 50 s after loading; pause the world to stop it). Usage: powershell -File tools\make_plant_scene.ps1
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -58,10 +59,10 @@ function HollowCube([int]$n) {
 # The gas (mol) of a headspace at a pressure (kPa) and temperature (K): n = p V / (R T).
 function Gas([double]$capacity, [double]$liquid, [double]$kpa, [double]$kelvin) { $kpa * ($capacity - $liquid) / (8.314e-3 * $kelvin) }
 # A container: a hollow matter cube of n cells centred at (x, y, z) holding a FLUID.
-function Container([int]$sid, [int]$n, [double]$x, [double]$y, [double]$z, [int[]]$fill, [string]$fluidJson) {
+function Container([int]$sid, [int]$n, [double]$x, [double]$y, [double]$z, [int[]]$fill, [string]$fluidJson, [string]$name) {
     $h = $n * 0.05
     '{"sid":' + $sid + ',"pos":' + (V $x, $y, $z) + ',"rot":[0,0,0,1],' + $common + ',"fill":' + (V $fill) + ',"line":[24,30,35,255],' +
-    '"components":{"matter":{"cell_size":0.1,"origin":' + (V (-$h), (-$h), (-$h)) + ',"dims":[' + "$n,$n,$n" + '],"cells":' + (HollowCube $n) + ',' + $steel + '},"fluid":' + $fluidJson + '}}'
+    '"components":{"matter":{"cell_size":0.1,"origin":' + (V (-$h), (-$h), (-$h)) + ',"dims":[' + "$n,$n,$n" + '],"cells":' + (HollowCube $n) + ',' + $steel + '},"fluid":' + $fluidJson + ',"label":"' + $name + '"}}'
 }
 function Fluid([string]$type, [double]$capacity, [double]$liquid, [double]$kpa, [double]$burst, [int]$pipeTo, [double]$pipeArea, [double]$valve) {
     $s = '{"type":"' + $type + '","capacity":' + (F $capacity) + ',"liquid":' + (F $liquid) + ',"gas":' + (F (Gas $capacity $liquid $kpa 293.15)) + ',"temperature":293.15'
@@ -69,28 +70,29 @@ function Fluid([string]$type, [double]$capacity, [double]$liquid, [double]$kpa, 
     if ($pipeArea -gt 0) { $s += ',"pipe_to":' + $pipeTo + ',"pipe_area":' + (F $pipeArea) + ',"valve":' + (F $valve) }
     $s + '}'
 }
-function Box([int]$sid, [double[]]$half, [double[]]$pos, [double]$mass, [int[]]$fill, [string]$components) {
-    '{"sid":' + $sid + ',"shape":"box","half":' + (V $half) + ',"pos":' + (V $pos) + ',"rot":[0,0,0,1],' + $common.Replace('"capabilities":[]', $(if ($components) { '"capabilities":["damageable"]' } else { '"capabilities":[]' })) +
-        ',"mass":' + (F $mass) + ',"fill":' + (V $fill) + ',"line":[24,30,35,255]' + $(if ($components) { ',"components":' + $components } else { '' }) + '}'
+function Box([int]$sid, [double[]]$half, [double[]]$pos, [double]$mass, [int[]]$fill, [string]$name, [string]$health) {
+    $components = '{"label":"' + $name + '"' + $(if ($health) { ',"health":' + $health } else { '' }) + '}'
+    '{"sid":' + $sid + ',"shape":"box","half":' + (V $half) + ',"pos":' + (V $pos) + ',"rot":[0,0,0,1],' + $common.Replace('"capabilities":[]', $(if ($health) { '"capabilities":["damageable"]' } else { '"capabilities":[]' })) +
+        ',"mass":' + (F $mass) + ',"fill":' + (V $fill) + ',"line":[24,30,35,255],"components":' + $components + '}'
 }
 # Inner volumes: a cube of n cells has (n - 2) x 0.1 m inside.
 function Inner([int]$n) { [Math]::Pow(($n - 2) * 0.1, 3) }
 $bodies = @(
     # Reactor (sid 10): reagent, 300 kPa, bursts at 450; its pipe to the buffer (11) is shut.
-    (Container 10 15 3.0 3.0 0.75 @(150, 70, 40, 255) (Fluid 'reagent' (Inner 15) 1.5 300 450 11 0.01 0)),
+    (Container 10 15 3.0 3.0 0.75 @(150, 70, 40, 255) (Fluid 'reagent' (Inner 15) 1.5 300 450 11 0.01 0) 'Reactor'),
     # Buffer tank (sid 11): air only.
-    (Container 11 12 6.0 3.0 0.6 @(90, 110, 120, 255) (Fluid 'water' (Inner 12) 0 101.325 0 0 0 0)),
+    (Container 11 12 6.0 3.0 0.6 @(90, 110, 120, 255) (Fluid 'water' (Inner 12) 0 101.325 0 0 0 0) 'Buffer tank'),
     # Water tower (sid 12) on its pedestal (top 2 m up), piped to the floor tank (13) through a shut valve.
-    (Container 12 12 9.0 8.0 2.6 @(70, 110, 160, 255) (Fluid 'water' (Inner 12) 0.8 101.325 0 13 0.01 0)),
+    (Container 12 12 9.0 8.0 2.6 @(70, 110, 160, 255) (Fluid 'water' (Inner 12) 0.8 101.325 0 13 0.01 0) 'Water tower'),
     # Floor tank (sid 13).
-    (Container 13 15 12.5 8.5 0.75 @(70, 110, 160, 255) (Fluid 'water' (Inner 15) 0.2 101.325 0 0 0 0)),
+    (Container 13 15 12.5 8.5 0.75 @(70, 110, 160, 255) (Fluid 'water' (Inner 15) 0.2 101.325 0 0 0 0) 'Floor tank'),
     # Pressurised tank (sid 14) at 600 kPa, and the crate its jet would hit (sid 15).
-    (Container 14 12 3.0 9.5 0.6 @(120, 120, 130, 255) (Fluid 'water' (Inner 12) 0.6 600 0 0 0 0)),
-    (Box 15 @(0.3, 0.3, 0.3) @(4.6, 9.5, 0.3) 0.2 @(160, 120, 70, 255) ''),
+    (Container 14 12 3.0 9.5 0.6 @(120, 120, 130, 255) (Fluid 'water' (Inner 12) 0.6 600 0 0 0 0) 'Pressurised tank'),
+    (Box 15 @(0.3, 0.3, 0.3) @(4.6, 9.5, 0.3) 0.2 @(160, 120, 70, 255) 'Crate' ''),
     # The pit: a light crate, a heavy crate and a diver with health.
-    (Box 16 @(0.3, 0.3, 0.3) @(11.5, 2.5, 1.4) 0.05 @(190, 150, 90, 255) ''),
-    (Box 17 @(0.25, 0.25, 0.25) @(13.4, 2.6, 1.4) 1.0 @(90, 90, 100, 255) ''),
-    (Box 18 @(0.15, 0.15, 0.15) @(12.5, 4.0, 1.2) 0.2 @(200, 40, 40, 255) '{"health":{"current":100,"max":100}}')
+    (Box 16 @(0.3, 0.3, 0.3) @(11.5, 2.5, 1.4) 0.05 @(190, 150, 90, 255) 'Light crate' ''),
+    (Box 17 @(0.25, 0.25, 0.25) @(13.4, 2.6, 1.4) 1.0 @(90, 90, 100, 255) 'Heavy crate' ''),
+    (Box 18 @(0.15, 0.15, 0.15) @(12.5, 4.0, 1.2) 0.2 @(200, 40, 40, 255) 'Diver' '{"current":100,"max":100}')
 )
 
 $world = '{"sid":2,"kind":"world","engine":"3d","parent":1,"gravity":0,"height_gravity":9.8,"flags":["visible","draggable"],"mode":"running",' +

@@ -181,6 +181,7 @@ static bool Toolbar_ResolveOverlayName(const char *suffix, DebugOverlayId *out)
     if (!strcmp(suffix, "object-aabb"))               { *out = DEBUG_ENTITY_AABB;          return true; }
     if (!strcmp(suffix, "object-cells"))              { *out = DEBUG_ENTITY_CELLS;         return true; }
     if (!strcmp(suffix, "collisions"))                { *out = DEBUG_COLLISIONS;           return true; }
+    if (!strcmp(suffix, "object-names"))              { *out = DEBUG_ENTITY_NAMES;         return true; }
 
     return false; // Unrecognised overlay name
 }
@@ -388,6 +389,7 @@ static const ToolbarToggleHint toolbar_toggle_hints[] = {
     { "toggle_entity_aabb",          DEBUG_ENTITY_AABB },
     { "toggle_entity_cells",         DEBUG_ENTITY_CELLS },
     { "toggle_collisions",           DEBUG_COLLISIONS },
+    { "toggle_entity_names",         DEBUG_ENTITY_NAMES },
 };
 
 // World grid hint: the toggle cycles three display modes, so name the current one instead of a
@@ -642,6 +644,7 @@ void InitToolbar(void)
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_entity_aabb")))          b->on_draw = UIIcon_DrawBodyAABB;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_entity_cells")))         b->on_draw = UIIcon_DrawBodyCells;
     if ((b = PanelShared_Find(root, "Toolbar", "toggle_collisions")))           b->on_draw = UIIcon_DrawCollisions;
+    if ((b = PanelShared_Find(root, "Toolbar", "toggle_entity_names")))         b->on_draw = UIIcon_DrawNames;
 
     // Independent geometry-edit toggle: bound to the geometry-edit flag like the others.
     // action="toggle-geometry-edit" resolves to CMD_TOGGLE_GEOMETRY_EDIT on click.

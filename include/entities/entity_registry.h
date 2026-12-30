@@ -145,6 +145,7 @@ ENTITY_REGISTRY_DECLARE_ACCESSORS(Sun, SunComponent)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Mesh, MeshComponent)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Matter, MatterComponent)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Fluid, FluidComponent) // A container's contents (FluidSystem_UpdateWorld3d)
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Label, LabelComponent) // A body's name
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Motor, MotorComponent) // A 2D body's target angular velocity and torque limit (MotorSystem_Update)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Damage, DamageComponent)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Projectile, ProjectileComponent)

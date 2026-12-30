@@ -67,6 +67,8 @@ void UIIcon_DrawBodyCells(UIElement *e);
 // Collision-marker toggle (gizmo.collisions): a filled contact dot with short radial ticks around
 // it (an "impact burst"). Uses UIIcon_Ink, so ON/OFF follows the button's own binding.
 void UIIcon_DrawCollisions(UIElement *e);
+// Draw the Names toggle glyph: a tag (a label with a hole) beside two text lines. Ink as UIIcon_Ink.
+void UIIcon_DrawNames(UIElement *e);
 
 // Geometry-edit tool glyph: a small polygon outline with dots at its vertices (a "vertex handles"
 // pictogram). Like the tool glyphs it owns its ink path keyed on the UIState geometry-edit flag

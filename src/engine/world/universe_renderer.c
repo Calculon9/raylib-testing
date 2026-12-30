@@ -555,6 +555,7 @@ void UniverseRenderer_Draw(Universe *universe, CameraViewBox camera_view, Matrix
         // the projected shapes below.
         UniverseRenderer3d_DrawWorlds(universe, camera_view, &world_colours, universe_grid_cell_size);
         UniverseRenderer3d_DrawGridLabels(universe, camera_view, &world_colours, universe_grid_cell_size);
+        UniverseRenderer3d_DrawNames(universe); // Labelled bodies' names (the Names toggle)
         if (PlayerSystem_IsActive())
         {
             return; // Play mode shows the scene as the game does: none of the editor's handles and markers
@@ -568,6 +569,7 @@ void UniverseRenderer_Draw(Universe *universe, CameraViewBox camera_view, Matrix
     DrawUniverseGrid(universe, camera_view, camera_to_pixel_mtx, &world_colours);
     DrawUniverseWorlds(universe);
     UniverseRenderer3d_DrawBodies(universe); // 3D worlds' blocks and bodies, over their ground
+    UniverseRenderer3d_DrawNames(universe);  // Labelled bodies' names (the Names toggle), over the bodies
     GeometryEditor_DrawBodyHandles();        // The selected body's footprint handles, over the bodies
     TransformGizmo_Draw();                   // The transform tool's handles on the selection
     DrawUniverseCameraMarker(universe, camera_to_pixel_mtx);
