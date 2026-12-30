@@ -106,7 +106,12 @@ set_property(TARGET ${PROJECT_NAME} PROPERTY VS_DEBUGGER_WORKING_DIRECTORY $<TAR
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     "$<$<CONFIG:Debug>:RESOURCE_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}/src/resources/\">"
     "$<$<CONFIG:Debug>:PREFAB_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}/src/engine/prefabs/\">")
-
+# The player's own files (saves/ and settings.json) live in the repository's user/ folder on desktop builds, so every
+# build (Debug, Profile, Release) shares them and a build folder can be deleted without losing any (see
+# include/filesystem/user_data.h). A Web build keeps them in its working directory.
+if (NOT "${PLATFORM}" STREQUAL "Web")
+    target_compile_definitions(${PROJECT_NAME} PRIVATE "USER_DATA_DIR=\"${CMAKE_SOURCE_DIR}/user/\"")
+endif()
 if ("${PLATFORM}" STREQUAL "Web")
     add_custom_command(
         TARGET ${PROJECT_NAME} PRE_BUILD

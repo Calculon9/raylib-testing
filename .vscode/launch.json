@@ -1,37 +1,48 @@
 {
+    // Each configuration builds its own preset first (tasks.json), then runs that build from its own folder.
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Build and Debug",
-            "type": "cppdbg",
-            "request": "launch",
-            // Point this to the exact path of your compiled binary
-            "program": "${workspaceFolder}/build/raylib-game/raylib-game.exe",
-            "args": [],
-            "stopAtEntry": false,
-            "cwd": "${workspaceFolder}/build/raylib-game/",
-            "environment": [],
-            "externalConsole": false,
-            "preLaunchTask": "Build" // Matches the label in tasks.json
-        },
-        {
-            "name": "Build and Debug (PATH)",
+            "name": "Debug",
             "type": "cppdbg",
             "request": "launch",
             "program": "${workspaceFolder}/build/Debug/raylib-game/raylib-game.exe",
             "args": [],
             "stopAtEntry": false,
             "cwd": "${workspaceFolder}/build/Debug/raylib-game/",
-            "environment": [
-                {
-                    "name": "PATH",
-                    "value": "C:/Tools/msys64/ucrt64/bin;${env:PATH}"
-                }
-            ],
+            "environment": [{ "name": "PATH", "value": "C:/Tools/msys64/ucrt64/bin;${env:PATH}" }],
             "externalConsole": false,
             "MIMode": "gdb",
             "miDebuggerPath": "C:/Tools/msys64/ucrt64/bin/gdb.exe",
-            "preLaunchTask": "Build (PATH)"
+            "preLaunchTask": "Build (Debug)"
+        },
+        {
+            "name": "Profile",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/Profile/raylib-game/raylib-game.exe",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}/build/Profile/raylib-game/",
+            "environment": [{ "name": "PATH", "value": "C:/Tools/msys64/ucrt64/bin;${env:PATH}" }],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerPath": "C:/Tools/msys64/ucrt64/bin/gdb.exe",
+            "preLaunchTask": "Build (Profile)"
+        },
+        {
+            "name": "Release",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/Release/raylib-game/raylib-game.exe",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}/build/Release/raylib-game/",
+            "environment": [{ "name": "PATH", "value": "C:/Tools/msys64/ucrt64/bin;${env:PATH}" }],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerPath": "C:/Tools/msys64/ucrt64/bin/gdb.exe",
+            "preLaunchTask": "Build (Release)"
         }
     ]
 }

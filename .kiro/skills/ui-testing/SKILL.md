@@ -8,11 +8,11 @@ description: Run the game quietly in the background and check UI behaviour, sele
 ```powershell
 . .\tools\labquiet.ps1
 $p = @(Start-QuietGame)[-1]        # Debug build, launched behind other windows; returns the process id
-# @(Start-QuietGame -Config Release)[-1] runs the Release build (for timings; its saves are in build\Release\...)
+# @(Start-QuietGame -Config Release)[-1] runs the Release build (for timings)
 # ... checks ...
 Get-Process raylib-game -ErrorAction SilentlyContinue | Stop-Process
 ```
-Never save over scene files during a check. Back up `build\Debug\raylib-game\saves` first if a check saves.
+The game runs with its own scratch user folder (`build\scratch\quiet_user`, `-UserDir` to change it), so a check starts in the default scene and never reads or writes the real saves and settings in `user\`. To check a scene, copy it to `build\scratch\quiet_user\saves\quicksave.json` first.
 
 ## Cheapest check first
 1. **Text:** `Get-QuietUiState $p` presses Ctrl+F12 and returns one `UI STATE:` line from `build\quiet_log.txt`:

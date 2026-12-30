@@ -54,7 +54,7 @@ Vector2d FindDeepestVertex(Vector2d *vertices, size_t count, Vector2d axis, bool
 #define MAX_PHYSICS_DELTA_TIME (1.0f / 30.0f)
 // DETECT half of a pair: gates, SAT, sensor callback, projectile hit queue, and one cached contact (which records a collision marker when the touch begins).
 bool World2d_DetectPair(World2d *world, EntityId obj_id_a, EntityId obj_id_b, int cell_i, FlatMapInt *resolved_collisions);
-// Combined material coefficients (geometric mean, clamped); shared by the pair, container and solid-cell detectors.
+// Combined friction and restitution coefficients (geometric mean, clamped); shared by the pair, container and solid-cell detectors.
 float CalcCollisionRestitution(const Body2d *a, const Body2d *b);
 float CalcCollisionFriction(const Body2d *a, const Body2d *b);
 
@@ -62,7 +62,7 @@ float CalcCollisionFriction(const Body2d *a, const Body2d *b);
 // Write one cached pair contact from a SAT result (canonical slot order, bodies gathered on first touch).
 void World2d_EmitPairContact(World2d *world, Body2d *a, Body2d *b, const CollisionResult_SAT *result);
 // Cache one static contact (container wall or solid cell) for an entity: normal points from the entity into the wall.
-// aux = wall id (container) or cell index (solid cell). Material comes from the world's container body.
+// aux = wall id (container) or cell index (solid cell). Friction and restitution come from the world's container body.
 void World2d_EmitStaticContact(World2d *world, Body2d *entity, ContactKind kind, uint32_t aux, Vector2d normal_to_wall,
                        Vector2d contact_point, float depth);
 // Centre of the deepest support face of an entity against a wall (inward = wall to legal region).

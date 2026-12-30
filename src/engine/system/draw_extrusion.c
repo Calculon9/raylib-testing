@@ -743,7 +743,7 @@ void DrawExtrudedProfile(const Vector2d *vertices, int count, const ExtrusionRin
         {
             ExtrusionTexCoords_Face(&tex_coords, texture, r, i, uv);
         }
-        // A textured face is tinted; a face with its own colour (an untextured material slot) is painted in it,
+        // A textured face is tinted; a face with its own colour (an untextured textures slot) is painted in it,
         // otherwise in the solid's fill.
         ColourRgba base = textured ? texture->tint : ((texture && texture->colour.a > 0) ? texture->colour : look->fill);
 

@@ -2,12 +2,15 @@
 *
 ENTITY CATALOGUE MODULE
 *
-A data-driven catalogue of spawnable entity prefabs. At boot the module enumerates the
-prefab .json files (prefabs/) once and parses each into a flat array of {prefab id, creation params}
-entries. It is the single source of truth for "which prefabs can be spawned": the active-prefab
-selecter clamps against Catalogue_Count(), the spawn tool copies a Catalogue_GetParams() entry,
-and the detail strip reports the active entry's details. The catalogue is additive — it does NOT
-replace the popup's hardcoded gear/portal loads.
+A data-driven catalogue of spawnable prefabs. At boot the module enumerates the prefab .json files (prefabs/) once and
+parses each into a flat array of {prefab id, creation params or body record} entries. It is the single source of truth
+for "which prefabs can be spawned": the active-prefab selecter clamps against Catalogue_Count(), the spawn tool places
+the active entry, and the detail strip reports it.
+*
+Every prefab is made for one kind of world, and its id says which: "2d_*" is an entity prefab (a 2D body, for 2D
+worlds) and "3d_*" a body prefab (a 3D body record, for 3D worlds). A file whose prefix does not match what it holds,
+or that has neither prefix, is refused with a logged reason, so the name never misleads. Nothing converts a prefab from
+one kind to the other when it is spawned.
 *
 **********************************************************************************************/
 #ifndef ENTITY_CATALOGUE_H
@@ -15,9 +18,10 @@ replace the popup's hardcoded gear/portal loads.
 
 #include "entities/entity_factory.h" // EntityCreateParams
 #include "cJSON.h"                   // A body prefab keeps its body record
+#include "world/world_kind.h"        // WorldKind (the kind of world a prefab is made for)
 
 // Maximum stored length of a prefab id (fixed buffer; no heap string) so a catalogue entry stays
-// shallow-dispose. 64 comfortably holds the authored ids ("gear_0", "portal_0", ...) with room
+// shallow-dispose. 64 comfortably holds the authored ids ("2d_gear", "2d_portal", ...) with room
 // to spare.
 #define CATALOGUE_PREFAB_ID_MAX 64
 
@@ -62,6 +66,11 @@ const EntityCreateParams *Catalogue_GetParams(int i);
 const cJSON *Catalogue_GetBody(int i);
 // Index of the entry whose prefab id is `prefab_id`, or -1 when there is none.
 int Catalogue_FindId(const char *prefab_id);
+// The kind of world entry i is made for: WORLD_KIND_3D for a body prefab (a 3D body), WORLD_KIND_2D for an entity prefab
+// (a 2D body). The id's prefix always agrees (InitEntityCatalogue refuses a file whose prefix does not).
+WorldKind Catalogue_GetWorldKind(int i);
+// The id prefix of the prefabs made for `kind`: "2d_" or "3d_" (Catalogue_MakePrefabId adds it).
+const char *Catalogue_PrefixOf(WorldKind kind);
 
 // Turn a name typed by the user into a prefab id: lower-case, spaces become '_', only a-z 0-9 '_' '-' kept, at most 48
 // characters, and the automatic prefix "3d_" (`is_body`) or "2d_" in front. A typed prefix

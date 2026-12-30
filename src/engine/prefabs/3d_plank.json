@@ -1,26 +1,47 @@
 {
   "schema_version": 1,
-  "name": "",
   "prefab_id": "3d_plank",
-  "line_width": 2.0,
-  "preset": "standard",
-  "components": {
-    "extrusion": {
-      "height": 0.4
-    },
-    "material": {
-      "slots": [
-        { "colour": "#C8A064" }
-      ]
-    },
-    "physics": {
-      "width": 1.2,
-      "height": 0.6,
-      "mass": 1.0,
-      "restitution": 0.2,
-      "friction": 0.6,
-      "velocity": [0.0, 0.0],
-      "acceleration": [0.0, 0.0]
+  "body": {
+    "sid": 1,
+    "shape": "hull",
+    "half": [0.6, 0.3, 0.2],
+    "hull": [
+      [-0.6, -0.3],
+      [0.6, -0.3],
+      [0.6, 0.3],
+      [-0.6, 0.3]
+    ],
+    "pos": [0, 0, 0],
+    "rot": [0, 0, 0, 1],
+    "vel": [0, 0, 0],
+    "spin": [0, 0, 0],
+    "mass": 1,
+    "restitution": 0.2,
+    "friction": 0.6,
+    "roles": ["body"],
+    "collides_with": ["wall", "body", "projectile"],
+    "capabilities": [],
+    "constraints": [],
+    "visible": true,
+    "selectable": true,
+    "sleep_timer": 0,
+    "fill": [194, 105, 83, 255],
+    "line": [24, 30, 35, 255],
+    "components": {
+      "textures": {
+        "slots": [
+          {
+            "texture": "",
+            "mapping": "stretch",
+            "tile_size": 1,
+            "tint": [255, 255, 255, 255],
+            "colour": [200, 160, 100, 255],
+            "top": true,
+            "all_walls": true,
+            "walls": []
+          }
+        ]
+      }
     }
   }
 }

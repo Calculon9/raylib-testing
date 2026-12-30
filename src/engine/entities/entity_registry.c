@@ -277,13 +277,15 @@ enum
                                          // flag the detach hook runs even if the component is absent.
 };
 
+// The bit of a component type in ComponentTypeInfo.excluded_by.
+#define EXCLUDED_BY(type) (1u << (type))
 // What differs between component types. Everything else (storing, finding, the active-id check) is generic.
 typedef struct ComponentTypeInfo
 {
     size_t elem_bytes;                       // sizeof the component struct.
     int initial_capacity;                    // Initial dense and sparse capacity of its store.
     bool (*is_valid)(const void *component); // Rejects invalid data on attach; NULL accepts any non-NULL data.
-    EntityComponentType excluded_by;         // Attach is refused while the id has this type (NONE: no exclusion).
+    unsigned excluded_by;                    // Attach is refused while the id has any type in this mask (EXCLUDED_BY(type) | ...; 0: none).
     unsigned lifecycle;                      // LIFECYCLE_* flags: how attach and detach sync the owning object.
     void (*before_remove)(EntityId id);      // Optional clean-up run after the detach hook and before the removal.
 } ComponentTypeInfo;
@@ -293,6 +295,7 @@ typedef struct ComponentTypeInfo
 #define DEFINE_VALIDITY_ADAPTER(Type) \
     static bool Type##_IsValidErased(const void *component) { return Type##_IsValid((const Type *)component); }
 DEFINE_VALIDITY_ADAPTER(PortalComponent)
+DEFINE_VALIDITY_ADAPTER(Substance)
 DEFINE_VALIDITY_ADAPTER(LabelComponent)
 DEFINE_VALIDITY_ADAPTER(HealthComponent)
 DEFINE_VALIDITY_ADAPTER(SpriteComponent)
@@ -301,7 +304,7 @@ DEFINE_VALIDITY_ADAPTER(ProjectileComponent)
 DEFINE_VALIDITY_ADAPTER(LauncherComponent)
 DEFINE_VALIDITY_ADAPTER(ExtrusionComponent)
 DEFINE_VALIDITY_ADAPTER(LightComponent)
-DEFINE_VALIDITY_ADAPTER(MaterialComponent)
+DEFINE_VALIDITY_ADAPTER(TexturesComponent)
 DEFINE_VALIDITY_ADAPTER(AmbienceComponent)
 DEFINE_VALIDITY_ADAPTER(SunComponent)
 DEFINE_VALIDITY_ADAPTER(MeshComponent)
@@ -348,17 +351,18 @@ static const ComponentTypeInfo k_component_types[ENTITY_COMPONENT_MAX + 1] = {
     [ENTITY_COMPONENT_EXTRUSION] = {sizeof(ExtrusionComponent), 8, ExtrusionComponent_IsValidErased,
                                     ENTITY_COMPONENT_NONE, 0, NULL},
     [ENTITY_COMPONENT_LIGHT] = {sizeof(LightComponent), 8, LightComponent_IsValidErased, ENTITY_COMPONENT_NONE, 0, NULL},
-    [ENTITY_COMPONENT_MATERIAL] = {sizeof(MaterialComponent), 8, MaterialComponent_IsValidErased, ENTITY_COMPONENT_NONE,
+    [ENTITY_COMPONENT_TEXTURES] = {sizeof(TexturesComponent), 8, TexturesComponent_IsValidErased, ENTITY_COMPONENT_NONE,
                                    0, NULL},
     [ENTITY_COMPONENT_AMBIENCE] = {sizeof(AmbienceComponent), 4, AmbienceComponent_IsValidErased, ENTITY_COMPONENT_NONE,
                                    0, NULL},
     [ENTITY_COMPONENT_SUN] = {sizeof(SunComponent), 4, SunComponent_IsValidErased, ENTITY_COMPONENT_NONE, 0, NULL},
-    [ENTITY_COMPONENT_MESH] = {sizeof(MeshComponent), 4, MeshComponent_IsValidErased, ENTITY_COMPONENT_MATTER, 0, NULL},
-    [ENTITY_COMPONENT_MATTER] = {sizeof(MatterComponent), 4, MatterComponent_IsValidErased, ENTITY_COMPONENT_MESH, 0,
-                                 NULL},
+    [ENTITY_COMPONENT_MESH] = {sizeof(MeshComponent), 4, MeshComponent_IsValidErased, EXCLUDED_BY(ENTITY_COMPONENT_MATTER), 0, NULL},
+    [ENTITY_COMPONENT_MATTER] = {sizeof(MatterComponent), 4, MatterComponent_IsValidErased,
+                                 EXCLUDED_BY(ENTITY_COMPONENT_MESH) | EXCLUDED_BY(ENTITY_COMPONENT_SUBSTANCE), 0, NULL},
     [ENTITY_COMPONENT_MOTOR] = {sizeof(MotorComponent), 8, MotorComponent_IsValidErased, ENTITY_COMPONENT_NONE, 0, NULL},
     [ENTITY_COMPONENT_FLUID] = {sizeof(FluidComponent), 4, FluidComponent_IsValidErased, ENTITY_COMPONENT_NONE, 0, NULL},
     [ENTITY_COMPONENT_LABEL] = {sizeof(LabelComponent), 4, LabelComponent_IsValidErased, ENTITY_COMPONENT_NONE, 0, NULL},
+    [ENTITY_COMPONENT_SUBSTANCE] = {sizeof(Substance), 4, Substance_IsValidErased, EXCLUDED_BY(ENTITY_COMPONENT_MATTER), 0, NULL},
 };
 
 // Return whether a type is one of the real component types (not NONE and not out of range).
@@ -631,6 +635,19 @@ static inline void *Component_Get(EntityComponentType type, EntityId entity_id)
     return ComponentStore_Get(&registry.stores[type], entity_id);
 }
 
+// Whether the id already has a component of any type in the type's exclusion mask (ComponentTypeInfo.excluded_by).
+static bool ExcludedByAttached(const ComponentTypeInfo *info, EntityId entity_id)
+{
+    for (int other = 1; other <= ENTITY_COMPONENT_MAX; other++)
+    {
+        if ((info->excluded_by & EXCLUDED_BY(other)) && ComponentStore_Get(&registry.stores[other], entity_id))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Attach a copy of component data of a (valid) type to an active id: validity check, exclusion check, store, then the
 // type's lifecycle sync. Returns false if any step refuses (including a duplicate).
 static bool Component_Attach(EntityComponentType type, EntityId entity_id, const void *component)
@@ -638,8 +655,7 @@ static bool Component_Attach(EntityComponentType type, EntityId entity_id, const
     const ComponentTypeInfo *info = &k_component_types[type];
     if (!registry.is_initialised || !component || (info->is_valid && !info->is_valid(component)) ||
         !EntityRegistry_IsIdActive(entity_id) ||
-        (info->excluded_by != ENTITY_COMPONENT_NONE &&
-         ComponentStore_Get(&registry.stores[info->excluded_by], entity_id)) ||
+        ExcludedByAttached(info, entity_id) ||
         !ComponentStore_Attach(&registry.stores[type], entity_id, component))
     {
         return false;
@@ -711,7 +727,7 @@ DEFINE_COMPONENT_ACCESSORS(Health, HealthComponent, ENTITY_COMPONENT_HEALTH)
 DEFINE_COMPONENT_ACCESSORS(Sprite, SpriteComponent, ENTITY_COMPONENT_SPRITE)
 DEFINE_COMPONENT_ACCESSORS(Extrusion, ExtrusionComponent, ENTITY_COMPONENT_EXTRUSION)
 DEFINE_COMPONENT_ACCESSORS(Light, LightComponent, ENTITY_COMPONENT_LIGHT)
-DEFINE_COMPONENT_ACCESSORS(Material, MaterialComponent, ENTITY_COMPONENT_MATERIAL)
+DEFINE_COMPONENT_ACCESSORS(Textures, TexturesComponent, ENTITY_COMPONENT_TEXTURES)
 DEFINE_COMPONENT_ACCESSORS(Ambience, AmbienceComponent, ENTITY_COMPONENT_AMBIENCE)
 DEFINE_COMPONENT_ACCESSORS(Sun, SunComponent, ENTITY_COMPONENT_SUN)
 DEFINE_COMPONENT_ACCESSORS(Mesh, MeshComponent, ENTITY_COMPONENT_MESH)
@@ -719,6 +735,7 @@ DEFINE_COMPONENT_ACCESSORS(Matter, MatterComponent, ENTITY_COMPONENT_MATTER)
 DEFINE_COMPONENT_ACCESSORS(Motor, MotorComponent, ENTITY_COMPONENT_MOTOR)
 DEFINE_COMPONENT_ACCESSORS(Fluid, FluidComponent, ENTITY_COMPONENT_FLUID)
 DEFINE_COMPONENT_ACCESSORS(Label, LabelComponent, ENTITY_COMPONENT_LABEL)
+DEFINE_COMPONENT_ACCESSORS(Substance, Substance, ENTITY_COMPONENT_SUBSTANCE)
 DEFINE_COMPONENT_ACCESSORS(Damage, DamageComponent, ENTITY_COMPONENT_DAMAGE)
 DEFINE_COMPONENT_ACCESSORS(Projectile, ProjectileComponent, ENTITY_COMPONENT_PROJECTILE)
 DEFINE_COMPONENT_ACCESSORS(Launcher, LauncherComponent, ENTITY_COMPONENT_LAUNCHER)

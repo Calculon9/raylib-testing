@@ -10,7 +10,7 @@ Get-Process raylib-game -ErrorAction SilentlyContinue | Stop-Process
 powershell -File tools\run_matter_bench.ps1 -Config Release   # or -Config Debug
 ```
 - Logs: `build\bench_release_log.txt`, `build\bench_debug_log.txt`.
-- Pass: every line containing `check: ` reads `check: ok` (there are 14), and the Debug log contains
+- Pass: every line containing `check: ` reads `check: ok` (there are 15), and the Debug log contains
   `MATTER GRID: 0 self-check(s) failed`.
 - Count failures: `Select-String -Path build\bench_release_log.txt -Pattern 'check: (?!ok)'`.
 - The pile lines must keep their counts. Current values: 2D piles `12 bodies, 12 boxes, 16 contacts, 12 asleep,

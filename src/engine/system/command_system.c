@@ -12,8 +12,9 @@
 #include "world/world_growth.h"
 #include "input/drag_interaction.h"
 #include "persistence/scene_io.h"
-#include "persistence/scene_body_prefab.h" // SceneBodyPrefab_Spawn
-#include "entities/entity_catalogue.h"     // Catalogue_GetBody / Catalogue_FindId
+#include "world/world_spawn.h"             // WorldSpawn_Body2d / WorldSpawn_Prefab (CMD_CREATE_ENTITY, CMD_SPAWN_PREFAB)
+#include "persistence/scene_fragment.h"    // SceneFragment_PasteFromClipboard (CMD_PASTE_ENTITIES)
+#include "entities/entity_catalogue.h"     // Catalogue_FindId (CMD_SPAWN_PREFAB)
 #include "common/common.h"
 #include "system/ui_system.h"
 #include "system/ui/state_manager_system.h"
@@ -57,7 +58,8 @@ static bool EnqueueCommand(CommandType type, const void *payload, size_t payload
     case CMD_SET_VOLUME_CELL:
     case CMD_REPARENT_WORLD:
     case CMD_MOVE_BODY3D:
-    case CMD_SPAWN_BODY_PREFAB:
+    case CMD_SPAWN_PREFAB:
+    case CMD_PASTE_ENTITIES:
         Undo_NoteEdit();
         break;
     default:
@@ -152,10 +154,10 @@ int CommandSystem_ResolveString(const char *cmd_string)
         return CMD_TOGGLE_ENTITY_CELLS;
     else if (!strcmp(cmd_string, "toggle-collisions"))
         return CMD_TOGGLE_COLLISIONS;
-    // Tool-toolbar actions
-    else if (!strcmp(cmd_string, "tool-nudge"))
     else if (!strcmp(cmd_string, "toggle-object-names"))
         return CMD_TOGGLE_ENTITY_NAMES;
+    // Tool-toolbar actions
+    else if (!strcmp(cmd_string, "tool-nudge"))
         return CMD_TOOL_NUDGE;
     else if (!strcmp(cmd_string, "tool-cell-paint"))
         return CMD_TOOL_CELL_PAINT;
@@ -184,14 +186,14 @@ int CommandSystem_ResolveString(const char *cmd_string)
 // Deferred Command Enqueue
 // ============================================================================
 
-bool EnqueueCreateBody2d(const EntityCreateParams *params)
+bool EnqueueCreateBody2d(EntityId world_id, const EntityCreateParams *params)
 {
     if (!params)
     {
         return false;
     }
-
-    return EnqueueCommandWithQueueLog(CMD_CREATE_ENTITY, params, sizeof(*params), "CMD_CREATE_ENTITY");
+    CreateBodyCommand payload = {.world_id = world_id, .params = *params};
+    return EnqueueCommandWithQueueLog(CMD_CREATE_ENTITY, &payload, sizeof(payload), "CMD_CREATE_ENTITY");
 }
 
 bool EnqueueDeleteEntity(EntityId entity_id)
@@ -387,9 +389,9 @@ bool CommandSystem_ResolveToggleOverlay(CommandType type, int *out_overlay_id)
     case CMD_TOGGLE_ENTITY_AABB:          overlay_id = DEBUG_ENTITY_AABB; break;
     case CMD_TOGGLE_ENTITY_CELLS:         overlay_id = DEBUG_ENTITY_CELLS; break;
     case CMD_TOGGLE_COLLISIONS:           overlay_id = DEBUG_COLLISIONS; break;
+    case CMD_TOGGLE_ENTITY_NAMES:         overlay_id = DEBUG_ENTITY_NAMES; break;
     default:
         return false; // not a toggle command
-    case CMD_TOGGLE_ENTITY_NAMES:         overlay_id = DEBUG_ENTITY_NAMES; break;
     }
 
     if (out_overlay_id)
@@ -484,7 +486,7 @@ void ExecuteCommand(CommandType type, const void *data)
         switch (type)
         {
         case CMD_CREATE_ENTITY:
-            if (data) cmd.data.create_entity = *(const EntityCreateParams *)data;
+            if (data) cmd.data.create_entity = *(const CreateBodyCommand *)data;
             break;
         case CMD_DELETE_ENTITY:
             if (data) cmd.data.delete_entity = *(const EntityId *)data;
@@ -514,18 +516,29 @@ void ExecuteCommand(CommandType type, const void *data)
 // Command executors (one per command; dispatched by ExecuteCommandInternal)
 // ============================================================================
 
-// Spawn an entity into the root world and select it. This holds over a 3D world too: an entity enters one by being
-// moved into it (CMD_MOVE_ENTITY), which makes it a 3D body.
+// Select a body the editor just made, or show why none was made (world/world_spawn.h gives the reason).
+static void FinishSpawn(EntityId spawned_id, const char *reason, const char *command_name)
+{
+    if (spawned_id == INVALID_ENTITY_ID)
+    {
+        SceneIO_SetStatus(reason ? reason : "Nothing was created");
+        LOG_INFO("%s refused: %s\n", command_name, reason ? reason : "nothing was created");
+        return;
+    }
+    UIState_SetSelectedEntityById(spawned_id); // Also selects a 3D body
+    LOG_INFO("Processed %s -> spawned id=%d\n", command_name, spawned_id);
+}
+// Make a 2D body from create params in its 2D world (the root world when the id names none) and select it.
 static void Exec_CreateEntity(const Command *c)
 {
-    EntityId spawned_id = EntityFactory_Spawn(&G_Universe.root_world,
-                                              &c->data.create_entity,
-                                              G_Universe.root_world.base.grid_space.object.id);
-    if (spawned_id != INVALID_ENTITY_ID)
+    const CreateBodyCommand *create = &c->data.create_entity;
+    World *world = Universe_GetWorldById(&G_Universe, create->world_id);
+    if (!world)
     {
-        UIState_SetSelectedEntityById(spawned_id);
-        LOG_INFO("Processed CMD_CREATE_ENTITY -> spawned id=%d\n", spawned_id);
+        world = &G_Universe.root_world.base;
     }
+    const char *reason = NULL;
+    FinishSpawn(WorldSpawn_Body2d(world, &create->params, &reason), reason, "CMD_CREATE_ENTITY");
 }
 
 
@@ -547,27 +560,43 @@ static void Exec_MoveBody3d(const Command *c)
     Body3d_Wake(body);
 }
 
-// Stand a catalogue body prefab on the floor of a 3D world and select the new body. Dropped (logged) when the world is not
-// 3D, the prefab is no longer in the catalogue or it could not be placed.
-static void Exec_SpawnBodyPrefab(const Command *c)
+// Make a catalogue prefab in the world at the point and select it. Refused (with a status line) when the world is gone, the
+// prefab is made for the other kind of world or is no longer in the catalogue, or there is no room.
+static void Exec_SpawnPrefab(const Command *c)
 {
-    const SpawnBodyPrefabCommand *spawn = &c->data.spawn_body_prefab;
-    World3d *world = Universe_GetWorld3dById(&G_Universe, spawn->world_id);
-    const cJSON *record = Catalogue_GetBody(Catalogue_FindId(spawn->prefab_id));
-    if (!world || !record)
+    const SpawnPrefabCommand *spawn = &c->data.spawn_prefab;
+    World *world = Universe_GetWorldById(&G_Universe, spawn->world_id);
+    const char *reason = world ? NULL : "That world no longer exists";
+    const EntityId id =
+        world ? WorldSpawn_Prefab(world, Catalogue_FindId(spawn->prefab_id), spawn->point, &reason) : INVALID_ENTITY_ID;
+    FinishSpawn(id, reason, "CMD_SPAWN_PREFAB");
+}
+#define PASTE_SELECT_MAX 256 // Most pasted bodies selected afterwards (more are still pasted)
+// Paste the clipboard's copied bodies into a world and select the new ones. Dropped (with a status line) when the world is
+// gone, the clipboard holds no copy or nothing in it fits the world's kind (2D entities for a 2D world, 3D bodies for a 3D one).
+static void Exec_PasteEntities(const Command *c)
+{
+    const PasteEntitiesCommand *paste = &c->data.paste_entities;
+    World *world = Universe_GetWorldById(&G_Universe, paste->world_id);
+    EntityId pasted_ids[PASTE_SELECT_MAX];
+    const int pasted = world ? SceneFragment_PasteFromClipboard(world, paste->anchor, pasted_ids, PASTE_SELECT_MAX) : 0;
+    if (pasted <= 0)
     {
-        LOG_WARN("CMD_SPAWN_BODY_PREFAB dropped: world %d is not a 3D world, or '%s' is not a body prefab.\n",
-                 spawn->world_id, spawn->prefab_id);
+        SceneIO_SetStatus("Nothing to paste here");
+        LOG_WARN("CMD_PASTE_ENTITIES dropped: world %d is gone, or the clipboard holds no copy that fits it.\n", paste->world_id);
         return;
     }
-    EntityId id = SceneBodyPrefab_Spawn(world, record, spawn->floor_point);
-    if (id == INVALID_ENTITY_ID)
+    // The pasted bodies become the selection (the first sets the primary, the rest join it), ready to move or delete.
+    const int selected = pasted < PASTE_SELECT_MAX ? pasted : PASTE_SELECT_MAX;
+    UIState_SetSelectedEntityById(pasted_ids[0]);
+    for (int i = 1; i < selected; i++)
     {
-        LOG_WARN("CMD_SPAWN_BODY_PREFAB dropped: '%s' could not be placed in world %d.\n", spawn->prefab_id,
-                 spawn->world_id);
-        return;
+        SelectionSet_Add((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = pasted_ids[i]});
     }
-    UIState_SetSelectedEntityById(id);
+    UIState_SyncPrimaryFieldsFromSet();
+    char status[48];
+    snprintf(status, sizeof status, pasted == 1 ? "Pasted %d body" : "Pasted %d bodies", pasted);
+    SceneIO_SetStatus(status);
 }
 // Delete an entity from whichever world owns it, dropping it from the selection.
 static void Exec_DeleteEntity(const Command *c)
@@ -968,12 +997,14 @@ static const void *AttachPayload(const EntityComponent *component)
     case ENTITY_COMPONENT_SPRITE:
     case ENTITY_COMPONENT_EXTRUSION:
     case ENTITY_COMPONENT_LIGHT:
-    case ENTITY_COMPONENT_MATERIAL:
+    case ENTITY_COMPONENT_TEXTURES:
     case ENTITY_COMPONENT_AMBIENCE:
     case ENTITY_COMPONENT_SUN:
     case ENTITY_COMPONENT_MESH:
     case ENTITY_COMPONENT_MOTOR:
     case ENTITY_COMPONENT_FLUID:
+    case ENTITY_COMPONENT_LABEL:
+    case ENTITY_COMPONENT_SUBSTANCE:
         return &component->data;
     default:
         return NULL;
@@ -1003,7 +1034,6 @@ static void Exec_RemoveComponent(const Command *c)
     }
 }
 
-    case ENTITY_COMPONENT_LABEL:
 /**
  * Internal: Execute a Command struct by dispatching to its executor.
  * Shared by both immediate dispatch (ExecuteCommand) and deferred queue (ProcessCommandQueue).
@@ -1018,7 +1048,8 @@ static void ExecuteCommandInternal(Command *c)
     case CMD_CREATE_ENTITY:    Exec_CreateEntity(c); break;
     case CMD_DELETE_ENTITY:    Exec_DeleteEntity(c); break;
     case CMD_MOVE_BODY3D:      Exec_MoveBody3d(c); break;
-    case CMD_SPAWN_BODY_PREFAB: Exec_SpawnBodyPrefab(c); break;
+    case CMD_SPAWN_PREFAB: Exec_SpawnPrefab(c); break;
+    case CMD_PASTE_ENTITIES:   Exec_PasteEntities(c); break;
     case CMD_ADD_CELL:
     case CMD_DELETE_CELL:      Exec_CellPresence(c); break;
     case CMD_SET_VOLUME_CELL:  Exec_VolumeCell(c); break;
@@ -1061,14 +1092,24 @@ bool EnqueueMoveBody3d(const MoveBody3dCommand *move)
     }
     return EnqueueCommandWithQueueLog(CMD_MOVE_BODY3D, move, sizeof(*move), "CMD_MOVE_BODY3D");
 }
+// Enqueue pasting the clipboard's copied bodies into a world (validated at drain time).
+bool EnqueuePasteEntities(EntityId world_id, Vector2d anchor)
+{
+    if (world_id == INVALID_ENTITY_ID)
+    {
+        return false;
+    }
+    PasteEntitiesCommand payload = {.world_id = world_id, .anchor = anchor};
+    return EnqueueCommandWithQueueLog(CMD_PASTE_ENTITIES, &payload, sizeof(payload), "CMD_PASTE_ENTITIES");
+}
 // Enqueue standing a catalogue body prefab on a 3D world's floor (validated at drain time).
-bool EnqueueSpawnBodyPrefab(EntityId world_id, const char *prefab_id, Vector2d floor_point)
+bool EnqueueSpawnPrefab(EntityId world_id, const char *prefab_id, Vector2d point)
 {
     if (world_id == INVALID_ENTITY_ID || !prefab_id || prefab_id[0] == '\0')
     {
         return false;
     }
-    SpawnBodyPrefabCommand payload = {.world_id = world_id, .floor_point = floor_point};
+    SpawnPrefabCommand payload = {.world_id = world_id, .point = point};
     snprintf(payload.prefab_id, sizeof payload.prefab_id, "%s", prefab_id);
-    return EnqueueCommandWithQueueLog(CMD_SPAWN_BODY_PREFAB, &payload, sizeof(payload), "CMD_SPAWN_BODY_PREFAB");
+    return EnqueueCommandWithQueueLog(CMD_SPAWN_PREFAB, &payload, sizeof(payload), "CMD_SPAWN_PREFAB");
 }

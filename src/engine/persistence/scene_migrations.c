@@ -429,7 +429,7 @@ static const char *const s_root_keys[] = {"schema_version", "meta", "camera", "w
 static const char *const s_world_keys[] = {"sid",       "kind",   "engine",     "parent",     "gravity",    "flags",
                                            "mode",      "fill",   "line",       "frame",      "grid",
                                            "container", "cells",  "entities",   "sleep_pairs", "noted_gone",
-                                           "height_gravity", "style", "components", "bodies" /* a 3D world's */,
+                                           "height_gravity", "style", "entry", "components", "bodies" /* a 3D world's */,
                                            "z_origin", "z_scale" /* a 3D world's vertical placement */,
                                            "gravity_x" /* a 3D world's sideways gravity */, "volume" /* a 3D world's own cells above the floor */,
                                            "spills" /* a 3D world's spilt liquid */,

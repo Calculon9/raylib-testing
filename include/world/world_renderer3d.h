@@ -11,7 +11,7 @@
 // view), and each entity is its footprint at its height: an extruded entity a solid (walls from its profile's rings
 // and a roof), any other a flat face. Lighting is the world's own (sun, ambient, point lights per pixel); emissive
 // bodies are unlit. Outlines and grid lines are window-pixel lines, depth-tested (Gfx3d_DrawLine). Surfaces are painted
-// by the entity's MATERIAL as in the 2D view (the same slots and texture coordinates: WorldRenderer_* and
+// by the entity's TEXTURES as in the 2D view (the same slots and texture coordinates: WorldRenderer_* and
 // ExtrusionTexCoords_*), and cells by their tile's colour or texture. A sprite with a texture replaces the body: flat on the ground
 // turned with the body, or upright as a billboard facing along the view. The universe grid and axes lie under everything
 // (drawn first, without writing depth, so the worlds paint over them as in the 2D view), on the root world's floor.

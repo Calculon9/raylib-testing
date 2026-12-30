@@ -101,6 +101,9 @@ void SceneIO_FreeMemorySave(SceneMemorySave *save);
 int SceneSid_Of(const SceneWriteCtx *ctx, EntityId id);
 // Full table entry for an id (NULL when not saved).
 const SceneSidEntry *SceneSid_Find(const SceneWriteCtx *ctx, EntityId id);
+// Add one id to the table (`sid` from 1; `entity` is NULL for a world or a 3D body). False when the id is invalid or its
+// slot is out of range.
+bool SceneSid_Add(SceneWriteCtx *ctx, EntityId id, int sid, int world_sid, const Body2d *entity);
 
 //----------------------------------------------------------------------------------
 // Codecs
@@ -210,7 +213,7 @@ typedef struct SceneComponentSet
     unsigned present;                              // Bit (1 << EntityComponentType) per parsed component.
     EntityComponent items[ENTITY_COMPONENT_MAX + 1];
     SpriteComponentParams sprite_params;           // Texture path and placement; the sprite component holds only a handle.
-    MaterialComponentParams material_params;       // Slot texture paths and settings; the component holds only handles.
+    TexturesComponentParams textures_params;       // Slot texture paths and settings; the component holds only handles.
     MeshComponentParams mesh_params;               // Mesh path and placement; the mesh component holds only a handle.
     MatterComponentParams matter_params;           // Matter grid shape and cells; the component holds only a handle.
 } SceneComponentSet;
@@ -269,5 +272,11 @@ void SceneWorldCodec_ApplyRoot(SceneLoadCtx *ctx, const cJSON *world_json, World
 void SceneBody3dCodec_Write(SceneWriteCtx *ctx, World3d *world);
 bool SceneBody3dCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, int world_sid, bool is_3d);
 void SceneBody3dCodec_Build(SceneLoadCtx *ctx, World3d *world, const cJSON *world_json);
+// Write one 3D body as a single JSON object (the record a world's "bodies" array holds), with `sid` as its saved id.
+void SceneBody3dCodec_WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid);
+// Make a COPY of the body described by `record` (a body object as written above) in `world` under the pre-allocated `id`:
+// moved by `shift`, awake and at rest, with its components attached (references remap through ctx as in a load). The id
+// is released and false returned when the record is malformed or the body could not be placed.
+bool SceneBody3dCodec_BuildCopy(SceneLoadCtx *ctx, World3d *world, const cJSON *record, EntityId id, Vector3d shift);
 
 #endif

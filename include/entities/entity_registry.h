@@ -123,7 +123,7 @@ void EntityLifecycle_ApplyDetachedComponent(Body2d *entity, EntityComponentType 
 //   bool  EntityRegistry_Remove<Name>(EntityId)                 Remove it (running the type's detach hook). False if
 //                                                               none was attached.
 // Component lifecycle: Rotor, Gear, Portal and Health also sync the owning entity's flags (EntityLifecycle_*; a 3D
-// body takes Portal and Health through World3d_Apply*Component). Mesh and Matter exclude one another on a body. A
+// body takes Portal and Health through World3d_Apply*Component). Mesh and Matter exclude one another on a body, and so do Substance and Matter (a matter body's palette holds its substances). A
 // Matter removal does not free its grid: the caller releases it, or the grid store's collection does. Ambience and Sun
 // belong to a world's id, Mesh and Matter to a 3D body's (see EntityComponent_AppliesTo).
 #define ENTITY_REGISTRY_DECLARE_ACCESSORS(Name, Type)                          \
@@ -139,13 +139,14 @@ ENTITY_REGISTRY_DECLARE_ACCESSORS(Health, HealthComponent)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Sprite, SpriteComponent)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Extrusion, ExtrusionComponent)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Light, LightComponent)
-ENTITY_REGISTRY_DECLARE_ACCESSORS(Material, MaterialComponent)
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Textures, TexturesComponent)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Ambience, AmbienceComponent)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Sun, SunComponent)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Mesh, MeshComponent)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Matter, MatterComponent)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Fluid, FluidComponent) // A container's contents (FluidSystem_UpdateWorld3d)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Label, LabelComponent) // A body's name
+ENTITY_REGISTRY_DECLARE_ACCESSORS(Substance, Substance) // What a body is made of (a matter body's palette holds its own)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Motor, MotorComponent) // A 2D body's target angular velocity and torque limit (MotorSystem_Update)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Damage, DamageComponent)
 ENTITY_REGISTRY_DECLARE_ACCESSORS(Projectile, ProjectileComponent)

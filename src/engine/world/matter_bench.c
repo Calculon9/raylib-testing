@@ -615,14 +615,14 @@ static bool MakeHostWorld(World3d *host)
 {
     MemorySet(host, 0, sizeof *host);
     host->base.height_gravity = 9.8f;
-    host->base.grid_space.object.friction = 0.6f; // The floor's material
+    host->base.grid_space.object.friction = 0.6f; // The floor's friction and restitution
     host->base.grid_space.object.restitution = 0.1f;
     return World3d_InitEngine(host);
 }
 
 // The settings every body of the physics checks shares: restitution 0.1, friction 0.6, the default flags without the
 // WALL role in the mask (the host world has no walls).
-static void SetCheckMaterial(Body3dParams *params)
+static void SetCheckContactSettings(Body3dParams *params)
 {
     params->restitution = 0.1f;
     params->friction = 0.6f;
@@ -656,7 +656,7 @@ static bool AddMatterBody(World3d *host, MatterGridId grid_id, Vector3d at, Quat
         params.mass_centre = cells.centre;
         params.mass_inertia = cells.inertia;
     }
-    SetCheckMaterial(&params);
+    SetCheckContactSettings(&params);
     Body3d made;
     if (params.piece_count == 0 || !Body3d_MakeInPlace(&params, &made))
     {
@@ -683,7 +683,7 @@ static void AddPlainBody(World3d *host, Body3dShape shape, Vector3d size, Vector
     params.position = at;
     params.orientation = IDENTITY_QUATERNION;
     params.mass = 1.0f;
-    SetCheckMaterial(&params);
+    SetCheckContactSettings(&params);
     Body3d made;
     if (Body3d_Make(&params, &made))
     {
@@ -893,7 +893,7 @@ static EntityId AddNamedBox(World3d *host, Vector3d half, Vector3d at, float mas
 {
     Body3dParams params = {.shape = BODY3D_SHAPE_BOX, .half_extents = half, .position = at,
                            .orientation = IDENTITY_QUATERNION, .mass = mass};
-    SetCheckMaterial(&params);
+    SetCheckContactSettings(&params);
     Body3d made;
     const EntityId id = EntityRegistry_AllocateId();
     if (id == INVALID_ENTITY_ID || !Body3d_Make(&params, &made) || (health && !EntityRegistry_AttachHealth(id, health)))
@@ -1029,6 +1029,53 @@ static void CheckVolumeBreak(void)
     World3d_Destroy(&host);
 }
 
+// Correctness check of the SUBSTANCE component (entities/substance.h) next to matter: it attaches to a body; an invalid
+// substance is refused; it and MATTER refuse each other (a matter body's palette holds its substances); a conversion seeds
+// material 1 from it, keeping the mass's density; and a grid's dominant material is the one most cells hold. Logs ok or FAILED.
+static void CheckSubstanceComponent(void)
+{
+    Substance steel = Substance_Default();
+    steel.hardness = 5000.0f;
+    steel.grip = 0.5f;
+    Substance bad = steel;
+    bad.density = 0.0f;
+    const EntityId plain = EntityRegistry_AllocateId();
+    const EntityId id = EntityRegistry_AllocateId();
+    const bool refused_bad = plain != INVALID_ENTITY_ID && !EntityRegistry_AttachSubstance(plain, &bad);
+    const bool attached = id != INVALID_ENTITY_ID && EntityRegistry_AttachSubstance(id, &steel);
+    // A 2 x 2 x 2 grid of 0.1 cells: five cells of material 1, three of material 2.
+    const MatterGridId grid_id = MatterGrid_Create(2, 2, 2, 0.1f, ZERO_VECTOR_3D);
+    MatterGrid *grid = MatterGrid_Get(grid_id);
+    for (int i = 0; grid && i < 8; i++)
+    {
+        MatterGrid_SetMaterial(grid, i & 1, (i >> 1) & 1, i >> 2, (i < 5) ? 1 : 2);
+    }
+    const bool dominant_first = grid && MatterGrid_DominantMaterial(grid) == 1;
+    MatterGrid_SetMaterial(grid, 0, 0, 0, 2); // Four and four: the tie goes to the lower number
+    const bool tie_low = grid && MatterGrid_DominantMaterial(grid) == 1;
+    MatterGrid_SetMaterial(grid, 1, 0, 0, 2); // Three and five
+    const bool dominant_second = grid && MatterGrid_DominantMaterial(grid) == 2;
+    // Seeded: a mass of 8 over eight 0.1 cells (0.008 volume) is density 1000; hardness and grip are the SUBSTANCE's.
+    const MatterComponent matter = grid ? MatterComponent_ForGrid(grid_id, grid, 8.0f, &steel) : (MatterComponent){0};
+    const Substance *seeded = &matter.palette.entries[0];
+    const bool seeds = grid && seeded->hardness == steel.hardness && seeded->grip == steel.grip &&
+                       fabsf(seeded->density - 1000.0f) < 0.5f;
+    const bool matter_refused = attached && grid && !EntityRegistry_AttachMatter(id, &matter);
+    const bool removed = attached && EntityRegistry_RemoveSubstance(id);
+    const bool matter_attached = removed && grid && EntityRegistry_AttachMatter(id, &matter);
+    const bool substance_refused = matter_attached && !EntityRegistry_AttachSubstance(id, &steel);
+    const bool ok = refused_bad && attached && dominant_first && tie_low && dominant_second && seeds && matter_refused &&
+                    matter_attached && substance_refused;
+    BenchPrint("MATTER BENCH: substance check: %s (invalid refused %d; attached %d; dominant %d / tie %d / second %d; seeded %d; "
+               "refused beside matter %d and matter beside it %d)\n",
+               ok ? "ok" : "FAILED", refused_bad, attached, dominant_first, tie_low, dominant_second, seeds, matter_refused,
+               substance_refused);
+    EntityRegistry_RemoveMatter(id);
+    EntityRegistry_RemoveSubstance(id);
+    MatterGrid_Release(grid_id);
+    EntityRegistry_ReleaseId(id);
+    EntityRegistry_ReleaseId(plain);
+}
 // One 2D box of half size 0.12 at `at` against the matter entity `matter` through the 2D narrow phase
 // (World2d_CheckCollisionSat, which collides a matter entity by its cells).
 static CollisionResult_SAT TouchMatter2d(Body2d *matter, Vector2d at)
@@ -1174,7 +1221,7 @@ static void TimePile(bool ragged)
         params.position = at;
         params.orientation = turn;
         params.mass = 10.0f;
-        SetCheckMaterial(&params);
+        SetCheckContactSettings(&params);
         Body3d body;
         if (Body3d_MakeInPlace(&params, &body))
         {
@@ -1399,6 +1446,7 @@ bool MatterBench_RunIfRequested(void)
     CheckLeak();
     CheckBuoyancy();
     CheckVolumeBreak();
+    CheckSubstanceComponent();
     CheckCellCollision2d();
     TimePile(true);
     TimePile(false);

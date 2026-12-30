@@ -14,7 +14,7 @@
 
 // World lifecycle internals
 // Initialise the kind-neutral part of a new world of `kind` (grid, id, registry entry, ancestry, flags, container
-// material). `parent_world_id` is the hosting world (INVALID_ENTITY_ID or the root id for a root-level world); the root
+// friction and restitution). `parent_world_id` is the hosting world (INVALID_ENTITY_ID or the root id for a root-level world); the root
 // world itself always keeps INVALID_ENTITY_ID as its parent. Called by World2d_Create and World3d_Create.
 bool World_InitCommon(World *out_world, WorldKind kind, GridSpace2d space_obj, float gravity, struct Universe *universe,
                       EntityId parent_world_id);

@@ -61,11 +61,20 @@ void InitEntityCatalogue(void)
             continue;
         }
 
-        // Derive the id from the file stem (e.g. gear_0.json -> "gear_0"), written straight into
+        // Derive the id from the file stem (e.g. 2d_gear.json -> "2d_gear"), written straight into
         // the fixed buffer so the entry retains no pointer into the owned path list. The stem
         // equals the authored prefab_id in the existing files; the loader does not return the
         // JSON id.
         FS_FileStem(files.paths[i], entry.prefab_id, sizeof(entry.prefab_id));
+        // The prefix must name what the file holds: a body record is a 3D prefab, anything else a 2D one.
+        const char *prefix = Catalogue_PrefixOf(entry.body ? WORLD_KIND_3D : WORLD_KIND_2D);
+        if (strncmp(entry.prefab_id, prefix, strlen(prefix)) != 0)
+        {
+            LOG_ERROR("InitEntityCatalogue: '%s' holds a %s but its name does not start with '%s'; skipping\n",
+                      files.paths[i], entry.body ? "3D body record" : "2D entity", prefix);
+            cJSON_Delete(entry.body);
+            continue;
+        }
 
         LArray_Push(&g_catalogue, &entry);
     }
@@ -157,8 +166,8 @@ bool Catalogue_MakePrefabId(const char *typed, bool is_body, char *out, size_t o
         return false;
     }
     out[0] = '\0';
-    const char *prefix = is_body ? "3d_" : "2d_";
-    const size_t prefix_length = 3;
+    const char *prefix = Catalogue_PrefixOf(is_body ? WORLD_KIND_3D : WORLD_KIND_2D);
+    const size_t prefix_length = strlen(prefix);
     // Clean the name into a local buffer first: lower-case, spaces to '_', other characters dropped.
     char name[CATALOGUE_PREFAB_ID_MAX];
     size_t length = 0;
@@ -189,6 +198,16 @@ bool Catalogue_MakePrefabId(const char *typed, bool is_body, char *out, size_t o
     const size_t capacity = out_size < CATALOGUE_PREFAB_ID_MAX ? out_size : CATALOGUE_PREFAB_ID_MAX;
     const int written = snprintf(out, capacity, "%s%s", prefix, base);
     return written > 0 && (size_t)written < capacity;
+}
+// The kind of world entry i is made for (a body record is a 3D body; an out-of-range i reads as 2D).
+WorldKind Catalogue_GetWorldKind(int i)
+{
+    return Catalogue_GetBody(i) ? WORLD_KIND_3D : WORLD_KIND_2D;
+}
+// The id prefix of the prefabs made for a kind of world.
+const char *Catalogue_PrefixOf(WorldKind kind)
+{
+    return kind == WORLD_KIND_3D ? "3d_" : "2d_";
 }
 // Index of the entry with this prefab id, or -1.
 int Catalogue_FindId(const char *prefab_id)

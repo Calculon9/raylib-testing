@@ -104,6 +104,10 @@ bool ComponentCards_BuildDefault(EntityComponentType type, EntityComponent *out)
         }
         break;
     }
+    case ENTITY_COMPONENT_SUBSTANCE:
+        // The default substance (density 1, hardness 2000, ...), typed over on the card.
+        comp.data.substance = Substance_Default();
+        break;
     case ENTITY_COMPONENT_LABEL:
         // A placeholder name, typed over on the card.
         if (!LabelComponent_Initialise(&comp.data.label, LABEL_DEFAULT_TEXT))
@@ -196,12 +200,12 @@ bool ComponentCards_BuildDefault(EntityComponentType type, EntityComponent *out)
         }
         break;
     }
-    case ENTITY_COMPONENT_MATERIAL:
+    case ENTITY_COMPONENT_TEXTURES:
     {
         // One blank slot covering TOP and ALL WALLS, so entering a texture textures the whole entity.
-        MaterialComponentParams material_params = {.slot_count = 1};
-        material_params.slots[0] = MaterialSlot_DefaultParams();
-        if (!MaterialComponent_Initialise(&comp.data.material, &material_params, NULL))
+        TexturesComponentParams textures_params = {.slot_count = 1};
+        textures_params.slots[0] = TexturesSlot_DefaultParams();
+        if (!TexturesComponent_Initialise(&comp.data.textures, &textures_params, NULL))
         {
             return false;
         }
@@ -250,6 +254,7 @@ const char *ComponentCards_TypeName(EntityComponentType type)
     case ENTITY_COMPONENT_MOTOR: return "MOTOR";
     case ENTITY_COMPONENT_FLUID: return "FLUID";
     case ENTITY_COMPONENT_LABEL: return "LABEL";
+    case ENTITY_COMPONENT_SUBSTANCE: return "SUBSTANCE";
     case ENTITY_COMPONENT_HEALTH: return "HEALTH";
     case ENTITY_COMPONENT_DAMAGE: return "DAMAGE";
     case ENTITY_COMPONENT_PROJECTILE: return "PROJECTILE";
@@ -257,7 +262,7 @@ const char *ComponentCards_TypeName(EntityComponentType type)
     case ENTITY_COMPONENT_SPRITE: return "SPRITE";
     case ENTITY_COMPONENT_EXTRUSION: return "EXTRUSION";
     case ENTITY_COMPONENT_LIGHT: return "LIGHT";
-    case ENTITY_COMPONENT_MATERIAL: return "MATERIAL";
+    case ENTITY_COMPONENT_TEXTURES: return "TEXTURES";
     case ENTITY_COMPONENT_AMBIENCE: return "AMBIENCE";
     case ENTITY_COMPONENT_SUN: return "SUN";
     case ENTITY_COMPONENT_MESH: return "MESH";

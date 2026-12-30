@@ -39,6 +39,8 @@
 #include "world/tile_catalogue.h" // DisposeTileCatalogue (data-driven tile palette)
 #include "entities/health.h"
 #include "persistence/scene_io.h" // SceneIO_Service, SceneIO_RequestSave (Ctrl+S)
+#include "persistence/scene_fragment.h" // SceneFragment_CopyToClipboard (Ctrl+C)
+#include "memory/cmemory.h"       // TryAllocateBytes (the copied selection's ids)
 #include "editor/undo.h"          // Undo and redo (Ctrl+Z / Ctrl+Y), their service point and edit hooks
 #include "system/player_system.h" // Play mode (Ctrl+P)
 #include "editor/transform_gizmo.h"   // L: the transform tool's world / local axes
@@ -1001,6 +1003,18 @@ EntityId WorldSystem_ResolveDropWorld(Vector2d pixel)
     return destination_world_id;
 }
 
+// Entry rules for a drag across worlds (see systems.h).
+bool WorldSystem_DropAllowed(EntityId source_world_id, EntityId destination_world_id)
+{
+    const char *reason = NULL;
+    if (World_AllowsMoveBetween(Universe_GetWorldById(&G_Universe, source_world_id),
+                                Universe_GetWorldById(&G_Universe, destination_world_id), &reason))
+    {
+        return true;
+    }
+    SceneIO_SetStatus(reason);
+    return false;
+}
 // Process pointer drag updates for a captured world entity.
 static void HandleCapturedEntityDrag(DragInteractionState *game_drag_ctx)
 {
@@ -1042,7 +1056,7 @@ static void HandleCapturedEntityDrag(DragInteractionState *game_drag_ctx)
             HandleIntraWorldEntityDrag(dragged, source_world, game_drag_ctx);
         }
     }
-    else
+    else if (WorldSystem_DropAllowed(source_world_id, destination_world_id)) // Else it waits at its last place
     {
         // DOCUMENTED LIMITATION: cross-world multi-move is out of scope. When the dragged entity
         // crosses into a different world only IT is transferred (existing single-entity path);
@@ -1207,6 +1221,62 @@ static void AddMarqueeBodies3d(const World *world, Vector2d pixel_low, Vector2d 
     }
 }
 
+// Whether the marquee ENCLOSES world `w` (its bounds, or on screen the outline a raised world is drawn with, lie wholly
+// inside it), and through *out_overlaps whether it merely overlaps it. `uni_rect` is the marquee in universe space,
+// `pixel_low` / `pixel_high` the marquee as drawn. A world without valid bounds is neither.
+static bool MarqueeEnclosesWorld(const World *w, Matrix2x2 uni_rect, Vector2d pixel_low, Vector2d pixel_high,
+                                 bool *out_overlaps)
+{
+    bool encloses = false;
+    bool overlaps = false;
+    if (w && w->bounds_valid)
+    {
+        const float floor_z = ResolveWorldFloorHeight(w, &G_Universe.camera);
+        if (floor_z != 0.0f)
+        {
+            // A raised world is hit where it is drawn: its outline on screen against the marquee in pixels.
+            Vector2d outline[4];
+            if (WorldFootprintPixels(w, floor_z, outline))
+            {
+                overlaps = QuadOverlapsRect(outline, pixel_low, pixel_high);
+                encloses = true;
+                for (int c = 0; c < 4; c++)
+                {
+                    encloses = encloses && outline[c].x >= pixel_low.x && outline[c].x <= pixel_high.x &&
+                               outline[c].y >= pixel_low.y && outline[c].y <= pixel_high.y;
+                }
+            }
+        }
+        else
+        {
+            overlaps = AABB2d_Overlaps(uni_rect, w->bounds);
+            encloses = AABB2d_Contains(uni_rect, w->bounds);
+        }
+    }
+    if (out_overlaps)
+    {
+        *out_overlaps = overlaps;
+    }
+    return encloses;
+}
+// Whether world `world_id`, or (with `include_self` false) only one of its ancestors, is in `enclosed` (the worlds a
+// marquee encloses whole). Walks the parent chain up to the root world.
+static bool HasEnclosingWorld(EntityId world_id, bool include_self, const EntityId *enclosed, int enclosed_count)
+{
+    EntityId id = include_self ? world_id : Universe_GetWorldParentId(&G_Universe, world_id);
+    while (id != INVALID_ENTITY_ID && !Universe_IsRootWorldId(&G_Universe, id))
+    {
+        for (int i = 0; i < enclosed_count; i++)
+        {
+            if (enclosed[i] == id)
+            {
+                return true;
+            }
+        }
+        id = Universe_GetWorldParentId(&G_Universe, id);
+    }
+    return false;
+}
 // Commit a marquee box selection into the central Stage 1 SelectionSet. The marquee is captured
 // in screen pixels; both corners are converted through the existing camera matrices to the
 // relevant world/universe frame (dual-space, mirroring Target_ResolveAtPoint / HandleCapturedEntityDrag).
@@ -1296,6 +1366,21 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
         }
     }
 
+    // The worlds the marquee encloses whole. Each stands for everything in it (a world's drag moves its bodies and nested
+    // worlds, its delete deletes them), so the marquee selects the OUTERMOST enclosed world and nothing inside it: its
+    // bodies and nested worlds are left out. A marquee over part of a world, or inside one, still selects the bodies it
+    // touches. A world's id is its stable id, so the list needs no array indices.
+    EntityId enclosed[UNIVERSE_MAX_WORLDS];
+    int enclosed_count = 0;
+    for (int i = 0; i < world_count && enclosed_count < UNIVERSE_MAX_WORLDS; i++)
+    {
+        const World *w = Universe_GetWorld(&G_Universe, i);
+        if (w && MarqueeEnclosesWorld(w, uni_rect, pixel_low, pixel_high, NULL))
+        {
+            enclosed[enclosed_count++] = w->grid_space.object.id;
+        }
+    }
+
     for (int i = 0; i < world_count; i++)
     {
         World *w = Universe_GetWorld(&G_Universe, i);
@@ -1303,56 +1388,37 @@ static void CommitMarqueeSelection(const DragInteractionState *ctx, bool additiv
         {
             continue;
         }
+        const EntityId world_id = w->grid_space.object.id;
+        // Inside an enclosed world (this one or an ancestor): its contents come with that world, so none is selected.
+        const bool inside_enclosed = HasEnclosingWorld(world_id, true, enclosed, enclosed_count);
         // The 3D bodies are tested wherever they are drawn, before any world filter below: a tall body stands above its
         // floor outline, a raised or tilted world's footprint is somewhere else on screen, and the "marquee wholly inside
         // a world" rule works on ground footprints, which say nothing about what is drawn under the marquee.
-        AddMarqueeBodies3d(w, pixel_low, pixel_high);
-        if (!w->bounds_valid)
+        if (!inside_enclosed)
         {
-            continue;
+            AddMarqueeBodies3d(w, pixel_low, pixel_high);
         }
-        // Whether the marquee ENCLOSES the world (its bounds, or on screen the outline a raised world is drawn with, lie
-        // wholly inside it) and whether it merely overlaps it.
-        bool encloses = false;
         bool overlaps = false;
-        const float floor_z = ResolveWorldFloorHeight(w, &G_Universe.camera);
-        if (floor_z != 0.0f)
-        {
-            // A raised world is hit where it is drawn: its outline on screen against the marquee in pixels.
-            Vector2d outline[4];
-            if (WorldFootprintPixels(w, floor_z, outline))
-            {
-                overlaps = QuadOverlapsRect(outline, pixel_low, pixel_high);
-                encloses = true;
-                for (int c = 0; c < 4; c++)
-                {
-                    encloses = encloses && outline[c].x >= pixel_low.x && outline[c].x <= pixel_high.x &&
-                               outline[c].y >= pixel_low.y && outline[c].y <= pixel_high.y;
-                }
-            }
-        }
-        else
-        {
-            overlaps = AABB2d_Overlaps(uni_rect, w->bounds);
-            encloses = AABB2d_Contains(uni_rect, w->bounds);
-        }
+        const bool encloses = MarqueeEnclosesWorld(w, uni_rect, pixel_low, pixel_high, &overlaps);
         if (!overlaps)
         {
             continue;
         }
         // A marquee wholly inside a world scans only that world's entities, unless it also encloses another world whole.
-        if (inner_id != INVALID_ENTITY_ID && w->grid_space.object.id != inner_id && !encloses)
+        if (inner_id != INVALID_ENTITY_ID && world_id != inner_id && !encloses)
         {
             continue;
         }
 
-        // A world is selected only when the marquee encloses it (as a box round any object selects the object): a marquee
-        // over part of a world, or wholly inside it, selects the objects it touches and not the world, so a group of
-        // objects can be boxed and deleted without taking its world with it. A click still selects a world. The world's
-        // entities below are scanned either way (by its stable id; the loop index is local to this scan).
-        if (encloses)
+        // A world is selected only when the marquee encloses it (as a box round any object selects the object), and only
+        // when no world round it is enclosed too (the outermost one stands for it).
+        if (encloses && !HasEnclosingWorld(world_id, false, enclosed, enclosed_count))
         {
-            SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_WORLD, .as.world_id = w->grid_space.object.id });
+            SelectionSet_Add((TargetRef){ .kind = TARGET_KIND_WORLD, .as.world_id = world_id });
+        }
+        if (inside_enclosed)
+        {
+            continue; // Its entities come with the enclosed world
         }
 
         // Convert the pixel corners into this world's local frame and test its entities there.
@@ -1396,6 +1462,71 @@ static InputRouteResult TryHandleMarqueeRelease(const InputFrame *input,
     return INPUT_ROUTE_HANDLED;
 }
 
+// The world a pixel belongs to, and the pixel's point in that world's own frame (see systems.h). Uses the shared
+// resolver's answer (the same decision selection makes): the world that owns the body the pixel hits (2D or 3D, at any
+// nesting depth), else the world the pick names (the root world when none). Clicks, paste, the spawn tool and the create
+// menu all place things by it.
+World *WorldSystem_ResolveWorldAtPixel(Vector2d pixel, Vector2d *out_local_point)
+{
+    PointerPick pick;
+    Target_PickWorldAtPixel(&G_Universe, ResolvePixelToWorldFrame(&G_Universe.root_world.base, pixel), pixel, &pick);
+    const TargetRef resolved = Target_ResolveAtPick(&G_Universe, pixel, &pick);
+    EntityId owner_id = pick.world_id;
+    if (resolved.kind == TARGET_KIND_ENTITY)
+    {
+        // A body hit names its own world (it may be an ancestor of the pick's world, drawn over it).
+        Universe_FindEntity(&G_Universe, resolved.as.entity, &owner_id);
+    }
+    World *owner = Universe_GetWorldById(&G_Universe, owner_id);
+    if (!owner)
+    {
+        owner_id = Universe_GetRootWorldId(&G_Universe);
+        owner = &G_Universe.root_world.base;
+    }
+    // The pick's local point is already in its own world's frame (and honours a raised 3D world); any other world
+    // takes the true affine inverse of the pixel.
+    *out_local_point = (owner_id == pick.world_id) ? pick.local_point : ResolvePixelToWorldFrame(owner, pixel);
+    return owner;
+}
+// Ctrl+C: copy the selected bodies (2D entities and 3D bodies) to the clipboard (persistence/scene_fragment.h).
+static void CopySelectionToClipboard(void)
+{
+    const int member_count = SelectionSet_Count();
+    EntityId *ids = (EntityId *)TryAllocateBytes(sizeof(EntityId) * (size_t)(member_count > 0 ? member_count : 1));
+    int id_count = 0;
+    for (int i = 0; ids && i < member_count; i++)
+    {
+        TargetRef ref;
+        if (SelectionSet_Get(i, &ref) && ref.kind == TARGET_KIND_ENTITY)
+        {
+            ids[id_count++] = ref.as.entity;
+        }
+    }
+    const int copied = SceneFragment_CopyToClipboard(ids, id_count);
+    Deallocate((void **)&ids, sizeof(EntityId) * (size_t)(member_count > 0 ? member_count : 1));
+    if (copied > 0)
+    {
+        char status[48];
+        snprintf(status, sizeof status, copied == 1 ? "Copied %d body" : "Copied %d bodies", copied);
+        SceneIO_SetStatus(status);
+    }
+    else
+    {
+        SceneIO_SetStatus("Nothing to copy: select a body first");
+    }
+}
+// Ctrl+V: queue pasting the clipboard's copy into the world under the pointer, its anchor at the pointer.
+static void PasteClipboardAtPointer(const InputFrame *input)
+{
+    if (!ViewportRegion_ContainsPixel(&game_viewport, input->pointer_position))
+    {
+        SceneIO_SetStatus("Move the pointer over the world to paste");
+        return;
+    }
+    Vector2d local_point;
+    World *world = WorldSystem_ResolveWorldAtPixel(input->pointer_position, &local_point);
+    EnqueuePasteEntities(world->grid_space.object.id, local_point);
+}
 // Route gameplay input for simulation, world-entity selection, dragging, and firing.
 InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult prior_result)
 {
@@ -1446,6 +1577,16 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
         {
             Undo_RequestRedo();
         }
+        // Ctrl+C copies the selected bodies; Ctrl+V pastes them under the pointer (same focus guard, so a text box
+        // keeps its own copy and paste).
+        else if (IsKeyPressed(KEY_C))
+        {
+            CopySelectionToClipboard();
+        }
+        else if (IsKeyPressed(KEY_V))
+        {
+            PasteClipboardAtPointer(input);
+        }
     }
 
     // Right Arrow advances every paused world through the normal simulation
@@ -1465,27 +1606,7 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
     // when none). The click point is then read in that world's own frame.
     if (prior_result == INPUT_ROUTE_IGNORED && cursor_in_game_viewport && input->left_down)
     {
-        PointerPick pick;
-        Target_PickWorldAtPixel(&G_Universe, ResolvePixelToWorldFrame(&G_Universe.root_world.base, click_pixel_coords),
-                                click_pixel_coords, &pick);
-        const TargetRef resolved = Target_ResolveAtPick(&G_Universe, click_pixel_coords, &pick);
-        EntityId owner_id = pick.world_id;
-        if (resolved.kind == TARGET_KIND_ENTITY)
-        {
-            // A body hit names its own world (it may be an ancestor of the pick's world, drawn over it).
-            Universe_FindEntity(&G_Universe, resolved.as.entity, &owner_id);
-        }
-        World *owner = Universe_GetWorldById(&G_Universe, owner_id);
-        if (!owner)
-        {
-            owner_id = Universe_GetRootWorldId(&G_Universe);
-            owner = &G_Universe.root_world.base;
-        }
-        active_world = owner;
-        // The pick's local point is already in its own world's frame (and honours a raised 3D world); any other world
-        // takes the true affine inverse of the pixel.
-        click_world_coords = (owner_id == pick.world_id) ? pick.local_point
-                                                          : ResolvePixelToWorldFrame(owner, click_pixel_coords);
+        active_world = WorldSystem_ResolveWorldAtPixel(click_pixel_coords, &click_world_coords);
     }
     DragInteractionState *game_drag_ctx = DragInteraction_GetContext(DRAG_CONTEXT_GAME);
 

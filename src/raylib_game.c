@@ -35,6 +35,7 @@
 #include "system/graphics_settings.h" // GraphicsSettings_* (settings.json: MSAA, VSync, FPS cap)
 #include "persistence/scene_io.h"     // SceneIO_RequestLoadLatest (reopen the last save at start-up)
 #include "world/matter_bench.h"       // MatterBench_FrameTestStep (the matter frame test, MATTER_FRAMETEST only)
+#include "world/mesh_cache.h"          // MeshCache_Shutdown (the retained meshes)
 #include "system/light_map.h"         // LightMap_Shutdown
 #include "system/bloom.h"             // Bloom_Apply / Bloom_Shutdown
 #include "system/custom_filter.h"     // CustomFilter_Apply / CustomFilter_Shutdown
@@ -316,6 +317,7 @@ int main(void)
     Bloom_Shutdown();
     CustomFilter_Shutdown();
     Gfx2d_ShutdownLitSolids();
+    MeshCache_Shutdown(); // The retained meshes' GPU buffers go before the window
     Gfx3d_Shutdown();
     UnloadFont(font);
 

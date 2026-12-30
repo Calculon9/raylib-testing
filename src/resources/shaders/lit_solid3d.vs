@@ -11,6 +11,7 @@ in vec4 vertexColor;
 in vec3 vertexNormal;   // Outward unit normal of the face
 
 uniform mat4 uTransform; // World-local to clip space
+uniform mat4 uModel = mat4(1.0); // A retained mesh's own space to world-local (rotation and translation); identity for the rest
 uniform float uDepthPull; // Clip depth (of 2) the surface is drawn nearer by: 0, or a hair for shadow marks on the ground
 
 out vec2 fragTexCoord;
@@ -22,9 +23,10 @@ void main()
 {
     fragTexCoord = vertexTexCoord;
     fragColor = vertexColor;
-    fragWorld = vertexPosition;
-    fragNormal = vertexNormal;
-    gl_Position = uTransform * vec4(vertexPosition, 1.0);
+    vec4 world = uModel * vec4(vertexPosition, 1.0); // A rigid placement, so the normal turns with its rotation part alone
+    fragWorld = world.xyz;
+    fragNormal = mat3(uModel) * vertexNormal;
+    gl_Position = uTransform * world;
     // The pull is in depth after the divide by w, so it is scaled by w here (the GPU divides it back out).
     gl_Position.z -= uDepthPull * gl_Position.w;
 }

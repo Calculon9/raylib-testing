@@ -8,7 +8,7 @@
 #include "system/texture_registry.h" // TextureId
 
 // Sprite component: a standalone image drawn in its own rectangle INSTEAD OF the entity's polygon (a character, a
-// prop, or a standing billboard under a tilted camera). Texturing the polygon itself is the MATERIAL component's job.
+// prop, or a standing billboard under a tilted camera). Texturing the polygon itself is the TEXTURES component's job.
 //
 // Stores ONLY a texture handle plus placement/tint data, so it is a flat POD with no heap or Texture2D inside: it is
 // trivially memcpy-safe and entity copy/spawn can never duplicate or double-free a GPU resource (the registry is the

@@ -28,7 +28,7 @@ bool World3d_Create(GridSpace2d space_obj, float gravity, Universe *universe, En
     const FrameTunnel tunnel = out_world->base.tunnel;
     MemorySet(out_world, 0, sizeof(*out_world));
     out_world->base.tunnel = tunnel;
-    // The kind-neutral part first: id, registry entry, ancestry, flags and the container material.
+    // The kind-neutral part first: id, registry entry, ancestry, flags and the container friction and restitution.
     if (!World_InitCommon(&out_world->base, WORLD_KIND_3D, space_obj, gravity, universe, parent_world_id))
     {
         return false;
@@ -61,7 +61,7 @@ bool World3d_InitEngine(World3d *world3d)
     // cubes settles to rest at K = 8 but still rocks at K = 4 (measured, tests/world3d_solver_test.c).
     world3d->config = ContactSolverConfig_Default();
     world3d->config.velocity_iterations = 8;
-    // The static world's material is the world's container material (its walls and solid cells in 2D).
+    // The static world's friction and restitution are the world's container's (its walls and solid cells in 2D).
     world3d->restitution = world3d->base.grid_space.object.restitution;
     world3d->friction = world3d->base.grid_space.object.friction;
     // The lists, as the 2D world's (LArray: they grow on push).
@@ -977,7 +977,7 @@ void World3d_Update(World3d *world, float frame_dt)
     {
         return;
     }
-    // The static world's material is read from the world every update, as its gravity is below, so an edit in the World
+    // The static world's friction and restitution are read from the world every update, as its gravity is below, so an edit in the World
     // Manager (Restitution, Friction) applies at once.
     w->restitution = world->base.grid_space.object.restitution;
     w->friction = world->base.grid_space.object.friction;

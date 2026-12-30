@@ -34,6 +34,17 @@
             }
         },
         {
+            "name": "profile",
+            "displayName": "UCRT64 Ninja Profile",
+            "description": "MSYS2 UCRT64 (gcc) + Ninja, optimised with symbols (-O2 -g): for timing and profiling a build that still debugs.",
+            "inherits": "debug",
+            "binaryDir": "${sourceDir}/build/Profile",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG"
+            }
+        },
+        {
             "name": "debug-tests",
             "displayName": "UCRT64 Ninja Debug + tests",
             "description": "As debug, plus the headless engine tests in tests/ (BUILD_TESTS=ON). Build the engine_tests target, then run ctest.",
@@ -54,6 +65,11 @@
             "name": "release",
             "displayName": "Build (Release)",
             "configurePreset": "release"
+        },
+        {
+            "name": "profile",
+            "displayName": "Build (Profile)",
+            "configurePreset": "profile"
         },
         {
             "name": "tests",

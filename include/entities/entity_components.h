@@ -12,7 +12,7 @@
 #include "entities/sprite.h"
 #include "entities/extrusion.h"
 #include "entities/light.h"
-#include "entities/material.h"
+#include "entities/textures.h"
 #include "entities/ambience.h"
 #include "entities/sun.h"
 #include "entities/mesh.h"
@@ -20,6 +20,7 @@
 #include "entities/motor.h"
 #include "entities/fluid.h"
 #include "entities/label.h"
+#include "entities/substance.h"
 #include "entities/entity_id.h"
 
 // World component: a presence tag marking an EntityId as a WORLD node rather than a plain
@@ -55,18 +56,19 @@ typedef enum EntityComponentType
     ENTITY_COMPONENT_LAUNCHER = 9, // Fires projectiles: aim mode, muzzle, template, cooldown (see LauncherComponent).
     ENTITY_COMPONENT_EXTRUSION = 10, // Visual height: a tilted camera draws the footprint as a solid (see ExtrusionComponent).
     ENTITY_COMPONENT_LIGHT = 11, // A point light: a pool of coloured light around the entity (see LightComponent).
-    ENTITY_COMPONENT_MATERIAL = 12, // Texture slots covering the entity's surfaces (see MaterialComponent).
+    ENTITY_COMPONENT_TEXTURES = 12, // Texture slots covering the entity's surfaces (see TexturesComponent).
     ENTITY_COMPONENT_AMBIENCE = 13, // A world's ambient light: darkness and colour (see AmbienceComponent).
     ENTITY_COMPONENT_MESH = 14,     // A 3D body's render mesh, drawn in place of its shape (see MeshComponent).
     ENTITY_COMPONENT_SUN = 15,      // A world's directional light: heading, elevation, strength (see SunComponent).
     ENTITY_COMPONENT_MATTER = 16,   // An object (3D body or 2D body) made of destructible matter cells; its collider and mass derive from them (see MatterComponent).
     ENTITY_COMPONENT_MOTOR = 17,    // Turns a 2D body towards a target angular velocity with a torque limit (see MotorComponent).
     ENTITY_COMPONENT_FLUID = 18,    // A container's contents: a liquid and the gas above it, with their pressure (see FluidComponent).
-    ENTITY_COMPONENT_LABEL = 19     // A body's name, shown in the panels and above it in the view (see LabelComponent).
+    ENTITY_COMPONENT_LABEL = 19,    // A body's name, shown in the panels and above it in the view (see LabelComponent).
+    ENTITY_COMPONENT_SUBSTANCE = 20 // What a body is made of, physically: hardness, grip and the like (see Substance). Not with MATTER.
 } EntityComponentType;
 
 // Highest valid component type, for iteration bounds (e.g. EntityRegistry_Describe).
-#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_LABEL
+#define ENTITY_COMPONENT_MAX ENTITY_COMPONENT_SUBSTANCE
 
 // What a component can be attached to: a plain 2D body, a world (its EntityId), a 3D body (world3d.h), or a mix.
 typedef enum EntityComponentTarget
@@ -128,7 +130,7 @@ typedef struct EntityComponent
         LauncherComponent launcher;
         ExtrusionComponent extrusion;
         LightComponent light;
-        MaterialComponent material;
+        TexturesComponent textures;
         AmbienceComponent ambience;
         SunComponent sun;
         MeshComponent mesh;
@@ -136,6 +138,7 @@ typedef struct EntityComponent
         MotorComponent motor;
         FluidComponent fluid;
         LabelComponent label;
+        Substance substance;
     } data;
 } EntityComponent;
 

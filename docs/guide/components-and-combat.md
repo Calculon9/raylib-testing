@@ -4,7 +4,7 @@ Part of the repository guide; see [../REPOSITORY_GUIDE.md](../../REPOSITORY_GUID
 
 ## Components, Damage and Projectiles
 
-Components live in sparse-set stores in `entity_registry.c`, keyed by `EntityId`, one store per `EntityComponentType` (the enum in `entity_components.h`: PORTAL, ROTOR, GEAR, HEALTH, WORLD, SPRITE, DAMAGE, PROJECTILE, LAUNCHER, EXTRUSION, LIGHT, MATERIAL, AMBIENCE, MESH, SUN, MATTER, MOTOR) in `registry.stores[type]`.
+Components live in sparse-set stores in `entity_registry.c`, keyed by `EntityId`, one store per `EntityComponentType` (the enum in `entity_components.h`: PORTAL, ROTOR, GEAR, HEALTH, WORLD, SPRITE, DAMAGE, PROJECTILE, LAUNCHER, EXTRUSION, LIGHT, TEXTURES, AMBIENCE, MESH, SUN, MATTER, MOTOR) in `registry.stores[type]`.
 
 What differs per type sits in one row of the `k_component_types` table: element size, initial capacity, validity check, an excluding type (MESH and MATTER exclude each other), lifecycle flags (sync a placed entity, and a 3D body, through `EntityLifecycle_Apply*Component` / `World3d_Apply*Component`) and an optional clean-up before removal (a portal clears its partner).
 
@@ -57,7 +57,7 @@ Prefabs (`src/engine/prefabs/*.json`, copied beside the exe by CMake and listed 
 | `muzzle_energy` | Joules, finite and `> 0` | 0.32 (`LauncherComponent_DefaultParams`); a non-finite or non-positive value logs a warning and uses the default |
 | `target_id` | Runtime-only | Logs a warning and is ignored |
 
-A wrongly typed value or a launcher that fails `LauncherComponent_Initialise` logs and skips the component; the entity is still created. `shooter_box_0` is a 1 x 1 box (same physics values as `textured_box_0`, no sprite) with `health` max 3 and a LOCAL-aim bolt launcher with a 0.25 s cooldown, full recoil and `muzzle_energy` 0.32 J.
+A wrongly typed value or a launcher that fails `LauncherComponent_Initialise` logs and skips the component; the entity is still created. `2d_shooter_box` is a 1 x 1 box (same physics values as `2d_textured_box`, no sprite) with `health` max 3 and a LOCAL-aim bolt launcher with a 0.25 s cooldown, full recoil and `muzzle_energy` 0.32 J.
 
 After adding a prefab file, re-run `cmake --build` (the copy runs on every build); no re-configure is needed.
 
@@ -73,7 +73,7 @@ A prefab may carry an optional top-level `flags` object (a sibling of `component
 | `constraints` | Array: `pinned` (alias `position_locked`), `static`, `no_contact_response`. Added to the entity's constraints |
 | `visible`, `selectable` | Booleans, both default `true`. `false` clears that status flag |
 
-The block is applied in `EntityFactory_Create` BEFORE the components attach, so a component's own flags (a portal's pin and sensor, a health's damageable) are added on top. A malformed `flags` block (an unknown name, a wrong type) rejects the prefab, like any other malformed block. `building_0` is the reference: a static `wall` with no sprite.
+The block is applied in `EntityFactory_Create` BEFORE the components attach, so a component's own flags (a portal's pin and sensor, a health's damageable) are added on top. A malformed `flags` block (an unknown name, a wrong type) rejects the prefab, like any other malformed block. `2d_building` is the reference: a static `wall` with no sprite.
 
 ### Projectile templates (data-driven)
 
@@ -152,6 +152,8 @@ The COMP view has no SPRITE card, so a textured projectile shows the same cards 
 
 **Pipes.** A FLUID's optional `pipe_to` (an entity id; saved as a sid), `pipe_area` (m^2) and `valve` (0 .. 1) join its bottom to another container's: liquid (or gas) flows from the end with the higher pressure until they balance (`FluidComponent_PipeFlow`). Drawn as a line between the two.
 
-**Test plant.** `tools\make_plant_scene.ps1` writes `saves/plant.json` (Debug and Release builds) and the reacting `fluids/reagent.json`: a reactor that heats and bursts (logged as `FLUID: container ... burst`), piped to a buffer through a shut valve; a water tower piped to a floor tank through a shut valve; a sealed 600 kPa tank beside a crate; a flooded pit with a floating crate, a sinking one and a drowning one; a wall of world cells for the Blast tool. Load it from the Utility panel's SCENES tab.
+**Test plant.** `tools\make_plant_scene.ps1` writes `user/saves/plant.json` (shared by every build) and the reacting `fluids/reagent.json`: a reactor that heats and bursts (logged as `FLUID: container ... burst`), piped to a buffer through a shut valve; a water tower piped to a floor tank through a shut valve; a sealed 600 kPa tank beside a crate; a flooded pit with a floating crate, a sinking one and a drowning one; a wall of world cells for the Blast tool. Load it from the Utility panel's SCENES tab.
 
-**Labels (names).** A body may carry a LABEL (`entities/label.h`): one name of up to 31 printable characters, saved as an optional `"label":{"text":"<name>"}` on its components (a bare string from an earlier build is still read). It is added and edited on the COMP card (ADD starts with "Unnamed"), shown in the Entity Manager's header (in capitals) and the hover line, and drawn above the body, in the 3D and flat views, while the toolbar's Names toggle is on (`DEBUG_ENTITY_NAMES`, `UniverseRenderer3d_DrawNames`). A body made from a catalogue prefab is named after it (`LabelComponent_InitialiseFromPrefabId`: `3d_crate` becomes "Crate"; `WorldSpawn_Prefab`); other bodies have no label unless one is added.
+**Substance (SUBSTANCE).** A body may carry a SUBSTANCE (`entities/entity_components.h`; the component is the 32-byte `Substance` struct itself, so `Substance_IsValid` checks it): density, hardness, brittleness, cohesion, melting point, break variation, grip and bounce multipliers. Saved as `"substance":{density,hardness,brittleness,cohesion,melting_point,variation,grip,bounce}` (`Scene_WriteSubstance` is shared with the matter palette); invalid values drop the component. It is excluded by MATTER (a matter body takes its substances from its palette) and MATTER by it. Converting a body to matter seeds material 1 from the SUBSTANCE (the density is replaced by the one that keeps the mass); baking restores the dominant material's substance as a SUBSTANCE (`MatterGrid_DominantMaterial`). The Matter card has Look and Substance sub-headings over its fields. The bench's `substance check` covers it.
+
+**Labels (names).** A body may carry a LABEL (`entities/label.h`): one name of up to 31 printable characters, saved as an optional `"label":"<name>"` on its components. It is added and edited on the COMP card (ADD starts with "Unnamed"), shown in the Entity Manager's header (in capitals) and the hover line, and drawn above the body, in the 3D and flat views, while the toolbar's Names toggle is on (`DEBUG_ENTITY_NAMES`, `UniverseRenderer3d_DrawNames`). Bodies have no label unless one is added.

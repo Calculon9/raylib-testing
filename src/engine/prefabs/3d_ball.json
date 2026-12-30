@@ -1,29 +1,41 @@
 {
   "schema_version": 1,
-  "name": "",
   "prefab_id": "3d_ball",
-  "line_width": 2.0,
-  "preset": "standard",
-  "components": {
-    "extrusion": {
-      "height": 0.6,
-      "profile": "sphere",
-      "segments": 8
-    },
-    "material": {
-      "slots": [
-        { "colour": "#5E9E5A" }
-      ]
-    },
-    "physics": {
-      "width": 0.6,
-      "height": 0.6,
-      "mass": 0.5,
-      "restitution": 0.5,
-      "friction": 0.4,
-      "vertice_count": 24,
-      "velocity": [0.0, 0.0],
-      "acceleration": [0.0, 0.0]
+  "body": {
+    "sid": 1,
+    "shape": "sphere",
+    "half": [0.3, 0.3, 0.3],
+    "pos": [0, 0, 0],
+    "rot": [0, 0, 0, 1],
+    "vel": [0, 0, 0],
+    "spin": [0, 0, 0],
+    "mass": 0.5,
+    "restitution": 0.5,
+    "friction": 0.4,
+    "roles": ["body"],
+    "collides_with": ["wall", "body", "projectile"],
+    "capabilities": [],
+    "constraints": [],
+    "visible": true,
+    "selectable": true,
+    "sleep_timer": 0,
+    "fill": [194, 105, 83, 255],
+    "line": [24, 30, 35, 255],
+    "components": {
+      "textures": {
+        "slots": [
+          {
+            "texture": "",
+            "mapping": "stretch",
+            "tile_size": 1,
+            "tint": [255, 255, 255, 255],
+            "colour": [94, 158, 90, 255],
+            "top": true,
+            "all_walls": true,
+            "walls": []
+          }
+        ]
+      }
     }
   }
 }

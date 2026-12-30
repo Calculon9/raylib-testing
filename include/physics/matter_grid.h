@@ -249,6 +249,9 @@ MatterGridId MatterGrid_FromRegion(Vector3d low, Vector3d high, float cell_size,
 // The material with the largest `amount` (indexed by material; entry 0, empty, is ignored), ties going to the lower
 // number; MATTER_NO_MATERIAL when every amount is 0. Shared by the 3D and 2D resampling.
 int MatterGrid_MajorityMaterial(const float amount[MATTER_GRID_MAX_MATERIAL + 1]);
+// The material that most of the grid's cells hold (ties going to the lower number); MATTER_NO_MATERIAL when it holds no matter.
+// EMPTY and UNIFORM chunks are counted by their records; a MIXED chunk by its cell bytes.
+int MatterGrid_DominantMaterial(const MatterGrid *grid);
 // One axis-aligned box of matter (MatterGrid_FitBoxes), by its minimum and maximum corners in the grid's frame.
 typedef struct MatterBox
 {

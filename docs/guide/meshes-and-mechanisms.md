@@ -12,7 +12,7 @@ Tooth and gap are equal arcs on the pitch circle; the straight flanks cross it a
 
 Few teeth close a gap's flanks in before the root circle: 5 teeth raise the land to keep it `GEAR_MIN_ROOT_LAND_MODULES` (0.25) wide; 3 and 4 teeth, where the land would rise above `GEAR_MIN_CLEARANCE_MODULES` (0.1) under a mating tip, keep it at that clearance and steepen the flanks instead (11.3 and 17.8 degrees).
 
-The outline does not use `GearComponent.module` or `pitch_radius` (module * teeth / 2), which stay the authored meshing values (the shipped `gear_0` prefab: 12 teeth, module 0.1, pitch_radius 0.6; its drawn pitch radius is 0.441 at width 1).
+The outline does not use `GearComponent.module` or `pitch_radius` (module * teeth / 2), which stay the authored meshing values (the shipped `2d_gear` prefab: 12 teeth, module 0.1, pitch_radius 0.6; its drawn pitch radius is 0.441 at width 1).
 
 `GearEntity_Create` refuses a tooth count outside 3 .. 16 with a warning (the prefab or popup gear is not created); a scene stores each body's outline points, so a gear saved with the old outline (3 points per tooth, up to 21 teeth) loads with that saved outline and its saved tooth count.
 
@@ -46,7 +46,7 @@ It applies to 2D entities only (`EntityComponent_AppliesTo`, like ROTOR and GEAR
 
 Defaults: speed 2 rad/s (the old spin seed), `max_torque` 1000 N m (a body of inertia 0.1 to 10 reaches 2 rad/s within a step or two). Scene and prefab key `"motor": {"speed", "max_torque"}` (radians per second, N m).
 
-A prefab with the old gear keys `is_driver` / `drive_angular_velocity` is read as a motor with a logged warning; a rotor prefab with no motor block gets the default motor; the shipped `gear_0.json` uses a motor block. The COMP tab has a MOTOR card (Speed deg/s, Max torque N m, two decimals); the status bar names it MOTOR. `tests/motor_test.c`
+A prefab with the old gear keys `is_driver` / `drive_angular_velocity` is read as a motor with a logged warning; a rotor prefab with no motor block gets the default motor; the shipped `2d_gear.json` uses a motor block. The COMP tab has a MOTOR card (Speed deg/s, Max torque N m, two decimals); the status bar names it MOTOR. `tests/motor_test.c`
 
 (reach and hold, impulse limit, torque 0, stall under load, sleep) and `tests/scene_migration_test.c` cover it.
 

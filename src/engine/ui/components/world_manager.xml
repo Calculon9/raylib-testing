@@ -129,6 +129,17 @@
                 <Button type="simple" id="wm_world_drag" text="DRAG" />
             </Container>
         </Container>
+        <!-- Entry rule: whether bodies may move in from, or out to, other worlds (drags and portals). OPEN lets any in
+             (the other kind is converted), SAME KIND only the world's own kind, CLOSED nothing either way. C fills the
+             labels, wires the clicks (every shown world) and highlights the shown world's rule. -->
+        <Container id="wm_world_entry" style="section">
+            <Label text="Entry" style="title" />
+            <Container id="wm_world_entry_grid" width="fill" height="hug" style="chip-grid" columns="3">
+                <Button type="simple" id="wm_entry_0" text="" />
+                <Button type="simple" id="wm_entry_1" text="" />
+                <Button type="simple" id="wm_entry_2" text="" />
+            </Container>
+        </Container>
         <!-- Render style: INHERIT uses the parent world's style (else the global one); any other style draws this world
              in its own layer with that look. One slot per world style id (INHERIT, OFF, then up to 16 catalogue styles):
              C fills the labels, wires the clicks and a binding that highlights the shown world's style, and hides the

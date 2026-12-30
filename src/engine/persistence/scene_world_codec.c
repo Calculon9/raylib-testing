@@ -2,7 +2,7 @@
  *
  * SCENE WORLD CODEC
  *
- * Writes one world: its fields, frame, grid, container material, cells (palette plus run-length
+ * Writes one world: its fields, frame, grid, container friction and restitution, cells (palette plus run-length
  * string) and its entities, followed by the sleep persistence sections.
  *
  **********************************************************************************************/
@@ -440,7 +440,7 @@ static bool SceneWorld_ParseVolume(SceneLoadCtx *ctx, const cJSON *volume_json, 
 // World
 //----------------------------------------------------------------------------------
 
-// Write one world object: identity, parent, gravity, flags, mode, colours, frame, grid, container material, cells,
+// Write one world object: identity, parent, gravity, flags, mode, colours, frame, grid, container friction and restitution, cells,
 // entities (one per line), then the sleep persistence sections.
 void SceneWorldCodec_Write(SceneWriteCtx *ctx, World *world, bool is_root)
 {
@@ -499,6 +499,12 @@ void SceneWorldCodec_Write(SceneWriteCtx *ctx, World *world, bool is_root)
     {
         SceneWrite_Printf(ctx, ",\"style\":");
         SceneWrite_String(ctx, PostFX_WorldStyleName(world->style_id));
+    }
+    // The entry rule, likewise only when not the default (open), so a scene that never sets one is unchanged.
+    if (world->entry != WORLD_ENTRY_OPEN && WorldEntry_ToName(world->entry))
+    {
+        SceneWrite_Printf(ctx, ",\"entry\":");
+        SceneWrite_String(ctx, WorldEntry_ToName(world->entry));
     }
 
     SceneWrite_Printf(ctx, ",\"fill\":");
@@ -948,7 +954,7 @@ bool SceneWorldCodec_Validate(SceneLoadCtx *ctx, const cJSON *world_json, bool i
 // Loading: creation
 //----------------------------------------------------------------------------------
 
-// Apply the fields shared by the root and nested worlds: flags, mode and container material.
+// Apply the fields shared by the root and nested worlds: flags, mode and container friction and restitution.
 static void SceneWorld_ApplyCommon(SceneLoadCtx *ctx, const cJSON *world_json, World *world)
 {
     int unknown = 0;
@@ -976,6 +982,14 @@ static void SceneWorld_ApplyCommon(SceneLoadCtx *ctx, const cJSON *world_json, W
     {
         SceneLoad_Warn(ctx, "Unknown world style '%s'; the world inherits its style", style_name);
         world->style_id = WORLD_STYLE_INHERIT;
+    }
+    // Entry rule: absent means open (files saved before the rule existed); an unknown name warns and opens.
+    world->entry = WORLD_ENTRY_OPEN;
+    const char *entry_name = SceneJson_String(world_json, "entry");
+    if (entry_name && !WorldEntry_FromName(entry_name, &world->entry))
+    {
+        SceneLoad_Warn(ctx, "Unknown world entry rule '%s'; the world is open", entry_name);
+        world->entry = WORLD_ENTRY_OPEN;
     }
 
     const cJSON *container = SceneJson_Item(world_json, "container");

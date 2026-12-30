@@ -4,7 +4,7 @@ ENTITY PREFAB WRITER
 *
 Writes a live 2D body as a prefab file in the format entity_prefab_loader.c reads: the footprint as a polygon
 (components.physics.shape) with its mass, restitution, friction and gravity scale, the outline width and emissive
-brightness, the flag names, the extrusion (the solid's height and profile) and a material (the entity's own slots, or
+brightness, the flag names, the extrusion (the solid's height and profile) and textures (the entity's own slots, or
 one slot in its fill colour). Sprite, health, light and launcher components are not saved.
 *
 **********************************************************************************************/
@@ -16,7 +16,7 @@ one slot in its fill colour). Sprite, health, light and launcher components are 
 #include "entities/entity_prefab.h"
 #include "entities/entity_registry.h"
 #include "entities/extrusion.h"
-#include "entities/material.h"
+#include "entities/textures.h"
 #include "entities/prefab_json.h" // EntityRoleFlags_ToNames and the other flag-name helpers
 #include "filesystem/filesystem.h"
 #include "persistence/collider2d_json.h"
@@ -62,9 +62,9 @@ static cJSON *BuildFlags(const Body2d *entity)
     }
     return flags;
 }
-// One material slot in prefab keys. An untextured slot with no colour shows the entity's fill colour, so that colour is
+// One textures slot in prefab keys. An untextured slot with no colour shows the entity's fill colour, so that colour is
 // written into it (the prefab has no other place for the fill).
-static cJSON *BuildMaterialSlot(const MaterialSlot *slot, ColourRgba fill)
+static cJSON *BuildTexturesSlot(const TexturesSlot *slot, ColourRgba fill)
 {
     cJSON *json = cJSON_CreateObject();
     const char *path = TextureRegistry_GetPath(slot->texture_id);
@@ -72,7 +72,7 @@ static cJSON *BuildMaterialSlot(const MaterialSlot *slot, ColourRgba fill)
     {
         cJSON_AddStringToObject(json, "texture_path", path);
     }
-    const char *mapping = MaterialMapping_ToName((MaterialMapping)slot->mapping);
+    const char *mapping = TexturesMapping_ToName((TexturesMapping)slot->mapping);
     cJSON_AddStringToObject(json, "mapping", mapping ? mapping : "stretch");
     cJSON_AddItemToObject(json, "tile_size", RoundedNumber(slot->tile_size));
     cJSON_AddItemToObject(json, "tint", ColourText(slot->tint));
@@ -84,8 +84,8 @@ static cJSON *BuildMaterialSlot(const MaterialSlot *slot, ColourRgba fill)
     {
         cJSON_AddItemToObject(json, "colour", ColourText(fill));
     }
-    cJSON_AddBoolToObject(json, "top", (slot->covers & MATERIAL_COVERS_TOP) != 0);
-    cJSON_AddBoolToObject(json, "all_walls", (slot->covers & MATERIAL_COVERS_ALL_WALLS) != 0);
+    cJSON_AddBoolToObject(json, "top", (slot->covers & TEXTURES_COVERS_TOP) != 0);
+    cJSON_AddBoolToObject(json, "all_walls", (slot->covers & TEXTURES_COVERS_ALL_WALLS) != 0);
     cJSON *walls = cJSON_AddArrayToObject(json, "walls");
     for (int wall = 0; wall < 64; wall++)
     {
@@ -97,27 +97,27 @@ static cJSON *BuildMaterialSlot(const MaterialSlot *slot, ColourRgba fill)
     return json;
 }
 // The "material" block: the entity's slots, or one slot in its fill colour when it has none.
-static cJSON *BuildMaterial(const Body2d *entity)
+static cJSON *BuildTextures(const Body2d *entity)
 {
-    cJSON *material = cJSON_CreateObject();
-    cJSON *slots = cJSON_AddArrayToObject(material, "slots");
-    const MaterialComponent *own = EntityRegistry_GetMaterial(entity->id);
+    cJSON *textures = cJSON_CreateObject();
+    cJSON *slots = cJSON_AddArrayToObject(textures, "slots");
+    const TexturesComponent *own = EntityRegistry_GetTextures(entity->id);
     if (own && own->slot_count > 0)
     {
         for (int i = 0; i < own->slot_count; i++)
         {
-            cJSON_AddItemToArray(slots, BuildMaterialSlot(&own->slots[i], entity->fill_colour));
+            cJSON_AddItemToArray(slots, BuildTexturesSlot(&own->slots[i], entity->fill_colour));
         }
     }
     else
     {
-        MaterialSlot plain = {.tint = {255, 255, 255, 255}, .tile_size = MATERIAL_DEFAULT_TILE_SIZE,
-                              .mapping = MATERIAL_MAPPING_STRETCH,
-                              .covers = MATERIAL_COVERS_TOP | MATERIAL_COVERS_ALL_WALLS,
+        TexturesSlot plain = {.tint = {255, 255, 255, 255}, .tile_size = TEXTURES_DEFAULT_TILE_SIZE,
+                              .mapping = TEXTURES_MAPPING_STRETCH,
+                              .covers = TEXTURES_COVERS_TOP | TEXTURES_COVERS_ALL_WALLS,
                               .texture_id = INVALID_TEXTURE_ID};
-        cJSON_AddItemToArray(slots, BuildMaterialSlot(&plain, entity->fill_colour));
+        cJSON_AddItemToArray(slots, BuildTexturesSlot(&plain, entity->fill_colour));
     }
-    return material;
+    return textures;
 }
 // Whether `entity` can be saved as a plain polygon prefab: not a portal, rotor or gear (the loader rejects a polygon
 // beside them) and an outline of 3 to MAX_SHAPE_VERTICES vertices.
@@ -188,7 +188,7 @@ bool EntityPrefab_SaveEntity(const Body2d *entity, const char *prefab_id, const 
         cJSON_AddItemToObject(json, "top_scale", RoundedNumber(extrusion->top_scale));
         cJSON_AddNumberToObject(json, "segments", extrusion->segments);
     }
-    cJSON_AddItemToObject(components, "material", BuildMaterial(entity));
+    cJSON_AddItemToObject(components, "textures", BuildTextures(entity));
     char *text = cJSON_Print(root);
     const bool ok = text && FS_WriteFileText(path, text);
     cJSON_free(text);

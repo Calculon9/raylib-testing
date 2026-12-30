@@ -9,18 +9,21 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 *
 **********************************************************************************************/
 #include "world/world_renderer3d.h"
+#include "world/matter_mesh.h"   // MatterMesh_Draw, MatterRectCorners (a matter body's retained mesh)
+#include "world/mesh_cache.h"    // The retained meshes of a body's solid pieces
 
 #include <math.h>
+#include <string.h> // memcpy / memset (a piece mesh's source)
 #include "camera/camera.h"
 #include "combat/launcher.h"          // The 3D launchers' aim arrows
 #include "entities/entity_registry.h" // EntityRegistry_GetExtrusion / GetLight
 #include "entities/entity_flags.h"    // ENTITY_STATUS_FLAG_VISIBLE
 #include "entities/extrusion.h"
 #include "entities/fluid_catalogue.h" // A spill's colour
+#include "entities/label.h"           // Bodies' names (the Names toggle)
 #include "world/fluid_spill.h"        // The spilt liquid drawn
 #include "entities/sprite.h"          // SpriteComponent (a sprite replaces the body)
 #include "math/affine_space_ops.h"    // Basis_BuildFromRotationScale (the camera's screen-right direction)
-#include "entities/label.h"           // Bodies' names (the Names toggle)
 #include "math/geometry.h"            // MAX_SHAPE_VERTICES, Polygon_Triangulate, Polygon_AreaCentroid
 #include "system/gfx3d.h"
 #include "colour/colour.h"             // game_default_palette (the gizmos' colours)
@@ -64,6 +67,9 @@ typedef struct PointCasterFilter
 } PointCasterFilter;
 
 static PointCasterFilter s_filter;
+// While the sun's map is drawn: the reach, in the world being drawn's own units, at or under which a 3D body casts no shadow
+// (SUN_SHADOW_MIN_CASTER_TEXELS of the map). 0 in every other pass, where every body is drawn.
+static float s_sun_min_caster_reach = 0.0f;
 
 // Whether the entity or body `id` is the carrier of the light whose map is being drawn (it casts nothing into it: the light
 // sits in or on it, so it would shade everything round it, which SceneLight_WithoutPointLight already avoids when lit).
@@ -444,7 +450,7 @@ typedef struct SurfacePaint
 } SurfacePaint;
 
 // The paint of a surface whose look slot is `slot` (WorldRenderer_LookSlotForSurface; NULL for none).
-static SurfacePaint PaintForSlot(const MaterialSlot *slot, ColourRgba fill)
+static SurfacePaint PaintForSlot(const TexturesSlot *slot, ColourRgba fill)
 {
     if (slot && slot->texture_id != INVALID_TEXTURE_ID)
     {
@@ -456,10 +462,10 @@ static SurfacePaint PaintForSlot(const MaterialSlot *slot, ColourRgba fill)
 // An entity's TOP surface (a flat body, or a solid's roof) through the points `top` at height z, painted by its
 // material's TOP slot. The texture coordinates come from the LOCAL footprint (WorldRenderer_TopTextureCoords), as in
 // the 2D view, so the texture turns with the body and a roof's texture matches its footprint's.
-static void DrawEntityTop3d(const Body2d *entity, const MaterialComponent *material, const Vector2d *top, int count,
+static void DrawEntityTop3d(const Body2d *entity, const TexturesComponent *textures, const Vector2d *top, int count,
                             float z)
 {
-    const MaterialSlot *slot = WorldRenderer_LookSlotForSurface(material, MATERIAL_SURFACE_TOP, 0);
+    const TexturesSlot *slot = WorldRenderer_LookSlotForSurface(textures, TEXTURES_SURFACE_TOP, 0);
     SurfacePaint paint = PaintForSlot(slot, entity->fill_colour);
     Vector2d uvs[MAX_SHAPE_VERTICES];
     if (paint.texture != INVALID_TEXTURE_ID)
@@ -539,7 +545,7 @@ static void DrawBodySprite3d(const Body3d *body, const SpriteComponent *sprite, 
 // ring (when it has any size) is the roof. The outline (when `line_width` > 0) is the bottom and top rings and the line up
 // each real footprint corner through the rings (IsFootprintCorner), so a box shows its edges and a cylinder its rims.
 static void DrawSolid(const Body2d *entity, const Vector2d *footprint, int count,
-                      const ExtrusionComponent *extrusion, const MaterialComponent *material, float base)
+                      const ExtrusionComponent *extrusion, const TexturesComponent *textures, float base)
 {
     const ColourRgba colour = entity->fill_colour;
     const float line_width = entity->line_width;
@@ -607,7 +613,7 @@ static void DrawSolid(const Body2d *entity, const Vector2d *footprint, int count
                 normal = VectorScale_3d(normal, -1.0f);
             }
             // The wall's slot: its texture (tinted) with the 2D view's coordinates, or its colour, else the fill.
-            const MaterialSlot *slot = WorldRenderer_LookSlotForSurface(material, MATERIAL_SURFACE_WALL, i);
+            const TexturesSlot *slot = WorldRenderer_LookSlotForSurface(textures, TEXTURES_SURFACE_WALL, i);
             SurfacePaint paint = PaintForSlot(slot, colour);
             Vector2d uv[4] = {{0.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}};
             if (paint.texture != INVALID_TEXTURE_ID)
@@ -625,7 +631,7 @@ static void DrawSolid(const Body2d *entity, const Vector2d *footprint, int count
     }
     if (rings[ring_count - 1].scale > 0.0f)
     {
-        DrawEntityTop3d(entity, material, ring_points[ring_count - 1], count, base + rings[ring_count - 1].height);
+        DrawEntityTop3d(entity, textures, ring_points[ring_count - 1], count, base + rings[ring_count - 1].height);
     }
     if (line_width > 0.0f)
     {
@@ -718,14 +724,14 @@ static void DrawWorldEntities3d(World *world, const SceneLight *world_light, Vec
         }
         Vector2d footprint[MAX_SHAPE_VERTICES];
         Body2d_TransformVertices(entity, footprint, count);
-        const MaterialComponent *material = EntityRegistry_GetMaterial(entity->id);
+        const TexturesComponent *textures = EntityRegistry_GetTextures(entity->id);
         if (extrusion)
         {
-            DrawSolid(entity, footprint, count, extrusion, material, entity->z);
+            DrawSolid(entity, footprint, count, extrusion, textures, entity->z);
         }
         else if (!CasterFootprintMissesFace(footprint, count, entity->z + FLAT_BODY_LIFT))
         {
-            DrawEntityTop3d(entity, material, footprint, count, entity->z + FLAT_BODY_LIFT);
+            DrawEntityTop3d(entity, textures, footprint, count, entity->z + FLAT_BODY_LIFT);
             DrawOutlineLoop(footprint, count, entity->z + FLAT_BODY_LIFT, entity->line_width, entity->line_colour);
         }
     }
@@ -770,16 +776,14 @@ static Vector3d SpherePoint(int ring, int segment)
     return (Vector3d){cosf(latitude) * cosf(longitude), cosf(latitude) * sinf(longitude), sinf(latitude)};
 }
 
-// A sphere piece `pose` of `body`: bands of quads between latitude rings, with smooth normals (each vertex's own
-// direction), turned with the piece so the body's spin shows through the lighting of its facets.
-static void DrawSphereBody3d(const Body3d *body, const Body3dPiecePose *pose)
+// Add to `mesh` a sphere piece `pose` (in the mesh's own space: the piece's placement is the mesh's model matrix): bands of
+// quads between latitude rings, with smooth normals (each vertex's own direction).
+static void AddSphereTriangles(Gfx3dMesh *mesh, const Body3dPiecePose *pose, const TexturesComponent *textures, ColourRgba fill)
 {
     const float radius = pose->half_extents.x;
-    // Painted by its MATERIAL's TOP slot as a prism's caps are (a ball has one surface): the slot's colour, or its
+    // Painted by its TEXTURES' TOP slot as a prism's caps are (a ball has one surface): the slot's colour, or its
     // texture wrapped round like a globe (u round the equator by segment, v pole to pole by ring), else the fill.
-    const MaterialComponent *material = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMaterial(body->id) : NULL;
-    const SurfacePaint paint =
-        PaintForSlot(WorldRenderer_LookSlotForSurface(material, MATERIAL_SURFACE_TOP, 0), body->fill_colour);
+    const SurfacePaint paint = PaintForSlot(WorldRenderer_LookSlotForSurface(textures, TEXTURES_SURFACE_TOP, 0), fill);
     for (int ring = 0; ring < SPHERE_RINGS; ring++)
     {
         for (int segment = 0; segment < SPHERE_SEGMENTS; segment++)
@@ -790,22 +794,20 @@ static void DrawSphereBody3d(const Body3d *body, const Body3dPiecePose *pose)
             Gfx3dVertex v[4];
             for (int i = 0; i < 4; i++)
             {
-                Vector3d normal =
-                    Quaternion_RotateVector(pose->orientation, SpherePoint(corner_ring[i], corner_segment[i]));
+                const Vector3d normal = SpherePoint(corner_ring[i], corner_segment[i]);
                 Vector2d uv = {(float)corner_segment[i] / (float)SPHERE_SEGMENTS,
                                (float)corner_ring[i] / (float)SPHERE_RINGS};
-                v[i] = (Gfx3dVertex){VectorSum_3d(pose->position, VectorScale_3d(normal, radius)), normal,
-                                     paint.colour, uv};
+                v[i] = (Gfx3dVertex){VectorScale_3d(normal, radius), normal, paint.colour, uv};
             }
-            Gfx3d_DrawTriangle(paint.texture, &v[0], &v[1], &v[2]);
-            Gfx3d_DrawTriangle(paint.texture, &v[0], &v[2], &v[3]);
+            Gfx3dMesh_AddTriangle(mesh, paint.texture, &v[0], &v[1], &v[2]);
+            Gfx3dMesh_AddTriangle(mesh, paint.texture, &v[0], &v[2], &v[3]);
         }
     }
 }
 
 // A box or hull piece `pose` of `body` as the prism it is (a box is a four-sided one): its footprint in its own axes
 // (counter-clockwise),
-// two caps and a side per footprint edge, painted by its MATERIAL as a 2D solid is (WorldRenderer_LookSlotForSurface:
+// two caps and a side per footprint edge, painted by its TEXTURES as a 2D solid is (WorldRenderer_LookSlotForSurface:
 // the TOP slot on both caps, the WALL slots on the sides; textures laid by the 2D view's rules, the caps by
 // WorldRenderer_TopTextureCoords and the sides by ExtrusionTexCoords_*), else its fill colour. Its edges are both cap
 // outlines and an upright at each real corner (IsFootprintCorner), so a box shows all twelve and a 16-sided disc its
@@ -863,7 +865,9 @@ static void DrawPrismOutline3d(const Body3dPiecePose *pose, float line_width, Co
     }
 }
 
-static void DrawPrismBody3d(const Body3d *body, const Body3dPiecePose *pose, float line_width, ColourRgba line_colour)
+// Add to `mesh` a box or hull piece `pose` as the prism it is (in the mesh's own space): its caps and a side per footprint
+// edge, painted by `material` as described above, else by `fill`. Its edges are not part of the mesh (DrawPrismOutline3d).
+static void AddPrismTriangles(Gfx3dMesh *mesh, const Body3dPiecePose *pose, const TexturesComponent *textures, ColourRgba fill)
 {
     Vector2d footprint[BODY3D_MAX_HULL_POINTS];
     Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
@@ -872,11 +876,9 @@ static void DrawPrismBody3d(const Body3d *body, const Body3dPiecePose *pose, flo
     const Basis3d axes = Quaternion_ToBasis(pose->orientation);
     const Vector3d up = axes.basis_w;
     const Vector3d down = VectorScale_3d(up, -1.0f);
-    const MaterialComponent *material = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMaterial(body->id) : NULL;
-
     // The caps: the TOP slot on both, laid by the footprint as a 2D roof is.
-    const MaterialSlot *top_slot = WorldRenderer_LookSlotForSurface(material, MATERIAL_SURFACE_TOP, 0);
-    SurfacePaint top_paint = PaintForSlot(top_slot, body->fill_colour);
+    const TexturesSlot *top_slot = WorldRenderer_LookSlotForSurface(textures, TEXTURES_SURFACE_TOP, 0);
+    SurfacePaint top_paint = PaintForSlot(top_slot, fill);
     Vector2d cap_uv[BODY3D_MAX_HULL_POINTS] = {{0.0f, 0.0f}};
     if (top_paint.texture != INVALID_TEXTURE_ID)
     {
@@ -890,8 +892,8 @@ static void DrawPrismBody3d(const Body3d *body, const Body3dPiecePose *pose, flo
         Gfx3dVertex bottom[3] = {{corners[0], down, top_paint.colour, cap_uv[0]},
                                  {corners[i], down, top_paint.colour, cap_uv[i]},
                                  {corners[i + 1], down, top_paint.colour, cap_uv[i + 1]}};
-        Gfx3d_DrawTriangle(top_paint.texture, &top[0], &top[1], &top[2]);
-        Gfx3d_DrawTriangle(top_paint.texture, &bottom[0], &bottom[1], &bottom[2]);
+        Gfx3dMesh_AddTriangle(mesh, top_paint.texture, &top[0], &top[1], &top[2]);
+        Gfx3dMesh_AddTriangle(mesh, top_paint.texture, &bottom[0], &bottom[1], &bottom[2]);
     }
 
     // The sides: each footprint edge's WALL slot, laid as a 2D solid's walls (two rings: the bottom and the top).
@@ -904,8 +906,8 @@ static void DrawPrismBody3d(const Body3d *body, const Body3dPiecePose *pose, flo
         // The side's outward normal: to the right of the counter-clockwise footprint edge, in the body's axes.
         Vector2d edge = VectorNormalize_2d(VectorDiff_2d(footprint[j], footprint[i]));
         Vector3d normal = VectorSum_3d(VectorScale_3d(axes.basis_u, edge.y), VectorScale_3d(axes.basis_v, -edge.x));
-        const MaterialSlot *slot = WorldRenderer_LookSlotForSurface(material, MATERIAL_SURFACE_WALL, i);
-        SurfacePaint paint = PaintForSlot(slot, body->fill_colour);
+        const TexturesSlot *slot = WorldRenderer_LookSlotForSurface(textures, TEXTURES_SURFACE_WALL, i);
+        SurfacePaint paint = PaintForSlot(slot, fill);
         Vector2d uv[4] = {{0.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}};
         if (paint.texture != INVALID_TEXTURE_ID)
         {
@@ -916,10 +918,9 @@ static void DrawPrismBody3d(const Body3d *body, const Body3dPiecePose *pose, flo
         Gfx3dVertex b = {corners[j], normal, paint.colour, uv[1]};
         Gfx3dVertex c = {corners[n + j], normal, paint.colour, uv[2]};
         Gfx3dVertex d = {corners[n + i], normal, paint.colour, uv[3]};
-        Gfx3d_DrawTriangle(paint.texture, &a, &b, &c);
-        Gfx3d_DrawTriangle(paint.texture, &a, &c, &d);
+        Gfx3dMesh_AddTriangle(mesh, paint.texture, &a, &b, &c);
+        Gfx3dMesh_AddTriangle(mesh, paint.texture, &a, &c, &d);
     }
-    DrawPrismOutline3d(pose, line_width, line_colour);
 }
 // A placed sphere piece's selection outline: its three great circles (about its own axes), as its silhouette is round
 // from every side and a sphere has no edges to light up.
@@ -952,16 +953,14 @@ static void DrawConvexOutline3d(const Body3dPiecePose *pose, float line_width, C
     }
 }
 
-// A convex piece `pose` of `body` as its solid: each face a fan of triangles with its own flat normal, painted by the
-// body's MATERIAL TOP slot as a ball is (a convex solid has no caps and walls to tell apart): the slot's colour, or
-// its texture laid flat across each face (one texture square per world unit along the face's own two directions),
-// else the fill colour. Its edges are outlined in `line_colour`.
-static void DrawConvexBody3d(const Body3d *body, const Body3dPiecePose *pose, float line_width, ColourRgba line_colour)
+// Add to `mesh` a convex piece `pose` as its solid (in the mesh's own space): each face a fan of triangles with its own flat
+// normal, painted by the TEXTURES TOP slot as a ball is (a convex solid has no caps and walls to tell apart): the slot's
+// colour, or its texture laid flat across each face (one texture square per world unit along the face's own two
+// directions), else the fill colour. Its edges are not part of the mesh (DrawConvexOutline3d).
+static void AddConvexTriangles(Gfx3dMesh *mesh, const Body3dPiecePose *pose, const TexturesComponent *textures, ColourRgba fill)
 {
     const Body3dConvex *convex = pose->convex;
-    const MaterialComponent *material = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMaterial(body->id) : NULL;
-    const SurfacePaint paint =
-        PaintForSlot(WorldRenderer_LookSlotForSurface(material, MATERIAL_SURFACE_TOP, 0), body->fill_colour);
+    const SurfacePaint paint = PaintForSlot(WorldRenderer_LookSlotForSurface(textures, TEXTURES_SURFACE_TOP, 0), fill);
     const Basis3d axes = Quaternion_ToBasis(pose->orientation);
     Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
     Body3d_PoseCorners(pose, corners);
@@ -982,13 +981,92 @@ static void DrawConvexBody3d(const Body3d *body, const Body3dPiecePose *pose, fl
         }
         for (int k = 1; k + 1 < count; k++)
         {
-            Gfx3d_DrawTriangle(paint.texture, &fan[0], &fan[k], &fan[k + 1]);
+            Gfx3dMesh_AddTriangle(mesh, paint.texture, &fan[0], &fan[k], &fan[k + 1]);
         }
     }
-    DrawConvexOutline3d(pose, line_width, line_colour);
 }
 
-// The selection outline colour and width, as the 2D view's selection highlight (world_renderer.c).
+// Everything a solid piece's mesh shows (the mesh cache compares it byte by byte, so it is zeroed before it is filled): the
+// piece's shape in its own space, the body's fill colour and its TEXTURES (a slot's colour, texture or mapping may be edited
+// while the game runs).
+typedef struct PieceMeshSource
+{
+    Body3dShape shape;
+    Vector3d half_extents;
+    int hull_count;
+    Vector2d hull_points[BODY3D_MAX_HULL_POINTS];
+    int convex_count; // A convex piece's corners, in the piece's own axes
+    Vector3d convex_points[BODY3D_MAX_CONVEX_POINTS];
+    ColourRgba fill;
+    bool has_textures;
+    TexturesComponent textures;
+} PieceMeshSource;
+// Work out what a piece's mesh would show now (see PieceMeshSource), and the piece in its own space.
+static PieceMeshSource PieceSourceOf(const Body3d *body, const Body3dPiecePose *pose, const TexturesComponent *textures,
+                                     Body3dPiecePose *out_local)
+{
+    *out_local = *pose; // The piece in its own space: the mesh is built there
+    out_local->position = ZERO_VECTOR_3D;
+    out_local->orientation = IDENTITY_QUATERNION;
+    PieceMeshSource source;
+    memset(&source, 0, sizeof source);
+    source.shape = pose->shape;
+    source.half_extents = pose->half_extents;
+    source.fill = body->fill_colour;
+    if (pose->shape == BODY3D_SHAPE_HULL && pose->hull_points)
+    {
+        source.hull_count = pose->hull_count;
+        memcpy(source.hull_points, pose->hull_points, sizeof(Vector2d) * (size_t)pose->hull_count);
+    }
+    else if (pose->shape == BODY3D_SHAPE_CONVEX && pose->convex)
+    {
+        Vector3d corners[2 * BODY3D_MAX_HULL_POINTS];
+        source.convex_count = Body3d_PoseCorners(out_local, corners);
+        memcpy(source.convex_points, corners, sizeof(Vector3d) * (size_t)source.convex_count);
+    }
+    if (textures)
+    {
+        source.has_textures = true;
+        memcpy(&source.textures, textures, sizeof source.textures);
+    }
+    return source;
+}
+// Piece `index` of `body`, placed by `pose`, drawn as its solid from a retained mesh (world/mesh_cache.h): built in the
+// piece's own space and uploaded once, then drawn in every pass with the piece's placement as its matrix (so a turned,
+// offset or animated piece needs no rebuild), and rebuilt only when its shape, fill or material change. Its edges are not part
+// of it (DrawPieceOutline3d).
+static void DrawPieceSolid3d(const Body3d *body, int index, const Body3dPiecePose *pose)
+{
+    const TexturesComponent *textures = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetTextures(body->id) : NULL;
+    Body3dPiecePose local;
+    const PieceMeshSource source = PieceSourceOf(body, pose, textures, &local);
+    bool stale = false;
+    Gfx3dMesh *mesh = MeshCache_Acquire(MeshCache_Key(MESH_KIND_PIECE, (uint32_t)body->id, (uint32_t)index), &source,
+                                        sizeof source, &stale);
+    if (!mesh)
+    {
+        return;
+    }
+    if (stale)
+    {
+        const TexturesComponent *built_textures = source.has_textures ? &source.textures : NULL;
+        Gfx3dMesh_Begin(mesh);
+        if (pose->shape == BODY3D_SHAPE_SPHERE)
+        {
+            AddSphereTriangles(mesh, &local, built_textures, source.fill);
+        }
+        else if (pose->shape == BODY3D_SHAPE_CONVEX)
+        {
+            AddConvexTriangles(mesh, &local, built_textures, source.fill);
+        }
+        else
+        {
+            AddPrismTriangles(mesh, &local, built_textures, source.fill);
+        }
+        Gfx3dMesh_End(mesh);
+    }
+    Gfx3d_DrawMesh(mesh, Matrix4x4_FromBasisTranslation(Quaternion_ToBasis(pose->orientation), pose->position));
+}// The selection outline colour and width, as the 2D view's selection highlight (world_renderer.c).
 static const ColourRgba body_selection_colour = {64, 224, 255, 255};
 #define BODY3D_SELECTED_LINE_WIDTH_PX 2.5f
 
@@ -1057,103 +1135,12 @@ static void DrawMeshBody3d(const Body3d *body, const MeshComponent *mesh, const 
     }
 }
 
-// A matter body drawn from its cells (MatterGrid): its exposed surface (interior faces are never emitted) as merged
-// quads in the body's fill colour, lit by the current lighting. Each corner is a point in the body's axes (grid origin
-// plus the corner's cell position times the cell size) placed with the body's orientation (`axes`, its rotation) and
-// position, in order round the rectangle, and the normal is turned by the orientation. Shared by the body's drawing
-// (quads) and the cells gizmo (single faces).
-// The face's corners in turn, as (u, v) offsets on the face's two in-plane axes (scaled by a quad's size in cells).
-static const int kMatterCornerU[4] = {0, 1, 1, 0};
-static const int kMatterCornerV[4] = {0, 0, 1, 1};
-// The corners of a rectangle of exposed faces looking along `direction`, starting at `cell` and spanning size_u x size_v
-// cells on the direction's in-plane axes (one cell face for 1 x 1, a merged MatterQuad otherwise). See MatterFaceCorners.
-static void MatterRectCorners(Vector3d position, const MatterGrid *grid, const Basis3d *axes, int direction,
-                              const int cell[3], int size_u, int size_v, Vector3d out_corners[4], Vector3d *out_normal)
-{
-    const int *corner_u = kMatterCornerU;
-    const int *corner_v = kMatterCornerV;
-    // Direction d faces along axis d / 2 (0 x, 1 y, 2 z), positive when d is even; u and v are the other two axes.
-    const int axis = direction / 2;
-    const float sign = (direction % 2 == 0) ? 1.0f : -1.0f;
-    const int axis_u = (axis + 1) % 3;
-    const int axis_v = (axis + 2) % 3;
-    const float origin[3] = {grid->origin.x, grid->origin.y, grid->origin.z};
-    // The normal in the body's axes, then in the world's.
-    float local_normal[3] = {0.0f, 0.0f, 0.0f};
-    local_normal[axis] = sign;
-    *out_normal = Basis3d_MultiplyVector(*axes, (Vector3d){local_normal[0], local_normal[1], local_normal[2]});
-    for (int k = 0; k < 4; k++)
-    {
-        // The corner in cell units: on the face's plane along its axis, at the quad's corner along the others.
-        float point[3];
-        point[axis] = (float)cell[axis] + (sign > 0.0f ? 1.0f : 0.0f);
-        point[axis_u] = (float)(cell[axis_u] + (corner_u[k] * size_u));
-        point[axis_v] = (float)(cell[axis_v] + (corner_v[k] * size_v));
-        const Vector3d local = {origin[0] + (point[0] * grid->cell_size), origin[1] + (point[1] * grid->cell_size),
-                                origin[2] + (point[2] * grid->cell_size)};
-        out_corners[k] = VectorSum_3d(position, Basis3d_MultiplyVector(*axes, local));
-    }
-}
 // The four corners of one exposed cell face (a 1 x 1 rectangle), for the cells gizmo.
 static void MatterFaceCorners(const Body3d *body, const MatterGrid *grid, const Basis3d *axes, const MatterFace *face,
                               Vector3d out_corners[4], Vector3d *out_normal)
 {
     const int cell[3] = {face->x, face->y, face->z};
     MatterRectCorners(body->position, grid, axes, face->direction, cell, 1, 1, out_corners, out_normal);
-}
-// The body is drawn from the grid's merged quads (MatterGrid_UpdateQuads remeshes only the chunks changed since the last
-// frame), each two triangles, one material at a time so each material's look (MatterLook: texture, colour, variety) is
-// set once. The texture coordinates are the quad's cell coordinates on its two in-plane axes (a quad from cell 37 three
-// cells wide runs 37 .. 40), so a one-cell texture repeats once per cell and the shader can tell the cells apart for the
-// variety. A look without a colour (alpha 0) uses the body's fill colour.
-static void DrawMatterBody3d(const Body3d *body, MatterGrid *grid)
-{
-    const MatterComponent *matter = EntityRegistry_GetMatter(body->id);
-    MatterGrid_UpdateQuads(grid);
-    const Basis3d axes = Quaternion_ToBasis(body->orientation);
-    const int chunk_count = MatterGrid_ChunkCount(grid);
-    const int material_count = matter ? matter->palette.count : 1;
-    for (int material = 1; material <= material_count; material++)
-    {
-        const MatterLook *look = matter ? MatterPalette_Look(&matter->palette, material) : NULL;
-        const TextureId texture = look ? look->texture_id : INVALID_TEXTURE_ID;
-        const ColourRgba colour = (look && look->colour.a > 0) ? look->colour : body->fill_colour;
-        TextureRegistry_EnableMipmaps(texture); // Once per texture: a far surface of tiny cells does not shimmer
-        Gfx3d_SetCellVariety(look ? look->variety : 0.0f);
-        for (int c = 0; c < chunk_count; c++)
-        {
-            int quad_count = 0;
-            const MatterQuad *quads = MatterGrid_ChunkQuads(grid, c, &quad_count);
-            for (int q = 0; q < quad_count; q++)
-            {
-                const MatterQuad *quad = &quads[q];
-                // A material past the palette (never in a valid grid) draws as material 1.
-                const int own = (quad->material >= 1 && quad->material <= material_count) ? quad->material : 1;
-                if (own != material)
-                {
-                    continue;
-                }
-                const int cell[3] = {quad->x, quad->y, quad->z};
-                const int axis = quad->direction / 2;
-                const int axis_u = (axis + 1) % 3, axis_v = (axis + 2) % 3;
-                Vector3d points[4];
-                Vector3d normal;
-                MatterRectCorners(body->position, grid, &axes, quad->direction, cell, quad->size_u, quad->size_v, points,
-                                  &normal);
-                // A quad, split into two triangles.
-                Gfx3dVertex corners[4];
-                for (int k = 0; k < 4; k++)
-                {
-                    const Vector2d uv = {(float)(cell[axis_u] + (kMatterCornerU[k] * quad->size_u)),
-                                         (float)(cell[axis_v] + (kMatterCornerV[k] * quad->size_v))};
-                    corners[k] = (Gfx3dVertex){points[k], normal, colour, uv};
-                }
-                Gfx3d_DrawTriangle(texture, &corners[0], &corners[1], &corners[2]);
-                Gfx3d_DrawTriangle(texture, &corners[0], &corners[2], &corners[3]);
-            }
-        }
-    }
-    Gfx3d_SetCellVariety(0.0f); // Whatever draws next is not matter
 }
 // A 3D world's volume (world/world3d.h): its merged quads (MatterGrid_UpdateQuads remeshes only the chunks changed since
 // the last frame), each in the look of its material's tile (World3d_TileOfMaterial: its texture, once per cell as the
@@ -1402,6 +1389,11 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
         {
             continue;
         }
+        // The sun's map leaves out a body too small to leave a shadow worth drawing (a speck of debris).
+        if (s_sun_min_caster_reach > 0.0f && BodyReach3d(body) <= s_sun_min_caster_reach)
+        {
+            continue;
+        }
         // A sprite with a texture replaces the whole body, as it does a 2D body's.
         const SpriteComponent *sprite = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(body->id) : NULL;
         if (SpriteComponent_HasTexture(sprite))
@@ -1433,7 +1425,7 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
         MatterGrid *matter_grid = matter ? MatterGrid_Get(matter->grid) : NULL;
         if (matter_grid)
         {
-            DrawMatterBody3d(body, matter_grid);
+            MatterMesh_Draw(body, matter_grid, matter); // Its retained mesh (world/matter_mesh.h)
         }
         const bool replaced = meshed || matter_grid != NULL; // Its pieces are not drawn as solids
         // The piece being edited on its own (COLLIDER tab open), outlined in its own colour; -1 for none.
@@ -1450,38 +1442,15 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
             const ColourRgba colour = (p == active_piece)                              ? COLLIDER_ACTIVE_COLOUR
                                       : ((replaced && selected) || ColliderView_ShowsAll()) ? COLLIDER_COLOUR
                                                                                        : body_colour;
-            const bool sphere = pose.shape == BODY3D_SHAPE_SPHERE;
-            if (pose.shape == BODY3D_SHAPE_CONVEX)
-            {
-                if (!replaced)
-                {
-                    DrawConvexBody3d(body, &pose, width, colour); // Its edges come with it
-                }
-                else if (selected)
-                {
-                    DrawConvexOutline3d(&pose, width, colour);
-                }
-                continue;
-            }
-            if (!replaced && !sphere)
-            {
-                DrawPrismBody3d(body, &pose, width, colour); // Its edges come with it
-                continue;
-            }
             if (!replaced)
             {
-                DrawSphereBody3d(body, &pose);
+                DrawPieceSolid3d(body, p, &pose);
             }
-            if (selected)
+            // A prism's or a convex solid's edges come with its solid; a ball has none unless the body is selected, and a
+            // body drawn as a mesh or cells shows its pieces' outlines only when selected.
+            if (selected || (!replaced && pose.shape != BODY3D_SHAPE_SPHERE))
             {
-                if (sphere)
-                {
-                    DrawSphereOutline3d(&pose, width, colour);
-                }
-                else
-                {
-                    DrawPrismOutline3d(&pose, width, colour);
-                }
+                DrawPieceOutline3d(&pose, width, colour);
             }
         }
     }
@@ -2312,6 +2281,7 @@ void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view)
         World *world = worlds[i];
         const Matrix4x4 local_to_root = World_LocalToRootMatrix(world);
         Gfx3d_SetTransform(Matrix4x4_Multiply(fit.root_to_clip, local_to_root));
+        s_sun_min_caster_reach = SUN_SHADOW_MIN_CASTER_TEXELS * fit.texel_world / fmaxf(scales[i], 1e-6f);
         if (WorldFloorCastsSun(world, local_to_root.col4.z))
         {
             DrawWorldGround3d(world); // A raised floor shades the ground and worlds beneath it
@@ -2323,6 +2293,7 @@ void UniverseRenderer3d_RenderSunShadow(Universe *universe, CameraViewBox view)
             DrawWorldBodies3d(World_As3d(world), &sun, no_camera_right);
         }
     }
+    s_sun_min_caster_reach = 0.0f; // Every other pass draws every body
     Gfx3d_EndSunShadow();
     s_sun.fit = fit;
     s_sun.sun_world_id = sun_id;
@@ -2655,6 +2626,35 @@ static void DrawWorldGridLabels3d(const Universe *universe, World *world)
 static void DrawUniverseGridLabels3d(const Universe *universe, CameraViewBox view, const UIWorldColours *colours,
                                      float cell_size)
 {
+    Vector2d min;
+    Vector2d max;
+    if (cell_size <= 0.0f || !VisibleUniverseRect(universe, view, &min, &max))
+    {
+        return;
+    }
+    const float half_w = universe->resolution.x * 0.5f;
+    const float half_h = universe->resolution.y * 0.5f;
+    const int cells_x = (int)((universe->resolution.x / cell_size) + 0.5f);
+    const ColourRgba text_colour = {colours->cell_fill.r, colours->cell_fill.g, colours->cell_fill.b, 220};
+    for (float y = floorf(min.y / cell_size) * cell_size; y < max.y; y += cell_size)
+    {
+        for (float x = floorf(min.x / cell_size) * cell_size; x < max.x; x += cell_size)
+        {
+            Vector2d pixel;
+            if (!ProjectGroundPoint(universe, (Matrix4x4)IDENTITY_MATRIX_4x4, (Vector2d){x, y}, &pixel) ||
+                !PixelInGameViewport(pixel) ||
+                ProjectedCellSizePx(universe, (Matrix4x4)IDENTITY_MATRIX_4x4, (Vector2d){x, y},
+                                    (Vector2d){cell_size, 0.0f}, (Vector2d){0.0f, cell_size}) < GRID_LABEL_MIN_CELL_PX)
+            {
+                continue;
+            }
+            const int index = ((int)floorf((y + half_h) / cell_size) * cells_x) + (int)floorf((x + half_w) / cell_size);
+            Gfx2d_DrawText(TextFormat("%d\n(%.0f,%.0f)", index, x, y), (Vector2d){pixel.x + 2, pixel.y + 2}, 18, 1,
+                         text_colour);
+        }
+    }
+}
+
 // Draw one name centred just above the world-local point `top` of a world placed by `local_to_root`, when that point is
 // in front of the camera and in the game viewport: the text over a dark shadow, so it reads on any ground.
 static void DrawNameAt(const Universe *universe, Matrix4x4 local_to_root, Vector3d top, const char *text)
@@ -2721,35 +2721,6 @@ void UniverseRenderer3d_DrawNames(Universe *universe)
         }
     }
 }
-    Vector2d min;
-    Vector2d max;
-    if (cell_size <= 0.0f || !VisibleUniverseRect(universe, view, &min, &max))
-    {
-        return;
-    }
-    const float half_w = universe->resolution.x * 0.5f;
-    const float half_h = universe->resolution.y * 0.5f;
-    const int cells_x = (int)((universe->resolution.x / cell_size) + 0.5f);
-    const ColourRgba text_colour = {colours->cell_fill.r, colours->cell_fill.g, colours->cell_fill.b, 220};
-    for (float y = floorf(min.y / cell_size) * cell_size; y < max.y; y += cell_size)
-    {
-        for (float x = floorf(min.x / cell_size) * cell_size; x < max.x; x += cell_size)
-        {
-            Vector2d pixel;
-            if (!ProjectGroundPoint(universe, (Matrix4x4)IDENTITY_MATRIX_4x4, (Vector2d){x, y}, &pixel) ||
-                !PixelInGameViewport(pixel) ||
-                ProjectedCellSizePx(universe, (Matrix4x4)IDENTITY_MATRIX_4x4, (Vector2d){x, y},
-                                    (Vector2d){cell_size, 0.0f}, (Vector2d){0.0f, cell_size}) < GRID_LABEL_MIN_CELL_PX)
-            {
-                continue;
-            }
-            const int index = ((int)floorf((y + half_h) / cell_size) * cells_x) + (int)floorf((x + half_w) / cell_size);
-            Gfx2d_DrawText(TextFormat("%d\n(%.0f,%.0f)", index, x, y), (Vector2d){pixel.x + 2, pixel.y + 2}, 18, 1,
-                         text_colour);
-        }
-    }
-}
-
 void UniverseRenderer3d_DrawGridLabels(Universe *universe, CameraViewBox view, const UIWorldColours *colours,
                                        float grid_cell_size)
 {

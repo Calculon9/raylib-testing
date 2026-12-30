@@ -111,8 +111,13 @@ bool MatterBody3d_Convert(EntityId id, float cell_size)
     {
         return false;
     }
+    // The body's own SUBSTANCE (if it has one) becomes material 1, its density replaced by the one that keeps the mass; the
+    // component goes, as a matter body's palette holds its substances (kept to put back if the conversion fails below).
+    const Substance *own = EntityRegistry_GetSubstance(id);
+    const bool had_substance = (own != NULL);
+    const Substance saved_substance = had_substance ? *own : Substance_Default();
     // The substance keeps the body's mass (a static body keeps the default density).
-    MatterComponent matter = MatterComponent_ForGrid(grid_id, grid, body->mass);
+    MatterComponent matter = MatterComponent_ForGrid(grid_id, grid, body->mass, had_substance ? &saved_substance : NULL);
     // The cells are the body's look, so a mesh goes (kept to put back if the conversion fails below).
     MeshComponent *mesh = EntityRegistry_GetMesh(id);
     const bool had_mesh = (mesh != NULL);
@@ -120,6 +125,10 @@ bool MatterBody3d_Convert(EntityId id, float cell_size)
     if (had_mesh)
     {
         EntityRegistry_RemoveMesh(id);
+    }
+    if (had_substance)
+    {
+        EntityRegistry_RemoveSubstance(id);
     }
     if (grid->solid_count > 0 && MatterPalette_IsValid(&matter.palette) && EntityRegistry_AttachMatter(id, &matter))
     {
@@ -138,6 +147,10 @@ bool MatterBody3d_Convert(EntityId id, float cell_size)
     if (had_mesh)
     {
         EntityRegistry_AttachMesh(id, &saved_mesh);
+    }
+    if (had_substance)
+    {
+        EntityRegistry_AttachSubstance(id, &saved_substance);
     }
     return false;
 }
@@ -199,6 +212,8 @@ bool MatterBody3d_BakeToPieces(EntityId id)
     {
         return false;
     }
+    // The substance most of its cells are made of, to carry on as the body's own SUBSTANCE once the palette is gone.
+    const Substance dominant = *MatterPalette_Substance(&matter->palette, MatterGrid_DominantMaterial(MatterGrid_Get(matter->grid)));
     // A matter body's piece is only its hull: it is first given the pieces it keeps (boxes when they fit), with the
     // cells' mass. Then the matter goes; the grid had one owner, so it is freed now.
     if (!RemakeFromCells(body, true))
@@ -206,6 +221,7 @@ bool MatterBody3d_BakeToPieces(EntityId id)
         return false;
     }
     MatterBreak_DropMatter(id);
+    EntityRegistry_AttachSubstance(id, &dominant);
     return true;
 }
 
@@ -263,12 +279,12 @@ static void EmitParticle(MatterDebrisStore *matter, const Body3d *parent, const 
 #define AwayFrom MatterBreak_AwayFrom // Short name for the shared rule (both world-local)
 // Make a new matter body of the cells of grid `grid_id` (in the parent's body axes, as MatterGrid_Extract leaves them),
 // which it takes over. It copies the parent's pose, colours, flags (STATIC and PINNED cleared, so a piece cut from an
-// anchored body falls), friction and the rest, the substance, `break_count`, and `look` (the parent's MaterialComponent, or NULL). It
+// anchored body falls), friction and the rest, the substance, `break_count`, and `look` (the parent's TexturesComponent, or NULL). It
 // moves as the parent does at its own centre, plus `extra_velocity`. The collider and mass come from MatterBody3d_Rebuild.
 // Returns the new id, or INVALID_ENTITY_ID (the grid still the caller's, nothing added) on failure. The world's bodies
 // grow, so Body3d pointers into it are stale afterwards.
 static EntityId SpawnFromCells(struct World3d *world, const Body3d *parent, const MatterPalette *palette,
-                               uint32_t break_count, const MaterialComponent *look, MatterGridId grid_id,
+                               uint32_t break_count, const TexturesComponent *look, MatterGridId grid_id,
                                Vector3d extra_velocity)
 {
     const MatterGrid *grid = MatterGrid_Get(grid_id);
@@ -313,7 +329,7 @@ static EntityId SpawnFromCells(struct World3d *world, const Body3d *parent, cons
     }
     if (look)
     {
-        EntityRegistry_AttachMaterial(id, look); // Its look is the parent's; a refusal leaves the body plain
+        EntityRegistry_AttachTextures(id, look); // Its look is the parent's; a refusal leaves the body plain
     }
     return id;
 }
@@ -325,7 +341,7 @@ typedef struct BodyBreak
     const Body3d *parent;
     const MatterPalette *palette;  // The parent's materials, carried on by the new bodies (cells keep their materials)
     uint32_t break_count;          // Carried on by the new bodies
-    const MaterialComponent *look; // The parent's MaterialComponent, or NULL
+    const TexturesComponent *look; // The parent's TexturesComponent, or NULL
     Vector3d centre;
     Vector3d outward;
 } BodyBreak;
@@ -363,7 +379,7 @@ typedef struct BodyBreakSaved
     MatterPalette palette;
     uint32_t break_count;
     bool has_look;
-    MaterialComponent look;
+    TexturesComponent look;
     Vector3d centre;
     Vector3d outward;
 } BodyBreakSaved;
@@ -467,14 +483,14 @@ int MatterBody3d_RemoveInRadius(struct World3d *world, EntityId id, Vector3d cen
     const Vector3d local_centre = Quaternion_RotateVectorInverse(parent.orientation, VectorDiff_3d(centre, parent.position));
     const Substance *struck = MatterBreak_StruckSubstance(grid, &palette, local_centre);
     const unsigned int seed = ((struck->variation > 0.0f ? break_count : 0u) * 0x9E3779B9u) ^ (unsigned int)grid->solid_count;
-    MaterialComponent look_copy;
-    const MaterialComponent *registered_look = EntityRegistry_GetMaterial(id);
+    TexturesComponent look_copy;
+    const TexturesComponent *registered_look = EntityRegistry_GetTextures(id);
     const bool has_look = registered_look != NULL;
     if (has_look)
     {
         look_copy = *registered_look;
     }
-    const MaterialComponent *look = has_look ? &look_copy : NULL;
+    const TexturesComponent *look = has_look ? &look_copy : NULL;
     // The break itself (world/matter_break.h), in the body's axes; its pieces become bodies and particles here.
     const BodyBreak context = {.world = world, .parent = &parent, .palette = &palette,
                                .break_count = break_count + 1u, .look = look, .centre = centre, .outward = outward};
@@ -550,7 +566,7 @@ int MatterBody3d_BreakVolume(struct World3d *world, Vector3d centre, float radiu
     }
     // The volume breaks as a body's cells do, through the same sink, with a stand-in parent: a static body at the
     // world's origin, unturned (so its axes are the world's and the volume's cells are already in them), in the
-    // world's material. Its pieces fall as debris bodies and particles; what is left stays (an anchored sink).
+    // world's friction and restitution. Its pieces fall as debris bodies and particles; what is left stays (an anchored sink).
     const MatterPalette palette = VolumePalette();
     Body3d parent = {0};
     parent.orientation = IDENTITY_QUATERNION;

@@ -47,7 +47,7 @@ typedef struct TextureRecord
 // ============================================================================
 // Generated textures (reserved "@" names)
 // ============================================================================
-// A path starting with '@' names a texture made here instead of read from a file, so a material slot or a tile can use
+// A path starting with '@' names a texture made here instead of read from a file, so a textures slot or a tile can use
 // it like any other (and it is saved by its name). The only one so far is grain:
 //   "@grain"          a tiling noise texture, white with darker speckle (amount 0.25);
 //   "@grain:<amount>" the same with the speckle's strength from 0 (none) to 1 (down to black).

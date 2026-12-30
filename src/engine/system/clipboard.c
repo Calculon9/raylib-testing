@@ -24,6 +24,11 @@ bool Clipboard_GetText(char *out, size_t capacity)
     out[capacity - 1] = '\0';
     return true;
 }
+const char *Clipboard_PeekText(void)
+{
+    const char *text = GetClipboardText(); // May be NULL
+    return (text && text[0] != '\0') ? text : NULL;
+}
 void Clipboard_SetText(const char *text)
 {
     if (text)

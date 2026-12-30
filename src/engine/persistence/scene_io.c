@@ -23,6 +23,7 @@
 #include "common/common.h"
 #include "entities/entity_id.h"
 #include "filesystem/filesystem.h"
+#include "filesystem/user_data.h" // The save slots live in the shared user data folder
 #include "memory/cmemory.h"
 #include "persistence/scene_io.h"
 #include "persistence/scene_internal.h"
@@ -35,7 +36,8 @@
 //----------------------------------------------------------------------------------
 // Module state
 //----------------------------------------------------------------------------------
-#define SCENE_SAVE_DIRECTORY "saves"
+#define SCENE_SAVE_DIRECTORY "saves" // Inside the user data folder (filesystem/user_data.h)
+#define SCENE_PATH_MAX 300            // A save path: the user data folder, then saves/<slot>.json
 #define SCENE_MEMORY_SAVE_INITIAL_BYTES 65536u // First size of an in-memory save buffer.
 #define SCENE_SLEEPER_AUDIT_FRAMES 120         // Frames after a load before the sleeper audit reads the count.
 
@@ -287,8 +289,9 @@ int SceneSid_Of(const SceneWriteCtx *ctx, EntityId id)
     return entry ? entry->sid : 0;
 }
 
-// Add one id to the table. Returns false when the slot index is out of range.
-static bool SceneSid_Add(SceneWriteCtx *ctx, EntityId id, int sid, int world_sid, const Body2d *entity)
+// Add one id to the table (declared in scene_internal.h; selection fragments reuse it). Returns false when the slot index
+// is out of range.
+bool SceneSid_Add(SceneWriteCtx *ctx, EntityId id, int sid, int world_sid, const Body2d *entity)
 {
     uint32_t slot = EntityId_GetSlotIndex(id);
     if (id == INVALID_ENTITY_ID || slot > ENTITY_ID_INDEX_MASK)
@@ -455,7 +458,7 @@ SceneIOResult SceneIO_SaveFile(const char *path)
         return result;
     }
 
-    char tmp_path[300];
+    char tmp_path[SCENE_PATH_MAX + 8];
     snprintf(tmp_path, sizeof tmp_path, "%s.tmp", path);
     bool tmp_created = false;
 
@@ -764,6 +767,14 @@ static bool SceneIO_CopySlot(const char *slot_name, char *out, size_t out_size)
     memcpy(out, slot_name, length + 1);
     return true;
 }
+// The file of save slot `slot` (a checked slot name): saves/<slot>.json in the user data folder (filesystem/user_data.h),
+// so every build reads and writes the same saves. False (out is "") when the path does not fit.
+static bool SceneIO_SlotPath(const char *slot, char *out, size_t out_size)
+{
+    char relative[SCENE_SLOT_NAME_MAX + 16];
+    snprintf(relative, sizeof relative, "%s/%s.json", SCENE_SAVE_DIRECTORY, slot);
+    return UserData_Path(relative, out, out_size);
+}
 
 // Queue a save of the named slot for the next service point.
 void SceneIO_RequestSave(const char *slot_name)
@@ -805,7 +816,9 @@ bool SceneIO_RequestLoadLatest(void)
 #if defined(PLATFORM_WEB)
     return false; // No save files on Web
 #endif
-    FS_FileList saves = FS_ListDirectoryFiles(SCENE_SAVE_DIRECTORY, ".json");
+    char save_dir[SCENE_PATH_MAX];
+    UserData_Path(SCENE_SAVE_DIRECTORY, save_dir, sizeof save_dir);
+    FS_FileList saves = FS_ListDirectoryFiles(save_dir, ".json");
     const char *latest = NULL;
     long long latest_time = 0;
     for (int i = 0; i < saves.count; i++)
@@ -859,7 +872,9 @@ int SceneIO_ListSlots(char out_names[][SCENE_SLOT_NAME_MAX], int capacity)
     return 0; // No save files on Web
 #endif
     static SceneSlotEntry entries[SCENE_MAX_SLOTS];
-    FS_FileList saves = FS_ListDirectoryFiles(SCENE_SAVE_DIRECTORY, ".json");
+    char save_dir[SCENE_PATH_MAX];
+    UserData_Path(SCENE_SAVE_DIRECTORY, save_dir, sizeof save_dir);
+    FS_FileList saves = FS_ListDirectoryFiles(save_dir, ".json");
     int count = 0;
     for (int i = 0; i < saves.count && count < SCENE_MAX_SLOTS; i++)
     {
@@ -911,8 +926,8 @@ void SceneIO_PromptLoad(const char *slot_name)
         SceneIO_SetStatus("Load failed: invalid slot name");
         return;
     }
-    char path[160];
-    snprintf(path, sizeof path, "%s/%s.json", SCENE_SAVE_DIRECTORY, s_prompt_slot);
+    char path[SCENE_PATH_MAX];
+    SceneIO_SlotPath(s_prompt_slot, path, sizeof path);
     if (!FS_FileExists(path))
     {
         SceneIO_SetStatus("No such save");
@@ -973,8 +988,9 @@ void SceneIO_Service(void)
         }
         else
         {
-            char path[160];
-            snprintf(path, sizeof path, "%s/%s.json", SCENE_SAVE_DIRECTORY, s_save_slot);
+            char path[SCENE_PATH_MAX];
+            UserData_EnsureDir(SCENE_SAVE_DIRECTORY); // The user folder and saves/ (the save makes only the last level)
+            SceneIO_SlotPath(s_save_slot, path, sizeof path);
             SceneIOResult result = SceneIO_SaveFile(path);
             SceneIO_SetStatus(result.message);
             if (result.ok)
@@ -987,8 +1003,8 @@ void SceneIO_Service(void)
     if (s_load_requested)
     {
         s_load_requested = false;
-        char path[160];
-        snprintf(path, sizeof path, "%s/%s.json", SCENE_SAVE_DIRECTORY, s_load_slot);
+        char path[SCENE_PATH_MAX];
+        SceneIO_SlotPath(s_load_slot, path, sizeof path);
         SceneIOResult result = SceneIO_LoadFile(path);
         SceneIO_SetStatus(result.message);
         if (result.ok)

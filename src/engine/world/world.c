@@ -148,6 +148,20 @@ const LArray *World_Entities2d(const World *world)
     return world_2d ? &world_2d->bodies : &s_no_entities;
 }
 
+// Entry rules between two worlds (see world.h); a body's kind is its world's kind.
+bool World_AllowsMoveBetween(const World *source_world, const World *destination_world, const char **out_reason)
+{
+    if (out_reason)
+    {
+        *out_reason = NULL;
+    }
+    if (!source_world || !destination_world || source_world == destination_world)
+    {
+        return true; // Nothing crosses an edge (a missing world is refused by the move itself)
+    }
+    return WorldEntry_AllowsMove(source_world->entry, source_world->kind, destination_world->entry,
+                                 destination_world->kind, out_reason);
+}
 // Initialise the kind-neutral part of a new world: the grid, the world's own entity id (registered, tagged as a world
 // and parented in the world tree), gravity, flags and the container's material. The caller (World2d_Create or
 // World3d_Create) then builds its own state. On failure nothing is kept.
@@ -161,7 +175,7 @@ bool World_InitCommon(World *out_world, WorldKind kind, GridSpace2d space_obj, f
     }
 
     out_world->grid_space = space_obj;
-    // The container (world walls, and solid cells, which share its material) gets a lower default
+    // The container (world walls, and solid cells, which share its friction and restitution) gets a lower default
     // bounce than entities. Contact restitution is the geometric mean of both bodies, so a 0.9 entity
     // against a 0.4 wall bounces at about sqrt(0.9 * 0.4) = 0.6. That matches how bodies settled
     // before the iterative solver; the value stays user-editable per world in the state manager.
@@ -171,6 +185,7 @@ bool World_InitCommon(World *out_world, WorldKind kind, GridSpace2d space_obj, f
     out_world->universe = universe;
     out_world->flags = WORLD_FLAG_VISIBLE | WORLD_FLAG_DRAGGABLE;
     out_world->style_id = 0; // Inherit the parent's (or the global) render style
+    out_world->entry = WORLD_ENTRY_OPEN; // Bodies may move in and out (the behaviour before entry rules existed)
     out_world->kind = kind;
     out_world->grid_space.object.id = EntityRegistry_AllocateId();
 

@@ -192,13 +192,13 @@ Body2d *EntityFactory_Create(const EntityCreateParams *params)
                              EntityRegistry_AttachLight(id, &light);
     }
 
-    if (component_attached && (params->component_flags & CREATION_COMPONENT_MATERIAL))
+    if (component_attached && (params->component_flags & CREATION_COMPONENT_TEXTURES))
     {
         // A material is plain visual data (no lifecycle hook). A slot texture that fails to load keeps the slot
         // without a texture (the registry has logged it), so the entity is still created.
-        MaterialComponent material = {0};
-        component_attached = MaterialComponent_Initialise(&material, &params->material_params, NULL) &&
-                             EntityRegistry_AttachMaterial(id, &material);
+        TexturesComponent textures = {0};
+        component_attached = TexturesComponent_Initialise(&textures, &params->textures_params, NULL) &&
+                             EntityRegistry_AttachTextures(id, &textures);
     }
 
     if (!component_attached)

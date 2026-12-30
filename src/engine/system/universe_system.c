@@ -36,6 +36,7 @@ UNIVERSE SYSTEM MODULE
 #include "system/graphics_settings.h"      // The Blast tool's radius and speed
 #include "world/world_renderer3d.h" // UniverseRenderer3d_RenderSunShadow
 #include "world/sun_shadow.h"       // SunShadow_Verify (start-up self-check)
+#include "world/mesh_cache.h"        // MeshCache_NextFrame (a frame of the 3D view)
 #include "system/frame_profiler.h"  // PROFILE_BEGIN / PROFILE_END (the shadow and light map phases)
 #include "physics/matter_grid.h"    // MatterGrid_Verify (start-up self-check)
 #include "world/matter_bench.h"     // MatterBench_RunIfRequested (the matter timings, on request)
@@ -405,7 +406,8 @@ static void DriveBodyDrag(Vector2d pixel)
     }
     EntityId drop_world_id = WorldSystem_ResolveDropWorld(pixel);
     World *drop_world = Universe_GetWorldById(&G_Universe, drop_world_id);
-    if (drop_world && drop_world != &world->base && drop_world_id != g_body_drag.refused_world_id)
+    if (drop_world && drop_world != &world->base && drop_world_id != g_body_drag.refused_world_id &&
+        WorldSystem_DropAllowed(world->base.grid_space.object.id, drop_world_id)) // A refused one: dragged on in its own world
     {
         if (EnqueueMoveBody2d(g_body_drag.body_id, world->base.grid_space.object.id, drop_world_id, drop_world_id,
                               ResolvePixelToWorldFrame(drop_world, pixel), ENTITY_ROLE_NONE,
@@ -573,6 +575,32 @@ static TargetRef EscalateDragTarget(TargetRef select_ref, Vector2d pointer_unive
     return (TargetRef){ .kind = TARGET_KIND_NONE };
 }
 
+// What a click on a world's floor selects, by the same drill-down a body's pieces use (the first click selects the body,
+// the next chooses a piece): the first click on a world's floor selects the WORLD; once that world, or one of its cells,
+// is selected, a click on its floor selects the CELL under the pointer. Any other ref is returned as it is.
+static TargetRef ClickTargetOf(TargetRef ref)
+{
+    if (ref.kind != TARGET_KIND_CELL)
+    {
+        return ref;
+    }
+    const TargetRef world_ref = {.kind = TARGET_KIND_WORLD, .as.world_id = ref.as.cell.world_id};
+    if (SelectionSet_Contains(world_ref))
+    {
+        return ref; // The world is selected: drill down to its cell
+    }
+    const int count = SelectionSet_Count();
+    for (int i = 0; i < count; i++)
+    {
+        TargetRef member;
+        if (SelectionSet_Get(i, &member) && member.kind == TARGET_KIND_CELL &&
+            member.as.cell.world_id == ref.as.cell.world_id)
+        {
+            return ref; // Already working on this world's cells: stay at cell level
+        }
+    }
+    return world_ref;
+}
 // Commit a click selection from the pending press's select_ref. Plain (no modifier) REPLACES the
 // set (clear then add); a NONE ref only clears (the empty-space deselect, now on release). A
 // modifier TOGGLES the ref into/out of the set. The context world follows the set's primary, so
@@ -951,7 +979,8 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
         g_game_press = (GamePress){
             // Pass the raw pixel alongside the universe point: the universe point drives the
             // "which world" pick, the pixel drives the basis-correct per-world local point.
-            .select_ref   = Target_ResolveAtPoint(&G_Universe, mouse_universe_coords, mouse_pixel_coords),
+            // A world's floor selects the world first, its cell on a later click (ClickTargetOf).
+            .select_ref   = ClickTargetOf(Target_ResolveAtPoint(&G_Universe, mouse_universe_coords, mouse_pixel_coords)),
             .valid        = true,
             .modified     = input->ctrl_down || input->shift_down,
             .armed_move   = false,
@@ -1196,42 +1225,15 @@ void UpdateUniverseInput(const InputFrame *input, bool cursor_in_game_viewport)
         }
         else if (tool_click && UIState_GetActiveTool() == TOOL_SPAWN)
         {
-            // Spawn tool: place the active catalogue prefab at the cursor in the ROOT WORLD. Reuse
-            // the existing CMD_CREATE_ENTITY path (root world only) — no new spawn command, no
-            // nested-world targeting. mouse_universe_coords is already the root-world-local position
-            // (it is exactly the value the popup assigns to anchor_position), so it is the spawn
-            // anchor directly. Additive: this runs only on a genuine click with no drag/capture.
-            // Over a 3D world too: the entity is moved into one afterwards (a drag), which makes it a 3D body.
+            // Spawn tool: make the active catalogue prefab in the world under the pointer, at the pointer (the same world a
+            // click selects in). The command (world/world_spawn.h) refuses a prefab made for the other kind of world, with
+            // a status line. Additive: this runs only on a genuine click with no drag/capture.
             const int active_prefab = UIState_GetActivePrefab();
-            const EntityCreateParams *src = Catalogue_GetParams(active_prefab);
-            if (Catalogue_GetBody(active_prefab))
+            if (Catalogue_GetParams(active_prefab)) // NULL when the catalogue is empty; a click then does nothing
             {
-                // A body prefab (a 3D body) stands on the floor of the 3D world under the pointer; any other world
-                // refuses it (turning it into a 2D body would drop its pieces, matter and mesh).
-                PointerPick body_pick;
-                Target_PickWorldAtPixel(&G_Universe, mouse_universe_coords, mouse_pixel_coords, &body_pick);
-                const World *pick_world = Universe_GetWorldById(&G_Universe, body_pick.world_id);
-                if (pick_world && pick_world->kind == WORLD_KIND_3D)
-                {
-                    EnqueueSpawnBodyPrefab(body_pick.world_id, Catalogue_GetId(active_prefab), body_pick.local_point);
-                }
-                else
-                {
-                    SceneIO_SetStatus("Body prefabs spawn onto a 3D world");
-                    LOG_INFO("Spawn: body prefab '%s' refused: the world under the pointer is not 3D.\n",
-                             Catalogue_GetId(active_prefab));
-                }
-            }
-            else if (src) // NULL when the catalogue is empty; a click then does nothing.
-            {
-                // Shallow copy is safe: a prefab-loaded EntityCreateParams has
-                // physics.surface.surface_vectors.items == NULL, so the copy aliases no heap buffer.
-                EntityCreateParams params = *src;
-                // The anchor is the pointer on the picked world's floor plane (the ground point when none is raised).
-                PointerPick spawn_pick;
-                Target_PickWorldAtPixel(&G_Universe, mouse_universe_coords, mouse_pixel_coords, &spawn_pick);
-                params.physics.anchor_position = spawn_pick.root_point; // Resolve cursor -> anchor.
-                EnqueueCreateBody2d(&params); // Deferred spawn into the root world (selects on spawn).
+                Vector2d spawn_point;
+                World *spawn_world = WorldSystem_ResolveWorldAtPixel(mouse_pixel_coords, &spawn_point);
+                EnqueueSpawnPrefab(spawn_world->grid_space.object.id, Catalogue_GetId(active_prefab), spawn_point);
             }
         }
 
@@ -1251,6 +1253,7 @@ void DrawUniverse(void)
 
 void DrawUniverseShadows(void)
 {
+    MeshCache_NextFrame(); // A frame of the 3D view: retained meshes not asked for in a while are freed
     // The view box is worked out as DrawUniverse does, so the shadow map covers what the world layer will show.
     Matrix3x3 camera_to_pixel = ResolveWorldToPixelMatrix(&G_Universe.root_world.base, &G_Universe.camera);
     CameraViewBox camera_view = GetCameraView(&G_Universe.camera, game_viewport, camera_to_pixel);

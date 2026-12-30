@@ -29,7 +29,7 @@ Gravity is `(gravity_x, gravity, -height_gravity)`: the 2D world's two pulls wit
 
 **The step** is fixed (1/60 s from an accumulator, at most 4 per frame; a debug step of a paused world runs one) and follows the 2D solver's structure, sharing its settings (`ContactSolverConfig_Default`, with 8 velocity iterations instead of 4) and its warm-table hash (`ContactWarm_Hash`): gravity (awake bodies), detect (sleepers included; contacts keyed by pair or static part
 
-and the feature), wake, touch events, bounce targets measured before any warm start, warm start, velocity iterations (two-tangent friction clamped to the Coulomb cone, accumulated normal impulse >= 0, restitution only above the threshold, materials combined by geometric mean), NGS position iterations (linear, by projection) over the contacts with an awake body, integrate, store
+and the feature), wake, touch events, bounce targets measured before any warm start, warm start, velocity iterations (two-tangent friction clamped to the Coulomb cone, accumulated normal impulse >= 0, restitution only above the threshold, friction and restitution combined by geometric mean), NGS position iterations (linear, by projection) over the contacts with an awake body, integrate, store
 
 the warm table (unsolved contacts keep their stored impulses), sleep.
 
@@ -51,15 +51,15 @@ contacts solved), wakes when a sphere lands on it and sleeps again; a dropped sp
 
 Drawing: both views draw a 3D world's present solid cells as blocks (top and open sides in the tile's colour or texture, top edges in the grid line colour) and its bodies (boxes with their edges, hulls with their caps, sides, rims and real corners, spheres as 16 x 10 bands) through `gfx3d.h` in the world's lighting: the 3D view in `DrawWorld3d`, the 2D view in
 
-`UniverseRenderer3d_DrawBodies` over its 2D ground. Entities into 3D worlds: a 2D body is never stored in a 3D world (`World2d_AddBody` refuses). Creating one (the popup's create menu or the spawn tool, `CMD_CREATE_ENTITY`) puts it in the root world, as in 2D, whatever is under the pointer; moving it into a 3D world (a drag or a portal, `CMD_MOVE_ENTITY`) makes it a body there:
+`UniverseRenderer3d_DrawBodies` over its 2D ground. Entities into 3D worlds: a 2D body is never stored in a 3D world (`World2d_AddBody` refuses). The editor makes new bodies only of the world's own kind (`world/world_spawn.h`, see prefabs-textures-extrusion.md): the spawn tool puts a `3d_` prefab on a 3D world's floor and a `2d_` prefab or a create-menu item in a 2D world, and refuses anything else with a status line. Moving a body into a 3D world (a drag or a portal, `CMD_MOVE_ENTITY`, when the world's entry rule allows it, universe-and-worlds.md) makes it a body there:
 
 `World_MoveBody` makes the same bounds and wall checks as for a 2D destination, then detaches the entity keeping its id and components and gives the id to the body `EntityFactory_Body3dParamsOf` maps it to (its footprint, at most 16 corners, as a hull at its extrusion height, a ball for a SPHERE extrusion profile, or one convex piece of the profile's rings for a TAPER or DOME,
 
-thinned to 24 corners, so a cone, pyramid or dome collides as it looks; made in place, so it stands on the floor; its rotation, velocity and spin in the floor plane, mass, materials, colours and SENSOR carried over).
+thinned to 24 corners, so a cone, pyramid or dome collides as it looks; made in place, so it stands on the floor; its rotation, velocity and spin in the floor plane, mass, textures, colours and SENSOR carried over).
 
 The way back is the same call: a 3D body moved into a 2D world (`MoveBodyOutOfWorld3d`) is detached keeping its id (`World3d_DetachBody`) and becomes the entity `EntityFactory_EntityOfBody3d` maps it to (an upright body's own footprint turned by its turn about z, a tipped one's outline seen from above, a ball a 32-sided circle; its velocity and spin in the floor plane, mass (a
 
-static body: STATIC), materials, colours, glow and SENSOR), given an extrusion of the solid it was when it has none, with its components' entity-level effects applied again; a body moved into another 3D world stays a body at its height.
+static body: STATIC), textures, colours, glow and SENSOR), given an extrusion of the solid it was when it has none, with its components' entity-level effects applied again; a body moved into another 3D world stays a body at its height.
 
 Dragging a body: when the pointer leaves its world for another (`WorldSystem_ResolveDropWorld`, the entity drag's own rule, holes included), `BodyDrag` queues `CMD_MOVE_ENTITY`; out into a 2D world the drag carries on as the new entity's, into another 3D world as the body's (a refused world is not asked again during that drag).
 
@@ -75,7 +75,7 @@ A portal on a body makes it a sensor and, with `lock_position`, holds it still (
 
 Components follow each kind (`EntityComponent_AppliesTo` with `EntityRegistry_TargetOf`: entity, world or body): a body takes no ROTOR, GEAR or EXTRUSION (its solid is its own shape, edited as its Size on the PHYS tab; an extrusion its id had stays as data and is set from the body's height and roundness when it becomes an entity again), and the COMP view lists and bulk-edits
 
-only what applies to each selected object. A body's SPRITE replaces it in the 3D view as an entity's does (`DrawBodySprite3d`, at its lowest point, turned with it). A 3D world reads its static material (Restitution, Friction) from the world every update, the World Manager counts its bodies (`World_BodyCount`), and NEW's Objects gives a 3D world its starter objects as bodies.
+only what applies to each selected object. A body's SPRITE replaces it in the 3D view as an entity's does (`DrawBodySprite3d`, at its lowest point, turned with it). A 3D world reads its static Restitution and Friction from the world every update, the World Manager counts its bodies (`World_BodyCount`), and NEW's Objects gives a 3D world its starter objects as bodies.
 
 A body also has a 2D body's **gravity scale** (scaling its world's gravity) and **outline width** (window pixels, the entity default), on the PHYS tab (Grav. scale) and the LOOK tab (Line width), carried by the conversions and saved when not the default.
 
@@ -99,7 +99,7 @@ A world's destruction releases its bodies' ids. **Commands:** `CMD_MOVE_BODY3D` 
 
 block consumes it; the floor does not (it is where a lobbed shot lands). **Saving**
 
-(`scene_body3d_codec.c`): a 3D world is written with `"engine": "3d"` and a `"bodies"` array after its entities (shape, half extents, hull, position, exact orientation, velocities, mass, materials, sensor, sleep state, colours and the component codec's `"components"`; the sleep state is `"sleeping":true`
+(`scene_body3d_codec.c`): a 3D world is written with `"engine": "3d"` and a `"bodies"` array after its entities (shape, half extents, hull, position, exact orientation, velocities, mass, textures, sensor, sleep state, colours and the component codec's `"components"`; the sleep state is `"sleeping":true`
 
 (the 2D body's key too), written only for a sleeper, and `"sleep_timer"`, always written, both restored exactly so a loaded body sleeps and wakes as it would have without the reload; a file without `"sleeping"` loads the body awake. Schema 4 renamed the 3D key from `"asleep"`:
 
@@ -169,7 +169,7 @@ A shot is a sphere body as wide as its template, carrying the template's DamageC
 
 (saved; drawn unlit), and the LOOK tab's LOOK card edits Fill, Line (colours as text), Line width and Emissive for both kinds.
 
-Materials: boxes and hulls are drawn as prisms (`DrawPrismBody3d`) painted by their MATERIAL with the 2D rules (TOP slot on both caps by `WorldRenderer_TopTextureCoords`, WALL slots on the sides by `ExtrusionTexCoords_*`); an entity's material comes with it into a 3D world; a ball is painted by its TOP slot (its colour, or its texture wrapped round it like a globe).
+Textures: boxes and hulls are drawn as prisms (`DrawPrismBody3d`) painted by their TEXTURES with the 2D rules (TOP slot on both caps by `WorldRenderer_TopTextureCoords`, WALL slots on the sides by `ExtrusionTexCoords_*`); an entity's textures come with it into a 3D world; a ball is painted by its TOP slot (its colour, or its texture wrapped round it like a globe).
 
 Lights: a body carrying a point light lights its world per pixel from its centre (its anchor and height offset taken along its height, `CollectWorldPointLights`) and is not lit by its own light; bodies cast floor shadows of every point light (`Body3d_OutlineFromAbove`: their outline from above and their lowest and highest points, through the shared shadow regions,
 

@@ -1,16 +1,10 @@
 {
   "schema_version": 1,
   "name": "",
-  "prefab_id": "textured_box_0",
+  "prefab_id": "2d_shooter_box",
   "line_width": 2.0,
   "preset": "standard",
   "components": {
-    "sprite": {
-      "texture_path": "resources/smiley_0.png",
-      "size": [1, 1],
-      "offset": [0.0, 0.0],
-      "tint": [255, 255, 255, 255]
-    },
     "physics": {
       "width": 1.0,
       "height": 1.0,
@@ -19,6 +13,18 @@
       "friction": 0.5,
       "velocity": [0.0, 0.0],
       "acceleration": [0.0, 0.0]
+    },
+    "health": {
+      "max_health": 3
+    },
+    "launcher": {
+      "aim_mode": "local",
+      "aim_angle": 0.0,
+      "muzzle_distance": 0.0,
+      "projectile": "bolt",
+      "cooldown": 0.25,
+      "recoil_factor": 1.0,
+      "muzzle_energy": 0.32
     }
   }
 }

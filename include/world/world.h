@@ -20,6 +20,7 @@ and picking. Code that needs the entities or the bodies asks for the typed conta
 #include "system/systems.h"
 #include "system/texture_registry.h" // TextureId (for TilePalette_TextureForType)
 #include "world/world_kind.h" // WorldKind (World.kind)
+#include "world/world_entry.h" // WorldEntry (World.entry)
 
 //----------------------------------------------------------------------------------
 // Macros and Defines
@@ -57,6 +58,7 @@ typedef struct World
     WorldFlags flags;
     WorldMode mode;
     int style_id; // Render style of this world: 0 inherits (the parent world's style, else the global one), else a PostFX world style id (see post_process.h).
+    WorldEntry entry; // Whether bodies may move in from, or out to, other worlds (world/world_entry.h; OPEN by default)
     struct Universe *universe; // Owning universe used for world-level context and lifetime.
     Vector2d uni_coords_center; // Mirror of frame.origin_in_parent: the position of local (0,0) in the PARENT world's local lattice units (universe space for a root-level world). After world growth the grid itself may extend to negative local coordinates (see Space2d.grid_origin).
     Matrix2x2 bounds; // Cached ROOT-space AABB of the world's grid rectangle (composed through every ancestor); only meaningful when bounds_valid.
@@ -106,11 +108,15 @@ int World_BodyCount(const World *world);
 // no 2D bodies (only bodies). For kind-neutral code that visits every 2D body (drawing, shadows, picking) so that it
 // need not branch on the kind. The empty array is shared and must not be written to.
 const LArray *World_Entities2d(const World *world);
+// Whether the worlds' entry rules (world/world_entry.h) let a body of `source_world` move into `destination_world`
+// (the body's kind is its world's). A move within one world is always allowed. False sets *out_reason (when given) to a
+// short status text. Every move between worlds asks it: World_MoveBody, the portal request and the drags.
+bool World_AllowsMoveBetween(const World *source_world, const World *destination_world, const char **out_reason);
 // Move an entity or a 3D body to destination_coords (world-local) in destination_world, keeping its id and
 // components. Across kinds it changes form: a 2D body moving into a 3D world becomes a 3D body standing there
 // (EntityFactory_Body3dParamsOf), and a 3D body moving into a 2D world becomes an entity (EntityFactory_EntityOfBody3d).
-// Returns the id, or INVALID_ENTITY_ID (it is left where it was) when refused. Defined in world2d_entities.c, beside the
-// 2D half of the move.
+// Returns the id, or INVALID_ENTITY_ID (it is left where it was) when refused, including by either world's entry rule
+// (World_AllowsMoveBetween). Defined in world2d_entities.c, beside the 2D half of the move.
 EntityId World_MoveBody(World *source_world, World *destination_world, EntityId object_id,
                         EntityId destination_parent_id, Vector2d destination_coords);
 

@@ -411,8 +411,17 @@ bool MatterBody2d_Convert(EntityId id, float cell_size)
     {
         return false;
     }
+    // The entity's own SUBSTANCE (if it has one) becomes material 1, its density replaced by the one that keeps the mass; the
+    // component goes, as a matter entity's palette holds its substances (kept to put back if the conversion fails below).
+    const Substance *own = EntityRegistry_GetSubstance(id);
+    const bool had_substance = (own != NULL);
+    const Substance saved_substance = had_substance ? *own : Substance_Default();
     // The substance keeps the entity's mass (a static entity keeps the default density).
-    MatterComponent matter = MatterComponent_ForGrid(grid_id, grid, entity->mass);
+    MatterComponent matter = MatterComponent_ForGrid(grid_id, grid, entity->mass, had_substance ? &saved_substance : NULL);
+    if (had_substance)
+    {
+        EntityRegistry_RemoveSubstance(id);
+    }
     if (grid->solid_count > 0 && MatterPalette_IsValid(&matter.palette) && EntityRegistry_AttachMatter(id, &matter))
     {
         if (MatterBody2d_Rebuild(world, entity))
@@ -422,6 +431,10 @@ bool MatterBody2d_Convert(EntityId id, float cell_size)
         EntityRegistry_RemoveMatter(id);
     }
     MatterGrid_Release(grid_id); // Refused: nothing changed
+    if (had_substance)
+    {
+        EntityRegistry_AttachSubstance(id, &saved_substance);
+    }
     return false;
 }
 
@@ -434,6 +447,8 @@ bool MatterBody2d_BakeToPieces(EntityId id)
     {
         return false;
     }
+    // The substance most of its cells are made of, to carry on as the entity's own SUBSTANCE once the palette is gone.
+    const Substance dominant = *MatterPalette_Substance(&matter->palette, MatterGrid_DominantMaterial(MatterGrid_Get(matter->grid)));
     // A matter entity's collider is only its hull: it is first given the pieces it keeps (boxes when they fit), with
     // the cells' mass. Then the matter goes (the outline stays the entity's own); the grid had one owner.
     if (!RebuildFromCells(world, entity, true, false))
@@ -441,6 +456,7 @@ bool MatterBody2d_BakeToPieces(EntityId id)
         return false;
     }
     MatterBreak_DropMatter(id);
+    EntityRegistry_AttachSubstance(id, &dominant);
     return true;
 }
 
@@ -607,8 +623,8 @@ typedef struct EntityBreak
     uint32_t break_count; // Carried on by the new entities
     bool has_extrusion;   // The look the parent's pieces keep (copies of its components)
     ExtrusionComponent extrusion;
-    bool has_material;
-    MaterialComponent material;
+    bool has_textures;
+    TexturesComponent textures;
     Vector2d centre, outward;
     MatterDebrisStore *debris;
 } EntityBreak;
@@ -696,9 +712,9 @@ static EntityId EntityBreak_Spawn(void *context, MatterGridId cells, float kick)
     {
         EntityRegistry_AttachExtrusion(id, &b->extrusion); // A refusal leaves the piece flat
     }
-    if (b->has_material)
+    if (b->has_textures)
     {
-        EntityRegistry_AttachMaterial(id, &b->material);
+        EntityRegistry_AttachTextures(id, &b->textures);
     }
     return id;
 }
@@ -806,16 +822,16 @@ int MatterBody2d_RemoveInRadius(struct World2d *world, EntityId id, Vector2d cen
     const Substance *struck = MatterBreak_StruckSubstance(grid, &context.palette, local);
     const unsigned int seed = ((struck->variation > 0.0f ? break_count : 0u) * 0x9E3779B9u) ^ (unsigned int)grid->solid_count;
     const ExtrusionComponent *extrusion = EntityRegistry_GetExtrusion(id);
-    const MaterialComponent *material = EntityRegistry_GetMaterial(id);
+    const TexturesComponent *textures = EntityRegistry_GetTextures(id);
     context.has_extrusion = extrusion != NULL;
-    context.has_material = material != NULL;
+    context.has_textures = textures != NULL;
     if (extrusion)
     {
         context.extrusion = *extrusion;
     }
-    if (material)
+    if (textures)
     {
-        context.material = *material;
+        context.textures = *textures;
     }
     // The removed matter's debris and particles are made next frame (EntityBreak_Defer, MatterBody2d_FinishPending).
     const MatterBreakSink sink = {.context = &context, .spawn = EntityBreak_Spawn, .particle = EntityBreak_Particle,

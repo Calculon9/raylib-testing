@@ -789,6 +789,33 @@ int MatterGrid_MajorityMaterial(const float amount[MATTER_GRID_MAX_MATERIAL + 1]
     return best;
 }
 
+int MatterGrid_DominantMaterial(const MatterGrid *grid)
+{
+    int counts[MATTER_GRID_MAX_MATERIAL + 1] = {0};
+    for (int c = 0; grid && c < MatterGrid_ChunkCount(grid); c++)
+    {
+        const MatterChunk *chunk = &grid->chunks[c];
+        if (!chunk->cells)
+        {
+            counts[chunk->material] += (chunk->count != 0) ? chunk->count : 0;
+            continue;
+        }
+        for (int i = 0; i < MATTER_CHUNK_CELLS; i++)
+        {
+            counts[chunk->cells[i]]++;
+        }
+    }
+    int best = MATTER_NO_MATERIAL;
+    for (int material = 1; material <= MATTER_GRID_MAX_MATERIAL; material++)
+    {
+        // Strictly more wins, so a tie goes to the lower-numbered material.
+        if (counts[material] > 0 && (best == MATTER_NO_MATERIAL || counts[material] > counts[best]))
+        {
+            best = material;
+        }
+    }
+    return best;
+}
 MatterGridId MatterGrid_Resample(const MatterGrid *grid, float new_size)
 {
     if (!CellSizeIsValid(new_size))

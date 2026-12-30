@@ -77,6 +77,34 @@ void Gfx3d_SetCellVariety(float amount);
 // with INVALID_TEXTURE_ID.
 void Gfx3d_DrawTriangle(TextureId texture, const Gfx3dVertex *a, const Gfx3dVertex *b, const Gfx3dVertex *c);
 
+// ---- Retained meshes ----------------------------------------------------------------------------------------------------
+// Gfx3d_DrawTriangle builds and uploads a body's triangles every frame, in every pass (the colour pass, the sun's map and
+// each face of a point light's atlas). A body whose shape rarely changes is better drawn from a RETAINED mesh: its triangles,
+// in the body's own space, are built and uploaded once (and again only when the shape, the look or the colours change), then
+// drawn each time with one matrix that places the body in its world. The mesh draws in the colour pass and in both shadow
+// passes exactly as the same triangles through Gfx3d_DrawTriangle would (lighting, blending, shadows, cell variety and the
+// texture are the same), so the caller keeps its own outlines, selection and culling.
+typedef struct Gfx3dMesh Gfx3dMesh;
+// A new, empty mesh (it makes its GPU buffers on the first Gfx3dMesh_End). NULL when out of memory.
+Gfx3dMesh *Gfx3dMesh_Create(void);
+// Free the mesh and its GPU buffers (NULL is ignored). Call before the window closes.
+void Gfx3dMesh_Destroy(Gfx3dMesh *mesh);
+// Start (re)building: the mesh's triangles are emptied. The mesh is not drawn until Gfx3dMesh_End.
+void Gfx3dMesh_Begin(Gfx3dMesh *mesh);
+// Start a section: the triangles added next with this `texture` are drawn with the matter-cell variety `cell_variety` (see
+// Gfx3d_SetCellVariety). Only needed for a variety above 0 (AddTriangle starts a plain section when the texture changes).
+void Gfx3dMesh_Section(Gfx3dMesh *mesh, TextureId texture, float cell_variety);
+// One triangle in the mesh's own space, as Gfx3d_DrawTriangle takes it (`texture` INVALID_TEXTURE_ID for a plain one; positions
+// and normals in the body's space). It joins the current section when that has the same texture, else starts a plain one.
+// Ignored when out of memory.
+void Gfx3dMesh_AddTriangle(Gfx3dMesh *mesh, TextureId texture, const Gfx3dVertex *a, const Gfx3dVertex *b, const Gfx3dVertex *c);
+// Finish building and upload. False (the mesh then draws nothing) when it holds no triangle or its buffers could not be made.
+bool Gfx3dMesh_End(Gfx3dMesh *mesh);
+// The triangles the mesh draws (0 before Gfx3dMesh_End or when empty).
+int Gfx3dMesh_TriangleCount(const Gfx3dMesh *mesh);
+// Draw the mesh inside a pass, in the pass's current transform, lighting, blending and shadow receiver, placed by `model`
+// (the mesh's space to the world-local space: a rotation and a translation, no scale). In a shadow pass it is a caster.
+void Gfx3d_DrawMesh(Gfx3dMesh *mesh, Matrix4x4 model);
 // One line (world-local ends) `width` window pixels wide, in its own colour (unlit), depth-tested like the triangles and
 // drawn a hair nearer than the surface it lies on, as the 2D view's outlines and grid lines. A line that passes behind
 // the camera is cut where it does, so its visible part still shows.

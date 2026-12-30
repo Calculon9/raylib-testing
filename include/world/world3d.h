@@ -201,7 +201,7 @@ typedef struct World3d
     int scratch_capacity;      // Of the per-body arrays above, which grow together
     LArray contact_rows;       // World3dContactRows: the solved contacts' rows, in the order of `contacts`
     float accumulator;         // Seconds of simulation owed (less than one step after a frame)
-    float restitution;         // The static world's material (floor, walls and blocks)
+    float restitution;         // The static world's restitution (floor, walls and blocks)
     float friction;
     ContactSolverConfig config;
     int warm_hits;             // Last step: contacts that found last step's impulses (of contact_count)
@@ -263,12 +263,12 @@ static inline int World3d_BodyCount(const World3d *world3d)
 }
 
 // Initialise `out_world` as a new, empty 3D world on `space_obj`: the kind-neutral part (World_InitCommon: id, ancestry,
-// flags, gravity, container material) and the engine (bodies, solver settings, matter store, default vertical placement).
+// flags, gravity, container friction and restitution) and the engine (bodies, solver settings, matter store, default vertical placement).
 // `parent_world_id` is the hosting world (INVALID_ENTITY_ID for a root-level world). False (nothing kept) when the id or the
 // memory cannot be had.
 bool World3d_Create(GridSpace2d space_obj, float gravity, struct Universe *universe, EntityId parent_world_id,
                     World3d *out_world);
-// Set up the engine part of a 3D world whose base is already filled in (the static world's material is read from
+// Set up the engine part of a 3D world whose base is already filled in (the static world's friction and restitution are read from
 // base.grid_space.object): solver settings, empty body and contact lists, the matter store and the default vertical
 // placement. World3d_Create calls it; headless tests and benchmarks that build a world without a universe call it on a zeroed
 // World3d. False when memory runs out. World3d_Destroy releases what it made.

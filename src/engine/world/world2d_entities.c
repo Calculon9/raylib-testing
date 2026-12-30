@@ -533,6 +533,12 @@ EntityId World_MoveBody(World *source_world, World *destination_world, EntityId 
     {
         return INVALID_ENTITY_ID;
     }
+    const char *entry_reason = NULL;
+    if (!World_AllowsMoveBetween(source_world, destination_world, &entry_reason))
+    {
+        LOG_INFO("Cannot move entity %d: %s.\n", object_id, entry_reason);
+        return INVALID_ENTITY_ID;
+    }
 
     if (GetIndexFromCoords(&destination_world->grid_space.space, destination_coords) < 0)
     {

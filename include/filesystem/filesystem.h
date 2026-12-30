@@ -79,7 +79,7 @@ bool FS_FileModifiedTime(const char *path, long long *out_time);
 
 // Write the filename of `path` without its directory and without its extension into the
 // caller-provided buffer `out` (NUL-terminated, truncated to out_size). For example
-// "prefabs/gear_0.json" becomes "gear_0". A path with no extension copies the whole filename; a
+// "prefabs/2d_gear.json" becomes "2d_gear". A path with no extension copies the whole filename; a
 // leading-dot dotfile (e.g. ".config") is treated as having no extension and is copied whole.
 // `out` is set to "" when path is NULL/empty or out_size is 0.
 // OWNERSHIP: no allocation; the caller owns `out`.

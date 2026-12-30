@@ -204,14 +204,14 @@ static void DrawLauncherAimIndicator(const Body2d *entity, const World *owning_w
 static const ColourRgba wall_number_plate_colour = {20, 30, 35, 200};
 #define WALL_NUMBER_PLATE_MARGIN_PX 3.0f
 
-// Number each wall of a selected entity that has a MATERIAL, so the Walls field of its slots can be filled in: wall i
+// Number each wall of a selected entity that has TEXTURES, so the Walls field of its slots can be filled in: wall i
 // is labelled at the middle of footprint edge i (vertex i to vertex i + 1). On a building under a tilted camera the
 // label sits half way up the wall; otherwise on the edge itself, raised by the body's height above the ground (z).
 // Labels on or behind the near plane are skipped.
-static void DrawMaterialWallNumbers(const Body2d *entity, const World *owning_world, const Camera2d *camera,
+static void DrawTexturesWallNumbers(const Body2d *entity, const World *owning_world, const Camera2d *camera,
                                     Matrix3x3 space_to_pixel)
 {
-    if (!EntityRegistry_GetMaterial(entity->id))
+    if (!EntityRegistry_GetTextures(entity->id))
     {
         return;
     }
@@ -505,7 +505,7 @@ void WorldRenderer_DrawSelectionHighlights(Universe *universe)
                                            space_to_pixel, selection_highlight_colour);
                 DrawColliderPieceOutlines(entity, space_to_pixel);
                 DrawLauncherAimIndicator(entity, owning_world, space_to_pixel);
-                DrawMaterialWallNumbers(entity, owning_world, &universe->camera, space_to_pixel);
+                DrawTexturesWallNumbers(entity, owning_world, &universe->camera, space_to_pixel);
                 break;
             }
             case TARGET_KIND_WORLD:
@@ -1517,9 +1517,9 @@ typedef struct EntityDrawItem
     ColourRgba tint;            // Sprite kinds only
     float height;               // Building only: the extrusion height
     const ExtrusionComponent *extrusion; // Building only: its profile (a registry pointer, valid for this call)
-    // The entity's MATERIAL (textured polygon and building kinds), or NULL. A pointer into the registry's store: no
+    // The entity's TEXTURES (textured polygon and building kinds), or NULL. A pointer into the registry's store: no
     // component is attached or removed while one DrawBodies2d call runs, so it stays valid until the queue is drawn.
-    const MaterialComponent *material;
+    const TexturesComponent *textures;
 } EntityDrawItem;
 
 // Per-call capacity of the depth queue. An item past the cap is drawn at once (unsorted) rather than dropped.
@@ -1539,25 +1539,25 @@ static int CompareEntityDrawDepth(const void *a, const void *b)
     return (item_a->z > item_b->z) - (item_a->z < item_b->z);
 }
 
-// The material slot that changes how a surface looks (a texture or a colour), or NULL when the surface draws in the
+// The textures slot that changes how a surface looks (a texture or a colour), or NULL when the surface draws in the
 // entity's fill colour (no material, no covering slot, or a covering slot with neither).
-const MaterialSlot *WorldRenderer_LookSlotForSurface(const MaterialComponent *material, MaterialSurface surface,
+const TexturesSlot *WorldRenderer_LookSlotForSurface(const TexturesComponent *textures, TexturesSurface surface,
                                               int wall_index)
 {
-    const MaterialSlot *slot = Material_SlotForSurface(material, surface, wall_index);
-    return MaterialSlot_HasLook(slot) ? slot : NULL;
+    const TexturesSlot *slot = Textures_SlotForSurface(textures, surface, wall_index);
+    return TexturesSlot_HasLook(slot) ? slot : NULL;
 }
 
 // Classify one visible entity's body into a draw item. `extrusion` is the entity's ExtrusionComponent (NULL when it has
 // none or draws a sprite instead); it only makes a building under a tilted camera, since top-down shows the plain
-// footprint. `material` is its MaterialComponent or NULL; a sprite with a texture hides it (the sprite replaces the
+// footprint. `material` is its TexturesComponent or NULL; a sprite with a texture hides it (the sprite replaces the
 // whole body).
 static EntityDrawItem ResolveEntityDrawItem(const Body2d *body, const SpriteComponent *sprite,
-                                            const ExtrusionComponent *extrusion, const MaterialComponent *material,
+                                            const ExtrusionComponent *extrusion, const TexturesComponent *textures,
                                             Matrix3x3 space_to_pixel_mtx)
 {
     EntityDrawItem item = {.z = body->z, .kind = ENTITY_DRAW_POLYGON, .entity = body,
-                           .texture_id = INVALID_TEXTURE_ID, .material = material};
+                           .texture_id = INVALID_TEXTURE_ID, .textures = textures};
     Vector2d ground_point = body->anchor_position;
 
     if (SpriteComponent_HasTexture(sprite))
@@ -1571,7 +1571,7 @@ static EntityDrawItem ResolveEntityDrawItem(const Body2d *body, const SpriteComp
                                                        VectorScale_2d(body->local_axis_y, sprite->offset.y)));
         item.sprite_size = sprite->size;
         item.tint = sprite->tint;
-        item.material = NULL;
+        item.textures = NULL;
         ground_point = item.sprite_centre;
     }
     else if (extrusion != NULL && MatrixIsProjective(space_to_pixel_mtx))
@@ -1580,7 +1580,7 @@ static EntityDrawItem ResolveEntityDrawItem(const Body2d *body, const SpriteComp
         item.height = extrusion->height;
         item.extrusion = extrusion;
     }
-    else if (WorldRenderer_LookSlotForSurface(material, MATERIAL_SURFACE_TOP, 0))
+    else if (WorldRenderer_LookSlotForSurface(textures, TEXTURES_SURFACE_TOP, 0))
     {
         item.kind = ENTITY_DRAW_TEXTURED_POLYGON;
     }
@@ -1606,7 +1606,7 @@ static bool EntityDrawItemIsDeferred(const EntityDrawItem *item, bool projective
 // once; TILE repeats it every tile_size world units from the corner of the local bounds (not the centre, which would
 // split the first tile: a 1 x 1 body with 1-unit tiles would show four quarter tiles). u runs along local +x and v
 // along local +y, as for a sprite. WRAP has nothing to wrap round on a flat face, so it maps as STRETCH.
-void WorldRenderer_TopTextureCoords(const Vector2d *local_vertices, int count, const MaterialSlot *slot,
+void WorldRenderer_TopTextureCoords(const Vector2d *local_vertices, int count, const TexturesSlot *slot,
                                     Vector2d *out_uvs)
 {
     Vector2d local_min = local_vertices[0];
@@ -1618,7 +1618,7 @@ void WorldRenderer_TopTextureCoords(const Vector2d *local_vertices, int count, c
     }
     float width = local_max.x - local_min.x;
     float height = local_max.y - local_min.y;
-    bool tile = slot->mapping == MATERIAL_MAPPING_TILE && slot->tile_size > 0.0f;
+    bool tile = slot->mapping == TEXTURES_MAPPING_TILE && slot->tile_size > 0.0f;
 
     for (int i = 0; i < count; i++)
     {
@@ -1639,7 +1639,7 @@ void WorldRenderer_TopTextureCoords(const Vector2d *local_vertices, int count, c
 // filled with the slot's colour when it has one of those instead, otherwise with the entity's fill colour; the outline
 // goes on top either way, `line_width` pixels wide (EntityLineWidthOnScreen), rim-lit by `light`'s point lights at
 // `height` above the ground (DrawPolygonOutline).
-static void DrawEntityTop(const Body2d *entity, const MaterialSlot *slot, Matrix3x3 mtx, float line_width,
+static void DrawEntityTop(const Body2d *entity, const TexturesSlot *slot, Matrix3x3 mtx, float line_width,
                           const SceneLight *light, float height)
 {
     int vertices_count = (int)entity->surface.surface_vectors.count;
@@ -1671,7 +1671,7 @@ static void DrawEntityTop(const Body2d *entity, const MaterialSlot *slot, Matrix
 // whole roof: the coordinates come from the unscaled local vertices), else the slot's colour, else the entity's fill
 // colour; outlined on top, `line_width` pixels wide, rim-lit by `light`'s point lights at `height` (the roof's height
 // above the ground).
-static void DrawEntityRoof(const Body2d *entity, const MaterialSlot *slot, float scale, Matrix3x3 roof_mtx,
+static void DrawEntityRoof(const Body2d *entity, const TexturesSlot *slot, float scale, Matrix3x3 roof_mtx,
                            float line_width, const SceneLight *light, float height)
 {
     int vertices_count = (int)entity->surface.surface_vectors.count;
@@ -1700,15 +1700,15 @@ static void DrawEntityRoof(const Body2d *entity, const MaterialSlot *slot, float
     DrawPolygonOutline(roof_vertices, vertices_count, roof_mtx, height, light, entity->line_colour, line_width);
 }
 
-// The wall-drawing form of a material slot (the same mapping values, in the drawing layer's own type).
-ExtrusionFace WorldRenderer_FaceFromSlot(const MaterialSlot *slot)
+// The wall-drawing form of a textures slot (the same mapping values, in the drawing layer's own type).
+ExtrusionFace WorldRenderer_FaceFromSlot(const TexturesSlot *slot)
 {
     ExtrusionTextureMapping mapping = EXTRUSION_TEXTURE_STRETCH;
-    if (slot->mapping == MATERIAL_MAPPING_TILE)
+    if (slot->mapping == TEXTURES_MAPPING_TILE)
     {
         mapping = EXTRUSION_TEXTURE_TILE;
     }
-    else if (slot->mapping == MATERIAL_MAPPING_WRAP)
+    else if (slot->mapping == TEXTURES_MAPPING_WRAP)
     {
         mapping = EXTRUSION_TEXTURE_WRAP;
     }
@@ -1774,7 +1774,7 @@ static void MaskEmissiveFootprint(const Body2d *entity, float scale, Matrix3x3 m
 
 // Draw one entity's body. An airborne body is drawn from a base raised by its height (its shadow is already on the
 // ground). A building is its walls far to near, then the roof: the TOP surface drawn with a matrix raised by the
-// building's height. Each surface takes its texture from the entity's material (see Material_SlotForSurface).
+// building's height. Each surface takes its texture from the entity's textures (see Textures_SlotForSurface).
 static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_mtx, Vector3d height_column,
                            const SceneLight *light)
 {
@@ -1838,7 +1838,7 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
         bool any_wall_face = false;
         for (int wall = 0; wall < vertices_count; wall++)
         {
-            const MaterialSlot *slot = WorldRenderer_LookSlotForSurface(item->material, MATERIAL_SURFACE_WALL, wall);
+            const TexturesSlot *slot = WorldRenderer_LookSlotForSurface(item->textures, TEXTURES_SURFACE_WALL, wall);
             wall_faces[wall] = NULL;
             if (slot)
             {
@@ -1883,7 +1883,7 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
             }
             else
             {
-                DrawEntityRoof(entity, WorldRenderer_LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0),
+                DrawEntityRoof(entity, WorldRenderer_LookSlotForSurface(item->textures, TEXTURES_SURFACE_TOP, 0),
                                top->scale, roof_mtx, line_width, light, item->z + top->height);
             }
             MaskEmissiveFootprint(entity, top->scale, roof_mtx, emissive);
@@ -1904,7 +1904,7 @@ static void DrawEntityBody(const EntityDrawItem *item, Matrix3x3 space_to_pixel_
         }
         else
         {
-            DrawEntityTop(entity, WorldRenderer_LookSlotForSurface(item->material, MATERIAL_SURFACE_TOP, 0), body_mtx,
+            DrawEntityTop(entity, WorldRenderer_LookSlotForSurface(item->textures, TEXTURES_SURFACE_TOP, 0), body_mtx,
                           line_width, light, item->z);
         }
         MaskEmissiveFootprint(entity, 1.0f, body_mtx, emissive);
@@ -2040,7 +2040,7 @@ void DrawBodies2d(LArray *bodies, Matrix3x3 space_to_pixel_mtx, Vector3d height_
         // A RECT sprite replaces the polygon, so the extrusion only matters for entities drawn as their polygon.
         SpriteComponent *sprite = EntityRegistry_GetSprite(body->id);
         const ExtrusionComponent *extrusion = SpriteComponent_HasTexture(sprite) ? NULL : EntityRegistry_GetExtrusion(body->id);
-        const MaterialComponent *material = EntityRegistry_GetMaterial(body->id);
+        const TexturesComponent *textures = EntityRegistry_GetTextures(body->id);
 
         // View culling, including how far the body reaches up off the ground: its height plus, under a tilted
         // camera, a building's walls.
@@ -2055,7 +2055,7 @@ void DrawBodies2d(LArray *bodies, Matrix3x3 space_to_pixel_mtx, Vector3d height_
             DrawEntityShadow(body, space_to_pixel_mtx); // Before the body, which may be drawn at once
         }
 
-        EntityDrawItem item = ResolveEntityDrawItem(body, sprite, extrusion, material, space_to_pixel_mtx);
+        EntityDrawItem item = ResolveEntityDrawItem(body, sprite, extrusion, textures, space_to_pixel_mtx);
         if (EntityDrawItemIsDeferred(&item, projective) && queued_count < ENTITY_DEPTH_QUEUE_CAPACITY)
         {
             entity_depth_queue[queued_count++] = item;

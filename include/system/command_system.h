@@ -5,12 +5,12 @@
 #include "entities/entity_factory.h"
 #include "system/systems.h"
 #include "physics/body3d.h" // The 3D body types the 3D commands carry
-#include "entities/entity_catalogue.h" // CATALOGUE_PREFAB_ID_MAX (CMD_SPAWN_BODY_PREFAB)
+#include "entities/entity_catalogue.h" // CATALOGUE_PREFAB_ID_MAX (CMD_SPAWN_PREFAB)
 
 typedef enum
 {
     CMD_NONE = 0,
-    CMD_CREATE_ENTITY = 1,
+    CMD_CREATE_ENTITY = 1,   // Make a 2D body from create params in a 2D world (CreateBodyCommand)
     CMD_DELETE_ENTITY = 2,
     CMD_CREATE_WORLD = 3,
     CMD_MOVE_ENTITY = 5,
@@ -21,8 +21,9 @@ typedef enum
     CMD_DELETE_CELL = 10,
     CMD_REPARENT_WORLD = 11, // Move a world (and its subtree) under another world or the root (drag to nest / un-nest)
     CMD_MOVE_BODY3D = 13,    // Place a 3D body and set its motion (MoveBody3dCommand). Deleting one is CMD_DELETE_ENTITY.
-    CMD_SPAWN_BODY_PREFAB = 14, // Stand a catalogue body prefab on the floor of a 3D world (SpawnBodyPrefabCommand)
+    CMD_SPAWN_PREFAB = 14,   // Make a catalogue prefab in the world of its kind at a point (SpawnPrefabCommand)
     CMD_SET_VOLUME_CELL = 15,   // Fill or empty one cell of a 3D world's volume (VolumeCellCommand)
+    CMD_PASTE_ENTITIES = 16,    // Paste the clipboard's copied bodies into a world at a point (PasteEntitiesCommand)
     
     // Toggle actions
     CMD_TOGGLE_DEBUG_DASHBOARD = 100,
@@ -36,8 +37,8 @@ typedef enum
     CMD_TOGGLE_ENTITY_AABB,
     CMD_TOGGLE_ENTITY_CELLS, // The matter cells of the selected matter bodies (GIZMO_CELLS)
     CMD_TOGGLE_COLLISIONS,
-
     CMD_TOGGLE_ENTITY_NAMES,
+
     // Tool-toolbar actions. These are NOT CMD_TOGGLE_* commands, so they are not intercepted by
     // the CMD_TOGGLE_* -> debug-overlay mapping; each toggles its tool radio-exclusively instead.
     CMD_TOOL_NUDGE = 200,
@@ -142,23 +143,38 @@ typedef struct
     Vector3d linear_velocity;
     Vector3d angular_velocity;
 } MoveBody3dCommand;
-// Payload for CMD_SPAWN_BODY_PREFAB: the catalogue prefab (by id, so a catalogue reload cannot leave it stale) to stand on the
-// floor of the 3D world `world_id` at `floor_point` (the world's local x and y).
+// Payload for CMD_SPAWN_PREFAB: the catalogue prefab (by id, so a catalogue reload cannot leave it stale) to make in the
+// world `world_id` at `point` (the world's local x and y; a 3D prefab stands on the floor there). See world/world_spawn.h.
 typedef struct
 {
     EntityId world_id;
     char prefab_id[CATALOGUE_PREFAB_ID_MAX];
-    Vector2d floor_point;
-} SpawnBodyPrefabCommand;
+    Vector2d point;
+} SpawnPrefabCommand;
+// Payload for CMD_CREATE_ENTITY: the 2D body to make and the 2D world (by id, resolved at drain time; an invalid id means
+// the root world) to make it in, at params.physics.anchor_position in that world's own frame.
+typedef struct
+{
+    EntityId world_id;
+    EntityCreateParams params;
+} CreateBodyCommand;
 
+// Payload for CMD_PASTE_ENTITIES: the world (by id, resolved at drain time) to paste the clipboard's bodies into, and the
+// point in that world's local frame (x and y) where the copy's anchor lands.
+typedef struct
+{
+    EntityId world_id;
+    Vector2d anchor;
+} PasteEntitiesCommand;
 typedef struct
 {
     CommandType type;
     union
     {
+        PasteEntitiesCommand paste_entities; // CMD_PASTE_ENTITIES
         MoveBody3dCommand move_body3d;     // CMD_MOVE_BODY3D
-        SpawnBodyPrefabCommand spawn_body_prefab; // CMD_SPAWN_BODY_PREFAB
-        EntityCreateParams create_entity;
+        SpawnPrefabCommand spawn_prefab;   // CMD_SPAWN_PREFAB
+        CreateBodyCommand create_entity;   // CMD_CREATE_ENTITY
         EntityId delete_entity;
         EntityId world_delete_id;
         MoveEntityCommand move_entity;
@@ -187,7 +203,9 @@ bool CommandSystem_ResolveToggleOverlay(CommandType type, int *out_overlay_id);
 void ExecuteCommand(CommandType type, const void *data);
 
 // Enqueue a command for deferred processing (next frame)
-bool EnqueueCreateBody2d(const EntityCreateParams *params);
+// Enqueue making the 2D body `params` describes in the world `world_id` (INVALID_ENTITY_ID: the root world), at
+// params->physics.anchor_position in that world's frame. Refused at drain time, with a status line, by a 3D world.
+bool EnqueueCreateBody2d(EntityId world_id, const EntityCreateParams *params);
 bool EnqueueDeleteEntity(EntityId entity_id);
 bool EnqueueCreateWorld(void);
 // Enqueue deleting a nested world by id. Refuses INVALID_ENTITY_ID and the root world's id.
@@ -204,9 +222,14 @@ bool EnqueueMoveBody2d(EntityId entity_id, EntityId source_world_id,
 bool EnqueueAttachComponent(EntityId entity_id, const EntityComponent *component);
 // Enqueue detaching a component from an existing entity.
 bool EnqueueRemoveComponent(EntityId entity_id, EntityComponentType component_type);
-// Enqueue standing the catalogue body prefab `prefab_id` on the floor of the 3D world `world_id` at `floor_point` (dropped
-// at drain time when the world is not 3D or the prefab is gone). False for an invalid id or a full queue.
-bool EnqueueSpawnBodyPrefab(EntityId world_id, const char *prefab_id, Vector2d floor_point);
+// Enqueue making the catalogue prefab `prefab_id` in the world `world_id` at `point` (the world's local x and y). Refused
+// at drain time, with a status line, when the prefab is made for the other kind of world or is gone. False for an invalid
+// id or a full queue.
+bool EnqueueSpawnPrefab(EntityId world_id, const char *prefab_id, Vector2d point);
+// Enqueue pasting the clipboard's copied bodies (scene_fragment.h) into the world `world_id` with the copy's anchor at
+// `anchor` (the world's local frame). Dropped at drain time when the clipboard holds no fragment or nothing fits the world.
+// False for an invalid id or a full queue.
+bool EnqueuePasteEntities(EntityId world_id, Vector2d anchor);
 // Commands queued and not yet run (0 right after a drain, unless the drain queued more).
 int CommandSystem_PendingCount(void);
 // Enqueue placing a 3D body and setting its motion. False for an invalid id or a full queue.

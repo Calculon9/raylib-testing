@@ -1,17 +1,15 @@
 {
   "schema_version": 1,
   "name": "",
-  "prefab_id": "gear_0",
+  "prefab_id": "2d_textured_box",
   "line_width": 2.0,
-  "preset": "gear",
+  "preset": "standard",
   "components": {
-    "gear": {
-      "tooth_count": 12,
-      "module": 0.1
-    },
-    "motor": {
-      "speed": 1.5,
-      "max_torque": 1000.0
+    "sprite": {
+      "texture_path": "resources/smiley_0.png",
+      "size": [1, 1],
+      "offset": [0.0, 0.0],
+      "tint": [255, 255, 255, 255]
     },
     "physics": {
       "width": 1.0,

@@ -58,3 +58,5 @@ debugging
 .worktrees/
 *.agents/
 saves/
+# The player's own saves and settings (include/filesystem/user_data.h)
+user/

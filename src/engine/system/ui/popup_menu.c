@@ -21,6 +21,8 @@ static UIElement *popup_create_world_submenu_cont = NULL;
 static UIElement *popup_item_entity = NULL;
 static UIElement *popup_item_world = NULL;
 static bool popup_menu_visible = false;
+// Where the menu's create items make their body: the world under the pointer when it opened and the point in its frame.
+static EntityId popup_spawn_world_id = INVALID_ENTITY_ID;
 static Vector2d popup_spawn_position = {0.0f, 0.0f};
 // Root spacing passed to ViewHostSystem_Create in InitPopupMenu. Padding, row spacing and sizes come from
 // popup.xml (the standard sheet), so no layout literals live here.
@@ -147,13 +149,13 @@ static void HandlePopupCreateClick(UIElement *button)
     else if (action->component_flags & CREATION_COMPONENT_GEAR)
     {
         EntityCreateParams gear_params = {0};
-        if (!EntityPrefab_LoadFile("prefabs/gear_0.json", &gear_params))
+        if (!EntityPrefab_LoadFile("prefabs/2d_gear.json", &gear_params))
         {
             return;
         }
 
         gear_params.physics.anchor_position = popup_spawn_position;
-        if (!EnqueueCreateBody2d(&gear_params))
+        if (!EnqueueCreateBody2d(popup_spawn_world_id, &gear_params))
         {
             return;
         }
@@ -165,13 +167,13 @@ static void HandlePopupCreateClick(UIElement *button)
     else if (action->component_flags & CREATION_COMPONENT_PORTAL)
     {
         EntityCreateParams portal_params = {0};
-        if (!EntityPrefab_LoadFile("prefabs/portal_0.json", &portal_params))
+        if (!EntityPrefab_LoadFile("prefabs/2d_portal.json", &portal_params))
         {
             return;
         }
 
         portal_params.physics.anchor_position = popup_spawn_position;
-        if (!EnqueueCreateBody2d(&portal_params))
+        if (!EnqueueCreateBody2d(popup_spawn_world_id, &portal_params))
         {
             return;
         }
@@ -203,7 +205,7 @@ static void HandlePopupCreateClick(UIElement *button)
     G_UIState.entity_create_params->component_flags =
         action->component_flags | ((action->component_flags & CREATION_COMPONENT_ROTOR) ? CREATION_COMPONENT_MOTOR : 0);
     G_UIState.entity_create_params->physics.anchor_position = popup_spawn_position;
-    EnqueueCreateBody2d(G_UIState.entity_create_params);
+    EnqueueCreateBody2d(popup_spawn_world_id, G_UIState.entity_create_params);
     HidePopupMenu();
 }
 
@@ -462,7 +464,7 @@ void InitPopupMenu(void)
     UpdateUISpace(popup_menu->root, popup_menu->seed_box);
 }
 
-void ShowPopupMenu(Vector2d position)
+void ShowPopupMenu(Vector2d position, EntityId spawn_world_id, Vector2d spawn_point)
 {
     if (!popup_menu)
     {
@@ -482,8 +484,9 @@ void ShowPopupMenu(Vector2d position)
     // The popup panel lays out in UI pixels, so convert from game-viewport units.
     Vector2d popup_local_position = ViewHostSystem_ViewportToLocal(popup_menu, popup_viewport_position);
 
-    // Keep the world position for entity creation, but position the UI in panel space.
-    popup_spawn_position = position;
+    // Keep the world and point for entity creation, but position the UI in panel space.
+    popup_spawn_world_id = spawn_world_id;
+    popup_spawn_position = spawn_point;
     // Offset the root to the click point. The root box is drawn from seed_box, but its
     // children derive from local_box which starts at this offset, so the whole popup subtree
     // translates to the cursor as one group and the hit-test resolves the ENTITY/WORLD items
@@ -555,4 +558,5 @@ void DestroyPopupMenu(void)
     popup_create_world_action.submenu = NULL;
     popup_menu_visible = false;
     popup_spawn_position = ZERO_VECTOR_2D;
+    popup_spawn_world_id = INVALID_ENTITY_ID;
 }

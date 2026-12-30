@@ -47,7 +47,7 @@ slow for 0.3 s. Detection of a sleeper against an awake body still runs, to wake
 
 ## 3. Measured
 
-Scene: `build\raylib-game\saves\quicksave.json` (world 5: about 205 bodies, about 990 contacts a step). All times are
+Scene: `user\saves\quicksave.json` (then in the build folder's `saves\`) (world 5: about 205 bodies, about 990 contacts a step). All times are
 averages over one second.
 
 | Build | Frame | Update | 3D physics | Draw |

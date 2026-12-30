@@ -44,7 +44,7 @@ void TextureRegistry_Init(void);
 
 // Load-once accessor: if `path` is already loaded, return its existing id; otherwise LoadTexture,
 // store a new record, and return the new id. A path starting with '@' is a generated texture rather than a file:
-// "@grain" (or "@grain:<amount 0..1>") is a tiling white texture with darker speckle, so a material slot using it
+// "@grain" (or "@grain:<amount 0..1>") is a tiling white texture with darker speckle, so a textures slot using it
 // with a tint gives a grainy surface of that colour (TILE mapping sets the grain size: one grain is tile_size / 64), and
 // "@cell:edge", "@cell:bevel" or "@cell:dot" is one matter cell's look (outlined, raised, or dotted; white, for a
 // material's colour to tint). Returns INVALID_TEXTURE_ID (with LOG_ERROR) if the

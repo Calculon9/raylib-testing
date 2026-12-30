@@ -5,7 +5,7 @@
   "line_width": 2.0,
   "preset": "standard",
   "components": {
-    "material": {
+    "textures": {
       "slots": [
         { "colour": "#4F8FB8" }
       ]

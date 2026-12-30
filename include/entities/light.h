@@ -38,7 +38,7 @@ typedef enum LightAnchor
 // A point light: a pool of coloured light around its entity in the light map (UniverseRenderer_DrawLighting), which also
 // shades and rim-lights the walls of its world. It is carried by an entity or a 3D body, never by a world (a world's
 // directional light is its SunComponent, see sun.h). It is purely visual: an entity that carries one should take no part
-// in physics (lamp_0 has no roles, no collision mask and is static).
+// in physics (2d_lamp has no roles, no collision mask and is static).
 typedef struct LightComponent
 {
     ColourRgba colour;   // Colour of the light

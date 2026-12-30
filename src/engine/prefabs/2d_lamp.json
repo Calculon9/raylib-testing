@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "",
-  "prefab_id": "lamp_0",
+  "prefab_id": "2d_lamp",
   "line_width": 2.0,
   "emissive": 1.5,
   "preset": "standard",

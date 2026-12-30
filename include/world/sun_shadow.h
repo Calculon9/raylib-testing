@@ -28,6 +28,8 @@ a point stay the same all along a ray toward the sun, so a caster and the surfac
 #define SUN_SHADOW_TEXEL_MIN 0.0625f      // Finest texel (root units): the map then spans 128 units
 #define SUN_SHADOW_TEXEL_STEP 1.189207f   // 2^(1/4): each ladder level is 19 percent coarser
 #define SUN_SHADOW_NORMAL_TEXELS 1.5f     // Horizontal push of a wall's lookup point, in texels
+#define SUN_SHADOW_MIN_CASTER_TEXELS 1.5f // A 3D body whose farthest point is within this many map texels of its centre casts no sun
+                                          // shadow: it would be a few texels wide, a speck that costs as much to draw as a crate
 #define SUN_SHADOW_MESH_MARGIN 1.25f      // Safety factor on a render mesh's reach (it may exceed its collision pieces)
 
 typedef struct SunShadowFit

@@ -8,10 +8,10 @@ Dependencies (raylib, cJSON, Mini-XML) are fetched by CMake during configure. Th
 
 ```powershell
 cmake --preset debug          # configure (first time, or after CMakeLists.txt changes)
-cmake --build --preset debug  # build; use "release" for an optimised build
+cmake --build --preset debug  # build; "profile" (-O2 with symbols) and "release" (-O3) are the optimised builds
 ```
 
-The executable is `build/Debug/raylib-game/raylib-game.exe` (`build/Release/...` for release).
+The executable is `build/Debug/raylib-game/raylib-game.exe` (`build/Profile/...`, `build/Release/...`). Each build has its own folder under `build/`; the player's saves and settings are in `user/`, shared by all of them.
 
 ## Tests
 

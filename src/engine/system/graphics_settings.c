@@ -16,6 +16,7 @@ layers draw; this module only remembers the choices.
 #include "raylib.h"
 #include "cJSON.h"
 #include "filesystem/filesystem.h" // FS_ReadFileText / FS_FreeFileText / FS_WriteFileText
+#include "filesystem/user_data.h"  // The settings file lives in the shared user data folder
 #include "common/log.h"            // LOG_WARN
 #include "system/post_process.h"   // PostFX_SetStyle / PostFX_SetEffectsPreset / PostFX_SetRenderScale
 #include "system/style_catalogue.h" // Style and effects preset names <-> indices
@@ -171,9 +172,11 @@ static void SaveSettings(void)
     }
 
     char *text = cJSON_Print(root); // Formatted, so the file is easy to read and edit by hand
-    if (!text || !FS_WriteFileText(GRAPHICS_SETTINGS_PATH, text))
+    char path[260];
+    if (!text || !UserData_EnsureDir(NULL) || !UserData_Path(GRAPHICS_SETTINGS_PATH, path, sizeof path) ||
+        !FS_WriteFileText(path, text))
     {
-        LOG_WARN("Cannot save graphics settings: %s\n", GRAPHICS_SETTINGS_PATH);
+        LOG_WARN("Cannot save graphics settings: %s%s\n", UserData_Dir(), GRAPHICS_SETTINGS_PATH);
     }
     cJSON_free(text); // Safe on NULL
     cJSON_Delete(root);
@@ -181,7 +184,8 @@ static void SaveSettings(void)
 
 void GraphicsSettings_Load(void)
 {
-    char *file_text = FS_ReadFileText(GRAPHICS_SETTINGS_PATH);
+    char path[260];
+    char *file_text = UserData_Path(GRAPHICS_SETTINGS_PATH, path, sizeof path) ? FS_ReadFileText(path) : NULL;
     if (!file_text)
     {
         return; // No file yet: keep the defaults (the file is written on the first change)
@@ -190,7 +194,7 @@ void GraphicsSettings_Load(void)
     cJSON *root = cJSON_Parse(file_text);
     if (!cJSON_IsObject(root))
     {
-        LOG_WARN("Invalid graphics settings, using defaults: %s\n", GRAPHICS_SETTINGS_PATH);
+        LOG_WARN("Invalid graphics settings, using defaults: %s\n", path);
     }
     else
     {

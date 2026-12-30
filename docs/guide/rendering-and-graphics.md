@@ -132,7 +132,7 @@ Scene file: a world with its own style writes `"style": "16bit"` (inherit is lef
 
 ### Graphics settings
 
-`system/graphics_settings.h` holds the player's graphics options in one `GraphicsSettings` struct, saved to `settings.json` beside the executable (a flat JSON object: `msaa`, `vsync`, `fps_cap`, `render_style` ("off" / "16bit" / "8bit", the per-world style names), `render_scale` (0.25 to 2, 1 = native) and `min_line_width` (1 to 4 px); a missing file or key keeps the default:
+`system/graphics_settings.h` holds the player's graphics options in one `GraphicsSettings` struct, saved to `settings.json` in the user data folder (`user/`, shared by every build; `filesystem/user_data.h`) (a flat JSON object: `msaa`, `vsync`, `fps_cap`, `render_style` ("off" / "16bit" / "8bit", the per-world style names), `render_scale` (0.25 to 2, 1 = native) and `min_line_width` (1 to 4 px); a missing file or key keeps the default:
 
 MSAA on, VSync off, 60 FPS, OFF, 1, 1). `main` calls `GraphicsSettings_Load` and `GraphicsSettings_ApplyWindowFlags` before `InitWindow` and `GraphicsSettings_ApplyLive` after it. MSAA (4x, `FLAG_MSAA_4X_HINT`) is fixed when the window is created, so changing it is **restart-only** (`GraphicsSettings_RestartPending` reports a pending change);
 

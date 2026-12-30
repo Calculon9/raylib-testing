@@ -1,16 +1,19 @@
 {
   "schema_version": 1,
   "name": "",
-  "prefab_id": "portal_0",
+  "prefab_id": "2d_standing_smiley",
   "line_width": 2.0,
-  "preset": "portal",
+  "preset": "standard",
   "components": {
-    "portal": {
-      "entrant_roles": ["body", "projectile"],
-      "cooldown_frames": 30
+    "sprite": {
+      "texture_path": "resources/smiley_0.png",
+      "size": [1, 1.5],
+      "offset": [0.0, 0.0],
+      "tint": [255, 255, 255, 255],
+      "upright": true
     },
     "physics": {
-      "width": 0.666,
+      "width": 1.0,
       "height": 1.0,
       "mass": 1.0,
       "restitution": 0.9,

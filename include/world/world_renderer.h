@@ -15,7 +15,7 @@
 #include "world/universe.h"
 #include "world/world.h"
 #include "world/world2d.h"
-#include "entities/material.h"     // MaterialSlot, MaterialSurface
+#include "entities/textures.h"     // TexturesSlot, TexturesSurface
 #include "system/draw_primitives.h" // ExtrusionFace
 
 // Draw one nested world in two parts: its ground (grid space and cells) and, separately, its entities (lit by the
@@ -31,16 +31,16 @@ void DrawBodies2d(LArray *bodies, Matrix3x3 space_to_pixel_mtx, Vector3d height_
 // Draw a world's collision markers (the collisions gizmo, entity_gizmos.h) through space_to_pixel_mtx.
 void DrawCollisionMarkers2d(const World *world, Matrix3x3 space_to_pixel_mtx);
 
-// How an entity's material paints its surfaces, shared by the 2D and 3D views:
+// How an entity's textures paint its surfaces, shared by the 2D and 3D views:
 // - the slot that changes how a surface looks (a texture or a colour), or NULL when it draws in the entity's fill colour;
 // - the texture coordinates of the TOP surface from the footprint's LOCAL vertices (STRETCH over its bounds, TILE every
 //   tile_size units from its corner; WRAP maps as STRETCH on a flat face);
 // - a slot in the wall-drawing layer's own form (ExtrusionFace, for DrawExtrudedProfile and ExtrusionTexCoords_Face).
-const MaterialSlot *WorldRenderer_LookSlotForSurface(const MaterialComponent *material, MaterialSurface surface,
+const TexturesSlot *WorldRenderer_LookSlotForSurface(const TexturesComponent *material, TexturesSurface surface,
                                                     int wall_index);
-void WorldRenderer_TopTextureCoords(const Vector2d *local_vertices, int count, const MaterialSlot *slot,
+void WorldRenderer_TopTextureCoords(const Vector2d *local_vertices, int count, const TexturesSlot *slot,
                                     Vector2d *out_uvs);
-ExtrusionFace WorldRenderer_FaceFromSlot(const MaterialSlot *slot);
+ExtrusionFace WorldRenderer_FaceFromSlot(const TexturesSlot *slot);
 
 // Outline every member of the central selection set (entities by their AABB, worlds by their
 // cached bounds). A world-space overlay pass that only reads the set + existing bounds.

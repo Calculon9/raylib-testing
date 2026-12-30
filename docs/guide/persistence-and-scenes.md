@@ -4,7 +4,7 @@ Part of the repository guide; see [../REPOSITORY_GUIDE.md](../../REPOSITORY_GUID
 
 ## Persistence (save/load)
 
-The whole scene (camera, every world, cells and entities with their components) is written to one JSON file per save slot, `saves/<slot>.json` (the first slot is `quicksave`), and read back by the same module. Requests are queued and run at ONE point per frame, `SceneIO_Service`, called right after `ProcessCommandQueue` in `UpdateWorldSimulation`, so no world is mid-update while the scene is read or replaced.
+The whole scene (camera, every world, cells and entities with their components) is written to one JSON file per save slot, `saves/<slot>.json` in the user data folder (`user/saves/` in the repository, shared by every build; `filesystem/user_data.h`) (the first slot is `quicksave`), and read back by the same module. Requests are queued and run at ONE point per frame, `SceneIO_Service`, called right after `ProcessCommandQueue` in `UpdateWorldSimulation`, so no world is mid-update while the scene is read or replaced.
 
 **Start-up.** `main` calls `SceneIO_RequestLoadLatest` after the gameplay screen is set up: it queues a load (no confirmation) of the newest `saves/*.json` by modification time (`FS_FileModifiedTime`; `.bak` / `.tmp` files are not matched), which runs at the first frame's service point. With no save the default scene stays.
 
@@ -28,6 +28,7 @@ An undo restores everything, so simulation progress since the step is undone too
 - *Not steps.* Everything inside `UpdateWorldSimulation` (the command drain, the service point, world updates) and firing run between `Undo_Suspend` / `Undo_Resume`, so the simulation's own spawns, deaths and portal moves take none.
 - *Redo* is kept only while the scene is as the last undo or redo left it: `Undo_NoteEdit` drops it at once; after `Undo_NoteUiAction` the next redo compares the scene with the restored text first.
 
+**Copy and paste** (`include/persistence/scene_fragment.h`). Ctrl+C copies the selected bodies (2D entities and 3D bodies, any worlds) to the system clipboard as JSON text (`{"fragment":1,"anchor":[x,y],"entities":[...],"bodies":[...]}`), written with the scene codecs' own records, so a copy keeps shape, collider pieces, flags, components and matter cells. Ctrl+V queues `CMD_PASTE_ENTITIES` (one undo step) into the world under the pointer, with the copy's mean position at the pointer; the new bodies are selected. A pasted body gets a new id, starts awake and at rest, and a 3D body keeps its height. References between copied bodies (parent, projectile owner) are remapped; references to anything not copied are dropped. A world's camera marker is not copied, and only bodies of the target world's kind are pasted (2D entities into a 2D world, 3D bodies into a 3D world). Both keys are ignored while a text box has focus.
 **Layout** (`include/persistence/`, `src/engine/persistence/`):
 
 - `scene_io.c`: requests, the service point, saved-id assignment, the streaming writer (hand-written `fprintf`, `%.9g` floats so every float round-trips exactly), durable file replacement (write `<file>.tmp`, `FS_FlushToDisk`, then `FS_ReplaceFile`:

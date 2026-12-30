@@ -1,4 +1,4 @@
-# Write the fluids test plant (saves/plant.json) for the Debug and Release builds: one 3D world, 16 x 12 cells, holding
+# Write the fluids test plant (user/saves/plant.json, shared by every build): one 3D world, 16 x 12 cells, holding
 #  - a reactor of reacting "reagent" at 300 kPa that heats up and bursts at 450 kPa (about 50 s after the world starts
 #    running), piped to a buffer tank through a shut valve (open it on the FLUID card to relieve the reactor);
 #  - a water tower on a two-layer pedestal piped to a tank on the floor through a shut valve (gravity flow);
@@ -109,12 +109,7 @@ $scene = '{"schema_version":6,"meta":{"app":"raylib-game","world_count":2,"entit
 # The reacting fluid the reactor holds (it gives off heat while held).
 $reagent = '{ "schema_version": 1, "density": 1.2, "viscosity": 0.002, "colour": [230, 140, 40, 180], "damage_per_second": 5, "specific_heat": 3000, "heat": 10000 }'
 Set-Content -Path (Join-Path $root 'src\engine\fluids\reagent.json') -Value $reagent
-foreach ($config in 'Debug', 'Release') {
-    $dir = Join-Path $root "build\$config\raylib-game"
-    if (Test-Path $dir) {
-        New-Item -ItemType Directory -Force -Path "$dir\saves", "$dir\fluids" | Out-Null
-        [IO.File]::WriteAllText("$dir\saves\plant.json", $scene)
-        Set-Content -Path "$dir\fluids\reagent.json" -Value $reagent
-        "wrote $dir\saves\plant.json"
-    }
-}
+# The scene goes to the shared user data folder (every build sees it); the fluid file to each build that is built.
+New-Item -ItemType Directory -Force -Path (Join-Path $root "user\saves") | Out-Null
+[IO.File]::WriteAllText((Join-Path $root "user\saves\plant.json"), $scene)
+"wrote $(Join-Path $root 

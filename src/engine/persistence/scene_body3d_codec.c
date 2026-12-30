@@ -34,6 +34,7 @@ a body's state (contacts, warm starts, touches) is rebuilt by the first step aft
 #include "common/log.h"
 #include "memory/cmemory.h"
 #include "filesystem/filesystem.h" // FS_WriteFileText (saving a body prefab)
+#include "persistence/scene_body_prefab.h" // The body prefab functions defined at the end of this file
 #include "world/world.h"
 #include "world/world3d.h"
 #include "world/matter_body3d.h" // MatterBody3d_Rebuild: a matter body's collider and mass are derived on load
@@ -115,7 +116,7 @@ static bool IsSingleShape(const Body3d *body)
 }
 
 // One body as a single JSON object.
-static void WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
+void SceneBody3dCodec_WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
 {
     // The first piece's shape keys always (so a file reads as before for a single shape), then the full list of
     // pieces with their offsets and turns when there is more than that (a reader takes "pieces" over the shape keys).
@@ -235,7 +236,7 @@ void SceneBody3dCodec_Write(SceneWriteCtx *ctx, World3d *world)
             continue; // No id, or skipped by the sid pass
         }
         SceneWrite_Printf(ctx, first ? "\n" : ",\n");
-        WriteBody(ctx, &World3d_Bodies(w)[i], sid);
+        SceneBody3dCodec_WriteBody(ctx, &World3d_Bodies(w)[i], sid);
         first = false;
     }
     SceneWrite_Printf(ctx, "\n]");
@@ -601,6 +602,34 @@ void SceneBody3dCodec_Build(SceneLoadCtx *ctx, World3d *world, const cJSON *worl
     }
     Deallocate((void **)&record, sizeof(SceneBody3dRecord));
 }
+// A copy is a new body, so it starts awake and at rest (a sleeper would not be woken by its new neighbours, and a moving
+// source would fly off) and is moved by `shift`; everything else is the record as written.
+bool SceneBody3dCodec_BuildCopy(SceneLoadCtx *ctx, World3d *world, const cJSON *json, EntityId id, Vector3d shift)
+{
+    SceneBody3dRecord *record = (SceneBody3dRecord *)TryAllocateBytes(sizeof(SceneBody3dRecord));
+    if (!record || !world || id == INVALID_ENTITY_ID)
+    {
+        Deallocate((void **)&record, sizeof(SceneBody3dRecord));
+        EntityRegistry_ReleaseId(id);
+        return false;
+    }
+    bool built = false;
+    if (ParseBody(ctx, json, record))
+    {
+        record->params.position = VectorSum_3d(record->params.position, shift);
+        record->params.linear_velocity = ZERO_VECTOR_3D;
+        record->params.angular_velocity = ZERO_VECTOR_3D;
+        record->asleep = false;
+        record->sleep_timer = 0.0f;
+        built = BuildBody(ctx, world, record, id, NULL); // Releases the id itself when it fails
+    }
+    else
+    {
+        EntityRegistry_ReleaseId(id);
+    }
+    Deallocate((void **)&record, sizeof(SceneBody3dRecord));
+    return built;
+}
 //----------------------------------------------------------------------------------
 // Prefabs
 //----------------------------------------------------------------------------------
@@ -644,17 +673,21 @@ EntityId SceneBodyPrefab_Spawn(World3d *world, const cJSON *body, Vector2d floor
     Deallocate((void **)&record, sizeof(SceneBody3dRecord));
     return id;
 }
-// Write the body `body_id` as a body prefab file. The document is built in memory with the scene writer (so a prefab
-// holds exactly the record a scene does) and written in one go.
+// Write the body `body_id` as a body prefab file (see SceneBodyPrefab_SaveBody).
 bool SceneBodyPrefab_Save(EntityId body_id, const char *prefab_id, const char *path)
 {
-    const Body3d *live = World3d_GetBody(body_id, NULL);
-    if (!live || !prefab_id || !path)
+    return SceneBodyPrefab_SaveBody(World3d_GetBody(body_id, NULL), prefab_id, path);
+}
+// Write `source` as a body prefab file. The document is built in memory with the scene writer (so a prefab holds exactly
+// the record a scene does) and written in one go.
+bool SceneBodyPrefab_SaveBody(const Body3d *source, const char *prefab_id, const char *path)
+{
+    if (!source || !prefab_id || !path)
     {
         return false;
     }
     // A prefab is a template: copy the body and reset its pose and motion (the spawn tool stands it on the floor).
-    Body3d body = *live;
+    Body3d body = *source;
     body.position = (Vector3d){0.0f, 0.0f, 0.0f};
     body.orientation = (Quaternion3d){0.0f, 0.0f, 0.0f, 1.0f};
     body.linear_velocity = (Vector3d){0.0f, 0.0f, 0.0f};
@@ -668,7 +701,7 @@ bool SceneBodyPrefab_Save(EntityId body_id, const char *prefab_id, const char *p
     SceneWrite_Printf(&ctx, "{\"schema_version\":1,\"prefab_id\":");
     SceneWrite_String(&ctx, prefab_id);
     SceneWrite_Printf(&ctx, ",\"body\":");
-    WriteBody(&ctx, &body, 1); // "sid" is required by the record format and ignored on load
+    SceneBody3dCodec_WriteBody(&ctx, &body, 1); // "sid" is required by the record format and ignored on load
     SceneWrite_Printf(&ctx, "}\n");
     bool ok = !ctx.failed && ctx.buffer && FS_WriteFileText(path, ctx.buffer);
     if (ctx.buffer)

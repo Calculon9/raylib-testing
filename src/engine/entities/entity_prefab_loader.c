@@ -609,19 +609,19 @@ static bool ReadPrefabTexturePath(const cJSON *object, char *out, size_t out_byt
 	return true;
 }
 
-// Parse one material slot object. Every key is optional: "texture_path" (string), "mapping" ("stretch" / "tile" /
+// Parse one textures slot object. Every key is optional: "texture_path" (string), "mapping" ("stretch" / "tile" /
 // "wrap"), "tile_size" (positive), "tint" and "colour" (RGBA array, palette name or hex; colour absent = none), "top" and "all_walls" (booleans, default true) and "walls" (an array
 // of wall numbers 0 to 63). Any present key of the wrong type or range is an error. Only reads JSON.
-static bool ParsePrefabMaterialSlot(const cJSON *slot_json, MaterialSlotParams *out)
+static bool ParsePrefabTexturesSlot(const cJSON *slot_json, TexturesSlotParams *out)
 {
 	if (!cJSON_IsObject(slot_json))
 	{
 		return false;
 	}
-	MaterialSlotParams slot = MaterialSlot_DefaultParams();
+	TexturesSlotParams slot = TexturesSlot_DefaultParams();
 	const cJSON *mapping = cJSON_GetObjectItemCaseSensitive(slot_json, "mapping");
 	if (!ReadPrefabTexturePath(slot_json, slot.texture_path, sizeof slot.texture_path) ||
-		(mapping && !MaterialMapping_FromName(cJSON_GetStringValue(mapping), &slot.mapping)) ||
+		(mapping && !TexturesMapping_FromName(cJSON_GetStringValue(mapping), &slot.mapping)) ||
 		!ReadPrefabTileSize(slot_json, &slot.tile_size) || !ReadPrefabTint(slot_json, "tint", &slot.tint) ||
 		!ReadPrefabTint(slot_json, "colour", &slot.colour))
 	{
@@ -633,7 +633,7 @@ static bool ParsePrefabMaterialSlot(const cJSON *slot_json, MaterialSlotParams *
 	{
 		const char *key;
 		uint8_t flag;
-	} s_cover_keys[] = {{"top", MATERIAL_COVERS_TOP}, {"all_walls", MATERIAL_COVERS_ALL_WALLS}};
+	} s_cover_keys[] = {{"top", TEXTURES_COVERS_TOP}, {"all_walls", TEXTURES_COVERS_ALL_WALLS}};
 	for (size_t i = 0; i < sizeof s_cover_keys / sizeof s_cover_keys[0]; i++)
 	{
 		const cJSON *flag = cJSON_GetObjectItemCaseSensitive(slot_json, s_cover_keys[i].key);
@@ -670,24 +670,24 @@ static bool ParsePrefabMaterialSlot(const cJSON *slot_json, MaterialSlotParams *
 	return true;
 }
 
-// Parse a "material" block: { "slots": [ slot, ... ] } with at most MATERIAL_MAX_SLOTS slots (see
-// ParsePrefabMaterialSlot). Only reads JSON: the textures are loaded when the entity is created.
-static bool ParsePrefabMaterial(const cJSON *material, MaterialComponentParams *out)
+// Parse a "textures" block (an older prefab calls it "material"): { "slots": [ slot, ... ] } with at most TEXTURES_MAX_SLOTS slots (see
+// ParsePrefabTexturesSlot). Only reads JSON: the textures are loaded when the entity is created.
+static bool ParsePrefabTextures(const cJSON *textures, TexturesComponentParams *out)
 {
-	if (!cJSON_IsObject(material))
+	if (!cJSON_IsObject(textures))
 	{
 		return false;
 	}
-	const cJSON *slots = cJSON_GetObjectItemCaseSensitive(material, "slots");
-	if (slots && (!cJSON_IsArray(slots) || cJSON_GetArraySize(slots) > MATERIAL_MAX_SLOTS))
+	const cJSON *slots = cJSON_GetObjectItemCaseSensitive(textures, "slots");
+	if (slots && (!cJSON_IsArray(slots) || cJSON_GetArraySize(slots) > TEXTURES_MAX_SLOTS))
 	{
 		return false;
 	}
-	MaterialComponentParams params = {0};
+	TexturesComponentParams params = {0};
 	const cJSON *slot = NULL;
 	cJSON_ArrayForEach(slot, slots)
 	{
-		if (!ParsePrefabMaterialSlot(slot, &params.slots[params.slot_count]))
+		if (!ParsePrefabTexturesSlot(slot, &params.slots[params.slot_count]))
 		{
 			return false;
 		}
@@ -698,19 +698,19 @@ static bool ParsePrefabMaterial(const cJSON *material, MaterialComponentParams *
 }
 
 // A sprite block written while sprites had a FILL mode ("mode": "fill") describes a texture mapped onto the polygon,
-// which is now a MATERIAL. Convert it to one slot covering TOP and ALL WALLS with the sprite's texture, tint, mapping
+// which is now a TEXTURES component. Convert it to one slot covering TOP and ALL WALLS with the sprite's texture, tint, mapping
 // and tile size. Returns false for a malformed block.
-static bool ConvertPrefabFillSprite(const cJSON *sprite, MaterialComponentParams *out)
+static bool ConvertPrefabFillSprite(const cJSON *sprite, TexturesComponentParams *out)
 {
-	MaterialSlotParams slot = MaterialSlot_DefaultParams();
+	TexturesSlotParams slot = TexturesSlot_DefaultParams();
 	const cJSON *mapping = cJSON_GetObjectItemCaseSensitive(sprite, "mapping");
 	if (!ReadPrefabTexturePath(sprite, slot.texture_path, sizeof slot.texture_path) ||
-		(mapping && !MaterialMapping_FromName(cJSON_GetStringValue(mapping), &slot.mapping)) ||
+		(mapping && !TexturesMapping_FromName(cJSON_GetStringValue(mapping), &slot.mapping)) ||
 		!ReadPrefabTileSize(sprite, &slot.tile_size) || !ReadPrefabTint(sprite, "tint", &slot.tint))
 	{
 		return false;
 	}
-	*out = (MaterialComponentParams){.slot_count = 1};
+	*out = (TexturesComponentParams){.slot_count = 1};
 	out->slots[0] = slot;
 	return true;
 }
@@ -1209,13 +1209,13 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 	const char *sprite_mode = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(sprite, "mode"));
 	if (sprite && sprite_mode && strcmp(sprite_mode, "fill") == 0)
 	{
-		// An old FILL sprite: now a material (an explicit "material" block below replaces it).
-		if (!ConvertPrefabFillSprite(sprite, &params.material_params))
+		// An old FILL sprite: now a textures component (an explicit "textures" block below replaces it).
+		if (!ConvertPrefabFillSprite(sprite, &params.textures_params))
 		{
 			LOG_WARN("Prefab '%s': invalid fill sprite; prefab rejected.\n", prefab_id->valuestring);
 			return false;
 		}
-		params.component_flags |= CREATION_COMPONENT_MATERIAL;
+		params.component_flags |= CREATION_COMPONENT_TEXTURES;
 	}
 	else if (sprite)
 	{
@@ -1330,17 +1330,21 @@ static bool DecodePrefab(const cJSON *root, EntityCreateParams *out_params)
 		params.component_flags |= CREATION_COMPONENT_EXTRUSION;
 	}
 
-	// Parse a material (texture slots for the entity's surfaces) only when the prefab declares the component.
-	const cJSON *material = cJSON_GetObjectItemCaseSensitive(components, "material");
-	if (material)
+	// Parse a textures block (texture slots for the entity's surfaces) only when the prefab declares the component.
+	const cJSON *textures = cJSON_GetObjectItemCaseSensitive(components, "textures");
+	if (!textures)
 	{
-		if (!ParsePrefabMaterial(material, &params.material_params))
+		textures = cJSON_GetObjectItemCaseSensitive(components, "material"); // A prefab written before the rename
+	}
+	if (textures)
+	{
+		if (!ParsePrefabTextures(textures, &params.textures_params))
 		{
-			LOG_WARN("Prefab '%s': invalid material block (at most %d slots); prefab rejected.\n",
-					 prefab_id->valuestring, MATERIAL_MAX_SLOTS);
+			LOG_WARN("Prefab '%s': invalid textures block (at most %d slots); prefab rejected.\n",
+					 prefab_id->valuestring, TEXTURES_MAX_SLOTS);
 			return false;
 		}
-		params.component_flags |= CREATION_COMPONENT_MATERIAL;
+		params.component_flags |= CREATION_COMPONENT_TEXTURES;
 	}
 
 	*out_params = params;

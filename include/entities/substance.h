@@ -1,7 +1,7 @@
 #ifndef SUBSTANCE_H
 #define SUBSTANCE_H
 #include <stdbool.h>
-// A substance: what a matter body is made of, physically (not how it looks: that is MaterialComponent). It decides the
+// A substance: what a matter body is made of, physically (not how it looks: that is TexturesComponent). It decides the
 // body's mass (density times the volume of its matter cells) and how it breaks under an impact. A flat POD, copied by
 // value.
 typedef struct Substance

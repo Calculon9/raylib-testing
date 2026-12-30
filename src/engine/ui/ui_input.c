@@ -594,7 +594,7 @@ void HandleBtnSubmitClick(UIElement *btn)
         // Enqueue a create-entity command instead of creating immediately
         if (G_UIState.entity_create_params)
         {
-            EnqueueCreateBody2d(G_UIState.entity_create_params);
+            EnqueueCreateBody2d(INVALID_ENTITY_ID, G_UIState.entity_create_params); // Its anchor is a root-world point
         }
     } else if (action == BUTTON_ACTION_DELETE_ENTITY)
     {

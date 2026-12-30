@@ -12,11 +12,13 @@
 #include "rlgl.h"
 #include <math.h>   // fmaxf
 #include <stddef.h> // offsetof
+#include <string.h> // memcpy (a retained mesh grows)
 #include "math/line_raster.h" // LineRasterWidth: the one rule for how wide a line is drawn in a low-res layer
 #include "system/gfx2d.h" // Gfx2d_GetLineSampling (the layer's sample spacing)
 #include "system/gfx3d.h"
 #include "raymath.h" // MatrixMultiply (the frame's 2D transform); after the engine headers, whose EPSILON it then keeps
 #include "common/log.h"
+#include "memory/cmemory.h" // A retained mesh's CPU buffers
 #include "system/shaders.h"      // SHADER_PATH (the source tree's files in a debug build)
 #include "render_batch_raylib.h" // RenderBatch_*: the shader and vertex-array loader and the SceneLight upload, shared with 2D
 #include "world/sun_shadow.h"    // SUN_SHADOW_MAP_SIZE, SUN_SHADOW_SLOPE_CLAMP (the map's size and bias, one source for C and the shader)
@@ -61,6 +63,7 @@ static bool lit3d_depth_write = true;  // Whether the pending draws write depth 
 static Gfx3dBlend lit3d_blend = GFX3D_BLEND_NORMAL; // How the pending triangles blend (Gfx3d_SetBlend)
 static float lit3d_cell_variety = 0.0f; // The pending triangles' matter-cell variety (Gfx3d_SetCellVariety)
 static unsigned int lit3d_texture = 0; // GPU texture of the buffered triangles (the default white one when plain)
+static unsigned int lit3d_generation = 0; // Counts the lit shader's loads: a retained mesh's vertex array belongs to one (its attribute locations)
 
 // A depth-only render target: a fixed-size depth texture on its own framebuffer, made on first use (DepthMap_Make). The sun's
 // map and the point lights' atlas are both one.
@@ -75,6 +78,7 @@ typedef struct DepthMap
 // The sun shadow map (Gfx3d_BeginSunShadow).
 static Shader sun_shader = {0};            // Depth-only shader (sun_depth.vs / .fs), shared with the point-light atlas
 static int sun_u_transform = -1;           // Its uTransform location
+static int sun_u_model = -1;               // Its uModel location (a retained mesh's placement)
 static bool sun_shader_tried = false;      // Loading was attempted (not retried every frame; F5 retries)
 static bool sun_shader_ready = false;
 static bool sun_map_tried = false;         // Making the framebuffer was attempted (once per run)
@@ -123,6 +127,7 @@ enum
     LIT3D_U_POINT_ATLAS,
     LIT3D_U_POINT_AXES,
     LIT3D_U_CELL_VARIETY,
+    LIT3D_U_MODEL,
     LIT3D_U_COUNT
 };
 static int lit3d_uniforms[LIT3D_U_COUNT];
@@ -147,6 +152,16 @@ static int line3d_count = 0;
 static int line3d_u_pixel = -1;
 static int line3d_u_frame = -1;
 
+#define LIT3D_ATTRIBUTE_COUNT 4
+// The four attributes of a Lit3dVertex at the lit shader's locations (for the shared dynamic array and every retained mesh).
+static void Lit3d_VertexAttributes(RenderBatchAttribute out[LIT3D_ATTRIBUTE_COUNT])
+{
+    // location, components, type, byte offset
+    out[0] = (RenderBatchAttribute){lit3d_shader.locs[SHADER_LOC_VERTEX_POSITION], 3, RL_FLOAT, (int)offsetof(Lit3dVertex, x)};
+    out[1] = (RenderBatchAttribute){lit3d_shader.locs[SHADER_LOC_VERTEX_TEXCOORD01], 2, RL_FLOAT, (int)offsetof(Lit3dVertex, u)};
+    out[2] = (RenderBatchAttribute){lit3d_shader.locs[SHADER_LOC_VERTEX_COLOR], 4, RL_UNSIGNED_BYTE, (int)offsetof(Lit3dVertex, r)};
+    out[3] = (RenderBatchAttribute){lit3d_shader.locs[SHADER_LOC_VERTEX_NORMAL], 3, RL_FLOAT, (int)offsetof(Lit3dVertex, normal_x)};
+}
 // Compile the shader files and build the vertex array for them. A version that compiles replaces the running one (and
 // its vertex array, as the attribute locations come from the shader); one that does not is discarded. True on success.
 static bool Lit3d_Load(void)
@@ -166,7 +181,7 @@ static bool Lit3d_Load(void)
                                                      "uShadowMap", "uShadowMatrix", "uShadowParams",
                                                      "uPointShadowMap", "uPointShadowSlot", "uPointShadowParams",
                                                      "uPointShadowBias", "uPointShadowAtlas", "uPointShadowAxes",
-                                                     "uCellVariety"};
+                                                     "uCellVariety", "uModel"};
     for (int i = 0; i < LIT3D_U_COUNT; i++)
     {
         lit3d_uniforms[i] = GetShaderLocation(lit3d_shader, names[i]);
@@ -174,15 +189,11 @@ static bool Lit3d_Load(void)
     point_warned = false; // A fresh shader may be usable for the atlas where the last one was not
 
     // One interleaved buffer, its four attributes at the shader's locations.
-    const RenderBatchAttribute attributes[] = {
-        // location, components, type, byte offset
-        {lit3d_shader.locs[SHADER_LOC_VERTEX_POSITION], 3, RL_FLOAT, (int)offsetof(Lit3dVertex, x)},
-        {lit3d_shader.locs[SHADER_LOC_VERTEX_TEXCOORD01], 2, RL_FLOAT, (int)offsetof(Lit3dVertex, u)},
-        {lit3d_shader.locs[SHADER_LOC_VERTEX_COLOR], 4, RL_UNSIGNED_BYTE, (int)offsetof(Lit3dVertex, r)},
-        {lit3d_shader.locs[SHADER_LOC_VERTEX_NORMAL], 3, RL_FLOAT, (int)offsetof(Lit3dVertex, normal_x)},
-    };
+    RenderBatchAttribute attributes[LIT3D_ATTRIBUTE_COUNT];
+    Lit3d_VertexAttributes(attributes);
     RenderBatch_BuildVertexArray(&lit3d_vao, &lit3d_vbo, (int)sizeof(lit3d_vertices), (int)sizeof(Lit3dVertex),
-                                 attributes, (int)(sizeof attributes / sizeof attributes[0]));
+                                 attributes, LIT3D_ATTRIBUTE_COUNT);
+    lit3d_generation++; // Any retained mesh's vertex array is now stale
     lit3d_ready = true;
     return true;
 }
@@ -270,6 +281,7 @@ static bool Sun_LoadShader(void)
     }
     sun_shader = fresh;
     sun_u_transform = GetShaderLocation(sun_shader, "uTransform");
+    sun_u_model = GetShaderLocation(sun_shader, "uModel");
     sun_shader_ready = true;
     return true;
 }
@@ -362,6 +374,220 @@ static bool Lit3d_InDepthPass(void)
     return lit3d_sun_pass || lit3d_point_pass;
 }
 
+// ---- Retained meshes (Gfx3dMesh, gfx3d.h) ---------------------------------------------------------------------------------
+// A run of a mesh's triangles drawn with one texture and one cell variety.
+typedef struct Lit3dMeshSection
+{
+    TextureId texture;
+    float cell_variety;
+    int first; // First vertex
+    int count; // Vertices
+} Lit3dMeshSection;
+// The CPU copy of a mesh exists only while it is being built; the GPU buffer holds the triangles after Gfx3dMesh_End.
+struct Gfx3dMesh
+{
+    Lit3dVertex *vertices; // Being built (freed by Gfx3dMesh_End)
+    int vertex_count;
+    int vertex_capacity;
+    Lit3dMeshSection *sections;
+    int section_count;
+    int section_capacity;
+    unsigned int vbo;            // The uploaded vertices
+    int vbo_bytes;               // Its size
+    unsigned int vao;            // The vertex array over vbo, for the lit shader's attribute locations
+    unsigned int vao_generation; // The lit shader load vao was made for
+    int gpu_vertex_count;        // Vertices in the buffer (0 until a successful Gfx3dMesh_End)
+};
+Gfx3dMesh *Gfx3dMesh_Create(void)
+{
+    return (Gfx3dMesh *)TryAllocateBytes(sizeof(Gfx3dMesh)); // Zeroed: empty, nothing on the GPU
+}
+void Gfx3dMesh_Destroy(Gfx3dMesh *mesh)
+{
+    if (!mesh)
+    {
+        return;
+    }
+    if (mesh->vao)
+    {
+        rlUnloadVertexArray(mesh->vao);
+    }
+    if (mesh->vbo)
+    {
+        rlUnloadVertexBuffer(mesh->vbo);
+    }
+    Deallocate((void **)&mesh->vertices, sizeof(Lit3dVertex) * (size_t)mesh->vertex_capacity);
+    Deallocate((void **)&mesh->sections, sizeof(Lit3dMeshSection) * (size_t)mesh->section_capacity);
+    Deallocate((void **)&mesh, sizeof(Gfx3dMesh));
+}
+void Gfx3dMesh_Begin(Gfx3dMesh *mesh)
+{
+    if (mesh)
+    {
+        mesh->vertex_count = 0;
+        mesh->section_count = 0;
+        mesh->gpu_vertex_count = 0; // Not drawn until Gfx3dMesh_End
+    }
+}
+// Room for `extra` more vertices (doubling). False when out of memory.
+static bool Mesh_ReserveVertices(Gfx3dMesh *mesh, int extra)
+{
+    if (mesh->vertex_count + extra <= mesh->vertex_capacity)
+    {
+        return true;
+    }
+    int capacity = mesh->vertex_capacity > 0 ? mesh->vertex_capacity : 256;
+    while (capacity < mesh->vertex_count + extra)
+    {
+        capacity *= 2;
+    }
+    Lit3dVertex *grown = (Lit3dVertex *)TryAllocateBytes(sizeof(Lit3dVertex) * (size_t)capacity);
+    if (!grown)
+    {
+        return false;
+    }
+    if (mesh->vertices)
+    {
+        memcpy(grown, mesh->vertices, sizeof(Lit3dVertex) * (size_t)mesh->vertex_count);
+    }
+    Deallocate((void **)&mesh->vertices, sizeof(Lit3dVertex) * (size_t)mesh->vertex_capacity);
+    mesh->vertices = grown;
+    mesh->vertex_capacity = capacity;
+    return true;
+}
+// Start a section at the current end of the vertices. False when out of memory.
+static bool Mesh_StartSection(Gfx3dMesh *mesh, TextureId texture, float cell_variety)
+{
+    if (mesh->section_count == mesh->section_capacity)
+    {
+        const int capacity = mesh->section_capacity > 0 ? mesh->section_capacity * 2 : 4;
+        Lit3dMeshSection *grown = (Lit3dMeshSection *)TryAllocateBytes(sizeof(Lit3dMeshSection) * (size_t)capacity);
+        if (!grown)
+        {
+            return false;
+        }
+        if (mesh->sections)
+        {
+            memcpy(grown, mesh->sections, sizeof(Lit3dMeshSection) * (size_t)mesh->section_count);
+        }
+        Deallocate((void **)&mesh->sections, sizeof(Lit3dMeshSection) * (size_t)mesh->section_capacity);
+        mesh->sections = grown;
+        mesh->section_capacity = capacity;
+    }
+    mesh->sections[mesh->section_count++] =
+        (Lit3dMeshSection){.texture = texture, .cell_variety = cell_variety, .first = mesh->vertex_count, .count = 0};
+    return true;
+}
+void Gfx3dMesh_Section(Gfx3dMesh *mesh, TextureId texture, float cell_variety)
+{
+    if (mesh)
+    {
+        const float variety = (isfinite(cell_variety) && cell_variety > 0.0f) ? cell_variety : 0.0f;
+        Mesh_StartSection(mesh, texture, variety);
+    }
+}
+void Gfx3dMesh_AddTriangle(Gfx3dMesh *mesh, TextureId texture, const Gfx3dVertex *a, const Gfx3dVertex *b, const Gfx3dVertex *c)
+{
+    if (!mesh || !a || !b || !c || !Mesh_ReserveVertices(mesh, 3) ||
+        ((mesh->section_count == 0 || mesh->sections[mesh->section_count - 1].texture != texture) &&
+         !Mesh_StartSection(mesh, texture, 0.0f)))
+    {
+        return;
+    }
+    const Gfx3dVertex *corners[3] = {a, b, c};
+    for (int i = 0; i < 3; i++)
+    {
+        const Gfx3dVertex *v = corners[i];
+        mesh->vertices[mesh->vertex_count++] =
+            (Lit3dVertex){v->position.x, v->position.y, v->position.z, (float)v->uv.x, (float)v->uv.y,
+                          v->colour.r,   v->colour.g,   v->colour.b,   v->colour.a,
+                          v->normal.x,   v->normal.y,   v->normal.z};
+    }
+    mesh->sections[mesh->section_count - 1].count += 3;
+}
+bool Gfx3dMesh_End(Gfx3dMesh *mesh)
+{
+    if (!mesh)
+    {
+        return false;
+    }
+    mesh->gpu_vertex_count = 0;
+    const int bytes = mesh->vertex_count * (int)sizeof(Lit3dVertex);
+    if (mesh->vertex_count == 0 || !Lit3d_Ready())
+    {
+        Deallocate((void **)&mesh->vertices, sizeof(Lit3dVertex) * (size_t)mesh->vertex_capacity);
+        mesh->vertex_capacity = 0;
+        mesh->vertex_count = 0;
+        return false;
+    }
+    if (mesh->vbo != 0 && bytes <= mesh->vbo_bytes)
+    {
+        rlUpdateVertexBuffer(mesh->vbo, mesh->vertices, bytes, 0); // Fits: reuse the buffer (and so the vertex array)
+    }
+    else
+    {
+        if (mesh->vao)
+        {
+            rlUnloadVertexArray(mesh->vao);
+            mesh->vao = 0;
+        }
+        if (mesh->vbo)
+        {
+            rlUnloadVertexBuffer(mesh->vbo);
+        }
+        mesh->vbo = rlLoadVertexBuffer(mesh->vertices, bytes, false);
+        mesh->vbo_bytes = mesh->vbo ? bytes : 0;
+    }
+    mesh->gpu_vertex_count = mesh->vbo ? mesh->vertex_count : 0;
+    // The CPU copy is not kept: the buffer is the mesh now. The sections stay (they say what to draw).
+    Deallocate((void **)&mesh->vertices, sizeof(Lit3dVertex) * (size_t)mesh->vertex_capacity);
+    mesh->vertex_capacity = 0;
+    mesh->vertex_count = 0;
+    return mesh->gpu_vertex_count > 0;
+}
+int Gfx3dMesh_TriangleCount(const Gfx3dMesh *mesh)
+{
+    return mesh ? mesh->gpu_vertex_count / 3 : 0;
+}
+// Make sure the mesh's vertex array exists for the current lit shader load (the attribute locations come from the shader,
+// so a reload makes a new one over the same buffer). False when the mesh has nothing to draw.
+static bool Mesh_EnsureVertexArray(Gfx3dMesh *mesh)
+{
+    if (!mesh || mesh->gpu_vertex_count == 0 || !lit3d_ready)
+    {
+        return false;
+    }
+    if (mesh->vao == 0 || mesh->vao_generation != lit3d_generation)
+    {
+        if (mesh->vao)
+        {
+            rlUnloadVertexArray(mesh->vao);
+        }
+        RenderBatchAttribute attributes[LIT3D_ATTRIBUTE_COUNT];
+        Lit3d_VertexAttributes(attributes);
+        mesh->vao = rlLoadVertexArray();
+        rlEnableVertexArray(mesh->vao);
+        rlEnableVertexBuffer(mesh->vbo);
+        for (int i = 0; i < LIT3D_ATTRIBUTE_COUNT; i++)
+        {
+            if (attributes[i].location >= 0)
+            {
+                rlSetVertexAttribute((unsigned int)attributes[i].location, attributes[i].components, attributes[i].type,
+                                     attributes[i].type == RL_UNSIGNED_BYTE, (int)sizeof(Lit3dVertex), attributes[i].offset);
+                rlEnableVertexAttribute((unsigned int)attributes[i].location);
+            }
+        }
+        rlDisableVertexArray();
+        mesh->vao_generation = lit3d_generation;
+    }
+    return mesh->vao != 0;
+}
+// The GPU texture of a section (the default white one when plain or not loaded).
+static unsigned int Mesh_SectionTexture(const Lit3dMeshSection *section)
+{
+    const Texture2D *texture = (section->texture != INVALID_TEXTURE_ID) ? TextureRegistry_Get(section->texture) : NULL;
+    return texture ? texture->id : rlGetTextureIdDefault();
+}
 // Draw the buffered casters' triangles into the open depth map (the sun's or the point-light atlas): the depth shader with
 // the (light's clip) transform as it is, both sides of every triangle, the triangle's texture bound for the alpha cut-off.
 // Empties the buffer.
@@ -370,6 +596,7 @@ static void DepthPass_Flush(void)
     rlUpdateVertexBuffer(lit3d_vbo, lit3d_vertices, lit3d_count * (int)sizeof(Lit3dVertex), 0);
     rlEnableShader(sun_shader.id);
     rlSetUniformMatrix(sun_u_transform, ToRaylibMatrix(lit3d_transform));
+    rlSetUniformMatrix(sun_u_model, ToRaylibMatrix(IDENTITY_MATRIX_4x4)); // A mesh draw may have left its own placement
     int texture_unit = 0;
     rlSetUniform(sun_shader.locs[SHADER_LOC_MAP_DIFFUSE], &texture_unit, RL_SHADER_UNIFORM_INT, 1);
     rlActiveTextureSlot(0);
@@ -382,6 +609,39 @@ static void DepthPass_Flush(void)
     rlDisableTexture();
     rlDisableShader();
     lit3d_count = 0;
+}
+
+// Draw a retained mesh into the open depth map: as DepthPass_Flush draws the buffered triangles, from the mesh's own vertex
+// array, placed by `model`, one draw per section (each with its texture for the alpha cut-off).
+static void DepthPass_DrawMesh(Gfx3dMesh *mesh, Matrix4x4 model)
+{
+    rlEnableShader(sun_shader.id);
+    rlSetUniformMatrix(sun_u_transform, ToRaylibMatrix(lit3d_transform));
+    rlSetUniformMatrix(sun_u_model, ToRaylibMatrix(model));
+    int texture_unit = 0;
+    rlSetUniform(sun_shader.locs[SHADER_LOC_MAP_DIFFUSE], &texture_unit, RL_SHADER_UNIFORM_INT, 1);
+    rlActiveTextureSlot(0);
+    rlDisableBackfaceCulling();
+    rlEnableVertexArray(mesh->vao);
+    for (int s = 0; s < mesh->section_count; s++)
+    {
+        const Lit3dMeshSection *section = &mesh->sections[s];
+        if (section->count == 0)
+        {
+            continue;
+        }
+        rlEnableTexture(Mesh_SectionTexture(section));
+        rlDrawVertexArray(section->first, section->count);
+    }
+    rlDisableVertexArray();
+    rlEnableBackfaceCulling();
+    rlDisableTexture();
+    rlSetUniformMatrix(sun_u_model, ToRaylibMatrix(IDENTITY_MATRIX_4x4)); // Whatever draws next is not placed
+    rlDisableShader();
+    if (lit3d_point_pass)
+    {
+        lit3d_depth_triangles += mesh->gpu_vertex_count / 3; // The atlas face's triangle count (Gfx3d_EndPointShadowFace)
+    }
 }
 
 // Set the GPU blending and depth writing for `blend`. The shadow modes use separate colour and alpha factors (result =
@@ -416,23 +676,15 @@ static void Lit3d_ApplyBlend(Gfx3dBlend blend)
     rlDisableDepthMask();
 }
 
-// Draw the buffered triangles with the current transform, lighting and blending, then empty the buffer.
-static void Lit3d_Flush(void)
+// Draw with the lit shader under the current transform, lighting, blending and shadow receivers: a retained `mesh` placed by
+// `model`, or (`mesh` NULL, `model` identity) the buffered triangles, already uploaded. The caller empties the buffer.
+static void Lit3d_DrawLit(Gfx3dMesh *mesh, Matrix4x4 model)
 {
-    if (lit3d_count == 0)
-    {
-        return;
-    }
-    if (Lit3d_InDepthPass())
-    {
-        DepthPass_Flush(); // The shadow maps take depth only: no lighting, blending or lines
-        return;
-    }
-    rlUpdateVertexBuffer(lit3d_vbo, lit3d_vertices, lit3d_count * (int)sizeof(Lit3dVertex), 0);
     // Blending first: a blend change makes rlgl draw its own (empty) batch, which may switch shaders.
     Lit3d_ApplyBlend(lit3d_blend);
     rlEnableShader(lit3d_shader.id);
     rlSetUniformMatrix(lit3d_uniforms[LIT3D_U_TRANSFORM], ToRaylibMatrix(Lit3d_ClipTransform()));
+    rlSetUniformMatrix(lit3d_uniforms[LIT3D_U_MODEL], ToRaylibMatrix(model)); // Identity for the buffered triangles
     int texture_unit = 0;
     rlSetUniform(lit3d_shader.locs[SHADER_LOC_MAP_DIFFUSE], &texture_unit, RL_SHADER_UNIFORM_INT, 1);
 
@@ -504,10 +756,30 @@ static void Lit3d_Flush(void)
 
     // Both sides of every triangle are drawn (either winding is accepted).
     rlActiveTextureSlot(0);
-    rlEnableTexture(lit3d_texture);
     rlDisableBackfaceCulling();
-    rlEnableVertexArray(lit3d_vao);
-    rlDrawVertexArray(0, lit3d_count);
+    if (mesh)
+    {
+        // A retained mesh: one draw per section, each with its texture and cell variety (the uniform the buffered
+        // triangles take from Gfx3d_SetCellVariety).
+        rlEnableVertexArray(mesh->vao);
+        for (int s = 0; s < mesh->section_count; s++)
+        {
+            const Lit3dMeshSection *section = &mesh->sections[s];
+            if (section->count == 0)
+            {
+                continue;
+            }
+            rlEnableTexture(Mesh_SectionTexture(section));
+            rlSetUniform(lit3d_uniforms[LIT3D_U_CELL_VARIETY], &section->cell_variety, RL_SHADER_UNIFORM_FLOAT, 1);
+            rlDrawVertexArray(section->first, section->count);
+        }
+    }
+    else
+    {
+        rlEnableTexture(lit3d_texture);
+        rlEnableVertexArray(lit3d_vao);
+        rlDrawVertexArray(0, lit3d_count);
+    }
     rlDisableVertexArray();
     rlEnableBackfaceCulling();
     rlDisableTexture();
@@ -525,6 +797,21 @@ static void Lit3d_Flush(void)
     }
     rlDisableShader();
     Lit3d_ApplyBlend(GFX3D_BLEND_NORMAL); // Lines and 2D drawing keep the usual blending
+}
+// Draw the buffered triangles with the current transform, lighting and blending, then empty the buffer.
+static void Lit3d_Flush(void)
+{
+    if (lit3d_count == 0)
+    {
+        return;
+    }
+    if (Lit3d_InDepthPass())
+    {
+        DepthPass_Flush(); // The shadow maps take depth only: no lighting, blending or lines
+        return;
+    }
+    rlUpdateVertexBuffer(lit3d_vbo, lit3d_vertices, lit3d_count * (int)sizeof(Lit3dVertex), 0);
+    Lit3d_DrawLit(NULL, IDENTITY_MATRIX_4x4);
     lit3d_count = 0;
 }
 
@@ -554,6 +841,22 @@ static void Gfx3d_FlushAll(void)
 {
     Lit3d_Flush();
     Line3d_Flush();
+}
+void Gfx3d_DrawMesh(Gfx3dMesh *mesh, Matrix4x4 model)
+{
+    if (!lit3d_in_pass || !Mesh_EnsureVertexArray(mesh) || (Lit3d_InDepthPass() && !sun_shader_ready))
+    {
+        return;
+    }
+    Gfx3d_FlushAll(); // What was drawn before goes first (the pass's transform, lighting and blending are as they were)
+    if (Lit3d_InDepthPass())
+    {
+        DepthPass_DrawMesh(mesh, model);
+    }
+    else
+    {
+        Lit3d_DrawLit(mesh, model);
+    }
 }
 
 void Gfx3d_DrawLine(Vector3d start, Vector3d end, float width, ColourRgba colour)

@@ -14,6 +14,7 @@ prefabs. The record's "sid" is ignored (any value from 1 up).
 #include "entities/entity_id.h"
 #include "math/cvectors2d.h"
 #include "world/world.h"
+#include "physics/body3d.h" // Body3d (SceneBodyPrefab_SaveBody)
 // Whether `body` is a valid body record (no live state is touched; the reason is logged when it is not).
 bool SceneBodyPrefab_Validate(const cJSON *body);
 // Create the body described by `body` in the 3D world `world`, standing on its floor at `floor_point` (the world's local
@@ -24,4 +25,6 @@ EntityId SceneBodyPrefab_Spawn(World3d *world, const cJSON *body, Vector2d floor
 // saved body is a template: position, turn, velocity, spin and sleep are reset, and components that refer to other
 // objects (projectile) are left out. False (nothing written) when the body is not found or the write fails.
 bool SceneBodyPrefab_Save(EntityId body_id, const char *prefab_id, const char *path);
+// The same for a body that need not be in a world: `body` itself, its components read from the registry under its id.
+bool SceneBodyPrefab_SaveBody(const Body3d *body, const char *prefab_id, const char *path);
 #endif

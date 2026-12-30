@@ -46,9 +46,18 @@ The resulting executable is normally:
 build/Debug/raylib-game/raylib-game.exe
 ```
 
-The `Build` task uses the Visual Studio 2026 generator and writes to `build`, with the executable under `build/raylib-game/Debug/`.
+**One folder per build, nothing else in `build/`.** The presets (`CMakePresets.json`) give each build its own folder, and the VS Code tasks and launch configurations (`.vscode/`) use the same presets, so no build is ever configured into `build/` itself:
 
-The matching VS Code launch configurations are `Build and Debug (PATH)` and `Build and Debug`. Stop a running debugger before rebuilding if the executable is locked by the active process.
+| Preset | Folder | Flags | Use |
+|---|---|---|---|
+| `debug` | `build/Debug` | `-g -Og` | day-to-day work and debugging (reads shaders, styles and prefabs from `src/`) |
+| `profile` | `build/Profile` | `-O2 -g` | timing and profiling with symbols |
+| `release` | `build/Release` | `-O3` | final performance checks |
+| `debug-tests` | `build/Tests` | `-g -Og` | the headless engine tests |
+
+`build/scratch/` is for throw-away output (logs, benchmark results, scripted-run user folders). It is git-ignored with the rest of `build/` and safe to delete at any time. Time the game in Profile or Release: a build configured by hand with plain `-g` is unoptimised and several times slower.
+The VS Code launch configurations are `Debug`, `Profile` and `Release`; each builds its preset first. Stop a running debugger before rebuilding if the executable is locked by the active process.
+**User data.** The player's own files, `saves/` and `settings.json`, live in the repository's `user/` folder (git-ignored), not in a build folder: every build shares them, and a build folder can be deleted without losing any. `filesystem/user_data.h` resolves the folder: the `GAME_USER_DIR` environment variable when set, else `USER_DATA_DIR` (set by CMake on desktop builds), else the working directory (Web). The lab scripts set `GAME_USER_DIR` to a scratch folder so a scripted run never touches the real saves.
 
 CMake copies `src/resources/` into the executable directory after a native build. The debugger working directory is set to that directory so relative resource paths resolve correctly.
 

@@ -43,13 +43,14 @@ _Static_assert(sizeof(ProjectileComponent) == 32, "ProjectileComponent changed: 
 _Static_assert(sizeof(LauncherComponent) == 60, "LauncherComponent changed: update the scene codec");
 _Static_assert(sizeof(ExtrusionComponent) == 12, "ExtrusionComponent changed: update the scene codec");
 _Static_assert(sizeof(LightComponent) == 40, "LightComponent changed: update the scene codec");
-_Static_assert(sizeof(MaterialSlot) == 32, "MaterialSlot changed: update the scene codec");
-_Static_assert(sizeof(MaterialComponent) == 136, "MaterialComponent changed: update the scene codec");
+_Static_assert(sizeof(TexturesSlot) == 32, "TexturesSlot changed: update the scene codec");
+_Static_assert(sizeof(TexturesComponent) == 136, "TexturesComponent changed: update the scene codec");
 _Static_assert(sizeof(AmbienceComponent) == 8, "AmbienceComponent changed: update the scene codec");
 _Static_assert(sizeof(SunComponent) == 16, "SunComponent changed: update the scene codec");
 _Static_assert(sizeof(MeshComponent) == 56, "MeshComponent changed: update the scene codec");
 _Static_assert(sizeof(MatterComponent) == 672, "MatterComponent changed: update the scene codec");
 _Static_assert(sizeof(MotorComponent) == 8, "MotorComponent changed: update the scene codec");
+_Static_assert(sizeof(Substance) == 32, "Substance changed: update the scene codec (Scene_WriteSubstance, Scene_ReadSubstance)");
 _Static_assert(sizeof(FluidComponent) == 36, "FluidComponent changed: update the scene codec");
 
 // Outcome of parsing one component object.
@@ -68,6 +69,7 @@ typedef struct SceneComponentCodec
     void (*write)(SceneWriteCtx *ctx, const void *component);      // Writes the {...} body.
     SceneParseResult (*parse)(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set, EntityComponent *out);
     bool (*bind)(SceneLoadCtx *ctx, SceneComponentSet *set, EntityComponent *component); // NULL = nothing to bind.
+    const char *legacy_key; // An older name for the key that is still read when key is absent (NULL = none); never written.
 } SceneComponentCodec;
 
 // Text of a boolean for the writer.
@@ -291,9 +293,9 @@ static bool SceneCopyTexturePath(SceneLoadCtx *ctx, const char *path, char *out,
 
 // Parse a sprite into its params (the texture is loaded later, by the binder).
 //
-// Files saved while sprites had a FILL mode may hold "mode": "fill". That look is now a MATERIAL, so such a sprite is
-// converted: one material slot (its texture, tint, mapping and tile size) covering TOP and ALL WALLS, and no sprite.
-// An explicit "material" in the same entity is parsed afterwards and replaces it.
+// Files saved while sprites had a FILL mode may hold "mode": "fill". That look is now a TEXTURES component, so such a sprite is
+// converted: one textures slot (its texture, tint, mapping and tile size) covering TOP and ALL WALLS, and no sprite.
+// An explicit "textures" in the same entity is parsed afterwards and replaces it.
 static SceneParseResult Scene_ParseSprite(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
                                           EntityComponent *out)
 {
@@ -305,12 +307,12 @@ static SceneParseResult Scene_ParseSprite(SceneLoadCtx *ctx, const cJSON *json, 
 
     if (mode_item && strcmp(mode_item->valuestring, "fill") == 0)
     {
-        MaterialSlotParams slot = MaterialSlot_DefaultParams();
+        TexturesSlotParams slot = TexturesSlot_DefaultParams();
         SCENE_REQUIRE(SceneJson_Colour(json, "tint", &slot.tint, slot.tint));
         SCENE_REQUIRE(SceneJson_Float(json, "tile_size", &slot.tile_size, slot.tile_size));
         const cJSON *mapping_item = SceneJson_Item(json, "mapping");
         SCENE_REQUIRE(mapping_item == NULL || cJSON_IsString(mapping_item));
-        if (mapping_item && !MaterialMapping_FromName(mapping_item->valuestring, &slot.mapping))
+        if (mapping_item && !TexturesMapping_FromName(mapping_item->valuestring, &slot.mapping))
         {
             SceneLoad_Warn(ctx, "Unknown sprite mapping '%s'; using stretch", mapping_item->valuestring);
         }
@@ -318,10 +320,10 @@ static SceneParseResult Scene_ParseSprite(SceneLoadCtx *ctx, const cJSON *json, 
         {
             return SCENE_PARSE_DROP;
         }
-        set->material_params = (MaterialComponentParams){.slot_count = 1};
-        set->material_params.slots[0] = slot;
-        set->items[ENTITY_COMPONENT_MATERIAL].type = ENTITY_COMPONENT_MATERIAL;
-        set->present |= 1u << ENTITY_COMPONENT_MATERIAL;
+        set->textures_params = (TexturesComponentParams){.slot_count = 1};
+        set->textures_params.slots[0] = slot;
+        set->items[ENTITY_COMPONENT_TEXTURES].type = ENTITY_COMPONENT_TEXTURES;
+        set->present |= 1u << ENTITY_COMPONENT_TEXTURES;
         return SCENE_PARSE_CONVERTED;
     }
 
@@ -355,13 +357,13 @@ static bool Scene_BindSprite(SceneLoadCtx *ctx, SceneComponentSet *set, EntityCo
 
 // Write a material: one object per slot. Texture PATHS are saved (handles are per run); a slot with no texture writes
 // an empty path and loads back without one.
-static void Scene_WriteMaterial(SceneWriteCtx *ctx, const void *data)
+static void Scene_WriteTextures(SceneWriteCtx *ctx, const void *data)
 {
-    const MaterialComponent *material = (const MaterialComponent *)data;
+    const TexturesComponent *textures = (const TexturesComponent *)data;
     SceneWrite_Printf(ctx, "{\"slots\":[");
-    for (int i = 0; i < material->slot_count; i++)
+    for (int i = 0; i < textures->slot_count; i++)
     {
-        const MaterialSlot *slot = &material->slots[i];
+        const TexturesSlot *slot = &textures->slots[i];
         const char *path = TextureRegistry_GetPath(slot->texture_id);
         if (!path)
         {
@@ -371,7 +373,7 @@ static void Scene_WriteMaterial(SceneWriteCtx *ctx, const void *data)
             }
             path = "";
         }
-        const char *mapping_name = MaterialMapping_ToName((MaterialMapping)slot->mapping);
+        const char *mapping_name = TexturesMapping_ToName((TexturesMapping)slot->mapping);
         SceneWrite_Printf(ctx, "%s{\"texture\":", i > 0 ? "," : "");
         SceneWrite_String(ctx, path);
         SceneWrite_Printf(ctx, ",\"mapping\":");
@@ -386,8 +388,8 @@ static void Scene_WriteMaterial(SceneWriteCtx *ctx, const void *data)
             SceneWrite_Colour(ctx, slot->colour);
         }
         SceneWrite_Printf(ctx, ",\"top\":%s,\"all_walls\":%s,\"walls\":[",
-                          SceneBoolText((slot->covers & MATERIAL_COVERS_TOP) != 0),
-                          SceneBoolText((slot->covers & MATERIAL_COVERS_ALL_WALLS) != 0));
+                          SceneBoolText((slot->covers & TEXTURES_COVERS_TOP) != 0),
+                          SceneBoolText((slot->covers & TEXTURES_COVERS_ALL_WALLS) != 0));
         bool first_wall = true;
         for (int wall = 0; wall < 64; wall++)
         {
@@ -402,12 +404,12 @@ static void Scene_WriteMaterial(SceneWriteCtx *ctx, const void *data)
     SceneWrite_Printf(ctx, "]}");
 }
 
-// Parse one material slot object into params. Every key is optional; an unknown mapping warns and uses STRETCH, and a
+// Parse one textures slot object into params. Every key is optional; an unknown mapping warns and uses STRETCH, and a
 // wall number outside 0 .. 63 warns and is ignored.
-static SceneParseResult Scene_ParseMaterialSlot(SceneLoadCtx *ctx, const cJSON *json, MaterialSlotParams *out)
+static SceneParseResult Scene_ParseTexturesSlot(SceneLoadCtx *ctx, const cJSON *json, TexturesSlotParams *out)
 {
     SCENE_REQUIRE(cJSON_IsObject(json));
-    MaterialSlotParams slot = MaterialSlot_DefaultParams();
+    TexturesSlotParams slot = TexturesSlot_DefaultParams();
     const char *path = SceneJson_String(json, "texture");
     SCENE_REQUIRE(SceneJson_Item(json, "texture") == NULL || path != NULL);
     SCENE_REQUIRE(SceneJson_Colour(json, "tint", &slot.tint, slot.tint));
@@ -417,13 +419,13 @@ static SceneParseResult Scene_ParseMaterialSlot(SceneLoadCtx *ctx, const cJSON *
     bool all_walls = true;
     SCENE_REQUIRE(SceneJson_Bool(json, "top", &top, true));
     SCENE_REQUIRE(SceneJson_Bool(json, "all_walls", &all_walls, true));
-    slot.covers = (uint8_t)((top ? MATERIAL_COVERS_TOP : 0u) | (all_walls ? MATERIAL_COVERS_ALL_WALLS : 0u));
+    slot.covers = (uint8_t)((top ? TEXTURES_COVERS_TOP : 0u) | (all_walls ? TEXTURES_COVERS_ALL_WALLS : 0u));
 
     const cJSON *mapping_item = SceneJson_Item(json, "mapping");
     SCENE_REQUIRE(mapping_item == NULL || cJSON_IsString(mapping_item));
-    if (mapping_item && !MaterialMapping_FromName(mapping_item->valuestring, &slot.mapping))
+    if (mapping_item && !TexturesMapping_FromName(mapping_item->valuestring, &slot.mapping))
     {
-        SceneLoad_Warn(ctx, "Unknown material mapping '%s'; using stretch", mapping_item->valuestring);
+        SceneLoad_Warn(ctx, "Unknown texture mapping '%s'; using stretch", mapping_item->valuestring);
     }
 
     const cJSON *walls_item = SceneJson_Item(json, "walls");
@@ -435,13 +437,13 @@ static SceneParseResult Scene_ParseMaterialSlot(SceneLoadCtx *ctx, const cJSON *
         double wall = wall_item->valuedouble;
         if (wall < 0.0 || wall > 63.0 || wall != floor(wall))
         {
-            SceneLoad_Warn(ctx, "A material wall number must be a whole number 0 to 63; ignored");
+            SceneLoad_Warn(ctx, "A wall number in a textures component must be a whole number 0 to 63; ignored");
             continue;
         }
         slot.walls |= (uint64_t)1u << (int)wall;
     }
 
-    if (!SceneCopyTexturePath(ctx, path, slot.texture_path, sizeof slot.texture_path, "material"))
+    if (!SceneCopyTexturePath(ctx, path, slot.texture_path, sizeof slot.texture_path, "textures"))
     {
         return SCENE_PARSE_DROP;
     }
@@ -449,47 +451,47 @@ static SceneParseResult Scene_ParseMaterialSlot(SceneLoadCtx *ctx, const cJSON *
     return SCENE_PARSE_OK;
 }
 
-// Parse a material into its params (the textures are loaded later, by the binder). Slots past MATERIAL_MAX_SLOTS are
+// Parse a textures component into its params (the textures are loaded later, by the binder). Slots past TEXTURES_MAX_SLOTS are
 // dropped with a warning; a slot with an over-long path drops the whole material.
-static SceneParseResult Scene_ParseMaterial(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
+static SceneParseResult Scene_ParseTextures(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
                                             EntityComponent *out)
 {
     (void)out;
     const cJSON *slots = SceneJson_Item(json, "slots");
     SCENE_REQUIRE(slots == NULL || cJSON_IsArray(slots));
-    MaterialComponentParams params = {0};
+    TexturesComponentParams params = {0};
     const cJSON *slot_json = NULL;
     cJSON_ArrayForEach(slot_json, slots)
     {
-        if (params.slot_count == MATERIAL_MAX_SLOTS)
+        if (params.slot_count == TEXTURES_MAX_SLOTS)
         {
-            SceneLoad_Warn(ctx, "A material has more than %d slots; the rest were dropped", MATERIAL_MAX_SLOTS);
+            SceneLoad_Warn(ctx, "A textures component has more than %d slots; the rest were dropped", TEXTURES_MAX_SLOTS);
             break;
         }
-        SceneParseResult result = Scene_ParseMaterialSlot(ctx, slot_json, &params.slots[params.slot_count]);
+        SceneParseResult result = Scene_ParseTexturesSlot(ctx, slot_json, &params.slots[params.slot_count]);
         if (result != SCENE_PARSE_OK)
         {
             return result;
         }
         params.slot_count++;
     }
-    set->material_params = params;
+    set->textures_params = params;
     return SCENE_PARSE_OK;
 }
 
 // Load the slots' textures through the registry and build the component. A texture that fails to load keeps its slot
 // (and settings) without a texture, with a warning.
-static bool Scene_BindMaterial(SceneLoadCtx *ctx, SceneComponentSet *set, EntityComponent *component)
+static bool Scene_BindTextures(SceneLoadCtx *ctx, SceneComponentSet *set, EntityComponent *component)
 {
     int failed = 0;
-    if (!MaterialComponent_Initialise(&component->data.material, &set->material_params, &failed))
+    if (!TexturesComponent_Initialise(&component->data.textures, &set->textures_params, &failed))
     {
-        SceneLoad_Warn(ctx, "A material could not be built; dropped");
+        SceneLoad_Warn(ctx, "A textures component could not be built; dropped");
         return false;
     }
     if (failed > 0)
     {
-        SceneLoad_Warn(ctx, "%d material texture(s) could not be loaded; those slots have no texture", failed);
+        SceneLoad_Warn(ctx, "%d texture(s) could not be loaded; those slots have no texture", failed);
     }
     return true;
 }
@@ -963,6 +965,27 @@ static void MatterRun_Pair(MatterRunWriter *writer, int material, int length)
     writer->length += MatterRun_Decimal(&writer->text[writer->length], (unsigned int)length);
 }
 
+// Write one substance as an object: its eight values (a matter palette entry, or a SUBSTANCE component).
+static void Scene_WriteSubstance(SceneWriteCtx *ctx, const Substance *substance)
+{
+    SceneWrite_Printf(ctx, "{\"density\":");
+    SceneWrite_Float(ctx, substance->density);
+    SceneWrite_Printf(ctx, ",\"hardness\":");
+    SceneWrite_Float(ctx, substance->hardness);
+    SceneWrite_Printf(ctx, ",\"brittleness\":");
+    SceneWrite_Float(ctx, substance->brittleness);
+    SceneWrite_Printf(ctx, ",\"cohesion\":");
+    SceneWrite_Float(ctx, substance->cohesion);
+    SceneWrite_Printf(ctx, ",\"melting_point\":");
+    SceneWrite_Float(ctx, substance->melting_point);
+    SceneWrite_Printf(ctx, ",\"variation\":");
+    SceneWrite_Float(ctx, substance->variation);
+    SceneWrite_Printf(ctx, ",\"grip\":");
+    SceneWrite_Float(ctx, substance->grip);
+    SceneWrite_Printf(ctx, ",\"bounce\":");
+    SceneWrite_Float(ctx, substance->bounce);
+    SceneWrite_Printf(ctx, "}");
+}
 // Write a matter body: its cell size, grid origin and dimensions, the cells as run lengths, its substance and its break
 // count ("breaks", which seeds its next break, so a scene and an undo step break the same way again). The cells
 // ("cells") are run-length encoded over the linear cell index (x fastest, then y, then z) as (material, length) pairs,
@@ -1028,24 +1051,8 @@ static void Scene_WriteMatter(SceneWriteCtx *ctx, const void *data)
     SceneWrite_Printf(ctx, "],\"palette\":[");
     for (int i = 0; i < matter->palette.count; i++)
     {
-        const Substance *substance = &matter->palette.entries[i];
-        SceneWrite_Printf(ctx, (i == 0) ? "{\"density\":" : ",{\"density\":");
-        SceneWrite_Float(ctx, substance->density);
-        SceneWrite_Printf(ctx, ",\"hardness\":");
-        SceneWrite_Float(ctx, substance->hardness);
-        SceneWrite_Printf(ctx, ",\"brittleness\":");
-        SceneWrite_Float(ctx, substance->brittleness);
-        SceneWrite_Printf(ctx, ",\"cohesion\":");
-        SceneWrite_Float(ctx, substance->cohesion);
-        SceneWrite_Printf(ctx, ",\"melting_point\":");
-        SceneWrite_Float(ctx, substance->melting_point);
-        SceneWrite_Printf(ctx, ",\"variation\":");
-        SceneWrite_Float(ctx, substance->variation);
-        SceneWrite_Printf(ctx, ",\"grip\":");
-        SceneWrite_Float(ctx, substance->grip);
-        SceneWrite_Printf(ctx, ",\"bounce\":");
-        SceneWrite_Float(ctx, substance->bounce);
-        SceneWrite_Printf(ctx, "}");
+        SceneWrite_Printf(ctx, (i == 0) ? "" : ",");
+        Scene_WriteSubstance(ctx, &matter->palette.entries[i]);
     }
     // The looks, one per material in the same order: the texture by its path ("" for none), the colour (alpha 0: the
     // object's fill colour) and the variety.
@@ -1080,6 +1087,21 @@ static bool Scene_ReadSubstance(const cJSON *json, Substance *s)
            SceneJson_Float(json, "melting_point", &s->melting_point, s->melting_point) &&
            SceneJson_Float(json, "variation", &s->variation, s->variation) &&
            SceneJson_Float(json, "grip", &s->grip, s->grip) && SceneJson_Float(json, "bounce", &s->bounce, s->bounce);
+}
+// Write a SUBSTANCE component: the substance object.
+static void Scene_WriteSubstanceComponent(SceneWriteCtx *ctx, const void *data)
+{
+    Scene_WriteSubstance(ctx, (const Substance *)data);
+}
+// Parse a SUBSTANCE component: a missing value takes the default's; a value out of range drops the component.
+static SceneParseResult Scene_ParseSubstanceComponent(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set,
+                                                      EntityComponent *out)
+{
+    (void)ctx;
+    (void)set;
+    out->data.substance = Substance_Default();
+    return (Scene_ReadSubstance(json, &out->data.substance) && Substance_IsValid(&out->data.substance)) ? SCENE_PARSE_OK
+                                                                                                       : SCENE_PARSE_DROP;
 }
 // Parse a matter body into its params without allocating: the cell size, origin and dimensions are checked against the
 // grid's limits, the runs must be whole numbers that add up to the dimensions' cell count with at least one matter cell,
@@ -1406,7 +1428,7 @@ static const SceneComponentCodec s_codecs[] = {
     [ENTITY_COMPONENT_LAUNCHER] = {"launcher", Scene_WriteLauncher, Scene_ParseLauncher, Scene_BindLauncher},
     [ENTITY_COMPONENT_EXTRUSION] = {"extrusion", Scene_WriteExtrusion, Scene_ParseExtrusion, NULL},
     [ENTITY_COMPONENT_LIGHT] = {"light", Scene_WriteLight, Scene_ParseLight, NULL},
-    [ENTITY_COMPONENT_MATERIAL] = {"material", Scene_WriteMaterial, Scene_ParseMaterial, Scene_BindMaterial},
+    [ENTITY_COMPONENT_TEXTURES] = {"textures", Scene_WriteTextures, Scene_ParseTextures, Scene_BindTextures, "material"},
     [ENTITY_COMPONENT_AMBIENCE] = {"ambience", Scene_WriteAmbience, Scene_ParseAmbience, NULL},
     [ENTITY_COMPONENT_MESH] = {"mesh", Scene_WriteMesh, Scene_ParseMesh, Scene_BindMesh},
     [ENTITY_COMPONENT_SUN] = {"sun", Scene_WriteSun, Scene_ParseSun, NULL},
@@ -1414,6 +1436,7 @@ static const SceneComponentCodec s_codecs[] = {
     [ENTITY_COMPONENT_MOTOR] = {"motor", Scene_WriteMotor, Scene_ParseMotor, NULL},
     [ENTITY_COMPONENT_FLUID] = {"fluid", Scene_WriteFluid, Scene_ParseFluid, Scene_BindFluid},
     [ENTITY_COMPONENT_LABEL] = {"label", Scene_WriteLabel, Scene_ParseLabel, NULL},
+    [ENTITY_COMPONENT_SUBSTANCE] = {"substance", Scene_WriteSubstanceComponent, Scene_ParseSubstanceComponent, NULL},
 };
 // Every component type needs a row (a new type added to the enum fails the build here until it has one).
 _Static_assert(sizeof(s_codecs) / sizeof(s_codecs[0]) == ENTITY_COMPONENT_MAX + 1,
@@ -1472,6 +1495,10 @@ bool SceneComponentCodec_Parse(SceneLoadCtx *ctx, const cJSON *components, Scene
     {
         const SceneComponentCodec *codec = &s_codecs[type];
         const cJSON *json = codec->key ? cJSON_GetObjectItemCaseSensitive(components, codec->key) : NULL;
+        if (!json && codec->legacy_key)
+        {
+            json = cJSON_GetObjectItemCaseSensitive(components, codec->legacy_key); // A scene written before the rename
+        }
         if (!json)
         {
             continue;

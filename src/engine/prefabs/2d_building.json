@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "",
-  "prefab_id": "building_0",
+  "prefab_id": "2d_building",
   "line_width": 2.0,
   "preset": "standard",
   "flags": {

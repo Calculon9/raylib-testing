@@ -889,7 +889,10 @@ InputRouteResult UpdateUISystem(const InputFrame *input)
             PointerPick popup_pick;
             Target_PickWorldAtPixel(&G_Universe, ResolvePixelToWorldFrame(&G_Universe.root_world.base, popup_pixel),
                                     popup_pixel, &popup_pick);
-            ShowPopupMenu(popup_pick.root_point);
+            // Its create items make their body in the world under the pointer (the spawn tool's and paste's world).
+            Vector2d spawn_point;
+            World *spawn_world = WorldSystem_ResolveWorldAtPixel(popup_pixel, &spawn_point);
+            ShowPopupMenu(popup_pick.root_point, spawn_world->grid_space.object.id, spawn_point);
         }
         cursor_in_ui = true;
     }

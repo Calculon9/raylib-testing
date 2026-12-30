@@ -104,6 +104,14 @@ bool WorldSystem_ArmEntityDragById(EntityId id, bool modified);
 // The world a dragged entity or 3D body held at window pixel `pixel` belongs in (where a drag moves it): the deepest
 // world with a present cell under the pointer (a hole hands it to the parent), else the root world.
 EntityId WorldSystem_ResolveDropWorld(Vector2d pixel);
+// The world a pixel of the game viewport belongs to (where a click selects and where the editor places new bodies: the
+// spawn tool, the create menu, paste), and the pixel's point in that world's own frame (*out_local_point). It is the
+// world that owns the body under the pixel, else the world the pick names, else the root world. Never NULL.
+World *WorldSystem_ResolveWorldAtPixel(Vector2d pixel, Vector2d *out_local_point);
+// Whether a drag may carry a body from world `source_world_id` into world `destination_world_id` under the worlds' entry
+// rules (World_AllowsMoveBetween). A refusal shows its reason on the status line; the drag then keeps the body in its
+// own world.
+bool WorldSystem_DropAllowed(EntityId source_world_id, EntityId destination_world_id);
 
 // Place 2D body `entity` of `world` with its anchor at `anchor` (clamped inside the world's grid) through the same
 // path an entity drag moves it by: its bounds follow, its plane motion is stopped and its space map is kept in step. For

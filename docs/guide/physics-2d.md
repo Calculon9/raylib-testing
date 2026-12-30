@@ -32,7 +32,7 @@ Collision stays 2D on the footprint polygons. Each body also has a height: `Body
 
 **Arcing shots.** `LauncherComponent.elevation` (radians, 0 to `LAUNCHER_MAX_ELEVATION`; prefab key `elevation_degrees`, scene key `elevation`) splits the launch speed into `ground = v cos(e)` along the aim and `vz = v sin(e)`. A projectile that lands is consumed by `ProjectileSystem_Update` through `DamageSystem_ConsumeSource`, the same rule as a hit or an expiry.
 
-`mortar_0` is a static launcher firing bolts at 45 degrees (about 6.5 units of range at the default energy).
+`2d_mortar` is a static launcher firing bolts at 45 degrees (about 6.5 units of range at the default energy).
 
 **Drawing.** An airborne body (`z > 0`) draws its footprint as a translucent shadow on the ground, then its polygon or sprite raised by `z`: `MatrixRaise_3x3` with `HeightColumnForDrawing`, which is the camera's height column under a tilted camera and straight up the screen under a flat one.
 

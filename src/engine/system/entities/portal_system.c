@@ -200,8 +200,10 @@ PortalTeleportResult PortalSystem_RequestTeleport(Universe *universe, EntityId p
     }
 
     World *destination_world = Universe_GetWorldById(universe, destination.world_id);
-    // Reject a destination outside the grid or inside an absent cell (a wall).
-    if (!destination_world || !Space_IsPointInPresentCell(&destination_world->grid_space.space, destination.position))
+    // Reject a destination outside the grid or inside an absent cell (a wall), or one the worlds' entry rules refuse
+    // (a closed world, or a same-kind-only world for a body of the other kind).
+    if (!destination_world || !Space_IsPointInPresentCell(&destination_world->grid_space.space, destination.position) ||
+        !World_AllowsMoveBetween(Universe_GetWorldById(universe, entrant.world_id), destination_world, NULL))
     {
         return PORTAL_TELEPORT_REJECTED;
     }

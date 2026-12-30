@@ -265,7 +265,7 @@ static void RecoverEntitiesFromAbsentCells(World2d *world, CellOccupancy *occupa
 
 
 // Initialise a 2D world and allocate its entity, collision, spatial, and command storage. The kind-neutral part (id,
-// ancestry, flags, container material) is World_InitCommon.
+// ancestry, flags, container friction and restitution) is World_InitCommon.
 bool World2d_Create(GridSpace2d space_obj, float gravity, struct Universe *universe, EntityId parent_world_id, World2d *out_world)
 {
     if (!out_world || !World_InitCommon(&out_world->base, WORLD_KIND_2D, space_obj, gravity, universe, parent_world_id))

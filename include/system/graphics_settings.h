@@ -2,8 +2,8 @@
 *
 GRAPHICS SETTINGS MODULE
 *
-The player's graphics options, kept in one struct and persisted to settings.json beside the
-executable (resolved against the working directory, like resources/). Start-up order:
+The player's graphics options, kept in one struct and persisted to settings.json in the user data folder
+(filesystem/user_data.h, shared by every build, not beside the executable). Start-up order:
 GraphicsSettings_Load, then GraphicsSettings_ApplyWindowFlags BEFORE InitWindow (options that are
 fixed when the window is created, such as MSAA), then GraphicsSettings_ApplyLive AFTER it and after
 PostFX_Init (options that can change at any time: VSync, the FPS cap, the render style and render
@@ -16,7 +16,7 @@ restart-only options on the next run.
 
 #include <stdbool.h>
 
-// Where the settings are saved (relative to the working directory, i.e. beside the executable).
+// The settings file name, inside the user data folder (filesystem/user_data.h), which every build shares.
 #define GRAPHICS_SETTINGS_PATH "settings.json"
 
 // Frames per second the cap may take; 0 means unlimited.

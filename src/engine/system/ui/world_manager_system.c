@@ -1010,6 +1010,34 @@ static BindingValue WorldManager_QueryStyleChip(int key)
     World *world = WorldManager_PrimaryWorld(&s_wm_targets);
     return (BindingValue){ .type = BIND_INT, .as.i = (world && world->style_id == key) ? 1 : 0 };
 }
+// The entry-rule chips' click payloads (slot i sets rule i).
+static const WorldEntry s_wm_entries[WORLD_ENTRY_COUNT] = {WORLD_ENTRY_OPEN, WORLD_ENTRY_SAME_KIND, WORLD_ENTRY_CLOSED};
+// Click an entry-rule chip: set that rule on every shown world (the selected worlds, or the context world when none is
+// selected), as the render-style chips do. The root world is never in the list, so it stays open.
+static void HandleEntryChipClick(UIElement *chip)
+{
+    const WorldEntry *entry = chip ? (const WorldEntry *)chip->interaction_user_data : NULL;
+    if (!entry)
+    {
+        return;
+    }
+    EntityId world_ids[UNIVERSE_MAX_WORLDS];
+    int count = WorldManager_CollectDeletableWorlds(&s_wm_targets, world_ids, UNIVERSE_MAX_WORLDS);
+    for (int i = 0; i < count; i++)
+    {
+        World *world = Universe_GetWorldById(&G_Universe, world_ids[i]);
+        if (world)
+        {
+            world->entry = *entry;
+        }
+    }
+}
+// Query for an entry-rule chip's highlight (the key is its rule): 1 while it is the shown world's rule, else 0.
+static BindingValue WorldManager_QueryEntryChip(int key)
+{
+    World *world = WorldManager_PrimaryWorld(&s_wm_targets);
+    return (BindingValue){ .type = BIND_INT, .as.i = (world && (int)world->entry == key) ? 1 : 0 };
+}
 // DELETE WORLD: enqueue deletes for the shown worlds by id (shared with the DELETE key). The selection is left alone; the delete command clears it as the DELETE key's does.
 // An engine chip of the NEW view was clicked: the next world's kind becomes the chip's (its query key).
 static void WorldManager_HandleNewKindClick(UIElement *chip)
@@ -1250,6 +1278,14 @@ static void WorldManager_RegisterElements(UIElement *root)
 
     // --- Render-style chips (FLAGS view) ---
     WorldManager_RegisterStyleChips(root);
+    // --- Entry-rule chips (FLAGS view): one per rule, each lit while it is the shown world's rule ---
+    for (int i = 0; i < WORLD_ENTRY_COUNT; i++)
+    {
+        char chip_id[16];
+        snprintf(chip_id, sizeof chip_id, "wm_entry_%d", i);
+        PanelShared_SetupBoundChip(WorldManager_Find(root, chip_id), WorldEntry_Label((WorldEntry)i),
+                                   HandleEntryChipClick, (void *)&s_wm_entries[i], WorldManager_QueryEntryChip, i);
+    }
 
     // --- DELETE WORLD and NEW WORLD ---
     s_wm_ui.delete_button = WorldManager_Find(root, "wm_delete_world");

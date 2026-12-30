@@ -74,7 +74,7 @@ Scenes save `"colour"`, `"radius"`, `"intensity"`, `"anchor"`, `"height"` and, w
 
 An entity is not lit by its own light (`SceneLight_WithoutPointLight` in `DrawEntityBody`; `ScenePointLight.entity_id`). COMP LIGHT: BASE / MIDDLE / TOP chips and a Height field. Prefab: `"light": { ..., "anchor": "top", "height": 0.2 }`. **The visible source:** a light component is invisible, as in standard engines; it only lights things.
 
-A visible bulb is an emissive body (LOOK Emissive, see the Material component section): `lamp_0` is a small emissive disc carrying a point light, and a bulb hanging above a post is a small raised emissive entity. (The light's own `glow` core was removed; an older file's `"glow"` key is ignored.) **Bloom**
+A visible bulb is an emissive body (LOOK Emissive, see the Textures component section): `2d_lamp` is a small emissive disc carrying a point light, and a bulb hanging above a post is a small raised emissive entity. (The light's own `glow` core was removed; an older file's `"glow"` key is ignored.) **Bloom**
 
 (`system/bloom.h`, `bloom_raylib.c`, `resources/shaders/bloom.fs`): after the light map and before the editor overlays, `Bloom_Apply` copies the lit viewport from the screen into an image (`rlBlitFramebuffer`, which also resolves MSAA; same size, as a resolve cannot scale), keeps its near-white parts at a quarter of the size (bright pass: luminance above the effects'
 
@@ -140,7 +140,7 @@ nested world with its own AMBIENCE lays its ambient light over its grid area in 
 
 `Gfx2d_DrawTriangleColours` triangles from the light's colour x intensity at the centre to nothing at the rim), and the viewport is multiplied by twice it. Limits: no shadows; the light map is applied after the retro styles and screen effects, so it is neither pixelated nor curved. A point light draws a circle of its radius in its colour in the editor.
 
-COMP view (State Manager): Colour, Radius, Intensity, Falloff and Height fields and BASE / MIDDLE / TOP chips. Prefab: `"light": { "type": "point", "colour": "#FFC870", "radius": 6, "intensity": 1 }` (`lamp_0`; an optional `"falloff"` of 0 to 1, default 0.5). **Point-light shadows (3D view)** (`world/point_shadow.h`, `point_shadow.c`;
+COMP view (State Manager): Colour, Radius, Intensity, Falloff and Height fields and BASE / MIDDLE / TOP chips. Prefab: `"light": { "type": "point", "colour": "#FFC870", "radius": 6, "intensity": 1 }` (`2d_lamp`; an optional `"falloff"` of 0 to 1, default 0.5). **Point-light shadows (3D view)** (`world/point_shadow.h`, `point_shadow.c`;
 
 `UniverseRenderer3d_RenderPointShadows` in `world_renderer3d.c`; `Gfx3d_BeginPointShadows` / `BeginPointShadowFace` / `EndPointShadowFace` / `EndPointShadows` / `UsePointShadows` / `PointShadowSlot` in `gfx3d.h`): up to `POINT_SHADOW_MAX_LIGHTS`
 
