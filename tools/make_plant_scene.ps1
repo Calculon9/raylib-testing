@@ -62,7 +62,7 @@ function Gas([double]$capacity, [double]$liquid, [double]$kpa, [double]$kelvin) 
 function Container([int]$sid, [int]$n, [double]$x, [double]$y, [double]$z, [int[]]$fill, [string]$fluidJson, [string]$name) {
     $h = $n * 0.05
     '{"sid":' + $sid + ',"pos":' + (V $x, $y, $z) + ',"rot":[0,0,0,1],' + $common + ',"fill":' + (V $fill) + ',"line":[24,30,35,255],' +
-    '"components":{"matter":{"cell_size":0.1,"origin":' + (V (-$h), (-$h), (-$h)) + ',"dims":[' + "$n,$n,$n" + '],"cells":' + (HollowCube $n) + ',' + $steel + '},"fluid":' + $fluidJson + ',"label":"' + $name + '"}}'
+    '"components":{"matter":{"cell_size":0.1,"origin":' + (V (-$h), (-$h), (-$h)) + ',"dims":[' + "$n,$n,$n" + '],"cells":' + (HollowCube $n) + ',' + $steel + '},"fluid":' + $fluidJson + ',"label":{"text":"' + $name + '"}}}'
 }
 function Fluid([string]$type, [double]$capacity, [double]$liquid, [double]$kpa, [double]$burst, [int]$pipeTo, [double]$pipeArea, [double]$valve) {
     $s = '{"type":"' + $type + '","capacity":' + (F $capacity) + ',"liquid":' + (F $liquid) + ',"gas":' + (F (Gas $capacity $liquid $kpa 293.15)) + ',"temperature":293.15'
@@ -71,7 +71,7 @@ function Fluid([string]$type, [double]$capacity, [double]$liquid, [double]$kpa, 
     $s + '}'
 }
 function Box([int]$sid, [double[]]$half, [double[]]$pos, [double]$mass, [int[]]$fill, [string]$name, [string]$health) {
-    $components = '{"label":"' + $name + '"' + $(if ($health) { ',"health":' + $health } else { '' }) + '}'
+    $components = '{"label":{"text":"' + $name + '"}' + $(if ($health) { ',"health":' + $health } else { '' }) + '}'
     '{"sid":' + $sid + ',"shape":"box","half":' + (V $half) + ',"pos":' + (V $pos) + ',"rot":[0,0,0,1],' + $common.Replace('"capabilities":[]', $(if ($health) { '"capabilities":["damageable"]' } else { '"capabilities":[]' })) +
         ',"mass":' + (F $mass) + ',"fill":' + (V $fill) + ',"line":[24,30,35,255],"components":' + $components + '}'
 }

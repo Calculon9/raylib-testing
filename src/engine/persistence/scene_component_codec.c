@@ -1337,18 +1337,21 @@ static void Scene_WriteFluid(SceneWriteCtx *ctx, const void *data)
 //----------------------------------------------------------------------------------
 // Label
 //----------------------------------------------------------------------------------
-// Write a body's name: "label":"<text>".
+// Write a body's name: "label":{"text":"<name>"} (an object, like every component).
 static void Scene_WriteLabel(SceneWriteCtx *ctx, const void *data)
 {
+    SceneWrite_Printf(ctx, "{\"text\":");
     SceneWrite_String(ctx, ((const LabelComponent *)data)->text);
+    SceneWrite_Printf(ctx, "}");
 }
-// Parse a body's name (a string). One that is empty, too long or not printable ASCII drops the component.
+// Parse a body's name: {"text":"<name>"}, or the bare string "<name>" that builds before this one wrote (the loader lets
+// a LABEL through as a string for that). One that is empty, too long or not printable ASCII drops the component.
 static SceneParseResult Scene_ParseLabel(SceneLoadCtx *ctx, const cJSON *json, SceneComponentSet *set, EntityComponent *out)
 {
     (void)ctx;
     (void)set;
-    return (cJSON_IsString(json) && LabelComponent_Initialise(&out->data.label, json->valuestring)) ? SCENE_PARSE_OK
-                                                                                                   : SCENE_PARSE_DROP;
+    const char *text = cJSON_IsString(json) ? json->valuestring : SceneJson_String(json, "text");
+    return (text && LabelComponent_Initialise(&out->data.label, text)) ? SCENE_PARSE_OK : SCENE_PARSE_DROP;
 }
 // Remap a container's pipe (a saved sid) to the live id of the container it leads to (none: no pipe).
 static bool Scene_BindFluid(SceneLoadCtx *ctx, SceneComponentSet *set, EntityComponent *component)
@@ -1473,7 +1476,8 @@ bool SceneComponentCodec_Parse(SceneLoadCtx *ctx, const cJSON *components, Scene
         {
             continue;
         }
-        if (!cJSON_IsObject(json))
+        // Every component is an object, except a LABEL that an earlier build saved as a bare string (Scene_ParseLabel).
+        if (!cJSON_IsObject(json) && !(type == ENTITY_COMPONENT_LABEL && cJSON_IsString(json)))
         {
             return SceneLoad_Fail(ctx, "The %s component is not an object", codec->key);
         }
