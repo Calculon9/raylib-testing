@@ -143,8 +143,23 @@ typedef struct Body3dPiece
     // animation system places it each frame through Body3d.placements. The body module only carries the link.
     bool follows_segment;
     int segment;
-    PieceRole role; // What the piece is for (see above); ORDINARY unless matter derived it
+    PieceRole role; // What the piece is for (collider_limits.h); ORDINARY unless matter derived it
+    // A matter body's own piece: the palette material (1 ..) whose density it has (0 reads as 1). Nothing else reads it.
+    int material;
 } Body3dPiece;
+// The mass properties of a body, or of a part of one, in the body's axes.
+typedef struct Body3dMass
+{
+    float mass;
+    Vector3d centre; // The centre of mass
+    Basis3d inertia; // The inertia tensor about the centre of mass (symmetric; columns u, v, w are x, y, z)
+} Body3dMass;
+// A piece of material of `density` (mass per unit volume): its mass, its centre (its offset) and its inertia about the
+// centre. False for an unusable piece or density.
+bool Body3d_PieceMass(const Body3dPiece *piece, float density, Body3dMass *out);
+// Two parts of a body taken together: the mass, the centre of mass between them, and the inertia about it (each part's own
+// plus the parallel-axis term of its distance from the new centre).
+Body3dMass Body3dMass_Add(const Body3dMass *a, const Body3dMass *b);
 
 // Where a piece is in its body's axes for this frame when that differs from its rest place (an animated piece).
 typedef struct Body3dPiecePlacement

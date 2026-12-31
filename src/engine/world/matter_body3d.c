@@ -47,11 +47,20 @@ static bool RemakeFromCells(Body3d *body, bool bake)
     }
     Body3dParams params = Body3d_ParamsOf(body);
     const int hull = HullIndex(body);
+    int own[BODY3D_MAX_PIECES]; // The body's own pieces in `params` (they weigh in the mass below)
+    int own_count = 0;
     if (!bake && hull >= 0 && MatterGrid_HullStillHolds(grid))
     {
         // INCREMENTAL: the break spared every cell the hull was taken from, so the hull is unchanged and the body keeps
         // its pieces (params already holds them, in the same body frame the grid's origin is measured in) instead of
         // scanning every cell for the hull again. Only the mass below follows the cells that went.
+        for (int p = 0; p < params.piece_count; p++)
+        {
+            if (p != hull)
+            {
+                own[own_count++] = p;
+            }
+        }
     }
     else
     {
@@ -61,7 +70,9 @@ static bool RemakeFromCells(Body3d *body, bool bake)
         {
             if (p != hull)
             {
+                own[own_count] = kept;
                 params.pieces[kept++] = body->pieces[p];
+                own_count++;
             }
         }
         Body3dPiece cells[BODY3D_MAX_PIECES];
@@ -85,10 +96,22 @@ static bool RemakeFromCells(Body3d *body, bool bake)
         {
             return false;
         }
-        params.mass = cells.mass;
+        // The body's own pieces add their mass (each of the density of the palette material it names).
+        Body3dMass total = {.mass = cells.mass, .centre = cells.centre, .inertia = cells.inertia};
+        for (int i = 0; i < own_count; i++)
+        {
+            const Body3dPiece *piece = &params.pieces[own[i]];
+            Body3dMass part;
+            if (!Body3d_PieceMass(piece, MatterPalette_Substance(&matter->palette, piece->material)->density, &part))
+            {
+                return false;
+            }
+            total = Body3dMass_Add(&total, &part);
+        }
+        params.mass = total.mass;
         params.has_mass_properties = true;
-        params.mass_centre = cells.centre;
-        params.mass_inertia = cells.inertia;
+        params.mass_centre = total.centre;
+        params.mass_inertia = total.inertia;
     }
     Body3d made;
     if (!Body3d_MakeInPlace(&params, &made))

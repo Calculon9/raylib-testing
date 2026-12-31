@@ -509,6 +509,14 @@ bool MatterFields_RemoveMaterial(void)
     }
     map[removed] = 1; // Material 1 is either kept (removed > 1) or the old material 2 moved down (removed == 1)
     MatterGrid_RemapMaterials(grid, map);
+    Body3d *body = is_body ? World3d_GetBody(id, NULL) : NULL;
+    for (int p = 0; body && p < body->piece_count; p++)
+    {
+        // The body's own pieces name materials too (0 reads as 1); the derived hull names none.
+        Body3dPiece *piece = &body->pieces[p];
+        const int named = (piece->material >= 1 && piece->material <= MATTER_GRID_MAX_MATERIAL) ? piece->material : 1;
+        piece->material = (piece->role == PIECE_ROLE_MATTER_HULL) ? 0 : map[named];
+    }
     for (int i = removed - 1; i < matter->palette.count - 1; i++)
     {
         matter->palette.entries[i] = matter->palette.entries[i + 1];

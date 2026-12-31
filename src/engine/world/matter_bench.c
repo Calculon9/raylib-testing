@@ -1223,6 +1223,60 @@ static void CheckCompositeCollision(void)
     MatterGrid_Release(stand_id);
     MatterGrid_Release(fixed_id);
 }
+// Correctness check of the mass of a body of matter cells and a piece of its own: a cube of 4 x 4 x 4 cells of 0.1 (density
+// 1, mass 0.064) and a box of half size 0.1 (volume 0.008) 0.5 along x. The piece weighs the density of the palette
+// material it names (material 1: 0.008; material 2 of density 10: 0.08), the centre of mass lies between them (the weighted
+// offsets of the cells' centre and the piece sum to zero about it) and the body's inverse mass follows. Logs ok or FAILED.
+static void CheckCompositeMass(void)
+{
+    static World3d host;
+    const MatterGridId grid_id = MatterGrid_Create(4, 4, 4, 0.1f, (Vector3d){0.0f, 0.0f, 0.0f});
+    MatterGrid *grid = MatterGrid_Get(grid_id);
+    if (!grid || !MakeHostWorld(&host))
+    {
+        BenchPrint("MATTER BENCH: composite mass check: no memory\n");
+        MatterGrid_Release(grid_id);
+        return;
+    }
+    for (int i = 0; i < 64; i++)
+    {
+        MatterGrid_Set(grid, i % 4, (i / 4) % 4, i / 16, true);
+    }
+    const bool added = AddMatterBody(&host, grid_id, (Vector3d){5.0f, 5.0f, 2.0f}, IDENTITY_QUATERNION, 1.0f);
+    const float cells_only = added ? ((const Body3d *)host.bodies.items)[0].mass : 0.0f;
+    const Body3dPiece own = {.shape = BODY3D_SHAPE_BOX, .half_extents = {0.1f, 0.1f, 0.1f}, .offset = {0.5f, 0.0f, 0.0f},
+                             .orientation = IDENTITY_QUATERNION};
+    const bool built = added && AddOwnPiece(&host, 0, &own);
+    Body3d *body = &((Body3d *)host.bodies.items)[0];
+    MatterComponent *matter = added ? EntityRegistry_GetMatter(body->id) : NULL;
+    // Material 1: the piece weighs the cells' density (1), so 0.008 more.
+    const float first = built ? body->mass : 0.0f;
+    bool balanced = false;
+    float second = 0.0f;
+    if (built && matter)
+    {
+        const int piece = (body->pieces[0].role == PIECE_ROLE_MATTER_HULL) ? 1 : 0;
+        const Vector3d cells_centre = {grid->origin.x + 0.2f, grid->origin.y + 0.2f, grid->origin.z + 0.2f};
+        const Vector3d moment = VectorSum_3d(VectorScale_3d(cells_centre, 0.064f), VectorScale_3d(body->pieces[piece].offset, 0.008f));
+        balanced = fabsf(moment.x) < 1e-5f && fabsf(moment.y) < 1e-5f && fabsf(moment.z) < 1e-5f;
+        // Material 2 (density 10): the piece names it, and the body is rebuilt.
+        Substance dense = Substance_Default();
+        dense.density = 10.0f;
+        matter->palette.entries[1] = dense;
+        matter->palette.looks[1] = matter->palette.looks[0];
+        matter->palette.count = 2;
+        body->pieces[piece].material = 2;
+        second = MatterBody3d_Rebuild(body) ? body->mass : 0.0f;
+    }
+    const bool first_ok = built && fabsf(cells_only - 0.064f) < 1e-4f && fabsf(first - 0.072f) < 1e-4f;
+    const bool second_ok = built && fabsf(second - 0.144f) < 1e-4f && fabsf(body->inv_mass * second - 1.0f) < 1e-4f;
+    const bool ok = first_ok && balanced && second_ok;
+    BenchPrint("MATTER BENCH: composite mass check: %s (cells %.4f, with the piece %.4f, with it dense %.4f; centre between "
+               "them %d)\n",
+               ok ? "ok" : "FAILED", cells_only, first, second, balanced);
+    World3d_Destroy(&host);
+    MatterGrid_Release(grid_id);
+}
 // Correctness check of the SUBSTANCE component (entities/substance.h) next to matter: it attaches to a body; an invalid
 // substance is refused; it and MATTER refuse each other (a matter body's palette holds its substances); a conversion seeds
 // material 1 from it, keeping the mass's density; and a grid's dominant material is the one most cells hold. Logs ok or FAILED.
@@ -1691,6 +1745,7 @@ bool MatterBench_RunIfRequested(void)
     CheckSubstanceComponent();
     CheckPieceRole();
     CheckCompositeCollision();
+    CheckCompositeMass();
     CheckCellCollision2d();
     CheckPieceRole2d();
     TimePile(true);

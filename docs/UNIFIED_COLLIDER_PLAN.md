@@ -112,6 +112,8 @@ numbers for pure matter unchanged.
 
 ### 6. Mass, break, save (3D)
 
+Status: 6a done (`Body3dPiece.material`, `Body3dMass`, `Body3d_PieceMass`, `Body3dMass_Add`; `RemakeFromCells` adds the body's own pieces to the cells' mass; the Matter card's REMOVE remaps the pieces' materials as it does the cells'; bench `composite mass check`). 6b and 6c not started.
+
 - 6a: mass, centre and inertia summed per piece (cells plus each piece's mass, offset, own inertia, parallel-axis term).
   Rigid-piece offsets are re-measured from the new centre whenever cells go (`Body3d_CentreShift` over all pieces).
 - 6b: break rule. A rigid piece stays with the island it touches or overlaps most, in the grid's frame; equal overlap goes to

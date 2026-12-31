@@ -39,7 +39,7 @@ static bool PreparePiece(const Body3dPiece *in, Body3dPiece *out, float *out_vol
     // simply not followed).
     *out = (Body3dPiece){.shape = in->shape, .offset = in->offset, .orientation = Quaternion_Normalize(in->orientation),
                          .follows_segment = in->follows_segment, .segment = in->follows_segment ? in->segment : 0,
-                         .role = in->role}; // The role is carried as it is (it says who owns the piece)
+                         .role = in->role, .material = in->material}; // Role and material are carried as they are
     switch (in->shape)
     {
     case BODY3D_SHAPE_SPHERE:
@@ -289,6 +289,35 @@ static bool MakeBody(const Body3dParams *params, Body3d *out, Vector3d *out_cent
     return true;
 }
 
+bool Body3d_PieceMass(const Body3dPiece *piece, float density, Body3dMass *out)
+{
+    Body3dPiece prepared;
+    float volume;
+    Basis3d unit_inertia;
+    if (!piece || !out || !(density > 0.0f) || !isfinite(density) ||
+        !PreparePiece(piece, &prepared, &volume, &unit_inertia))
+    {
+        return false;
+    }
+    const float mass = density * volume;
+    const Basis3d r = Quaternion_ToBasis(prepared.orientation);
+    const Basis3d own = Basis3d_Multiply(Basis3d_Multiply(r, unit_inertia), Basis3d_Transpose(r));
+    *out = (Body3dMass){.mass = mass, .centre = prepared.offset, .inertia = Basis3d_Scale(own, mass)};
+    return true;
+}
+Body3dMass Body3dMass_Add(const Body3dMass *a, const Body3dMass *b)
+{
+    const float mass = a->mass + b->mass;
+    if (!(mass > 0.0f))
+    {
+        return *a;
+    }
+    const Vector3d centre = VectorScale_3d(
+        VectorSum_3d(VectorScale_3d(a->centre, a->mass), VectorScale_3d(b->centre, b->mass)), 1.0f / mass);
+    const Basis3d about_a = Basis3d_Sum(a->inertia, Basis3d_Scale(ParallelAxisTerm(VectorDiff_3d(a->centre, centre)), a->mass));
+    const Basis3d about_b = Basis3d_Sum(b->inertia, Basis3d_Scale(ParallelAxisTerm(VectorDiff_3d(b->centre, centre)), b->mass));
+    return (Body3dMass){.mass = mass, .centre = centre, .inertia = Basis3d_Sum(about_a, about_b)};
+}
 bool Body3d_Make(const Body3dParams *params, Body3d *out)
 {
     Vector3d centre;
