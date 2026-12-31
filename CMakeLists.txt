@@ -120,6 +120,7 @@ if ("${PLATFORM}" STREQUAL "Web")
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/src/engine/projectiles $<TARGET_FILE_DIR:${PROJECT_NAME}>/../projectiles
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/src/engine/tiles $<TARGET_FILE_DIR:${PROJECT_NAME}>/../tiles
 COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/src/engine/fluids $<TARGET_FILE_DIR:${PROJECT_NAME}>/../fluids
+COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/src/engine/substances $<TARGET_FILE_DIR:${PROJECT_NAME}>/../substances
     )
     #DEPENDS ${PROJECT_NAME}
 else()
@@ -130,6 +131,7 @@ else()
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/src/engine/projectiles $<TARGET_FILE_DIR:${PROJECT_NAME}>/projectiles
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/src/engine/tiles $<TARGET_FILE_DIR:${PROJECT_NAME}>/tiles
 COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/src/engine/fluids $<TARGET_FILE_DIR:${PROJECT_NAME}>/fluids
+COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/src/engine/substances $<TARGET_FILE_DIR:${PROJECT_NAME}>/substances
     )
     #DEPENDS ${PROJECT_NAME}
 endif()
@@ -143,7 +145,7 @@ target_link_libraries(${PROJECT_NAME} mxml)
 if ("${PLATFORM}" STREQUAL "Web")
     # Tell Emscripten to build an example.html file.
     set_target_properties(${PROJECT_NAME} PROPERTIES SUFFIX ".html")
-    target_link_options(${PROJECT_NAME} PUBLIC -sUSE_GLFW=3 PUBLIC --preload-file resources PUBLIC --preload-file prefabs PUBLIC --preload-file projectiles PUBLIC --preload-file tiles PUBLIC --preload-file fluids)
+    target_link_options(${PROJECT_NAME} PUBLIC -sUSE_GLFW=3 PUBLIC --preload-file resources PUBLIC --preload-file prefabs PUBLIC --preload-file projectiles PUBLIC --preload-file tiles PUBLIC --preload-file fluids PUBLIC --preload-file substances)
 endif()
 
 # Checks if OSX and links appropriate frameworks (Only required on MacOS)

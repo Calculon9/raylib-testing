@@ -13,6 +13,7 @@ MATTER FIELDS MODULE (implementation)
 #include "colour/colour.h"           // Colour_ParseText / Colour_FormatText (a look's colour)
 #include "system/texture_registry.h" // A look's texture
 #include "system/ui/body3d_fields.h" // Body3dFields_SelectedBody
+#include "entities/substance_catalogue.h" // SubstanceCatalogue_Find / NameOf (the preset field)
 #include "world/matter_body3d.h"       // MatterBody3d_Rebuild / Convert / BakeToPieces / SetCellSize (a 3D body)
 #include "world/matter_body2d.h"     // The same for a 2D body
 #include "world/world3d.h"           // World3d_GetBody
@@ -235,6 +236,36 @@ static bool WriteLookText(MatterField key, BindingValue value)
     Undo_NoteEdit();
     matter->palette.looks[ActiveIn(&matter->palette) - 1] = look;
     return true;
+}
+// The name of the substance preset the active material's values equal, or "custom" when they match none. NULL
+// without a selected matter object.
+const char *MatterFields_PresetName(void)
+{
+    bool is_body = false;
+    const EntityId id = SelectedMatterId(&is_body);
+    const MatterComponent *matter = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetMatter(id) : NULL;
+    if (!matter)
+    {
+        return NULL;
+    }
+    const char *name = SubstanceCatalogue_NameOf(&matter->palette.entries[ActiveIn(&matter->palette) - 1]);
+    return name ? name : SUBSTANCE_CUSTOM_NAME;
+}
+// Copy the preset called `name` over the active material's substance and rebuild the body (the density sets the mass),
+// as one undo step. False (nothing changed) for an unknown name or no matter object.
+bool MatterFields_ApplyPreset(const char *name)
+{
+    bool is_body = false;
+    const EntityId id = SelectedMatterId(&is_body);
+    MatterComponent *matter = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetMatter(id) : NULL;
+    const SubstancePreset *preset = SubstanceCatalogue_Find(name);
+    if (!matter || !preset)
+    {
+        return false;
+    }
+    Undo_NoteEdit();
+    matter->palette.entries[ActiveIn(&matter->palette) - 1] = preset->substance;
+    return RebuildEntity(id, is_body);
 }
 // Apply an edit to the selected body's matter. The value is checked first, so a refused edit notes no undo step; an
 // accepted one notes it before anything changes. A substance field is written and the body rebuilt (the density sets

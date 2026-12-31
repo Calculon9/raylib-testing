@@ -9,6 +9,7 @@
 
 #include "system/entities/fluid_system.h" // FluidSystem_UpdateWorld3d (containers' contents mass)
 #include "entities/fluid_catalogue.h"      // DisposeFluidCatalogue
+#include "entities/substance_catalogue.h"  // DisposeSubstanceCatalogue
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -1706,6 +1707,7 @@ void UnloadGameplayScreen(void)
     // conventional, safe ordering.
     DisposeTileCatalogue();
     DisposeFluidCatalogue();
+    DisposeSubstanceCatalogue();
     Undo_Shutdown();         // The undo and redo snapshots
     MeshRegistry_Shutdown(); // The meshes' memory (their textures are the texture registry's, released next)
     TextureRegistry_Shutdown();

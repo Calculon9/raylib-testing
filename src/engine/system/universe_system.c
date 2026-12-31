@@ -4,6 +4,7 @@ UNIVERSE SYSTEM MODULE
 *
 **********************************************************************************************/
 #include "entities/fluid_catalogue.h" // InitFluidCatalogue
+#include "entities/substance_catalogue.h" // InitSubstanceCatalogue
 #include "raylib.h"
 #include "world/universe_renderer.h"
 #include "world/world.h"
@@ -762,6 +763,7 @@ void InitUniverseSystem(void)
     // TilePalette_TypeCount for the active-tile clamp.
     InitTileCatalogue();
     InitFluidCatalogue(); // The fluid types containers hold (the fluids folder)
+    InitSubstanceCatalogue(); // The substance presets (the substances folder)
     Vector2d universe_resolution = UniverseRenderer_GetResolution();
     G_Universe.resolution = universe_resolution;
     Universe_Init(&G_Universe, ZERO_VECTOR_2D, (Vector2d){7, 5}, gravity);

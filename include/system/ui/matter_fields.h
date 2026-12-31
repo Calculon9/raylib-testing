@@ -29,6 +29,12 @@ bool MatterFields_ConvertSelected(void);
 bool MatterFields_BakeSelected(void);
 // Whether the selected 3D body is a matter body (the panel's click handler chooses CONVERT or BAKE from this).
 bool MatterFields_SelectedIsMatter(void);
+// SUBSTANCE PRESETS (entities/substance_catalogue.h), picked from the card's dropdown.
+// The name of the preset the active material's substance equals, or "custom" for none; NULL without a selected matter object.
+const char *MatterFields_PresetName(void);
+// Copy the named preset over the active material's substance (the body is rebuilt: the density sets the mass), as one
+// undo step. False (nothing changed) for an unknown name or no matter object.
+bool MatterFields_ApplyPreset(const char *name);
 // MATERIALS. The card has an ACTIVE material (panel state: the one MATTER PAINT paints and the substance fields edit),
 // read clamped to the object's palette, and buttons to step it, add a material, remove the active one and fill the
 // whole object with it.

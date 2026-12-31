@@ -30,6 +30,7 @@ MATTER BENCHMARK MODULE (implementation)
 #include "world/matter_break.h"
 #include "world/matter_debris.h"          // The leak check's drops
 #include "entities/fluid_catalogue.h"     // The leak check's water
+#include "entities/substance_catalogue.h" // The substance check's presets
 #include "system/entities/fluid_system.h" // FluidSystem_UpdateWorld3d (the leak and buoyancy checks)
 #include "world/fluid_spill.h"            // The buoyancy check's pool
 #include "entities/health.h"              // The buoyancy check's diver
@@ -1064,12 +1065,28 @@ static void CheckSubstanceComponent(void)
     const bool removed = attached && EntityRegistry_RemoveSubstance(id);
     const bool matter_attached = removed && grid && EntityRegistry_AttachMatter(id, &matter);
     const bool substance_refused = matter_attached && !EntityRegistry_AttachSubstance(id, &steel);
+    // The presets (substances/): loaded, each valid, found by name, and recognised by their values until one changes.
+    InitSubstanceCatalogue(); // Safe when the game has loaded it already
+    bool presets_ok = SubstanceCatalogue_Count() > 0;
+    for (int i = 0; presets_ok && i < SubstanceCatalogue_Count(); i++)
+    {
+        const SubstancePreset *preset = SubstanceCatalogue_Get(i);
+        presets_ok = Substance_IsValid(&preset->substance) && SubstanceCatalogue_Find(preset->name) == preset &&
+                     SubstanceCatalogue_NameOf(&preset->substance) != NULL;
+    }
+    const int preset_count = SubstanceCatalogue_Count();
+    SubstanceCatalogue_Refresh(); // Re-reading the folder gives the same list
+    presets_ok = presets_ok && SubstanceCatalogue_Count() == preset_count;
+    const SubstancePreset *first = SubstanceCatalogue_Get(0);
+    Substance edited = first ? first->substance : Substance_Default();
+    edited.hardness += 1.0f;
+    presets_ok = presets_ok && first && !SubstanceCatalogue_NameOf(&edited) && !SubstanceCatalogue_Find("no such preset");
     const bool ok = refused_bad && attached && dominant_first && tie_low && dominant_second && seeds && matter_refused &&
-                    matter_attached && substance_refused;
+                    matter_attached && substance_refused && presets_ok;
     BenchPrint("MATTER BENCH: substance check: %s (invalid refused %d; attached %d; dominant %d / tie %d / second %d; seeded %d; "
-               "refused beside matter %d and matter beside it %d)\n",
+               "refused beside matter %d and matter beside it %d; presets %d)\n",
                ok ? "ok" : "FAILED", refused_bad, attached, dominant_first, tie_low, dominant_second, seeds, matter_refused,
-               substance_refused);
+               substance_refused, presets_ok);
     EntityRegistry_RemoveMatter(id);
     EntityRegistry_RemoveSubstance(id);
     MatterGrid_Release(grid_id);

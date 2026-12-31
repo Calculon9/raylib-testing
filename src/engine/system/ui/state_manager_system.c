@@ -1,4 +1,6 @@
 #include "entities/fluid_catalogue.h" // FluidCatalogue_Get / IndexFromName (the FLUID card's fluid by name)
+#include "entities/substance_catalogue.h" // SubstanceCatalogue_* (the preset pickers)
+#include "system/ui/dropdown.h"              // The shared dropdown list (the preset and fluid pickers)
 #include "system/ui/state_manager_system.h"
 #include "colour/colour.h" // Colour_ParseText / Colour_FormatText (LOOK and slot colour fields)
 #include "system/ui/panel_shared.h"            // Flag families, header block, field lock, selection helpers
@@ -215,8 +217,7 @@ typedef struct StateManagerUI
     UIElement *motor_torque_tbox;       // Maximum torque (N m; 0 = not driving)
     // Fluid fields (FLUID body of the COMP view); binding-owned (dynamic query/write)
     UIElement *label_text_tbox;         // The body's name (LABEL card)
-    UIElement *fluid_type_tbox;         // The liquid's fluid, by name
-    UIElement *fluid_capacity_tbox;     // The container's inner volume (m^3)
+        UIElement *fluid_capacity_tbox;     // The container's inner volume (m^3)
     UIElement *fluid_liquid_tbox;       // The liquid's volume (m^3)
     UIElement *fluid_temperature_tbox;  // The contents' temperature (K)
     UIElement *fluid_pressure_tbox;     // The headspace's pressure (kPa); typing one sets the gas amount
@@ -1060,6 +1061,9 @@ enum
     SUBSTANCE_FIELD_BOUNCE,
     SUBSTANCE_FIELD_COUNT
 };
+// A key that is no float field (it has no textbox): the name of the preset the values equal ("custom" for none). Writing
+// a name copies that preset in. The card's preset dropdown reads and writes it through the pair below.
+#define SUBSTANCE_FIELD_PRESET SUBSTANCE_FIELD_COUNT
 _Static_assert(SUBSTANCE_FIELD_COUNT == SM_SUBSTANCE_FIELDS, "SM_SUBSTANCE_FIELDS must match the SUBSTANCE_FIELD_* keys");
 // The address of the field a key names in `substance`, or NULL for an unknown key.
 static float *SubstanceFieldOf(Substance *substance, int key)
@@ -1073,6 +1077,11 @@ static float *SubstanceFieldOf(Substance *substance, int key)
 static BindingValue StateManager_QuerySubstanceField(int key)
 {
     Substance *substance = StateManager_SelectedSubstance();
+    if (substance && key == SUBSTANCE_FIELD_PRESET)
+    {
+        const char *name = SubstanceCatalogue_NameOf(substance);
+        return (BindingValue){.type = BIND_STRING, .as.s = name ? name : SUBSTANCE_CUSTOM_NAME};
+    }
     float *field = substance ? SubstanceFieldOf(substance, key) : NULL;
     return field ? (BindingValue){.type = BIND_FLOAT, .as.f = *field} : (BindingValue){.type = BIND_NONE};
 }
@@ -1081,6 +1090,17 @@ static BindingValue StateManager_QuerySubstanceField(int key)
 static bool StateManager_WriteSubstanceField(int key, BindingValue value)
 {
     Substance *substance = StateManager_SelectedSubstance();
+    if (substance && key == SUBSTANCE_FIELD_PRESET)
+    {
+        // A preset name copies its values in (an unknown name, "custom" included, reverts the field).
+        const SubstancePreset *preset = (value.type == BIND_STRING) ? SubstanceCatalogue_Find(value.as.s) : NULL;
+        if (!preset)
+        {
+            return false;
+        }
+        *substance = preset->substance;
+        return true;
+    }
     if (!substance || value.type != BIND_FLOAT || !isfinite(value.as.f))
     {
         return false;
@@ -2431,6 +2451,159 @@ static void StateManager_RegisterComponentSections(UIElement *root)
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Catalogue pickers: a button that shows the current preset or fluid and opens the shared dropdown (system/ui/dropdown.h)
+// with the catalogue's names; picking one writes it through the card's own writer, so it is checked as a typed value
+// would be. The substance presets are re-read from their folder as the list opens (nothing holds an index into them);
+// the fluids are loaded once (a component holds an index into them), so a new fluid file needs a restart.
+// ---------------------------------------------------------------------------------------------------------------
+typedef enum SmPicker
+{
+    SM_PICKER_SUBSTANCE, // The SUBSTANCE card's preset
+    SM_PICKER_MATTER,    // The Matter card's preset (for its active material)
+    SM_PICKER_FLUID,     // The FLUID card's fluid
+    SM_PICKER_COUNT
+} SmPicker;
+static struct SmPickerState
+{
+    UIElement *button;
+    const char *caption;                      // The button's text before the name
+    char shown[SUBSTANCE_NAME_MAX + 16];      // The text it shows now (rewritten only when it changes)
+} s_pickers[SM_PICKER_COUNT] = {{.caption = "Preset: "}, {.caption = "Preset: "}, {.caption = "Fluid: "}};
+// How many names the picker lists.
+static int SmPicker_Count(SmPicker picker)
+{
+    return (picker == SM_PICKER_FLUID) ? FluidCatalogue_Count() : SubstanceCatalogue_Count();
+}
+// The name of item `index`, or "" when out of range.
+static const char *SmPicker_ItemName(SmPicker picker, int index)
+{
+    if (picker == SM_PICKER_FLUID)
+    {
+        const FluidType *fluid = FluidCatalogue_Get(index);
+        return fluid ? fluid->name : "";
+    }
+    const SubstancePreset *preset = SubstanceCatalogue_Get(index);
+    return preset ? preset->name : "";
+}
+// The name the selected body currently has for this picker, or NULL when it has no such component.
+static const char *SmPicker_Current(SmPicker picker)
+{
+    BindingValue value = {.type = BIND_NONE};
+    switch (picker)
+    {
+    case SM_PICKER_SUBSTANCE:
+        value = StateManager_QuerySubstanceField(SUBSTANCE_FIELD_PRESET);
+        break;
+    case SM_PICKER_MATTER:
+        return MatterFields_PresetName();
+    case SM_PICKER_FLUID:
+        value = StateManager_QueryFluidField(FLUID_FIELD_TYPE);
+        break;
+    default:
+        break;
+    }
+    return (value.type == BIND_STRING) ? value.as.s : NULL;
+}
+// Write the named item to the selected body, as the card's field would. False when it is refused.
+static bool SmPicker_Apply(SmPicker picker, const char *name)
+{
+    const BindingValue value = {.type = BIND_STRING, .as.s = name};
+    switch (picker)
+    {
+    case SM_PICKER_SUBSTANCE:
+        return StateManager_WriteSubstanceField(SUBSTANCE_FIELD_PRESET, value);
+    case SM_PICKER_MATTER:
+        return MatterFields_ApplyPreset(name);
+    case SM_PICKER_FLUID:
+        return StateManager_WriteFluidField(FLUID_FIELD_TYPE, value);
+    default:
+        return false;
+    }
+}
+// Dropdown callbacks: the item text, and a pick (`user` carries the picker).
+static const char *SmPicker_Label(int index, void *user)
+{
+    return SmPicker_ItemName((SmPicker)(intptr_t)user, index);
+}
+static void SmPicker_Pick(int index, void *user)
+{
+    const SmPicker picker = (SmPicker)(intptr_t)user;
+    SmPicker_Apply(picker, SmPicker_ItemName(picker, index));
+}
+// Open the picker's list under its button, the current name lit.
+static void SmPicker_Open(SmPicker picker)
+{
+    if (picker != SM_PICKER_FLUID)
+    {
+        SubstanceCatalogue_Refresh(); // Files added since the last open show up
+    }
+    const char *current = SmPicker_Current(picker);
+    const int count = SmPicker_Count(picker);
+    int selected = -1;
+    for (int i = 0; current && i < count; i++)
+    {
+        selected = !strcmp(SmPicker_ItemName(picker, i), current) ? i : selected;
+    }
+    Dropdown_Open(&(DropdownDesc){.anchor = s_pickers[picker].button,
+                                  .host = state_manager_panel,
+                                  .count = (count < DROPDOWN_MAX_ITEMS) ? count : DROPDOWN_MAX_ITEMS,
+                                  .label = SmPicker_Label,
+                                  .selected = selected,
+                                  .on_pick = SmPicker_Pick,
+                                  .user = (void *)(intptr_t)picker});
+}
+static void HandleSubstancePresetClick(UIElement *button)
+{
+    (void)button;
+    SmPicker_Open(SM_PICKER_SUBSTANCE);
+}
+static void HandleMatterPresetClick(UIElement *button)
+{
+    (void)button;
+    SmPicker_Open(SM_PICKER_MATTER);
+}
+static void HandleFluidTypeClick(UIElement *button)
+{
+    (void)button;
+    SmPicker_Open(SM_PICKER_FLUID);
+}
+// Find the three picker buttons, wire their clicks and mark them as dropdowns.
+static void StateManager_RegisterPickers(UIElement *root)
+{
+    static const struct
+    {
+        const char *id;
+        void (*click)(UIElement *);
+    } wiring[SM_PICKER_COUNT] = {{"sm_substance_preset", HandleSubstancePresetClick},
+                                 {"sm_matter_preset", HandleMatterPresetClick},
+                                 {"sm_fluid_type", HandleFluidTypeClick}};
+    for (int i = 0; i < SM_PICKER_COUNT; i++)
+    {
+        s_pickers[i].button = StateManager_Find(root, wiring[i].id);
+        s_pickers[i].shown[0] = '\0'; // Its text is written on the next refresh
+        if (s_pickers[i].button)
+        {
+            s_pickers[i].button->on_click = wiring[i].click;
+            Dropdown_MarkButton(s_pickers[i].button);
+        }
+    }
+}
+// Show each picker's current name on its button (written only when it changes).
+static void StateManager_RefreshPickers(void)
+{
+    for (int i = 0; i < SM_PICKER_COUNT; i++)
+    {
+        const char *name = SmPicker_Current((SmPicker)i);
+        char text[sizeof s_pickers[i].shown];
+        snprintf(text, sizeof text, "%s%s", s_pickers[i].caption, name ? name : UI_NO_VALUE_TEXT);
+        if (s_pickers[i].button && strcmp(text, s_pickers[i].shown) != 0)
+        {
+            PanelShared_SetButtonText(s_pickers[i].button, text);
+            snprintf(s_pickers[i].shown, sizeof s_pickers[i].shown, "%s", text);
+        }
+    }
+}
 // Re-acquire every UIElement* the per-frame C refresh and the C click handlers need, from the
 // loaded tree, and wire the C-owned clicks (flags / component toggles / DELETE). Any id that
 // fails to resolve is logged and left NULL; the Refresh* helpers null-guard every pointer.
@@ -2527,8 +2700,7 @@ static void StateManager_RegisterElements(UIElement *root)
                                   StateManager_QueryLabelText, StateManager_WriteLabelText);
     // Fluid fields: the fluid's name, the amounts (two decimals) and the derived pressure and mass.
     static const PanelFieldRow s_fluid_fields[] = {
-        {&s_sm_ui.fluid_type_tbox, "sm_fluid_type", BIND_STRING, 0, FLUID_FIELD_TYPE},
-        {&s_sm_ui.fluid_capacity_tbox, "sm_fluid_capacity", BIND_FLOAT, 2, FLUID_FIELD_CAPACITY},
+                {&s_sm_ui.fluid_capacity_tbox, "sm_fluid_capacity", BIND_FLOAT, 2, FLUID_FIELD_CAPACITY},
         {&s_sm_ui.fluid_liquid_tbox, "sm_fluid_liquid", BIND_FLOAT, 2, FLUID_FIELD_LIQUID},
         {&s_sm_ui.fluid_temperature_tbox, "sm_fluid_temperature", BIND_FLOAT, 2, FLUID_FIELD_TEMPERATURE},
         {&s_sm_ui.fluid_pressure_tbox, "sm_fluid_pressure", BIND_FLOAT, 2, FLUID_FIELD_PRESSURE},
@@ -2920,6 +3092,7 @@ static void StateManager_RegisterElements(UIElement *root)
         s_sm_ui.delete_button->on_click = HandleEntityDeleteClick;
     }
 
+    StateManager_RegisterPickers(root);
     // --- SAVE AS PREFAB: C-wired like DELETE; the card is shown while something is selected ---
     s_sm_ui.prefab_card = StateManager_Find(root, "prefab_card");
     s_sm_ui.prefab_save_button = StateManager_Find(root, "sm_prefab_save");
@@ -3039,7 +3212,7 @@ static void RefreshPhysView(Body2d *object)
         }
         WriteTextboxText(s_sm_ui.motor_speed_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.motor_torque_tbox, UI_NO_VALUE_TEXT);
-        UIElement *const fluid_fields[] = {s_sm_ui.label_text_tbox,        s_sm_ui.fluid_type_tbox,        s_sm_ui.fluid_capacity_tbox,
+        UIElement *const fluid_fields[] = {s_sm_ui.label_text_tbox,        s_sm_ui.fluid_capacity_tbox,
                                            s_sm_ui.fluid_liquid_tbox,      s_sm_ui.fluid_temperature_tbox,
                                            s_sm_ui.fluid_pressure_tbox,    s_sm_ui.fluid_burst_tbox,
                                            s_sm_ui.fluid_pipe_to_tbox,     s_sm_ui.fluid_pipe_area_tbox,
@@ -3082,8 +3255,9 @@ static void RefreshPhysView(Body2d *object)
     }
     SetEnabledState(s_sm_ui.textures_add_button, textures && textures_slots < TEXTURES_MAX_SLOTS);
 
-    // Refresh the component value fields (portal).
+    // Refresh the component value fields (portal) and the pickers' names.
     RefreshComponentsSection(object);
+    StateManager_RefreshPickers();
 }
 
 // (The ATTRI view needs no refresh function: its flag-button ON/OFF labels are driven entirely by
@@ -3419,7 +3593,7 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.launcher_template_tbox, s_sm_ui.launcher_target_tbox, s_sm_ui.launcher_elevation_tbox,
         s_sm_ui.launcher_pitch_limit_tbox, s_sm_ui.launcher_muzzle_offset_tbox,
         s_sm_ui.motor_speed_tbox, s_sm_ui.motor_torque_tbox,
-        s_sm_ui.label_text_tbox, s_sm_ui.fluid_type_tbox, s_sm_ui.fluid_capacity_tbox, s_sm_ui.fluid_liquid_tbox,
+        s_sm_ui.label_text_tbox, s_sm_ui.fluid_capacity_tbox, s_sm_ui.fluid_liquid_tbox,
         s_sm_ui.fluid_temperature_tbox,
         s_sm_ui.fluid_pressure_tbox, s_sm_ui.fluid_burst_tbox, s_sm_ui.fluid_pipe_to_tbox, s_sm_ui.fluid_pipe_area_tbox,
         s_sm_ui.fluid_valve_tbox,

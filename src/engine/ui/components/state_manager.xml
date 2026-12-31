@@ -530,7 +530,7 @@
                     <!-- A container's contents: a liquid (by its fluid's name) and the gas above it. The gas is ideal, -->
                     <!-- so Pressure follows the gas amount, the Temperature and the room the liquid leaves; typing a   -->
                     <!-- Pressure sets the gas amount that gives it. The liquid adds its Mass to the body's.           -->
-                    <TextField id="sm_fluid_type" label="Fluid" type="text" io="safe" />
+                    <Button type="simple" id="sm_fluid_type" text="" width="fill" />
                     <TextField id="sm_fluid_capacity" label="Capacity" type="float" io="safe" unit="m3" />
                     <TextField id="sm_fluid_liquid" label="Liquid" type="float" io="safe" unit="m3" />
                     <TextField id="sm_fluid_temperature" label="Temperature" type="float" io="safe" unit="K" />
@@ -552,6 +552,7 @@
                     <Button type="simple" id="comp_btn_substance" text="REMOVE" surface="danger" size="action-remove" />
                 </Container>
                 <Container id="comp_body_substance" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
+                    <Button type="simple" id="sm_substance_preset" text="" width="fill" />
                     <TextField id="sm_substance_density" label="Density" type="float" io="safe" />
                     <TextField id="sm_substance_hardness" label="Hardness" type="float" io="safe" />
                     <TextField id="sm_substance_brittleness" label="Brittleness" type="float" io="safe" />
@@ -592,6 +593,8 @@
                     <TextField id="sm_matter_look_colour" label="Colour" type="text" io="safe" binding="sm.matter.look_colour" />
                     <TextField id="sm_matter_look_variety" label="Variety" type="float" io="safe" binding="sm.matter.look_variety" />
                     <Label text="Substance" style="title" />
+                    <!-- The preset (substances/*.json) the values equal, or "custom": a dropdown; picking one copies its values in. -->
+                    <Button type="simple" id="sm_matter_preset" text="" width="fill" />
                     <TextField id="sm_matter_density" label="Density" type="float" io="safe" binding="sm.matter.density" />
                     <TextField id="sm_matter_hardness" label="Hardness" type="float" io="safe" binding="sm.matter.hardness" />
                     <TextField id="sm_matter_brittleness" label="Brittleness" type="float" io="safe" binding="sm.matter.brittleness" />
