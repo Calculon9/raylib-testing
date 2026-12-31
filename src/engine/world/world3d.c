@@ -535,68 +535,6 @@ static bool FindCandidatePairs(World3d *w, int count)
     return true;
 }
 
-// CONTACT LIMIT. A matter body touches by its cell boxes, so a pair (or a body against the floor) can find a contact at
-// every touching box corner: hundreds for a pile of ragged debris, which the solver then pays for each. As a contact
-// manifold in other engines, at most MATTER_CONTACT_LIMIT of them are kept: the deepest, then each time the one farthest
-// from all those kept (so the kept points spread over the whole touching area, and the overlap is still pushed out
-// where it is worst). They keep their keys, so they keep their warm starts.
-#define MATTER_CONTACT_LIMIT 4
-
-// Cut the contacts from `first` to the end of this step's list down to `limit` (see CONTACT LIMIT).
-static void ReduceContacts(World3d *w, int first, int limit)
-{
-    const int n = w->contacts.count - first;
-    if (n <= limit)
-    {
-        return;
-    }
-    Contact3d *found = &CONTACTS(w)[first];
-    int chosen[MATTER_CONTACT_LIMIT];
-    int kept = 0;
-    // The deepest first.
-    int deepest = 0;
-    for (int i = 1; i < n; i++)
-    {
-        deepest = (found[i].depth0 > found[deepest].depth0) ? i : deepest;
-    }
-    chosen[kept++] = deepest;
-    // Then, each time, the contact whose nearest kept one is farthest away (farthest-point sampling).
-    while (kept < limit)
-    {
-        int pick = -1;
-        float pick_distance = 0.0f;
-        for (int i = 0; i < n; i++)
-        {
-            float nearest = INFINITY;
-            for (int c = 0; c < kept; c++)
-            {
-                const Vector3d gap = VectorDiff_3d(found[i].point, found[chosen[c]].point);
-                nearest = fminf(nearest, VectorDot_3d(gap, gap));
-            }
-            if (nearest > pick_distance)
-            {
-                pick_distance = nearest;
-                pick = i;
-            }
-        }
-        if (pick < 0)
-        {
-            break; // Every other contact sits on a kept one: nothing more to spread
-        }
-        chosen[kept++] = pick;
-    }
-    Contact3d keep[MATTER_CONTACT_LIMIT];
-    for (int c = 0; c < kept; c++)
-    {
-        keep[c] = found[chosen[c]];
-    }
-    for (int c = 0; c < kept; c++)
-    {
-        found[c] = keep[c];
-    }
-    w->contacts.count = first + kept;
-}
-
 // What a body's contacts depend on besides its pose: its pieces, collision flags and sensor setting, and for a matter
 // body its cells (their revision). A hash (FNV-1a over those bytes): when it is unchanged, so is what the body collides
 // with. A body edited, or a matter body broken, in place gets a new one.
@@ -805,11 +743,7 @@ static void DetectPair(World3d *w, int a, int b, int *cursor)
     }
     else
     {
-        CollidePair(w, a, b);
-        if (CellsOf(body_a) || CellsOf(body_b))
-        {
-            ReduceContacts(w, before, MATTER_CONTACT_LIMIT);
-        }
+        CollidePair(w, a, b); // Cuts a matter body's cell contacts to the limit itself
         PROFILE_COUNT_ADD(PROFC_PAIRS_DETECTED_3D, 1);
     }
     KeepResting(w, pair, body_a, body_b, shape_a, shape_b, before);
@@ -838,11 +772,7 @@ static void DetectStatic(World3d *w, const StaticWorld *world, int index, int *c
     }
     else
     {
-        CollideStatic(w, world, index);
-        if (CellsOf(body))
-        {
-            ReduceContacts(w, before, MATTER_CONTACT_LIMIT); // A matter body on the floor touches by every box
-        }
+        CollideStatic(w, world, index); // Cuts a matter body's contacts to the limit itself
     }
     KeepResting(w, pair, body, body, shape, world_key, before);
 }// One fixed step of the whole world (see world3d.h).

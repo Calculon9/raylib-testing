@@ -205,8 +205,15 @@ int World3d_RayCastPieces(const Body3d *body, Ray3d ray, float *out_t)
 {
     int best = -1;
     float best_t = INFINITY;
+    const MatterGrid *cells = body ? CellsOf(body) : NULL;
+    int hull = -1; // The piece reported for a hit on the cells
     for (int p = 0; body && p < body->piece_count; p++)
     {
+        if (IsDerivedHull(body, p, cells != NULL))
+        {
+            hull = p;
+            continue; // A matter body is hit where its cells are (below), not by its hull
+        }
         const Body3dPiecePose pose = Body3d_PiecePose(body, p);
         float t = 0.0f;
         const bool hit = (pose.shape == BODY3D_SHAPE_SPHERE) ? RayHitsSphere(&pose, ray, &t) : RayHitsPrism(&pose, ray, &t);
@@ -217,20 +224,15 @@ int World3d_RayCastPieces(const Body3d *body, Ray3d ray, float *out_t)
         }
     }
     // A matter body is hit where its cells are, not its hull (which fills holes and dents, and can sit a little inside
-    // the outermost cells). The hull piece is still the piece reported, as the editors pick pieces.
-    const MatterGrid *cells = body ? CellsOf(body) : NULL;
+    // the outermost cells): the nearer of the cells and the real pieces it has besides. The hull piece is still the piece
+    // reported for a hit on the cells, as the editors pick pieces.
     if (cells)
     {
         float t = 0.0f;
-        if (!RayHitsCells(body, cells, ray, &t))
+        if (body->piece_count > 0 && RayHitsCells(body, cells, ray, &t) && t < best_t)
         {
-            return -1;
-        }
-        best_t = t;
-        best = (best >= 0) ? best : 0;
-        if (body->piece_count <= 0)
-        {
-            return -1;
+            best_t = t;
+            best = (hull >= 0) ? hull : 0;
         }
     }
     if (best >= 0 && out_t)

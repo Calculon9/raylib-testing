@@ -26,9 +26,16 @@ static void EmitContact(World3d *w, int body_a, int body_b, Vector3d normal, Vec
     LArray_Push(&w->contacts, &contact);
 }
 
+// Whether piece `p` of `body` is the hull matter derived from its cells (`has_cells`: the body is matter). Such a piece
+// stands for the cells in the broad phase, shadows and ray casts, but a body collides by its cells, not by it.
+bool IsDerivedHull(const Body3d *body, int p, bool has_cells)
+{
+    return has_cells && body->pieces[p].role == PIECE_ROLE_MATTER_HULL;
+}
 // Body `index` against the plane dot(n, p) = d (n points out of the solid side), piece by piece: a sphere's lowest
-// point, or each corner of a box or hull, below it is a contact.
-static void CollidePlane(World3d *w, int index, Vector3d n, float d, int key_kind, int key_other)
+// point, or each corner of a box or hull, below it is a contact. `has_cells`: the body is matter, so its derived hull is
+// left out (CollidePlaneCells tests its cells).
+static void CollidePlane(World3d *w, int index, Vector3d n, float d, int key_kind, int key_other, bool has_cells)
 {
     const Body3d *body = &BODIES(w)[index];
     if (VectorDot_3d(n, body->position) - d > Body3d_BoundingRadius(body))
@@ -37,6 +44,10 @@ static void CollidePlane(World3d *w, int index, Vector3d n, float d, int key_kin
     }
     for (int p = 0; p < body->piece_count; p++)
     {
+        if (IsDerivedHull(body, p, has_cells))
+        {
+            continue;
+        }
         const Body3dPiecePose pose = Body3d_PiecePose(body, p);
         const float centre_height = VectorDot_3d(n, pose.position) - d;
         if (centre_height > Body3d_PieceRadius(&body->pieces[p]))
@@ -1311,15 +1322,97 @@ static void CollideSampledCells(World3d *w, int a, int sampler, MatterGrid *samp
     }
 }
 
-// Bodies a and b (a < b), at least one a matter body (`cells_a`, `cells_b`: their cells, or NULL), against each other.
-// A body of pieces: each of its pieces near the matter body against the cells. Two matter bodies: the one with fewer
-// cells samples its surface cells against the other's grid (CollideSampledCells).
+// CONTACT LIMIT. A matter body touches by its cell boxes, so a pair (or a body against the floor) can find a contact at
+// every touching box corner: hundreds for a pile of ragged debris, which the solver then pays for each. As a contact
+// manifold in other engines, at most MATTER_CONTACT_LIMIT of them are kept: the deepest, then each time the one farthest
+// from all those kept (so the kept points spread over the whole touching area, and the overlap is still pushed out
+// where it is worst). They keep their keys, so they keep their warm starts.
+
+// Cut the contacts from `first` to the end of this step's list down to `limit` (see CONTACT LIMIT).
+void ReduceContacts(World3d *w, int first, int limit)
+{
+    const int n = w->contacts.count - first;
+    if (n <= limit)
+    {
+        return;
+    }
+    Contact3d *found = &CONTACTS(w)[first];
+    int chosen[MATTER_CONTACT_LIMIT];
+    int kept = 0;
+    // The deepest first.
+    int deepest = 0;
+    for (int i = 1; i < n; i++)
+    {
+        deepest = (found[i].depth0 > found[deepest].depth0) ? i : deepest;
+    }
+    chosen[kept++] = deepest;
+    // Then, each time, the contact whose nearest kept one is farthest away (farthest-point sampling).
+    while (kept < limit)
+    {
+        int pick = -1;
+        float pick_distance = 0.0f;
+        for (int i = 0; i < n; i++)
+        {
+            float nearest = INFINITY;
+            for (int c = 0; c < kept; c++)
+            {
+                const Vector3d gap = VectorDiff_3d(found[i].point, found[chosen[c]].point);
+                nearest = fminf(nearest, VectorDot_3d(gap, gap));
+            }
+            if (nearest > pick_distance)
+            {
+                pick_distance = nearest;
+                pick = i;
+            }
+        }
+        if (pick < 0)
+        {
+            break; // Every other contact sits on a kept one: nothing more to spread
+        }
+        chosen[kept++] = pick;
+    }
+    Contact3d keep[MATTER_CONTACT_LIMIT];
+    for (int c = 0; c < kept; c++)
+    {
+        keep[c] = found[chosen[c]];
+    }
+    for (int c = 0; c < kept; c++)
+    {
+        found[c] = keep[c];
+    }
+    w->contacts.count = first + kept;
+}
+// Matter body `matter` (its cells `grid`) against each real piece of body `other` near it (the derived hull of `other`,
+// when `other_has_cells`, is not one).
+static void CollideCellsWithPieces(World3d *w, int matter, int other, MatterGrid *grid, bool other_has_cells, uint64_t pair)
+{
+    const Body3d *body_m = &BODIES(w)[matter];
+    const Body3d *body_o = &BODIES(w)[other];
+    const float matter_reach = BodyReach(body_m);
+    for (int p = 0; p < body_o->piece_count; p++)
+    {
+        if (IsDerivedHull(body_o, p, other_has_cells))
+        {
+            continue;
+        }
+        const Body3dPiecePose pose = Body3d_PiecePose(body_o, p);
+        const float reach = Body3d_PieceRadius(&body_o->pieces[p]);
+        const Vector3d gap = VectorDiff_3d(pose.position, body_m->position);
+        if (VectorDot_3d(gap, gap) < (reach + matter_reach) * (reach + matter_reach))
+        {
+            CollidePieceWithCells(w, other, &pose, reach, (uint32_t)p, matter, grid, pair);
+        }
+    }
+}
+// Bodies a and b (a < b), at least one a matter body (`cells_a`, `cells_b`: their cells, or NULL), against each other, by
+// what each collides by: two matter bodies, the one with fewer cells samples its surface cells against the other's grid
+// (CollideSampledCells); each matter body's cells against the other body's real pieces. The real pieces of both
+// against each other are CollidePair's.
 static void CollideMatterPair(World3d *w, int a, int b, MatterGrid *cells_a, MatterGrid *cells_b)
 {
     const uint64_t pair = ContactKey3d(KEY_KIND_PAIR, a, b, 0);
     if (cells_a && cells_b)
     {
-        // Two matter bodies: the one with fewer cells samples its surface against the other's cells.
         if (cells_a->solid_count <= cells_b->solid_count)
         {
             CollideSampledCells(w, a, a, cells_a, b, cells_b, pair);
@@ -1328,23 +1421,14 @@ static void CollideMatterPair(World3d *w, int a, int b, MatterGrid *cells_a, Mat
         {
             CollideSampledCells(w, a, b, cells_b, a, cells_a, pair);
         }
-        return;
     }
-    const int matter = cells_a ? a : b;
-    const int other = cells_a ? b : a;
-    MatterGrid *grid = cells_a ? cells_a : cells_b;
-    const Body3d *body_m = &BODIES(w)[matter];
-    const Body3d *body_o = &BODIES(w)[other];
-    const float matter_reach = BodyReach(body_m);
-    for (int p = 0; p < body_o->piece_count; p++)
+    if (cells_a)
     {
-        const Body3dPiecePose pose = Body3d_PiecePose(body_o, p);
-        const float reach = Body3d_PieceRadius(&body_o->pieces[p]);
-        const Vector3d gap = VectorDiff_3d(pose.position, body_m->position);
-        if (VectorDot_3d(gap, gap) < (reach + matter_reach) * (reach + matter_reach))
-        {
-            CollidePieceWithCells(w, other, &pose, reach, (uint32_t)p, matter, grid, pair);
-        }
+        CollideCellsWithPieces(w, a, b, cells_a, cells_b != NULL, pair);
+    }
+    if (cells_b)
+    {
+        CollideCellsWithPieces(w, b, a, cells_b, cells_a != NULL, pair);
     }
 }
 
@@ -1398,16 +1482,22 @@ static void CollidePlaneCells(World3d *w, int index, MatterGrid *grid, Vector3d 
     }
 }
 
-// Body `index` against the plane dot(n, p) = d: by its cells when it is a matter body (`cells`), else by its pieces.
-static void CollidePlaneOf(World3d *w, int index, MatterGrid *cells, Vector3d n, float d, int key_kind, int key_other)
+// Body `index` against the plane dot(n, p) = d: by its pieces, or when it is a matter body (`cells`) by its cells and, in
+// the second pass (`rigid_only`), by the real pieces it has besides.
+static void CollidePlaneOf(World3d *w, int index, MatterGrid *cells, Vector3d n, float d, int key_kind, int key_other,
+                           bool rigid_only)
 {
-    if (cells)
+    if (!cells)
     {
-        CollidePlaneCells(w, index, cells, n, d, key_kind, key_other);
+        CollidePlane(w, index, n, d, key_kind, key_other, false);
+    }
+    else if (rigid_only)
+    {
+        CollidePlane(w, index, n, d, key_kind, key_other, true);
     }
     else
     {
-        CollidePlane(w, index, n, d, key_kind, key_other);
+        CollidePlaneCells(w, index, cells, n, d, key_kind, key_other);
     }
 }
 
@@ -1451,10 +1541,11 @@ uint64_t StaticWorldKey(const StaticWorld *world, const Body3d *body)
     }
     return h;
 }
-// Body `index` against the static world: the floor, the four border walls, the footprint walls of absent cells its
-// bounds overlap, and the volume's cells. A matter body meets the floor and walls by its cells, and the footprint walls
-// and the volume by its pieces.
-void CollideStatic(World3d *w, const StaticWorld *world, int index)
+// One pass of body `index` against the static world: the floor, the four border walls, the footprint walls of absent
+// cells its bounds overlap, and the volume's cells. A matter body meets the floor and walls by its cells, and the
+// footprint walls and the volume by its pieces (its derived hull, and any real pieces). The `rigid_only` pass is only the
+// real pieces of a matter body against the floor and walls.
+static void CollideStaticPass(World3d *w, const StaticWorld *world, int index, bool rigid_only)
 {
     const Body3d *body = &BODIES(w)[index];
     const Space2d *space = world->space;
@@ -1464,7 +1555,7 @@ void CollideStatic(World3d *w, const StaticWorld *world, int index)
     const float y1 = y0 + (float)space->rows;
     MatterGrid *cells = CellsOf(body);
 
-    CollidePlaneOf(w, index, cells, (Vector3d){0.0f, 0.0f, 1.0f}, 0.0f, KEY_KIND_FLOOR, 0);
+    CollidePlaneOf(w, index, cells, (Vector3d){0.0f, 0.0f, 1.0f}, 0.0f, KEY_KIND_FLOOR, 0, rigid_only);
     // The walls and the volume are the world's container, a WALL with the default mask, as in 2D (world2d_contacts.c): a
     // body meets them only when its mask holds WALL and its roles are in the container's mask. The floor is the ground,
     // which every body stands on.
@@ -1472,10 +1563,14 @@ void CollideStatic(World3d *w, const StaticWorld *world, int index)
     {
         return;
     }
-    CollidePlaneOf(w, index, cells, (Vector3d){1.0f, 0.0f, 0.0f}, x0, KEY_KIND_WALL, 0);
-    CollidePlaneOf(w, index, cells, (Vector3d){-1.0f, 0.0f, 0.0f}, -x1, KEY_KIND_WALL, 1);
-    CollidePlaneOf(w, index, cells, (Vector3d){0.0f, 1.0f, 0.0f}, y0, KEY_KIND_WALL, 2);
-    CollidePlaneOf(w, index, cells, (Vector3d){0.0f, -1.0f, 0.0f}, -y1, KEY_KIND_WALL, 3);
+    CollidePlaneOf(w, index, cells, (Vector3d){1.0f, 0.0f, 0.0f}, x0, KEY_KIND_WALL, 0, rigid_only);
+    CollidePlaneOf(w, index, cells, (Vector3d){-1.0f, 0.0f, 0.0f}, -x1, KEY_KIND_WALL, 1, rigid_only);
+    CollidePlaneOf(w, index, cells, (Vector3d){0.0f, 1.0f, 0.0f}, y0, KEY_KIND_WALL, 2, rigid_only);
+    CollidePlaneOf(w, index, cells, (Vector3d){0.0f, -1.0f, 0.0f}, -y1, KEY_KIND_WALL, 3, rigid_only);
+    if (rigid_only)
+    {
+        return;
+    }
 
     // Footprint walls: the absent cells under the body's bounding sphere.
     int col_min, col_max, row_min, row_max;
@@ -1503,6 +1598,18 @@ void CollideStatic(World3d *w, const StaticWorld *world, int index)
         const Body3dPiecePose pose = Body3d_PiecePose(body, p);
         CollidePieceWithGrid(w, index, &pose, Body3d_PieceRadius(&body->pieces[p]), (uint32_t)p, world->volume,
                              ZERO_VECTOR_3D, IDENTITY_QUATERNION, identity, -1, 0, space);
+    }
+}
+// Body `index` against the static world (CollideStaticPass). A matter body's contacts with it are cut to the contact limit
+// (a matter body on the floor touches by every box), then the real pieces it has besides meet the floor and walls, uncut.
+void CollideStatic(World3d *w, const StaticWorld *world, int index)
+{
+    const int first = w->contacts.count;
+    CollideStaticPass(w, world, index, false);
+    if (CellsOf(&BODIES(w)[index]))
+    {
+        ReduceContacts(w, first, MATTER_CONTACT_LIMIT);
+        CollideStaticPass(w, world, index, true);
     }
 }
 // The point of segment a-b nearest to `p`.
@@ -1714,21 +1821,31 @@ void CollidePair(World3d *w, int a, int b)
     {
         return;
     }
-    // A matter body collides by its cells.
+    // A matter body collides by its cells (cut to the contact limit, whatever else the pair finds below).
     MatterGrid *cells_a = CellsOf(body_a);
     MatterGrid *cells_b = CellsOf(body_b);
     if (cells_a || cells_b)
     {
+        const int first = w->contacts.count;
         CollideMatterPair(w, a, b, cells_a, cells_b);
-        return;
+        ReduceContacts(w, first, MATTER_CONTACT_LIMIT);
     }
-    // Every piece of A against every piece of B whose bounding spheres meet, each pair by its own test.
+    // Every real piece of A against every real piece of B whose bounding spheres meet, each pair by its own test (the
+    // derived hull of a matter body is not one: it collides by its cells).
     for (int pa = 0; pa < body_a->piece_count; pa++)
     {
+        if (IsDerivedHull(body_a, pa, cells_a != NULL))
+        {
+            continue;
+        }
         const Body3dPiecePose pose_a = Body3d_PiecePose(body_a, pa);
         const float reach_a = Body3d_PieceRadius(&body_a->pieces[pa]);
         for (int pb = 0; pb < body_b->piece_count; pb++)
         {
+            if (IsDerivedHull(body_b, pb, cells_b != NULL))
+            {
+                continue;
+            }
             const Body3dPiecePose pose_b = Body3d_PiecePose(body_b, pb);
             const Vector3d gap = VectorDiff_3d(pose_a.position, pose_b.position);
             const float piece_reach = reach_a + Body3d_PieceRadius(&body_b->pieces[pb]);

@@ -1427,7 +1427,8 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
         {
             MatterMesh_Draw(body, matter_grid, matter); // Its retained mesh (world/matter_mesh.h)
         }
-        const bool replaced = meshed || matter_grid != NULL; // Its pieces are not drawn as solids
+        // Its pieces are not drawn as solids when a mesh or cells replace them: a matter body's derived hull, and (with a
+        // mesh) every piece. A matter body's own pieces beside the hull are drawn as ordinary pieces are.
         // The piece being edited on its own (COLLIDER tab open), outlined in its own colour; -1 for none.
         const int active_piece = selected ? Body3dFields_ActivePiece(body) : -1;
         // Each piece: drawn as its solid (without a mesh or cells), or only its outline when the body is selected.
@@ -1437,6 +1438,7 @@ static void DrawWorldBodies3d(const World3d *world3d, const SceneLight *light, V
         for (int p = 0; p < body->piece_count; p++)
         {
             const Body3dPiecePose pose = Body3d_PiecePose(body, p);
+            const bool replaced = meshed || (matter_grid && body->pieces[p].role == PIECE_ROLE_MATTER_HULL);
             // In the collider view's BOTH and COLLIDER modes every piece edge is the collider's, so it is green too (an
             // outline drawn over the solid's own edges, at the same depth, would lose the depth test to them).
             const ColourRgba colour = (p == active_piece)                              ? COLLIDER_ACTIVE_COLOUR

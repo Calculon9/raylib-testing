@@ -93,6 +93,8 @@ Flag on `Piece2d`, set by `matter_body2d.c` rebuild; `Collider2d_Refit` and `Fit
 
 ### 5. Mixed collision (3D)
 
+Status: done for the pair, floor and wall planes, the ray cast and the renderer (bench `composite check`). `ReduceContacts` and `MATTER_CONTACT_LIMIT` moved into `world3d_collide.c`; `CollidePair` and `CollideStatic` cut the cell contacts themselves, so a body's own pieces keep theirs (the rigid pieces' contacts with footprint walls and the volume still share the cap with the hull). Also shared: `IsDerivedHull`. `BodyReach` needed no change (`Body3d_BoundingRadius` covers every piece). Not changed: seams (matter bodies stay excluded), sun shadows (not verified for a composite).
+
 A table is written first (rows: body kinds; columns: pair, static floor and walls, blocks, the world volume, ray cast,
 sensors and portals):
 - `CollidePair` and `CollideStatic` run the cell path and the piece path for the same body; a body's pieces never collide with

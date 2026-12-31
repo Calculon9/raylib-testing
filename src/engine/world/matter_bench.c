@@ -1129,6 +1129,100 @@ static void CheckPieceRole(void)
     World3d_Destroy(&host);
     MatterGrid_Release(grid_id);
 }
+// Give the matter body at index `index` of `host` a piece of its own besides its hull, and rebuild it from its cells (so
+// the grid's origin and the pieces are measured from the cells' centre of mass again). False when it cannot be made.
+static bool AddOwnPiece(World3d *host, int index, const Body3dPiece *piece)
+{
+    Body3d *body = &((Body3d *)host->bodies.items)[index];
+    MatterGrid *grid = Matter_GridOf(body->id);
+    if (!grid || body->piece_count >= BODY3D_MAX_PIECES)
+    {
+        return false;
+    }
+    Body3dParams params = Body3d_ParamsOf(body);
+    params.pieces[params.piece_count++] = *piece;
+    Body3d made;
+    if (!Body3d_MakeInPlace(&params, &made))
+    {
+        return false;
+    }
+    grid->origin = VectorDiff_3d(grid->origin, Body3d_CentreShift(&params, &made));
+    made.id = body->id;
+    *body = made;
+    return MatterBody3d_Rebuild(body);
+}
+// Correctness check of a body of matter cells and a piece of its own (a composite), 3 seconds of physics. A dynamic one
+// whose own box hangs 0.3 below its cells must stand on the box (the cells stay 0.3 above the floor: with the floor
+// tested by cells alone they would touch it). A static one with a wide box beside its cells holds a ball on the box and
+// another on the cells, each resting on its top. Then a ray over the box hits it. Logs ok or FAILED.
+static void CheckCompositeCollision(void)
+{
+    static World3d host;
+    const MatterGridId stand_id = MatterGrid_Create(4, 4, 4, 0.1f, (Vector3d){0.0f, 0.0f, 0.0f});
+    const MatterGridId fixed_id = MatterGrid_Create(4, 4, 4, 0.1f, (Vector3d){0.0f, 0.0f, 0.0f});
+    MatterGrid *stand = MatterGrid_Get(stand_id);
+    MatterGrid *fixed = MatterGrid_Get(fixed_id);
+    if (!stand || !fixed || !MakeHostWorld(&host))
+    {
+        BenchPrint("MATTER BENCH: composite check: no memory\n");
+        MatterGrid_Release(stand_id);
+        MatterGrid_Release(fixed_id);
+        return;
+    }
+    for (int i = 0; i < 64; i++)
+    {
+        MatterGrid_Set(stand, i % 4, (i / 4) % 4, i / 16, true);
+        MatterGrid_Set(fixed, i % 4, (i / 4) % 4, i / 16, true);
+    }
+    // Body 0: dynamic, cells with a box 0.3 below them. Body 1: static, cells with a wide box beside them.
+    const bool added = AddMatterBody(&host, stand_id, (Vector3d){5.0f, 5.0f, 1.0f}, IDENTITY_QUATERNION, 1.0f) &&
+                       AddMatterBody(&host, fixed_id, (Vector3d){8.0f, 5.0f, 1.0f}, IDENTITY_QUATERNION, 0.0f);
+    const Body3dPiece hanging = {.shape = BODY3D_SHAPE_BOX, .half_extents = {0.2f, 0.2f, 0.05f},
+                                 .offset = {0.0f, 0.0f, -0.45f}, .orientation = IDENTITY_QUATERNION};
+    const Body3dPiece wide = {.shape = BODY3D_SHAPE_BOX, .half_extents = {0.3f, 0.2f, 0.1f},
+                              .offset = {0.5f, 0.0f, 0.0f}, .orientation = IDENTITY_QUATERNION};
+    const bool built = added && AddOwnPiece(&host, 0, &hanging) && AddOwnPiece(&host, 1, &wide);
+    // Balls above the wide box (x 8.5) and above the cells (x 8), from 2 up.
+    AddPlainBody(&host, BODY3D_SHAPE_SPHERE, (Vector3d){0.1f, 0.1f, 0.1f}, (Vector3d){8.5f, 5.0f, 3.0f});
+    AddPlainBody(&host, BODY3D_SHAPE_SPHERE, (Vector3d){0.1f, 0.1f, 0.1f}, (Vector3d){8.0f, 5.0f, 3.0f});
+    for (int s = 0; built && s < 180; s++)
+    {
+        World3d_Update(&host, WORLD3D_FIXED_STEP);
+    }
+    const Body3d *bodies = (const Body3d *)host.bodies.items;
+    bool stands = false, ball_on_box = false, ball_on_cells = false, ray_hits = false;
+    float stand_gap = -1.0f, box_ball = -1.0f, cells_ball = -1.0f;
+    if (built && host.bodies.count == 4)
+    {
+        // The dynamic body: its box (the piece that is not the hull) rests on the floor, its cells hang 0.3 above it.
+        const Body3d *dyn = &bodies[0];
+        const int box = (dyn->pieces[0].role == PIECE_ROLE_MATTER_HULL) ? 1 : 0;
+        const float box_bottom = dyn->position.z + dyn->pieces[box].offset.z - dyn->pieces[box].half_extents.z;
+        stand_gap = dyn->position.z + stand->origin.z; // The cells' lowest height
+        stands = fabsf(box_bottom) < 0.03f && stand_gap > 0.25f;
+        // The static body: a ball on each part rests on its top.
+        const Body3d *fix = &bodies[1];
+        const int wide_index = (fix->pieces[0].role == PIECE_ROLE_MATTER_HULL) ? 1 : 0;
+        const float box_top = fix->position.z + fix->pieces[wide_index].offset.z + fix->pieces[wide_index].half_extents.z;
+        const float cells_top = fix->position.z + fixed->origin.z + 0.4f;
+        box_ball = bodies[2].position.z - 0.1f - box_top;
+        cells_ball = bodies[3].position.z - 0.1f - cells_top;
+        ball_on_box = fabsf(box_ball) < 0.04f;
+        ball_on_cells = fabsf(cells_ball) < 0.04f;
+        // A ray straight down over the wide box: it must hit the box (the piece that is not the hull).
+        float t = -1.0f;
+        const int hit = World3d_RayCastPieces(fix, (Ray3d){{fix->position.x + fix->pieces[wide_index].offset.x, 5.0f, 6.0f},
+                                                           {0.0f, 0.0f, -1.0f}}, &t);
+        ray_hits = hit == wide_index && fabsf(t - (6.0f - box_top)) < 0.02f;
+    }
+    const bool ok = built && stands && ball_on_box && ball_on_cells && ray_hits;
+    BenchPrint("MATTER BENCH: composite check: %s (cells %.2f above the floor on their own box %d; ball on the box %.3f "
+               "off, on the cells %.3f off; ray hits the box %d)\n",
+               ok ? "ok" : "FAILED", stand_gap, stands, box_ball, cells_ball, ray_hits);
+    World3d_Destroy(&host);
+    MatterGrid_Release(stand_id);
+    MatterGrid_Release(fixed_id);
+}
 // Correctness check of the SUBSTANCE component (entities/substance.h) next to matter: it attaches to a body; an invalid
 // substance is refused; it and MATTER refuse each other (a matter body's palette holds its substances); a conversion seeds
 // material 1 from it, keeping the mass's density; and a grid's dominant material is the one most cells hold. Logs ok or FAILED.
@@ -1596,6 +1690,7 @@ bool MatterBench_RunIfRequested(void)
     CheckVolumeBreak();
     CheckSubstanceComponent();
     CheckPieceRole();
+    CheckCompositeCollision();
     CheckCellCollision2d();
     CheckPieceRole2d();
     TimePile(true);

@@ -174,6 +174,14 @@ void CollideStatic(World3d *w, const StaticWorld *world, int index);
 uint64_t StaticWorldKey(const StaticWorld *world, const Body3d *body);
 // Bodies a and b (a < b) against each other, when their bounding spheres meet, appending their contacts.
 void CollidePair(World3d *w, int a, int b);
+// Whether piece `p` of `body` is the hull matter derived from its cells (`has_cells`: the body is matter, see CellsOf). Such
+// a piece stands for the cells in the broad phase, shadows and ray casts; a body collides and is hit by its cells instead.
+bool IsDerivedHull(const Body3d *body, int p, bool has_cells);
+// A matter body touches by its cell boxes, so a pair or a floor can find a contact at every touching box corner.
+// ReduceContacts cuts the contacts from `first` to the end of this step's list down to `limit`, the deepest and then the
+// most spread (CollidePair does it for a pair's cell contacts, CollideStatic for a body against the static world).
+#define MATTER_CONTACT_LIMIT 4
+void ReduceContacts(World3d *w, int first, int limit);
 
 //----------------------------------------------------------------------------------
 // Seams between static bodies in world3d_seams.c, found by the step (world3d.c) and read by detection
