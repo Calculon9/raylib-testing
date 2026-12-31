@@ -17,7 +17,7 @@
 #include "system/ui/collider2d_fields.h" // Collider2dFields_* (a POLYGON collider piece's corner edits)
 #include "camera/camera.h"            // Camera_ProjectPoint3d, Camera_ScreenRay
 #include "editor/undo.h"              // Undo_NoteEdit (a vertex drag is an undo step)
-#include "entities/entity_registry.h"  // EntityRegistry_GetMatter (a matter body has no handles)
+#include "entities/matter.h"           // Matter_IsMatter (a matter body has no handles)
 #include "world/collider_view.h"       // COLLIDER_COLOUR (collider piece handles; outline handles stay white)
 
 typedef struct
@@ -61,7 +61,7 @@ static bool GeometryEditor_IsEnabled(const Body2d *selected_body)
     // cheaper than) a universe-wide entity scan.
     // A 2D matter entity's outline and pieces are derived from its cells (world/matter_body2d.h), so it has no handles.
     return UIState_IsGeometryEditActive() && (selected_body != NULL) &&
-           !EntityRegistry_GetMatter(selected_body->id);
+           !Matter_IsMatter(selected_body->id);
 }
 
 static void RefreshBodyGeometry(World2d *world, Body2d *object,
@@ -537,7 +537,7 @@ static Body3d *GeometryEditor_SelectedFootprintBody(World3d **out_world, int *ou
     const int piece = Body3dFields_SelectedPiece(selected);
     // A matter body's pieces come from its cells, so it has no piece or corner handles.
     if (!selected || selected->pieces[piece].shape == BODY3D_SHAPE_SPHERE ||
-        (selected->id != INVALID_ENTITY_ID && EntityRegistry_GetMatter(selected->id)))
+        Matter_IsMatter(selected->id))
     {
         return NULL;
     }

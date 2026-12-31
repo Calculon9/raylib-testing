@@ -12,7 +12,7 @@ COLLIDER 2D FIELDS MODULE (implementation)
 #include "common/common.h"
 #include "math/helpers.h"                   // DEGREES_PER_RADIAN (the turn is shown in degrees)
 #include "editor/undo.h"                    // Undo_NoteEdit (an accepted edit is an undo step)
-#include "entities/entity_registry.h"       // EntityRegistry_GetMatter (a matter entity's pieces are derived)
+#include "entities/matter.h"                // Matter_IsMatter (a matter entity's pieces are derived)
 #include "physics/collider2d.h"
 #include "system/ui/panel_shared.h"         // PanelShared_PrimaryOfKind
 #include "system/ui/state_manager_system.h" // StateManager_IsColliderViewActive (piece editing with the mouse)
@@ -57,7 +57,7 @@ int Collider2dFields_ActivePiece(const Body2d *entity)
 {
     // Not for a matter entity, whose pieces come from its cells (as a 3D matter body's: Body3dFields_ActivePiece).
     if (!entity || entity->collider.piece_count <= 0 || entity != Collider2dFields_SelectedBody() ||
-        !StateManager_IsColliderViewActive() || EntityRegistry_GetMatter(entity->id))
+        !StateManager_IsColliderViewActive() || Matter_IsMatter(entity->id))
     {
         return -1;
     }
@@ -105,7 +105,7 @@ Vector2d Collider2dFields_EntityLocalPoint(const Body2d *entity, Vector2d world_
 static bool CommitCollider(Body2d *entity, const Collider2d *edited, bool hold_still)
 {
     // A matter entity's pieces are derived from its cells (world/matter_body2d.h): they are not edited by hand.
-    if (entity && EntityRegistry_GetMatter(entity->id))
+    if (entity && Matter_IsMatter(entity->id))
     {
         return false;
     }

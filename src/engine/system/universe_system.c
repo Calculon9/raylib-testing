@@ -283,7 +283,7 @@ static bool BeginMatterStroke(Vector2d pixel)
 {
     EntityId id = INVALID_ENTITY_ID;
     bool is_body = false;
-    if (!EntityUnderPixel(pixel, &id, &is_body) || !EntityRegistry_GetMatter(id) ||
+    if (!EntityUnderPixel(pixel, &id, &is_body) || !Matter_IsMatter(id) ||
         !SelectionSet_Contains((TargetRef){.kind = TARGET_KIND_ENTITY, .as.entity = id}))
     {
         return false;

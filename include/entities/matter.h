@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>              // uint32_t (break_count)
 #include "common/common.h"            // ColourRgba (a look's colour)
+#include "entities/entity_id.h"       // EntityId (Matter_IsMatter, Matter_GridOf)
 #include "physics/matter_grid.h"      // MatterGridId, MATTER_GRID_MAX_MATERIAL
 #include "entities/substance.h"       // Substance
 #include "system/texture_registry.h" // TextureId (a look's texture)
@@ -79,4 +80,9 @@ bool MatterComponent_IsValid(const MatterComponent *component);
 // substance when NULL) with the density that keeps `mass` over the grid's cells (a massless, static object, or a grid with
 // no matter, keeps `base`'s density). Shared by the 3D and 2D conversions.
 MatterComponent MatterComponent_ForGrid(MatterGridId id, const MatterGrid *grid, float mass, const Substance *base);
+// Whether entity `id` is matter: its outline, pieces, corners and mass are derived from its cells, so they are not edited
+// by hand (the MATTER card edits them). False for INVALID_ENTITY_ID.
+bool Matter_IsMatter(EntityId id);
+// Entity `id`'s grid, or NULL when it is not matter. The one place that turns an entity into its cells.
+MatterGrid *Matter_GridOf(EntityId id);
 #endif

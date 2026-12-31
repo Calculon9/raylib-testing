@@ -4,6 +4,7 @@ MATTER COMPONENT MODULE (implementation)
 *
 **********************************************************************************************/
 #include "entities/matter.h"
+#include "entities/entity_registry.h" // EntityRegistry_GetMatter
 
 #include <math.h> // isfinite
 
@@ -174,6 +175,15 @@ bool Matter_MassProperties(const MatterGrid *grid, const MatterPalette *palette,
 bool MatterComponent_IsValid(const MatterComponent *component)
 {
     return component && MatterGrid_Get(component->grid) != NULL && MatterPalette_IsValid(&component->palette);
+}
+bool Matter_IsMatter(EntityId id)
+{
+    return id != INVALID_ENTITY_ID && EntityRegistry_GetMatter(id) != NULL;
+}
+MatterGrid *Matter_GridOf(EntityId id)
+{
+    const MatterComponent *matter = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetMatter(id) : NULL;
+    return matter ? MatterGrid_Get(matter->grid) : NULL;
 }
 MatterComponent MatterComponent_ForGrid(MatterGridId id, const MatterGrid *grid, float mass, const Substance *base)
 {

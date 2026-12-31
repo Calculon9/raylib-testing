@@ -833,8 +833,7 @@ MatterGrid *CellsOf(const Body3d *body)
     {
         return NULL;
     }
-    const MatterComponent *matter = EntityRegistry_GetMatter(body->id);
-    return matter ? MatterGrid_Get(matter->grid) : NULL;
+    return Matter_GridOf(body->id);
 }
 
 // How far the grid's box reaches from the body's centre of mass (the grid is placed in the body's axes from it): its

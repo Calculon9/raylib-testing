@@ -332,8 +332,7 @@ static MatterGrid *Cells2dOf(const Body2d *entity)
 {
     if (entity->id == INVALID_ENTITY_ID)
         return NULL;
-    const MatterComponent *matter = EntityRegistry_GetMatter(entity->id);
-    MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    MatterGrid *grid = Matter_GridOf(entity->id);
     return (grid && grid->dim_z == 1) ? grid : NULL;
 }
 

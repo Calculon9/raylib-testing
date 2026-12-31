@@ -759,8 +759,7 @@ void DrawWorldGround(World *world, Camera2d *universe_camera)
 // ground, turned with the entity (world/matter_body2d.h: cell (x, y) spans origin + (x, y) * cell_size in its axes).
 static void DrawMatterCells2d(const Body2d *entity, Matrix3x3 space_to_pixel)
 {
-    const MatterComponent *matter = EntityRegistry_GetMatter(entity->id);
-    const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    const MatterGrid *grid = Matter_GridOf(entity->id);
     if (!grid || grid->dim_z != 1)
     {
         return;

@@ -15,7 +15,7 @@ STATS SYSTEM MODULE (implementation)
 #include "world/universe.h"
 #include "world/world.h"
 #include "world/world2d.h"
-#include "entities/entity_registry.h" // EntityRegistry_GetMatter (a matter body's cells)
+#include "entities/matter.h"           // Matter_GridOf (a matter body's cells)
 #include "physics/matter_grid.h"      // MatterGrid_Get, MatterGrid_CellCount
 
 // Fold an entity's size into the totals: its vertex count (and the largest on any one entity), its collider pieces and,
@@ -25,8 +25,7 @@ static void Stats_AccumulateSize(EntityId id, int vertices, int pieces, StatsRes
     out->vertices += vertices;
     out->collider_pieces += pieces;
     if (vertices > out->max_vertices) out->max_vertices = vertices;
-    const MatterComponent *matter = EntityRegistry_GetMatter(id);
-    const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    const MatterGrid *grid = Matter_GridOf(id);
     if (grid)
     {
         out->matter_bodies++;

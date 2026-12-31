@@ -1,14 +1,14 @@
 // Stubs of the matter calls that world3d*.c makes, shared by the headless 3D physics tests (world3d_solver_test.c and
 // world3d_raypick_test.c). Those tests use plain box, sphere and hull bodies, so no body has a matter component and
 // none of these is reached with real data. The matter grid itself is real (matter_grid.c): the world's volume is one.
-#include "entities/entity_registry.h"
+#include "entities/matter.h"
 #include "physics/matter_grid.h"
 #include "world/matter_body3d.h"
 #include "world/matter_debris.h"
 #include "system/frame_profiler.h"
 
-// No body in these tests has a matter component.
-MatterComponent *EntityRegistry_GetMatter(EntityId id)
+// No body in these tests is matter (world3d_collide.c asks for a body's cells through this).
+MatterGrid *Matter_GridOf(EntityId id)
 {
     (void)id;
     return NULL;

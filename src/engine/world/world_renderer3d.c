@@ -1650,8 +1650,7 @@ static void DrawEntityGizmos3d(const Body2d *entity)
 // surface. An edge shared by two neighbouring faces is drawn by both, which only overlaps.
 static void DrawMatterCellsGizmo3d(const Body3d *body)
 {
-    const MatterComponent *matter = EntityRegistry_GetMatter(body->id);
-    MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+    MatterGrid *grid = Matter_GridOf(body->id);
     if (!grid)
     {
         return;

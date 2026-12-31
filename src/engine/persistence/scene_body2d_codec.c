@@ -532,7 +532,7 @@ bool SceneBody2dCodec_Build(SceneLoadCtx *ctx, World2d *world, EntityId parent_i
     entity.id = id;
     SceneComponentCodec_Attach(ctx, id, &record->components);
     // A matter entity's turning resistance comes from its cells' densities, which the saved collider does not carry.
-    if (EntityRegistry_GetMatter(id))
+    if (Matter_IsMatter(id))
     {
         MatterBody2d_RefreshMass(&entity);
     }

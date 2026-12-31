@@ -122,7 +122,7 @@ void SceneBody3dCodec_WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
     // pieces with their offsets and turns when there is more than that (a reader takes "pieces" over the shape keys).
     SceneWrite_Printf(ctx, "{\"sid\":%d", sid);
     // A matter body's collider is derived from its cells (saved as its "matter" component), so no shape is written.
-    const bool matter = EntityRegistry_GetMatter(body->id) != NULL;
+    const bool matter = Matter_IsMatter(body->id);
     if (!matter)
     {
         SceneWrite_Printf(ctx, ",");
@@ -525,7 +525,7 @@ static bool BuildBody(SceneLoadCtx *ctx, World3d *world, SceneBody3dRecord *reco
     // A matter body's collider and mass are derived from its cells now they are attached; the rebuild keeps the
     // orientation, but the exact saved state is put back after it as above.
     bool placed = true;
-    if (EntityRegistry_GetMatter(id))
+    if (Matter_IsMatter(id))
     {
         body.id = id;
         placed = MatterBody3d_Rebuild(&body);
