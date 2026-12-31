@@ -558,6 +558,94 @@ int main(void)
         printf("  destroy released %d ids\n", s_released - released_before_destroy);
     }
     s_world_for_lookup = NULL;
+    printf("12b. Removal keeps the others' touches: a 4-cube stack, 3 spheres, a far sphere, a sensor on sphere 6, asleep;\n"
+           "    (a) remove sphere 5 (the sensor moves into its slot, so its pair with sphere 6 changes order; expect no\n"
+           "    events, the sleepers asleep, the stack still); (b) remove cube 1 (expect the cubes above fall, the rest\n"
+           "    asleep with no events):\n");
+    int removal_failures = 0;
+    {
+        MakeWorld(&world);
+        world.base.grid_space.object.id = 50;
+        s_world_for_lookup = &world;
+        EntityId ids[9];
+        for (int k = 0; k < 9; k++)
+        {
+            Body3dParams p = {.shape = BODY3D_SHAPE_SPHERE, .half_extents = {0.3f, 0, 0},
+                              .orientation = IDENTITY_QUATERNION, .mass = 1.0f, .restitution = 0.3f, .friction = 0.5f};
+            if (k < 4)
+            {
+                p.shape = BODY3D_SHAPE_BOX; // The stack, bottom first
+                p.half_extents = cube;
+                p.position = (Vector3d){2, 2, 0.4f + (0.8f * (float)k)};
+            }
+            else if (k < 7)
+            {
+                p.position = (Vector3d){4.0f + (2.0f * (float)(k - 4)), 4, 0.3f}; // Spheres 4, 5, 6 apart
+            }
+            else if (k == 7)
+            {
+                p.position = (Vector3d){10, 10, 0.3f}; // The far sphere
+            }
+            else
+            {
+                p.shape = BODY3D_SHAPE_BOX; // A static sensor box resting on sphere 6
+                p.half_extents = (Vector3d){0.2f, 0.2f, 0.2f};
+                p.position = (Vector3d){8, 4, 0.75f};
+                p.mass = 0.0f;
+                p.sensor = true;
+            }
+            Body3d b;
+            Body3d_Make(&p, &b);
+            ids[k] = World3d_SpawnBody(&world, &b);
+        }
+        Run(&world, 6.0f);
+        const EntityId sleepers_a[] = {ids[0], ids[1], ids[2], ids[3], ids[4], ids[6], ids[7]};
+        const EntityId sleepers_b[] = {ids[4], ids[6], ids[7]};
+        for (int round = 0; round < 2; round++)
+        {
+            const EntityId *sleepers = round == 0 ? sleepers_a : sleepers_b;
+            const int sleeper_count = round == 0 ? 7 : 3;
+            const Vector3d top_before = World3d_GetBody(ids[3], NULL)->position;
+            int asleep_before = 0;
+            for (int k = 0; k < sleeper_count; k++)
+            {
+                asleep_before += World3d_GetBody(sleepers[k], NULL)->asleep;
+            }
+            World3d_RemoveBody(round == 0 ? ids[5] : ids[1]);
+            // Events that name a body outside the stack (in round (a), any event at all).
+            int stray_events = 0;
+            int woken = 0;
+            for (int f = 0; f < 120; f++)
+            {
+                World3d_Update(&world, 1.0f / 60.0f + 1e-6f);
+                int n = 0;
+                const World3dEvent *e = World3d_Events(&world, &n);
+                for (int i = 0; i < n; i++)
+                {
+                    const EntityId body = World3d_Bodies(&world)[e[i].body].id;
+                    const bool in_stack = body == ids[0] || body == ids[2] || body == ids[3];
+                    stray_events += (round == 0 || !in_stack) ? 1 : 0;
+                }
+                for (int k = 0; k < sleeper_count; k++)
+                {
+                    woken += World3d_GetBody(sleepers[k], NULL)->asleep ? 0 : 1;
+                }
+            }
+            const Vector3d top_after = World3d_GetBody(ids[3], NULL)->position;
+            const float top_moved = VectorMagnitude_3d(VectorDiff_3d(top_after, top_before));
+            const bool ok = round == 0 ? (stray_events == 0 && asleep_before == sleeper_count && woken == 0 &&
+                                          top_moved < 1e-4f)
+                                       : (stray_events == 0 && asleep_before == sleeper_count && woken == 0 &&
+                                          top_after.z < top_before.z - 0.7f);
+            printf("  (%c) %d asleep before of %d, wakes after %d, stray events %d, stack top moved %.4f (z %.3f): %s\n",
+                   round == 0 ? 'a' : 'b', asleep_before, sleeper_count, woken, stray_events, top_moved, top_after.z,
+                   ok ? "ok" : "FAILED");
+            removal_failures += ok ? 0 : 1;
+        }
+        World3d_Destroy(&world);
+        s_world_for_lookup = NULL;
+    }
+    printf(removal_failures ? "REMOVAL FAILED\n" : "removal ok\n");
 
     printf("6. Two spheres head on (equal mass), 3 s (expect them apart, both in the world):\n");
     MakeWorld(&world);
@@ -1015,5 +1103,5 @@ int main(void)
         World3d_Destroy(&world);
     }
     printf(spill_failures ? "SPILLS FAILED\n" : "spills ok\n");
-    return (sleep_failures || seam_failures || volume_failures || spill_failures) ? 1 : 0;
+    return (sleep_failures || seam_failures || volume_failures || spill_failures || removal_failures) ? 1 : 0;
 }

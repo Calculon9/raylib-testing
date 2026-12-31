@@ -91,7 +91,7 @@ The Entity Manager's COMP view works on the selected id, so components can be ad
 
 (`ANCESTRY_KIND_BODY3D`), and the FLAGS tab is the same as an entity's. 3D worlds neither nest nor host (`PlanReparent`; the loader refuses a nested 3D world). **Identity:** every body made through `World3d_SpawnBody` (or loaded) has an entity id (`Body3d.id`) from the shared registry, recorded as a 3D body location (`EntityRegistry_SetBody3dLocation`: world and body index;
 
-`World3d_GetBody` resolves it), so components attach to it like any entity's; `EntityRegistry_GetEntity` returns NULL for it (it is not a `Body2d`), so every 2D path skips it. `World3d_RemoveBody` moves the last body into the gap (and updates its location), releases the id with its components, and starts the next step cold (warm starts and touches name indices).
+`World3d_GetBody` resolves it), so components attach to it like any entity's; `EntityRegistry_GetEntity` returns NULL for it (it is not a `Body2d`), so every 2D path skips it. `World3d_RemoveBody` moves the last body into the gap (and updates its location) and releases the id with its components. Contact keys and touches name indices, so `RenumberAfterRemoval` (`world3d_solver.c`) renumbers last step's contacts, warm impulses and touches for the move: the other bodies' touches report no begin or end, they stay warm, and only the bodies that touched the removed one are woken.
 
 A world's destruction releases its bodies' ids. **Commands:** `CMD_MOVE_BODY3D` (`EnqueueMoveBody3d`: position, orientation and motion; wakes the body), and `CMD_DELETE_ENTITY` deletes a body too. **Damage**
 

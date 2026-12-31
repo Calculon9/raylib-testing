@@ -232,6 +232,104 @@ void UpdateTouches(World3d *w)
     w->touches.count = 0;
 }
 
+//----------------------------------------------------------------------------------
+// Renumbering after a removal
+//----------------------------------------------------------------------------------
+// A body's index after the swap-pop that removed body `removed` and moved body `moved_from` into its slot (-1 when the
+// removed body was the last, so nothing moved): -1 for the removed body itself, `removed` for the moved one, else as it was.
+static int RenumberedIndex(int index, int removed, int moved_from)
+{
+    if (index == removed)
+    {
+        return -1;
+    }
+    return (index == moved_from) ? removed : index;
+}
+
+// Renumber one key (a contact's or a touch's) for the removal: false when it names the removed body. Only a body pair's
+// `other` field is a body index (a floor, wall or block key's is not). A pair key keeps its lower index in the body A
+// field; *out_flipped reports a pair whose two indices changed order (its fields are swapped to keep that rule).
+static bool RenumberKey(uint64_t key, int removed, int moved_from, uint64_t *out_key, bool *out_flipped)
+{
+    const int kind = (int)(key >> 60);
+    int body = RenumberedIndex((int)((key >> 48) & 0xFFF), removed, moved_from);
+    int other = (int)((key >> 30) & 0x3FFFF);
+    if (kind == KEY_KIND_PAIR)
+    {
+        other = RenumberedIndex(other, removed, moved_from);
+    }
+    if (body < 0 || other < 0)
+    {
+        return false;
+    }
+    *out_flipped = (kind == KEY_KIND_PAIR && body > other);
+    if (*out_flipped)
+    {
+        const int swap = body;
+        body = other;
+        other = swap;
+    }
+    *out_key = ContactKey3d(kind, body, other, (int)(key & FEATURE_MASK));
+    return true;
+}
+
+// See world3d_internal.h. Last step's contacts, warm impulses and touches are kept and renumbered instead of being
+// dropped: dropping the touches made every touch left in the world report a begin on the next step, and a cold start
+// with every body woken jolted resting piles. Only the bodies that touched the removed one are woken (the wake rules
+// carry it on through a pile from there).
+void RenumberAfterRemoval(World3d *w, int removed, int moved_from)
+{
+    // Contacts: wake what touched the removed body, renumber the rest in place (order kept, so the solved ones stay
+    // first). A pair whose indices changed order is dropped rather than turned round: its feature bits and impulses
+    // are relative to which body is A, so it simply starts cold.
+    int kept = 0;
+    int kept_active = 0;
+    for (int i = 0; i < w->contacts.count; i++)
+    {
+        Contact3d contact = CONTACTS(w)[i];
+        const int a = RenumberedIndex(contact.body_a, removed, moved_from);
+        const int b = (contact.body_b < 0) ? contact.body_b : RenumberedIndex(contact.body_b, removed, moved_from);
+        if (a < 0 || (contact.body_b >= 0 && b < 0))
+        {
+            const int survivor = (a < 0) ? b : a; // The other side of a contact with the removed body
+            if (survivor >= 0 && survivor < w->bodies.count)
+            {
+                Body3d_Wake(&BODIES(w)[survivor]); // It may have rested on the removed body
+            }
+            continue;
+        }
+        uint64_t key = 0;
+        bool flipped = false;
+        if (!RenumberKey(contact.key, removed, moved_from, &key, &flipped) || flipped)
+        {
+            continue;
+        }
+        contact.body_a = a;
+        contact.body_b = b;
+        contact.key = key;
+        CONTACTS(w)[kept++] = contact;
+        kept_active += (i < w->active_count) ? 1 : 0;
+    }
+    w->contacts.count = kept;
+    w->active_count = kept_active;
+    StoreWarm(w); // The warm table is keyed by contact key: rebuilt from the renumbered contacts with their impulses
+
+    // Touches: renumbered (a flipped pair turned round, which a touch key allows: it has no feature), then sorted again.
+    uint64_t *touches = TOUCHES(w->touches_previous);
+    int touch_count = 0;
+    for (int i = 0; i < w->touches_previous.count; i++)
+    {
+        uint64_t key = 0;
+        bool flipped = false;
+        if (RenumberKey(touches[i], removed, moved_from, &key, &flipped))
+        {
+            touches[touch_count++] = key;
+        }
+    }
+    SortKeys(touches, touch_count);
+    w->touches_previous.count = touch_count;
+}
+
 // Put the contacts that are solved first: neither side a sensor, and at least one side awake and dynamic. The others
 // (between sleepers, or with a static body) were only needed for waking and events. Sets active_count.
 void PartitionActiveContacts(World3d *w)

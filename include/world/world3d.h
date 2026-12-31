@@ -165,8 +165,8 @@ typedef struct World3dEvent
     float impact_speed;    // Begin: the fastest closing speed at the touch (>= 0); end: 0
     Vector3d point;        // Begin: a contact point (world-local); end: zero
     Vector3d normal;       // Begin: the contact normal, from the other side toward `body`; end: zero
-    bool sensor;           // Either side is a sensor (the touch was reported but not pushed apart). Bodies are never
-                           // removed from a World3d yet, so an end event's indices still name the same bodies.
+    bool sensor;           // Either side is a sensor (the touch was reported but not pushed apart). The indices are
+                           // the bodies' at the update: a removal renumbers bodies, so read the events before removing.
 } World3dEvent;
 
 // One body's extent along the broad phase's sweep axis (its bounding sphere's), kept in order of `min` between steps.

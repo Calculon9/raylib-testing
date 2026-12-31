@@ -205,6 +205,10 @@ void VelocityIterations(World3d *w);
 void PositionIterations(World3d *w);
 // Rebuild the warm table from this step's contacts.
 void StoreWarm(World3d *w);
+// After World3d_DetachBody's swap-pop took body `removed` out and moved body `moved_from` into its slot (-1: it was the
+// last body, nothing moved): renumber last step's contacts, warm impulses and touches so the next step carries on as if
+// nothing else changed (no begin or end events for the other bodies' touches), and wake the bodies that touched it.
+void RenumberAfterRemoval(World3d *w, int removed, int moved_from);
 // Sleep timers and islands.
 void SleepIslands(World3d *w, float dt);
 

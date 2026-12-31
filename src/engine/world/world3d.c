@@ -304,24 +304,15 @@ bool World3d_DetachBody(EntityId id, Body3d *out_body)
     World3d *w = world;
     int index = (int)(body - BODIES(w));
     // The last body fills the gap (LArray_SwapPopAt), and the registry learns its new index.
+    const int moved_from = (index < w->bodies.count - 1) ? w->bodies.count - 1 : -1;
     LArray_SwapPopAt(&w->bodies, index);
     if (index < w->bodies.count && BODIES(w)[index].id != INVALID_ENTITY_ID)
     {
         EntityRegistry_SetBody3dLocation(BODIES(w)[index].id, world->base.grid_space.object.id, index);
     }
-    // Keys name body indices, which have just changed: start the next step cold, with no remembered touches (so no
-    // spurious begin or end events), and wake everything so nothing sleeps over the gap.
-    w->contacts.count = 0;
-    w->active_count = 0;
-    w->touches_previous.count = 0;
-    if (w->warm)
-    {
-        MemorySet(w->warm, 0, (size_t)w->warm_capacity * sizeof(World3dWarm));
-    }
-    for (int i = 0; i < w->bodies.count; i++)
-    {
-        Body3d_Wake(&BODIES(w)[i]);
-    }
+    // Contact and touch keys name body indices, which have just changed: renumber them, so the other bodies' touches
+    // carry on (no spurious begin or end events) and stay warm, and wake only what touched the removed body.
+    RenumberAfterRemoval(w, index, moved_from);
     // The id stays allocated (its components with it) but no longer names a body here.
     EntityRegistry_ClearLocation(id);
     return true;
