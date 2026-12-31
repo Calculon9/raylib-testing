@@ -1032,8 +1032,8 @@ static void CheckVolumeBreak(void)
 
 // Correctness check of piece roles (physics/body3d.h): the hull a matter body derives is marked MATTER_HULL and stays a
 // CONVEX piece, so the convex collector (World3d_CollectConvexSolids, which marks every CONVEX piece) keeps its solid
-// across a break and rebuild; a plain body's piece is ordinary; and pieces baked from cells are ordinary too. Logs ok or
-// FAILED.
+// across a break and rebuild; a plain body's piece is ordinary; pieces baked from cells are ordinary too; and a rebuild
+// keeps a piece the body has of its own beside the hull. Logs ok or FAILED.
 static void CheckPieceRole(void)
 {
     static World3d host;
@@ -1079,6 +1079,41 @@ static void CheckPieceRole(void)
         Body3dConvex_EndCollect();
         survives = Body3dConvex_Get(bodies[0].pieces[0].convex) != NULL;
     }
+    // A body's own piece beside the hull: the rebuilds below must keep it (a box 0.5 along x, half size 0.1), whether
+    // the hull is made again (a layer of cells goes, so it shrinks) or kept (nothing changed).
+    Body3dParams with_box = Body3d_ParamsOf(&bodies[0]);
+    with_box.pieces[1] = (Body3dPiece){.shape = BODY3D_SHAPE_BOX, .half_extents = {0.1f, 0.1f, 0.1f},
+                                       .offset = {0.5f, 0.0f, 0.0f}, .orientation = IDENTITY_QUATERNION};
+    with_box.piece_count = 2;
+    Body3d composite;
+    const bool built = kept && Body3d_MakeInPlace(&with_box, &composite);
+    if (built)
+    {
+        composite.id = bodies[0].id;
+        bodies[0] = composite;
+    }
+    bool composite_ok = built && MatterBody3d_Rebuild(&bodies[0]); // Nothing changed: the hull is kept
+    for (int pass = 0; composite_ok && pass < 2; pass++)
+    {
+        if (pass == 1)
+        {
+            for (int i = 0; i < 6 * 6 * 6; i++)
+            {
+                MatterGrid_Set(grid, i % 6, (i / 6) % 6, i / 36, (i % 6) < 5); // The layer at x = 5 goes
+            }
+            composite_ok = MatterBody3d_Rebuild(&bodies[0]); // The hull is derived again
+        }
+        int hulls = 0, boxes = 0;
+        for (int p = 0; composite_ok && p < bodies[0].piece_count; p++)
+        {
+            hulls += bodies[0].pieces[p].role == BODY3D_PIECE_MATTER_HULL ? 1 : 0;
+            boxes += (bodies[0].pieces[p].role == BODY3D_PIECE_ORDINARY && bodies[0].pieces[p].shape == BODY3D_SHAPE_BOX &&
+                      fabsf(bodies[0].pieces[p].half_extents.x - 0.1f) < 1e-4f)
+                         ? 1
+                         : 0;
+        }
+        composite_ok = composite_ok && bodies[0].piece_count == 2 && hulls == 1 && boxes == 1;
+    }
     // Pieces baked from the cells belong to the body: ordinary.
     Body3dPiece baked[BODY3D_MAX_PIECES];
     const int baked_count = MatterGrid_BakePieces(grid, baked);
@@ -1087,10 +1122,10 @@ static void CheckPieceRole(void)
     {
         baked_ordinary = baked_ordinary && baked[i].role == BODY3D_PIECE_ORDINARY;
     }
-    const bool ok = derived && plain && kept && survives && baked_ordinary;
+    const bool ok = derived && plain && kept && survives && baked_ordinary && composite_ok;
     BenchPrint("MATTER BENCH: piece role check: %s (hull marked %d; plain ordinary %d; kept by rebuild %d; survives "
-               "collection %d; baked ordinary %d)\n",
-               ok ? "ok" : "FAILED", derived, plain, kept, survives, baked_ordinary);
+               "collection %d; baked ordinary %d; own piece kept %d)\n",
+               ok ? "ok" : "FAILED", derived, plain, kept, survives, baked_ordinary, composite_ok);
     World3d_Destroy(&host);
     MatterGrid_Release(grid_id);
 }

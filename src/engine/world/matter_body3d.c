@@ -14,10 +14,25 @@ MATTER BODY MODULE (implementation)
 #include "world/matter_break.h"       // MatterBreak_Apply: the break's rules, shared with 2D matter entities
 
 
+// The index of the piece matter derived from the cells (role MATTER_HULL), or -1 when the body has none: it is not matter
+// yet (a conversion, a debris stand-in, a loaded placeholder), so every piece it has is its own.
+static int HullIndex(const Body3d *body)
+{
+    for (int p = 0; p < body->piece_count; p++)
+    {
+        if (body->pieces[p].role == BODY3D_PIECE_MATTER_HULL)
+        {
+            return p;
+        }
+    }
+    return -1;
+}
 // Remake `body` from its cells: its own settings again, with its pieces from the cells and the mass from the matter (a
-// body of mass 0 stays static; the mass is derived, not edited). The pieces are the hull for a matter body (it collides
-// by its cells), or, when `bake`, the pieces it keeps as an ordinary body (MatterGrid_BakePieces). False (the body
-// unchanged) without matter or when the body cannot be made.
+// body of mass 0 stays static; the mass is derived, not edited). The cells' collider is the hull for a matter body (it
+// collides by its cells), or, when `bake`, the pieces it keeps as an ordinary body (MatterGrid_BakePieces). Pieces the
+// body has besides the derived hull are its own and are kept; the cells' collider goes after them. A body with no derived
+// hull yet is not matter: its pieces are what the cells now stand for, so none are kept. False (the body unchanged) without
+// matter, when the body cannot be made or when the pieces do not fit BODY3D_MAX_PIECES.
 static bool RemakeFromCells(Body3d *body, bool bake)
 {
     if (!body || body->id == INVALID_ENTITY_ID)
@@ -31,20 +46,35 @@ static bool RemakeFromCells(Body3d *body, bool bake)
         return false;
     }
     Body3dParams params = Body3d_ParamsOf(body);
-    if (!bake && body->piece_count == 1 && body->pieces[0].shape == BODY3D_SHAPE_CONVEX && MatterGrid_HullStillHolds(grid))
+    const int hull = HullIndex(body);
+    if (!bake && hull >= 0 && MatterGrid_HullStillHolds(grid))
     {
         // INCREMENTAL: the break spared every cell the hull was taken from, so the hull is unchanged and the body keeps
-        // its piece (params already holds it, in the same body frame the grid's origin is measured in) instead of
-        // scanning every cell for it again. Only the mass below follows the cells that went.
-        params.piece_count = 1;
+        // its pieces (params already holds them, in the same body frame the grid's origin is measured in) instead of
+        // scanning every cell for the hull again. Only the mass below follows the cells that went.
     }
     else
     {
-        params.piece_count = bake ? MatterGrid_BakePieces(grid, params.pieces) : (MatterGrid_HullPiece(grid, &params.pieces[0]) ? 1 : 0);
-    }
-    if (params.piece_count == 0)
-    {
-        return false;
+        // The body's own pieces stay (all of them but the derived hull, when there is one), the cells' collider after them.
+        int kept = 0;
+        for (int p = 0; hull >= 0 && p < body->piece_count; p++)
+        {
+            if (p != hull)
+            {
+                params.pieces[kept++] = body->pieces[p];
+            }
+        }
+        Body3dPiece cells[BODY3D_MAX_PIECES];
+        const int count = bake ? MatterGrid_BakePieces(grid, cells) : (MatterGrid_HullPiece(grid, &cells[0]) ? 1 : 0);
+        if (count == 0 || kept + count > BODY3D_MAX_PIECES)
+        {
+            return false;
+        }
+        for (int i = 0; i < count; i++)
+        {
+            params.pieces[kept + i] = cells[i];
+        }
+        params.piece_count = kept + count;
     }
     if (params.mass > 0.0f)
     {
