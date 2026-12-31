@@ -20,7 +20,7 @@ static int HullIndex(const Body3d *body)
 {
     for (int p = 0; p < body->piece_count; p++)
     {
-        if (body->pieces[p].role == BODY3D_PIECE_MATTER_HULL)
+        if (body->pieces[p].role == PIECE_ROLE_MATTER_HULL)
         {
             return p;
         }

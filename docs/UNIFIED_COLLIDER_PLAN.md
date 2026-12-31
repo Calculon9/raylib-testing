@@ -86,6 +86,8 @@ copy and paste and `World_MoveBody` (2D to 3D) of a matter entity checked (not v
 
 ### 4. Role flag in 2D
 
+Status: done. One `PieceRole` enum (`collider_limits.h`) serves `Body3dPiece` and `Piece2d`; `MatterBody2d_HullCollider` marks its piece and a baked fallback hull is made ordinary. `Collider2d_Refit` needs no new skip: a derived collider is built through `Collider2d_SetPieces`, so it is custom and never follows the outline (the bench `2D piece role check` pins this). `Collider2d_Scaled` already copies the piece, so it keeps the role.
+
 Flag on `Piece2d`, set by `matter_body2d.c` rebuild; `Collider2d_Refit` and `FitToOutline` skip it. Phases 5 and 6 are 3D only:
 2D can hold the flag but has no mixed collision or break (`HullCollider`, `SetBakedPieces`, `CheckCellCollision2d` stay as they are).
 

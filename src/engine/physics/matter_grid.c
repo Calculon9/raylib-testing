@@ -1321,7 +1321,7 @@ bool MatterGrid_HullPiece(const MatterGrid *grid, Body3dPiece *out_piece)
     {
         return false;
     }
-    out_piece->role = BODY3D_PIECE_MATTER_HULL; // The derived collider: matter rewrites it, nothing else owns it
+    out_piece->role = PIECE_ROLE_MATTER_HULL; // The derived collider: matter rewrites it, nothing else owns it
     return true;
 }
 bool MatterGrid_HullStillHolds(const MatterGrid *grid)
@@ -1366,7 +1366,7 @@ int MatterGrid_BakePieces(const MatterGrid *grid, Body3dPiece out_pieces[BODY3D_
     {
         return 0;
     }
-    out_pieces[0].role = BODY3D_PIECE_ORDINARY;
+    out_pieces[0].role = PIECE_ROLE_ORDINARY;
     return 1;
 }
 

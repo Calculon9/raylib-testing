@@ -219,7 +219,8 @@ bool MatterBody2d_HullCollider(const MatterGrid *grid, Collider2d *out)
     {
         hull[i] = VectorDiff_2d(hull[i], centroid);
     }
-    const Piece2d polygon = {.shape = PIECE2D_POLYGON, .offset = centroid, .first = 0, .count = hull_count};
+    const Piece2d polygon = {.shape = PIECE2D_POLYGON, .offset = centroid, .first = 0, .count = hull_count,
+                             .role = PIECE_ROLE_MATTER_HULL}; // The derived collider: matter rewrites it
     return Collider2d_SetPieces(out, &polygon, 1, hull, hull_count);
 }
 
@@ -247,7 +248,12 @@ static bool SetBakedPieces(const MatterGrid *grid, Collider2d *out)
     {
         return true;
     }
-    return MatterBody2d_HullCollider(grid, out);
+    if (!MatterBody2d_HullCollider(grid, out))
+    {
+        return false;
+    }
+    out->pieces[0].role = PIECE_ROLE_ORDINARY; // Baked, the hull is an ordinary piece of the entity from now on
+    return true;
 }
 
 

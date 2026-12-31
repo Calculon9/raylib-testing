@@ -56,6 +56,7 @@ typedef struct Piece2d
     Vector2d offset;       // The piece's centre in the entity's own unturned axes, from the anchor
     float angle;           // The piece's own turn (radians) relative to the entity's axes
     int first, count;      // POLYGON only: its slice of Collider2d.points (convex, counter-clockwise, area centroid at 0,0)
+    PieceRole role;        // What the piece is for (collider_limits.h); ORDINARY unless matter derived it
 } Piece2d;
 // A 2D body's collision shape. Inline and memcpy-safe. A zeroed collider (piece_count 0, custom false) means "not
 // fitted yet: follow the outline".

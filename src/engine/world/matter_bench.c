@@ -1054,13 +1054,13 @@ static void CheckPieceRole(void)
     Body3d *bodies = (Body3d *)host.bodies.items;
     const bool two = added && host.bodies.count == 2;
     const bool derived = two && bodies[0].piece_count == 1 && bodies[0].pieces[0].shape == BODY3D_SHAPE_CONVEX &&
-                         bodies[0].pieces[0].role == BODY3D_PIECE_MATTER_HULL;
-    const bool plain = two && bodies[1].pieces[0].role == BODY3D_PIECE_ORDINARY;
+                         bodies[0].pieces[0].role == PIECE_ROLE_MATTER_HULL;
+    const bool plain = two && bodies[1].pieces[0].role == PIECE_ROLE_ORDINARY;
     // A break (a corner cell gone) and a rebuild: the hull is derived again and is still the marked convex piece.
     MatterGrid_Set(grid, 0, 0, 0, false);
     const bool rebuilt = two && MatterBody3d_Rebuild(&bodies[0]);
     const bool kept = rebuilt && bodies[0].pieces[0].shape == BODY3D_SHAPE_CONVEX &&
-                      bodies[0].pieces[0].role == BODY3D_PIECE_MATTER_HULL;
+                      bodies[0].pieces[0].role == PIECE_ROLE_MATTER_HULL;
     // The collector marks every CONVEX piece of every body, then frees the rest: the hull must still be there.
     bool survives = false;
     if (kept)
@@ -1106,8 +1106,8 @@ static void CheckPieceRole(void)
         int hulls = 0, boxes = 0;
         for (int p = 0; composite_ok && p < bodies[0].piece_count; p++)
         {
-            hulls += bodies[0].pieces[p].role == BODY3D_PIECE_MATTER_HULL ? 1 : 0;
-            boxes += (bodies[0].pieces[p].role == BODY3D_PIECE_ORDINARY && bodies[0].pieces[p].shape == BODY3D_SHAPE_BOX &&
+            hulls += bodies[0].pieces[p].role == PIECE_ROLE_MATTER_HULL ? 1 : 0;
+            boxes += (bodies[0].pieces[p].role == PIECE_ROLE_ORDINARY && bodies[0].pieces[p].shape == BODY3D_SHAPE_BOX &&
                       fabsf(bodies[0].pieces[p].half_extents.x - 0.1f) < 1e-4f)
                          ? 1
                          : 0;
@@ -1120,7 +1120,7 @@ static void CheckPieceRole(void)
     bool baked_ordinary = baked_count > 0;
     for (int i = 0; i < baked_count; i++)
     {
-        baked_ordinary = baked_ordinary && baked[i].role == BODY3D_PIECE_ORDINARY;
+        baked_ordinary = baked_ordinary && baked[i].role == PIECE_ROLE_ORDINARY;
     }
     const bool ok = derived && plain && kept && survives && baked_ordinary && composite_ok;
     BenchPrint("MATTER BENCH: piece role check: %s (hull marked %d; plain ordinary %d; kept by rebuild %d; survives "
@@ -1255,6 +1255,38 @@ static void CheckCellCollision2d(void)
     MatterGrid_Release(slab_id);
 }
 
+// Correctness check of 2D piece roles: the hull collider matter derives is marked MATTER_HULL, a scaled copy keeps the mark,
+// Collider2d_Refit leaves it alone (a derived collider is custom, so it never follows the outline), and a collider fitted to
+// an outline is ordinary. Logs ok or FAILED.
+static void CheckPieceRole2d(void)
+{
+    const MatterGridId grid_id = MatterGrid_Create(6, 6, 1, 0.1f, (Vector3d){0.0f, 0.0f, 0.0f});
+    MatterGrid *grid = MatterGrid_Get(grid_id);
+    if (!grid)
+    {
+        BenchPrint("MATTER BENCH: 2D piece role check: no memory\n");
+        return;
+    }
+    for (int i = 0; i < 36; i++)
+    {
+        MatterGrid_Set(grid, i % 6, i / 6, 0, true);
+    }
+    Collider2d hull;
+    const bool made = MatterBody2d_HullCollider(grid, &hull);
+    const bool marked = made && hull.piece_count == 1 && hull.pieces[0].role == PIECE_ROLE_MATTER_HULL;
+    const Collider2d scaled = Collider2d_Scaled(&hull, (Vector2d){2.0f, 2.0f});
+    const bool scaled_marked = made && scaled.piece_count == 1 && scaled.pieces[0].role == PIECE_ROLE_MATTER_HULL;
+    const Vector2d square[4] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}};
+    const bool refit_left = made && !Collider2d_Refit(&hull, square, 4) && hull.pieces[0].role == PIECE_ROLE_MATTER_HULL;
+    Collider2d fitted = {0};
+    Collider2d_FitToOutline(&fitted, square, 4);
+    const bool fit_ordinary = fitted.piece_count > 0 && fitted.pieces[0].role == PIECE_ROLE_ORDINARY;
+    const bool ok = marked && scaled_marked && refit_left && fit_ordinary;
+    BenchPrint("MATTER BENCH: 2D piece role check: %s (hull marked %d; scaled copy keeps it %d; refit leaves it %d; "
+               "outline fit ordinary %d)\n",
+               ok ? "ok" : "FAILED", marked, scaled_marked, refit_left, fit_ordinary);
+    MatterGrid_Release(grid_id);
+}
 // The pile timings (3D and 2D) settle 12 bodies in 3 layers of 4 for 300 fixed steps (5 seconds).
 #define PILE_BODIES 12
 #define PILE_STEPS 300
@@ -1565,6 +1597,7 @@ bool MatterBench_RunIfRequested(void)
     CheckSubstanceComponent();
     CheckPieceRole();
     CheckCellCollision2d();
+    CheckPieceRole2d();
     TimePile(true);
     TimePile(false);
     TimePile2d(true);
