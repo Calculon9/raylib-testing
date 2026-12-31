@@ -103,3 +103,6 @@ Prefab: `{ "components": { "extrusion": { "height": 2.5, "profile": "dome", "seg
 
 COMP view: an EXTRUSION section with BOX / TAPER / DOME / SPHERE chips, Height, Top scale and Segments (a new extrusion is a one-unit BOX). Selecting an entity with TEXTURES labels its walls half way up the solid, pulled in to the profile there.
 
+### Texture folder and pickers
+
+The game's textures live in `src/resources/textures/` (copied to `resources/textures/` beside the exe with the rest of `resources/`; `mecha.png` stays in `resources/` because it is the UI bitmap font, not a texture). Every Texture field (a TEXTURES slot, the SPRITE card, the Matter card's Look) is a dropdown button, not a text field: its list (`system/texture_catalogue.h`) is "none", the generated textures (`@grain`, `@cell:edge`, `@cell:bevel`, `@cell:dot`, `@cell:plain`) and every `.png` or `.jpg` in that folder, up to 32. The folder is read again each time a list opens, so a dropped-in file appears without a restart. A component still stores the registry's load path (`resources/textures/smiley.png`), so scenes and prefabs are unchanged in shape. A path written before the move (`resources/smiley.png`) still loads: `TextureRegistry_LoadOrGet` uses `resources/textures/<file>` when the old file is gone, and a re-save writes the new path.

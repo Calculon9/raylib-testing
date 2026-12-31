@@ -335,7 +335,7 @@
                 </Container>
                 <Container id="comp_body_sprite" width="fill" height="hug" layout="stack" padding="0" offset="14,0" enabled="false">
                     <!-- Texture path (empty = none: the entity keeps drawing its polygon). -->
-                    <TextField id="sm_sprite_texture" label="Texture" type="text" io="safe" />
+                    <Button type="simple" id="sm_sprite_texture" text="" width="fill" />
                     <!-- UPRIGHT: the sprite stands on the ground under a tilted camera. -->
                     <Container id="sm_sprite_chip_grid" width="fill" height="hug" style="chip-grid">
                         <Button type="simple" id="sm_sprite_upright" text="UPRIGHT" />
@@ -409,7 +409,7 @@
                             <Label id="sm_tex_slot0_title" text="Slot 1" style="title" width="fill" />
                             <Button type="simple" id="sm_tex_slot0_remove" text="REMOVE" surface="danger" size="action-remove" />
                         </Container>
-                        <TextField id="sm_tex_slot0_texture" label="Texture" type="text" io="safe" />
+                        <Button type="simple" id="sm_tex_slot0_texture" text="" width="fill" />
                         <TextField id="sm_tex_slot0_colour" label="Colour" type="text" io="safe" />
                         <TextField id="sm_tex_slot0_tint" label="Tint" type="text" io="safe" />
                         <Container id="sm_tex_slot0_mapping" width="fill" height="hug" style="chip-grid">
@@ -430,7 +430,7 @@
                             <Label id="sm_tex_slot1_title" text="Slot 2" style="title" width="fill" />
                             <Button type="simple" id="sm_tex_slot1_remove" text="REMOVE" surface="danger" size="action-remove" />
                         </Container>
-                        <TextField id="sm_tex_slot1_texture" label="Texture" type="text" io="safe" />
+                        <Button type="simple" id="sm_tex_slot1_texture" text="" width="fill" />
                         <TextField id="sm_tex_slot1_colour" label="Colour" type="text" io="safe" />
                         <TextField id="sm_tex_slot1_tint" label="Tint" type="text" io="safe" />
                         <Container id="sm_tex_slot1_mapping" width="fill" height="hug" style="chip-grid">
@@ -451,7 +451,7 @@
                             <Label id="sm_tex_slot2_title" text="Slot 3" style="title" width="fill" />
                             <Button type="simple" id="sm_tex_slot2_remove" text="REMOVE" surface="danger" size="action-remove" />
                         </Container>
-                        <TextField id="sm_tex_slot2_texture" label="Texture" type="text" io="safe" />
+                        <Button type="simple" id="sm_tex_slot2_texture" text="" width="fill" />
                         <TextField id="sm_tex_slot2_colour" label="Colour" type="text" io="safe" />
                         <TextField id="sm_tex_slot2_tint" label="Tint" type="text" io="safe" />
                         <Container id="sm_tex_slot2_mapping" width="fill" height="hug" style="chip-grid">
@@ -472,7 +472,7 @@
                             <Label id="sm_tex_slot3_title" text="Slot 4" style="title" width="fill" />
                             <Button type="simple" id="sm_tex_slot3_remove" text="REMOVE" surface="danger" size="action-remove" />
                         </Container>
-                        <TextField id="sm_tex_slot3_texture" label="Texture" type="text" io="safe" />
+                        <Button type="simple" id="sm_tex_slot3_texture" text="" width="fill" />
                         <TextField id="sm_tex_slot3_colour" label="Colour" type="text" io="safe" />
                         <TextField id="sm_tex_slot3_tint" label="Tint" type="text" io="safe" />
                         <Container id="sm_tex_slot3_mapping" width="fill" height="hug" style="chip-grid">
@@ -589,7 +589,7 @@
                     <!-- by name: edge, bevel, dot, plain), its colour (empty: the object's fill) and how much cells  -->
                     <!-- differ in brightness (variety).                                                             -->
                     <Label text="Look" style="title" />
-                    <TextField id="sm_matter_look_texture" label="Texture" type="text" io="safe" binding="sm.matter.look_texture" />
+                    <Button type="simple" id="sm_matter_look_texture" text="" width="fill" />
                     <TextField id="sm_matter_look_colour" label="Colour" type="text" io="safe" binding="sm.matter.look_colour" />
                     <TextField id="sm_matter_look_variety" label="Variety" type="float" io="safe" binding="sm.matter.look_variety" />
                     <Label text="Substance" style="title" />

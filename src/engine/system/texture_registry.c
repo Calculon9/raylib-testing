@@ -20,6 +20,7 @@ is still open. Get returns a borrowed pointer that the caller never frees.
 
 #include "collections/linear_array.h" // LArray and its API
 #include "common/common.h"            // LOG_ERROR
+#include "filesystem/filesystem.h"    // FS_FileExists (the legacy texture folder)
 #include "rlgl.h"                     // rlTextureParameters (mipmapped sampling)
 
 // ============================================================================
@@ -190,6 +191,22 @@ void TextureRegistry_Init(void)
     g_initialised = true;
 }
 
+// The textures once sat directly in resources/ and now live in resources/textures/ (system/texture_catalogue.h). A
+// scene, prefab or tile written before the move still names "resources/<file>": when that file is gone but
+// "resources/textures/<file>" exists, the new path is used, and it is the one the registry stores (so a re-save
+// writes it). Returns `path` itself, or `out` holding the new path.
+static const char *ResolveLegacyTexturePath(const char *path, char *out, size_t out_size)
+{
+    static const char old_folder[] = "resources/";
+    static const char new_folder[] = "resources/textures/";
+    if (strncmp(path, old_folder, sizeof old_folder - 1) != 0 || strncmp(path, new_folder, sizeof new_folder - 1) == 0 ||
+        FS_FileExists(path))
+    {
+        return path;
+    }
+    snprintf(out, out_size, "%s%s", new_folder, path + sizeof old_folder - 1);
+    return FS_FileExists(out) ? out : path;
+}
 // Load-once accessor. Returns the existing id if `path` is already loaded, otherwise loads via
 // LoadTexture, stores a new record and returns its id. Returns INVALID_TEXTURE_ID (logged) on a
 // NULL/empty path or a load failure.
@@ -210,6 +227,8 @@ TextureId TextureRegistry_LoadOrGet(const char *path)
         TextureRegistry_Init();
     }
 
+    char resolved[TEXTURE_REGISTRY_PATH_MAX];
+    path = ResolveLegacyTexturePath(path, resolved, sizeof resolved);
     // Load-once: linear scan for a record whose path matches. Linear is correct and simple for the
     // handful of textures here, matching the catalogue's own linear access and avoiding a map.
     for (int i = 0; i < g_textures.count; i++)

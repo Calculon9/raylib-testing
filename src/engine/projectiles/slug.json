@@ -18,7 +18,7 @@
   "line_colour": "ink",
   "fill_colour": "teal",
   "sprite": {
-    "texture_path": "resources/smiley_0.png",
+    "texture_path": "resources/textures/smiley_0.png",
     "offset": [0.0, 0.0],
     "tint": [255, 255, 255, 255]
   }

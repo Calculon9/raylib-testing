@@ -1,6 +1,7 @@
 #include "entities/fluid_catalogue.h" // FluidCatalogue_Get / IndexFromName (the FLUID card's fluid by name)
 #include "entities/substance_catalogue.h" // SubstanceCatalogue_* (the preset pickers)
-#include "system/ui/dropdown.h"              // The shared dropdown list (the preset and fluid pickers)
+#include "system/ui/dropdown.h"              // The shared dropdown list (the pickers)
+#include "system/texture_catalogue.h"        // The texture pickers' list
 #include "system/ui/state_manager_system.h"
 #include "colour/colour.h" // Colour_ParseText / Colour_FormatText (LOOK and slot colour fields)
 #include "system/ui/panel_shared.h"            // Flag families, header block, field lock, selection helpers
@@ -231,11 +232,9 @@ typedef struct StateManagerUI
     // Sprite fields (SPRITE body of the COMP view); binding-owned (dynamic query/write)
     UIElement *sprite_size_tbox;        // Sprite size in world units (width, height)
     UIElement *sprite_offset_tbox;      // Offset of the sprite from the anchor (world units)
-    UIElement *sprite_texture_tbox;     // Texture path ("" = no texture: the polygon keeps drawing)
 
     // Textures section (TEXTURES body of the COMP view): one card per slot, shown while the textures component has that slot
     UIElement *textures_slot[TEXTURES_MAX_SLOTS];            // sm_tex_slot<i>: the slot's card
-    UIElement *textures_texture_tbox[TEXTURES_MAX_SLOTS];    // Texture path
     UIElement *textures_tile_size_tbox[TEXTURES_MAX_SLOTS];  // Tile size
     UIElement *textures_walls_tbox[TEXTURES_MAX_SLOTS];      // Specific walls ("0, 2-3")
     UIElement *textures_colour_tbox[TEXTURES_MAX_SLOTS];     // Flat colour of an untextured slot (empty = none)
@@ -2452,32 +2451,54 @@ static void StateManager_RegisterComponentSections(UIElement *root)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Catalogue pickers: a button that shows the current preset or fluid and opens the shared dropdown (system/ui/dropdown.h)
-// with the catalogue's names; picking one writes it through the card's own writer, so it is checked as a typed value
-// would be. The substance presets are re-read from their folder as the list opens (nothing holds an index into them);
-// the fluids are loaded once (a component holds an index into them), so a new fluid file needs a restart.
+// Catalogue pickers: a button that shows the current preset, fluid or texture and opens the shared dropdown
+// (system/ui/dropdown.h) with the catalogue's names; picking one writes it through the card's own writer, so it is checked as a typed value
+// would be. The substance presets and the textures are re-read from their folders as the list opens (nothing holds an
+// index into them: a component stores a path); the fluids are loaded once (a component holds an index into them), so a new
+// fluid file needs a restart.
 // ---------------------------------------------------------------------------------------------------------------
 typedef enum SmPicker
 {
-    SM_PICKER_SUBSTANCE, // The SUBSTANCE card's preset
-    SM_PICKER_MATTER,    // The Matter card's preset (for its active material)
-    SM_PICKER_FLUID,     // The FLUID card's fluid
-    SM_PICKER_COUNT
+    SM_PICKER_SUBSTANCE,      // The SUBSTANCE card's preset
+    SM_PICKER_MATTER,         // The Matter card's preset (for its active material)
+    SM_PICKER_FLUID,          // The FLUID card's fluid
+    SM_PICKER_SPRITE_TEXTURE, // The SPRITE card's texture
+    SM_PICKER_MATTER_TEXTURE, // The Matter card's look texture (for its active material)
+    SM_PICKER_SLOT_TEXTURE,   // The TEXTURES card's slot textures: this one and the next TEXTURES_MAX_SLOTS - 1
+    SM_PICKER_COUNT = SM_PICKER_SLOT_TEXTURE + TEXTURES_MAX_SLOTS
 } SmPicker;
+_Static_assert(TEXTURE_CATALOGUE_MAX <= DROPDOWN_MAX_ITEMS, "The texture list must fit the dropdown's item slots");
 static struct SmPickerState
 {
     UIElement *button;
-    const char *caption;                      // The button's text before the name
-    char shown[SUBSTANCE_NAME_MAX + 16];      // The text it shows now (rewritten only when it changes)
-} s_pickers[SM_PICKER_COUNT] = {{.caption = "Preset: "}, {.caption = "Preset: "}, {.caption = "Fluid: "}};
-// How many names the picker lists.
+    char shown[96]; // The text it shows now (rewritten only when it changes)
+} s_pickers[SM_PICKER_COUNT];
+// Whether the picker chooses a texture (its list is the texture catalogue and its value a path).
+static bool SmPicker_IsTexture(SmPicker picker)
+{
+    return picker >= SM_PICKER_SPRITE_TEXTURE;
+}
+// The button's text before the name.
+static const char *SmPicker_Caption(SmPicker picker)
+{
+    return SmPicker_IsTexture(picker) ? "Texture: " : (picker == SM_PICKER_FLUID ? "Fluid: " : "Preset: ");
+}
+// How many items the picker lists.
 static int SmPicker_Count(SmPicker picker)
 {
+    if (SmPicker_IsTexture(picker))
+    {
+        return TextureCatalogue_Count();
+    }
     return (picker == SM_PICKER_FLUID) ? FluidCatalogue_Count() : SubstanceCatalogue_Count();
 }
-// The name of item `index`, or "" when out of range.
-static const char *SmPicker_ItemName(SmPicker picker, int index)
+// The text of item `index`, or "" when out of range.
+static const char *SmPicker_ItemLabel(SmPicker picker, int index)
 {
+    if (SmPicker_IsTexture(picker))
+    {
+        return TextureCatalogue_Label(index);
+    }
     if (picker == SM_PICKER_FLUID)
     {
         const FluidType *fluid = FluidCatalogue_Get(index);
@@ -2486,7 +2507,17 @@ static const char *SmPicker_ItemName(SmPicker picker, int index)
     const SubstancePreset *preset = SubstanceCatalogue_Get(index);
     return preset ? preset->name : "";
 }
-// The name the selected body currently has for this picker, or NULL when it has no such component.
+// The value item `index` writes: its name, or for a texture its path ("" for none).
+static const char *SmPicker_ItemValue(SmPicker picker, int index)
+{
+    if (SmPicker_IsTexture(picker))
+    {
+        const char *path = TextureCatalogue_Path(index);
+        return path ? path : "";
+    }
+    return SmPicker_ItemLabel(picker, index);
+}
+// The value the selected body has for this picker (a name, or a texture path), or NULL when it has no such component.
 static const char *SmPicker_Current(SmPicker picker)
 {
     BindingValue value = {.type = BIND_NONE};
@@ -2500,50 +2531,65 @@ static const char *SmPicker_Current(SmPicker picker)
     case SM_PICKER_FLUID:
         value = StateManager_QueryFluidField(FLUID_FIELD_TYPE);
         break;
+    case SM_PICKER_SPRITE_TEXTURE:
+        value = StateManager_QuerySpriteField(SPRITE_FIELD_TEXTURE);
+        break;
+    case SM_PICKER_MATTER_TEXTURE:
+        return MatterFields_LookTexture();
     default:
+        value = StateManager_QueryTexturesField(TEXTURES_KEY(picker - SM_PICKER_SLOT_TEXTURE, TEXTURES_ITEM_TEXTURE));
         break;
     }
     return (value.type == BIND_STRING) ? value.as.s : NULL;
 }
-// Write the named item to the selected body, as the card's field would. False when it is refused.
-static bool SmPicker_Apply(SmPicker picker, const char *name)
+// Write the value to the selected body, as the card's field would. False when it is refused.
+static bool SmPicker_Apply(SmPicker picker, const char *value)
 {
-    const BindingValue value = {.type = BIND_STRING, .as.s = name};
+    const BindingValue text = {.type = BIND_STRING, .as.s = value};
     switch (picker)
     {
     case SM_PICKER_SUBSTANCE:
-        return StateManager_WriteSubstanceField(SUBSTANCE_FIELD_PRESET, value);
+        return StateManager_WriteSubstanceField(SUBSTANCE_FIELD_PRESET, text);
     case SM_PICKER_MATTER:
-        return MatterFields_ApplyPreset(name);
+        return MatterFields_ApplyPreset(value);
     case SM_PICKER_FLUID:
-        return StateManager_WriteFluidField(FLUID_FIELD_TYPE, value);
+        return StateManager_WriteFluidField(FLUID_FIELD_TYPE, text);
+    case SM_PICKER_SPRITE_TEXTURE:
+        return StateManager_WriteSpriteField(SPRITE_FIELD_TEXTURE, text);
+    case SM_PICKER_MATTER_TEXTURE:
+        return MatterFields_ApplyLookTexture(value);
     default:
-        return false;
+        return StateManager_WriteTexturesField(TEXTURES_KEY(picker - SM_PICKER_SLOT_TEXTURE, TEXTURES_ITEM_TEXTURE), text);
     }
 }
 // Dropdown callbacks: the item text, and a pick (`user` carries the picker).
 static const char *SmPicker_Label(int index, void *user)
 {
-    return SmPicker_ItemName((SmPicker)(intptr_t)user, index);
+    return SmPicker_ItemLabel((SmPicker)(intptr_t)user, index);
 }
 static void SmPicker_Pick(int index, void *user)
 {
     const SmPicker picker = (SmPicker)(intptr_t)user;
-    SmPicker_Apply(picker, SmPicker_ItemName(picker, index));
+    SmPicker_Apply(picker, SmPicker_ItemValue(picker, index));
 }
-// Open the picker's list under its button, the current name lit.
+// Open the picker's list under its button, the current value lit.
 static void SmPicker_Open(SmPicker picker)
 {
-    if (picker != SM_PICKER_FLUID)
+    // Read the folder again so a file added since the last open shows up (not the fluids: see above).
+    if (SmPicker_IsTexture(picker))
     {
-        SubstanceCatalogue_Refresh(); // Files added since the last open show up
+        TextureCatalogue_Refresh();
+    }
+    else if (picker != SM_PICKER_FLUID)
+    {
+        SubstanceCatalogue_Refresh();
     }
     const char *current = SmPicker_Current(picker);
     const int count = SmPicker_Count(picker);
     int selected = -1;
     for (int i = 0; current && i < count; i++)
     {
-        selected = !strcmp(SmPicker_ItemName(picker, i), current) ? i : selected;
+        selected = !strcmp(SmPicker_ItemValue(picker, i), current) ? i : selected;
     }
     Dropdown_Open(&(DropdownDesc){.anchor = s_pickers[picker].button,
                                   .host = state_manager_panel,
@@ -2553,38 +2599,28 @@ static void SmPicker_Open(SmPicker picker)
                                   .on_pick = SmPicker_Pick,
                                   .user = (void *)(intptr_t)picker});
 }
-static void HandleSubstancePresetClick(UIElement *button)
+// Every picker button opens its own list: the picker is in the button's user data.
+static void HandlePickerClick(UIElement *button)
 {
-    (void)button;
-    SmPicker_Open(SM_PICKER_SUBSTANCE);
+    SmPicker_Open((SmPicker)(intptr_t)button->interaction_user_data);
 }
-static void HandleMatterPresetClick(UIElement *button)
-{
-    (void)button;
-    SmPicker_Open(SM_PICKER_MATTER);
-}
-static void HandleFluidTypeClick(UIElement *button)
-{
-    (void)button;
-    SmPicker_Open(SM_PICKER_FLUID);
-}
-// Find the three picker buttons, wire their clicks and mark them as dropdowns.
+// Find the picker buttons, wire their clicks and mark them as dropdowns.
 static void StateManager_RegisterPickers(UIElement *root)
 {
-    static const struct
-    {
-        const char *id;
-        void (*click)(UIElement *);
-    } wiring[SM_PICKER_COUNT] = {{"sm_substance_preset", HandleSubstancePresetClick},
-                                 {"sm_matter_preset", HandleMatterPresetClick},
-                                 {"sm_fluid_type", HandleFluidTypeClick}};
+    TextureCatalogue_Refresh(); // So a stored texture path reads as its file's name before any list is opened
     for (int i = 0; i < SM_PICKER_COUNT; i++)
     {
-        s_pickers[i].button = StateManager_Find(root, wiring[i].id);
+        static const char *const ids[] = {"sm_substance_preset", "sm_matter_preset", "sm_fluid_type", "sm_sprite_texture",
+                                          "sm_matter_look_texture"};
+        char slot_id[32];
+        const char *id = (i < SM_PICKER_SLOT_TEXTURE) ? ids[i] : slot_id;
+        snprintf(slot_id, sizeof slot_id, "sm_tex_slot%d_texture", i - SM_PICKER_SLOT_TEXTURE);
+        s_pickers[i].button = StateManager_Find(root, id);
         s_pickers[i].shown[0] = '\0'; // Its text is written on the next refresh
         if (s_pickers[i].button)
         {
-            s_pickers[i].button->on_click = wiring[i].click;
+            s_pickers[i].button->on_click = HandlePickerClick;
+            s_pickers[i].button->interaction_user_data = (void *)(intptr_t)i;
             Dropdown_MarkButton(s_pickers[i].button);
         }
     }
@@ -2594,9 +2630,10 @@ static void StateManager_RefreshPickers(void)
 {
     for (int i = 0; i < SM_PICKER_COUNT; i++)
     {
-        const char *name = SmPicker_Current((SmPicker)i);
+        const char *value = SmPicker_Current((SmPicker)i);
+        const char *name = !value ? UI_NO_VALUE_TEXT : (SmPicker_IsTexture((SmPicker)i) ? TextureCatalogue_LabelForPath(value) : value);
         char text[sizeof s_pickers[i].shown];
-        snprintf(text, sizeof text, "%s%s", s_pickers[i].caption, name ? name : UI_NO_VALUE_TEXT);
+        snprintf(text, sizeof text, "%s%s", SmPicker_Caption((SmPicker)i), name);
         if (s_pickers[i].button && strcmp(text, s_pickers[i].shown) != 0)
         {
             PanelShared_SetButtonText(s_pickers[i].button, text);
@@ -2729,7 +2766,6 @@ static void StateManager_RegisterElements(UIElement *root)
     static const PanelFieldRow s_sprite_fields[] = {
         {&s_sm_ui.sprite_size_tbox, "sm_sprite_size", BIND_VECTOR2D, 2, SPRITE_FIELD_SIZE},
         {&s_sm_ui.sprite_offset_tbox, "sm_sprite_offset", BIND_VECTOR2D, 2, SPRITE_FIELD_OFFSET},
-        {&s_sm_ui.sprite_texture_tbox, "sm_sprite_texture", BIND_STRING, 0, SPRITE_FIELD_TEXTURE},
     };
     PanelShared_BindDynamicFields(root, "StateManager", s_sprite_fields, ARRAY_COUNT(s_sprite_fields),
                                   StateManager_QuerySpriteField, StateManager_WriteSpriteField);
@@ -2748,13 +2784,12 @@ static void StateManager_RegisterElements(UIElement *root)
             int precision;
             int item;
         } s_fields[] = {
-            {"texture", BIND_STRING, 0, TEXTURES_ITEM_TEXTURE},
             {"tile_size", BIND_FLOAT, 2, TEXTURES_ITEM_TILE_SIZE},
             {"walls", BIND_STRING, 0, TEXTURES_ITEM_WALLS},
             {"colour", BIND_STRING, 0, TEXTURES_ITEM_COLOUR},
             {"tint", BIND_STRING, 0, TEXTURES_ITEM_TINT},
         };
-        UIElement **field_slots[] = {&s_sm_ui.textures_texture_tbox[slot], &s_sm_ui.textures_tile_size_tbox[slot],
+        UIElement **field_slots[] = {&s_sm_ui.textures_tile_size_tbox[slot],
                                      &s_sm_ui.textures_walls_tbox[slot], &s_sm_ui.textures_colour_tbox[slot],
                                      &s_sm_ui.textures_tint_tbox[slot]};
         for (size_t f = 0; f < ARRAY_COUNT(s_fields); f++)
@@ -3228,10 +3263,8 @@ static void RefreshPhysView(Body2d *object)
         }
         WriteTextboxText(s_sm_ui.sprite_size_tbox, UI_NO_VALUE_TEXT);
         WriteTextboxText(s_sm_ui.sprite_offset_tbox, UI_NO_VALUE_TEXT);
-        WriteTextboxText(s_sm_ui.sprite_texture_tbox, UI_NO_VALUE_TEXT);
         for (int slot = 0; slot < TEXTURES_MAX_SLOTS; slot++)
         {
-            WriteTextboxText(s_sm_ui.textures_texture_tbox[slot], UI_NO_VALUE_TEXT);
             WriteTextboxText(s_sm_ui.textures_tile_size_tbox[slot], UI_NO_VALUE_TEXT);
             WriteTextboxText(s_sm_ui.textures_walls_tbox[slot], UI_NO_VALUE_TEXT);
             WriteTextboxText(s_sm_ui.textures_colour_tbox[slot], UI_NO_VALUE_TEXT);
@@ -3598,9 +3631,7 @@ static void StateManager_ApplyLayout(void)
         s_sm_ui.fluid_pressure_tbox, s_sm_ui.fluid_burst_tbox, s_sm_ui.fluid_pipe_to_tbox, s_sm_ui.fluid_pipe_area_tbox,
         s_sm_ui.fluid_valve_tbox,
         s_sm_ui.substance_tbox[0], s_sm_ui.substance_tbox[1], s_sm_ui.substance_tbox[2], s_sm_ui.substance_tbox[3], s_sm_ui.substance_tbox[4], s_sm_ui.substance_tbox[5], s_sm_ui.substance_tbox[6], s_sm_ui.substance_tbox[7],
-        s_sm_ui.sprite_size_tbox, s_sm_ui.sprite_offset_tbox, s_sm_ui.sprite_texture_tbox,
-        s_sm_ui.textures_texture_tbox[0], s_sm_ui.textures_texture_tbox[1], s_sm_ui.textures_texture_tbox[2],
-        s_sm_ui.textures_texture_tbox[3], s_sm_ui.textures_tile_size_tbox[0], s_sm_ui.textures_tile_size_tbox[1],
+        s_sm_ui.sprite_size_tbox, s_sm_ui.sprite_offset_tbox, s_sm_ui.textures_tile_size_tbox[0], s_sm_ui.textures_tile_size_tbox[1],
         s_sm_ui.textures_tile_size_tbox[2], s_sm_ui.textures_tile_size_tbox[3], s_sm_ui.textures_walls_tbox[0],
         s_sm_ui.textures_walls_tbox[1], s_sm_ui.textures_walls_tbox[2], s_sm_ui.textures_walls_tbox[3],
         s_sm_ui.textures_colour_tbox[0], s_sm_ui.textures_colour_tbox[1], s_sm_ui.textures_colour_tbox[2],

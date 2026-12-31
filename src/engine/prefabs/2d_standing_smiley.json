@@ -6,7 +6,7 @@
   "preset": "standard",
   "components": {
     "sprite": {
-      "texture_path": "resources/smiley_0.png",
+      "texture_path": "resources/textures/smiley_0.png",
       "size": [1, 1.5],
       "offset": [0.0, 0.0],
       "tint": [255, 255, 255, 255],

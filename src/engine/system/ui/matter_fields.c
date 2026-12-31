@@ -251,6 +251,20 @@ const char *MatterFields_PresetName(void)
     const char *name = SubstanceCatalogue_NameOf(&matter->palette.entries[ActiveIn(&matter->palette) - 1]);
     return name ? name : SUBSTANCE_CUSTOM_NAME;
 }
+static bool MatterFields_Write(int key, BindingValue value); // Defined below
+// The active material's look texture as stored ("" for none, "@cell:edge" and so on), or NULL without a selected matter
+// object. Borrowed: valid until the next call.
+const char *MatterFields_LookTexture(void)
+{
+    const BindingValue value = MatterFields_Query(MATTER_FIELD_LOOK_TEXTURE);
+    return (value.type == BIND_STRING) ? value.as.s : NULL;
+}
+// Set the active material's look texture to `path` ("" for none), as one undo step. False (nothing changed) when the
+// texture cannot be loaded or there is no matter object.
+bool MatterFields_ApplyLookTexture(const char *path)
+{
+    return MatterFields_Write(MATTER_FIELD_LOOK_TEXTURE, (BindingValue){.type = BIND_STRING, .as.s = path});
+}
 // Copy the preset called `name` over the active material's substance and rebuild the body (the density sets the mass),
 // as one undo step. False (nothing changed) for an unknown name or no matter object.
 bool MatterFields_ApplyPreset(const char *name)
@@ -381,7 +395,6 @@ UIBinding MatterFields_ResolveBinding(const char *binding_string)
         {"sm.matter.new_cell_size", MATTER_FIELD_NEW_CELL_SIZE, BIND_FLOAT},
         {"sm.matter.material", MATTER_FIELD_MATERIAL, BIND_STRING},
         {"sm.matter.material_cells", MATTER_FIELD_MATERIAL_CELLS, BIND_STRING},
-        {"sm.matter.look_texture", MATTER_FIELD_LOOK_TEXTURE, BIND_STRING},
         {"sm.matter.look_colour", MATTER_FIELD_LOOK_COLOUR, BIND_STRING},
         {"sm.matter.look_variety", MATTER_FIELD_LOOK_VARIETY, BIND_FLOAT},
         {"sm.matter.grip", MATTER_FIELD_GRIP, BIND_FLOAT},

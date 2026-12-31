@@ -2,5 +2,5 @@
     "schema_version": 1,
     "name": "smiley",
     "fill_colour": [128, 128, 128, 255],
-    "texture_path": "resources/smiley.png"
+    "texture_path": "resources/textures/smiley.png"
 }

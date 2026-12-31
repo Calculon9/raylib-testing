@@ -35,6 +35,12 @@ const char *MatterFields_PresetName(void);
 // Copy the named preset over the active material's substance (the body is rebuilt: the density sets the mass), as one
 // undo step. False (nothing changed) for an unknown name or no matter object.
 bool MatterFields_ApplyPreset(const char *name);
+// The active material's look texture as stored ("" for none, "@cell:edge" and so on), or NULL without a selected matter
+// object. Borrowed: valid until the next call. For the card's texture dropdown.
+const char *MatterFields_LookTexture(void);
+// Set the active material's look texture ("" for none), as one undo step. False (nothing changed) when the texture cannot
+// be loaded or there is no matter object.
+bool MatterFields_ApplyLookTexture(const char *path);
 // MATERIALS. The card has an ACTIVE material (panel state: the one MATTER PAINT paints and the substance fields edit),
 // read clamped to the object's palette, and buttons to step it, add a material, remove the active one and fill the
 // whole object with it.
