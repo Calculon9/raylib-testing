@@ -517,6 +517,48 @@ void MatterBody3d_RebuildPending(struct World3d *world)
     }
 }
 
+// A matter body whose cells are all gone keeps the pieces it has of its own: it becomes an ordinary body of them, weighing
+// what they weighed (each the density of the palette material it named; a static body stays static). The matter component
+// and its grid go. False (nothing changed) when it has no pieces of its own, or they cannot be made a body.
+bool MatterBody3d_KeepOwnPieces(Body3d *body)
+{
+    const MatterComponent *matter = EntityRegistry_GetMatter(body->id);
+    if (!matter || Body3d_PieceCountWithRole(body, PIECE_ROLE_ORDINARY) == 0)
+    {
+        return false;
+    }
+    Body3dParams params = Body3d_ParamsOf(body);
+    Body3dMass total = {0};
+    int kept = 0;
+    for (int p = 0; p < body->piece_count; p++)
+    {
+        if (body->pieces[p].role == PIECE_ROLE_MATTER_HULL)
+        {
+            continue;
+        }
+        Body3dMass part;
+        if (!Body3d_PieceMass(&body->pieces[p], MatterPalette_Substance(&matter->palette, body->pieces[p].material)->density,
+                              &part))
+        {
+            return false;
+        }
+        total = Body3dMass_Add(&total, &part);
+        params.pieces[kept++] = body->pieces[p];
+    }
+    params.piece_count = kept;
+    params.has_mass_properties = false; // The pieces' own volumes give the centre and the inertia
+    params.mass = (params.mass > 0.0f) ? total.mass : 0.0f;
+    Body3d made;
+    if (!Body3d_MakeInPlace(&params, &made))
+    {
+        return false;
+    }
+    made.id = body->id;
+    MatterBreak_DropMatter(body->id); // The matter is read above; its grid has one owner
+    World3d_ApplyAttachedComponents(&made);
+    *body = made;
+    return true;
+}
 int MatterBody3d_RemoveInRadius(struct World3d *world, EntityId id, Vector3d centre, float radius, Vector3d outward, float kick,
                               float severity)
 {
@@ -562,7 +604,11 @@ int MatterBody3d_RemoveInRadius(struct World3d *world, EntityId id, Vector3d cen
     // when nothing is left.
     if (grid->solid_count <= 0)
     {
-        World3d_RemoveBody(id);
+        Body3d *left = World3d_GetBody(id, NULL);
+        if (!left || !MatterBody3d_KeepOwnPieces(left))
+        {
+            World3d_RemoveBody(id);
+        }
     }
     else
     {

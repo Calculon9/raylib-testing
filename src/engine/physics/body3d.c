@@ -289,6 +289,15 @@ static bool MakeBody(const Body3dParams *params, Body3d *out, Vector3d *out_cent
     return true;
 }
 
+int Body3d_PieceCountWithRole(const Body3d *body, PieceRole role)
+{
+    int count = 0;
+    for (int p = 0; body && p < body->piece_count; p++)
+    {
+        count += (body->pieces[p].role == role) ? 1 : 0;
+    }
+    return count;
+}
 bool Body3d_PieceMass(const Body3dPiece *piece, float density, Body3dMass *out)
 {
     Body3dPiece prepared;

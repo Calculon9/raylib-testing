@@ -52,6 +52,11 @@ struct World3d;
 // colours, the flags and the velocities; the body is woken. False (the body unchanged) for a body with no matter
 // component, no matter, or a collider that cannot be made.
 bool MatterBody3d_Rebuild(Body3d *body);
+// A matter body whose cells are all gone keeps the pieces it has of its own: it becomes an ordinary body of them, weighing
+// what they weighed (each the density of the palette material it named; a static body stays static), and its matter
+// component and grid go. False (nothing changed) when it has no pieces of its own or they cannot be made a body: it is
+// then removed. A break that takes every cell calls it (MatterBody3d_RemoveInRadius).
+bool MatterBody3d_KeepOwnPieces(Body3d *body);
 // Pieces to Matter: give the body `id` a MatterComponent whose cells are those of its pieces at `cell_size` (a cell
 // holds matter when its centre is inside any piece), and rebuild it. The substance starts as the default with its
 // density set so the body's mass is unchanged (a body of mass 0 keeps the default density and stays static). A MESH

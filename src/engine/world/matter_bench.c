@@ -1277,6 +1277,72 @@ static void CheckCompositeMass(void)
     World3d_Destroy(&host);
     MatterGrid_Release(grid_id);
 }
+// Correctness check of what a break that takes every cell leaves of a body of matter cells and a piece of its own (a cube
+// of 4 x 4 x 4 cells of 0.1 and a box of half size 0.1, 0.5 along x): with half the cells gone it is rebuilt a matter body of
+// the cells left and the box (hull marked, box ordinary, their mass); with every cell gone MatterBody3d_KeepOwnPieces makes
+// it an ordinary body of the box alone (no matter component, one ordinary piece, the box's mass); and a matter body with no
+// piece of its own has nothing to keep (false, still matter). Logs ok or FAILED.
+static void CheckCompositeBreak(void)
+{
+    static World3d host;
+    const MatterGridId mixed_id = MatterGrid_Create(4, 4, 4, 0.1f, (Vector3d){0.0f, 0.0f, 0.0f});
+    const MatterGridId pure_id = MatterGrid_Create(4, 4, 4, 0.1f, (Vector3d){0.0f, 0.0f, 0.0f});
+    MatterGrid *mixed = MatterGrid_Get(mixed_id);
+    MatterGrid *pure = MatterGrid_Get(pure_id);
+    if (!mixed || !pure || !MakeHostWorld(&host))
+    {
+        BenchPrint("MATTER BENCH: composite break check: no memory\n");
+        MatterGrid_Release(mixed_id);
+        MatterGrid_Release(pure_id);
+        return;
+    }
+    for (int i = 0; i < 64; i++)
+    {
+        MatterGrid_Set(mixed, i % 4, (i / 4) % 4, i / 16, true);
+        MatterGrid_Set(pure, i % 4, (i / 4) % 4, i / 16, true);
+    }
+    const Body3dPiece own = {.shape = BODY3D_SHAPE_BOX, .half_extents = {0.1f, 0.1f, 0.1f}, .offset = {0.5f, 0.0f, 0.0f},
+                             .orientation = IDENTITY_QUATERNION};
+    const bool built = AddMatterBody(&host, mixed_id, (Vector3d){5.0f, 5.0f, 3.0f}, IDENTITY_QUATERNION, 1.0f) &&
+                       AddOwnPiece(&host, 0, &own) &&
+                       AddMatterBody(&host, pure_id, (Vector3d){8.0f, 5.0f, 3.0f}, IDENTITY_QUATERNION, 1.0f);
+    Body3d *bodies = (Body3d *)host.bodies.items;
+    bool partial_ok = false, whole_ok = false, pure_ok = false;
+    float partial_mass = 0.0f, whole_mass = 0.0f;
+    if (built)
+    {
+        // Half the cells go (the layers at x 2 and 3): rebuilt, it is still matter and a box.
+        for (int i = 0; i < 64; i++)
+        {
+            MatterGrid_Set(mixed, i % 4, (i / 4) % 4, i / 16, (i % 4) < 2);
+        }
+        partial_ok = MatterBody3d_Rebuild(&bodies[0]);
+        partial_mass = bodies[0].mass;
+        partial_ok = partial_ok && bodies[0].piece_count == 2 &&
+                     Body3d_PieceCountWithRole(&bodies[0], PIECE_ROLE_MATTER_HULL) == 1 &&
+                     Body3d_PieceCountWithRole(&bodies[0], PIECE_ROLE_ORDINARY) == 1 &&
+                     fabsf(partial_mass - (0.032f + 0.008f)) < 2e-4f;
+        // A matter body with nothing of its own has nothing to keep.
+        pure_ok = !MatterBody3d_KeepOwnPieces(&bodies[1]) && Matter_IsMatter(bodies[1].id);
+        // Every cell goes: the box alone stays, as an ordinary body weighing what it did.
+        const EntityId id = bodies[0].id;
+        for (int i = 0; i < 64; i++)
+        {
+            MatterGrid_Set(mixed, i % 4, (i / 4) % 4, i / 16, false);
+        }
+        const bool kept = MatterBody3d_KeepOwnPieces(&bodies[0]);
+        whole_mass = bodies[0].mass;
+        whole_ok = kept && !Matter_IsMatter(id) && bodies[0].piece_count == 1 &&
+                   bodies[0].pieces[0].role == PIECE_ROLE_ORDINARY && bodies[0].pieces[0].shape == BODY3D_SHAPE_BOX &&
+                   fabsf(whole_mass - 0.008f) < 2e-4f && fabsf((bodies[0].inv_mass * whole_mass) - 1.0f) < 1e-4f;
+    }
+    const bool ok = built && partial_ok && whole_ok && pure_ok;
+    BenchPrint("MATTER BENCH: composite break check: %s (half the cells gone: matter with its box, %.4f %d; every cell gone: "
+               "the box alone, %.4f %d; a pure matter body keeps nothing %d)\n",
+               ok ? "ok" : "FAILED", partial_mass, partial_ok, whole_mass, whole_ok, pure_ok);
+    World3d_Destroy(&host);
+    MatterGrid_Release(pure_id);
+}
 // Correctness check of the SUBSTANCE component (entities/substance.h) next to matter: it attaches to a body; an invalid
 // substance is refused; it and MATTER refuse each other (a matter body's palette holds its substances); a conversion seeds
 // material 1 from it, keeping the mass's density; and a grid's dominant material is the one most cells hold. Logs ok or FAILED.
@@ -1746,6 +1812,7 @@ bool MatterBench_RunIfRequested(void)
     CheckPieceRole();
     CheckCompositeCollision();
     CheckCompositeMass();
+    CheckCompositeBreak();
     CheckCellCollision2d();
     CheckPieceRole2d();
     TimePile(true);

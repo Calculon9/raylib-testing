@@ -540,7 +540,11 @@ void FluidSystem_UpdateWorld3d(World3d *world, float dt)
         FluidComponent *fluid = (body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetFluid(body->id) : NULL;
         const FluidType *type = fluid ? FluidCatalogue_Get(fluid->fluid_type) : NULL;
         const MatterComponent *matter = type ? EntityRegistry_GetMatter(body->id) : NULL;
-        const MatterGrid *grid = matter ? MatterGrid_Get(matter->grid) : NULL;
+        // A body that has pieces of its own beside its cells is not a container: its interior is found by flooding the
+        // cells alone, which its pieces could close or cut.
+        const MatterGrid *grid = (matter && Body3d_PieceCountWithRole(body, PIECE_ROLE_ORDINARY) == 0)
+                                     ? MatterGrid_Get(matter->grid)
+                                     : NULL;
         if (type && dt > 0.0f)
         {
             // Heat in and out (a reacting fluid warms it), then a matter container past its burst pressure bursts

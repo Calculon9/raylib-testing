@@ -272,6 +272,8 @@ bool Body3d_Make(const Body3dParams *params, Body3d *out);
 // For edits that reshape a body in place (a dragged footprint corner, an added piece, a fitted mesh).
 bool Body3d_MakeInPlace(const Body3dParams *params, Body3d *out);
 
+// How many of the body's pieces have `role` (a matter body's own pieces are the ORDINARY ones).
+int Body3d_PieceCountWithRole(const Body3d *body, PieceRole role);
 // Piece `index` of the body placed in the world (Body3dPiecePose): at its placement while the body is `placed`, else
 // at rest. The index must be below piece_count.
 Body3dPiecePose Body3d_PiecePose(const Body3d *body, int index);
