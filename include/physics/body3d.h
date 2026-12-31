@@ -125,6 +125,14 @@ int Body3dConvex_Count(void);
 // Free every solid (shutdown). Idempotent.
 void Body3dConvex_Shutdown(void);
 
+// What a piece is for. An ORDINARY piece belongs to the body: it is saved, edited by hand and kept through a rebuild. The
+// MATTER_HULL piece is the convex hull a matter body derives from its cells (MatterGrid_HullPiece): matter owns it, it is
+// rewritten on every rebuild, never saved and not edited by hand. Zero is ordinary, so a piece made without a role is one.
+typedef enum Body3dPieceRole
+{
+    BODY3D_PIECE_ORDINARY = 0,
+    BODY3D_PIECE_MATTER_HULL
+} Body3dPieceRole;
 // One piece of a body's collision shape, in the body's axes.
 typedef struct Body3dPiece
 {
@@ -143,6 +151,7 @@ typedef struct Body3dPiece
     // animation system places it each frame through Body3d.placements. The body module only carries the link.
     bool follows_segment;
     int segment;
+    Body3dPieceRole role; // What the piece is for (see above); ORDINARY unless matter derived it
 } Body3dPiece;
 
 // Where a piece is in its body's axes for this frame when that differs from its rest place (an animated piece).

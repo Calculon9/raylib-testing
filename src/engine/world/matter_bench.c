@@ -1030,6 +1030,70 @@ static void CheckVolumeBreak(void)
     World3d_Destroy(&host);
 }
 
+// Correctness check of piece roles (physics/body3d.h): the hull a matter body derives is marked MATTER_HULL and stays a
+// CONVEX piece, so the convex collector (World3d_CollectConvexSolids, which marks every CONVEX piece) keeps its solid
+// across a break and rebuild; a plain body's piece is ordinary; and pieces baked from cells are ordinary too. Logs ok or
+// FAILED.
+static void CheckPieceRole(void)
+{
+    static World3d host;
+    const MatterGridId grid_id = MatterGrid_Create(6, 6, 6, 0.1f, (Vector3d){0.0f, 0.0f, 0.0f});
+    MatterGrid *grid = MatterGrid_Get(grid_id);
+    if (!grid || !MakeHostWorld(&host))
+    {
+        BenchPrint("MATTER BENCH: piece role check: no memory\n");
+        MatterGrid_Release(grid_id);
+        return;
+    }
+    for (int i = 0; i < 6 * 6 * 6; i++)
+    {
+        MatterGrid_Set(grid, i % 6, (i / 6) % 6, i / 36, true);
+    }
+    const bool added = AddMatterBody(&host, grid_id, (Vector3d){5.0f, 5.0f, 2.0f}, IDENTITY_QUATERNION, 1.0f);
+    AddPlainBody(&host, BODY3D_SHAPE_BOX, (Vector3d){0.1f, 0.1f, 0.1f}, (Vector3d){7.0f, 5.0f, 2.0f});
+    Body3d *bodies = (Body3d *)host.bodies.items;
+    const bool two = added && host.bodies.count == 2;
+    const bool derived = two && bodies[0].piece_count == 1 && bodies[0].pieces[0].shape == BODY3D_SHAPE_CONVEX &&
+                         bodies[0].pieces[0].role == BODY3D_PIECE_MATTER_HULL;
+    const bool plain = two && bodies[1].pieces[0].role == BODY3D_PIECE_ORDINARY;
+    // A break (a corner cell gone) and a rebuild: the hull is derived again and is still the marked convex piece.
+    MatterGrid_Set(grid, 0, 0, 0, false);
+    const bool rebuilt = two && MatterBody3d_Rebuild(&bodies[0]);
+    const bool kept = rebuilt && bodies[0].pieces[0].shape == BODY3D_SHAPE_CONVEX &&
+                      bodies[0].pieces[0].role == BODY3D_PIECE_MATTER_HULL;
+    // The collector marks every CONVEX piece of every body, then frees the rest: the hull must still be there.
+    bool survives = false;
+    if (kept)
+    {
+        Body3dConvex_BeginCollect();
+        for (int i = 0; i < host.bodies.count; i++)
+        {
+            for (int p = 0; p < bodies[i].piece_count; p++)
+            {
+                if (bodies[i].pieces[p].shape == BODY3D_SHAPE_CONVEX)
+                {
+                    Body3dConvex_Mark(bodies[i].pieces[p].convex);
+                }
+            }
+        }
+        Body3dConvex_EndCollect();
+        survives = Body3dConvex_Get(bodies[0].pieces[0].convex) != NULL;
+    }
+    // Pieces baked from the cells belong to the body: ordinary.
+    Body3dPiece baked[BODY3D_MAX_PIECES];
+    const int baked_count = MatterGrid_BakePieces(grid, baked);
+    bool baked_ordinary = baked_count > 0;
+    for (int i = 0; i < baked_count; i++)
+    {
+        baked_ordinary = baked_ordinary && baked[i].role == BODY3D_PIECE_ORDINARY;
+    }
+    const bool ok = derived && plain && kept && survives && baked_ordinary;
+    BenchPrint("MATTER BENCH: piece role check: %s (hull marked %d; plain ordinary %d; kept by rebuild %d; survives "
+               "collection %d; baked ordinary %d)\n",
+               ok ? "ok" : "FAILED", derived, plain, kept, survives, baked_ordinary);
+    World3d_Destroy(&host);
+    MatterGrid_Release(grid_id);
+}
 // Correctness check of the SUBSTANCE component (entities/substance.h) next to matter: it attaches to a body; an invalid
 // substance is refused; it and MATTER refuse each other (a matter body's palette holds its substances); a conversion seeds
 // material 1 from it, keeping the mass's density; and a grid's dominant material is the one most cells hold. Logs ok or FAILED.
@@ -1464,6 +1528,7 @@ bool MatterBench_RunIfRequested(void)
     CheckBuoyancy();
     CheckVolumeBreak();
     CheckSubstanceComponent();
+    CheckPieceRole();
     CheckCellCollision2d();
     TimePile(true);
     TimePile(false);

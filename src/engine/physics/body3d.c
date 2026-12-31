@@ -38,7 +38,8 @@ static bool PreparePiece(const Body3dPiece *in, Body3dPiece *out, float *out_vol
     // The segment link is carried as it is (the mesh animation system reads it; an index past the mesh's segments is
     // simply not followed).
     *out = (Body3dPiece){.shape = in->shape, .offset = in->offset, .orientation = Quaternion_Normalize(in->orientation),
-                         .follows_segment = in->follows_segment, .segment = in->follows_segment ? in->segment : 0};
+                         .follows_segment = in->follows_segment, .segment = in->follows_segment ? in->segment : 0,
+                         .role = in->role}; // The role is carried as it is (it says who owns the piece)
     switch (in->shape)
     {
     case BODY3D_SHAPE_SPHERE:

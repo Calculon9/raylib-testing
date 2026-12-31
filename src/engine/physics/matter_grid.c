@@ -1317,7 +1317,12 @@ int MatterGrid_FitBoxes(const MatterGrid *grid, MatterBox *out, int capacity)
 }
 bool MatterGrid_HullPiece(const MatterGrid *grid, Body3dPiece *out_piece)
 {
-    return grid && grid->solid_count > 0 && HullPiece(grid, out_piece);
+    if (!grid || grid->solid_count <= 0 || !HullPiece(grid, out_piece))
+    {
+        return false;
+    }
+    out_piece->role = BODY3D_PIECE_MATTER_HULL; // The derived collider: matter rewrites it, nothing else owns it
+    return true;
 }
 bool MatterGrid_HullStillHolds(const MatterGrid *grid)
 {
@@ -1356,8 +1361,13 @@ int MatterGrid_BakePieces(const MatterGrid *grid, Body3dPiece out_pieces[BODY3D_
     {
         return box_count;
     }
-    // Too ragged for boxes: the one convex piece.
-    return HullPiece(grid, &out_pieces[0]) ? 1 : 0;
+    // Too ragged for boxes: the one convex piece. Baked, it is an ordinary piece of the body from now on.
+    if (!HullPiece(grid, &out_pieces[0]))
+    {
+        return 0;
+    }
+    out_pieces[0].role = BODY3D_PIECE_ORDINARY;
+    return 1;
 }
 
 bool MatterGrid_RayCast(const MatterGrid *grid, Vector3d origin, Vector3d direction, float max_t, float *out_t)

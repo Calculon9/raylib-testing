@@ -75,6 +75,8 @@ Do it after decision 2; skip it if rigid pieces name a palette index as recommen
 
 ### 3. Piece role in 3D
 
+Status: 3a done (`Body3dPiece.role`, set by `MatterGrid_HullPiece`, carried by `PreparePiece`; bench `piece role check`). 3b not started.
+
 3a: the role flag, `RemakeFromCells` sets it on the hull. Add a test that forces a convex collect between a break and a step
 (the hull must survive). 3b: rebuild keeps unflagged pieces; the incremental path (`piece_count == 1 && pieces[0]` is CONVEX,
 `matter_body3d.c:34`) tests the flag and index instead; `Body3d_ParamsOf`, `MatterBody3d_Convert` (`Body3d_LocalBounds` over
