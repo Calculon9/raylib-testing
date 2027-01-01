@@ -45,7 +45,7 @@ borrowed pointers into them, valid until shutdown (the arrays never move once lo
 
 #include "common/common.h"           // ColourRgba
 #include "math/cvectors3d.h"         // Vector3d, Quaternion3d
-#include "system/texture_registry.h" // TextureId, TEXTURE_REGISTRY_PATH_MAX
+#include "resources/texture_registry.h" // TextureId, TEXTURE_REGISTRY_PATH_MAX
 
 // Opaque handle into the mesh registry: a dense 1-based index, as TextureId (meshes are never released mid-session).
 typedef uint32_t MeshId;

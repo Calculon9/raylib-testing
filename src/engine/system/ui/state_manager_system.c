@@ -1,7 +1,7 @@
 #include "entities/fluid_catalogue.h" // FluidCatalogue_Get / IndexFromName (the FLUID card's fluid by name)
 #include "entities/substance_catalogue.h" // SubstanceCatalogue_* (the preset pickers)
 #include "system/ui/dropdown.h"              // The shared dropdown list (the pickers)
-#include "system/texture_catalogue.h"        // The texture pickers' list
+#include "resources/texture_catalogue.h"        // The texture pickers' list
 #include "system/ui/state_manager_system.h"
 #include "colour/colour.h" // Colour_ParseText / Colour_FormatText (LOOK and slot colour fields)
 #include "system/ui/panel_shared.h"            // Flag families, header block, field lock, selection helpers

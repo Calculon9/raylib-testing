@@ -25,7 +25,7 @@ into (the screen, or a post-process layer), whose 2D pixel transform the backend
 #include "common/common.h"     // ColourRgba
 #include "entities/light.h"    // SceneLight
 #include "math/cvectors3d.h"   // Matrix4x4, Vector3d
-#include "system/texture_registry.h" // TextureId
+#include "resources/texture_registry.h" // TextureId
 
 // One vertex: a world-local position (z up), the outward normal of its surface, its colour (the tint when textured) and
 // its texture coordinate (unused without a texture).

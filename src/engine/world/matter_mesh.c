@@ -9,7 +9,7 @@
 #include "world/matter_mesh.h"
 #include <string.h>
 #include "system/gfx3d.h"
-#include "system/texture_registry.h"
+#include "resources/texture_registry.h"
 #include "world/mesh_cache.h"
 const int kMatterCornerU[4] = {0, 1, 1, 0};
 const int kMatterCornerV[4] = {0, 0, 1, 1};

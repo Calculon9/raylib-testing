@@ -11,7 +11,7 @@ MATTER FIELDS MODULE (implementation)
 #include "entities/entity_registry.h" // EntityRegistry_GetMatter
 #include "physics/matter_grid.h"     // MatterGrid_Get, MATTER_*_CELL_SIZE
 #include "colour/colour.h"           // Colour_ParseText / Colour_FormatText (a look's colour)
-#include "system/texture_registry.h" // A look's texture
+#include "resources/texture_registry.h" // A look's texture
 #include "system/ui/body3d_fields.h" // Body3dFields_SelectedBody
 #include "entities/substance_catalogue.h" // SubstanceCatalogue_Find / NameOf (the preset field)
 #include "world/matter_body3d.h"       // MatterBody3d_Rebuild / Convert / BakeToPieces / SetCellSize (a 3D body)

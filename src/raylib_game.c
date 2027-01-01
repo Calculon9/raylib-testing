@@ -20,7 +20,7 @@
 #include "system/viewport_system.h"
 #include "entities/entity_catalogue.h"
 #include "combat/projectile.h" // Projectile_InitTemplates
-#include "system/texture_registry.h" // TextureRegistry_Init
+#include "resources/texture_registry.h" // TextureRegistry_Init
 #include "system/ui/world_manager_system.h"
 #include "system/debug_overlay_system.h"
 #include "editor/geometry_editor.h"

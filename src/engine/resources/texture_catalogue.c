@@ -6,7 +6,7 @@ A fixed array of entries (a path and a label each), rebuilt by TextureCatalogue_
 image files in TEXTURE_FOLDER. See the header.
 *
 **********************************************************************************************/
-#include "system/texture_catalogue.h"
+#include "resources/texture_catalogue.h"
 #include <stdio.h>  // snprintf
 #include <stdlib.h> // qsort
 #include <string.h>

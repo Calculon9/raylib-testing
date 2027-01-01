@@ -20,7 +20,7 @@ of the public API: include persistence/scene_io.h from other modules instead.
 #include "persistence/scene_io.h"
 #include "persistence/scene_json.h"
 #include "physics/body2d.h"
-#include "system/texture_registry.h"
+#include "resources/texture_registry.h"
 #include "world/universe.h"
 
 //----------------------------------------------------------------------------------

@@ -6,7 +6,7 @@
 #include "entities/entity_id.h"       // EntityId (Matter_IsMatter, Matter_GridOf)
 #include "physics/matter_grid.h"      // MatterGridId, MATTER_GRID_MAX_MATERIAL
 #include "entities/substance.h"       // Substance
-#include "system/texture_registry.h" // TextureId (a look's texture)
+#include "resources/texture_registry.h" // TextureId (a look's texture)
 // Matter component: makes a 3D body a MATTER body, or a 2D body a MATTER entity. Its cells (a MatterGrid,
 // physics/matter_grid.h; one cell deep for a 2D body) are the single source of truth for the object: its pieces
 // (collider), mass, centre of mass and inertia, and a 2D body's outline, are always derived from them

@@ -18,7 +18,7 @@ and picking. Code that needs the entities or the bodies asks for the typed conta
 #include "physics/physics.h"
 #include "math/coordinate_space.h"
 #include "system/systems.h"
-#include "system/texture_registry.h" // TextureId (for TilePalette_TextureForType)
+#include "resources/texture_registry.h" // TextureId (for TilePalette_TextureForType)
 #include "world/world_kind.h" // WorldKind (World.kind)
 #include "world/world_entry.h" // WorldEntry (World.entry)
 
@@ -82,7 +82,7 @@ const struct World3d *World_AsConst3d(const World *world);
 // 0 .. count-1); TilePalette_ColourForType resolves a tile_type to its fill colour, falling back
 // to default_colour for index 0 and any out-of-range index; TilePalette_TextureForType resolves a
 // tile_type to its texture handle (INVALID_TEXTURE_ID for index 0, out-of-range, or a type with no
-// texture). ColourRgba is in scope via common.h; TextureId via system/texture_registry.h.
+// texture). ColourRgba is in scope via common.h; TextureId via resources/texture_registry.h.
 int        TilePalette_TypeCount(void);
 ColourRgba TilePalette_ColourForType(int tile_type, ColourRgba default_colour);
 TextureId  TilePalette_TextureForType(int tile_type);

@@ -13,7 +13,7 @@ folder shows up without a restart. Nothing holds an index into it: a component s
 **********************************************************************************************/
 #ifndef TEXTURE_CATALOGUE_H
 #define TEXTURE_CATALOGUE_H
-#include "system/texture_registry.h" // TEXTURE_REGISTRY_PATH_MAX
+#include "resources/texture_registry.h" // TEXTURE_REGISTRY_PATH_MAX
 // The folder the game's texture files live in (relative to the working directory, as every data folder is).
 #define TEXTURE_FOLDER "resources/textures"
 // Most entries the catalogue holds (it matches the shared dropdown's item slots, DROPDOWN_MAX_ITEMS). Files beyond it are

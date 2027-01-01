@@ -50,7 +50,7 @@ A prefab with the old gear keys `is_driver` / `drive_angular_velocity` is read a
 
 (reach and hold, impulse limit, torque 0, stall under load, sleep) and `tests/scene_migration_test.c` cover it.
 
-**Render meshes** (`entities/mesh.h`, `system/mesh_registry.h`). A 3D body can carry a MESH component (bodies only): a Wavefront OBJ drawn in place of its shape, while its collision pieces stay what it collides, weighs and casts its shadows as, the usual split between a detailed drawn mesh and a simple collision stand-in.
+**Render meshes** (`entities/mesh.h`, `resources/mesh_registry.h`). A 3D body can carry a MESH component (bodies only): a Wavefront OBJ drawn in place of its shape, while its collision pieces stay what it collides, weighs and casts its shadows as, the usual split between a detailed drawn mesh and a simple collision stand-in.
 
 The mesh registry reads OBJ and MTL itself (C standard library only; `v`, `vt`, `vn`, `f` with negative indices, `usemtl`, `mtllib`; `newmtl`, `Kd`, `d`, `map_Kd`), load-once by path like the texture registry, which owns the materials' textures. Faces become triangle fans; a face without normals gets its flat normal; v is flipped to the image's top-down rows.
 

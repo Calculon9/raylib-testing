@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #include "common/common.h"            // ColourRgba
-#include "system/texture_registry.h" // TextureId, TEXTURE_REGISTRY_PATH_MAX
+#include "resources/texture_registry.h" // TextureId, TEXTURE_REGISTRY_PATH_MAX
 
 // A TEXTURES component gives an entity's surfaces textures: up to TEXTURES_MAX_SLOTS texture slots, each covering some of
 // the entity's surfaces. It is only a look: what a thing is MADE of (its hardness, grip and the like) is a Substance

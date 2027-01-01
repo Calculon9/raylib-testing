@@ -42,7 +42,7 @@ the EXTRUSION's rings), fill colours, emissive, cells and their tile colours.
 #include "world/universe.h"       // Universe_IsRootWorldId (the root's axes are the universe's)
 #include "world/sun_shadow.h"     // The sun's shadow map: fitting its view and who shares it
 #include "world/point_shadow.h"   // The point lights' shadow atlas: face views and culling
-#include "system/mesh_registry.h" // RenderMesh bounds (a mesh body's reach, for the shadow map's height)
+#include "resources/mesh_registry.h" // RenderMesh bounds (a mesh body's reach, for the shadow map's height)
 #include "entities/mesh.h"        // MeshComponent_FileToBody
 #include "system/ui_system.h"     // SelectionSet_Contains (selected bodies are outlined)
 #include "system/ui/body3d_fields.h" // Body3dFields_ActivePiece (the edited piece's outline)

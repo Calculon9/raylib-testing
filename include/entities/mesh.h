@@ -5,7 +5,7 @@
 
 #include "common/common.h"        // ColourRgba
 #include "math/cvectors3d.h"      // Vector3d
-#include "system/mesh_registry.h" // MeshId, MESH_REGISTRY_PATH_MAX
+#include "resources/mesh_registry.h" // MeshId, MESH_REGISTRY_PATH_MAX
 
 // Mesh component: a render mesh (an OBJ file, mesh_registry.h) drawn INSTEAD OF a 3D body's own shape. Only the look
 // changes: the body still collides, weighs and casts its shadows as its pieces (physics/body3d.h), so they are the

@@ -12,7 +12,7 @@ UnloadTexture per LoadTexture, all in TextureRegistry_Shutdown, which must run w
 is still open. Get returns a borrowed pointer that the caller never frees.
 *
 **********************************************************************************************/
-#include "system/texture_registry.h"
+#include "resources/texture_registry.h"
 
 #include <stdbool.h>
 #include <stdio.h>  // snprintf
@@ -191,7 +191,7 @@ void TextureRegistry_Init(void)
     g_initialised = true;
 }
 
-// The textures once sat directly in resources/ and now live in resources/textures/ (system/texture_catalogue.h). A
+// The textures once sat directly in resources/ and now live in resources/textures/ (resources/texture_catalogue.h). A
 // scene, prefab or tile written before the move still names "resources/<file>": when that file is gone but
 // "resources/textures/<file>" exists, the new path is used, and it is the one the registry stores (so a re-save
 // writes it). Returns `path` itself, or `out` holding the new path.

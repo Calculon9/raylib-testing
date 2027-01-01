@@ -27,7 +27,7 @@ UNIVERSE SYSTEM MODULE
 #include "world/world2d_internal.h"
 #include "world/target_resolver.h"
 #include "entities/entity_registry.h"
-#include "system/texture_registry.h"
+#include "resources/texture_registry.h"
 #include "entities/entity_catalogue.h"
 #include "persistence/scene_io.h"  // SceneIO_SetStatus (a refused body prefab)
 #include "entities/sun.h"            // SunComponent (the default sun)

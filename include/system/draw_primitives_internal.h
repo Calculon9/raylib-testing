@@ -10,7 +10,7 @@ DRAW PRIMITIVES (PRIVATE)
 #define DRAW_PRIMITIVES_INTERNAL_H
 
 #include "math/cvectors2d.h"
-#include "system/texture_registry.h" // TextureId
+#include "resources/texture_registry.h" // TextureId
 
 // Submit one textured triangle given in PIXELS, flipped if needed so it is counter-clockwise on screen (y down) and
 // survives face culling: callers' triangles can wind either way. Defined in draw_primitives.c, used by the extruded

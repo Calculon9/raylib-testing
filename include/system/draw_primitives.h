@@ -10,7 +10,7 @@ DRAW PRIMITIVES MODULE
 #include "common/common.h"
 #include "camera/camera.h"
 #include "math/cvectors2d.h"
-#include "system/texture_registry.h" // TextureId
+#include "resources/texture_registry.h" // TextureId
 #include "entities/light.h"            // SceneLight
 #include "entities/extrusion.h"        // ExtrusionRing
 

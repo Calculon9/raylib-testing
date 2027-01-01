@@ -20,7 +20,7 @@ one slot in its fill colour). Sprite, health, light and launcher components are 
 #include "entities/prefab_json.h" // EntityRoleFlags_ToNames and the other flag-name helpers
 #include "filesystem/filesystem.h"
 #include "persistence/collider2d_json.h"
-#include "system/texture_registry.h"
+#include "resources/texture_registry.h"
 // A number rounded to six decimals so the file reads "0.1" rather than the float's long expansion.
 static cJSON *RoundedNumber(float value)
 {

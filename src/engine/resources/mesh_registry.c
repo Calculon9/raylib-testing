@@ -8,7 +8,7 @@ two LArrays (its vertices and its parts) that are filled once while the file is 
 pointers MeshRegistry_Get hands out stay put even when the record array itself moves.
 *
 **********************************************************************************************/
-#include "system/mesh_registry.h"
+#include "resources/mesh_registry.h"
 
 #include <ctype.h>  // isspace
 #include <math.h>   // sqrtf, fminf, fmaxf

@@ -23,7 +23,7 @@ never crashes a consumer.
 #include "cJSON.h"
 #include "filesystem/filesystem.h"   // FS_ListDirectoryFiles / FS_FreeFileList / FS_FileStem / FS_ReadFileText
 #include "collections/linear_array.h" // LArray and its API
-#include "system/texture_registry.h"  // TextureRegistry_LoadOrGet
+#include "resources/texture_registry.h"  // TextureRegistry_LoadOrGet
 #include "common/common.h"            // LOG_ERROR / LOG_WARN / BLANK_RGBA
 
 // ============================================================================

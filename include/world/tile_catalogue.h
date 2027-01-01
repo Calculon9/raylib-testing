@@ -19,7 +19,7 @@ world/world.h (where the first two already lived) and implemented in tile_catalo
 #define TILE_CATALOGUE_H
 
 #include "common/common.h"             // ColourRgba
-#include "system/texture_registry.h"   // TextureId / INVALID_TEXTURE_ID
+#include "resources/texture_registry.h"   // TextureId / INVALID_TEXTURE_ID
 #include "math/coordinate_space.h"     // CellFlags (behaviour bitmask stamped onto cells)
 
 // Maximum stored length of a tile name/id (fixed buffer; no heap string) so a tile definition

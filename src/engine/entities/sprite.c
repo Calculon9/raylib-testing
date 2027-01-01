@@ -2,7 +2,7 @@
 
 #include <math.h> // isfinite
 
-#include "system/texture_registry.h" // TextureRegistry_LoadOrGet / INVALID_TEXTURE_ID
+#include "resources/texture_registry.h" // TextureRegistry_LoadOrGet / INVALID_TEXTURE_ID
 
 // Build a sprite from params. An empty path means "no texture yet": the sprite is kept and the entity keeps drawing
 // its polygon. A non-empty path that fails to load is a hard fail, so a typo is reported instead of silently showing

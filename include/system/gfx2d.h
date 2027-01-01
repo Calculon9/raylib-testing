@@ -16,7 +16,7 @@
 
 #include "common/common.h"           // ColourRgba
 #include "math/cvectors2d.h"           // Vector2d
-#include "system/texture_registry.h" // TextureId
+#include "resources/texture_registry.h" // TextureId
 #include "entities/light.h"          // SceneLight (the lighting of a lit solid)
 
 // A line of `width` pixels from `start` to `end`; inside a low-res layer its width follows the rule in math/line_raster.h

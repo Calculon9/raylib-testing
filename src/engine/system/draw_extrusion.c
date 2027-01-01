@@ -18,7 +18,7 @@ DRAW EXTRUSION MODULE
 #include "raylib.h"
 #include "camera/camera.h"
 #include "math/geometry.h"
-#include "system/texture_registry.h" // TextureRegistry_Get
+#include "resources/texture_registry.h" // TextureRegistry_Get
 #include "system/gfx2d.h"           // Gfx2d_* world drawing API (no direct raylib draw calls here)
 #include "system/light_map.h"       // LightMap_AddMask: walls keep the light map's pool off themselves
 

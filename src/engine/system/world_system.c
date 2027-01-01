@@ -34,8 +34,8 @@
 #include "combat/launcher.h"
 #include "entities/entity_registry.h"
 #include "entities/entity_catalogue.h"
-#include "system/texture_registry.h"
-#include "system/mesh_registry.h" // MeshRegistry_Shutdown
+#include "resources/texture_registry.h"
+#include "resources/mesh_registry.h" // MeshRegistry_Shutdown
 #include "system/entities/mesh_animation_system.h" // MeshAnimationSystem_UpdateWorld3d
 #include "world/tile_catalogue.h" // DisposeTileCatalogue (data-driven tile palette)
 #include "entities/health.h"

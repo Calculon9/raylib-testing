@@ -5,7 +5,7 @@
 
 #include "common/common.h"            // ColourRgba
 #include "math/cvectors2d.h"            // Vector2d
-#include "system/texture_registry.h" // TextureId
+#include "resources/texture_registry.h" // TextureId
 
 // Sprite component: a standalone image drawn in its own rectangle INSTEAD OF the entity's polygon (a character, a
 // prop, or a standing billboard under a tilted camera). Texturing the polygon itself is the TEXTURES component's job.
