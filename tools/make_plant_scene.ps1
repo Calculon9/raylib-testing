@@ -61,7 +61,7 @@ function Gas([double]$capacity, [double]$liquid, [double]$kpa, [double]$kelvin) 
 # A container: a hollow matter cube of n cells centred at (x, y, z) holding a FLUID.
 function Container([int]$sid, [int]$n, [double]$x, [double]$y, [double]$z, [int[]]$fill, [string]$fluidJson, [string]$name) {
     $h = $n * 0.05
-    '{"sid":' + $sid + ',"pos":' + (V $x, $y, $z) + ',"rot":[0,0,0,1],' + $common + ',"fill":' + (V $fill) + ',"line":[24,30,35,255],' +
+    '{"sid":' + $sid + ',"pieces":[{"shape":"matter"}],"pos":' + (V $x, $y, $z) + ',"rot":[0,0,0,1],' + $common + ',"fill":' + (V $fill) + ',"line":[24,30,35,255],' +
     '"components":{"matter":{"cell_size":0.1,"origin":' + (V (-$h), (-$h), (-$h)) + ',"dims":[' + "$n,$n,$n" + '],"cells":' + (HollowCube $n) + ',' + $steel + '},"fluid":' + $fluidJson + ',"label":{"text":"' + $name + '"}}}'
 }
 function Fluid([string]$type, [double]$capacity, [double]$liquid, [double]$kpa, [double]$burst, [int]$pipeTo, [double]$pipeArea, [double]$valve) {
@@ -112,4 +112,4 @@ Set-Content -Path (Join-Path $root 'src\engine\fluids\reagent.json') -Value $rea
 # The scene goes to the shared user data folder (every build sees it); the fluid file to each build that is built.
 New-Item -ItemType Directory -Force -Path (Join-Path $root "user\saves") | Out-Null
 [IO.File]::WriteAllText((Join-Path $root "user\saves\plant.json"), $scene)
-"wrote $(Join-Path $root 
+"wrote " + (Join-Path $root "user\saves\plant.json")

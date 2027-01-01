@@ -17,10 +17,13 @@ object per line, in body order:
     first piece (so an older reader still loads a body, as its first piece);
   - "mass" 0 is a static body; "sensor" and "sleeping" are written only when true ("sleeping" is the 2D body key too; files up to schema 3 called
     it "asleep", renamed on load by scene_migrations.c);
-  - a MATTER body (a "matter" component, entities/matter.h) is the exception: its cells are the single source of truth,
-    so its record has no "shape", "half", "hull", "pieces" or "mass" (the collider and mass are derived from the cells on
-    load, MatterBody3d_Rebuild), except that "mass":0 is written for a static one (a matter body's mass is otherwise
-    density times its cells, so a positive mass is not saved); a body without "shape" must hold "matter";
+  - a body with MATTER (a "matter" component, entities/matter.h) lists the matter as a piece of its collider: its "pieces"
+    holds one {"shape":"matter"} entry (no data: the cells are the component's) beside any pieces of its own, each written
+    as above plus "material":n (the palette material, 1 .. , whose density it has; written only when not 1). The cells are
+    the single source of truth for the rest, so the record has no "shape", "half" or "hull" and no "mass" (the derived hull,
+    the collider's mass and the centre of mass are worked out again on load, MatterBody3d_Rebuild), except that "mass":0 is
+    written for a static one (a matter body's mass is otherwise the weight of its cells and pieces). The matter entry and
+    the "matter" component go together: a record has both or neither;
   - "components" is the component codec's object (scene_component_codec.c), so a body's components and its
     references to other saved ids (a projectile's owner) load as an entity's do.
 Bodies take saved ids after the entities of their world (SceneIO_AssignSids), so they share one id space. The rest of
@@ -52,7 +55,7 @@ typedef struct SceneBody3dRecord
     Quaternion3d orientation; // As saved (the body's own, already unit), restored exactly after Body3d_Make
     bool asleep;
     float sleep_timer;
-    bool shapeless; // A matter body: no saved shape (a placeholder box stands in until MatterBody3d_Rebuild)
+    bool has_matter_piece; // Its pieces list has the matter entry (a placeholder hull stands in until MatterBody3d_Rebuild)
     SceneComponentSet components;
 } SceneBody3dRecord;
 
@@ -121,19 +124,31 @@ void SceneBody3dCodec_WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
     // The first piece's shape keys always (so a file reads as before for a single shape), then the full list of
     // pieces with their offsets and turns when there is more than that (a reader takes "pieces" over the shape keys).
     SceneWrite_Printf(ctx, "{\"sid\":%d", sid);
-    // A matter body's collider is derived from its cells (saved as its "matter" component), so no shape is written.
+    // A body with matter lists it as a piece (its cells are saved as its "matter" component) and saves no shape keys: the
+    // derived hull is worked out again on load, so only the matter entry and the body's own pieces are written.
     const bool matter = Matter_IsMatter(body->id);
     if (!matter)
     {
         SceneWrite_Printf(ctx, ",");
         WriteShape(ctx, &body->pieces[0], true);
     }
-    if (!matter && !IsSingleShape(body))
+    if (matter || !IsSingleShape(body))
     {
         SceneWrite_Printf(ctx, ",\"pieces\":[");
+        bool first_entry = true;
+        if (matter)
+        {
+            SceneWrite_Printf(ctx, "{\"shape\":\"matter\"}");
+            first_entry = false;
+        }
         for (int i = 0; i < body->piece_count; i++)
         {
-            SceneWrite_Printf(ctx, i == 0 ? "{" : ",{");
+            if (matter && body->pieces[i].role == PIECE_ROLE_MATTER_HULL)
+            {
+                continue; // Derived from the cells
+            }
+            SceneWrite_Printf(ctx, first_entry ? "{" : ",{");
+            first_entry = false;
             WriteShape(ctx, &body->pieces[i], true);
             SceneWrite_Printf(ctx, ",\"offset\":");
             SceneWrite_Vec3(ctx, body->pieces[i].offset);
@@ -142,6 +157,10 @@ void SceneBody3dCodec_WriteBody(SceneWriteCtx *ctx, const Body3d *body, int sid)
             if (body->pieces[i].follows_segment)
             {
                 SceneWrite_Printf(ctx, ",\"segment\":%d", body->pieces[i].segment); // The mesh segment it follows
+            }
+            if (matter && body->pieces[i].material > 1)
+            {
+                SceneWrite_Printf(ctx, ",\"material\":%d", body->pieces[i].material); // The palette material it weighs as
             }
             SceneWrite_Printf(ctx, "}");
         }
@@ -315,6 +334,13 @@ static bool ParsePiece(SceneLoadCtx *ctx, const cJSON *json, int sid, Body3dPiec
     }
     out->follows_segment = (segment >= 0);
     out->segment = out->follows_segment ? segment : 0;
+    // The palette material it weighs as (only a matter body's own piece reads it; absent: material 1).
+    int material = 1;
+    if (!SceneJson_Int(json, "material", &material, 1, 1, MATTER_GRID_MAX_MATERIAL))
+    {
+        return SceneLoad_Fail(ctx, "3d body %d has a piece with an invalid material", sid);
+    }
+    out->material = material;
     if (out->shape == BODY3D_SHAPE_CONVEX)
     {
         // Its corners, 4 .. BODY3D_MAX_CONVEX_POINTS of them.
@@ -358,21 +384,30 @@ static bool ParseBody(SceneLoadCtx *ctx, const cJSON *json, SceneBody3dRecord *o
     Body3dParams *p = &out->params;
     const char *shape = SceneJson_String(json, "shape");
     int shape_index = SceneJson_EnumIndex(shape, s_shape_names, BODY3D_SHAPE_COUNT);
-    // A missing shape is allowed only for a matter body (checked once its components are parsed, below): a unit box
-    // stands in for the Body3d_Make check and until MatterBody3d_Rebuild derives the real collider.
+    // A body with matter lists it as an entry of its pieces and has no shape keys (checked against its components once
+    // they are parsed, below): a placeholder hull stands in for the Body3d_Make check and until MatterBody3d_Rebuild
+    // derives the real one.
     const cJSON *components_json = SceneJson_Item(json, "components");
-    out->shapeless = !SceneJson_Item(json, "shape") && cJSON_IsObject(components_json) &&
-                     SceneJson_Item(components_json, "matter") != NULL;
-    if (shape_index < 0 && !out->shapeless)
+    const cJSON *pieces = SceneJson_Item(json, "pieces");
+    for (int i = 0; cJSON_IsArray(pieces) && i < cJSON_GetArraySize(pieces); i++)
     {
-        return SceneLoad_Fail(ctx, "3d body %d has an unknown shape", out->sid);
+        const char *entry_shape = SceneJson_String(cJSON_GetArrayItem(pieces, i), "shape");
+        out->has_matter_piece = out->has_matter_piece || (entry_shape && !strcmp(entry_shape, "matter"));
     }
-    p->shape = out->shapeless ? BODY3D_SHAPE_BOX : (Body3dShape)shape_index;
+    if (shape_index < 0 && !out->has_matter_piece)
+    {
+        // A matter body saved before its matter was listed in its pieces has a matter component and no shape at all.
+        const bool old_matter = cJSON_IsObject(components_json) && SceneJson_Item(components_json, "matter") != NULL;
+        return SceneLoad_Fail(ctx, old_matter ? "3d body %d is a matter body saved before the matter was listed in its pieces"
+                                              : "3d body %d has an unknown shape",
+                              out->sid);
+    }
+    p->shape = out->has_matter_piece ? BODY3D_SHAPE_BOX : (Body3dShape)shape_index;
     p->half_extents = (Vector3d){0.5f, 0.5f, 0.5f};
     float rot[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     const cJSON *rot_item = SceneJson_Item(json, "rot");
     bool sensor = false;
-    if (!SceneJson_Vec3(json, "half", &p->half_extents, out->shapeless ? p->half_extents : ZERO_VECTOR_3D) ||
+    if (!SceneJson_Vec3(json, "half", &p->half_extents, out->has_matter_piece ? p->half_extents : ZERO_VECTOR_3D) ||
         !SceneJson_Vec3(json, "pos", &p->position, ZERO_VECTOR_3D) ||
         !SceneJson_Vec3(json, "vel", &p->linear_velocity, ZERO_VECTOR_3D) ||
         !SceneJson_Vec3(json, "spin", &p->angular_velocity, ZERO_VECTOR_3D) || (rot_item && !ReadFloats(rot_item, rot, 4)) ||
@@ -424,8 +459,8 @@ static bool ParseBody(SceneLoadCtx *ctx, const cJSON *json, SceneBody3dRecord *o
     {
         return false;
     }
-    // A compound body: its pieces (taken over the single shape keys above; a convex shape is only read from them).
-    const cJSON *pieces = SceneJson_Item(json, "pieces");
+    // A compound body: its pieces (taken over the single shape keys above; a convex shape is only read from them). A
+    // matter entry is no piece of its own: the placeholder hull is added after the others instead.
     if (!pieces && p->shape == BODY3D_SHAPE_CONVEX)
     {
         return SceneLoad_Fail(ctx, "3d body %d is convex but has no pieces list", out->sid);
@@ -437,14 +472,38 @@ static bool ParseBody(SceneLoadCtx *ctx, const cJSON *json, SceneBody3dRecord *o
         {
             return SceneLoad_Fail(ctx, "3d body %d has an invalid pieces list", out->sid);
         }
+        int own_count = 0;
+        int matter_entries = 0;
         for (int i = 0; i < piece_count; i++)
         {
-            if (!ParsePiece(ctx, cJSON_GetArrayItem(pieces, i), out->sid, &p->pieces[i]))
+            const cJSON *entry = cJSON_GetArrayItem(pieces, i);
+            const char *entry_shape = SceneJson_String(entry, "shape");
+            if (entry_shape && !strcmp(entry_shape, "matter"))
+            {
+                matter_entries++;
+                continue;
+            }
+            if (!ParsePiece(ctx, entry, out->sid, &p->pieces[own_count]))
             {
                 return false;
             }
+            own_count++;
         }
-        p->piece_count = piece_count;
+        if (matter_entries > 1)
+        {
+            return SceneLoad_Fail(ctx, "3d body %d lists its matter more than once", out->sid);
+        }
+        p->piece_count = own_count;
+    }
+    if (out->has_matter_piece)
+    {
+        // The placeholder hull (the rebuild writes the real one and keeps the pieces before it), and a mass centre of 0: the
+        // saved offsets and the grid's origin are both measured from the centre of mass already, so nothing is to move.
+        p->pieces[p->piece_count++] = (Body3dPiece){.shape = BODY3D_SHAPE_BOX, .half_extents = {0.5f, 0.5f, 0.5f},
+                                                    .orientation = IDENTITY_QUATERNION, .role = PIECE_ROLE_MATTER_HULL};
+        p->has_mass_properties = true;
+        p->mass_centre = ZERO_VECTOR_3D;
+        p->mass_inertia = (Basis3d){{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
     }
     Body3d check;
     if (!Body3d_Make(p, &check) || !(out->sleep_timer >= 0.0f))
@@ -455,10 +514,13 @@ static bool ParseBody(SceneLoadCtx *ctx, const cJSON *json, SceneBody3dRecord *o
     {
         return false;
     }
-    // A body with no saved shape needs a valid matter component to take its shape from.
-    if (out->shapeless && !(out->components.present & (1u << ENTITY_COMPONENT_MATTER)))
+    // The matter entry and the matter component go together.
+    const bool has_matter_component = (out->components.present & (1u << ENTITY_COMPONENT_MATTER)) != 0;
+    if (out->has_matter_piece != has_matter_component)
     {
-        return SceneLoad_Fail(ctx, "3d body %d has no shape and no valid matter component", out->sid);
+        return SceneLoad_Fail(ctx, out->has_matter_piece ? "3d body %d lists matter in its pieces but has no valid matter component"
+                                                         : "3d body %d has a matter component but does not list it in its pieces (saved before the matter piece?)",
+                              out->sid);
     }
     return true;
 }
@@ -533,9 +595,9 @@ static bool BuildBody(SceneLoadCtx *ctx, World3d *world, SceneBody3dRecord *reco
         body.asleep = record->asleep;
         body.sleep_timer = record->sleep_timer;
     }
-    else if (record->shapeless)
+    else if (record->has_matter_piece)
     {
-        placed = false; // Its matter could not be bound: there is no shape to place
+        placed = false; // Its matter could not be bound: the hull is a placeholder
     }
     if (placed && stand_at)
     {

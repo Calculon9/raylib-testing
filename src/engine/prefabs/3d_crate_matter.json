@@ -3,6 +3,7 @@
   "prefab_id": "3d_crate_matter",
   "body": {
     "sid": 1,
+    "pieces": [ { "shape": "matter" } ],
     "restitution": 0.2,
     "friction": 0.6,
     "fill": [181, 131, 90, 255],

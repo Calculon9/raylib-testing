@@ -40,7 +40,7 @@ The rebuild after a break keeps the body's hull when the break spared the 14 cel
 
 Per world (`World3d.matter`, fixed size): a ring of 256 particles (the oldest overwritten; gravity, a floor bounce, 2.5 s life, faded over the last 30%, drawn as small cubes, no shadows, no wall or block collision) and a ring of 32 debris body ids (the oldest body removed when full). A nudge exempts its body for `MATTER_NUDGE_GRACE` (2 s).
 
-The constants are in `world/matter_body3d.h`. PERSISTENCE: `"matter":{"cell_size","origin","dims","runs","substance"}` in the body's components (`runs` is run-length encoded over the cells, empty first); a matter body's record omits shape, pieces and mass, which are derived on load.
+The constants are in `world/matter_body3d.h`. PERSISTENCE: `"matter":{"cell_size","origin","dims","runs","substance"}` in the body's components (`runs` is run-length encoded over the cells, empty first); a body with matter lists it in its `"pieces"` as a `{"shape":"matter"}` entry (no data: the cells are the component's) beside any pieces of its own (each may carry `"material":n`, the palette material whose density it has), and omits shape keys and mass, which are derived on load (the matter entry and the component must go together; a matter body saved before the entry existed no longer loads). The derived hull is never saved.
 
 Neither debris ring is saved: after a load, debris bodies are ordinary matter bodies and particles are gone. Undo is the usual whole-scene snapshot. Limitations: a static matter body is made dynamic through its flags, not its mass; the cell count is capped at `MATTER_MAX_CELLS`
 
