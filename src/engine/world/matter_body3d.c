@@ -520,6 +520,27 @@ void MatterBody3d_RebuildPending(struct World3d *world)
 // A matter body whose cells are all gone keeps the pieces it has of its own: it becomes an ordinary body of them, weighing
 // what they weighed (each the density of the palette material it named; a static body stays static). The matter component
 // and its grid go. False (nothing changed) when it has no pieces of its own, or they cannot be made a body.
+bool MatterBody3d_Reshape(Body3d *body, const Body3dParams *params)
+{
+    MatterGrid *grid = body ? Matter_GridOf(body->id) : NULL;
+    Body3d made;
+    if (!grid || !params || !Body3d_MakeInPlace(params, &made))
+    {
+        return false;
+    }
+    const Body3d previous = *body;
+    const Vector3d previous_origin = grid->origin;
+    grid->origin = VectorDiff_3d(grid->origin, Body3d_CentreShift(params, &made));
+    made.id = body->id;
+    *body = made;
+    if (MatterBody3d_Rebuild(body))
+    {
+        return true;
+    }
+    *body = previous;
+    grid->origin = previous_origin;
+    return false;
+}
 bool MatterBody3d_KeepOwnPieces(Body3d *body)
 {
     const MatterComponent *matter = EntityRegistry_GetMatter(body->id);

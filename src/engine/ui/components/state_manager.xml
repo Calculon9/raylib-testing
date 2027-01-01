@@ -839,6 +839,8 @@
             <TextField id="sm_piece2d_offset" label="Offset" type="vector2" io="safe" binding="sm.piece2d.piece_offset" />
             <TextField id="sm_body_piece_rotation" label="Rotation" type="vector3" io="safe" unit="deg" binding="sm.body3d.piece_rotation" />
             <TextField id="sm_piece2d_rotation" label="Rotation" type="float" io="safe" unit="deg" binding="sm.piece2d.piece_rotation" />
+            <!-- A matter body's own piece: the palette material whose density it weighs (a dropdown, enabled for one). -->
+            <Button type="simple" id="sm_piece_material" text="" width="fill" />
             <Button type="simple" id="sm_piece_add" text="+ ADD PIECE" surface="button" width="fill" />
             <Button type="simple" id="sm_piece_remove" text="REMOVE PIECE" surface="danger" width="fill" />
             <!-- 3D, shown only with a render mesh: the same FIT as the COMP MESH card (one piece per mesh segment). -->

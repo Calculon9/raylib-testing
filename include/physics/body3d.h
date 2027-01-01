@@ -272,6 +272,8 @@ bool Body3d_Make(const Body3dParams *params, Body3d *out);
 // For edits that reshape a body in place (a dragged footprint corner, an added piece, a fitted mesh).
 bool Body3d_MakeInPlace(const Body3dParams *params, Body3d *out);
 
+// Whether piece `piece` of `body` is the hull matter derived from its cells: matter owns it, so nothing edits it by hand.
+bool Body3d_PieceIsDerived(const Body3d *body, int piece);
 // How many of the body's pieces have `role` (a matter body's own pieces are the ORDINARY ones).
 int Body3d_PieceCountWithRole(const Body3d *body, PieceRole role);
 // Piece `index` of the body placed in the world (Body3dPiecePose): at its placement while the body is `placed`, else

@@ -1134,22 +1134,13 @@ static void CheckPieceRole(void)
 static bool AddOwnPiece(World3d *host, int index, const Body3dPiece *piece)
 {
     Body3d *body = &((Body3d *)host->bodies.items)[index];
-    MatterGrid *grid = Matter_GridOf(body->id);
-    if (!grid || body->piece_count >= BODY3D_MAX_PIECES)
+    if (body->piece_count >= BODY3D_MAX_PIECES)
     {
         return false;
     }
     Body3dParams params = Body3d_ParamsOf(body);
     params.pieces[params.piece_count++] = *piece;
-    Body3d made;
-    if (!Body3d_MakeInPlace(&params, &made))
-    {
-        return false;
-    }
-    grid->origin = VectorDiff_3d(grid->origin, Body3d_CentreShift(&params, &made));
-    made.id = body->id;
-    *body = made;
-    return MatterBody3d_Rebuild(body);
+    return MatterBody3d_Reshape(body, &params);
 }
 // Correctness check of a body of matter cells and a piece of its own (a composite), 3 seconds of physics. A dynamic one
 // whose own box hangs 0.3 below its cells must stand on the box (the cells stay 0.3 above the floor: with the floor

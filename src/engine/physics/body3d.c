@@ -289,6 +289,10 @@ static bool MakeBody(const Body3dParams *params, Body3d *out, Vector3d *out_cent
     return true;
 }
 
+bool Body3d_PieceIsDerived(const Body3d *body, int piece)
+{
+    return body && piece >= 0 && piece < body->piece_count && body->pieces[piece].role == PIECE_ROLE_MATTER_HULL;
+}
 int Body3d_PieceCountWithRole(const Body3d *body, PieceRole role)
 {
     int count = 0;

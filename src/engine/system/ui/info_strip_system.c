@@ -171,7 +171,7 @@ static const char *InfoStrip_EditingText(void)
     }
     const int pieces = body ? body->piece_count : entity->collider.piece_count;
     int piece = body ? Body3dFields_ActivePiece(body) : Collider2dFields_ActivePiece(entity);
-    if (piece < 0 && geometry_edit && body && !Matter_IsMatter(body->id))
+    if (piece < 0 && geometry_edit && body && !Body3d_PieceIsDerived(body, Body3dFields_SelectedPiece(body)))
     {
         piece = Body3dFields_SelectedPiece(body); // The 3D geometry editor's handles are the chosen piece's
     }

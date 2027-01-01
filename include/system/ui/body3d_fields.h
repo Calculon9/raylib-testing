@@ -95,6 +95,11 @@ bool Body3dFields_SetPieceShape(Body3dShape shape);
 // no selected body.
 bool Body3dFields_AddPiece(void);
 bool Body3dFields_RemovePiece(void);
+// A matter body's own piece weighs the density of a palette material. The material (1 ..) of the chosen piece, or 0 when
+// the selection is not a matter body or its chosen piece is the derived hull (which has none); and set it (the body is
+// rebuilt for its new mass). False for a material the palette does not have.
+int Body3dFields_PieceMaterial(void);
+bool Body3dFields_SetPieceMaterial(int material);
 
 // CORNER EDITING of a convex piece (the COLLIDER tab's Corners card and the in-world corner handles).
 // The chosen corner (the last one dragged or typed; REMOVE CORNER removes it), and choosing one.

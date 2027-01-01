@@ -128,6 +128,8 @@ Exit: bench checks (mass, break with a rigid piece, save round trip), frame test
 
 ### 7. UI
 
+Status: done. The COLLIDER card edits a matter body's own pieces (size, offset, rotation, shape, corners, add, remove) and refuses only the derived hull (`Body3d_PieceIsDerived`); a Material dropdown (the shared `SmPicker` picker) names the palette material the chosen own piece weighs as; the source line reads "Matter + own pieces"; every reshape of a matter body goes through `MatterBody3d_Reshape` (the bench's `AddOwnPiece` uses it too). A body is made a composite by converting it to matter (COMP) and adding pieces. Not done: a Material entry with a name other than its number and preset.
+
 The COLLIDER card gets "add matter piece"; a per-piece material (palette index) field; the Matter card edits the cells.
 
 ## Decisions needed from you

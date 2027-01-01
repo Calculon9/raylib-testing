@@ -535,9 +535,8 @@ static Body3d *GeometryEditor_SelectedFootprintBody(World3d **out_world, int *ou
     }
     Body3d *selected = Body3dFields_SelectedBody();
     const int piece = Body3dFields_SelectedPiece(selected);
-    // A matter body's pieces come from its cells, so it has no piece or corner handles.
-    if (!selected || selected->pieces[piece].shape == BODY3D_SHAPE_SPHERE ||
-        Matter_IsMatter(selected->id))
+    // A matter body's derived hull comes from its cells, so it has no piece or corner handles (its own pieces do).
+    if (!selected || selected->pieces[piece].shape == BODY3D_SHAPE_SPHERE || Body3d_PieceIsDerived(selected, piece))
     {
         return NULL;
     }

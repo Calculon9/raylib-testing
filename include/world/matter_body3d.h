@@ -57,6 +57,11 @@ bool MatterBody3d_Rebuild(Body3d *body);
 // component and grid go. False (nothing changed) when it has no pieces of its own or they cannot be made a body: it is
 // then removed. A break that takes every cell calls it (MatterBody3d_RemoveInRadius).
 bool MatterBody3d_KeepOwnPieces(Body3d *body);
+// Make the matter body `body` again from `params`, whose pieces are its own pieces and its derived hull (as
+// Body3d_ParamsOf gives them, edited): Body3d_MakeInPlace re-measures them from a new centre, the grid's origin follows it,
+// and the rebuild (MatterBody3d_Rebuild) derives the hull and the mass from the cells and the pieces again. False (the body
+// and the grid unchanged) when it cannot be made.
+bool MatterBody3d_Reshape(Body3d *body, const Body3dParams *params);
 // Pieces to Matter: give the body `id` a MatterComponent whose cells are those of its pieces at `cell_size` (a cell
 // holds matter when its centre is inside any piece), and rebuild it. The substance starts as the default with its
 // density set so the body's mass is unchanged (a body of mass 0 keeps the default density and stays static). A MESH

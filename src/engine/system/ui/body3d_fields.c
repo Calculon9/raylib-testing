@@ -17,6 +17,7 @@ BODY 3D FIELDS MODULE (implementation)
 #include "math/helpers.h"             // DEGREES_PER_RADIAN (the turns are shown in degrees)
 #include "math/geometry.h"            // ConvexHull_2d (a convex piece made a prism)
 #include "entities/entity_registry.h" // EntityRegistry_GetMesh (a reshaped body's mesh is kept in place)
+#include "world/matter_body3d.h"       // MatterBody3d_Reshape (a matter body's own pieces are edited, then it is rebuilt)
 #include "editor/undo.h"              // Undo_NoteEdit (a reshape is an undo step)
 #include "system/ui/state_manager_system.h" // StateManager_IsColliderViewActive (piece editing with the mouse)
 
@@ -110,16 +111,17 @@ BindingValue Body3dFields_Query(int key)
     case BODY3D_FIELD_SHAPE:
         if (Matter_IsMatter(body->id))
         {
-            // The collider is derived from the cells: boxes when they merge into few enough, else one hull.
+            // The collider is derived from the cells (their hull), beside any pieces of the body's own.
             const MatterGrid *grid = Matter_GridOf(body->id);
-            if (body->pieces[0].shape == BODY3D_SHAPE_CONVEX)
+            const int own = Body3d_PieceCountWithRole(body, PIECE_ROLE_ORDINARY);
+            if (own == 0)
             {
                 snprintf(s_shape_text, sizeof s_shape_text, "Matter (%d cells, hull)", grid ? grid->solid_count : 0);
             }
             else
             {
-                snprintf(s_shape_text, sizeof s_shape_text, "Matter (%d cells, %d %s)", grid ? grid->solid_count : 0,
-                         body->piece_count, body->piece_count == 1 ? "box" : "boxes");
+                snprintf(s_shape_text, sizeof s_shape_text, "Matter (%d cells) + %d %s", grid ? grid->solid_count : 0, own,
+                         own == 1 ? "piece" : "pieces");
             }
         }
         else if (body->piece_count > 1)
@@ -144,7 +146,7 @@ BindingValue Body3dFields_Query(int key)
         static const char *const names[BODY3D_SHAPE_COUNT] = {"sphere", "box", "hull", "convex"};
         const int piece = Body3dFields_SelectedPiece(body);
         const int written = PanelShared_PieceText(s_piece_text, sizeof s_piece_text, piece, body->piece_count,
-                                                  names[body->pieces[piece].shape]);
+                                                  Body3d_PieceIsDerived(body, piece) ? "matter hull" : names[body->pieces[piece].shape]);
         // A piece that moves with a mesh segment names it (by its name in the mesh, or its number when unnamed).
         const MeshComponent *mesh = EntityRegistry_GetMesh(body->id);
         RenderMesh loaded;
@@ -283,6 +285,12 @@ static bool ResizePiece(Body3dPiece *piece, Vector3d size)
 
 bool Body3dFields_RebuildInPlace(Body3d *body, const Body3dParams *params)
 {
+    if (body && Matter_IsMatter(body->id))
+    {
+        // A matter body's mass and hull come from its cells as well: its own pieces changed, so it is rebuilt from them.
+        Undo_NoteEdit();
+        return MatterBody3d_Reshape(body, params);
+    }
     Body3d rebuilt;
     if (!body || !Body3d_MakeInPlace(params, &rebuilt))
     {
@@ -329,7 +337,8 @@ bool Body3dFields_Resize(Body3d *body, Vector3d size)
 int Body3dFields_ActivePiece(const Body3d *body)
 {
     const Body3d *selected = Body3dFields_SelectedBody();
-    if (!body || !selected || selected->id != body->id || Matter_IsMatter(body->id) || !StateManager_IsColliderViewActive())
+    if (!body || !selected || selected->id != body->id || Body3d_PieceIsDerived(body, Body3dFields_SelectedPiece(body)) ||
+        !StateManager_IsColliderViewActive())
     {
         return -1;
     }
@@ -345,7 +354,7 @@ Vector3d Body3dFields_PieceSize(const Body3d *body, int piece)
 }
 bool Body3dFields_PlacePiece(Body3d *body, int piece, Vector3d centre, Quaternion3d orientation, Vector3d size)
 {
-    if (!body || Matter_IsMatter(body->id) || piece < 0 || piece >= body->piece_count)
+    if (!body || piece < 0 || piece >= body->piece_count || Body3d_PieceIsDerived(body, piece))
     {
         return false;
     }
@@ -368,7 +377,7 @@ bool Body3dFields_PlacePiece(Body3d *body, int piece, Vector3d centre, Quaternio
 bool Body3dFields_SetPieceShape(Body3dShape shape)
 {
     Body3d *body = Body3dFields_SelectedBody();
-    if (!body || Matter_IsMatter(body->id) || shape < 0 || shape >= BODY3D_SHAPE_COUNT)
+    if (!body || Body3d_PieceIsDerived(body, Body3dFields_SelectedPiece(body)) || shape < 0 || shape >= BODY3D_SHAPE_COUNT)
     {
         return false;
     }
@@ -526,7 +535,7 @@ static int CopyCorners(const Body3d *body, int piece, Vector3d out[BODY3D_MAX_CO
 
 bool Body3dFields_SetCorner(Body3d *body, int piece, int corner, Vector3d point)
 {
-    if (!body || Matter_IsMatter(body->id) || piece < 0 || piece >= body->piece_count || corner < 0 ||
+    if (!body || piece < 0 || piece >= body->piece_count || Body3d_PieceIsDerived(body, piece) || corner < 0 ||
         corner >= CornerCount(&body->pieces[piece]) || !isfinite(point.x) || !isfinite(point.y) || !isfinite(point.z))
     {
         return false;
@@ -539,7 +548,7 @@ bool Body3dFields_SetCorner(Body3d *body, int piece, int corner, Vector3d point)
 
 int Body3dFields_AddCornerAt(Body3d *body, int piece, Vector3d point)
 {
-    const Body3dConvex *convex = (body && !Matter_IsMatter(body->id) && piece >= 0 && piece < body->piece_count)
+    const Body3dConvex *convex = (body && !Body3d_PieceIsDerived(body, piece) && piece >= 0 && piece < body->piece_count)
                                      ? PieceSolid(&body->pieces[piece])
                                      : NULL;
     if (!convex || convex->point_count >= BODY3D_MAX_CONVEX_POINTS || !isfinite(point.x) || !isfinite(point.y) ||
@@ -580,7 +589,7 @@ int Body3dFields_AddCornerAt(Body3d *body, int piece, Vector3d point)
 bool Body3dFields_RemoveCornerAt(Body3d *body, int piece, int corner)
 {
     Vector3d corners[BODY3D_MAX_CONVEX_POINTS];
-    int count = (body && !Matter_IsMatter(body->id) && piece >= 0 && piece < body->piece_count)
+    int count = (body && !Body3d_PieceIsDerived(body, piece) && piece >= 0 && piece < body->piece_count)
                     ? CopyCorners(body, piece, corners)
                     : 0;
     if (count <= 4 || corner < 0 || corner >= count)
@@ -605,7 +614,7 @@ bool Body3dFields_AddCorner(void)
 {
     Body3d *body = Body3dFields_SelectedBody();
     const int piece = Body3dFields_SelectedPiece(body);
-    const Body3dConvex *convex = (body && !Matter_IsMatter(body->id)) ? PieceSolid(&body->pieces[piece]) : NULL;
+    const Body3dConvex *convex = (body && !Body3d_PieceIsDerived(body, piece)) ? PieceSolid(&body->pieces[piece]) : NULL;
     if (!convex)
     {
         return false;
@@ -645,15 +654,40 @@ bool Body3dFields_RemoveCorner(void)
 {
     Body3d *body = Body3dFields_SelectedBody();
     const int piece = Body3dFields_SelectedPiece(body);
-    const int count = (body && !Matter_IsMatter(body->id)) ? CornerCount(&body->pieces[piece]) : 0;
+    const int count = (body && !Body3d_PieceIsDerived(body, piece)) ? CornerCount(&body->pieces[piece]) : 0;
     const int corner = (s_selected_corner < count) ? s_selected_corner : count - 1;
     return Body3dFields_RemoveCornerAt(body, piece, corner);
 }
 
+int Body3dFields_PieceMaterial(void)
+{
+    const Body3d *body = Body3dFields_SelectedBody();
+    const int piece = body ? Body3dFields_SelectedPiece(body) : -1;
+    if (!body || !Matter_IsMatter(body->id) || Body3d_PieceIsDerived(body, piece))
+    {
+        return 0;
+    }
+    return (body->pieces[piece].material >= 1) ? body->pieces[piece].material : 1;
+}
+bool Body3dFields_SetPieceMaterial(int material)
+{
+    Body3d *body = Body3dFields_SelectedBody();
+    const MatterComponent *matter = (body && Matter_IsMatter(body->id)) ? EntityRegistry_GetMatter(body->id) : NULL;
+    const int piece = body ? Body3dFields_SelectedPiece(body) : -1;
+    if (!matter || Body3d_PieceIsDerived(body, piece) || material < 1 || material > matter->palette.count)
+    {
+        return false;
+    }
+    Body3dParams params = Body3d_ParamsOf(body);
+    params.pieces[piece].material = material;
+    params.linear_velocity = ZERO_VECTOR_3D;
+    params.angular_velocity = ZERO_VECTOR_3D;
+    return Body3dFields_RebuildInPlace(body, &params);
+}
 bool Body3dFields_AddPiece(void)
 {
     Body3d *body = Body3dFields_SelectedBody();
-    if (!body || Matter_IsMatter(body->id) || body->piece_count >= BODY3D_MAX_PIECES)
+    if (!body || body->piece_count >= BODY3D_MAX_PIECES)
     {
         return false;
     }
@@ -670,18 +704,24 @@ bool Body3dFields_AddPiece(void)
     {
         return false;
     }
-    Body3dFields_SelectPiece(body->piece_count - 1);
+    // The new piece is the last of the body's own: a matter body's derived hull is rebuilt after them.
+    int added = body->piece_count - 1;
+    while (added > 0 && Body3d_PieceIsDerived(body, added))
+    {
+        added--;
+    }
+    Body3dFields_SelectPiece(added);
     return true;
 }
 
 bool Body3dFields_RemovePiece(void)
 {
     Body3d *body = Body3dFields_SelectedBody();
-    if (!body || Matter_IsMatter(body->id) || body->piece_count <= 1)
-    {
-        return false; // A body keeps at least one piece
-    }
     const int index = Body3dFields_SelectedPiece(body);
+    if (!body || body->piece_count <= 1 || Body3d_PieceIsDerived(body, index))
+    {
+        return false; // A body keeps at least one piece, and matter's derived hull is not one to remove
+    }
     Body3dParams params = Body3d_ParamsOf(body);
     for (int i = index; i + 1 < params.piece_count; i++)
     {
@@ -703,10 +743,13 @@ bool Body3dFields_Write(int key, BindingValue value)
     {
         return false;
     }
-    // A matter body's size, mass and pieces come from its cells: those fields refuse (the field reverts).
-    if (Matter_IsMatter(body->id) && (key >= BODY3D_FIELD_CORNER || key == BODY3D_FIELD_SIZE || key == BODY3D_FIELD_MASS ||
-                               key == BODY3D_FIELD_PIECE_SIZE || key == BODY3D_FIELD_PIECE_OFFSET ||
-                               key == BODY3D_FIELD_PIECE_ROTATION))
+    // A matter body's size and mass come from its cells and pieces, and its derived hull from its cells: those fields
+    // refuse (the field reverts). Its own pieces are edited like any body's.
+    const bool piece_key = key >= BODY3D_FIELD_CORNER || key == BODY3D_FIELD_PIECE_SIZE ||
+                           key == BODY3D_FIELD_PIECE_OFFSET || key == BODY3D_FIELD_PIECE_ROTATION;
+    if (Matter_IsMatter(body->id) &&
+        (key == BODY3D_FIELD_SIZE || key == BODY3D_FIELD_MASS ||
+         (piece_key && Body3d_PieceIsDerived(body, Body3dFields_SelectedPiece(body)))))
     {
         return false;
     }

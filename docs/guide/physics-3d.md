@@ -211,7 +211,7 @@ its feature) stays one per pair of bodies. Ray casts take the nearest piece; poi
 
 Saved as the first piece's `shape`/`half`/`hull` keys plus `"pieces":[{"shape","half","hull","offset","rot"},...]` for a compound body.
 
-The COLLIDER tab's Collider pieces card (shared with 2D bodies) shows for a body: chips choose a piece, SPHERE / BOX / HULL change its shape, Size / Offset / Rotation edit it (in place), + ADD PIECE adds a small box beyond the +x side and REMOVE PIECE removes the chosen one; the Vertices card lists its footprint.
+The COLLIDER tab's Collider pieces card (shared with 2D bodies) shows for a body: chips choose a piece, SPHERE / BOX / HULL change its shape, Size / Offset / Rotation edit it (in place), + ADD PIECE adds a small box beyond the +x side and REMOVE PIECE removes the chosen one; the Vertices card lists its footprint. A matter body lists its derived hull as one piece (read-only: it comes from the cells) beside any pieces of its own, which are edited, added and removed like any body's and each weigh a palette material, chosen with the Material dropdown (`Body3dFields_SetPieceMaterial`); the body is rebuilt for its new mass and centre (`MatterBody3d_Reshape`). Create one by converting a body to matter (COMP) and adding pieces here.
 
 The body card's Size scales a compound body as a whole (`Body3d_ScaleParams`: offsets and each piece's size along the body axes it lies on) and Shape reads "Compound (n pieces)".
 

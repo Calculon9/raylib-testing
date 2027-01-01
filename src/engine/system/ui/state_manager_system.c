@@ -524,7 +524,8 @@ static BindingValue StateManager_QuerySource(int key)
         {
             fitted = body->pieces[p].follows_segment;
         }
-        text = matter ? "From matter cells" : fitted ? "Fitted to mesh" : meshed ? "Custom" : "Pieces (also the look)";
+        text = matter ? (Body3d_PieceCountWithRole(body, PIECE_ROLE_ORDINARY) > 0 ? "Matter + own pieces" : "From matter cells")
+                      : fitted ? "Fitted to mesh" : meshed ? "Custom" : "Pieces (also the look)";
     }
     else
     {
@@ -2462,6 +2463,7 @@ typedef enum SmPicker
     SM_PICKER_SUBSTANCE,      // The SUBSTANCE card's preset
     SM_PICKER_MATTER,         // The Matter card's preset (for its active material)
     SM_PICKER_FLUID,          // The FLUID card's fluid
+    SM_PICKER_PIECE_MATERIAL, // The COLLIDER card's chosen piece of a matter body: the palette material it weighs as
     SM_PICKER_SPRITE_TEXTURE, // The SPRITE card's texture
     SM_PICKER_MATTER_TEXTURE, // The Matter card's look texture (for its active material)
     SM_PICKER_SLOT_TEXTURE,   // The TEXTURES card's slot textures: this one and the next TEXTURES_MAX_SLOTS - 1
@@ -2481,11 +2483,34 @@ static bool SmPicker_IsTexture(SmPicker picker)
 // The button's text before the name.
 static const char *SmPicker_Caption(SmPicker picker)
 {
+    if (picker == SM_PICKER_PIECE_MATERIAL)
+    {
+        return "Material: ";
+    }
     return SmPicker_IsTexture(picker) ? "Texture: " : (picker == SM_PICKER_FLUID ? "Fluid: " : "Preset: ");
+}
+// The matter component of the selected body (whose palette the material picker lists), or NULL.
+static const MatterComponent *SmPicker_SelectedMatter(void)
+{
+    const EntityId id = StateManager_SelectedId();
+    return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetMatter(id) : NULL;
+}
+// The number of a material as text ("1" ..), kept in static storage: a dropdown value and a picker's current value.
+static const char *SmPicker_MaterialNumber(int material)
+{
+    static char numbers[MATTER_MAX_MATERIALS + 1][8];
+    const int slot = (material >= 1 && material <= MATTER_MAX_MATERIALS) ? material : 0;
+    snprintf(numbers[slot], sizeof numbers[slot], "%d", material);
+    return numbers[slot];
 }
 // How many items the picker lists.
 static int SmPicker_Count(SmPicker picker)
 {
+    if (picker == SM_PICKER_PIECE_MATERIAL)
+    {
+        const MatterComponent *matter = SmPicker_SelectedMatter();
+        return matter ? matter->palette.count : 0;
+    }
     if (SmPicker_IsTexture(picker))
     {
         return TextureCatalogue_Count();
@@ -2495,6 +2520,19 @@ static int SmPicker_Count(SmPicker picker)
 // The text of item `index`, or "" when out of range.
 static const char *SmPicker_ItemLabel(SmPicker picker, int index)
 {
+    if (picker == SM_PICKER_PIECE_MATERIAL)
+    {
+        // "2: steel" (the preset its values equal), or just "2".
+        static char labels[MATTER_MAX_MATERIALS][64];
+        const MatterComponent *matter = SmPicker_SelectedMatter();
+        if (!matter || index < 0 || index >= matter->palette.count)
+        {
+            return "";
+        }
+        const char *name = SubstanceCatalogue_NameOf(&matter->palette.entries[index]);
+        snprintf(labels[index], sizeof labels[index], name ? "%d: %s" : "%d", index + 1, name);
+        return labels[index];
+    }
     if (SmPicker_IsTexture(picker))
     {
         return TextureCatalogue_Label(index);
@@ -2507,9 +2545,13 @@ static const char *SmPicker_ItemLabel(SmPicker picker, int index)
     const SubstancePreset *preset = SubstanceCatalogue_Get(index);
     return preset ? preset->name : "";
 }
-// The value item `index` writes: its name, or for a texture its path ("" for none).
+// The value item `index` writes: its name, or for a texture its path ("" for none), or a material's number.
 static const char *SmPicker_ItemValue(SmPicker picker, int index)
 {
+    if (picker == SM_PICKER_PIECE_MATERIAL)
+    {
+        return SmPicker_MaterialNumber(index + 1);
+    }
     if (SmPicker_IsTexture(picker))
     {
         const char *path = TextureCatalogue_Path(index);
@@ -2531,6 +2573,11 @@ static const char *SmPicker_Current(SmPicker picker)
     case SM_PICKER_FLUID:
         value = StateManager_QueryFluidField(FLUID_FIELD_TYPE);
         break;
+    case SM_PICKER_PIECE_MATERIAL:
+    {
+        const int material = Body3dFields_PieceMaterial();
+        return (material > 0) ? SmPicker_MaterialNumber(material) : NULL;
+    }
     case SM_PICKER_SPRITE_TEXTURE:
         value = StateManager_QuerySpriteField(SPRITE_FIELD_TEXTURE);
         break;
@@ -2554,6 +2601,8 @@ static bool SmPicker_Apply(SmPicker picker, const char *value)
         return MatterFields_ApplyPreset(value);
     case SM_PICKER_FLUID:
         return StateManager_WriteFluidField(FLUID_FIELD_TYPE, text);
+    case SM_PICKER_PIECE_MATERIAL:
+        return Body3dFields_SetPieceMaterial(atoi(value));
     case SM_PICKER_SPRITE_TEXTURE:
         return StateManager_WriteSpriteField(SPRITE_FIELD_TEXTURE, text);
     case SM_PICKER_MATTER_TEXTURE:
@@ -2610,8 +2659,8 @@ static void StateManager_RegisterPickers(UIElement *root)
     TextureCatalogue_Refresh(); // So a stored texture path reads as its file's name before any list is opened
     for (int i = 0; i < SM_PICKER_COUNT; i++)
     {
-        static const char *const ids[] = {"sm_substance_preset", "sm_matter_preset", "sm_fluid_type", "sm_sprite_texture",
-                                          "sm_matter_look_texture"};
+        static const char *const ids[] = {"sm_substance_preset", "sm_matter_preset", "sm_fluid_type", "sm_piece_material",
+                                          "sm_sprite_texture", "sm_matter_look_texture"};
         char slot_id[32];
         const char *id = (i < SM_PICKER_SLOT_TEXTURE) ? ids[i] : slot_id;
         snprintf(slot_id, sizeof slot_id, "sm_tex_slot%d_texture", i - SM_PICKER_SLOT_TEXTURE);
@@ -2631,7 +2680,15 @@ static void StateManager_RefreshPickers(void)
     for (int i = 0; i < SM_PICKER_COUNT; i++)
     {
         const char *value = SmPicker_Current((SmPicker)i);
-        const char *name = !value ? UI_NO_VALUE_TEXT : (SmPicker_IsTexture((SmPicker)i) ? TextureCatalogue_LabelForPath(value) : value);
+        const char *name = !value ? UI_NO_VALUE_TEXT : value;
+        if (value && SmPicker_IsTexture((SmPicker)i))
+        {
+            name = TextureCatalogue_LabelForPath(value);
+        }
+        else if (value && i == SM_PICKER_PIECE_MATERIAL)
+        {
+            name = SmPicker_ItemLabel(SM_PICKER_PIECE_MATERIAL, atoi(value) - 1); // "2: steel"
+        }
         char text[sizeof s_pickers[i].shown];
         snprintf(text, sizeof text, "%s%s", SmPicker_Caption((SmPicker)i), name);
         if (s_pickers[i].button && strcmp(text, s_pickers[i].shown) != 0)
@@ -3501,6 +3558,7 @@ static void RefreshColliderView(const Body2d *object)
     const MeshComponent *mesh = (body && body->id != INVALID_ENTITY_ID) ? EntityRegistry_GetMesh(body->id) : NULL;
     SetEnabledState(s_sm_piece_fit_mesh_button, MeshComponent_HasMesh(mesh));
     SetEnabledState(s_sm_piece_fit_outline_button, has_pieces2d);
+    SetEnabledState(s_pickers[SM_PICKER_PIECE_MATERIAL].button, body != NULL && Body3dFields_PieceMaterial() > 0);
     const Piece2d *chosen2d = has_pieces2d ? &object->collider.pieces[Collider2dFields_SelectedPiece(object)] : NULL;
     const Vector2d *piece_corners = (chosen2d && chosen2d->shape == PIECE2D_POLYGON && chosen2d->first >= 0 &&
                                      chosen2d->first + chosen2d->count <= object->collider.point_count)
