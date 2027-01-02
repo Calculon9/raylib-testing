@@ -39,7 +39,8 @@
 #include "system/entities/mesh_animation_system.h" // MeshAnimationSystem_UpdateWorld3d
 #include "world/tile_catalogue.h" // DisposeTileCatalogue (data-driven tile palette)
 #include "entities/health.h"
-#include "persistence/scene_io.h" // SceneIO_Service, SceneIO_RequestSave (Ctrl+S)
+#include "persistence/scene_io.h"
+#include "system/scene_session.h" // SceneIO_Service, SceneIO_RequestSave (Ctrl+S)
 #include "persistence/scene_fragment.h" // SceneFragment_CopyToClipboard (Ctrl+C)
 #include "memory/cmemory.h"       // TryAllocateBytes (the copied selection's ids)
 #include "editor/undo.h"          // Undo and redo (Ctrl+Z / Ctrl+Y), their service point and edit hooks
@@ -1546,7 +1547,7 @@ InputRouteResult UpdateWorldSystem(const InputFrame *input, InputRouteResult pri
     // load (serviced at the same point). Same focus guard.
     if (input->ctrl_down && IsKeyPressed(KEY_O) && !UIState_TextFieldHasFocus())
     {
-        SceneIO_PromptLoad(SceneIO_CurrentSlot());
+        ScenePrompt_Load(SceneIO_CurrentSlot());
     }
     // Ctrl+Alt+R queues the save -> load -> save round-trip self-check (a debug aid; same focus guard).
     if (input->ctrl_down && IsKeyDown(KEY_LEFT_ALT) && IsKeyPressed(KEY_R) && !UIState_TextFieldHasFocus())

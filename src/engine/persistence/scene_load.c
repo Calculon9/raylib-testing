@@ -42,11 +42,7 @@
 #include "memory/cmemory.h"
 #include "persistence/scene_internal.h"
 #include "persistence/scene_io.h"
-#include "system/systems.h"
-#include "system/ui/popup_menu.h"
-#include "system/ui/state_manager_system.h"
-#include "system/ui_system.h"
-#include "system/universe_system.h"
+#include "persistence/scene_host.h"
 #include "world/universe.h"
 #include "world/world2d_internal.h"
 #include "world/world3d.h" // World3d_GetBody (a built 3D body)
@@ -220,7 +216,7 @@ static void SceneLoad_RestoreCamera(SceneLoadCtx *ctx)
         return;
     }
     Camera2d camera = {0};
-    UniverseSystem_GetCameraState(&camera); // Current values are the fallbacks.
+    SceneHost_GetCamera(&camera); // Current values are the fallbacks.
     SceneJson_Vec2(json, "focus", &camera.source_focus_coords, camera.source_focus_coords);
     SceneJson_Float(json, "zoom", &camera.zoom, camera.zoom);
     SceneJson_Float(json, "rotation", &camera.rotation, camera.rotation);
@@ -237,21 +233,13 @@ static void SceneLoad_RestoreCamera(SceneLoadCtx *ctx)
     {
         camera.distance = ClampFloat(camera.distance, CAMERA_MIN_DISTANCE, CAMERA_MAX_DISTANCE);
     }
-    UniverseSystem_SetCameraState(&camera);
+    SceneHost_SetCamera(&camera);
 }
 
 // Phase C: drop everything that holds ids or pointers into the old scene, then destroy it.
 static void SceneLoad_ResetLiveScene(void)
 {
-    // Pointer-bearing drag snapshots are cleared WITHOUT restoring (restoring would wake bodies through stale pointers).
-    WorldSystem_ResetTransientState();
-    Universe_ResetTransientInput();
-    // Selection holds entity ids and cell pointers; clear the set and the single-valued mirrors.
-    UIState_SetSelection(NULL, NULL, -1);
-    SelectionSet_Clear();
-    UIState_SyncPrimaryFieldsFromSet();
-    HidePopupMenu();
-    MarkStateManagerRefreshDirty();
+    SceneHost_ResetTransient(); // Drag snapshots, input, selection and popups that point into the old scene
     // Storage release only: no delete-world command path, no entity transfers, no wakes (Universe_Reset).
     Universe_Reset(&G_Universe);
 }

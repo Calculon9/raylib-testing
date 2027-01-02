@@ -4,6 +4,7 @@ UNIVERSE SYSTEM MODULE
 *
 **********************************************************************************************/
 #include "entities/fluid_catalogue.h" // InitFluidCatalogue
+#include "system/scene_session.h"
 #include "entities/substance_catalogue.h" // InitSubstanceCatalogue
 #include "raylib.h"
 #include "world/universe_renderer.h"
@@ -764,6 +765,7 @@ void InitUniverseSystem(void)
     InitTileCatalogue();
     InitFluidCatalogue(); // The fluid types containers hold (the fluids folder)
     InitSubstanceCatalogue(); // The substance presets (the substances folder)
+    SceneSession_Init(); // The hooks scene save and load use to reach the camera, drag state and UI
     Vector2d universe_resolution = UniverseRenderer_GetResolution();
     G_Universe.resolution = universe_resolution;
     Universe_Init(&G_Universe, ZERO_VECTOR_2D, (Vector2d){7, 5}, gravity);

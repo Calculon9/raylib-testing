@@ -27,9 +27,7 @@
 #include "memory/cmemory.h"
 #include "persistence/scene_io.h"
 #include "persistence/scene_internal.h"
-#include "system/systems.h"
-#include "system/ui/confirm_dialog.h"
-#include "system/universe_system.h"
+#include "persistence/scene_host.h"
 #include "world/universe.h"
 #include "world/world3d.h" // A 3D world's bodies take saved ids
 
@@ -393,7 +391,7 @@ static bool SceneIO_AssignSids(SceneWriteCtx *ctx)
 static void SceneIO_WriteDocument(SceneWriteCtx *ctx)
 {
     Camera2d camera = {0};
-    UniverseSystem_GetCameraState(&camera);
+    SceneHost_GetCamera(&camera);
 
     SceneWrite_Printf(ctx, "{\n\"schema_version\":%d,\n", SCENE_SCHEMA_CURRENT);
     SceneWrite_Printf(ctx, "\"meta\":{\"app\":\"raylib-game\",\"world_count\":%d,\"entity_count\":%d},\n",
@@ -671,7 +669,7 @@ static int SceneIO_FirstDifferentLine(const char *a, size_t a_length, const char
 // sleep record re-seeded, and the same sleeper count live. The scene ends equivalent to how it began (ids differ).
 static void SceneIO_RunSelfCheck(void)
 {
-    if (WorldSystem_IsDragActive())
+    if (SceneHost_DragActive())
     {
         SceneIO_SetStatus("Release the mouse first");
         return;
@@ -897,64 +895,38 @@ int SceneIO_ListSlots(char out_names[][SCENE_SLOT_NAME_MAX], int capacity)
     }
     return shown;
 }
-// Slot the open load prompt will load. The dialog copies its strings but only hands back a pointer, so the slot name
-// lives here (static storage); only one prompt can be open at a time.
-static char s_prompt_slot[SCENE_SLOT_NAME_MAX] = SCENE_QUICK_SLOT;
-
-// Result of the load confirmation dialog: LOAD queues the real load (still performed at the safe service point);
-// CANCEL does nothing, leaving the scene untouched.
-static void SceneIO_OnLoadPromptResult(bool confirmed, void *user_data)
-{
-    if (confirmed)
-    {
-        SceneIO_RequestLoad((const char *)user_data);
-    }
-}
-
-// Ask before loading slot `slot_name`. A missing save, a drag in progress or a Web build is reported in the status
-// text without opening anything; otherwise the confirmation dialog opens (loading discards unsaved changes, so its
-// confirm button is DANGER). Only the dialog's LOAD button queues the load.
-void SceneIO_PromptLoad(const char *slot_name)
+// Whether slot `slot_name` can be loaded now. A bad name, a missing save, a drag in progress or a Web build is reported
+// in the status text and returns false. On success the checked slot name is copied into `out_slot` (for the caller's
+// confirmation dialog).
+bool SceneIO_CanLoad(const char *slot_name, char *out_slot, size_t out_size)
 {
 #if defined(PLATFORM_WEB)
     (void)slot_name;
+    (void)out_slot;
+    (void)out_size;
     SceneIO_SetStatus("Not available on Web");
-    return;
+    return false;
 #endif
-    if (!SceneIO_CopySlot(slot_name, s_prompt_slot, sizeof s_prompt_slot))
+    if (!SceneIO_CopySlot(slot_name, out_slot, out_size))
     {
         SceneIO_SetStatus("Load failed: invalid slot name");
-        return;
+        return false;
     }
     char path[SCENE_PATH_MAX];
-    SceneIO_SlotPath(s_prompt_slot, path, sizeof path);
+    SceneIO_SlotPath(out_slot, path, sizeof path);
     if (!FS_FileExists(path))
     {
         SceneIO_SetStatus("No such save");
-        return;
+        return false;
     }
     // Same refusal as save: a drag snapshot holds a transient state that a load would tear out from under the drag.
-    if (WorldSystem_IsDragActive())
+    if (SceneHost_DragActive())
     {
         SceneIO_SetStatus("Release the mouse first");
-        return;
+        return false;
     }
-    static char message[SCENE_SLOT_NAME_MAX + 80]; // The dialog copies its strings; one prompt is open at a time
-    snprintf(message, sizeof message, "Replace the current scene with the save '%s'? Unsaved changes will be lost.",
-             s_prompt_slot);
-    ConfirmDialogDesc prompt = {
-        .title = "Load scene",
-        .message = message,
-        .confirm_label = "LOAD",
-        .cancel_label = "CANCEL",
-        .confirm_role = UI_ROLE_DANGER,
-        .on_result = SceneIO_OnLoadPromptResult,
-        .user_data = s_prompt_slot,
-    };
-    // Refused only when another dialog is already open; nothing to report then (the user is answering it).
-    ConfirmDialog_Open(&prompt);
+    return true;
 }
-
 // Queue the round-trip self-check for the next service point (not offered on Web, like save and load).
 void SceneIO_RequestSelfCheck(void)
 {
@@ -982,7 +954,7 @@ void SceneIO_Service(void)
         s_save_requested = false;
         // A drag snapshot holds zeroed collision roles and a loudly woken body: saving then would record a
         // transient state, so refuse until the mouse is released.
-        if (WorldSystem_IsDragActive())
+        if (SceneHost_DragActive())
         {
             SceneIO_SetStatus("Release the mouse first");
         }

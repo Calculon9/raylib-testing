@@ -50,10 +50,10 @@ const char *SceneIO_CurrentSlot(void);
 // how many (0 on Web).
 int SceneIO_ListSlots(char out_names[][SCENE_SLOT_NAME_MAX], int capacity);
 
-// Load with confirmation: opens the confirmation dialog, and only its LOAD button calls SceneIO_RequestLoad. When the
-// slot has no save file it sets the status text ("No quick save found") and opens nothing. Hotkey and toolbar use
-// this; the Ctrl+Alt+R self-check bypasses it.
-void SceneIO_PromptLoad(const char *slot_name);
+// Whether slot `slot_name` can be loaded now: false with the status text set ("No such save", "Release the mouse
+// first", ...) when not. On success copies the checked slot name into `out_slot`. The confirmation dialog
+// (ScenePrompt_Load in system/scene_session.h) asks this first; the Ctrl+Alt+R self-check bypasses both.
+bool SceneIO_CanLoad(const char *slot_name, char *out_slot, size_t out_size);
 
 // Queue the Ctrl+Alt+R round-trip self-check (save to memory, load it, save again, compare). Debug aid; the scene
 // is left equivalent to how it was.

@@ -12,6 +12,7 @@
 #include "world/world_growth.h"
 #include "input/drag_interaction.h"
 #include "persistence/scene_io.h"
+#include "system/scene_session.h"
 #include "world/world_spawn.h"             // WorldSpawn_Body2d / WorldSpawn_Prefab (CMD_CREATE_ENTITY, CMD_SPAWN_PREFAB)
 #include "persistence/scene_fragment.h"    // SceneFragment_PasteFromClipboard (CMD_PASTE_ENTITIES)
 #include "entities/entity_catalogue.h"     // Catalogue_FindId (CMD_SPAWN_PREFAB)
@@ -462,7 +463,7 @@ void ExecuteCommand(CommandType type, const void *data)
         return;
     }
     // Scene save/load buttons. Save only queues a request for the current slot (SceneIO_CurrentSlot); SceneIO_Service performs it at the safe
-    // point after the command drain. Load opens the confirmation dialog first (SceneIO_PromptLoad), whose LOAD
+    // point after the command drain. Load opens the confirmation dialog first (ScenePrompt_Load), whose LOAD
     // button queues the request. Both report "Not available on Web" in the status text.
     if (type == CMD_SAVE_SCENE)
     {
@@ -471,7 +472,7 @@ void ExecuteCommand(CommandType type, const void *data)
     }
     if (type == CMD_LOAD_SCENE)
     {
-        SceneIO_PromptLoad(SceneIO_CurrentSlot());
+        ScenePrompt_Load(SceneIO_CurrentSlot());
         return;
     }
     // The active tile type / spawn prefab are no longer cycled via a command: the consolidated

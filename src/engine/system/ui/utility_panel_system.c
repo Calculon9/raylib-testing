@@ -26,7 +26,8 @@ while that tab is shown.
 #include "system/viewport_system.h"
 #include "ui/ui_constructors.h"
 #include <ctype.h>                     // tolower (a typed scene name)
-#include "persistence/scene_io.h"     // The save slots (SCENES tab)
+#include "persistence/scene_io.h"
+#include "system/scene_session.h"     // The save slots (SCENES tab)
 #include "system/ui/dropdown.h"       // The SCENES tab's list of saves
 
 // The telemetry text is reformatted once per this many frames, to avoid per-frame formatting churn.
@@ -276,7 +277,7 @@ static void Utility_RefreshStats(void)
 
 // ----------------------------------------------------------------------------------------
 // SCENES tab: the save slots (scene_io.h). The dropdown button shows the current slot; its list is the saves, newest
-// first, read when it opens, and picking one asks to load it (SceneIO_PromptLoad). SAVE AS SCENE saves to the typed name.
+// first, read when it opens, and picking one asks to load it (ScenePrompt_Load). SAVE AS SCENE saves to the typed name.
 // ----------------------------------------------------------------------------------------
 static UIElement *scene_select_button = NULL;                      // The dropdown button (shows the current slot)
 static char scene_shown_slot[SCENE_SLOT_NAME_MAX] = "";            // What it shows (rewritten when the slot changes)
@@ -297,7 +298,7 @@ static void Scenes_ListPick(int index, void *user)
     (void)user;
     if (index >= 0 && index < scene_slot_count)
     {
-        SceneIO_PromptLoad(scene_slots[index]);
+        ScenePrompt_Load(scene_slots[index]);
     }
 }
 
