@@ -39,6 +39,13 @@
 #include "system/ui/body3d_fields.h"           // A 3D body's own fields (sm.body3d.*)
 #include "system/ui/entity_fields.h"           // The PHYS / LOOK fields both kinds have (sm.entity.*)
 #include "system/ui/collider2d_fields.h"       // The COLLIDER card's 2D rows and edits (sm.piece2d.*)
+#include "system/ui/portal_fields.h"           // The COMP PORTAL card
+#include "system/ui/motor_fields.h"           // The COMP MOTOR card
+#include "system/ui/launcher_fields.h"           // The COMP LAUNCHER card and the projectile template
+#include "system/ui/sprite_fields.h"           // The COMP SPRITE card
+#include "system/ui/textures_fields.h"           // The COMP TEXTURES card
+#include "system/ui/extrusion_fields.h"           // The COMP EXTRUSION card
+#include "system/ui/fluid_fields.h"            // The COMP FLUID, SUBSTANCE and LABEL cards
 #include "system/ui/mesh_fields.h"             // The COMP MESH card (sm.mesh.*)
 #include "system/ui/matter_fields.h"           // The COMP MATTER card (sm.matter.*), CONVERT / BAKE
 #include "system/ui/prefab_fields.h"           // The Prefab card (sm.prefab.*), SAVE AS PREFAB
@@ -138,6 +145,7 @@ typedef struct StateManagerComponentSection
 #define SM_COMP_SECTION_COUNT 17
 // Fields on the SUBSTANCE card: the eight values of a Substance.
 #define SM_SUBSTANCE_FIELDS 8
+_Static_assert(SUBSTANCE_FIELD_COUNT == SM_SUBSTANCE_FIELDS, "SM_SUBSTANCE_FIELDS must match the SUBSTANCE_FIELD_* keys");
 
 // Fixed GEOMETRY-view vertex-row slot count. One row per potential surface vector, so a selection
 // with more than this many vertices is capped (rows beyond the pool are not shown); matches the
@@ -705,1101 +713,10 @@ static Body2d *StateManager_SelectedBody2d(void)
     return EntityFields_SelectedBody();
 }
 
-// The id of an ENTITY ref when it names a live 2D body or a live 3D body (Universe_FindEntity), else
-// INVALID_ENTITY_ID. The COMP view works on ids (components are keyed by id), so it serves both kinds.
-static EntityId StateManager_LiveEntityId(TargetRef ref)
-{
-    return (ref.kind == TARGET_KIND_ENTITY && Universe_FindEntity(&G_Universe, ref.as.entity, NULL)) ? ref.as.entity
-                                                                                                    : INVALID_ENTITY_ID;
-}
-
-// The id of the primary selected entity or 3D body (StateManager_LiveEntityId), or INVALID_ENTITY_ID.
-static EntityId StateManager_SelectedId(void)
-{
-    TargetRef ref;
-    return PanelShared_PrimaryOfKind(TARGET_KIND_ENTITY, &ref) ? StateManager_LiveEntityId(ref) : INVALID_ENTITY_ID;
-}
-// The selected object's attached portal, or NULL when there is no selection or no portal. The
-// portal can go stale (selection changes, portal detaches), so it is re-resolved every call
-// rather than address-bound.
-static PortalComponent *StateManager_SelectedPortal(void)
-{
-    EntityId id = StateManager_SelectedId(); // A 2D body or a 3D body
-    return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetPortal(id) : NULL;
-}
-
-// Portal field keys for the shared portal query/write pair below.
-enum
-{
-    PORTAL_FIELD_COOLDOWN = 0,    // Configured cooldown_frames (NOT the live cooldown_frames_remaining counter).
-    PORTAL_FIELD_DESTINATION = 1, // portal_destination_id
-};
-
-// DYNAMIC read for one INT field of the selected object's portal. Returns BIND_NONE when there
-// is no selection or no portal.
-static BindingValue StateManager_QueryPortalField(int key)
-{
-    PortalComponent *portal = StateManager_SelectedPortal();
-    if (!portal)
-    {
-        return (BindingValue){ .type = BIND_NONE };
-    }
-    int field = (key == PORTAL_FIELD_DESTINATION) ? (int)portal->portal_destination_id
-                                                  : portal->cooldown_frames;
-    return (BindingValue){ .type = BIND_INT, .as.i = field };
-}
-
-// DYNAMIC write: store a committed INT into one field of the selected object's portal. Rejects
-// (false, caller reverts) when there is no selection/portal, the value is the wrong type, or the
-// value is negative (both fields must stay >= 0, per PortalComponent_IsValid). Only the configured
-// cooldown_frames is written; the runtime cooldown_frames_remaining counter is owned by the portal
-// system and left untouched.
-static bool StateManager_WritePortalField(int key, BindingValue value)
-{
-    PortalComponent *portal = StateManager_SelectedPortal();
-    if (!portal || value.type != BIND_INT || value.as.i < 0)
-    {
-        return false;
-    }
-    if (key == PORTAL_FIELD_DESTINATION)
-    {
-        portal->portal_destination_id = value.as.i;
-    }
-    else
-    {
-        portal->cooldown_frames = value.as.i;
-    }
-    return true;
-}
-
-// The selected object's attached launcher, or NULL when there is no selection or no launcher.
-// Re-resolved every call: Launcher attach/remove invalidates the pointer.
-static LauncherComponent *StateManager_SelectedLauncher(void)
-{
-    EntityId id = StateManager_SelectedId(); // A 2D body or a 3D body
-    return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetLauncher(id) : NULL;
-}
-
-// Launcher field keys for the shared launcher query/write pair below.
-enum
-{
-    LAUNCHER_FIELD_ANGLE = 0,    // aim_angle, shown in degrees (stored in radians)
-    LAUNCHER_FIELD_MUZZLE = 1,   // muzzle_distance (0 = automatic)
-    LAUNCHER_FIELD_COOLDOWN = 2, // configured cooldown (s), NOT the runtime cooldown_remaining
-    LAUNCHER_FIELD_TEMPLATE = 3, // projectile_type
-    LAUNCHER_FIELD_TARGET = 4,   // target_id
-    LAUNCHER_FIELD_RECOIL = 5,   // recoil_factor [0, 1]
-    LAUNCHER_FIELD_ENERGY = 6,   // muzzle_energy (J, > 0)
-    LAUNCHER_FIELD_SPEED = 7,    // derived launch speed sqrt(2E / m) of the current template (read-only)
-    LAUNCHER_FIELD_TEMPLATE_NAME = 8, // name of the current template (read-only text)
-    LAUNCHER_FIELD_ELEVATION = 9, // elevation, shown in degrees (stored in radians), 0 .. LAUNCHER_MAX_ELEVATION
-    LAUNCHER_FIELD_PITCH_LIMIT = 10, // pitch_limit, shown in degrees, 0 .. LAUNCHER_MAX_ELEVATION
-    LAUNCHER_FIELD_MUZZLE_OFFSET = 11, // muzzle_offset, a vector3 in the shooter's own axes
-};
-
-// DYNAMIC read for one field of the selected object's launcher. Returns BIND_NONE when there is no
-// selection or no launcher.
-static BindingValue StateManager_QueryLauncherField(int key)
-{
-    const LauncherComponent *launcher = StateManager_SelectedLauncher();
-    if (!launcher)
-    {
-        return (BindingValue){ .type = BIND_NONE };
-    }
-
-    switch (key)
-    {
-    case LAUNCHER_FIELD_ANGLE:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->aim_angle * DEGREES_PER_RADIAN };
-    case LAUNCHER_FIELD_MUZZLE:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->muzzle_distance };
-    case LAUNCHER_FIELD_COOLDOWN:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->cooldown };
-    case LAUNCHER_FIELD_RECOIL:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->recoil_factor };
-    case LAUNCHER_FIELD_ENERGY:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->muzzle_energy };
-    case LAUNCHER_FIELD_SPEED:
-        // Derived every pull from the live energy and template, so editing either updates it at once.
-        return (BindingValue){ .type = BIND_FLOAT,
-                               .as.f = Projectile_LaunchSpeed(Projectile_GetDefinition(launcher->projectile_type),
-                                                              launcher->muzzle_energy) };
-    case LAUNCHER_FIELD_TEMPLATE:
-        return (BindingValue){ .type = BIND_INT, .as.i = (int)launcher->projectile_type };
-    case LAUNCHER_FIELD_TEMPLATE_NAME:
-        // Non-owning pointer into the template table, which stays valid for the whole run.
-        return (BindingValue){ .type = BIND_STRING, .as.s = Projectile_TemplateName(launcher->projectile_type) };
-    case LAUNCHER_FIELD_TARGET:
-        return (BindingValue){ .type = BIND_INT, .as.i = (int)launcher->target_id };
-    case LAUNCHER_FIELD_ELEVATION:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->elevation * DEGREES_PER_RADIAN };
-    case LAUNCHER_FIELD_PITCH_LIMIT:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = launcher->pitch_limit * DEGREES_PER_RADIAN };
-    case LAUNCHER_FIELD_MUZZLE_OFFSET:
-        return (BindingValue){ .type = BIND_VECTOR3D, .as.v3 = launcher->muzzle_offset };
-    default:
-        return (BindingValue){ .type = BIND_NONE };
-    }
-}
-
-// DYNAMIC write: validate and store a committed value into one field of the selected object's
-// launcher. Rejects (false, caller reverts) when there is no launcher, the value has the wrong type
-// or is not finite, the muzzle or cooldown is negative, or the energy is not positive. The speed field is read-only
-// (default case: reject). The template is clamped into the valid
-// range and the recoil factor into [0, 1]. A negative target means "none". Lowering the cooldown also caps the live countdown so a
-// shorter cooldown takes effect at once.
-static bool StateManager_WriteLauncherField(int key, BindingValue value)
-{
-    LauncherComponent *launcher = StateManager_SelectedLauncher();
-    if (!launcher)
-    {
-        return false;
-    }
-
-    switch (key)
-    {
-    case LAUNCHER_FIELD_ANGLE:
-        if (value.type != BIND_FLOAT || !isfinite(value.as.f))
-        {
-            return false;
-        }
-        launcher->aim_angle = value.as.f * RADIANS_PER_DEGREE; // Entered in degrees, stored in radians
-        return true;
-    case LAUNCHER_FIELD_MUZZLE:
-        if (value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f < 0.0f)
-        {
-            return false;
-        }
-        launcher->muzzle_distance = value.as.f;
-        return true;
-    case LAUNCHER_FIELD_COOLDOWN:
-        if (value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f < 0.0f)
-        {
-            return false;
-        }
-        launcher->cooldown = value.as.f;
-        launcher->cooldown_remaining = fminf(launcher->cooldown_remaining, launcher->cooldown);
-        return true;
-    case LAUNCHER_FIELD_RECOIL:
-        // Clamped into [0, 1]: a factor above 1 would create momentum. Non-finite input reverts.
-        if (value.type != BIND_FLOAT || !isfinite(value.as.f))
-        {
-            return false;
-        }
-        launcher->recoil_factor = ClampFloat(value.as.f, 0.0f, 1.0f);
-        return true;
-    case LAUNCHER_FIELD_ENERGY:
-        // Launch speed is sqrt(2E / m), so zero, negative or non-finite energy has no valid speed: revert.
-        if (value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f <= 0.0f)
-        {
-            return false;
-        }
-        launcher->muzzle_energy = value.as.f;
-        return true;
-    case LAUNCHER_FIELD_TEMPLATE:
-        if (value.type != BIND_INT)
-        {
-            return false;
-        }
-        int template_index = value.as.i;
-        template_index = (template_index < 0) ? 0 : template_index;
-        template_index = (template_index > Projectile_TemplateCount() - 1) ? Projectile_TemplateCount() - 1 : template_index;
-        launcher->projectile_type = (ProjectileType)template_index;
-        return true;
-    case LAUNCHER_FIELD_TARGET:
-        if (value.type != BIND_INT)
-        {
-            return false;
-        }
-        launcher->target_id = (value.as.i < 0) ? INVALID_ENTITY_ID : (EntityId)value.as.i;
-        return true;
-    case LAUNCHER_FIELD_ELEVATION:
-    {
-        // Entered in degrees and clamped into the valid range (0 = a flat shot); non-finite input reverts.
-        if (value.type != BIND_FLOAT || !isfinite(value.as.f))
-        {
-            return false;
-        }
-        float elevation = value.as.f * RADIANS_PER_DEGREE;
-        launcher->elevation = ClampFloat(elevation, 0.0f, LAUNCHER_MAX_ELEVATION);
-        return true;
-    }
-    case LAUNCHER_FIELD_PITCH_LIMIT:
-    {
-        // Entered in degrees and clamped into the valid range (0 = flat aim); non-finite input reverts.
-        if (value.type != BIND_FLOAT || !isfinite(value.as.f))
-        {
-            return false;
-        }
-        launcher->pitch_limit = ClampFloat(value.as.f * RADIANS_PER_DEGREE, 0.0f, LAUNCHER_MAX_ELEVATION);
-        return true;
-    }
-    case LAUNCHER_FIELD_MUZZLE_OFFSET:
-        // A finite vector; anything else reverts the field.
-        if (value.type != BIND_VECTOR3D || !isfinite(value.as.v3.x) || !isfinite(value.as.v3.y) ||
-            !isfinite(value.as.v3.z))
-        {
-            return false;
-        }
-        launcher->muzzle_offset = value.as.v3;
-        return true;
-    default:
-        return false;
-    }
-}
-
-// The selected object's attached motor, or NULL when there is no selection or no motor.
-// Re-resolved every call: Motor attach/remove invalidates the pointer.
-static MotorComponent *StateManager_SelectedMotor(void)
-{
-    EntityId id = StateManager_SelectedId();
-    return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetMotor(id) : NULL;
-}
-
-// Motor field keys for the shared motor query/write pair below.
-enum
-{
-    MOTOR_FIELD_SPEED = 0,      // target speed, shown in degrees per second (stored in radians per second)
-    MOTOR_FIELD_MAX_TORQUE = 1, // torque limit in N m (0 = not driving)
-};
-
-// DYNAMIC read for one field of the selected object's motor. Returns BIND_NONE when there is no selection or no motor.
-static BindingValue StateManager_QueryMotorField(int key)
-{
-    const MotorComponent *motor = StateManager_SelectedMotor();
-    if (!motor)
-    {
-        return (BindingValue){ .type = BIND_NONE };
-    }
-    switch (key)
-    {
-    case MOTOR_FIELD_SPEED:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = motor->speed * DEGREES_PER_RADIAN };
-    case MOTOR_FIELD_MAX_TORQUE:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = motor->max_torque };
-    default:
-        return (BindingValue){ .type = BIND_NONE };
-    }
-}
-
-// DYNAMIC write for one field of the selected object's motor. The speed is entered in degrees per second and stored in
-// radians per second. Rejects (false, the field reverts) a missing motor, a wrong type, a non-finite number, or a value
-// the component refuses (MotorComponent_IsValid: a speed beyond MOTOR_MAX_SPEED, a torque outside 0 .. MOTOR_MAX_TORQUE).
-static bool StateManager_WriteMotorField(int key, BindingValue value)
-{
-    MotorComponent *motor = StateManager_SelectedMotor();
-    if (!motor || value.type != BIND_FLOAT || !isfinite(value.as.f))
-    {
-        return false;
-    }
-    // Build the candidate and keep it only when the whole component stays valid, so the limits live in one place.
-    MotorComponent candidate = *motor;
-    switch (key)
-    {
-    case MOTOR_FIELD_SPEED:
-        candidate.speed = value.as.f * RADIANS_PER_DEGREE;
-        break;
-    case MOTOR_FIELD_MAX_TORQUE:
-        candidate.max_torque = value.as.f;
-        break;
-    default:
-        return false;
-    }
-    if (!MotorComponent_IsValid(&candidate))
-    {
-        return false;
-    }
-    *motor = candidate;
-    return true;
-}
-// The selected body's contents, or NULL when there is no selection or no FLUID. Re-resolved every call (an attach or
-// remove invalidates the pointer).
-static FluidComponent *StateManager_SelectedFluid(void)
-{
-    EntityId id = StateManager_SelectedId();
-    return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetFluid(id) : NULL;
-}
-// DYNAMIC read of the selected body's name (key unused): BIND_NONE without a selection or a LABEL.
-static BindingValue StateManager_QueryLabelText(int key)
-{
-    (void)key;
-    EntityId id = StateManager_SelectedId();
-    const LabelComponent *label = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetLabel(id) : NULL;
-    return label ? (BindingValue){.type = BIND_STRING, .as.s = label->text} : (BindingValue){.type = BIND_NONE};
-}
-// DYNAMIC write of the selected body's name (key unused). Rejects (the field reverts) a missing LABEL or a name the
-// component refuses (empty, too long, not printable ASCII).
-static bool StateManager_WriteLabelText(int key, BindingValue value)
-{
-    (void)key;
-    EntityId id = StateManager_SelectedId();
-    LabelComponent *label = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetLabel(id) : NULL;
-    LabelComponent candidate;
-    if (!label || value.type != BIND_STRING || !LabelComponent_Initialise(&candidate, value.as.s))
-    {
-        return false;
-    }
-    *label = candidate;
-    return true;
-}
-// The primary entity's SUBSTANCE, or NULL when there is no selection or it has none (valid until an attach or remove).
-static Substance *StateManager_SelectedSubstance(void)
-{
-    EntityId id = StateManager_SelectedId();
-    return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetSubstance(id) : NULL;
-}
-// Substance field keys for the query/write pair below, in the card's order.
-enum
-{
-    SUBSTANCE_FIELD_DENSITY = 0,
-    SUBSTANCE_FIELD_HARDNESS,
-    SUBSTANCE_FIELD_BRITTLENESS,
-    SUBSTANCE_FIELD_COHESION,
-    SUBSTANCE_FIELD_MELTING_POINT,
-    SUBSTANCE_FIELD_VARIATION,
-    SUBSTANCE_FIELD_GRIP,
-    SUBSTANCE_FIELD_BOUNCE,
-    SUBSTANCE_FIELD_COUNT
-};
-// A key that is no float field (it has no textbox): the name of the preset the values equal ("custom" for none). Writing
-// a name copies that preset in. The card's preset dropdown reads and writes it through the pair below.
-#define SUBSTANCE_FIELD_PRESET SUBSTANCE_FIELD_COUNT
-_Static_assert(SUBSTANCE_FIELD_COUNT == SM_SUBSTANCE_FIELDS, "SM_SUBSTANCE_FIELDS must match the SUBSTANCE_FIELD_* keys");
-// The address of the field a key names in `substance`, or NULL for an unknown key.
-static float *SubstanceFieldOf(Substance *substance, int key)
-{
-    float *fields[SUBSTANCE_FIELD_COUNT] = {&substance->density,        &substance->hardness, &substance->brittleness,
-                                            &substance->cohesion,       &substance->melting_point,
-                                            &substance->variation,      &substance->grip,     &substance->bounce};
-    return (key >= 0 && key < SUBSTANCE_FIELD_COUNT) ? fields[key] : NULL;
-}
-// DYNAMIC read for one field of the selected body's SUBSTANCE. BIND_NONE when there is no selection or no SUBSTANCE.
-static BindingValue StateManager_QuerySubstanceField(int key)
-{
-    Substance *substance = StateManager_SelectedSubstance();
-    if (substance && key == SUBSTANCE_FIELD_PRESET)
-    {
-        const char *name = SubstanceCatalogue_NameOf(substance);
-        return (BindingValue){.type = BIND_STRING, .as.s = name ? name : SUBSTANCE_CUSTOM_NAME};
-    }
-    float *field = substance ? SubstanceFieldOf(substance, key) : NULL;
-    return field ? (BindingValue){.type = BIND_FLOAT, .as.f = *field} : (BindingValue){.type = BIND_NONE};
-}
-// DYNAMIC write for one field of the selected body's SUBSTANCE. The substance is checked as a whole (Substance_IsValid:
-// finite, in range), and a value it refuses reverts the field.
-static bool StateManager_WriteSubstanceField(int key, BindingValue value)
-{
-    Substance *substance = StateManager_SelectedSubstance();
-    if (substance && key == SUBSTANCE_FIELD_PRESET)
-    {
-        // A preset name copies its values in (an unknown name, "custom" included, reverts the field).
-        const SubstancePreset *preset = (value.type == BIND_STRING) ? SubstanceCatalogue_Find(value.as.s) : NULL;
-        if (!preset)
-        {
-            return false;
-        }
-        *substance = preset->substance;
-        return true;
-    }
-    if (!substance || value.type != BIND_FLOAT || !isfinite(value.as.f))
-    {
-        return false;
-    }
-    Substance candidate = *substance;
-    float *field = SubstanceFieldOf(&candidate, key);
-    if (!field)
-    {
-        return false;
-    }
-    *field = value.as.f;
-    if (!Substance_IsValid(&candidate))
-    {
-        return false;
-    }
-    *substance = candidate;
-    return true;
-}// Fluid field keys for the shared fluid query/write pair below.
-enum
-{
-    FLUID_FIELD_TYPE = 0,    // The fluid's name (a string)
-    FLUID_FIELD_CAPACITY,    // m^3
-    FLUID_FIELD_LIQUID,      // m^3
-    FLUID_FIELD_TEMPERATURE, // K
-    FLUID_FIELD_PRESSURE,    // kPa (derived; writing it sets the gas amount)
-    FLUID_FIELD_BURST,       // kPa (0: never bursts)
-    FLUID_FIELD_PIPE_TO,     // The other container's entity id (an int; -1 none)
-    FLUID_FIELD_PIPE_AREA,   // m^2
-    FLUID_FIELD_VALVE,       // 0 .. 1
-    FLUID_FIELD_MASS,        // The liquid's mass (read-only)
-};
-// DYNAMIC read for one field of the selected body's contents. BIND_NONE when there is no selection or no FLUID.
-static BindingValue StateManager_QueryFluidField(int key)
-{
-    const FluidComponent *fluid = StateManager_SelectedFluid();
-    if (!fluid)
-    {
-        return (BindingValue){ .type = BIND_NONE };
-    }
-    const FluidType *type = FluidCatalogue_Get(fluid->fluid_type);
-    switch (key)
-    {
-    case FLUID_FIELD_TYPE:
-        return (BindingValue){ .type = BIND_STRING, .as.s = type ? type->name : UI_NO_VALUE_TEXT };
-    case FLUID_FIELD_CAPACITY:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = fluid->capacity };
-    case FLUID_FIELD_LIQUID:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = fluid->liquid_volume };
-    case FLUID_FIELD_TEMPERATURE:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = fluid->temperature };
-    case FLUID_FIELD_PRESSURE:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = FluidComponent_Pressure(fluid) };
-    case FLUID_FIELD_BURST:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = fluid->burst_pressure };
-    case FLUID_FIELD_PIPE_TO:
-        return (BindingValue){ .type = BIND_INT, .as.i = (fluid->pipe_to == INVALID_ENTITY_ID) ? -1 : (int)fluid->pipe_to };
-    case FLUID_FIELD_PIPE_AREA:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = fluid->pipe_area };
-    case FLUID_FIELD_VALVE:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = fluid->valve };
-    case FLUID_FIELD_MASS:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = type ? FluidComponent_LiquidMass(fluid, type->density) : 0.0f };
-    default:
-        return (BindingValue){ .type = BIND_NONE };
-    }
-}
-// DYNAMIC write for one field of the selected body's contents. The gas amount stays as it is when the capacity, the
-// liquid or the temperature change, so the pressure follows them as a sealed container's would; typing a Pressure
-// sets the gas amount that gives it. Rejects (false, the field reverts) a missing FLUID, a wrong type, a non-finite
-// number, an unknown fluid name, or contents the component refuses (FluidComponent_IsValid: the liquid must fit).
-static bool StateManager_WriteFluidField(int key, BindingValue value)
-{
-    FluidComponent *fluid = StateManager_SelectedFluid();
-    if (!fluid)
-    {
-        return false;
-    }
-    FluidComponent candidate = *fluid;
-    if (key == FLUID_FIELD_PIPE_TO)
-    {
-        // An entity id, as a launcher's target is typed; a negative one removes the pipe's other end.
-        if (value.type != BIND_INT)
-        {
-            return false;
-        }
-        candidate.pipe_to = (value.as.i < 0) ? INVALID_ENTITY_ID : (EntityId)value.as.i;
-    }
-    else if (key == FLUID_FIELD_TYPE)
-    {
-        if (value.type != BIND_STRING || !FluidCatalogue_IndexFromName(value.as.s, &candidate.fluid_type))
-        {
-            return false;
-        }
-    }
-    else
-    {
-        if (value.type != BIND_FLOAT || !isfinite(value.as.f))
-        {
-            return false;
-        }
-        switch (key)
-        {
-        case FLUID_FIELD_CAPACITY:
-            candidate.capacity = value.as.f;
-            break;
-        case FLUID_FIELD_LIQUID:
-            candidate.liquid_volume = value.as.f;
-            break;
-        case FLUID_FIELD_TEMPERATURE:
-            candidate.temperature = value.as.f;
-            break;
-        case FLUID_FIELD_BURST:
-            candidate.burst_pressure = value.as.f;
-            break;
-        case FLUID_FIELD_PIPE_AREA:
-            candidate.pipe_area = value.as.f;
-            break;
-        case FLUID_FIELD_VALVE:
-            candidate.valve = value.as.f;
-            break;
-        case FLUID_FIELD_PRESSURE:
-            candidate.gas_amount = FluidComponent_GasForPressure(&candidate, value.as.f);
-            break;
-        default:
-            return false;
-        }
-    }
-    if (!FluidComponent_IsValid(&candidate))
-    {
-        return false;
-    }
-    *fluid = candidate;
-    return true;
-}
-// DYNAMIC read of the selected projectile's template name (key unused). Returns BIND_NONE when there is no
-// selection or no projectile component. The string points into the template table (valid for the run).
-static BindingValue StateManager_QueryProjectileTemplate(int key)
-{
-    (void)key;
-    EntityId id = StateManager_SelectedId();
-    const ProjectileComponent *projectile = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetProjectile(id) : NULL;
-    if (!projectile)
-    {
-        return (BindingValue){ .type = BIND_NONE };
-    }
-    return (BindingValue){ .type = BIND_STRING, .as.s = Projectile_TemplateName(projectile->template_id) };
-}
-
-// DYNAMIC read for one aim-mode chip (key = LauncherAimMode): 1 when the primary entity's launcher
-// uses that mode, else 0 (also 0 with no selection or no launcher), so the active chip is amber.
-static BindingValue StateManager_QueryLauncherMode(int mode_key)
-{
-    const LauncherComponent *launcher = StateManager_SelectedLauncher();
-    return (BindingValue){ .type = BIND_INT, .as.i = (launcher && (int)launcher->aim_mode == mode_key) ? 1 : 0 };
-}
-
-// Click on an aim-mode chip: set that mode on every selected entity that has a launcher (bulk edit,
-// like the flag chips). The mode arrives through interaction_user_data.
-static void HandleLauncherModeClick(UIElement *button)
-{
-    if (!button)
-    {
-        return;
-    }
-
-    LauncherAimMode mode = (LauncherAimMode)(intptr_t)button->interaction_user_data;
-    if (mode < 0 || mode >= LAUNCHER_AIM_MODE_COUNT)
-    {
-        return;
-    }
-
-    int count = SelectionSet_Count();
-    for (int i = 0; i < count; i++)
-    {
-        TargetRef ref;
-        if (!SelectionSet_Get(i, &ref) || ref.kind != TARGET_KIND_ENTITY)
-        {
-            continue;
-        }
-        // By id, so a 3D body's component is edited as a 2D body's is.
-        EntityId id = StateManager_LiveEntityId(ref);
-        LauncherComponent *launcher = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetLauncher(id) : NULL;
-        if (launcher)
-        {
-            launcher->aim_mode = mode;
-        }
-    }
-}
-// DYNAMIC read for one fire-mode chip (key = LauncherFireMode): 1 when the primary entity's launcher uses that mode.
-static BindingValue StateManager_QueryLauncherFireMode(int mode_key)
-{
-    const LauncherComponent *launcher = StateManager_SelectedLauncher();
-    return (BindingValue){ .type = BIND_INT, .as.i = (launcher && (int)launcher->fire_mode == mode_key) ? 1 : 0 };
-}
-// Click on a fire-mode chip: set that mode on every selected entity that has a launcher, as the aim-mode chips do.
-static void HandleLauncherFireModeClick(UIElement *button)
-{
-    if (!button)
-    {
-        return;
-    }
-    LauncherFireMode mode = (LauncherFireMode)(intptr_t)button->interaction_user_data;
-    if (mode < 0 || mode >= LAUNCHER_FIRE_MODE_COUNT)
-    {
-        return;
-    }
-    int count = SelectionSet_Count();
-    for (int i = 0; i < count; i++)
-    {
-        TargetRef ref;
-        if (!SelectionSet_Get(i, &ref) || ref.kind != TARGET_KIND_ENTITY)
-        {
-            continue;
-        }
-        EntityId id = StateManager_LiveEntityId(ref);
-        LauncherComponent *launcher = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetLauncher(id) : NULL;
-        if (launcher)
-        {
-            launcher->fire_mode = mode;
-        }
-    }
-}
-// The selected object's attached sprite, or NULL when there is no selection or no sprite.
-// Re-resolved every call: Sprite attach/remove invalidates the pointer.
-static SpriteComponent *StateManager_SelectedSprite(void)
-{
-    EntityId id = StateManager_SelectedId(); // A 2D body or a 3D body
-    return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(id) : NULL;
-}
-
-// Sprite field keys for the shared sprite query/write pair below.
-enum
-{
-    SPRITE_FIELD_SIZE = 0,      // size (world units, both > 0)
-    SPRITE_FIELD_OFFSET = 1,    // offset from the anchor (world units)
-    SPRITE_FIELD_TEXTURE = 2,   // texture path ("" = none)
-};
-
-// DYNAMIC read for one field of the selected object's sprite. BIND_NONE when there is no sprite.
-static BindingValue StateManager_QuerySpriteField(int key)
-{
-    const SpriteComponent *sprite = StateManager_SelectedSprite();
-    if (!sprite)
-    {
-        return (BindingValue){ .type = BIND_NONE };
-    }
-    switch (key)
-    {
-    case SPRITE_FIELD_SIZE:
-        return (BindingValue){ .type = BIND_VECTOR2D, .as.v = sprite->size };
-    case SPRITE_FIELD_OFFSET:
-        return (BindingValue){ .type = BIND_VECTOR2D, .as.v = sprite->offset };
-    case SPRITE_FIELD_TEXTURE:
-    {
-        // The registry owns the path string; a sprite with no texture shows an empty field.
-        const char *path = TextureRegistry_GetPath(sprite->texture_id);
-        return (BindingValue){ .type = BIND_STRING, .as.s = path ? path : "" };
-    }
-    default:
-        return (BindingValue){ .type = BIND_NONE };
-    }
-}
-
-// DYNAMIC write: validate and store a committed sprite field. Rejects (false, the caller reverts) when there is no
-// sprite or the value would make the sprite invalid: a non-finite vector, a size with a non-positive side, or a texture
-// path that cannot be loaded. An empty path removes the texture, so the entity goes
-// back to drawing its polygon.
-static bool StateManager_WriteSpriteField(int key, BindingValue value)
-{
-    SpriteComponent *sprite = StateManager_SelectedSprite();
-    if (!sprite)
-    {
-        return false;
-    }
-    switch (key)
-    {
-    case SPRITE_FIELD_SIZE:
-    case SPRITE_FIELD_OFFSET:
-        if (value.type != BIND_VECTOR2D || !isfinite(value.as.v.x) || !isfinite(value.as.v.y))
-        {
-            return false;
-        }
-        if (key == SPRITE_FIELD_OFFSET)
-        {
-            sprite->offset = value.as.v;
-            return true;
-        }
-        if (value.as.v.x <= 0.0f || value.as.v.y <= 0.0f)
-        {
-            return false;
-        }
-        sprite->size = value.as.v;
-        return true;
-    case SPRITE_FIELD_TEXTURE:
-    {
-        if (value.type != BIND_STRING || !value.as.s)
-        {
-            return false;
-        }
-        if (value.as.s[0] == '\0')
-        {
-            sprite->texture_id = INVALID_TEXTURE_ID;
-            return true;
-        }
-        // Load-once through the registry (which logs a failure); a path that does not load is rejected.
-        TextureId texture_id = TextureRegistry_LoadOrGet(value.as.s);
-        if (texture_id == INVALID_TEXTURE_ID)
-        {
-            return false;
-        }
-        sprite->texture_id = texture_id;
-        return true;
-    }
-    default:
-        return false;
-    }
-}
-
-// ============================================================================
-// TEXTURES section: slot fields, chips and the add / remove buttons
-// ============================================================================
-// Every slot control carries a key packing its slot index and what it edits: key = slot * 16 + item. The fields and
-// chips edit the PRIMARY entity's textures only (slots differ per entity, so a bulk edit has no clear meaning); the
-// fields lock in multi-select like every other value field.
-
-// What a slot key's low nibble names.
-enum
-{
-    TEXTURES_ITEM_TEXTURE = 0,   // Texture path field
-    TEXTURES_ITEM_TILE_SIZE = 1, // Tile size field
-    TEXTURES_ITEM_WALLS = 2,     // Walls field
-    TEXTURES_ITEM_STRETCH = 3,   // Mapping chips: STRETCH, TILE, WRAP (in TexturesMapping order)
-    TEXTURES_ITEM_TILE = 4,
-    TEXTURES_ITEM_WRAP = 5,
-    TEXTURES_ITEM_TOP = 6,       // Coverage chips
-    TEXTURES_ITEM_ALL_WALLS = 7,
-    TEXTURES_ITEM_COLOUR = 8,    // Flat colour field (empty = none)
-    TEXTURES_ITEM_TINT = 9,      // Texture tint field
-};
-#define TEXTURES_KEY(slot, item) (((slot) * 16) + (item))
-
-// The primary entity's textures, or NULL when there is no selection or it has none.
-static TexturesComponent *StateManager_SelectedTextures(void)
-{
-    EntityId id = StateManager_SelectedId(); // A 2D body or a 3D body
-    return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetTextures(id) : NULL;
-}
-
-// The slot a key addresses on the primary entity's textures, or NULL when that slot does not exist.
-static TexturesSlot *StateManager_TexturesSlotForKey(int key)
-{
-    TexturesComponent *textures = StateManager_SelectedTextures();
-    int slot = key / 16;
-    return (textures && slot >= 0 && slot < textures->slot_count) ? &textures->slots[slot] : NULL;
-}
-
-// Display text of each slot's Walls field. The binding core copies a string value straight away, so one static buffer
-// per slot is enough for the non-owning string the query returns.
-static char s_sm_textures_walls_text[TEXTURES_MAX_SLOTS][64];
-// Display text of each slot's Colour and Tint fields (same reasoning as the Walls text).
-static char s_sm_textures_colour_text[TEXTURES_MAX_SLOTS][2][16];
-
-// DYNAMIC read for one slot field. BIND_NONE when the slot does not exist.
-static BindingValue StateManager_QueryTexturesField(int key)
-{
-    const TexturesSlot *slot = StateManager_TexturesSlotForKey(key);
-    if (!slot)
-    {
-        return (BindingValue){ .type = BIND_NONE };
-    }
-    switch (key % 16)
-    {
-    case TEXTURES_ITEM_TEXTURE:
-    {
-        // The registry owns the path string; a slot with no texture shows an empty field.
-        const char *path = TextureRegistry_GetPath(slot->texture_id);
-        return (BindingValue){ .type = BIND_STRING, .as.s = path ? path : "" };
-    }
-    case TEXTURES_ITEM_TILE_SIZE:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = slot->tile_size };
-    case TEXTURES_ITEM_WALLS:
-    {
-        char *text = s_sm_textures_walls_text[key / 16];
-        Textures_FormatWalls(slot->walls, text, sizeof s_sm_textures_walls_text[0]);
-        return (BindingValue){ .type = BIND_STRING, .as.s = text };
-    }
-    case TEXTURES_ITEM_COLOUR:
-    case TEXTURES_ITEM_TINT:
-    {
-        // A slot colour with no alpha is "none" (the LOOK fill shows), shown as an empty field.
-        bool is_colour = (key % 16) == TEXTURES_ITEM_COLOUR;
-        char *text = s_sm_textures_colour_text[key / 16][is_colour ? 0 : 1];
-        ColourRgba value = is_colour ? slot->colour : slot->tint;
-        if (is_colour && value.a == 0)
-        {
-            text[0] = '\0';
-        }
-        else
-        {
-            Colour_FormatText(value, text, sizeof s_sm_textures_colour_text[0][0]);
-        }
-        return (BindingValue){ .type = BIND_STRING, .as.s = text };
-    }
-    default:
-        return (BindingValue){ .type = BIND_NONE };
-    }
-}
-
-// DYNAMIC write for one slot field. Rejects (false, the field reverts) a texture path that cannot be loaded, a tile size
-// that is not positive and finite, or wall text that does not parse ("0, 2-3"). An empty texture path clears the
-// texture, so the slot's surfaces go back to the fill colour.
-static bool StateManager_WriteTexturesField(int key, BindingValue value)
-{
-    TexturesSlot *slot = StateManager_TexturesSlotForKey(key);
-    if (!slot)
-    {
-        return false;
-    }
-    switch (key % 16)
-    {
-    case TEXTURES_ITEM_TEXTURE:
-    {
-        if (value.type != BIND_STRING || !value.as.s)
-        {
-            return false;
-        }
-        if (value.as.s[0] == '\0')
-        {
-            slot->texture_id = INVALID_TEXTURE_ID;
-            return true;
-        }
-        TextureId texture_id = TextureRegistry_LoadOrGet(value.as.s); // Logs a failure itself
-        if (texture_id == INVALID_TEXTURE_ID)
-        {
-            return false;
-        }
-        slot->texture_id = texture_id;
-        return true;
-    }
-    case TEXTURES_ITEM_TILE_SIZE:
-        if (value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f <= 0.0f)
-        {
-            return false;
-        }
-        slot->tile_size = value.as.f;
-        return true;
-    case TEXTURES_ITEM_WALLS:
-    {
-        uint64_t walls = 0;
-        if (value.type != BIND_STRING || !Textures_ParseWalls(value.as.s, &walls))
-        {
-            return false;
-        }
-        slot->walls = walls;
-        return true;
-    }
-    case TEXTURES_ITEM_COLOUR:
-    case TEXTURES_ITEM_TINT:
-    {
-        if (value.type != BIND_STRING || !value.as.s)
-        {
-            return false;
-        }
-        bool is_colour = (key % 16) == TEXTURES_ITEM_COLOUR;
-        // An empty Colour (or "none") clears it, so the surfaces show the LOOK fill again; Tint always needs a colour.
-        const char *text = value.as.s;
-        while (*text == ' ')
-        {
-            text++;
-        }
-        if (is_colour && (text[0] == '\0' || strcmp(text, "none") == 0))
-        {
-            slot->colour = (ColourRgba){0, 0, 0, 0};
-            return true;
-        }
-        ColourRgba parsed;
-        if (!Colour_ParseText(text, &parsed))
-        {
-            return false;
-        }
-        if (is_colour)
-        {
-            slot->colour = parsed;
-        }
-        else
-        {
-            slot->tint = parsed;
-        }
-        return true;
-    }
-    default:
-        return false;
-    }
-}
-
-// DYNAMIC read for one slot chip: 1 (amber) when the slot uses that mapping or has that coverage flag, else 0.
-static BindingValue StateManager_QueryTexturesChip(int key)
-{
-    const TexturesSlot *slot = StateManager_TexturesSlotForKey(key);
-    int item = key % 16;
-    bool on = false;
-    if (slot && item >= TEXTURES_ITEM_STRETCH && item <= TEXTURES_ITEM_WRAP)
-    {
-        on = slot->mapping == (uint8_t)(item - TEXTURES_ITEM_STRETCH);
-    }
-    else if (slot && item == TEXTURES_ITEM_TOP)
-    {
-        on = (slot->covers & TEXTURES_COVERS_TOP) != 0;
-    }
-    else if (slot && item == TEXTURES_ITEM_ALL_WALLS)
-    {
-        on = (slot->covers & TEXTURES_COVERS_ALL_WALLS) != 0;
-    }
-    return (BindingValue){ .type = BIND_INT, .as.i = on ? 1 : 0 };
-}
-
-// Click on a slot chip: a mapping chip selects that mapping; a coverage chip toggles its flag. The packed key arrives
-// through interaction_user_data.
-static void HandleTexturesChipClick(UIElement *button)
-{
-    if (!button)
-    {
-        return;
-    }
-    int key = (int)(intptr_t)button->interaction_user_data;
-    TexturesSlot *slot = StateManager_TexturesSlotForKey(key);
-    int item = key % 16;
-    if (!slot)
-    {
-        return;
-    }
-    if (item >= TEXTURES_ITEM_STRETCH && item <= TEXTURES_ITEM_WRAP)
-    {
-        slot->mapping = (uint8_t)(item - TEXTURES_ITEM_STRETCH);
-    }
-    else if (item == TEXTURES_ITEM_TOP)
-    {
-        slot->covers ^= TEXTURES_COVERS_TOP;
-    }
-    else if (item == TEXTURES_ITEM_ALL_WALLS)
-    {
-        slot->covers ^= TEXTURES_COVERS_ALL_WALLS;
-    }
-}
-
-// Click on a slot's REMOVE: drop that slot from the primary entity's textures, moving the later slots up one place
-// (so their order, and which one wins an overlap, is kept). The slot index arrives through interaction_user_data.
-static void HandleTexturesRemoveSlotClick(UIElement *button)
-{
-    TexturesComponent *textures = StateManager_SelectedTextures();
-    if (!button || !textures)
-    {
-        return;
-    }
-    int slot = (int)(intptr_t)button->interaction_user_data;
-    if (slot < 0 || slot >= textures->slot_count)
-    {
-        return;
-    }
-    for (int i = slot; i + 1 < textures->slot_count; i++)
-    {
-        textures->slots[i] = textures->slots[i + 1];
-    }
-    textures->slot_count--;
-    textures->slots[textures->slot_count] = (TexturesSlot){0};
-}
-
-// Click on ADD SLOT: append a blank slot (no texture, covering TOP and ALL WALLS) to the primary entity's textures, up
-// to TEXTURES_MAX_SLOTS. Being last, it wins every surface it covers until it is narrowed down.
-static void HandleTexturesAddSlotClick(UIElement *button)
-{
-    (void)button;
-    TexturesComponent *textures = StateManager_SelectedTextures();
-    if (!textures || textures->slot_count >= TEXTURES_MAX_SLOTS)
-    {
-        return;
-    }
-    TexturesSlotParams params = TexturesSlot_DefaultParams();
-    if (TexturesSlot_Initialise(&textures->slots[textures->slot_count], &params, NULL))
-    {
-        textures->slot_count++;
-    }
-}
-
-// The selected object's attached extrusion, or NULL when there is no selection or no extrusion.
-static ExtrusionComponent *StateManager_SelectedExtrusion(void)
-{
-    EntityId id = StateManager_SelectedId(); // A 2D body or a 3D body
-    return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetExtrusion(id) : NULL;
-}
-
-// Extrusion field keys for the shared query/write pair below.
-enum
-{
-    EXTRUSION_FIELD_HEIGHT = 0,    // world units, > 0
-    EXTRUSION_FIELD_TOP_SCALE = 1, // TAPER: 0 .. 1
-    EXTRUSION_FIELD_SEGMENTS = 2,  // DOME / SPHERE: EXTRUSION_MIN_SEGMENTS .. EXTRUSION_MAX_SEGMENTS
-};
-
-// DYNAMIC read for one extrusion field. BIND_NONE when there is no extrusion.
-static BindingValue StateManager_QueryExtrusionField(int key)
-{
-    const ExtrusionComponent *extrusion = StateManager_SelectedExtrusion();
-    if (!extrusion)
-    {
-        return (BindingValue){ .type = BIND_NONE };
-    }
-    switch (key)
-    {
-    case EXTRUSION_FIELD_HEIGHT:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = extrusion->height };
-    case EXTRUSION_FIELD_TOP_SCALE:
-        return (BindingValue){ .type = BIND_FLOAT, .as.f = extrusion->top_scale };
-    case EXTRUSION_FIELD_SEGMENTS:
-        return (BindingValue){ .type = BIND_INT, .as.i = extrusion->segments };
-    default:
-        return (BindingValue){ .type = BIND_NONE };
-    }
-}
-
-// DYNAMIC write for one extrusion field. Rejects (false, the field reverts) anything ExtrusionComponent_IsValid would
-// refuse: a height that is not finite and positive, a top scale outside 0 .. 1, or a segment count out of range.
-static bool StateManager_WriteExtrusionField(int key, BindingValue value)
-{
-    ExtrusionComponent *extrusion = StateManager_SelectedExtrusion();
-    if (!extrusion)
-    {
-        return false;
-    }
-    switch (key)
-    {
-    case EXTRUSION_FIELD_HEIGHT:
-        if (value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f <= 0.0f)
-        {
-            return false;
-        }
-        extrusion->height = value.as.f;
-        return true;
-    case EXTRUSION_FIELD_TOP_SCALE:
-        if (value.type != BIND_FLOAT || !isfinite(value.as.f) || value.as.f < 0.0f || value.as.f > 1.0f)
-        {
-            return false;
-        }
-        extrusion->top_scale = value.as.f;
-        return true;
-    case EXTRUSION_FIELD_SEGMENTS:
-        if (value.type != BIND_INT || value.as.i < EXTRUSION_MIN_SEGMENTS || value.as.i > EXTRUSION_MAX_SEGMENTS)
-        {
-            return false;
-        }
-        extrusion->segments = (uint8_t)value.as.i;
-        return true;
-    default:
-        return false;
-    }
-}
-
-// DYNAMIC read for one profile chip (key = ExtrusionProfile): 1 (amber) when the primary entity's extrusion uses it.
-static BindingValue StateManager_QueryExtrusionProfile(int profile_key)
-{
-    const ExtrusionComponent *extrusion = StateManager_SelectedExtrusion();
-    return (BindingValue){ .type = BIND_INT, .as.i = (extrusion && (int)extrusion->profile == profile_key) ? 1 : 0 };
-}
-
-// Click on a profile chip: set that profile on every selected entity that has an extrusion (a bulk edit, like the
-// aim-mode chips). The profile arrives through interaction_user_data.
-static void HandleExtrusionProfileClick(UIElement *button)
-{
-    if (!button)
-    {
-        return;
-    }
-    int profile = (int)(intptr_t)button->interaction_user_data;
-    if (profile < 0 || profile >= EXTRUSION_PROFILE_COUNT)
-    {
-        return;
-    }
-    int count = SelectionSet_Count();
-    for (int i = 0; i < count; i++)
-    {
-        TargetRef ref;
-        if (!SelectionSet_Get(i, &ref) || ref.kind != TARGET_KIND_ENTITY)
-        {
-            continue;
-        }
-        // By id, so a 3D body's component is edited as a 2D body's is.
-        EntityId id = StateManager_LiveEntityId(ref);
-        ExtrusionComponent *extrusion = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetExtrusion(id) : NULL;
-        if (extrusion)
-        {
-            extrusion->profile = (uint8_t)profile;
-        }
-    }
-}
-
 // The id the shared component cards act on in this panel: the primary selected entity (INVALID_ENTITY_ID with none).
 static EntityId StateManager_CardTarget(void)
 {
-    return StateManager_SelectedId();
+    return EntityFields_SelectedId();
 }
 // DYNAMIC read for the MESH card's Y UP chip: 1 while the selected body's mesh is y-up (amber), else 0.
 static BindingValue StateManager_QueryMeshYUp(int unused_key)
@@ -2043,7 +960,7 @@ static void HandleMatterMaterialFillClick(UIElement *button)
 static BindingValue StateManager_QuerySpriteUpright(int unused_key)
 {
     (void)unused_key;
-    const SpriteComponent *sprite = StateManager_SelectedSprite();
+    const SpriteComponent *sprite = SpriteFields_Selected();
     return (BindingValue){ .type = BIND_INT, .as.i = (sprite && sprite->upright) ? 1 : 0 };
 }
 
@@ -2066,7 +983,7 @@ static void HandleSpriteUprightClick(UIElement *button)
                 continue;
             }
             // By id, so a 3D body's component is edited as a 2D body's is.
-            EntityId id = StateManager_LiveEntityId(ref);
+            EntityId id = EntityFields_LiveId(ref);
             SpriteComponent *sprite = (id != INVALID_ENTITY_ID) ? EntityRegistry_GetSprite(id) : NULL;
             if (!sprite)
             {
@@ -2105,7 +1022,7 @@ static FlagTally StateManager_TallyComponent(EntityComponentType type)
         {
             continue;
         }
-        EntityId id = StateManager_LiveEntityId(ref); // A 2D body or a 3D body
+        EntityId id = EntityFields_LiveId(ref); // A 2D body or a 3D body
         // Only objects the type applies to count (a body takes no ROTOR, GEAR or EXTRUSION): the cards and the bulk
         // ADD / REMOVE both follow this tally, so neither offers a component to an object that cannot take it.
         if (id == INVALID_ENTITY_ID || !(EntityComponent_AppliesTo(type) & EntityRegistry_TargetOf(id)))
@@ -2280,7 +1197,7 @@ static void StateManager_ApplyComponentToSelection(EntityComponentType type, boo
         {
             continue;
         }
-        EntityId id = StateManager_LiveEntityId(ref); // A 2D body or a 3D body
+        EntityId id = EntityFields_LiveId(ref); // A 2D body or a 3D body
         if (id == INVALID_ENTITY_ID || !(EntityComponent_AppliesTo(type) & EntityRegistry_TargetOf(id)) ||
             EntityRegistry_HasComponent(id, type) == present)
         {
@@ -2350,7 +1267,7 @@ static void HandleComponentToggleClick(UIElement *button)
     }
 
     StateManagerComponentSection *section = (StateManagerComponentSection *)button->interaction_user_data;
-    EntityId primary = StateManager_SelectedId();
+    EntityId primary = EntityFields_SelectedId();
     if (!section->body || primary == INVALID_ENTITY_ID || !EntityRegistry_HasComponent(primary, section->type))
     {
         return;
@@ -2492,7 +1409,7 @@ static const char *SmPicker_Caption(SmPicker picker)
 // The matter component of the selected body (whose palette the material picker lists), or NULL.
 static const MatterComponent *SmPicker_SelectedMatter(void)
 {
-    const EntityId id = StateManager_SelectedId();
+    const EntityId id = EntityFields_SelectedId();
     return (id != INVALID_ENTITY_ID) ? EntityRegistry_GetMatter(id) : NULL;
 }
 // The number of a material as text ("1" ..), kept in static storage: a dropdown value and a picker's current value.
@@ -2566,12 +1483,12 @@ static const char *SmPicker_Current(SmPicker picker)
     switch (picker)
     {
     case SM_PICKER_SUBSTANCE:
-        value = StateManager_QuerySubstanceField(SUBSTANCE_FIELD_PRESET);
+        value = FluidFields_QuerySubstance(SUBSTANCE_FIELD_PRESET);
         break;
     case SM_PICKER_MATTER:
         return MatterFields_PresetName();
     case SM_PICKER_FLUID:
-        value = StateManager_QueryFluidField(FLUID_FIELD_TYPE);
+        value = FluidFields_QueryFluid(FLUID_FIELD_TYPE);
         break;
     case SM_PICKER_PIECE_MATERIAL:
     {
@@ -2579,12 +1496,12 @@ static const char *SmPicker_Current(SmPicker picker)
         return (material > 0) ? SmPicker_MaterialNumber(material) : NULL;
     }
     case SM_PICKER_SPRITE_TEXTURE:
-        value = StateManager_QuerySpriteField(SPRITE_FIELD_TEXTURE);
+        value = SpriteFields_Query(SPRITE_FIELD_TEXTURE);
         break;
     case SM_PICKER_MATTER_TEXTURE:
         return MatterFields_LookTexture();
     default:
-        value = StateManager_QueryTexturesField(TEXTURES_KEY(picker - SM_PICKER_SLOT_TEXTURE, TEXTURES_ITEM_TEXTURE));
+        value = TexturesFields_Query(TEXTURES_KEY(picker - SM_PICKER_SLOT_TEXTURE, TEXTURES_ITEM_TEXTURE));
         break;
     }
     return (value.type == BIND_STRING) ? value.as.s : NULL;
@@ -2596,19 +1513,19 @@ static bool SmPicker_Apply(SmPicker picker, const char *value)
     switch (picker)
     {
     case SM_PICKER_SUBSTANCE:
-        return StateManager_WriteSubstanceField(SUBSTANCE_FIELD_PRESET, text);
+        return FluidFields_WriteSubstance(SUBSTANCE_FIELD_PRESET, text);
     case SM_PICKER_MATTER:
         return MatterFields_ApplyPreset(value);
     case SM_PICKER_FLUID:
-        return StateManager_WriteFluidField(FLUID_FIELD_TYPE, text);
+        return FluidFields_WriteFluid(FLUID_FIELD_TYPE, text);
     case SM_PICKER_PIECE_MATERIAL:
         return Body3dFields_SetPieceMaterial(atoi(value));
     case SM_PICKER_SPRITE_TEXTURE:
-        return StateManager_WriteSpriteField(SPRITE_FIELD_TEXTURE, text);
+        return SpriteFields_Write(SPRITE_FIELD_TEXTURE, text);
     case SM_PICKER_MATTER_TEXTURE:
         return MatterFields_ApplyLookTexture(value);
     default:
-        return StateManager_WriteTexturesField(TEXTURES_KEY(picker - SM_PICKER_SLOT_TEXTURE, TEXTURES_ITEM_TEXTURE), text);
+        return TexturesFields_Write(TEXTURES_KEY(picker - SM_PICKER_SLOT_TEXTURE, TEXTURES_ITEM_TEXTURE), text);
     }
 }
 // Dropdown callbacks: the item text, and a pick (`user` carries the picker).
@@ -2758,7 +1675,7 @@ static void StateManager_RegisterElements(UIElement *root)
     s_sm_ui.projectile_lifetime_tbox = StateManager_Find(root, "sm_projectile_lifetime");
     // Read-only template name: a dynamic string query with no sink, so it cannot be edited.
     s_sm_ui.projectile_template_tbox = StateManager_Find(root, "sm_projectile_template");
-    BindTextboxDynamic(s_sm_ui.projectile_template_tbox, BIND_STRING, 0, StateManager_QueryProjectileTemplate, NULL, 0);
+    BindTextboxDynamic(s_sm_ui.projectile_template_tbox, BIND_STRING, 0, LauncherFields_QueryProjectileTemplate, NULL, 0);
 
     // Launcher fields: dynamic query/write pairs (the launcher is re-resolved from the selection on
     // every call, and the writes validate), so the binding owns the displayed value.
@@ -2777,7 +1694,7 @@ static void StateManager_RegisterElements(UIElement *root)
     {&s_sm_ui.launcher_muzzle_offset_tbox, "sm_launcher_muzzle_offset", BIND_VECTOR3D, 2, LAUNCHER_FIELD_MUZZLE_OFFSET},
     };
     PanelShared_BindDynamicFields(root, "StateManager", s_launcher_fields, ARRAY_COUNT(s_launcher_fields),
-                                  StateManager_QueryLauncherField, StateManager_WriteLauncherField);
+                                  LauncherFields_Query, LauncherFields_Write);
 
     // Motor fields: the speed (deg/s) and torque limit (N m), two decimals each (binding-owned like the launcher's).
     static const PanelFieldRow s_motor_fields[] = {
@@ -2785,13 +1702,13 @@ static void StateManager_RegisterElements(UIElement *root)
         {&s_sm_ui.motor_torque_tbox, "sm_motor_max_torque", BIND_FLOAT, 2, MOTOR_FIELD_MAX_TORQUE},
     };
     PanelShared_BindDynamicFields(root, "StateManager", s_motor_fields, ARRAY_COUNT(s_motor_fields),
-                                  StateManager_QueryMotorField, StateManager_WriteMotorField);
+                                  MotorFields_Query, MotorFields_Write);
     // Label field: the body's name (a string).
     static const PanelFieldRow s_label_fields[] = {
         {&s_sm_ui.label_text_tbox, "sm_label_text", BIND_STRING, 0, 0},
     };
     PanelShared_BindDynamicFields(root, "StateManager", s_label_fields, ARRAY_COUNT(s_label_fields),
-                                  StateManager_QueryLabelText, StateManager_WriteLabelText);
+                                  FluidFields_QueryLabel, FluidFields_WriteLabel);
     // Fluid fields: the fluid's name, the amounts (two decimals) and the derived pressure and mass.
     static const PanelFieldRow s_fluid_fields[] = {
                 {&s_sm_ui.fluid_capacity_tbox, "sm_fluid_capacity", BIND_FLOAT, 2, FLUID_FIELD_CAPACITY},
@@ -2805,7 +1722,7 @@ static void StateManager_RegisterElements(UIElement *root)
         {&s_sm_ui.fluid_mass_tbox, "sm_fluid_mass", BIND_FLOAT, 2, FLUID_FIELD_MASS},
     };
     PanelShared_BindDynamicFields(root, "StateManager", s_fluid_fields, ARRAY_COUNT(s_fluid_fields),
-                                  StateManager_QueryFluidField, StateManager_WriteFluidField);
+                                  FluidFields_QueryFluid, FluidFields_WriteFluid);
     // Substance fields: the eight values of the SUBSTANCE card (two decimals).
     static const PanelFieldRow s_substance_fields[] = {
         {&s_sm_ui.substance_tbox[SUBSTANCE_FIELD_DENSITY], "sm_substance_density", BIND_FLOAT, 2, SUBSTANCE_FIELD_DENSITY},
@@ -2818,14 +1735,14 @@ static void StateManager_RegisterElements(UIElement *root)
         {&s_sm_ui.substance_tbox[SUBSTANCE_FIELD_BOUNCE], "sm_substance_bounce", BIND_FLOAT, 2, SUBSTANCE_FIELD_BOUNCE},
     };
     PanelShared_BindDynamicFields(root, "StateManager", s_substance_fields, ARRAY_COUNT(s_substance_fields),
-                                  StateManager_QuerySubstanceField, StateManager_WriteSubstanceField);
+                                  FluidFields_QuerySubstance, FluidFields_WriteSubstance);
     // Sprite fields: query/write pairs over the selected object's sprite (size and offset are vector2).
     static const PanelFieldRow s_sprite_fields[] = {
         {&s_sm_ui.sprite_size_tbox, "sm_sprite_size", BIND_VECTOR2D, 2, SPRITE_FIELD_SIZE},
         {&s_sm_ui.sprite_offset_tbox, "sm_sprite_offset", BIND_VECTOR2D, 2, SPRITE_FIELD_OFFSET},
     };
     PanelShared_BindDynamicFields(root, "StateManager", s_sprite_fields, ARRAY_COUNT(s_sprite_fields),
-                                  StateManager_QuerySpriteField, StateManager_WriteSpriteField);
+                                  SpriteFields_Query, SpriteFields_Write);
 
     // Textures slots: per slot, three dynamic fields, five chips and a REMOVE button, all keyed TEXTURES_KEY(slot, item).
     for (int slot = 0; slot < TEXTURES_MAX_SLOTS; slot++)
@@ -2856,7 +1773,7 @@ static void StateManager_RegisterElements(UIElement *root)
             if (*field_slots[f])
             {
                 BindTextboxDynamic(*field_slots[f], s_fields[f].type, s_fields[f].precision,
-                                   StateManager_QueryTexturesField, StateManager_WriteTexturesField,
+                                   TexturesFields_Query, TexturesFields_Write,
                                    TEXTURES_KEY(slot, s_fields[f].item));
             }
         }
@@ -2877,11 +1794,11 @@ static void StateManager_RegisterElements(UIElement *root)
             {
                 continue;
             }
-            chip->on_click = HandleTexturesChipClick;
+            chip->on_click = TexturesFields_ChipClick;
             chip->interaction_user_data = (void *)(intptr_t)TEXTURES_KEY(slot, s_chips[c].item);
             Binding binding = {
                 .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT,
-                            .query = StateManager_QueryTexturesChip, .query_key = TEXTURES_KEY(slot, s_chips[c].item)},
+                            .query = TexturesFields_QueryChip, .query_key = TEXTURES_KEY(slot, s_chips[c].item)},
             };
             chip->data.button.binding = Binding_Create(binding);
         }
@@ -2890,7 +1807,7 @@ static void StateManager_RegisterElements(UIElement *root)
         UIElement *remove = StateManager_Find(root, id);
         if (remove)
         {
-            remove->on_click = HandleTexturesRemoveSlotClick;
+            remove->on_click = TexturesFields_RemoveSlotClick;
             remove->interaction_user_data = (void *)(intptr_t)slot;
         }
     }
@@ -2903,7 +1820,7 @@ static void StateManager_RegisterElements(UIElement *root)
     s_sm_ui.textures_add_button = StateManager_Find(root, "sm_tex_add_slot");
     if (s_sm_ui.textures_add_button)
     {
-        s_sm_ui.textures_add_button->on_click = HandleTexturesAddSlotClick;
+        s_sm_ui.textures_add_button->on_click = TexturesFields_AddSlotClick;
     }
     // The LIGHT card (a point light): its chips and fields act on the selected entity.
     ComponentCards_BindLight(root, "StateManager", "sm_light_", ComponentCards_AddTarget(StateManager_CardTarget),
@@ -2915,7 +1832,7 @@ static void StateManager_RegisterElements(UIElement *root)
         {&s_sm_ui.extrusion_segments_tbox, "sm_extrusion_segments", BIND_INT, 0, EXTRUSION_FIELD_SEGMENTS},
     };
     PanelShared_BindDynamicFields(root, "StateManager", s_extrusion_fields, ARRAY_COUNT(s_extrusion_fields),
-                                  StateManager_QueryExtrusionField, StateManager_WriteExtrusionField);
+                                  ExtrusionFields_Query, ExtrusionFields_Write);
 
     // Profile chips: the profile rides in interaction_user_data and keys the query, like the aim-mode chips.
     static const struct
@@ -2935,11 +1852,11 @@ static void StateManager_RegisterElements(UIElement *root)
         {
             continue;
         }
-        chip->on_click = HandleExtrusionProfileClick;
+        chip->on_click = ExtrusionFields_ProfileClick;
         chip->interaction_user_data = (void *)(intptr_t)s_profile_chips[i].profile;
         Binding binding = {
             .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT,
-                        .query = StateManager_QueryExtrusionProfile, .query_key = (int)s_profile_chips[i].profile},
+                        .query = ExtrusionFields_QueryProfile, .query_key = (int)s_profile_chips[i].profile},
         };
         chip->data.button.binding = Binding_Create(binding);
     }
@@ -3108,11 +2025,11 @@ static void StateManager_RegisterElements(UIElement *root)
         {
             continue;
         }
-        chip->on_click = HandleLauncherModeClick;
+        chip->on_click = LauncherFields_ModeClick;
         chip->interaction_user_data = (void *)(intptr_t)s_launcher_mode_chips[i].mode;
         Binding binding = {
             .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT,
-                        .query = StateManager_QueryLauncherMode,
+                        .query = LauncherFields_QueryMode,
                         .query_key = (int)s_launcher_mode_chips[i].mode},
         };
         chip->data.button.binding = Binding_Create(binding);
@@ -3134,11 +2051,11 @@ static void StateManager_RegisterElements(UIElement *root)
         {
             continue;
         }
-        chip->on_click = HandleLauncherFireModeClick;
+        chip->on_click = LauncherFields_FireModeClick;
         chip->interaction_user_data = (void *)(intptr_t)s_launcher_fire_chips[i].mode;
         Binding binding = {
             .source = { .kind = BIND_SRC_QUERY, .value_type = BIND_INT,
-                        .query = StateManager_QueryLauncherFireMode,
+                        .query = LauncherFields_QueryFireMode,
                         .query_key = (int)s_launcher_fire_chips[i].mode},
         };
         chip->data.button.binding = Binding_Create(binding);
@@ -3160,7 +2077,7 @@ static void StateManager_RegisterElements(UIElement *root)
         {&s_sm_ui.comp_portal_target_tbox, "sm_portal_target_id", BIND_INT, 0, PORTAL_FIELD_DESTINATION},
     };
     PanelShared_BindDynamicFields(root, "StateManager", s_portal_fields, ARRAY_COUNT(s_portal_fields),
-                                  StateManager_QueryPortalField, StateManager_WritePortalField);
+                                  PortalFields_Query, PortalFields_Write);
     s_sm_ui.comp_portal_entrant_roles_tbox = StateManager_Find(root, "sm_portal_roles");
     if (s_sm_ui.comp_portal_entrant_roles_tbox)
     {
@@ -3254,7 +2171,7 @@ static void RefreshPhysView(Body2d *object)
 {
     // (Identity now lives in the header, resolved by StateManager_QueryHeader.)
     // The component fields follow the selected id, which is also a 3D body's (its components are keyed by id).
-    const EntityId component_id = StateManager_SelectedId();
+    const EntityId component_id = EntityFields_SelectedId();
     HealthComponent *health = (component_id != INVALID_ENTITY_ID) ? EntityRegistry_GetHealth(component_id) : NULL;
     DamageComponent *damage = (component_id != INVALID_ENTITY_ID) ? EntityRegistry_GetDamage(component_id) : NULL;
     ProjectileComponent *projectile = (component_id != INVALID_ENTITY_ID) ? EntityRegistry_GetProjectile(component_id) : NULL;
@@ -3627,7 +2544,7 @@ static void StateManager_ApplyLayout(void)
     int entity_count = PanelShared_CountKind(TARGET_KIND_ENTITY);
     bool multi = entity_count > 1;
     // A live primary entity exists: a stale ref (deleted or destroyed entity) counts as none.
-    bool has_target = StateManager_SelectedId() != INVALID_ENTITY_ID; // A 2D body or a 3D body
+    bool has_target = EntityFields_SelectedId() != INVALID_ENTITY_ID; // A 2D body or a 3D body
     bool body = has_target && Body3dFields_SelectedBody() != NULL;
 
     // Re-apply only when an input changed (this runs every frame while an entity is selected, and
@@ -3796,9 +2713,9 @@ void UpdateStateManagerSelectedBody2d(void)
     StateManager_ShowKindRows(Body3dFields_SelectedBody() != NULL);
 
     RefreshPhysView(object);
-    RefreshComponentsView(StateManager_SelectedId()); // A 2D body or a 3D body
+    RefreshComponentsView(EntityFields_SelectedId()); // A 2D body or a 3D body
     // The Target field only means something in TARGET aim mode, so it is shown only then.
-    const LauncherComponent *launcher = StateManager_SelectedLauncher(); // A 2D body's or a 3D body's
+    const LauncherComponent *launcher = LauncherFields_Selected(); // A 2D body's or a 3D body's
     SetParentEnabledState(s_sm_ui.launcher_target_tbox, launcher && launcher->aim_mode == LAUNCHER_AIM_TARGET);
     RefreshLookView(object);
     RefreshColliderView(object);
@@ -3853,7 +2770,7 @@ void DrawStateManagerSystem(void)
     {
         // The primary's id, a 2D body's or a 3D body's: the panel follows ids (components are keyed by id), so a body
         // refreshes exactly as an entity does.
-        EntityId primary_entity = StateManager_SelectedId();
+        EntityId primary_entity = EntityFields_SelectedId();
 
         // The layout (tabs, field lock, DELETE label) is a function of how many entities are selected
         // and which one is primary. SelectionSet_Add does not fire the selection callback, so detect

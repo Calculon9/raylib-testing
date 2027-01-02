@@ -17,12 +17,18 @@ With nothing selected every name reads "-" (UI_NO_VALUE_TEXT), so the rows keep 
 #ifndef ENTITY_FIELDS_H
 #define ENTITY_FIELDS_H
 
+#include "entities/entity_id.h"       // EntityId
 #include "physics/body2d.h"
 #include "system/ui/ui_loader.h" // UIBinding
+#include "world/target_resolver.h" // TargetRef
 
 // The selection's primary 2D body, or NULL when the primary is not a live one (a 3D body, a stale ref, or nothing
 // selected). Re-resolved on every call, so a stale ref is never dereferenced.
 Body2d *EntityFields_SelectedBody(void);
+// The id of an ENTITY ref when it names a live 2D or 3D body, else INVALID_ENTITY_ID.
+EntityId EntityFields_LiveId(TargetRef ref);
+// The id of the primary selected entity or 3D body, or INVALID_ENTITY_ID.
+EntityId EntityFields_SelectedId(void);
 
 // Resolve a "sm.entity.*" binding name: mass, restitution, friction, vel, gravity_scale, pos, fill, line, line_width,
 // emissive (both kinds); accel, momentum, ang_vel, ang_accel (read-only), rotation (degrees), basis_u, basis_v (2D

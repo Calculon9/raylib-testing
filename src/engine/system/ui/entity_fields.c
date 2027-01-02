@@ -15,6 +15,7 @@ OBJECT FIELDS MODULE (implementation)
 #include "system/ui/panel_shared.h"   // PanelShared_PrimaryOfKind / ResolveEntityRef
 #include "ui/ui.h"                    // UI_NO_VALUE_TEXT
 #include "world/target_resolver.h"    // TargetRef
+#include "world/universe.h"           // Universe_FindEntity, G_Universe
 
 // The fields, as binding keys. The first group exists for both kinds (ENTITY_FIELD_SHARED_COUNT of them, each with a
 // Body3dField in s_body_keys); the rest only for a 2D body.
@@ -68,6 +69,19 @@ Body2d *EntityFields_SelectedBody(void)
     return (object && object->id != INVALID_ENTITY_ID) ? object : NULL;
 }
 
+// The id of an ENTITY ref when it names a live 2D body or a live 3D body (Universe_FindEntity), else
+// INVALID_ENTITY_ID. The COMP view works on ids (components are keyed by id), so it serves both kinds.
+EntityId EntityFields_LiveId(TargetRef ref)
+{
+    return (ref.kind == TARGET_KIND_ENTITY && Universe_FindEntity(&G_Universe, ref.as.entity, NULL)) ? ref.as.entity
+                                                                                                    : INVALID_ENTITY_ID;
+}
+// The id of the primary selected entity or 3D body (EntityFields_LiveId), or INVALID_ENTITY_ID.
+EntityId EntityFields_SelectedId(void)
+{
+    TargetRef ref;
+    return PanelShared_PrimaryOfKind(TARGET_KIND_ENTITY, &ref) ? EntityFields_LiveId(ref) : INVALID_ENTITY_ID;
+}
 // Read one field of a 2D body (the Body2d members the rows are shown over).
 static BindingValue QueryEntity(const Body2d *object, EntityField key)
 {
