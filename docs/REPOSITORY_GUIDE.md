@@ -8,6 +8,8 @@ This is a C11 raylib application with a 2D physics/world simulation, multiple UI
 
 The main dependency is raylib 5.5. CMake downloads it through `FetchContent` unless a local raylib source directory is supplied.
 
+Folder layering and the rules for which layer may include which: `docs/ARCHITECTURE_LAYERS.md`.
+
 ## Guide files
 
 | File (docs/guide/) | Covers | Main source folders |
